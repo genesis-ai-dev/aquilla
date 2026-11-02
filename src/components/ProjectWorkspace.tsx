@@ -498,6 +498,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
 import { mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
 import { useMediaDock } from "@/components/timeline/useMediaDock"
+import { MEDIA_VIEW_BODY_CLASS } from "@/components/timeline/media-dock-layout"
 import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { filmLabelFor, MediaTopBar } from "@/components/timeline/MediaTopBar"
 import { MediaStatusRing } from "@/components/timeline/MediaStatusRing"
@@ -17614,7 +17615,9 @@ export function ProjectWorkspace() {
                 }
               />
             ) : null}
-            <div className="min-h-0 flex-1">
+            {/* Its own stacking context, under the expanded search results
+                above (AQU-2341; see MEDIA_VIEW_BODY_CLASS). */}
+            <div className={MEDIA_VIEW_BODY_CLASS}>
               {/* 2026-08-07: ONE EditorTable across both lenses; the media lens
                   stacks the timeline above it. The provider wraps both so the
                   table's row actions work identically in either position. */}

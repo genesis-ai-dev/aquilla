@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ChevronDown, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX,
 } from "lucide-react"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -305,8 +305,19 @@ export function VoicePlaybackBar({
     // The same controls as the bar below, wired identically (the comments on
     // each are there). A container query drops the time first when the view
     // is narrow; the buttons stay. No scrubber: the timeline is the scrubber.
+    //
+    // `dir="ltr"` (AQU-2434): the strip runs left to right in every language,
+    // as media controls do and as the timeline above it does (AQU-2340).
+    // Mirrored by an Arabic or Urdu `<html dir="rtl">`, Next would sit left of
+    // Play, its arrow pointing back at it, while the playhead moves right; the
+    // speed and volume would swap ends with the time. Nothing in here is
+    // words, so nothing takes a direction of its own; the tooltips and menus
+    // opened from it render in a portal under `<html>` and still follow the
+    // interface. Keep `rtl:` classes out: Tailwind's `rtl:` matches anything
+    // under `[dir="rtl"]`, so one would still flip an icon in here.
     return (
       <div
+        dir="ltr"
         data-testid="media-play-strip"
         className="@container relative flex h-8 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
@@ -615,6 +626,7 @@ function VolumeControl({
   compact?: boolean
 }) {
   const t = useT()
+  const { dir } = useI18n()
   const label = `${muted ? t("audio.playbackBar.unmute") : t("audio.playbackBar.mute")} ${what}`
   const controls = (
     <div className="flex items-center gap-2">
@@ -660,7 +672,10 @@ function VolumeControl({
           }
         />
       </AppTooltip>
-      <PopoverContent align="end" side="top" className="w-auto p-1.5">
+      {/* Lined up with the speaker's right edge, the strip's end, in every
+          language (AQU-2434). Start and end are read in the popup's own
+          direction, the interface's, so right to left that edge is `start`. */}
+      <PopoverContent align={dir === "rtl" ? "start" : "end"} side="top" className="w-auto p-1.5">
         {controls}
       </PopoverContent>
     </Popover>

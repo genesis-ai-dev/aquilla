@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  __resetPlayerCeilingForTests,
   getDubDebugSnapshot,
   setExternalDubsPlaying,
   setQueueAudibility,
@@ -461,5 +462,58 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
     await settle()
     expect(__decodedClipKeysForTests()).toEqual([])
     expect(pool().map((e) => e.memory)).toEqual([false])
+  })
+})
+
+// ── Finding 12 ──────────────────────────────────────────────────────────────
+
+describe("the player ceiling counts the players made ready ahead (review finding 12)", () => {
+  /** Every player there is: sounding, or made ready for a clip still to start. */
+  const players = () => FakeAudio.instances.filter((a) => a.src !== "")
+  const bed = (id: string, start: number) => line(id, start, start + 100, 90) // 90 s: a player, never memory
+  /** The film plays on to `sec`, a second at a time (a bigger step is a scrub). */
+  async function playTo(from: number, sec: number): Promise<void> {
+    for (let t = from; t < sec; t += 1) tickExternalDubs(t)
+    tickExternalDubs(sec)
+    await settle()
+  }
+
+  beforeEach(() => {
+    // An iPad, which reports itself as a Mac: 16 players.
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15" })
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    __resetPlayerCeilingForTests()
+  })
+  afterEach(() => {
+    for (const key of ["userAgent", "maxTouchPoints"]) delete (navigator as unknown as Record<string, unknown>)[key]
+    __resetPlayerCeilingForTests()
+  })
+
+  it("sixteen long clips sounding leave no room for players made ready: never more than 16 in all", async () => {
+    const cells = [...Array.from({ length: 16 }, (_, i) => bed(`bed${i}`, 10)), bed("x", 30), bed("y", 40)]
+    startExternalDubs(ctxFor(cells))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(10.05)
+    await settle()
+    expect(pool()).toHaveLength(16)
+    expect(players().length).toBeLessThanOrEqual(16)
+  })
+
+  it("under the ceiling the next takes are still made ready — as many as there is room for", async () => {
+    const cells = [...Array.from({ length: 15 }, (_, i) => bed(`bed${i}`, 10)), bed("x", 30), bed("y", 40)]
+    startExternalDubs(ctxFor(cells))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(10.05)
+    await settle()
+    // Fifteen sounding, and room for one made ready: the next to start.
+    expect(pool()).toHaveLength(15)
+    expect(players()).toHaveLength(16)
+    expect(players().filter((p) => p.src.includes("audio-x-"))).toHaveLength(1)
+    expect(players().filter((p) => p.src.includes("audio-y-"))).toHaveLength(0)
+    // It comes due and takes its own made-ready player: nobody is pushed out.
+    await playTo(11, 30.05)
+    expect(pool()).toHaveLength(16)
+    expect(pool().map((e) => e.cellId)).toContain("bed0")
+    expect(players()).toHaveLength(16)
   })
 })

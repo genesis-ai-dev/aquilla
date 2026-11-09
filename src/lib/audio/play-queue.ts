@@ -676,12 +676,41 @@ function entrySetMuted(e: OverlayEntry, muted: boolean): void {
   else e.memory?.voice.setMuted(muted)
 }
 
-/** AQU-2471: the players sounding — what the ceiling counts. A clip played
- *  from memory has none. */
-function playerCount(): number {
+/** AQU-2471: the players sounding. A clip played from memory has none. */
+function soundingPlayerCount(): number {
   let n = 0
   for (const e of overlayPool) if (!e.memory) n++
   return n
+}
+
+/**
+ * AQU-2471: what the ceiling counts — the players sounding and (review, Nov 9)
+ * the players MADE READY ahead of their turn: the next takes on each track
+ * (`dubStash`, two per track) and the next line's own take (`progPrefetch`).
+ * A browser counts those too, and on an iPad with eight tracks they doubled
+ * the ceiling. Sounding comes first: at the ceiling no player is made ready
+ * (stockDub), and one already made gives way to a clip that is due
+ * (makeRoomForPlayer) before any sounding clip is pushed out.
+ */
+function playerCount(): number {
+  return soundingPlayerCount() + dubStash.size + (progPrefetch ? 1 : 0)
+}
+
+/**
+ * Room for the player a due clip is about to take. At the ceiling the players
+ * made ready for OTHER clips go first — a head start, not sound — then the
+ * oldest ringing dub: a layer before a line's own take, which the programme
+ * transport clocks the line by. The clip's own made-ready player, if it has
+ * one, is the one it is about to take (or replace), so it does not count.
+ */
+function makeRoomForPlayer(plan: FirePlan): void {
+  const ownKey = stashKey(plan.cellId, plan.slot, plan.audioId)
+  const full = () => playerCount() - (dubStash.has(ownKey) ? 1 : 0) >= playerCeiling()
+  for (const key of [...dubStash.keys()]) {
+    if (!full()) return
+    if (key !== ownKey) disposeStashed(key)
+  }
+  for (let oldest = oldestPlayer(); oldest && full(); oldest = oldestPlayer()) removeOverlayEntry(oldest)
 }
 
 /** The player the ceiling pushes out first: the oldest layer, then the oldest. */
@@ -1404,7 +1433,10 @@ function progLayersSync(atSec: number): void {
     // joins at its place when one ends. AQU-2471 (Sam, Nov 9): the ceiling is
     // a safety limit (playerCeiling), no longer three players per track, and
     // a layer in memory needs no player at all, so it never waits.
-    let room = playerCeiling() - playerCount()
+    // (Review, Nov 9: the players made ready count against the ceiling too, but
+    // one gives way to a due layer — makeRoomForPlayer — so they are no part
+    // of what a due layer must wait for.)
+    let room = playerCeiling() - (playerCount() - dubStash.size)
     for (const l of due.values()) {
       if (progLayerFailed.has(layerKey(l))) continue
       // AQU-2432: a line's own take is never fired as its own tail while it
@@ -3309,9 +3341,7 @@ function executeFire(
   // allowance) evict the OLDEST ringing dub — a layer before a line's own
   // take, which the programme transport clocks the line by. A clip from
   // memory takes no player, so it pushes nobody out.
-  if (!buffer) {
-    for (let oldest = oldestPlayer(); oldest && playerCount() >= playerCeiling(); oldest = oldestPlayer()) removeOverlayEntry(oldest)
-  }
+  if (!buffer) makeRoomForPlayer(plan)
   const entry: OverlayEntry = {
     cellId: plan.cellId,
     slot: plan.slot,
@@ -3333,7 +3363,7 @@ function executeFire(
     }
     // No context to play it on after all: a player, as before.
     if (ahead) return
-    for (let oldest = oldestPlayer(); oldest && playerCount() >= playerCeiling(); oldest = oldestPlayer()) removeOverlayEntry(oldest)
+    makeRoomForPlayer(plan)
   }
   overlayPool.push(entry)
   let startAtClipSec = plan.startAtClipSec
@@ -3347,6 +3377,9 @@ function executeFire(
     wireOverlayElement(entry, stashed, layerJoinSec(plan, startAtClipSec), { autostart: true })
     return
   }
+  // (Review, Nov 9) One made for it that is not loaded yet, or was cut for
+  // another end, is of no use now: it would only count against the ceiling.
+  disposeStashed(stashKey(plan.cellId, plan.slot, plan.audioId))
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
@@ -3750,6 +3783,9 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
     return
   }
   if (had) disposeStashed(key)
+  // AQU-2471 (review, Nov 9): a player made ready counts against the ceiling,
+  // so at the ceiling none is made: the clip gets its player when it is due.
+  if (playerCount() >= playerCeiling()) return
   const stash: StashedDub = { element: null, objectUrl: null, stopAtClipSec: next.stopAtClipSec, dueSec: next.dueSec ?? null }
   dubStash.set(key, stash)
   void (async () => {

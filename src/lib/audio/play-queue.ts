@@ -26,6 +26,8 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, setMixerVolume } from "./mixer"
+import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, type MemoryVoice } from "./memory-clips"
+import { peekOutputContext } from "./output-context"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { isHandheldDevice } from "@/lib/platform"
@@ -330,7 +332,7 @@ export function setQueueAudibility(next: TrackAudibility): void {
   // what gave this sweep something to discriminate on — before it, every
   // overlay in the pool followed the single `target` boolean and there was no
   // way to silence one track and not another.
-  for (const e of overlayPool) if (e.element) e.element.muted = !slotAudible(audibility, e.slot)
+  for (const e of overlayPool) entrySetMuted(e, !slotAudible(audibility, e.slot))
   for (const l of audibilityListeners) l()
 }
 
@@ -399,6 +401,15 @@ interface OverlayEntry {
    *  take that stopped short of its window (an error, a clip shorter than its
    *  measured length) says where its sound really ended. */
   lastClipSec?: number
+  /**
+   * AQU-2471 (Sam, Nov 9): a short clip played from MEMORY — its decoded audio
+   * on the mixer — rather than on a player, which `element` would be (it stays
+   * null). It carries the plan it was fired with, so it can be handed to a
+   * player when the speed changes, and the second it was scheduled for when it
+   * was handed to the mixer ahead of its start. Read it through the `entry…`
+   * helpers below, which answer for a player and a memory clip alike.
+   */
+  memory?: { voice: MemoryVoice; plan: FirePlan; dueSec: number | null }
 }
 
 const overlayPool: OverlayEntry[] = []
@@ -596,6 +607,79 @@ function removeOverlayEntry(entry: OverlayEntry): void {
     URL.revokeObjectURL(entry.url)
     entry.url = null
   }
+  const memory = entry.memory
+  if (memory) {
+    entry.lastClipSec = memory.voice.positionSec()
+    memory.voice.onended = null
+    memory.voice.stop()
+    entry.memory = undefined
+  }
+}
+
+// ── AQU-2471: a pool entry sounds on a player OR from memory ────────────────
+// The pool's sweeps (play, pause, mute, where it is) ask these, so no call site
+// has to tell a player from a clip played from memory.
+
+/** Loaded and able to sound (a player whose clip resolved, or a clip in memory). */
+function entrySounds(e: OverlayEntry): boolean {
+  return e.element != null || e.memory != null
+}
+
+function entryPaused(e: OverlayEntry): boolean {
+  if (e.element) return e.element.paused
+  return e.memory ? e.memory.voice.paused : true
+}
+
+/** Where it is on its own clip's clock; null while it has nothing to say. */
+function entryClipSec(e: OverlayEntry): number | null {
+  if (e.element) return e.element.currentTime
+  return e.memory ? e.memory.voice.positionSec() : null
+}
+
+function entryMuted(e: OverlayEntry): boolean | null {
+  if (e.element) return e.element.muted
+  return e.memory ? e.memory.voice.muted : null
+}
+
+function entryPlay(e: OverlayEntry): void {
+  if (e.element) void e.element.play().catch(() => { /* user-driven, ignore */ })
+  else e.memory?.voice.play()
+}
+
+/** May take the entry out of the pool: sweep a copy. */
+function entryPause(e: OverlayEntry): void {
+  if (e.element) {
+    e.element.pause()
+    return
+  }
+  const memory = e.memory
+  if (!memory) return
+  if (memory.voice.pending()) {
+    // Handed to the mixer ahead of its start and not sounding yet: it goes back
+    // to waiting for its moment, or a resume would start it early.
+    removeOverlayEntry(e)
+    if (!e.layer && memory.dueSec != null) memoryAhead.push({ plan: memory.plan, dueSec: memory.dueSec })
+    return
+  }
+  memory.voice.pause()
+}
+
+function entrySetMuted(e: OverlayEntry, muted: boolean): void {
+  if (e.element) e.element.muted = muted
+  else e.memory?.voice.setMuted(muted)
+}
+
+/** AQU-2471: the players sounding — what the ceiling counts. A clip played
+ *  from memory has none. */
+function playerCount(): number {
+  let n = 0
+  for (const e of overlayPool) if (!e.memory) n++
+  return n
+}
+
+/** The player the ceiling pushes out first: the oldest layer, then the oldest. */
+function oldestPlayer(): OverlayEntry | undefined {
+  return overlayPool.find((e) => !e.memory && e.layer) ?? overlayPool.find((e) => !e.memory)
 }
 
 function disposeAllOverlays(): void {
@@ -687,6 +771,12 @@ export function setQueueRate(rate: number): void {
   if (currentAudio) currentAudio.playbackRate = rate
   for (const e of overlayPool) if (e.element) e.element.playbackRate = rate
   setProgress({ rate })
+  // AQU-2471: a clip from memory cannot change speed and keep its pitch, as a
+  // player does — each one sounding is handed to a player, at its place.
+  if ((rate || 1) !== 1) {
+    memoryAhead = []
+    for (const e of [...overlayPool]) if (e.memory) handMemoryToPlayer(e)
+  }
   aimTakeEdge()
 }
 
@@ -828,22 +918,7 @@ async function resolveAudioSrc(
     return { src: attachmentUrl, objectUrl: null, streaming: false, frontier: null, swapped: false }
   }
   if (!session.jwt) throw new Error("Sign in to play audio")
-  // Free classification: the attachment key IS `<id>.<ext>`, so equality with
-  // the cell's generated-voice selection marks eligibility — mic takes and
-  // source clips never match; server-side WAV voices short-circuit on ext.
-  const eligible = Boolean(
-    cell && `${parsed.audioId}.${parsed.ext}` === cell.selectedGeneratedVoiceAudioId,
-  )
-  const ext = await preferredPlaybackExt({
-    projectId,
-    fileId,
-    audioId: parsed.audioId,
-    attachmentExt: parsed.ext,
-    eligible,
-    getSyncToken: audioSyncTokenFetcherForSession(session),
-  })
-  const swapped = ext !== parsed.ext
-  const frontier = { audioId: parsed.audioId, ext }
+  const { frontier, swapped } = await playbackFrontier(parsed, projectId, fileId, session, cell)
   const cached = await audioCacheGet(frontier.audioId, frontier.ext)
   if (cached) {
     const url = URL.createObjectURL(
@@ -861,6 +936,33 @@ async function resolveAudioSrc(
   if (streamUrl) return { src: streamUrl, objectUrl: null, streaming: true, frontier, swapped }
   const url = await fetchFullBlobUrl(frontier, projectId, fileId, session, swapped)
   return { src: url, objectUrl: url, streaming: false, frontier, swapped }
+}
+
+/** Which clip playback fetches for an attachment: its own, or — the device
+ *  quality setting — a generated voice's lossless WAV twin. Shared by the
+ *  player's resolve and, AQU-2471, the bytes a clip played from memory decodes. */
+async function playbackFrontier(
+  parsed: { audioId: string; ext: string },
+  projectId: string,
+  fileId: string,
+  session: FrontierSession,
+  cell?: CellData,
+): Promise<{ frontier: { audioId: string; ext: string }; swapped: boolean }> {
+  // Free classification: the attachment key IS `<id>.<ext>`, so equality with
+  // the cell's generated-voice selection marks eligibility — mic takes and
+  // source clips never match; server-side WAV voices short-circuit on ext.
+  const eligible = Boolean(
+    cell && `${parsed.audioId}.${parsed.ext}` === cell.selectedGeneratedVoiceAudioId,
+  )
+  const ext = await preferredPlaybackExt({
+    projectId,
+    fileId,
+    audioId: parsed.audioId,
+    attachmentExt: parsed.ext,
+    eligible,
+    getSyncToken: audioSyncTokenFetcherForSession(session),
+  })
+  return { frontier: { audioId: parsed.audioId, ext }, swapped: ext !== parsed.ext }
 }
 
 /**
@@ -1255,7 +1357,12 @@ function progLayersSync(atSec: number): void {
     if (!entry.layer) continue
     const key = layerKey(entry)
     const l = due.get(key)
-    const el = entry.element
+    // AQU-2471: a layer from memory handed to the mixer just ahead of its start
+    // is not due yet — it stays while its place in the programme does.
+    if (!l && entry.memory?.voice.pending() && progLayerAt(key, entry.layer.startSec)) {
+      if (!playing) entryPause(entry)
+      continue
+    }
     // Gone from here, or moved (a drag, a head trim, its line re-flowing):
     // stop it; a moved one starts again at its new place below.
     if (!l || Math.abs(l.startSec - entry.layer.startSec) > 0.001) {
@@ -1264,13 +1371,14 @@ function progLayersSync(atSec: number): void {
     }
     due.delete(key)
     // At its own (live) tail trim: stop it now, not on a later tick.
-    if (el && el.currentTime >= l.window.end - DUB_ENDSTOP_EPS_SEC) {
+    const clipSec = entryClipSec(entry)
+    if (clipSec != null && clipSec >= l.window.end - DUB_ENDSTOP_EPS_SEC) {
       removeOverlayEntry(entry)
       continue
     }
-    if (!el) continue
-    if (playing && el.paused) void el.play().catch(() => { /* user-driven, ignore */ })
-    else if (!playing && !el.paused) el.pause()
+    if (!entrySounds(entry)) continue
+    if (playing && entryPaused(entry)) entryPlay(entry)
+    else if (!playing && !entryPaused(entry)) entryPause(entry)
   }
   if (playing) {
     // At the player ceiling a due layer waits for a player to come free rather
@@ -1278,41 +1386,74 @@ function progLayersSync(atSec: number): void {
     // next beat would fire again, round and round every 60 ms. The earliest
     // keep theirs (a music bed under the effects starts first); a waiting one
     // joins at its place when one ends. AQU-2471 (Sam, Nov 9): the ceiling is
-    // a safety limit (playerCeiling), no longer three players per track.
-    let room = playerCeiling() - overlayPool.length
+    // a safety limit (playerCeiling), no longer three players per track, and
+    // a layer in memory needs no player at all, so it never waits.
+    let room = playerCeiling() - playerCount()
     for (const l of due.values()) {
-      if (room <= 0) break
       if (progLayerFailed.has(layerKey(l))) continue
       const into = Math.max(0, atSec - l.startSec)
       if (into > 0 && l.endSec - atSec < Math.min(LAYER_TAIL_SEC, (l.endSec - l.startSec) / 2)) continue
-      room--
-      executeFire({
-        kind: "fire",
-        cellId: l.cellId,
-        slot: l.slot,
-        audioId: l.audioId,
-        url: l.url,
-        startAtClipSec: l.window.start + into,
-        stopAtClipSec: l.window.end,
-        exclusive: false,
-        layer: { startSec: l.startSec, clipStartSec: l.window.start },
-      })
+      const plan = layerFire(l, into)
+      if (!memoryBufferFor(plan, l.cell)) {
+        if (room <= 0) continue
+        room--
+      }
+      executeFire(plan)
     }
   }
   progStockLayers(atSec)
   progAimLayerTimer(atSec)
 }
 
+/** The fire that starts a layer `into` seconds past its start. */
+function layerFire(l: ProgLayerRef, into: number): FirePlan {
+  return {
+    kind: "fire",
+    cellId: l.cellId,
+    slot: l.slot,
+    audioId: l.audioId,
+    url: l.url,
+    startAtClipSec: l.window.start + into,
+    stopAtClipSec: l.window.end,
+    exclusive: false,
+    layer: { startSec: l.startSec, clipStartSec: l.window.start },
+  }
+}
+
+/** AQU-2471: is the layer `key` still placed at `startSec` in the programme? */
+function progLayerAt(key: string, startSec: number): boolean {
+  const { layers } = progLayers
+  for (let i = layerIndexAfter(progLayers, startSec - 0.001, /* orAt */ true); i < layers.length && layers[i].startSec <= startSec + 0.001; i++) {
+    if (layerKey(layers[i]) === key) return true
+  }
+  return false
+}
+
+/** AQU-2471: is this layer already in the pool, at its place — sounding, or
+ *  handed to the mixer ahead of its start? */
+function progLayerInPool(l: ProgLayerRef): boolean {
+  const key = layerKey(l)
+  return overlayPool.some((e) => e.layer && Math.abs(e.layer.startSec - l.startSec) <= 0.001 && layerKey(e) === key)
+}
+
 /** The next layers to start, made and loaded ahead of their turn (the same
- *  stash dubbing keeps a line's next takes in); every other let go. */
+ *  stash dubbing keeps a line's next takes in); every other let go.
+ *  AQU-2471: every short one starting in the next few seconds is decoded into
+ *  memory instead, and needs no player made ready once it is there. */
 function progStockLayers(atSec: number): void {
   const ctx = activeContext
   if (!ctx) return
   const wanted = new Set<string>()
   const { layers } = progLayers
-  for (let i = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC); i < layers.length && wanted.size < STOCK_AHEAD; i++) {
+  const from = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC)
+  for (let i = from; i < layers.length && layers[i].startSec <= atSec + DECODE_AHEAD_SEC; i++) {
+    if (!progLayerFailed.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx)
+  }
+  for (let i = from, n = 0; i < layers.length && n < STOCK_AHEAD; i++) {
     const l = layers[i]
     if (progLayerFailed.has(layerKey(l))) continue
+    n++
+    if (memoryBufferFor(layerFire(l, 0), l.cell)) continue
     wanted.add(stashKey(l.cellId, l.slot, l.audioId))
     stockDub({
       cellId: l.cellId, slot: l.slot, audioId: l.audioId, url: l.url,
@@ -1323,16 +1464,21 @@ function progStockLayers(atSec: number): void {
 }
 
 /** Aim a timer at the next layer's start, so it sounds then and not on the
- *  boundary check after it. Re-aimed from the live clock at every sync. */
+ *  boundary check after it. Re-aimed from the live clock at every sync.
+ *  AQU-2471: a layer in memory is woken MEMORY_LEAD_SEC before its start
+ *  instead, and handed to the mixer timed on the context clock. */
 function progAimLayerTimer(atSec: number): void {
   progClearLayerTimer()
   if (!progLayersMayPlay()) return
   const { layers } = progLayers
   let next: ProgLayerRef | undefined
   for (let i = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC); i < layers.length && !next; i++) {
-    if (!progLayerFailed.has(layerKey(layers[i]))) next = layers[i]
+    if (!progLayerFailed.has(layerKey(layers[i])) && !progLayerInPool(layers[i])) next = layers[i]
   }
   if (!next) return
+  const target = next
+  const fromMemory = memoryBufferFor(layerFire(target, 0), target.cell) != null
+  const wakeSec = fromMemory ? target.startSec - MEMORY_LEAD_SEC : target.startSec
   const rate = progress.rate || 1
   progLayerTimer = setTimeout(() => {
     progLayerTimer = null
@@ -1340,8 +1486,25 @@ function progAimLayerTimer(atSec: number): void {
     // Trust the timer over a clock that has only just ticked; one far behind
     // (a stall) re-aims instead.
     const live = progLiveSec()
-    progLayersSync(next.startSec - live <= 0.1 ? Math.max(live, next.startSec) : live)
-  }, Math.max(0, ((next.startSec - atSec) / rate) * 1000))
+    if (fromMemory) {
+      progScheduleMemoryLayers(live)
+      progAimLayerTimer(live)
+      return
+    }
+    progLayersSync(target.startSec - live <= 0.1 ? Math.max(live, target.startSec) : live)
+  }, Math.max(0, ((wakeSec - atSec) / rate) * 1000))
+}
+
+/** AQU-2471: every layer in memory that starts within MEMORY_LEAD_SEC of the
+ *  clock, handed to the mixer now to start on its own sample. */
+function progScheduleMemoryLayers(liveSec: number): void {
+  const { layers } = progLayers
+  const until = liveSec + MEMORY_LEAD_SEC + LAYER_EARLY_SEC
+  for (let i = layerIndexAfter(progLayers, liveSec + LAYER_EARLY_SEC); i < layers.length && layers[i].startSec <= until; i++) {
+    const l = layers[i]
+    if (progLayerFailed.has(layerKey(l)) || progLayerInPool(l)) continue
+    executeFire(layerFire(l, 0), { aheadOfSec: l.startSec })
+  }
 }
 
 /**
@@ -2027,7 +2190,7 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
     // preview that is sounding — it used to only record itself, and a take
     // playing in an expanded line's Recording tab went on over the timeline.
     claimActiveAudio(coordinatorController)
-    for (const e of overlayPool) if (e.element) void e.element.play().catch(() => { /* user-driven */ })
+    for (const e of overlayPool) entryPlay(e)
     setState({ kind: "playing", ...progStateCell() })
   }
   audio.onpause = () => {
@@ -2037,7 +2200,7 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
       return
     }
     if (audio.ended) return
-    for (const e of overlayPool) e.element?.pause()
+    for (const e of [...overlayPool]) entryPause(e)
     setState({ kind: "paused", ...progStateCell() })
   }
   audio.onended = () => {
@@ -2658,6 +2821,9 @@ export type TargetOverlayPlan =
     }
   | { kind: "arm"; cellId: string; dueSec: number; overlay: "keep" | "silence" }
 
+/** A plan that fires a clip. */
+type FirePlan = Extract<TargetOverlayPlan, { kind: "fire" }>
+
 /**
  * What the dub overlay pool should do when the master clock is at `masterSec`
  * on `index`. ADVANCE is additive — an overhanging previous dub keeps ringing
@@ -2831,7 +2997,7 @@ function armEarlyDub(): void {
 export function getDubDebugSnapshot(): {
   pendingDub: { cellId: string; slot: string; dueSec: number } | null
   pendingEarlyDub: { cellId: string; slot: string; dueSec: number } | null
-  pool: { cellId: string; slot: string; audioId: string; clipSec: number | null; muted: boolean }[]
+  pool: { cellId: string; slot: string; audioId: string; clipSec: number | null; muted: boolean; memory: boolean }[]
 } {
   return {
     // The dev seam keeps its singular shape — it is a debugging read, and the
@@ -2846,8 +3012,10 @@ export function getDubDebugSnapshot(): {
       // these two fields — the browser pass asserts on them directly.
       slot: e.slot,
       audioId: e.audioId,
-      clipSec: e.element ? e.element.currentTime : null,
-      muted: e.element ? e.element.muted : false,
+      clipSec: entryClipSec(e),
+      muted: entryMuted(e) ?? false,
+      // AQU-2471: played from memory, with no player of its own.
+      memory: e.memory != null,
     })),
   }
 }
@@ -2936,15 +3104,26 @@ function applyTargetOverlays(
 /** The fire body, callable WITHOUT touching `pendingDub` — the early-dub tick
  *  fires a LATER section's dub while the current section's own dub can still
  *  be legitimately armed; running it through applyTargetOverlay would clobber
- *  that arm. */
+ *  that arm.
+ *
+ *  AQU-2471 (Sam, Nov 9): a short clip already decoded plays from MEMORY, on
+ *  the mixer, with no player — so the ceiling never applies to it — and only a
+ *  clip that is not ready in memory, or does not qualify, takes a player as it
+ *  always did. `aheadOfSec`: the clip is being handed to the mixer just before
+ *  its start, which is that second on the master's clock. Such a fire is only
+ *  ever from memory; without its clip in memory it does nothing, and the clip
+ *  fires on a player at its moment, as before. */
 function executeFire(
-  plan: Extract<TargetOverlayPlan, { kind: "fire" }>,
-  opts?: { alreadySilenced?: boolean },
+  plan: FirePlan,
+  opts?: { alreadySilenced?: boolean; aheadOfSec?: number },
 ): void {
   const ctx = activeContext
   if (!ctx) return
   const cell = ctx.cells.find((c) => c.id === plan.cellId)
   if (!cell) return
+  const buffer = memoryBufferFor(plan, cell)
+  const ahead = opts?.aheadOfSec != null
+  if (ahead && !buffer) return
   // Seek semantics: only the landing section's dub sounds. The fan-out has
   // already done this once for the whole moment — see `applyTargetOverlays`.
   if (plan.exclusive && !opts?.alreadySilenced) disposeAllOverlays()
@@ -2957,14 +3136,20 @@ function executeFire(
   //
   // AQU-2252: a layer replaces only ITSELF — two pieces of one take on one
   // track are two layers, each where it was put, and may ring together.
+  // AQU-2471: so does a piece handed to the mixer ahead of its start, while
+  // the piece before it may still be playing out its last moment.
   const prior = overlayPool.find((e) =>
-    e.cellId === plan.cellId && e.slot === plan.slot && (plan.layer ? e.layer != null && e.audioId === plan.audioId : !e.layer),
+    e.cellId === plan.cellId && e.slot === plan.slot &&
+    (plan.layer ? e.layer != null && e.audioId === plan.audioId : !e.layer && (!ahead || e.audioId === plan.audioId)),
   )
   if (prior) removeOverlayEntry(prior)
   // At the player ceiling (AQU-2471: a safety limit, not a per-track
   // allowance) evict the OLDEST ringing dub — a layer before a line's own
-  // take, which the programme transport clocks the line by.
-  while (overlayPool.length >= playerCeiling()) removeOverlayEntry(overlayPool.find((e) => e.layer) ?? overlayPool[0])
+  // take, which the programme transport clocks the line by. A clip from
+  // memory takes no player, so it pushes nobody out.
+  if (!buffer) {
+    for (let oldest = oldestPlayer(); oldest && playerCount() >= playerCeiling(); oldest = oldestPlayer()) removeOverlayEntry(oldest)
+  }
   const entry: OverlayEntry = {
     cellId: plan.cellId,
     slot: plan.slot,
@@ -2973,6 +3158,20 @@ function executeFire(
     url: null,
     stopAtClipSec: plan.stopAtClipSec,
     ...(plan.layer ? { layer: { startSec: plan.layer.startSec } } : {}),
+  }
+  if (buffer) {
+    const started = startFromMemory(entry, plan, buffer, opts?.aheadOfSec ?? null)
+    if (started === "over") return
+    if (started === "started") {
+      overlayPool.push(entry)
+      // A player made ready for it while it decoded is not needed now.
+      disposeStashed(stashKey(plan.cellId, plan.slot, plan.audioId))
+      stockNextPiece(plan, cell, ctx)
+      return
+    }
+    // No context to play it on after all: a player, as before.
+    if (ahead) return
+    for (let oldest = oldestPlayer(); oldest && playerCount() >= playerCeiling(); oldest = oldestPlayer()) removeOverlayEntry(oldest)
   }
   overlayPool.push(entry)
   let startAtClipSec = plan.startAtClipSec
@@ -3080,6 +3279,242 @@ async function prepareDubClip(
   return { ...resolved, src: url, objectUrl: url, streaming: false }
 }
 
+// ── AQU-2471 (Sam, Nov 9): short clips played from memory ──────────────────
+// A take, an effect or a footstep — any clip of the pool whose played window
+// is MEMORY_CLIP_MAX_SEC or less — is decoded into memory ahead of its turn
+// (memory-clips.ts) and played from there, straight into the mixer, with no
+// player of its own: hundreds can sound at once, and each starts on its
+// planned sample. Its volume and fades, its trim end, its track's mute, pause,
+// resume, seeks and the main volume all apply to it as they do to a player.
+//
+// What stays on players, and why:
+//   - a LINE'S OWN TAKE following the recordings (progCueTarget): the
+//     programme transport clocks the line by its player — its readiness gate,
+//     its ticks, its end — see progMainEntry;
+//   - the source recording and the film, which are the masters, not the pool;
+//   - a clip over the threshold (a music bed: from memory, three minutes cost
+//     30–70 MB), or whose bytes cannot be fetched (not one of the app's clips);
+//   - and, so nothing ever goes silent, a clip not in memory by its moment, one
+//     the browser will not decode, and every clip at a speed other than 1×.
+//
+// ON TIME. While playback runs, the clips due in the next DECODE_AHEAD_SEC are
+// decoded; a timer wakes MEMORY_LEAD_SEC before each one's start and hands it
+// to the mixer then, timed on the context clock, so a late timer never makes
+// it late. A clip joined partway (a seek, a resume) starts at its offset into
+// the buffer.
+//
+// Exports do not come through here: they decode and mix offline
+// (lib/export/audio-assembly.ts), so nothing there changes.
+
+/** How far ahead of the clock short clips are decoded into memory. */
+const DECODE_AHEAD_SEC = 8
+/** How long before its start a clip in memory is handed to the mixer, timed on
+ *  the context clock: a timer that wakes late by less than this (a busy page)
+ *  still lands it on its sample. */
+const MEMORY_LEAD_SEC = 0.1
+
+/**
+ * Under a recording or a film: the clips in memory due in the next few
+ * seconds, each with the plan that fires it at its start. Recomputed with the
+ * made-ready players (stockUpcomingDubs); a clip leaves it when it is handed
+ * to the mixer, and comes back if a pause catches it before it sounds.
+ * Following the recordings the layers are scheduled from the programme
+ * instead (progAimLayerTimer).
+ */
+let memoryAhead: Array<{ plan: FirePlan; dueSec: number }> = []
+
+/** A clip of the pool that may be played from memory: its cache key and measured length. */
+function memoryClipFor(plan: { url: string; audioId: string; stopAtClipSec: number | null }, cell: CellData): { key: string; durationSec: number | null } | null {
+  // Only the app's own clips can be fetched as bytes; a stream or any other
+  // URL keeps its player.
+  const parsed = parseFrontierAudioUrl(plan.url)
+  if (!parsed) return null
+  const att = cell.attachments?.[plan.audioId]
+  if (!memoryWindowFits(att, plan.stopAtClipSec, null)) return null
+  // The quality setting can swap a generated voice for its lossless twin
+  // (resolveAudioSrc): a different clip in memory.
+  const swappable = `${parsed.audioId}.${parsed.ext}` === cell.selectedGeneratedVoiceAudioId
+  const ms = att?.durationMs
+  return {
+    key: swappable ? `${plan.url}|${getAudioQualityPref()}` : plan.url,
+    durationSec: ms != null && Number.isFinite(ms) && ms > 0 ? ms / 1000 : null,
+  }
+}
+
+/** Is the played window — trim start to trim end — MEMORY_CLIP_MAX_SEC or
+ *  less? A clip nobody has measured passes until its decoded length says. */
+function memoryWindowFits(
+  att: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null } | undefined,
+  stopAtClipSec: number | null,
+  decodedSec: number | null,
+): boolean {
+  const sec = (ms: number | null | undefined) => (ms != null && Number.isFinite(ms) ? ms / 1000 : null)
+  const start = sec(att?.trimStartMs) ?? 0
+  const end = stopAtClipSec ?? sec(att?.trimEndMs) ?? sec(att?.durationMs) ?? decodedSec
+  return end == null || end - start <= MEMORY_CLIP_MAX_SEC
+}
+
+/** The decoded clip this fire plays from memory, or null for a player: not in
+ *  memory (yet), over the threshold, or the transport at another speed. */
+function memoryBufferFor(plan: Pick<FirePlan, "url" | "audioId" | "stopAtClipSec">, cell: CellData): AudioBuffer | null {
+  if ((progress.rate || 1) !== 1) return null
+  const clip = memoryClipFor(plan, cell)
+  if (!clip) return null
+  const buffer = decodedClip(clip.key)
+  if (!buffer || !memoryWindowFits(cell.attachments?.[plan.audioId], plan.stopAtClipSec, buffer.duration)) return null
+  return buffer
+}
+
+/** Decode this clip into memory ahead of its turn, if it qualifies. */
+function decodeAhead(plan: Pick<FirePlan, "url" | "audioId" | "stopAtClipSec">, cell: CellData, ctx: PlayContext): void {
+  const clip = memoryClipFor(plan, cell)
+  if (!clip) return
+  void decodeClipAhead(clip.key, () => loadMemoryBytes(plan.url, cell, ctx), {
+    durationSec: clip.durationSec,
+    // In memory now: aim the timer that hands it to the mixer on time.
+    onDecoded: () => { if (activeContext === ctx) memoryClipLanded() },
+  })
+}
+
+/** The bytes a clip plays from: the device's cache, or a full download
+ *  written through to it — the ladder resolveAudioSrc climbs, without the
+ *  stream (a buffer needs every byte). */
+async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext): Promise<Uint8Array | null> {
+  const parsed = parseFrontierAudioUrl(url)
+  if (!parsed) return null
+  if (!ctx.session.jwt) throw new Error("Sign in to play audio")
+  const { frontier, swapped } = await playbackFrontier(parsed, ctx.projectId, cell.fileId, ctx.session, cell)
+  const cached = await audioCacheGet(frontier.audioId, frontier.ext)
+  if (cached) return cached
+  const bytes = await fetchCellAudio({
+    projectId: ctx.projectId,
+    fileId: cell.fileId,
+    audioId: frontier.audioId,
+    ext: frontier.ext,
+    getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
+  })
+  // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
+  if (!swapped) void audioCachePut(frontier.audioId, frontier.ext, bytes)
+  return bytes
+}
+
+/** A clip just landed in memory: re-aim whichever timer schedules clips. */
+function memoryClipLanded(): void {
+  if (timingMode === "audioFirst") {
+    if (progLayersMayPlay()) progAimLayerTimer(progLiveSec())
+    return
+  }
+  aimDueTimer()
+}
+
+/**
+ * Start (or cue, while the transport is paused) a fire from memory. With
+ * `aheadOfSec` it is handed to the mixer before its start: it starts on the
+ * context clock at the moment the master's clock reaches that second, or — a
+ * timer that woke late — joins it that much into the clip. "over": nothing of
+ * it is left to play.
+ */
+function startFromMemory(
+  entry: OverlayEntry,
+  plan: FirePlan,
+  buffer: AudioBuffer,
+  aheadOfSec: number | null,
+): "started" | "over" | "unavailable" {
+  const out = peekOutputContext()
+  if (!out) return "unavailable"
+  // The same test a player's autostart makes (wireOverlayElement).
+  const sounding = entry.layer
+    ? progLayersMayPlay()
+    : progRunning() || Boolean(currentAudio && !currentAudio.paused) || externalDubsRunning()
+  let clipSec = plan.startAtClipSec
+  let when: number | undefined
+  const clock = aheadOfSec != null && sounding
+    ? entry.layer ? { sec: progLiveSec(), rate: progress.rate || 1 } : memoryAheadClock()
+    : null
+  if (aheadOfSec != null && clock) {
+    const leadSec = (aheadOfSec - clock.sec) / (clock.rate || 1)
+    if (leadSec > 0) when = out.currentTime + Math.min(leadSec, 1)
+    else clipSec += -leadSec * (clock.rate || 1)
+  } else {
+    // Fired at its moment: a layer joins where its line is by now.
+    clipSec = layerJoinSec(plan, clipSec)
+  }
+  if (plan.stopAtClipSec != null && clipSec >= plan.stopAtClipSec - DUB_ENDSTOP_EPS_SEC) return "over"
+  const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
+  const voice = createMemoryVoice({
+    buffer,
+    trackKey: entry.slot,
+    level: clipLevelOf(att),
+    atSec: clipSec,
+    stopAtSec: plan.stopAtClipSec,
+    muted: !slotAudible(audibility, entry.slot),
+  })
+  if (!voice) return "unavailable"
+  entry.memory = { voice, plan, dueSec: when != null ? aheadOfSec : null }
+  voice.onended = () => {
+    removeOverlayEntry(entry)
+    progOnTargetFinished(entry, "ended")
+  }
+  if (sounding) voice.play(when)
+  return "started"
+}
+
+/**
+ * The master's clock, when the clips in `memoryAhead` are timed on it: a
+ * film's, or a recording's, whose seconds are the file's. A line's take
+ * playing as the master (a line with no recording under it) runs on its own
+ * clock from 0, which no take on the file's clock can be timed against — so
+ * nothing is handed to the mixer ahead on it, and its clips fire at their
+ * moment, from memory when they are there.
+ */
+function memoryAheadClock(): { sec: number; rate: number } | null {
+  const clock = liveDubClock()
+  if (!clock || externalDubs) return clock
+  return queueClockIsFileTime(activeContext?.cells[currentIndex]) ? clock : null
+}
+
+/**
+ * The speed moved off 1×: a clip sounding from memory is handed to a player at
+ * its place, which keeps its pitch as it changes speed. One not sounding yet
+ * just goes: it fires on a player at its moment.
+ */
+function handMemoryToPlayer(entry: OverlayEntry): void {
+  const memory = entry.memory
+  if (!memory) return
+  if (memory.voice.pending()) {
+    removeOverlayEntry(entry)
+    return
+  }
+  const at = memory.voice.positionSec()
+  removeOverlayEntry(entry)
+  executeFire({ ...memory.plan, startAtClipSec: at, exclusive: false })
+}
+
+/**
+ * Under a recording or a film: hand every clip in memory due within
+ * MEMORY_LEAD_SEC to the mixer now, timed to start on its own sample. Fired by
+ * the same planner at the same second as a player would be, so it is the same
+ * piece, joined at the same place, with the same end.
+ */
+function scheduleMemoryAhead(): void {
+  const clock = memoryAheadClock()
+  if (!clock || memoryAhead.length === 0) return
+  const sounding = soundingKeys()
+  const keep: typeof memoryAhead = []
+  for (const m of memoryAhead) {
+    const leadSec = m.dueSec - clock.sec
+    if (leadSec > MEMORY_LEAD_SEC + DUE_EARLY_SEC) {
+      keep.push(m)
+      continue
+    }
+    // Already gone by: its own tick fires it, joined late, as it always did.
+    if (leadSec < -DUE_EARLY_SEC) continue
+    if (sounding.has(overlayPieceKey(m.plan.cellId, m.plan.slot, m.plan.audioId))) continue
+    executeFire(m.plan, { aheadOfSec: m.dueSec })
+  }
+  memoryAhead = keep
+}
+
 // ── AQU-1767: the next piece, made ready while this one plays ───────────────
 // A dub's player is made when the dub is due, and a fresh element takes time to
 // sound — about a fifth of a second in Safari — so the piece after a cut began
@@ -3119,6 +3554,10 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   // Following the recordings a line's own take has its own prefetch
   // (progPrefetchNext); only a layer is made ready here (AQU-2252).
   if (timingMode === "audioFirst" && !next.layer) return
+  // AQU-2471: a short clip is decoded into memory instead, and once it is
+  // there it needs no player made ready for it.
+  decodeAhead(next, cell, ctx)
+  if (memoryBufferFor(next, cell)) return
   const key = stashKey(next.cellId, next.slot, next.audioId)
   const had = dubStash.get(key)
   if (had && had.stopAtClipSec === next.stopAtClipSec) {
@@ -3184,6 +3623,7 @@ function disposeStashed(key: string): void {
 
 function disposeDubStash(): void {
   for (const key of [...dubStash.keys()]) disposeStashed(key)
+  memoryAhead = []
   clearDueTimer()
 }
 
@@ -3203,6 +3643,35 @@ function disposeDubStash(): void {
 const STOCK_AHEAD = 2
 const NO_SOUNDING: ReadonlySet<string> = new Set()
 
+/** A take (or piece) still to start on one track, and — AQU-2471 — the plan
+ *  that fires it at its start, for a clip played from memory. */
+type UpcomingDub = DubStock & { dueSec: number; plan: FirePlan | null }
+
+/** Every take (or piece) on one track that starts after `atSec`, soonest first. */
+function upcomingDubs(
+  cells: CellData[],
+  atSec: number,
+  opts?: TargetOverlayOptions & { slot?: string },
+): UpcomingDub[] {
+  const slot = opts?.slot ?? RECORDING_SLOT
+  const upcoming: UpcomingDub[] = []
+  for (let i = 0; i < cells.length; i++) {
+    const now = planTargetOverlay(cells, i, NO_SOUNDING, "advance", atSec, opts)
+    if (now.kind === "arm") {
+      const due = planTargetOverlay(cells, i, NO_SOUNDING, "advance", now.dueSec, opts)
+      if (due.kind !== "fire") continue
+      const { cellId, audioId, url, startAtClipSec, stopAtClipSec } = due
+      upcoming.push({ cellId, slot, audioId, url, startAtClipSec, stopAtClipSec, dueSec: now.dueSec, plan: due })
+    } else if (now.kind === "fire" && now.nextPiece && now.nextDueSec != null) {
+      // Sounding now: its next piece is what this line starts next.
+      const due = planTargetOverlay(cells, i, NO_SOUNDING, "advance", now.nextDueSec, opts)
+      const plan = due.kind === "fire" && due.audioId === now.nextPiece.audioId ? due : null
+      upcoming.push({ cellId: now.cellId, slot, ...now.nextPiece, dueSec: now.nextDueSec, plan })
+    }
+  }
+  return upcoming.sort((a, b) => a.dueSec - b.dueSec)
+}
+
 /**
  * The takes (or pieces) on one track that start next after `atSec`, soonest
  * first, at most STOCK_AHEAD. Asked of the same planner that fires them, at
@@ -3214,36 +3683,36 @@ export function planUpcomingDubs(
   atSec: number,
   opts?: TargetOverlayOptions & { slot?: string },
 ): Array<DubStock & { dueSec: number }> {
-  const slot = opts?.slot ?? RECORDING_SLOT
-  const upcoming: Array<DubStock & { dueSec: number }> = []
-  for (let i = 0; i < cells.length; i++) {
-    const now = planTargetOverlay(cells, i, NO_SOUNDING, "advance", atSec, opts)
-    if (now.kind === "arm") {
-      const due = planTargetOverlay(cells, i, NO_SOUNDING, "advance", now.dueSec, opts)
-      if (due.kind !== "fire") continue
-      const { cellId, audioId, url, startAtClipSec, stopAtClipSec } = due
-      upcoming.push({ cellId, slot, audioId, url, startAtClipSec, stopAtClipSec, dueSec: now.dueSec })
-    } else if (now.kind === "fire" && now.nextPiece && now.nextDueSec != null) {
-      // Sounding now: its next piece is what this line starts next.
-      upcoming.push({ cellId: now.cellId, slot, ...now.nextPiece, dueSec: now.nextDueSec })
-    }
-  }
-  return upcoming.sort((a, b) => a.dueSec - b.dueSec).slice(0, STOCK_AHEAD)
+  return upcomingDubs(cells, atSec, opts).slice(0, STOCK_AHEAD).map(({ plan: _plan, ...stock }) => stock)
 }
 
-/** Keep each track's next takes made and loaded; let go of every other. */
+/** Keep each track's next takes made and loaded; let go of every other.
+ *  AQU-2471: and every short clip due in the next DECODE_AHEAD_SEC decoded
+ *  into memory — one that is there needs no player made ready, and is handed
+ *  to the mixer just before its start (scheduleMemoryAhead). */
 function stockUpcomingDubs(cells: CellData[], atSec: number, opts?: TargetOverlayOptions): void {
   const ctx = activeContext
   if (!ctx || timingMode === "audioFirst" || !Number.isFinite(atSec)) return
   const wanted = new Set<string>()
+  const ahead: typeof memoryAhead = []
+  const byId = new Map(cells.map((c) => [c.id, c]))
   for (const slot of targetSlots) {
-    for (const next of planUpcomingDubs(cells, atSec, { ...opts, slot })) {
-      const cell = cells.find((c) => c.id === next.cellId)
-      if (!cell) continue
+    const upcoming = upcomingDubs(cells, atSec, { ...opts, slot })
+    for (const next of upcoming) {
+      if (next.dueSec - atSec > DECODE_AHEAD_SEC) break
+      const cell = byId.get(next.cellId)
+      if (!cell || !next.plan) continue
+      decodeAhead(next.plan, cell, ctx)
+      ahead.push({ plan: next.plan, dueSec: next.dueSec })
+    }
+    for (const next of upcoming.slice(0, STOCK_AHEAD)) {
+      const cell = byId.get(next.cellId)
+      if (!cell || memoryBufferFor(next, cell)) continue
       wanted.add(stashKey(next.cellId, next.slot, next.audioId))
       stockDub(next, cell, ctx)
     }
   }
+  memoryAhead = ahead
   for (const key of [...dubStash.keys()]) if (!wanted.has(key)) disposeStashed(key)
 }
 
@@ -3285,7 +3754,9 @@ function liveDubClock(): { sec: number; rate: number } | null {
   return { sec: currentAudio.currentTime, rate: currentAudio.playbackRate || 1 }
 }
 
-/** Aim the timer at the soonest made-ready take still ahead of the clock. */
+/** Aim the timer at the soonest made-ready take still ahead of the clock.
+ *  AQU-2471: or MEMORY_LEAD_SEC before the soonest clip in memory, which is
+ *  then handed to the mixer timed on the context clock (scheduleMemoryAhead). */
 function aimDueTimer(): void {
   clearDueTimer()
   const clock = liveDubClock()
@@ -3296,12 +3767,26 @@ function aimDueTimer(): void {
       soonest = stash.dueSec
     }
   }
-  if (!Number.isFinite(soonest)) return
+  let memorySec = Infinity
+  const cells = activeContext?.cells ?? []
+  for (const m of memoryAheadClock() ? memoryAhead : []) {
+    if (m.dueSec <= clock.sec || m.dueSec >= memorySec) continue
+    const cell = cells.find((c) => c.id === m.plan.cellId)
+    if (cell && memoryBufferFor(m.plan, cell)) memorySec = m.dueSec
+  }
+  const forMemory = memorySec - MEMORY_LEAD_SEC < soonest
+  const wakeSec = forMemory ? memorySec - MEMORY_LEAD_SEC : soonest
+  if (!Number.isFinite(wakeSec)) return
   const dueSec = soonest
   dueTimer = setTimeout(() => {
     dueTimer = null
+    if (forMemory) {
+      scheduleMemoryAhead()
+      aimDueTimer()
+      return
+    }
     fireDueAt(dueSec)
-  }, Math.max(0, ((dueSec - clock.sec) / clock.rate) * 1000))
+  }, Math.max(0, ((wakeSec - clock.sec) / clock.rate) * 1000))
 }
 
 function fireDueAt(dueSec: number): void {
@@ -4004,16 +4489,14 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // playing in an expanded line's Recording tab went on over the timeline.
     claimActiveAudio(coordinatorController)
     // The dub overlays ride the master's transport (rounds 5-7).
-    for (const e of overlayPool) {
-      if (e.element) void e.element.play().catch(() => { /* user-driven, ignore */ })
-    }
+    for (const e of overlayPool) entryPlay(e)
     setState({ kind: "playing", ...stateCell() })
     aimDueTimer()
     aimTakeEdge()
   }
   audio.onpause = () => {
     if (seq !== currentSeq) return
-    for (const e of overlayPool) e.element?.pause()
+    for (const e of [...overlayPool]) entryPause(e)
     clearDueTimer()
     clearTakeEdge()
     if (audio.ended) return
@@ -4318,7 +4801,7 @@ export function pauseQueue(): void {
         clearTimeout(progGate.timer)
         progGate.timer = null
       }
-      for (const e of overlayPool) if (e.layer) e.element?.pause()
+      for (const e of [...overlayPool]) if (e.layer) entryPause(e)
       setState({ kind: "paused", ...progStateCell() })
       return
     }
@@ -4331,7 +4814,7 @@ export function pauseQueue(): void {
     // The source may already be quiet (its part of the verse is over) while
     // the dub carries on — pause BOTH, then say so once.
     progQuiet(currentAudio)
-    for (const e of overlayPool) e.element?.pause()
+    for (const e of [...overlayPool]) entryPause(e)
     setState({ kind: "paused", ...progStateCell() })
     return
   }
@@ -4694,10 +5177,9 @@ export function setExternalDubsPlaying(playing: boolean): void {
   externalDubs.playing = playing
   if (playing) externalDubs.restock = true
   else clearDueTimer()
-  for (const entry of overlayPool) {
-    if (!entry.element) continue
-    if (playing) void entry.element.play().catch(() => { /* user-driven, ignore */ })
-    else entry.element.pause()
+  for (const entry of [...overlayPool]) {
+    if (playing) entryPlay(entry)
+    else entryPause(entry)
   }
 }
 
@@ -4754,7 +5236,7 @@ export function tickExternalDubs(sec: number): void {
 export function getExternalDubsSnapshot(): {
   driving: boolean
   playing: boolean
-  pool: { cellId: string; audioId: string; paused: boolean | null; muted: boolean | null }[]
+  pool: { cellId: string; audioId: string; paused: boolean | null; muted: boolean | null; memory: boolean }[]
 } {
   return {
     driving: externalDubs != null,
@@ -4762,8 +5244,9 @@ export function getExternalDubsSnapshot(): {
     pool: overlayPool.map((e) => ({
       cellId: e.cellId,
       audioId: e.audioId,
-      paused: e.element ? e.element.paused : null,
-      muted: e.element ? e.element.muted : null,
+      paused: entrySounds(e) ? entryPaused(e) : null,
+      muted: entryMuted(e),
+      memory: e.memory != null,
     })),
   }
 }

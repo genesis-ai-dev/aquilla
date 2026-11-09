@@ -1,0 +1,171 @@
+// AQU-2489 (Sam, Nov 9): writing an M4A through the browser's AAC encoder.
+//
+// Node has no AudioEncoder, so these run against a stand-in (see
+// `fakeAudioCodecs`). They prove everything AROUND the codec: the question put
+// to the browser, the "this browser can't" answer, what the encoder is fed,
+// that every frame it returns is in the file, and what a failure looks like.
+// Whether a real browser's AAC sounds right can only be checked in a browser.
+
+import { describe, it, expect } from "vitest"
+import type { M4aFileFormat } from "./formats"
+import { browserAudioCodecs, m4aWriteSupport, openM4aWriter } from "./m4a-writer"
+import { be32, fakeAudioCodecs, inChunks, memorySink, mp4Boxes, mp4Find, noise, sine } from "./__test__/helpers"
+
+const MONO: M4aFileFormat = { container: "m4a", sampleRate: 48000, channels: 1, bitrate: 96_000 }
+const STEREO: M4aFileFormat = { container: "m4a", sampleRate: 48000, channels: 2, bitrate: 128_000 }
+
+describe("can this browser write M4A?", () => {
+  it("Node has no audio encoder, and says so instead of throwing", async () => {
+    expect(browserAudioCodecs()).toBeNull()
+    expect(await m4aWriteSupport(MONO)).toEqual({ canWrite: false, reason: "no-audio-encoder" })
+  })
+
+  it("asks the browser about exactly the file it would write: AAC-LC, the rate, the channels, the bit rate", async () => {
+    const { codecs, log } = fakeAudioCodecs()
+    expect(await m4aWriteSupport(STEREO, codecs)).toEqual({ canWrite: true })
+    expect(log.asked).toEqual([{ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 }])
+  })
+
+  it("an encoder with no AAC (Firefox, Linux) is a plain 'no', whether it answers or throws", async () => {
+    expect(await m4aWriteSupport(MONO, fakeAudioCodecs({ supported: false }).codecs)).toEqual({
+      canWrite: false,
+      reason: "no-aac-encoder",
+    })
+    expect(await m4aWriteSupport(MONO, fakeAudioCodecs({ supportThrows: true }).codecs)).toEqual({
+      canWrite: false,
+      reason: "no-aac-encoder",
+    })
+  })
+
+  it("opening a file a browser cannot write is refused before anything is written", async () => {
+    for (const codecs of [null, fakeAudioCodecs({ supported: false }).codecs]) {
+      const sink = memorySink()
+      await expect(openM4aWriter(MONO, sink, { codecs })).rejects.toMatchObject({
+        name: "AudioFormatError",
+        code: "cannot-write",
+      })
+      expect(sink.bytes().length).toBe(0)
+    }
+  })
+})
+
+async function writeM4a(format: M4aFileFormat, chunks: readonly (readonly Float32Array[])[], options: Parameters<typeof fakeAudioCodecs>[0] = {}) {
+  const fake = fakeAudioCodecs(options)
+  const sink = memorySink()
+  const writer = await openM4aWriter(format, sink, { codecs: fake.codecs })
+  for (const chunk of chunks) await writer.write(chunk)
+  const result = await writer.close()
+  return { bytes: sink.bytes(), result, log: fake.log }
+}
+
+describe("M4A writer", () => {
+  it("feeds the encoder a tenth of a second at a time, in order, and lets go of each piece", async () => {
+    const audio = noise(48_000 + 100, 21)
+    const { log } = await writeM4a(MONO, [[audio]])
+    expect(log.configured).toEqual([{ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 96_000 }])
+    expect(log.fed.map((f) => f.frames)).toEqual([...Array<number>(10).fill(4800), 100])
+    expect(log.fed.every((f) => f.format === "f32-planar" && f.sampleRate === 48000 && f.channels === 1 && f.closed)).toBe(true)
+    expect(log.fed.map((f) => f.timestamp).slice(0, 3)).toEqual([0, 100_000, 200_000])
+    // Put back together, what the encoder was given is the audio.
+    const joined = new Float32Array(audio.length)
+    let at = 0
+    for (const f of log.fed) {
+      joined.set(f.planes[0]!, at)
+      at += f.frames
+    }
+    expect(joined).toEqual(audio)
+  })
+
+  it("one stream into a stereo file goes to both channels; two go left and right", async () => {
+    const left = sine(440, 48000, 4800, 0.5)
+    const right = sine(880, 48000, 4800, 0.25)
+    const dual = await writeM4a(STEREO, [[left]])
+    expect(dual.log.fed[0]!.channels).toBe(2)
+    expect(dual.log.fed[0]!.planes[0]).toEqual(left)
+    expect(dual.log.fed[0]!.planes[1]).toEqual(left)
+    const real = await writeM4a(STEREO, [[left, right]])
+    expect(real.log.fed[0]!.planes[0]).toEqual(left)
+    expect(real.log.fed[0]!.planes[1]).toEqual(right)
+  })
+
+  it("every frame the encoder hands back is in the file, in order, and in its index", async () => {
+    const { bytes, result, log } = await writeM4a(MONO, [[noise(48_000, 5)]])
+    // 48,000 samples is 46 full AAC frames and one part-frame the encoder pads.
+    expect(log.frames.length).toBe(47)
+    expect(result).toEqual({ frames: 48_000, byteLength: bytes.length })
+    const [, mdat] = mp4Boxes(bytes)
+    expect([...mdat!.body]).toEqual(log.frames.flatMap((f) => [...f]))
+    const stsz = mp4Find(bytes, "moov/trak/mdia/minf/stbl/stsz").body
+    expect(Array.from({ length: 47 }, (_, i) => be32(stsz, 12 + i * 4))).toEqual(log.frames.map((f) => f.length))
+    expect(log.encoderState()).toBe("closed")
+  })
+
+  it("written in uneven pieces is the same file as written at once", async () => {
+    const left = noise(30_011, 3)
+    const right = noise(30_011, 4)
+    const whole = await writeM4a(STEREO, [[left, right]])
+    const l = inChunks(left, [1, 7, 480, 4096, 333, 5000])
+    const r = inChunks(right, [1, 7, 480, 4096, 333, 5000])
+    const pieces = await writeM4a(STEREO, l.map((chunk, i) => [chunk, r[i]!]))
+    expect(pieces.bytes).toEqual(whole.bytes)
+  })
+
+  it("the encoder's own description of the audio goes into the file; without one, the standard one does", async () => {
+    const find = (bytes: Uint8Array, wanted: number[]) =>
+      [...bytes].some((_, i) => wanted.every((b, k) => bytes[i + k] === b))
+    const own = await writeM4a(MONO, [[noise(2048)]], { description: new Uint8Array([0x11, 0x88, 0x56, 0xe5]) })
+    expect(find(own.bytes, [0x05, 4, 0x11, 0x88, 0x56, 0xe5])).toBe(true)
+    const none = await writeM4a(STEREO, [[noise(2048)]], { description: null })
+    expect(find(none.bytes, [0x05, 2, 0x11, 0x90])).toBe(true)
+  })
+
+  it("an encoder that fails part-way stops the export with a clear error", async () => {
+    const fake = fakeAudioCodecs({ failAfterFrames: 10 })
+    const writer = await openM4aWriter(MONO, memorySink(), { codecs: fake.codecs })
+    const outcome = await (async () => {
+      for (let i = 0; i < 20; i += 1) await writer.write([noise(4800, i)])
+      return writer.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ name: "AudioFormatError", code: "encode-failed" })
+    expect((outcome as Error).message).toMatch(/gave up/)
+    // And it stays stopped.
+    await expect(writer.write([noise(10)])).rejects.toMatchObject({ code: "encode-failed" })
+    writer.abort()
+    expect(fake.log.encoderState()).toBe("closed")
+  })
+
+  it("the size limit is reported as too large, from whichever call comes next", async () => {
+    const fake = fakeAudioCodecs()
+    const writer = await openM4aWriter(MONO, memorySink(), { codecs: fake.codecs, sizeLimit: 36 + 40 })
+    const outcome = await (async () => {
+      for (let i = 0; i < 20; i += 1) await writer.write([noise(4800, i)])
+      return writer.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ name: "AudioFormatError", code: "too-large" })
+  })
+
+  it("a slow encoder is waited for: its queue stays short however much audio is handed over at once", async () => {
+    // Six seconds in one write is 60 pieces; without waiting they would all queue.
+    const { log, result } = await writeM4a(MONO, [[noise(48_000 * 6, 8)]], { slowMs: 1 })
+    expect(log.fed.length).toBe(60)
+    expect(log.maxQueued).toBeLessThanOrEqual(17)
+    expect(log.maxQueued).toBeGreaterThan(10)
+    expect(result.frames).toBe(48_000 * 6)
+    expect(log.frames.length).toBe(Math.ceil((48_000 * 6) / 1024))
+  })
+
+  it("wrong channel counts and writes after the end are refused", async () => {
+    const writer = await openM4aWriter(MONO, memorySink(), { codecs: fakeAudioCodecs().codecs })
+    await expect(writer.write([noise(10), noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+    await writer.close()
+    await expect(writer.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  it("abort lets go of the browser's encoder", async () => {
+    const fake = fakeAudioCodecs()
+    const writer = await openM4aWriter(MONO, memorySink(), { codecs: fake.codecs })
+    await writer.write([noise(4800)])
+    writer.abort()
+    expect(fake.log.encoderState()).toBe("closed")
+  })
+})

@@ -1,0 +1,231 @@
+// AQU-2489 (Sam, Nov 9): an M4A written with the browser's own AAC encoder.
+//
+// WHY M4A AND NOT MP3. No browser can write MP3: WebCodecs has no MP3 encoder
+// anywhere (MDN's codec table lists 0%). The only way to make one is to ship
+// LAME, and LAME is LGPL; every package that goes into the app's bundle today
+// is MIT/Apache/BSD-style, so that would be a first, for a format with no
+// advantage on a phone. AAC, on the other hand, is already inside Chrome and
+// Edge (on Windows and macOS) and Safari 26 (Mac, iPhone, iPad): the encoder
+// is the operating system's, so it costs the bundle nothing, is fast, and is
+// licensed by whoever shipped the browser.
+//
+// WHERE IT CANNOT BE WRITTEN. Firefox has no AAC encoder on any system, no
+// browser has one on desktop Linux, and Safari before 26 has no audio encoder
+// at all. There is no fallback for those on purpose (a bundled AAC encoder is
+// the same licence question as LAME, plus AAC's patents). The check below
+// asks the browser itself, and a browser that cannot is told so before a byte
+// is written.
+
+import { AudioFormatError } from "./errors"
+import type { M4aFileFormat } from "./formats"
+import { M4A_SIZE_LIMIT, openM4aMuxer } from "./m4a-muxer"
+import type { ByteSink } from "./sink"
+
+/** The two WebCodecs classes this uses. Passed in by tests; the browser's own
+ *  otherwise. */
+export interface AudioCodecs {
+  AudioEncoder: typeof AudioEncoder
+  AudioData: typeof AudioData
+}
+
+/** This browser's audio encoder, or null when it has none (Safari before 26,
+ *  Firefox for Android, Node). */
+export function browserAudioCodecs(): AudioCodecs | null {
+  const g = globalThis as unknown as Partial<AudioCodecs>
+  return typeof g.AudioEncoder === "function" && typeof g.AudioData === "function"
+    ? { AudioEncoder: g.AudioEncoder, AudioData: g.AudioData }
+    : null
+}
+
+export type CannotWriteReason =
+  /** The browser has no audio encoder at all. */
+  | "no-audio-encoder"
+  /** It has one, but not for AAC (Firefox; any browser on Linux). */
+  | "no-aac-encoder"
+
+export type WriteSupport = { canWrite: true } | { canWrite: false; reason: CannotWriteReason }
+
+/** "mp4a.40.2" is AAC-LC, the plain kind every player has. */
+function encoderConfig(format: M4aFileFormat): AudioEncoderConfig {
+  return {
+    codec: "mp4a.40.2",
+    sampleRate: format.sampleRate,
+    numberOfChannels: format.channels,
+    bitrate: format.bitrate,
+  }
+}
+
+/** Ask the browser whether it can write this M4A. Never throws. */
+export async function m4aWriteSupport(
+  format: M4aFileFormat,
+  codecs: AudioCodecs | null = browserAudioCodecs(),
+): Promise<WriteSupport> {
+  if (!codecs) return { canWrite: false, reason: "no-audio-encoder" }
+  try {
+    const answer = await codecs.AudioEncoder.isConfigSupported(encoderConfig(format))
+    return answer.supported === true ? { canWrite: true } : { canWrite: false, reason: "no-aac-encoder" }
+  } catch {
+    return { canWrite: false, reason: "no-aac-encoder" }
+  }
+}
+
+/** Samples handed to the encoder at a time: a tenth of a second, as
+ *  `opus-encode.ts` does. The encoder copies each piece, so this is what keeps
+ *  its queue small. */
+const ENCODE_BLOCK_SECONDS = 0.1
+
+/** Pieces the encoder may have waiting before more are held back. */
+const MAX_QUEUED = 16
+
+export interface M4aWriter {
+  /** Add audio at the file's own rate: one array per channel, or a single
+   *  array, which a stereo file gets on both channels. */
+  write(streams: readonly Float32Array[]): Promise<void>
+  close(): Promise<{ frames: number; byteLength: number }>
+  /** Give up: release the encoder. The file is not finished. */
+  abort(): void
+}
+
+export async function openM4aWriter(
+  format: M4aFileFormat,
+  sink: ByteSink,
+  options: { codecs?: AudioCodecs | null; sizeLimit?: number } = {},
+): Promise<M4aWriter> {
+  const codecs = options.codecs === undefined ? browserAudioCodecs() : options.codecs
+  const support = await m4aWriteSupport(format, codecs)
+  if (!codecs || !support.canWrite) {
+    throw new AudioFormatError("cannot-write", "audio-format: this browser cannot write M4A (AAC) files")
+  }
+
+  const muxer = await openM4aMuxer(sink, format, { sizeLimit: options.sizeLimit ?? M4A_SIZE_LIMIT })
+  let failure: AudioFormatError | null = null
+  let frames = 0
+  let ended = false
+
+  const fail = (error: unknown): void => {
+    if (failure) return
+    failure =
+      error instanceof AudioFormatError
+        ? error
+        : new AudioFormatError(
+            "encode-failed",
+            `audio-format: the browser's AAC encoder failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+  }
+
+  const encoder = new codecs.AudioEncoder({
+    output: (chunk, metadata) => {
+      // Runs outside any caller's stack, so nothing may escape it: a refusal
+      // here (the size limit) is kept and thrown from the next write or close.
+      if (failure) return
+      const description = metadata?.decoderConfig?.description
+      if (description) {
+        muxer.setDecoderConfig(
+          ArrayBuffer.isView(description)
+            ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+            : new Uint8Array(description),
+        )
+      }
+      const frame = new Uint8Array(chunk.byteLength)
+      chunk.copyTo(frame)
+      if (frame.byteLength === 0) return
+      try {
+        muxer.addFrame(frame)
+      } catch (error) {
+        fail(error)
+      }
+    },
+    error: fail,
+  })
+  encoder.configure(encoderConfig(format))
+
+  const blockFrames = Math.max(1, Math.round(format.sampleRate * ENCODE_BLOCK_SECONDS))
+
+  /** Wait until the encoder has worked through some of what it was given. */
+  const encoderHasRoom = async (): Promise<void> => {
+    while (!failure && encoder.encodeQueueSize > MAX_QUEUED) {
+      await new Promise<void>((resolve) => {
+        // Whichever comes first: the encoder says it took one, or a short
+        // wait, so a missed event can never stall an export.
+        const timer = setTimeout(done, 50)
+        function done() {
+          clearTimeout(timer)
+          encoder.removeEventListener("dequeue", done)
+          resolve()
+        }
+        encoder.addEventListener("dequeue", done)
+      })
+    }
+  }
+
+  const stop = (): void => {
+    ended = true
+    if (encoder.state !== "closed") encoder.close()
+  }
+
+  return {
+    async write(streams) {
+      if (ended) throw new AudioFormatError("bad-input", "audio-format: write after close")
+      if (failure) throw failure
+      if (streams.length !== 1 && streams.length !== format.channels) {
+        throw new AudioFormatError(
+          "bad-input",
+          `audio-format: a ${format.channels}-channel M4A was given ${streams.length} channels`,
+        )
+      }
+      const count = streams[0]!.length
+      for (const s of streams) {
+        if (s.length !== count) throw new AudioFormatError("bad-input", "audio-format: channels differ in length")
+      }
+
+      for (let from = 0; from < count; from += blockFrames) {
+        const length = Math.min(blockFrames, count - from)
+        // "Planar": the whole of channel 1, then the whole of channel 2.
+        const planes = new Float32Array(length * format.channels)
+        for (let c = 0; c < format.channels; c += 1) {
+          planes.set((streams[c] ?? streams[0]!).subarray(from, from + length), c * length)
+        }
+        try {
+          const data = new codecs.AudioData({
+            format: "f32-planar",
+            sampleRate: format.sampleRate,
+            numberOfFrames: length,
+            numberOfChannels: format.channels,
+            timestamp: Math.round((frames / format.sampleRate) * 1_000_000),
+            data: planes,
+          })
+          encoder.encode(data)
+          data.close()
+        } catch (error) {
+          fail(error)
+        }
+        if (failure) throw failure
+        frames += length
+        await encoderHasRoom()
+        await muxer.settled()
+      }
+      if (failure) throw failure
+    },
+
+    async close() {
+      if (ended) throw new AudioFormatError("bad-input", "audio-format: closed twice")
+      if (failure) {
+        stop()
+        throw failure
+      }
+      try {
+        await encoder.flush()
+      } catch (error) {
+        fail(error)
+      }
+      stop()
+      if (failure) throw failure
+      const { byteLength } = await muxer.close()
+      return { frames, byteLength }
+    },
+
+    abort() {
+      stop()
+    },
+  }
+}

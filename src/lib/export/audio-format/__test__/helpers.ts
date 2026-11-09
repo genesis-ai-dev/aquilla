@@ -170,3 +170,195 @@ export function coreAudioAacFrames(wav: Uint8Array, bitrate: number): { frames: 
     return { frames, sampleRateIndex, channels }
   })
 }
+
+// ---------------------------------------------------------------------------
+// MP4 boxes, read back.
+// ---------------------------------------------------------------------------
+
+export interface Mp4Box {
+  type: string
+  /** Offset of the box's first byte (its size field) in the file. */
+  offset: number
+  size: number
+  /** Everything after the 8-byte head. */
+  body: Uint8Array
+}
+
+/** The boxes laid end to end in `bytes[from, to)`. Throws if they do not fill
+ *  it exactly, which is how a wrong size anywhere shows up. */
+export function mp4Boxes(bytes: Uint8Array, from = 0, to = bytes.byteLength): Mp4Box[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const out: Mp4Box[] = []
+  let at = from
+  while (at < to) {
+    if (at + 8 > to) throw new Error(`mp4: ${to - at} stray bytes at ${at}`)
+    const size = view.getUint32(at)
+    const type = String.fromCharCode(bytes[at + 4]!, bytes[at + 5]!, bytes[at + 6]!, bytes[at + 7]!)
+    if (size < 8 || at + size > to) throw new Error(`mp4: box ${type} at ${at} has the impossible size ${size}`)
+    out.push({ type, offset: at, size, body: bytes.subarray(at + 8, at + size) })
+    at += size
+  }
+  return out
+}
+
+/** Follow a path of box types down from the top of the file, e.g.
+ *  "moov/trak/mdia/mdhd". */
+export function mp4Find(bytes: Uint8Array, path: string): Mp4Box {
+  let boxes = mp4Boxes(bytes)
+  let found: Mp4Box | undefined
+  for (const type of path.split("/")) {
+    found = boxes.find((b) => b.type === type)
+    if (!found) throw new Error(`mp4: no ${type} box on the way to ${path}`)
+    const start = found.offset + 8
+    boxes = ["moov", "trak", "mdia", "minf", "stbl", "dinf"].includes(type) ? mp4Boxes(bytes, start, found.offset + found.size) : []
+  }
+  return found!
+}
+
+export function be32(bytes: Uint8Array, at: number): number {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at)
+}
+
+// ---------------------------------------------------------------------------
+// Stand-ins for the browser's AudioEncoder and AudioData, which Node lacks.
+//
+// The fake "encodes" by cutting the audio into 1024-sample frames, as AAC
+// does, and writing a few bytes that depend on the samples and on the frame's
+// number. It is not AAC, so nothing about SOUND is proved with it; what it
+// proves is everything around the codec: what the writer feeds the encoder,
+// that every frame it hands back lands in the file and its index, and what
+// happens when the encoder refuses or fails.
+// ---------------------------------------------------------------------------
+
+export interface FakeCodecLog {
+  /** Configs `isConfigSupported` was asked about. */
+  asked: AudioEncoderConfig[]
+  configured: AudioEncoderConfig[]
+  /** One entry per AudioData the writer made. */
+  fed: { format: string; sampleRate: number; frames: number; channels: number; timestamp: number; planes: Float32Array[]; closed: boolean }[]
+  /** The frames the fake handed back, in order. */
+  frames: Uint8Array[]
+  encoderState: () => string
+  /** The most pieces the encoder ever had waiting. */
+  maxQueued: number
+}
+
+export function fakeAudioCodecs(
+  options: {
+    supported?: boolean
+    /** Make `isConfigSupported` itself throw. */
+    supportThrows?: boolean
+    /** The decoder description sent with the first frame; null sends none. */
+    description?: Uint8Array | null
+    /** Report an encoder error once this many frames have been handed back. */
+    failAfterFrames?: number
+    /** Take this long over each piece, like a slow machine. */
+    slowMs?: number
+  } = {},
+): { codecs: { AudioEncoder: typeof AudioEncoder; AudioData: typeof AudioData }; log: FakeCodecLog } {
+  const description = options.description === undefined ? new Uint8Array([0x11, 0x88]) : options.description
+  let state = "unconfigured"
+  const log: FakeCodecLog = { asked: [], configured: [], fed: [], frames: [], encoderState: () => state, maxQueued: 0 }
+
+  class FakeAudioData {
+    readonly entry: FakeCodecLog["fed"][number]
+    constructor(init: { format: string; sampleRate: number; numberOfFrames: number; numberOfChannels: number; timestamp: number; data: Float32Array }) {
+      const planes = Array.from({ length: init.numberOfChannels }, (_, c) =>
+        init.data.slice(c * init.numberOfFrames, (c + 1) * init.numberOfFrames),
+      )
+      this.entry = {
+        format: init.format,
+        sampleRate: init.sampleRate,
+        frames: init.numberOfFrames,
+        channels: init.numberOfChannels,
+        timestamp: init.timestamp,
+        planes,
+        closed: false,
+      }
+      log.fed.push(this.entry)
+    }
+    close() {
+      this.entry.closed = true
+    }
+  }
+
+  class FakeAudioEncoder extends EventTarget {
+    static async isConfigSupported(config: AudioEncoderConfig) {
+      log.asked.push(config)
+      if (options.supportThrows) throw new TypeError("bad config")
+      return { supported: options.supported ?? true, config }
+    }
+    encodeQueueSize = 0
+    private readonly init: { output: (chunk: unknown, meta?: unknown) => void; error: (e: Error) => void }
+    private channels = 1
+    private pending: number[][] = []
+    private work: Promise<void> = Promise.resolve()
+
+    constructor(init: { output: (chunk: unknown, meta?: unknown) => void; error: (e: Error) => void }) {
+      super()
+      this.init = init
+    }
+    get state() {
+      return state
+    }
+    configure(config: AudioEncoderConfig) {
+      log.configured.push(config)
+      this.channels = config.numberOfChannels
+      this.pending = Array.from({ length: this.channels }, () => [])
+      state = "configured"
+    }
+    private emit(final: boolean) {
+      while (state === "configured" && (this.pending[0]!.length >= 1024 || (final && this.pending[0]!.length > 0))) {
+        const index = log.frames.length
+        if (options.failAfterFrames != null && index >= options.failAfterFrames) {
+          state = "closed"
+          this.init.error(new Error("fake encoder gave up"))
+          return
+        }
+        const bytes: number[] = [index & 0xff, this.channels]
+        for (const plane of this.pending) {
+          const frame = plane.splice(0, 1024)
+          while (frame.length < 1024) frame.push(0)
+          for (const at of [0, 256, 512, 768]) bytes.push(Math.round((frame[at]! + 1) * 127.5) & 0xff)
+        }
+        for (let i = 0; i < index % 7; i += 1) bytes.push(0xa0 + i)
+        const frameBytes = new Uint8Array(bytes)
+        log.frames.push(frameBytes)
+        const chunk = { byteLength: frameBytes.byteLength, copyTo: (dest: Uint8Array) => dest.set(frameBytes) }
+        const meta = index === 0 && description ? { decoderConfig: { description } } : index === 0 ? {} : undefined
+        this.init.output(chunk, meta)
+      }
+    }
+    encode(data: FakeAudioData) {
+      if (state !== "configured") throw new DOMException("closed", "InvalidStateError")
+      data.entry.planes.forEach((plane, c) => {
+        for (const v of plane) this.pending[c]!.push(v)
+      })
+      this.encodeQueueSize += 1
+      log.maxQueued = Math.max(log.maxQueued, this.encodeQueueSize)
+      // Like the real one, the work happens later, off the caller's stack.
+      this.work = this.work.then(async () => {
+        if (options.slowMs) await new Promise((resolve) => setTimeout(resolve, options.slowMs))
+        this.encodeQueueSize -= 1
+        this.emit(false)
+        this.dispatchEvent(new Event("dequeue"))
+      })
+    }
+    async flush() {
+      await this.work
+      this.emit(true)
+      if (state === "closed") throw new DOMException("closed", "InvalidStateError")
+    }
+    close() {
+      state = "closed"
+    }
+  }
+
+  return {
+    codecs: {
+      AudioEncoder: FakeAudioEncoder as unknown as typeof AudioEncoder,
+      AudioData: FakeAudioData as unknown as typeof AudioData,
+    },
+    log,
+  }
+}

@@ -232,8 +232,20 @@ function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
  * its sound is cross-origin): the caller keeps the element's own `volume`.
  * An element can feed only one source node ever, so this is once per element;
  * calling it again just changes the level.
+ *
+ * AQU-2471 (browser pass, Nov 9): `unlessAsleep` — also false when the mixer's
+ * context is not running ("suspended": Safari outside a tap; "interrupted": an
+ * iPad after a phone call). An element wired into a context that is asleep
+ * says it is playing and never moves: silence, for as long as the context
+ * sleeps. Left alone it plays straight to the output and is heard; the context
+ * is asked to wake, and the next element is sent through it once it has.
  */
-export function mixElement(el: HTMLMediaElement, trackKey: string, level: ClipLevel | null): boolean {
+export function mixElement(
+  el: HTMLMediaElement,
+  trackKey: string,
+  level: ClipLevel | null,
+  opts?: { unlessAsleep?: boolean },
+): boolean {
   const existing = routes.get(el)
   if (existing) {
     existing.level = level
@@ -243,6 +255,10 @@ export function mixElement(el: HTMLMediaElement, trackKey: string, level: ClipLe
   if (!sameOriginSound(el)) return false
   const g = ensureGraph()
   if (!g || typeof g.ctx.createMediaElementSource !== "function") return false
+  if (opts?.unlessAsleep && g.ctx.state !== "running") {
+    if (typeof g.ctx.resume === "function") void g.ctx.resume().catch(() => { /* needs a tap: it plays direct meanwhile */ })
+    return false
+  }
   let source: MediaElementAudioSourceNode
   try {
     source = g.ctx.createMediaElementSource(el)
@@ -262,6 +278,78 @@ export function mixElement(el: HTMLMediaElement, trackKey: string, level: ClipLe
   for (const ev of ["play", "playing", "pause", "seeked", "ratechange", "volumechange"]) el.addEventListener(ev, resched)
   resched()
   return true
+}
+
+// ── AQU-2471 (browser pass, Nov 9): an element that is NOT through the mixer ──
+// A player that plays straight to the output (the mixer's context is asleep,
+// or its sound is a stream the mixer cannot take) has only its own `volume`
+// to stand in for the mixer. That carries the main volume and the take's own
+// level as far as `volume` goes: it turns a take down and shapes its fades in
+// small steps, it cannot raise one above as recorded (it stops at 1), and
+// iPhone and iPad ignore it. Never used for an element in the mixer.
+
+interface Unmixed {
+  level: ClipLevel
+  main: number
+  timer: ReturnType<typeof setInterval> | null
+}
+const unmixed = new WeakMap<HTMLMediaElement, Unmixed>()
+/** How often an unmixed element's volume is stepped along a fade. */
+const UNMIXED_FADE_STEP_MS = 40
+
+function unmixedVolumeNow(el: HTMLMediaElement, u: Unmixed): number {
+  return Math.max(0, Math.min(1, u.main * Math.min(1, levelAt(el.currentTime, u.level))))
+}
+
+/**
+ * Give an element that plays straight to the output the main volume and its
+ * take's level (null = as recorded), kept up as it plays. A take with fades is
+ * stepped along them while it plays; the stepping stops by itself when the
+ * element pauses, ends or is let go.
+ */
+export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainVolume: number): void {
+  if (routes.has(el)) return
+  const main = Math.max(0, Math.min(1, mainVolume))
+  if (!level) {
+    el.volume = main
+    return
+  }
+  const had = unmixed.get(el)
+  if (had) {
+    had.level = level
+    had.main = main
+    el.volume = unmixedVolumeNow(el, had)
+    return
+  }
+  const u: Unmixed = { level, main, timer: null }
+  unmixed.set(el, u)
+  const apply = () => {
+    el.volume = unmixedVolumeNow(el, u)
+    if (u.timer != null || el.paused || el.ended || !(u.level.fadeInSec > 0 || u.level.fadeOutSec > 0)) return
+    u.timer = setInterval(() => {
+      if (el.paused || el.ended) {
+        if (u.timer != null) clearInterval(u.timer)
+        u.timer = null
+        return
+      }
+      el.volume = unmixedVolumeNow(el, u)
+    }, UNMIXED_FADE_STEP_MS)
+  }
+  if (typeof el.addEventListener === "function") {
+    for (const ev of ["play", "playing", "seeked", "timeupdate"]) el.addEventListener(ev, apply)
+  }
+  apply()
+}
+
+/** The `volume` an element takes for a main volume of `mainVolume`: 1 through
+ *  the mixer (the mixer's main volume is its volume), and otherwise the main
+ *  volume, with its take's level when it carries one (`playUnmixed`). */
+export function elementVolume(el: HTMLMediaElement, mainVolume: number): number {
+  if (routes.has(el)) return 1
+  const u = unmixed.get(el)
+  if (!u) return mainVolume
+  u.main = Math.max(0, Math.min(1, mainVolume))
+  return unmixedVolumeNow(el, u)
 }
 
 /** The main volume, 0–1: the transport's volume control. */

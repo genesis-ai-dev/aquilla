@@ -25,7 +25,7 @@ import { audioMimeForExt } from "./mime"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
-import { clipLevelOf, isMixed, mixElement, setMixerVolume } from "./mixer"
+import { clipLevelOf, elementVolume, isMixed, mixElement, playUnmixed, setMixerVolume } from "./mixer"
 import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { peekOutputContext } from "./output-context"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
@@ -823,7 +823,9 @@ export function setQueueVolume(vol: number): void {
   const v = Math.max(0, Math.min(1, vol))
   setMixerVolume(v)
   if (currentAudio) currentAudio.volume = isMixed(currentAudio) ? 1 : v
-  for (const e of overlayPool) if (e.element) e.element.volume = isMixed(e.element) ? 1 : v
+  // AQU-2471 (browser pass, Nov 9): a player straight to the output carries
+  // its take's own level on its volume too (wireOverlayElement).
+  for (const e of overlayPool) if (e.element) e.element.volume = elementVolume(e.element, v)
   setProgress({ volume: v })
 }
 
@@ -4105,9 +4107,20 @@ function wireOverlayElement(
   audio.volume = progress.volume
   audio.muted = !slotAudible(audibility, entry.slot)
   // AQU-2327: the take's volume and fades, through the app's one mixer.
+  // AQU-2471 (browser pass, Nov 9): …only while the mixer's audio context is
+  // RUNNING. With it asleep (Safari outside a tap, an iPad after a phone call)
+  // a take is not played from memory and gets this player instead — and wired
+  // into the sleeping mixer the player said "playing", never moved and was
+  // silent. So it goes straight to the output, as a streamed take's player
+  // does, with the main volume, its track's mute and the take's own level on
+  // the player itself, as far as a player's volume goes (playUnmixed). It
+  // finishes that way: a player is never re-wired while it plays. The context
+  // is asked to wake, and the next takes go through the mixer once it has.
   {
     const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
-    if (mixElement(audio, entry.slot, clipLevelOf(att))) audio.volume = 1
+    const level = clipLevelOf(att)
+    if (mixElement(audio, entry.slot, level, { unlessAsleep: true })) audio.volume = 1
+    else playUnmixed(audio, level, progress.volume)
   }
   const applySeek = () => {
     const d = audio.duration

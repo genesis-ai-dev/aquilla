@@ -14,20 +14,41 @@
 //   - The low-pass is what removes everything the new rate cannot carry
 //     before it can fold back.
 //
-// It keeps the few dozen input samples it still needs between calls, so the
+// It keeps the hundred or so input samples it still needs between calls, so the
 // output does not depend on where the chunks fall: the same audio in one
 // piece or in ten thousand gives the same samples, bit for bit, with nothing
 // to hear at the joins. The filter is centred, so nothing is delayed, and the
 // output is exactly as long as the input in time.
 
-/** Input samples under each output sample, at ratios near 1 (48 ↔ 44.1 kHz).
- *  With the 100 dB window below this keeps the response flat to about
- *  20.4 kHz; what is left of anything above the limit is 100 dB down. */
-const TAPS = 96
+/**
+ * Input samples under each output sample, at ratios near 1 (160 going up from
+ * 44.1 kHz, 176 coming down from 48).
+ *
+ * AQU-2489 (review, Nov 9): what the filter does, as measured (the tests in
+ * resample.test.ts hold each figure):
+ *   - flat to 20 kHz: tones up to 20 kHz keep their level within 0.001 dB
+ *     and match the ideal tone to better than 100 dB;
+ *   - from the lower rate's limit (22.05 kHz) up, at least 100 dB down:
+ *     coming down, the worst of 95 tones measured from 22,051 Hz to 24 kHz
+ *     left a false tone 103.7 dB under the tone; going up, the mirror images
+ *     of tones between 20.2 and 22.04 kHz are at least 100 dB down too;
+ *   - between 20.2 and 22.05 kHz the response falls away: that band is the
+ *     filter's slope, given up so that nothing above the limit folds back.
+ *
+ * Until this review the filter was 96 long with its turning point AT the
+ * limit, so half its slope lay above it: the claim here said "100 dB down
+ * above the limit", and tones from 22.05 to about 23.4 kHz came back as false
+ * tones only 10 to 37 dB down. Making the claim true took the slope ending at
+ * the limit instead of straddling it, and two thirds more length to keep the
+ * top end flat to 20 kHz. Measured cost on the development Mac: 355 ms of
+ * work for a minute of one channel, where it was 245 ms.
+ */
+const TAPS = 160
 
-/** How far down everything outside the pass band is pushed, in dB. Past the
- *  floor of a 16-bit file (96 dB), so the resampler is never the weak link. */
-const STOPBAND_DB = 100
+/** The attenuation the window is designed for, in dB. 104, so that the
+ *  100 dB claimed above holds with room to spare; either is past the floor of
+ *  a 16-bit file (96 dB), so the resampler is never the weak link. */
+const STOPBAND_DB = 104
 
 function gcd(a: number, b: number): number {
   while (b !== 0) [a, b] = [b, a % b]
@@ -71,9 +92,15 @@ function phaseTable(fromRate: number, toRate: number): PhaseTable {
   // Going down a long way (not a case the exports have) the filter must
   // reach across more input to stay as sharp; near 1 this is TAPS.
   const taps = 2 * Math.ceil((TAPS / 2) * Math.max(1, fromRate / toRate))
-  // The cut sits at the lower of the two rates' limits, in cycles per step of
-  // the fine grid the phases sit on.
-  const cutoff = 0.5 / Math.max(phases, step)
+  // The lower of the two rates' limits, in cycles per step of the fine grid
+  // the phases sit on: nothing above it may come through.
+  const limit = 0.5 / Math.max(phases, step)
+  // AQU-2489 (review, Nov 9): a filter this long needs this much room to get
+  // from "through" to "gone" (Kaiser's rule for the window). The turning
+  // point sits half that width BELOW the limit, so the slope ends at the
+  // limit. It used to sit on the limit, which left half the slope above it.
+  const slope = (STOPBAND_DB - 7.95) / (14.36 * taps * phases)
+  const cutoff = limit - slope / 2
   const beta = 0.1102 * (STOPBAND_DB - 8.7)
   const i0Beta = besselI0(beta)
   const halfSpan = (taps / 2) * phases

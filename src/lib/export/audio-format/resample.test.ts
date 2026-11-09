@@ -34,6 +34,37 @@ function errorAgainstTone(actual: Float32Array, frequency: number, sampleRate: n
   return db(Math.sqrt(sum / (actual.length - 2 * skip)) / (amplitude / Math.SQRT2))
 }
 
+/** The level of what is left of `samples` once the tone at `frequency` is
+ *  taken out of it, whatever that tone's level and phase (a least-squares fit
+ *  of a sine and a cosine). */
+function rmsWithoutTone(samples: Float32Array, frequency: number, sampleRate: number, skip: number): number {
+  const from = skip
+  const to = samples.length - skip
+  let ss = 0
+  let cc = 0
+  let sc = 0
+  let ys = 0
+  let yc = 0
+  for (let i = from; i < to; i += 1) {
+    const s = Math.sin((2 * Math.PI * frequency * i) / sampleRate)
+    const c = Math.cos((2 * Math.PI * frequency * i) / sampleRate)
+    ss += s * s
+    cc += c * c
+    sc += s * c
+    ys += samples[i]! * s
+    yc += samples[i]! * c
+  }
+  const det = ss * cc - sc * sc
+  const a = (ys * cc - yc * sc) / det
+  const b = (yc * ss - ys * sc) / det
+  let sum = 0
+  for (let i = from; i < to; i += 1) {
+    const rest = samples[i]! - a * Math.sin((2 * Math.PI * frequency * i) / sampleRate) - b * Math.cos((2 * Math.PI * frequency * i) / sampleRate)
+    sum += rest * rest
+  }
+  return Math.sqrt(sum / (to - from))
+}
+
 /** A tone's frequency from how often it crosses zero going up. */
 function frequencyByZeroCrossings(samples: Float32Array, sampleRate: number): number {
   let first = -1
@@ -104,10 +135,37 @@ describe("resampler pitch and level", () => {
     }
   })
 
-  it("what 44.1 kHz cannot carry is removed, not folded back as a false tone", () => {
-    // 23.7 kHz would come back as a 20.4 kHz whistle from a lazy converter.
-    const out = resample(sine(23_700, 48000, 48_000, 0.5), 48000, 44100)
-    expect(db(rms(out, 2000, out.length - 2000) / (0.5 / Math.SQRT2))).toBeLessThan(-95)
+  // AQU-2489 (review, Nov 9): the one tone this used to test, 23.7 kHz, sat
+  // just past where the old filter's slope ended. Between the limit and
+  // there, tones came back as false tones only 10 to 37 dB down.
+  it("what 44.1 kHz cannot carry is removed, not folded back as a false tone: everything from the limit up is 100 dB down", () => {
+    // A tone at f above 22.05 kHz comes back from a lazy converter as a
+    // whistle at 44.1 kHz minus f: 22.3 kHz as 21.8 kHz, 23.7 as 20.4.
+    const tones = [22_051, 22_060, 22_100, 22_200, 22_300, 22_450, 22_600, 22_800, 23_000, 23_250, 23_500, 23_700, 23_900, 23_990]
+    for (const frequency of tones) {
+      const out = resample(sine(frequency, 48000, 48_000, 0.5), 48000, 44100)
+      const left = db(rms(out, 2000, out.length - 2000) / (0.5 / Math.SQRT2))
+      expect(left, `${frequency} Hz`).toBeLessThan(-100)
+    }
+  })
+
+  it("and the pass band is flat to 20 kHz: level within a thousandth of a dB", () => {
+    for (const frequency of [10_000, 18_000, 19_000, 19_500, 20_000]) {
+      for (const [fromRate, toRate] of [[48000, 44100], [44100, 48000]] as const) {
+        const out = resample(sine(frequency, fromRate, fromRate, 0.5), fromRate, toRate)
+        expect(Math.abs(db(rms(out, 2000, out.length - 2000) / (0.5 / Math.SQRT2))), `${frequency} Hz, ${fromRate} to ${toRate}`).toBeLessThan(0.001)
+        expect(errorAgainstTone(out, frequency, toRate, 0.5, 2000), `${frequency} Hz, ${fromRate} to ${toRate}`).toBeLessThan(-100)
+      }
+    }
+  })
+
+  it("the same claim going up to 48 kHz: a tone near the top of a 44.1 kHz stream leaves no mirror image above 22.05 kHz", () => {
+    // Going up, a tone at f has a mirror image at 44.1 kHz minus f, which a
+    // 48 kHz stream CAN carry: 21 kHz would leave a false tone at 23.1 kHz.
+    for (const frequency of [20_200, 20_600, 21_000, 21_500, 21_900, 22_040]) {
+      const out = resample(sine(frequency, 44100, 44_100, 0.5), 44100, 48000)
+      expect(db(rmsWithoutTone(out, frequency, 48000, 2000) / (0.5 / Math.SQRT2)), `${frequency} Hz`).toBeLessThan(-100)
+    }
   })
 
   it("a steady level stays exactly that level, and silence stays silence", () => {

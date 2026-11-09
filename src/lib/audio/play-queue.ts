@@ -3855,6 +3855,31 @@ function stockUpcomingDubs(cells: CellData[], atSec: number, opts?: TargetOverla
   for (const key of [...dubStash.keys()]) if (!wanted.has(key)) disposeStashed(key)
 }
 
+/**
+ * AQU-2471 (review, Nov 9): the cells changed under a recording or a film — a
+ * take was moved, deleted or re-recorded while the file plays. The clips
+ * waiting in memory for their start (`memoryAhead`) were planned from the cells
+ * as they were, and a stored plan fires as it stands: the take sounded at its
+ * OLD place, from its OLD audio, and then again (or not at all) at the new one.
+ * A take fired on a player never did this — it is planned afresh on the tick.
+ * So the list, and the players made ready, are rebuilt from the cells as they
+ * are now (`atSec`: the master's second; null when nothing is running, and the
+ * next plan stocks afresh), and a clip already handed to the mixer for a moment
+ * still to come is taken back to be planned again.
+ */
+function replanUpcomingDubs(atSec: number | null, opts?: TargetOverlayOptions): void {
+  if (timingMode === "audioFirst") return
+  for (const e of [...overlayPool]) if (!e.layer && e.memory?.voice.pending()) removeOverlayEntry(e)
+  const cells = activeContext?.cells
+  if (!cells || atSec == null || !Number.isFinite(atSec)) {
+    memoryAhead = []
+    clearDueTimer()
+    return
+  }
+  stockUpcomingDubs(cells, atSec, opts)
+  aimDueTimer()
+}
+
 // ── …and fired at its start, not on the tick after it ───────────────────────
 // A made-ready take only has to play, but it was still told to on the master's
 // next tick: up to 50ms late under the virtual clock, up to 250ms under a
@@ -5244,6 +5269,13 @@ export function updateQueueCells(cells: CellData[]): void {
   // The early-dub slot re-derives wholesale — a mid-play drag, take swap or
   // delete simply changes what (if anything) it points at.
   armEarlyDub()
+  // AQU-2471 (review, Nov 9): …and so do the clips waiting in memory for their
+  // start, which would otherwise fire as they were planned. (Under a film,
+  // updateExternalDubCells does the same.)
+  if (!externalDubs) {
+    const running = currentAudio != null && (state.kind === "playing" || state.kind === "paused")
+    replanUpcomingDubs(running ? currentAudio!.currentTime : null)
+  }
 }
 
 /** Whether any cell in the list has playable audio. Drives the bar's
@@ -5305,6 +5337,10 @@ export function updateExternalDubCells(cells: CellData[]): void {
   if (!externalDubs || !activeContext) return
   activeContext = { ...activeContext, cells }
   externalDubs.restock = true
+  // AQU-2471 (review, Nov 9): the clips waiting in memory for their start are
+  // planned again now — the timer that hands one to the mixer can come round
+  // before the film's next tick does.
+  replanUpcomingDubs(liveDubClock()?.sec ?? null, { masterIsExternal: true })
 }
 
 /**

@@ -1,0 +1,283 @@
+// AQU-2471 (review, Nov 9): what the review of "short clips play from memory"
+// found, each pinned here.
+//
+// The harness is play-queue.memory-clips.test.ts's: a small fake AudioContext
+// whose buffer sources record where they were started, and fake players.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  getDubDebugSnapshot,
+  setExternalDubsPlaying,
+  setQueueAudibility,
+  setQueueRate,
+  setQueueTimingMode,
+  startExternalDubs,
+  startQueue,
+  stopExternalDubs,
+  stopQueue,
+  tickExternalDubs,
+  updateExternalDubCells,
+  updateQueueCells,
+  type PlayContext,
+} from "./play-queue"
+import { __resetMemoryClipsForTests } from "./memory-clips"
+import { __resetMixerForTests } from "./mixer"
+import { resetOutputContextForTests } from "./output-context"
+import type { CellData } from "@/hooks/useCells"
+
+// ── The clips' bytes: each one names itself, so the fake decode knows it ────
+
+/** Decoded length of each clip, by its audio id. */
+const lengths = new Map<string, number>()
+/** "hang": decodes never land; "fail": the browser refuses them. */
+let decodeMode: "ok" | "hang" | "fail" = "ok"
+
+vi.mock("./upload", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
+}))
+vi.mock("./bytes-cache", () => ({
+  audioCacheGet: vi.fn(async () => null),
+  audioCachePut: vi.fn(async () => {}),
+}))
+
+// ── A stand-in for the platform's audio graph ───────────────────────────────
+
+class StubParam {
+  value = 1
+  set: { value: number; time: number }[] = []
+  setValueAtTime(value: number, time: number) { this.set.push({ value, time }); this.value = value }
+  linearRampToValueAtTime() {}
+  cancelScheduledValues() {}
+}
+class StubGain {
+  gain = new StubParam()
+  connect() {}
+  disconnect() {}
+}
+class StubSource {
+  static all: StubSource[] = []
+  buffer: { duration: number } | null = null
+  onended: (() => void) | null = null
+  started: { when: number; offset: number; duration: number } | null = null
+  stopped = false
+  playbackRate = { value: 1 }
+  constructor() { StubSource.all.push(this) }
+  start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
+  stop() { this.stopped = true }
+  connect() {}
+  disconnect() {}
+  /** It played to the end of what it was given. */
+  end() { this.onended?.() }
+}
+class StubCtx {
+  state = "running"
+  currentTime = 100
+  destination = {}
+  gains: StubGain[] = []
+  createGain() { const g = new StubGain(); this.gains.push(g); return g }
+  createBufferSource() { return new StubSource() }
+  decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    if (decodeMode === "hang") return new Promise(() => {})
+    if (decodeMode === "fail") return Promise.reject(new Error("EncodingError"))
+    const id = new TextDecoder().decode(b)
+    const duration = lengths.get(id) ?? 2
+    return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer)
+  }
+}
+let ctx: StubCtx
+
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  private _t = 0
+  get currentTime(): number { return this._t }
+  set currentTime(v: number) { this._t = v }
+  duration = 600
+  paused = true
+  ended = false
+  muted = false
+  volume = 1
+  playbackRate = 1
+  readyState = 4
+  error = null
+  preload = ""
+  src: string
+  onended: (() => void) | null = null
+  onerror: (() => void) | null = null
+  ontimeupdate: (() => void) | null = null
+  onloadedmetadata: (() => void) | null = null
+  oncanplay: (() => void) | null = null
+  onplay: (() => void) | null = null
+  onplaying: (() => void) | null = null
+  onpause: (() => void) | null = null
+  constructor(src: string) {
+    this.src = src
+    FakeAudio.instances.push(this)
+    queueMicrotask(() => this.onloadedmetadata?.())
+  }
+  async play(): Promise<void> {
+    this.paused = false
+    this.onplay?.()
+  }
+  pause(): void {
+    if (this.paused) return
+    this.paused = true
+    this.onpause?.()
+  }
+  tick(t: number): void {
+    this._t = t
+    this.ontimeupdate?.()
+  }
+  private listeners = new Map<string, Set<() => void>>()
+  addEventListener(type: string, fn: () => void): void {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+    this.listeners.get(type)!.add(fn)
+    if (type === "canplay" || type === "seeked") queueMicrotask(fn)
+  }
+  removeEventListener(type: string, fn: () => void): void {
+    this.listeners.get(type)?.delete(fn)
+  }
+}
+
+const settle = async (): Promise<void> => {
+  for (let r = 0; r < 3; r++) {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    await new Promise((res) => setTimeout(res, 0))
+  }
+}
+
+/** A take of `takeSec` on a line of a film at [start, end), one of the app's own clips. */
+function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}): CellData {
+  const audioId = `audio-${id}-1700000000-take`
+  lengths.set(audioId, takeSec)
+  return {
+    id, fileId: "f1", original: "", translated: "", medium: "text", startTime, endTime,
+    selectedAudioId: `${audioId}.wav`,
+    attachments: { [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: takeSec * 1000, ...att } },
+  } as unknown as CellData
+}
+
+const ctxFor = (cells: CellData[]): PlayContext => ({
+  cells,
+  projectId: "p1",
+  session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
+})
+
+const pool = () => getDubDebugSnapshot().pool
+/** The buffer sources started for a clip and not stopped since. */
+const sourcesFor = (id: string) => StubSource.all.filter((s) => s.started && !s.stopped && s.buffer != null && buffers.get(s.buffer) === id)
+const sourceFor = (id: string) => [...StubSource.all].reverse().find((s) => s.buffer === bufferOf(id))
+const buffers = new WeakMap<object, string>()
+const bufferOf = (id: string) => [...StubSource.all].map((s) => s.buffer).find((b) => b && buffers.get(b) === id)
+
+beforeEach(() => {
+  FakeAudio.instances = []
+  StubSource.all = []
+  lengths.clear()
+  decodeMode = "ok"
+  vi.stubGlobal("Audio", FakeAudio)
+  vi.stubGlobal("AudioContext", function AC(this: unknown) {
+    ctx = new StubCtx()
+    // Tag each decoded buffer with its clip, so a test can find its source.
+    const decodeAudioData = ctx.decodeAudioData.bind(ctx)
+    ctx.decodeAudioData = async (b: ArrayBuffer) => {
+      const id = new TextDecoder().decode(b)
+      const buf = await decodeAudioData(b)
+      buffers.set(buf, id.replace(/^audio-(.*)-1700000000-take$/, "$1"))
+      return buf
+    }
+    return ctx
+  } as unknown as typeof AudioContext)
+  setQueueAudibility({ source: true, target: true })
+})
+
+afterEach(() => {
+  stopExternalDubs()
+  stopQueue()
+  setQueueTimingMode("dubbing")
+  setQueueRate(1)
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  __resetMemoryClipsForTests()
+  __resetMixerForTests()
+  resetOutputContextForTests()
+})
+
+const CLIP = "http://audio.test/clip.mp3"
+const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
+/** A section of an imported source recording with its dub take (one of the
+ *  app's own clips) starting with it, or `offsetMs` from there. */
+function section(id: string, start: number, end: number, takeSec = 2, offsetMs?: number): CellData {
+  const audioId = `audio-${id}-1700000000-take`
+  lengths.set(audioId, takeSec)
+  return {
+    id, fileId: "f1", original: "", translated: "", medium: "media", startTime: start, endTime: end,
+    selectedAudioId: `${audioId}.wav`,
+    attachments: {
+      [`${audioId}.wav`]: {
+        type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: takeSec * 1000,
+        ...(offsetMs != null ? { targetOffsetMs: offsetMs } : {}),
+      },
+      [SOURCE_ID]: { type: "audio", url: CLIP },
+    },
+  } as unknown as CellData
+}
+const master = () => FakeAudio.instances.find((a) => a.src === CLIP)!
+
+// ── Finding 1 ───────────────────────────────────────────────────────────────
+
+describe("a take moved, deleted or re-recorded while the file plays (review finding 1)", () => {
+  it("under a source recording: a moved take is silent at its old place and sounds at its new one", async () => {
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await settle() // s2's take is decoded, due at 5.0
+    master().tick(4.5)
+    await settle()
+    // Dragged 2 s later while line 1 plays.
+    updateQueueCells([section("s1", 0, 5), section("s2", 5, 10, 2, 2000)])
+    master().tick(4.95) // inside the hand-over window of its OLD start
+    await new Promise((r) => setTimeout(r, 30))
+    await settle()
+    expect(sourcesFor("s2")).toHaveLength(0)
+    expect(pool().filter((e) => e.cellId === "s2")).toEqual([])
+    master().tick(5.3)
+    await settle()
+    expect(sourcesFor("s2")).toHaveLength(0)
+    // …and at its new place it is handed to the mixer, from its start.
+    master().tick(6.95)
+    await new Promise((r) => setTimeout(r, 30))
+    await settle()
+    expect(sourcesFor("s2")).toHaveLength(1)
+    expect(sourceFor("s2")?.started?.offset).toBeCloseTo(0, 2)
+  })
+
+  it("under a source recording: a deleted take does not sound", async () => {
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await settle()
+    master().tick(4.5)
+    await settle()
+    const gone = { ...section("s2", 5, 10), selectedAudioId: undefined, attachments: { [SOURCE_ID]: { type: "audio", url: CLIP } } } as unknown as CellData
+    updateQueueCells([section("s1", 0, 5), gone])
+    master().tick(4.95)
+    await new Promise((r) => setTimeout(r, 30))
+    await settle()
+    master().tick(5.3)
+    await settle()
+    expect(sourcesFor("s2")).toHaveLength(0)
+    expect(pool().filter((e) => e.cellId === "s2")).toEqual([])
+  })
+
+  it("under a film: a moved take is not handed to the mixer for its old start", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] })
+    const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+    startExternalDubs(ctxFor([line("a", 10, 12, 2)]))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(9.5)
+    await flush()
+    // Dragged 2 s later; the film's next tick has not come yet.
+    updateExternalDubCells([line("a", 10, 12, 2, { targetOffsetMs: 2000 })])
+    await vi.advanceTimersByTimeAsync(450) // the film at 9.95
+    expect(sourceFor("a")).toBeUndefined()
+    expect(pool()).toEqual([])
+  })
+})

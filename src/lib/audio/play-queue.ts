@@ -1454,6 +1454,10 @@ function progStockLayers(atSec: number): void {
   const { layers } = progLayers
   const from = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC)
   for (let i = from; i < layers.length && layers[i].startSec <= atSec + DECODE_AHEAD_SEC; i++) {
+    // AQU-2432 + AQU-2471 (review, Nov 9): never a take's tail — it is its
+    // line's own take, already sounding on its player when it is due, so its
+    // recording in memory would only cost memory (and be heard twice).
+    if (layers[i].tail) continue
     if (!progLayerFailed.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx)
   }
   for (let i = from, n = 0; i < layers.length && n < STOCK_AHEAD; i++) {
@@ -1511,6 +1515,10 @@ function progScheduleMemoryLayers(liveSec: number): void {
   const until = liveSec + MEMORY_LEAD_SEC + LAYER_EARLY_SEC
   for (let i = layerIndexAfter(progLayers, liveSec + LAYER_EARLY_SEC); i < layers.length && layers[i].startSec <= until; i++) {
     const l = layers[i]
+    // AQU-2432 + AQU-2471 (review, Nov 9): a take's tail is never handed to
+    // the mixer ahead: its line's own player rings on into it (`progRingOn`),
+    // and a second copy from memory would double the end of that take.
+    if (l.tail) continue
     if (progLayerFailed.has(layerKey(l)) || progLayerInPool(l)) continue
     executeFire(layerFire(l, 0), { aheadOfSec: l.startSec })
   }
@@ -3441,8 +3449,15 @@ const MEMORY_LEAD_SEC = 0.1
  */
 let memoryAhead: Array<{ plan: FirePlan; dueSec: number }> = []
 
+/** What the memory path reads of a fire (or of a dub made ready ahead). */
+type MemoryPlan = Pick<FirePlan, "url" | "audioId" | "stopAtClipSec" | "joinPieces">
+
 /** A clip of the pool that may be played from memory: its cache key and measured length. */
-function memoryClipFor(plan: { url: string; audioId: string; stopAtClipSec: number | null }, cell: CellData): { key: string; durationSec: number | null } | null {
+function memoryClipFor(plan: MemoryPlan, cell: CellData): { key: string; durationSec: number | null } | null {
+  // AQU-2432 + AQU-2471 (review, Nov 9): a split take's tail plays its JOINED
+  // copy, and its window is on that copy's clock. The recording in memory is
+  // the raw one — that window in it is other words — so it keeps its player.
+  if (plan.joinPieces) return null
   // Only the app's own clips can be fetched as bytes; a stream or any other
   // URL keeps its player.
   const parsed = parseFrontierAudioUrl(plan.url)
@@ -3474,7 +3489,7 @@ function memoryWindowFits(
 
 /** The decoded clip this fire plays from memory, or null for a player: not in
  *  memory (yet), over the threshold, or the transport at another speed. */
-function memoryBufferFor(plan: Pick<FirePlan, "url" | "audioId" | "stopAtClipSec">, cell: CellData): AudioBuffer | null {
+function memoryBufferFor(plan: MemoryPlan, cell: CellData): AudioBuffer | null {
   if ((progress.rate || 1) !== 1) return null
   const clip = memoryClipFor(plan, cell)
   if (!clip) return null
@@ -3484,7 +3499,7 @@ function memoryBufferFor(plan: Pick<FirePlan, "url" | "audioId" | "stopAtClipSec
 }
 
 /** Decode this clip into memory ahead of its turn, if it qualifies. */
-function decodeAhead(plan: Pick<FirePlan, "url" | "audioId" | "stopAtClipSec">, cell: CellData, ctx: PlayContext): void {
+function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext): void {
   const clip = memoryClipFor(plan, cell)
   if (!clip) return
   void decodeClipAhead(clip.key, () => loadMemoryBytes(plan.url, cell, ctx), {

@@ -1,0 +1,308 @@
+// AQU-2432 + AQU-2471 together (review, Nov 9). Following the recordings, a
+// take pulled back over the take before it lets the earlier take ring on under
+// the next line as its TAIL (AQU-2432) — the line's own take, on its own
+// player. Short clips play from memory (AQU-2471). Where the two meet:
+//
+//   - a SPLIT take's tail is on its JOINED copy's clock, so it must never be
+//     played from the raw recording in memory — on a jump into the overlap it
+//     plays the joined copy, on a player;
+//   - a tail is already sounding on its line's player, so it is never handed to
+//     the mixer a second time beside a memory clip that starts with it, and its
+//     recording is never decoded into memory for that.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { encodeWavPcm16 } from "./wav-encode"
+
+/** The bytes on the device, by audio id. */
+const cached = vi.hoisted(() => ({ bytes: new Map<string, Uint8Array>() }))
+vi.mock("./upload", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchCellAudio: vi.fn(async (args: { audioId: string }) => cached.bytes.get(args.audioId) ?? new TextEncoder().encode(args.audioId)),
+  getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
+}))
+vi.mock("./bytes-cache", () => ({
+  audioCacheGet: vi.fn(async (audioId: string) => cached.bytes.get(audioId) ?? null),
+  audioCachePut: vi.fn(async () => {}),
+}))
+
+import {
+  getDubDebugSnapshot,
+  getQueueState,
+  seekQueueToTime,
+  setQueueAudibility,
+  setQueueLayerTrackSlots,
+  setQueueTargetSlots,
+  setQueueTimingMode,
+  startQueue,
+  startQueueAtTime,
+  stopQueue,
+  type PlayContext,
+} from "./play-queue"
+import { __decodedClipKeysForTests, __resetMemoryClipsForTests, decodeClipAhead } from "./memory-clips"
+import { __resetMixerForTests } from "./mixer"
+import { resetOutputContextForTests } from "./output-context"
+import type { CellData } from "@/hooks/useCells"
+
+// ── A stand-in for the platform's audio graph (as play-queue.memory-clips) ──
+
+/** Decoded length of each clip, by its audio id (its bytes name it). */
+const lengths = new Map<string, number>()
+
+class StubParam {
+  value = 1
+  setValueAtTime(value: number) { this.value = value }
+  linearRampToValueAtTime() {}
+  cancelScheduledValues() {}
+}
+class StubGain {
+  gain = new StubParam()
+  connect() {}
+  disconnect() {}
+}
+class StubSource {
+  static all: StubSource[] = []
+  buffer: { duration: number } | null = null
+  onended: (() => void) | null = null
+  started: { when: number; offset: number; duration: number } | null = null
+  stopped = false
+  playbackRate = { value: 1 }
+  constructor() { StubSource.all.push(this) }
+  start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
+  stop() { this.stopped = true }
+  connect() {}
+  disconnect() {}
+}
+class StubCtx {
+  state = "running"
+  currentTime = 100
+  destination = {}
+  createGain() { return new StubGain() }
+  createBufferSource() { return new StubSource() }
+  decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    // A clip's fake bytes are its id; real WAV bytes (the split take) are 4 s.
+    const duration = lengths.get(new TextDecoder().decode(b)) ?? 4
+    return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer)
+  }
+}
+
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  private _t = 0
+  get currentTime(): number { return this._t }
+  set currentTime(v: number) { this._t = v }
+  duration = 600
+  paused = true
+  ended = false
+  muted = false
+  volume = 1
+  playbackRate = 1
+  readyState = 4
+  error = null
+  preload = ""
+  src: string
+  onended: (() => void) | null = null
+  onerror: (() => void) | null = null
+  ontimeupdate: (() => void) | null = null
+  onloadedmetadata: (() => void) | null = null
+  oncanplay: (() => void) | null = null
+  onplay: (() => void) | null = null
+  onplaying: (() => void) | null = null
+  onpause: (() => void) | null = null
+  constructor(src: string) {
+    this.src = src
+    FakeAudio.instances.push(this)
+    queueMicrotask(() => this.onloadedmetadata?.())
+  }
+  async play(): Promise<void> {
+    this.paused = false
+    this.onplay?.()
+  }
+  pause(): void {
+    if (this.paused) return
+    this.paused = true
+    this.onpause?.()
+  }
+  /** A timeupdate tick at clip second `t` — playback, not a seek. */
+  tick(t: number): void {
+    this._t = t
+    this.ontimeupdate?.()
+  }
+  addEventListener(type: string, fn: () => void): void {
+    if (type === "canplay" || type === "seeked") queueMicrotask(fn)
+  }
+  removeEventListener(): void {}
+}
+
+const settle = async (): Promise<void> => {
+  for (let r = 0; r < 4; r++) {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    await new Promise((res) => setTimeout(res, 0))
+  }
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const ctxFor = (cells: CellData[]): PlayContext => ({
+  cells,
+  projectId: "p1",
+  session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
+})
+
+const TRACK = "trk-1"
+const pool = () => getDubDebugSnapshot().pool
+const fromMemory = () => StubSource.all.filter((s) => s.started && !s.stopped)
+
+let blobs: Blob[] = []
+beforeEach(() => {
+  FakeAudio.instances = []
+  StubSource.all = []
+  blobs = []
+  lengths.clear()
+  cached.bytes.clear()
+  vi.stubGlobal("Audio", FakeAudio)
+  vi.stubGlobal("AudioContext", function AC() { return new StubCtx() } as unknown as typeof AudioContext)
+  vi.spyOn(URL, "createObjectURL").mockImplementation((b) => { blobs.push(b as Blob); return `blob:test/${blobs.length}` })
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+  setQueueAudibility({ source: true, target: true })
+  setQueueTargetSlots(["recording", TRACK])
+  setQueueLayerTrackSlots([TRACK])
+  setQueueTimingMode("audioFirst")
+})
+
+afterEach(() => {
+  stopQueue()
+  setQueueTimingMode("dubbing")
+  setQueueTargetSlots(["recording"])
+  setQueueLayerTrackSlots([])
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  __resetMemoryClipsForTests()
+  __resetMixerForTests()
+  resetOutputContextForTests()
+})
+
+describe("a split take's tail, on a jump into the overlap", () => {
+  const TAKE = "audio-b1-1700000000-take"
+  const PIECE = "audio-b1-1700000500-piece"
+  const TAKE_URL = `frontier-audio://${TAKE}.wav`
+
+  /** b1: a 4 s take split and trimmed to 0.2–1.5 s and 2.5–3.7 s — 2.5 s joined.
+   *  b2: a 2 s take pulled 1 s back over its end, so b1's line is 0–1.5 s and
+   *  its last second (joined copy 1.5–2.5 s) rings on under b2. */
+  const scene = (): CellData[] => [
+    {
+      id: "b1", fileId: "f1", original: "b1 words", translated: "", medium: "text",
+      selectedAudioId: `${TAKE}.wav`,
+      attachments: {
+        [`${TAKE}.wav`]: { type: "audio", url: TAKE_URL, slot: "recording", durationMs: 4000, trimStartMs: 200, trimEndMs: 1500 },
+        [`${PIECE}.wav`]: { type: "audio", url: TAKE_URL, slot: "recording", pieceOf: `${TAKE}.wav`, durationMs: 4000, trimStartMs: 2500, trimEndMs: 3700 },
+      },
+    } as unknown as CellData,
+    {
+      id: "b2", fileId: "f1", original: "b2 words", translated: "", medium: "text",
+      selectedAudioId: "audio-b2-1700000000-main.webm",
+      attachments: {
+        "audio-b2-1700000000-main.webm": { type: "audio", url: "http://audio.test/b2.webm", slot: "recording", durationMs: 2000, recordingsOffsetMs: -1000 },
+      },
+    } as unknown as CellData,
+  ]
+
+  beforeEach(async () => {
+    cached.bytes.set(TAKE, new Uint8Array(await encodeWavPcm16(new Float32Array(48000 * 4), 48000).arrayBuffer()))
+  })
+
+  it("plays the joined copy, on a player — never the raw recording from memory", async () => {
+    // The raw recording is in memory (a piece of it played from there before).
+    await decodeClipAhead(TAKE_URL, async () => cached.bytes.get(TAKE)!, { durationSec: 4 })
+    expect(__decodedClipKeysForTests()).toContain(TAKE_URL)
+
+    startQueueAtTime(ctxFor(scene()), 2.0) // half a second into the overlap
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    const tail = pool().filter((e) => e.cellId === "b1")
+    expect(tail).toHaveLength(1)
+    expect(tail[0].memory).toBe(false)
+    expect(fromMemory()).toHaveLength(0)
+    // Its player holds the joined copy (2.5 s of 48 kHz mono 16-bit), joined
+    // 2.0 s in: half a second into the tail.
+    const player = FakeAudio.instances.find((a) => a.src.startsWith("blob:test/") && !a.paused)!
+    expect(player).toBeTruthy()
+    expect(blobs[Number(player.src.split("/").pop()) - 1].size).toBe(44 + 2.5 * 48000 * 2)
+    expect(player.currentTime).toBeCloseTo(2.0, 2)
+  })
+
+  it("…and playing up to the overlap never decodes the tail's recording into memory", async () => {
+    startQueue(ctxFor(scene()), 0)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    expect(__decodedClipKeysForTests()).not.toContain(TAKE_URL)
+    seekQueueToTime(2.0)
+    await settle()
+    expect(pool().filter((e) => e.cellId === "b1").map((e) => e.memory)).toEqual([false])
+    expect(fromMemory()).toHaveLength(0)
+  })
+})
+
+describe("a tail beside a memory clip that starts at the same moment", () => {
+  const MAIN = "audio-b1-1700000000-main"
+  const MAIN_URL = `frontier-audio://${MAIN}.wav`
+  const FX = "audio-b1-1700000000-fx"
+
+  /** Mia's b1 (a 3 s take, one of the app's own clips); Lee's b2 (2 s) pulled
+   *  1 s back over its end, so b1's line is 0–2 s and its last second rings on
+   *  under b2 — and a half-second effect on Track 1 starts right there, at 2 s. */
+  const scene = (): CellData[] => {
+    lengths.set(MAIN, 3)
+    lengths.set(FX, 0.5)
+    return [
+      {
+        id: "b1", fileId: "f1", original: "b1 words", translated: "", medium: "text",
+        selectedAudioId: `${MAIN}.wav`,
+        selectedBySlot: { [TRACK]: `${FX}.wav` },
+        attachments: {
+          [`${MAIN}.wav`]: { type: "audio", url: MAIN_URL, slot: "recording", durationMs: 3000 },
+          [`${FX}.wav`]: { type: "audio", url: `frontier-audio://${FX}.wav`, slot: TRACK, durationMs: 500, recordingsOffsetMs: 2000 },
+        },
+      } as unknown as CellData,
+      {
+        id: "b2", fileId: "f1", original: "b2 words", translated: "", medium: "text",
+        selectedAudioId: "audio-b2-1700000000-main.webm",
+        attachments: {
+          "audio-b2-1700000000-main.webm": { type: "audio", url: "http://audio.test/b2.webm", slot: "recording", durationMs: 2000, recordingsOffsetMs: -1000 },
+        },
+      } as unknown as CellData,
+    ]
+  }
+  const mia = () => FakeAudio.instances.find((a) => a.src.includes(MAIN))!
+
+  /** Play b1 to just before its line's end, and let the timer that hands the
+   *  effect to the mixer (0.1 s ahead of its start) come round. */
+  async function playToTheOverlap(): Promise<void> {
+    startQueue(ctxFor(scene()), 0)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    mia().tick(1.9)
+    await wait(200)
+    await settle()
+  }
+
+  it("the earlier take sounds once — on its own player, not a second time from memory", async () => {
+    // Its recording is in memory for another reason (it played from there under a film).
+    await decodeClipAhead(MAIN_URL, async () => new TextEncoder().encode(MAIN), { durationSec: 3 })
+
+    await playToTheOverlap()
+    // The effect was handed to the mixer ahead of its start…
+    expect(pool().filter((e) => e.slot === TRACK).map((e) => e.memory)).toEqual([true])
+    // …and Mia's take is still only her line's own player.
+    const b1 = pool().filter((e) => e.cellId === "b1" && e.slot === "recording")
+    expect(b1).toHaveLength(1)
+    expect(b1[0].memory).toBe(false)
+    expect(fromMemory()).toHaveLength(1)
+    expect(mia().paused).toBe(false)
+  })
+
+  it("…and its recording is not decoded into memory for the tail", async () => {
+    await playToTheOverlap()
+    expect(__decodedClipKeysForTests()).toEqual([`frontier-audio://${FX}.wav`])
+    expect(pool().filter((e) => e.cellId === "b1" && e.slot === "recording").map((e) => e.memory)).toEqual([false])
+  })
+})

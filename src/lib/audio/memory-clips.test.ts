@@ -14,6 +14,8 @@ import {
   memoryBudgetBytes,
   MEMORY_BUDGET_COMPUTER_BYTES,
   MEMORY_BUDGET_HANDHELD_BYTES,
+  MEMORY_CLIP_MAX_SEC,
+  MEMORY_UNMEASURED_MAX_BYTES,
 } from "./memory-clips"
 import { resetOutputContextForTests } from "./output-context"
 import { __resetMixerForTests } from "./mixer"
@@ -22,16 +24,20 @@ const MB = 1024 * 1024
 /** Each fake clip's decoded size in MB, keyed by its bytes' first value. */
 let sizesMb: number[] = []
 let decodeFails = false
+/** Decoded length of the fake clips, in seconds. */
+let decodedSec = 1
+let decodes = 0
 
 class FakeCtx {
   state = "running"
   currentTime = 0
   destination = {}
   decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    decodes++
     if (decodeFails) return Promise.reject(new Error("EncodingError"))
     const mb = sizesMb[new Uint8Array(b)[0]]
     // Mono Float32: one sample is four bytes.
-    return Promise.resolve({ length: (mb * MB) / 4, numberOfChannels: 1, duration: 1, sampleRate: 48000 } as AudioBuffer)
+    return Promise.resolve({ length: (mb * MB) / 4, numberOfChannels: 1, duration: decodedSec, sampleRate: 48000 } as AudioBuffer)
   }
 }
 
@@ -41,6 +47,8 @@ const decode = (key: string, i: number) => decodeClipAhead(key, clip(i), { durat
 beforeEach(() => {
   sizesMb = []
   decodeFails = false
+  decodedSec = 1
+  decodes = 0
   vi.stubGlobal("AudioContext", function AC(this: unknown) {
     return new FakeCtx()
   } as unknown as typeof AudioContext)
@@ -102,5 +110,36 @@ describe("the decoded-clip cache (AQU-2471)", () => {
     const load = vi.fn(clip(0))
     expect(await decodeClipAhead("b", load, { durationSec: 600 })).toBeNull()
     expect(load).not.toHaveBeenCalled()
+  })
+})
+
+// AQU-2471 (review, Nov 9, finding 10): decoding gives the WHOLE file, so the
+// file is what is judged — and nothing is decoded only to be thrown away.
+describe("what is never decoded, or never kept (review finding 10)", () => {
+  it("a recording measured at over a minute is refused before a byte moves", async () => {
+    const load = vi.fn(clip(0))
+    expect(await decodeClipAhead("a", load, { durationSec: MEMORY_CLIP_MAX_SEC + 1 })).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it("a recording nobody measured is judged by its file: a big one is not decoded", async () => {
+    sizesMb = [1]
+    const big = vi.fn(() => Promise.resolve(new Uint8Array(MEMORY_UNMEASURED_MAX_BYTES + 1)))
+    expect(await decodeClipAhead("big", big, { durationSec: null })).toBeNull()
+    expect(decodes).toBe(0)
+    // A small one is, and plays from memory.
+    const small = vi.fn(() => Promise.resolve(new Uint8Array(64 * 1024)))
+    expect(await decodeClipAhead("small", small, { durationSec: null })).not.toBeNull()
+    expect(decodes).toBe(1)
+  })
+
+  it("an unmeasured recording that turns out longer than a minute is not kept", async () => {
+    sizesMb = [40]
+    decodedSec = 200
+    expect(await decodeClipAhead("a", clip(0), { durationSec: null })).toBeNull()
+    expect(__decodedClipKeysForTests()).toEqual([])
+    // …and is not decoded a second time.
+    expect(await decodeClipAhead("a", clip(0), { durationSec: null })).toBeNull()
+    expect(decodes).toBe(1)
   })
 })

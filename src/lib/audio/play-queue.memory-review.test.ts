@@ -23,7 +23,7 @@ import {
   updateQueueCells,
   type PlayContext,
 } from "./play-queue"
-import { __resetMemoryClipsForTests } from "./memory-clips"
+import { __decodedClipKeysForTests, __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
@@ -431,5 +431,35 @@ describe("an audio context that is not running (review finding 9)", () => {
     const player = playersSounding()[0]
     expect(player).toBeTruthy()
     expect(player.currentTime).toBeCloseTo(1.05, 2)
+  })
+})
+
+// ── Finding 10 ──────────────────────────────────────────────────────────────
+
+describe("memory is judged by what is really decoded (review finding 10)", () => {
+  const film = async (cells: CellData[]): Promise<void> => {
+    startExternalDubs(ctxFor(cells))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(5)
+    await settle()
+  }
+
+  it("a one-second piece of a 110 s recording keeps its player: the whole recording is never decoded", async () => {
+    // Decoding gives the WHOLE file, so the piece would cost 110 s of memory.
+    await film([line("a", 10, 12, 110, { trimStartMs: 1000, trimEndMs: 2000 })])
+    expect(__decodedClipKeysForTests()).toEqual([])
+    tickExternalDubs(11.05) // the piece starts a second after its line does
+    await settle()
+    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
+    expect(StubSource.all).toHaveLength(0)
+  })
+
+  it("at a speed other than 1×, where nothing plays from memory, nothing is decoded", async () => {
+    setQueueRate(1.5)
+    await film([line("a", 10, 12, 2), line("b", 11, 13, 2)])
+    tickExternalDubs(10.05)
+    await settle()
+    expect(__decodedClipKeysForTests()).toEqual([])
+    expect(pool().map((e) => e.memory)).toEqual([false])
   })
 })

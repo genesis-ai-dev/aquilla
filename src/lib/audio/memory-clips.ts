@@ -26,18 +26,44 @@
 // suite.
 
 import { isHandheldDevice } from "@/lib/platform"
-import { canDecodePreview, SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
+import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
 import { mixerInput, scheduleClipLevel, type ClipLevel } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
 
 /**
- * AQU-2471 (Sam, Nov 9): the longest PLAYED WINDOW (trim start to trim end) a
- * clip may have to be played from memory. Takes, effects and footsteps are
- * well under it; a music bed, the source recording and the film are over it,
- * and stay on players.
+ * AQU-2471 (Sam, Nov 9): the longest RECORDING that is played from memory.
+ * Takes, effects and footsteps are well under it; a music bed, the source
+ * recording and the film are over it, and stay on players.
+ *
+ * (Review, Nov 9): it is the whole file's length, not the part that is played
+ * — decoding gives the whole file, so a one-second piece cut from a 110 s
+ * recording would cost 110 s of memory (20–40 MB) for its second. Such a piece
+ * stays on a player, as every piece did before.
  */
 export const MEMORY_CLIP_MAX_SEC = 60
+
+/**
+ * AQU-2471 (review, Nov 9): a recording nobody measured can only be judged by
+ * its file, and a compressed file says little: at a voice bitrate the chip
+ * preview's 12 MB is most of an hour, which decoded to hundreds of MB before
+ * it could be refused. Half a megabyte is a take of a few seconds to half a
+ * minute at the bitrates browsers record at, and at the very lowest it is
+ * under three minutes — tens of MB at worst, once. A bigger unmeasured file
+ * plays on a player, as it did before.
+ */
+export const MEMORY_UNMEASURED_MAX_BYTES = 512 * 1024
+
+/** May a recording of this measured length — or, unmeasured, of this file
+ *  size — be decoded into memory at all? */
+function mayDecode(durationSec: number | null, byteLength?: number): boolean {
+  if (measured(durationSec)) return durationSec <= MEMORY_CLIP_MAX_SEC
+  return byteLength == null || byteLength <= MEMORY_UNMEASURED_MAX_BYTES
+}
+
+function measured(durationSec: number | null): durationSec is number {
+  return durationSec != null && Number.isFinite(durationSec) && durationSec > 0
+}
 
 /**
  * How much decoded audio is kept, least recently used evicted first: about
@@ -151,7 +177,9 @@ export function memoryPlaybackReady(): boolean {
  *
  * `durationSec` is its measured length, when known, so a clip too long to hold
  * is refused before a byte moves; an unmeasured one is judged by its file
- * (canDecodePreview, the chip preview's own ceilings). Resolves with the
+ * before it is decoded, and by its decoded length before it is kept
+ * (review, Nov 9: nothing is decoded, or held, that will not be played from
+ * here). Resolves with the
  * buffer, or null when it will be played on a player instead. `onDecoded` is
  * told only when THIS call's decode lands — not by a clip already in memory.
  */
@@ -168,7 +196,7 @@ export function decodeClipAhead(
   if (until != null && Date.now() < until) return Promise.resolve(null)
   const ctx = memoryContext()
   if (!ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(null)
-  if (!canDecodePreview(opts.durationSec)) {
+  if (!mayDecode(opts.durationSec)) {
     refused.set(key, Infinity)
     return Promise.resolve(null)
   }
@@ -180,7 +208,7 @@ export function decodeClipAhead(
       refused.set(key, Date.now() + RETRY_AFTER_MS)
       return null
     }
-    if (!bytes || !canDecodePreview(opts.durationSec, bytes.byteLength)) {
+    if (!bytes || !mayDecode(opts.durationSec, bytes.byteLength)) {
       refused.set(key, Infinity)
       return null
     }
@@ -191,8 +219,10 @@ export function decodeClipAhead(
       copy.set(bytes)
       const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
       // One clip that would take half the budget would push everything else
-      // out on every turn: it plays on a player instead.
-      if (bufferBytes(buffer) > memoryBudgetBytes() / 2) {
+      // out on every turn: it plays on a player instead. So does an unmeasured
+      // one that turns out longer than the rule allows.
+      const tooLong = !measured(opts.durationSec) && buffer.duration > MEMORY_CLIP_MAX_SEC
+      if (tooLong || bufferBytes(buffer) > memoryBudgetBytes() / 2) {
         refused.set(key, Infinity)
         return null
       }

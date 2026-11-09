@@ -3447,8 +3447,9 @@ async function prepareDubClip(
 }
 
 // ── AQU-2471 (Sam, Nov 9): short clips played from memory ──────────────────
-// A take, an effect or a footstep — any clip of the pool whose played window
-// is MEMORY_CLIP_MAX_SEC or less — is decoded into memory ahead of its turn
+// A take, an effect or a footstep — any clip of the pool whose recording is
+// MEMORY_CLIP_MAX_SEC or less (the whole file: review, Nov 9) — is decoded
+// into memory ahead of its turn
 // (memory-clips.ts) and played from there, straight into the mixer, with no
 // player of its own: hundreds can sound at once, and each starts on its
 // planned sample. Its volume and fades, its trim end, its track's mute, pause,
@@ -3508,7 +3509,7 @@ function memoryClipFor(plan: MemoryPlan, cell: CellData): { key: string; duratio
   const parsed = parseFrontierAudioUrl(plan.url)
   if (!parsed) return null
   const att = cell.attachments?.[plan.audioId]
-  if (!memoryWindowFits(att, plan.stopAtClipSec, null)) return null
+  if (!memoryFileFits(att, null)) return null
   // The quality setting can swap a generated voice for its lossless twin
   // (resolveAudioSrc): a different clip in memory.
   const swappable = `${parsed.audioId}.${parsed.ext}` === cell.selectedGeneratedVoiceAudioId
@@ -3519,17 +3520,16 @@ function memoryClipFor(plan: MemoryPlan, cell: CellData): { key: string; duratio
   }
 }
 
-/** Is the played window — trim start to trim end — MEMORY_CLIP_MAX_SEC or
- *  less? A clip nobody has measured passes until its decoded length says. */
-function memoryWindowFits(
-  att: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null } | undefined,
-  stopAtClipSec: number | null,
-  decodedSec: number | null,
-): boolean {
-  const sec = (ms: number | null | undefined) => (ms != null && Number.isFinite(ms) ? ms / 1000 : null)
-  const start = sec(att?.trimStartMs) ?? 0
-  const end = stopAtClipSec ?? sec(att?.trimEndMs) ?? sec(att?.durationMs) ?? decodedSec
-  return end == null || end - start <= MEMORY_CLIP_MAX_SEC
+/**
+ * Is the RECORDING MEMORY_CLIP_MAX_SEC or less? (Review, Nov 9: the whole
+ * file, not the part played — decoding puts the whole file in memory, so a
+ * short piece of a long recording keeps its player.) A recording nobody has
+ * measured passes until its decoded length says.
+ */
+function memoryFileFits(att: { durationMs?: number | null } | undefined, decodedSec: number | null): boolean {
+  const ms = att?.durationMs
+  const fileSec = ms != null && Number.isFinite(ms) && ms > 0 ? ms / 1000 : decodedSec
+  return fileSec == null || fileSec <= MEMORY_CLIP_MAX_SEC
 }
 
 /** The decoded clip this fire plays from memory, or null for a player: not in
@@ -3539,7 +3539,7 @@ function memoryBufferFor(plan: MemoryPlan, cell: CellData): AudioBuffer | null {
   const clip = memoryClipFor(plan, cell)
   if (!clip) return null
   const buffer = decodedClip(clip.key)
-  if (!buffer || !memoryWindowFits(cell.attachments?.[plan.audioId], plan.stopAtClipSec, buffer.duration)) return null
+  if (!buffer || !memoryFileFits(cell.attachments?.[plan.audioId], buffer.duration)) return null
   // AQU-2471 (review, Nov 9): …or the audio context not running (Safari, an
   // iPad after a phone call): "not ready", so nothing goes silent or late.
   if (!memoryPlaybackReady()) return null
@@ -3548,6 +3548,9 @@ function memoryBufferFor(plan: MemoryPlan, cell: CellData): AudioBuffer | null {
 
 /** Decode this clip into memory ahead of its turn, if it qualifies. */
 function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext): void {
+  // AQU-2471 (review, Nov 9): at any other speed nothing plays from memory
+  // (memoryBufferFor), so nothing is decoded for it.
+  if ((progress.rate || 1) !== 1) return
   const clip = memoryClipFor(plan, cell)
   if (!clip) return
   void decodeClipAhead(clip.key, () => loadMemoryBytes(plan.url, cell, ctx), {

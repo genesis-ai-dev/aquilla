@@ -4,8 +4,9 @@
 // i18n. The English `message` is for logs and for a fallback, not for screen.
 
 export type AudioFormatErrorCode =
-  /** This browser has no encoder for the format (M4A in Firefox, on Linux, or
-   *  in Safari before 26). Nothing was written. */
+  /** This browser has no encoder for the format (M4A in Firefox, on desktop
+   *  Linux or ChromeOS, on a Windows "N" edition, or in Safari before 26).
+   *  Nothing was written. */
   | "cannot-write"
   /** The file would pass the format's size limit (4 GB for both containers).
    *  AQU-2489 (review, Nov 9): the file cannot be finished after this and is

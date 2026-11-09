@@ -5,16 +5,27 @@
 // LAME, and LAME is LGPL; every package that goes into the app's bundle today
 // is MIT/Apache/BSD-style, so that would be a first, for a format with no
 // advantage on a phone. AAC, on the other hand, is already inside Chrome and
-// Edge (on Windows and macOS) and Safari 26 (Mac, iPhone, iPad): the encoder
-// is the operating system's, so it costs the bundle nothing, is fast, and is
-// licensed by whoever shipped the browser.
+// Edge (on Windows, macOS and Android) and Safari 26 (Mac, iPhone, iPad): the
+// encoder is the operating system's, so it costs the bundle nothing, is fast,
+// and is licensed by whoever shipped the browser.
 //
-// WHERE IT CANNOT BE WRITTEN. Firefox has no AAC encoder on any system, no
-// browser has one on desktop Linux, and Safari before 26 has no audio encoder
-// at all. There is no fallback for those on purpose (a bundled AAC encoder is
-// the same licence question as LAME, plus AAC's patents). The check below
-// asks the browser itself, and a browser that cannot is told so before a byte
-// is written.
+// WHERE IT CANNOT BE WRITTEN. Firefox has no AAC encoder on any system (and
+// Firefox for Android no audio encoder at all), no browser has one on desktop
+// Linux or ChromeOS, Windows "N" editions ship without the system's media
+// codecs so Chrome and Edge have none there, and Safari before 26 has no
+// audio encoder at all. There is no fallback for those on purpose (a bundled
+// AAC encoder is the same licence question as LAME, plus AAC's patents). The
+// check below asks the browser itself, and a browser that cannot is told so
+// before a byte is written.
+//
+// AQU-2489 (review, Nov 9): the table above was checked against the browsers'
+// own source and corrected (Chrome on Android can; Windows "N" cannot). Two
+// more things the review found about the encoders that CAN:
+//   - On Windows the system's encoder takes only four bit rates: 96, 128, 160
+//     and 192 kbit/s. The two in formats.ts (96 mono, 128 stereo) are on the
+//     list; a new one has to be too.
+//   - Safari's encoder describes its audio wrongly (WebKit bug 302253) and
+//     no encoder is trusted on that: see `usableAacConfig` in m4a-muxer.ts.
 
 import { AudioFormatError } from "./errors"
 import type { M4aFileFormat } from "./formats"
@@ -40,7 +51,8 @@ export function browserAudioCodecs(): AudioCodecs | null {
 export type CannotWriteReason =
   /** The browser has no audio encoder at all. */
   | "no-audio-encoder"
-  /** It has one, but not for AAC (Firefox; any browser on Linux). */
+  /** It has one, but not for AAC (Firefox; any browser on desktop Linux or
+   *  ChromeOS; Chrome and Edge on a Windows "N" edition). */
   | "no-aac-encoder"
 
 export type WriteSupport = { canWrite: true } | { canWrite: false; reason: CannotWriteReason }

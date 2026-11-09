@@ -43,6 +43,9 @@ export interface AudioFormatInfo {
 // about 0.7 MB a minute (a 30-minute mix is ~22 MB, against ~173 MB as today's
 // WAV). Stereo gets 128: both channels carry the same signal unless a caller
 // supplies two, and AAC spends almost nothing on the copy.
+// AQU-2489 (review, Nov 9): keep both to 96, 128, 160 or 192 kbit/s. Those
+// are the only rates the Windows encoder behind Chrome and Edge accepts; any
+// other makes M4A read as "cannot write" on Windows.
 const M4A_MONO_BITRATE = 96_000
 const M4A_STEREO_BITRATE = 128_000
 

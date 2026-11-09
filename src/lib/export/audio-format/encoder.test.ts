@@ -1,0 +1,283 @@
+// AQU-2489 (Sam, Nov 9): the one door the exporters use: open, write, close.
+//
+// The pieces have their own tests. These are about the whole: the audio the
+// app has (mono, 48 kHz, in chunks) going in, and the file a person asked for
+// coming out, right in level, length, pitch and channels, whatever the format
+// and however the chunks fell.
+
+import { describe, it, expect } from "vitest"
+import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
+import { wavSamples } from "@/lib/audio/blob-peaks"
+import { readWavFormat } from "@/lib/export/audio-bwf"
+import { AUDIO_FORMATS, type AudioFileFormat } from "./formats"
+import { maxAudioSeconds, openAudioEncoder, type AudioEncoderOptions } from "./encoder"
+import { createBlobSink } from "./sink"
+import {
+  HAS_CORE_AUDIO,
+  coreAudioDecode,
+  db,
+  fakeAudioCodecs,
+  inChunks,
+  memorySink,
+  mp4Boxes,
+  noise,
+  riffChunks,
+  rms,
+  sine,
+} from "./__test__/helpers"
+
+async function encode(
+  format: AudioFileFormat | string,
+  chunks: readonly (readonly Float32Array[])[],
+  options?: AudioEncoderOptions,
+) {
+  const sink = memorySink()
+  const file = await openAudioEncoder(format, sink, options)
+  for (const chunk of chunks) await file.write(chunk)
+  const result = await file.close()
+  return { bytes: sink.bytes(), result }
+}
+
+/** The 16-bit samples of a WAV, one array per channel. */
+function pcm16(bytes: Uint8Array): Int16Array[] {
+  const channels = readWavFormat(bytes)!.channels
+  const data = riffChunks(bytes).find((c) => c.id === "data")!
+  const view = new DataView(data.body.buffer, data.body.byteOffset, data.body.byteLength)
+  const frames = data.size / 2 / channels
+  return Array.from({ length: channels }, (_, c) =>
+    Int16Array.from({ length: frames }, (_, f) => view.getInt16((f * channels + c) * 2, true)),
+  )
+}
+
+function zeroCrossings(samples: ArrayLike<number>, from: number, to: number): number {
+  let count = 0
+  for (let i = from + 1; i < to; i += 1) if (samples[i - 1]! < 0 && samples[i]! >= 0) count += 1
+  return count
+}
+
+const WAVS = AUDIO_FORMATS.filter((f) => f.format.container === "wav")
+
+describe("openAudioEncoder: WAV", () => {
+  it("today's format, by its id, is byte for byte today's file", async () => {
+    const audio = noise(48_000 * 2 + 17, 12)
+    const { bytes, result } = await encode("wav-16-48k-mono", inChunks(audio, [4800, 1, 999]).map((c) => [c]))
+    expect(bytes).toEqual(new Uint8Array(await encodeWavPcm16(audio, 48000).arrayBuffer()))
+    expect(result).toEqual({ frames: audio.length, durationSeconds: audio.length / 48000, byteLength: bytes.length })
+  })
+
+  it.each(WAVS.map((f) => [f.name, f.id] as const))(
+    "%s: uneven pieces, and one piece bigger than the working block, give the same file as one write",
+    async (_name, id) => {
+      const audio = noise(50_021, 6)
+      const whole = await encode(id, [[audio]])
+      const pieces = await encode(id, inChunks(audio, [1, 7, 480, 20_000, 333]).map((c) => [c]))
+      expect(pieces.bytes).toEqual(whole.bytes)
+      expect(pieces.result).toEqual(whole.result)
+    },
+  )
+
+  it.each(WAVS.map((f) => [f.name, f.id, f.format] as const))(
+    "%s: one second in is one second out, and the header says so",
+    async (_name, id, format) => {
+      const { bytes, result } = await encode(id, [[sine(1000, 48000, 48_000)]])
+      expect(result.frames).toBe(format.sampleRate)
+      expect(result.durationSeconds).toBe(1)
+      expect(result.byteLength).toBe(bytes.length)
+      const fmt = readWavFormat(bytes)!
+      expect([fmt.sampleRate, fmt.channels, fmt.bitsPerSample]).toEqual([
+        format.sampleRate,
+        format.channels,
+        format.container === "wav" ? format.bitDepth : 0,
+      ])
+      expect(riffChunks(bytes).find((c) => c.id === "data")!.size).toBe(format.sampleRate * fmt.blockAlign)
+    },
+  )
+
+  it("44.1 kHz: a 1 kHz tone is still 1 kHz and still the same level, read back by the app's own WAV reader", async () => {
+    const tone = sine(1000, 48000, 48_000 * 2, 0.5)
+    const { bytes } = await encode("wav-16-44k-mono", inChunks(tone, [4800, 777]).map((c) => [c]))
+    const decoded = wavSamples(bytes.slice().buffer)!
+    expect(decoded.sampleRate).toBe(44100)
+    expect(decoded.samples.length).toBe(88_200)
+    // The middle second: 1000 cycles in 44,100 samples (give or take the one
+    // that sits exactly on the edge of the window).
+    expect(Math.abs(zeroCrossings(decoded.samples, 22_050, 66_150) - 1000)).toBeLessThanOrEqual(1)
+    expect(Math.abs(db(rms(decoded.samples, 22_050, 66_150) / (0.5 / Math.SQRT2)))).toBeLessThan(0.01)
+  })
+
+  it("stereo from the app's mono: both channels are the same samples", async () => {
+    for (const id of ["wav-16-48k-stereo", "wav-16-44k-stereo"]) {
+      const [left, right] = pcm16((await encode(id, [[noise(10_000, 2)]])).bytes)
+      expect(left!.length).toBeGreaterThan(9000)
+      expect(right).toEqual(left)
+    }
+  })
+
+  it("real two-channel input stays left and right, through the rate change too", async () => {
+    const low = sine(500, 48000, 48_000, 0.5)
+    const high = sine(2000, 48000, 48_000, 0.5)
+    for (const [id, rate] of [["wav-16-48k-stereo", 48000], ["wav-16-44k-stereo", 44100]] as const) {
+      const [left, right] = pcm16((await encode(id, inChunks(low, [4801]).map((c, i) => [c, inChunks(high, [4801])[i]!]))).bytes)
+      expect(left!.length).toBe(rate)
+      expect(Math.abs(zeroCrossings(left!, 0, rate) - 500)).toBeLessThanOrEqual(1)
+      expect(Math.abs(zeroCrossings(right!, 0, rate) - 2000)).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it("two channels into a mono file are averaged", async () => {
+    const left = new Float32Array(1000).fill(0.5)
+    const right = new Float32Array(1000).fill(-0.25)
+    const [mono] = pcm16((await encode("wav-16-48k-mono", [[left, right]])).bytes)
+    expect(new Set(mono)).toEqual(new Set([Math.round(0.125 * 32767)]))
+  })
+
+  it("the input can be at another rate, said at open", async () => {
+    const { result } = await encode("wav-16-48k-mono", [[sine(1000, 44100, 44_100)]], { inputSampleRate: 44100 })
+    expect(result.frames).toBe(48_000)
+  })
+
+  it("a broadcast stamp counts in the FILE's samples: 90 seconds in is 3,969,000 at 44.1 kHz", async () => {
+    const stamp = { description: "Mix", originator: "Aquilla", originatorRef: "p1", timelineStartSeconds: 90 }
+    for (const [id, expected] of [["wav-24-44k-stereo", 3_969_000], ["wav-24-48k-stereo", 4_320_000]] as const) {
+      const { bytes, result } = await encode(id, [[noise(4800)]], { broadcastStamp: stamp })
+      const chunks = riffChunks(bytes)
+      expect(chunks.map((c) => c.id)).toEqual(["fmt ", "bext", "data"])
+      const bext = chunks[1]!.body
+      expect(bext.length).toBe(602)
+      expect(String.fromCharCode(...bext.subarray(0, 3))).toBe("Mix")
+      // TimeReference: 64 bits, low word first, after the three text fields and the blank date and time.
+      const view = new DataView(bext.buffer, bext.byteOffset)
+      expect([view.getUint32(338, true), view.getUint32(342, true)]).toEqual([expected, 0])
+      expect(result.byteLength).toBe(bytes.length)
+    }
+  })
+
+  it("dither is off unless asked for", async () => {
+    const quiet = new Float32Array(4800).fill(0.3 / 32767)
+    expect(pcm16((await encode("wav-16-48k-mono", [[quiet]])).bytes)[0]!.some((v) => v !== 0)).toBe(false)
+    expect(pcm16((await encode("wav-16-48k-mono", [[quiet]], { dither: "tpdf" })).bytes)[0]!.some((v) => v !== 0)).toBe(true)
+  })
+
+  it("an empty file is a valid file", async () => {
+    const { bytes, result } = await encode("wav-24-44k-stereo", [])
+    expect(result).toEqual({ frames: 0, durationSeconds: 0, byteLength: 44 })
+    expect(readWavFormat(bytes)?.sampleRate).toBe(44100)
+  })
+
+  it("works the same into the Blob sink, which is what keeps a long file out of memory", async () => {
+    const audio = noise(30_000, 4)
+    const sink = createBlobSink()
+    const file = await openAudioEncoder("wav-24-44k-stereo", sink)
+    for (const chunk of inChunks(audio, [4800])) await file.write([chunk])
+    const result = await file.close()
+    const blob = sink.toBlob("audio/wav")
+    expect(blob.size).toBe(result.byteLength)
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual((await encode("wav-24-44k-stereo", [[audio]])).bytes)
+  })
+
+  describe.skipIf(!HAS_CORE_AUDIO)("through macOS's own decoder (Mac only)", () => {
+    it("24-bit, 44.1 kHz, stereo from 48 kHz mono chunks: rate, length, pitch and level all right", async () => {
+      const tone = sine(1000, 48000, 48_000 * 2, 0.5)
+      const { bytes } = await encode("wav-24-44k-stereo", inChunks(tone, [4800, 333]).map((c) => [c]))
+      const decoded = coreAudioDecode(bytes, "wav")
+      expect(decoded.sampleRate).toBe(44100)
+      expect(decoded.channels.length).toBe(2)
+      for (const channel of decoded.channels) {
+        expect(channel.length).toBe(88_200)
+        expect(Math.abs(zeroCrossings(channel, 22_050, 66_150) - 1000)).toBeLessThanOrEqual(1)
+        expect(Math.abs(db(rms(channel, 22_050, 66_150) / (0.5 / Math.SQRT2)))).toBeLessThan(0.001)
+      }
+    })
+  })
+})
+
+describe("openAudioEncoder: the rules of use", () => {
+  it("refuses a channel count that changes part-way, three channels, and ragged channels", async () => {
+    const file = await openAudioEncoder("wav-16-48k-stereo", memorySink())
+    await file.write([noise(100)])
+    await expect(file.write([noise(100), noise(100)])).rejects.toMatchObject({ code: "bad-input" })
+    const three = await openAudioEncoder("wav-16-48k-stereo", memorySink())
+    await expect(three.write([noise(10), noise(10), noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+    const ragged = await openAudioEncoder("wav-16-48k-stereo", memorySink())
+    await expect(ragged.write([noise(10), noise(11)])).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  it("refuses a write started before the last one finished, and anything after close", async () => {
+    const file = await openAudioEncoder("wav-16-44k-mono", memorySink())
+    const first = file.write([noise(40_000)])
+    await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+    await first
+    await file.close()
+    await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+    await expect(file.close()).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  it("an unknown format id is refused by name", async () => {
+    await expect(openAudioEncoder("mp3", memorySink())).rejects.toThrow(/"mp3"/)
+  })
+
+  it("past the size limit, write says too large and the file is finished with", async () => {
+    // Room for 1000 frames of 16-bit mono.
+    const file = await openAudioEncoder("wav-16-48k-mono", memorySink(), { sizeLimit: 36 + 2000 })
+    await file.write([noise(900)])
+    await expect(file.write([noise(200)])).rejects.toMatchObject({ name: "AudioFormatError", code: "too-large" })
+    await expect(file.write([noise(1)])).rejects.toMatchObject({ code: "bad-input" })
+    file.abort()
+  })
+
+  it("every format can hold the 3.5-hour mix, and says how much more", () => {
+    for (const info of AUDIO_FORMATS) expect(maxAudioSeconds(info.id) / 3600).toBeGreaterThan(3.5)
+    expect(maxAudioSeconds("wav-16-48k-mono") / 3600).toBeCloseTo(12.43, 2)
+    expect(maxAudioSeconds("wav-24-48k-stereo") / 3600).toBeCloseTo(4.14, 2)
+    expect(maxAudioSeconds("wav-24-48k-stereo", { broadcastStamp: true })).toBeLessThan(maxAudioSeconds("wav-24-48k-stereo"))
+    // M4A: its index counts about 24 hours of samples.
+    expect(maxAudioSeconds("m4a-48k-mono") / 3600).toBeCloseTo(24.86, 1)
+  })
+})
+
+describe("openAudioEncoder: M4A", () => {
+  it("where the browser cannot write it, the answer is 'cannot-write' and the sink is untouched", async () => {
+    const sink = memorySink()
+    // No stand-in given: this is Node, which has no audio encoder, like Safari before 26.
+    await expect(openAudioEncoder("m4a-48k-mono", sink)).rejects.toMatchObject({
+      name: "AudioFormatError",
+      code: "cannot-write",
+    })
+    expect(sink.bytes().length).toBe(0)
+  })
+
+  it("mono chunks in, an M4A out: every frame the encoder made is in the file, and the length is the mix's", async () => {
+    const fake = fakeAudioCodecs()
+    const audio = noise(48_000 * 3, 9)
+    const { bytes, result } = await encode("m4a-48k-stereo", inChunks(audio, [4800, 1234]).map((c) => [c]), {
+      codecs: fake.codecs,
+    })
+    expect(mp4Boxes(bytes).map((b) => b.type)).toEqual(["ftyp", "mdat", "moov"])
+    expect(result).toEqual({ frames: 144_000, durationSeconds: 3, byteLength: bytes.length })
+    expect(fake.log.configured[0]).toMatchObject({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 })
+    expect(fake.log.frames.length).toBe(Math.ceil(144_000 / 1024))
+    // The app's mono went to both sides.
+    expect(fake.log.fed[0]!.planes[1]).toEqual(fake.log.fed[0]!.planes[0])
+  })
+
+  it("a 44.1 kHz M4A is resampled on the way to the encoder", async () => {
+    const fake = fakeAudioCodecs()
+    const format = { container: "m4a", sampleRate: 44100, channels: 1, bitrate: 96_000 } as const
+    const { result } = await encode(format, [[sine(1000, 48000, 48_000)]], { codecs: fake.codecs })
+    expect(result.frames).toBe(44_100)
+    expect(fake.log.fed.reduce((n, f) => n + f.frames, 0)).toBe(44_100)
+    expect(fake.log.fed.every((f) => f.sampleRate === 44100)).toBe(true)
+  })
+
+  it("abort after a failure lets go of the browser's encoder", async () => {
+    const fake = fakeAudioCodecs({ failAfterFrames: 3 })
+    const file = await openAudioEncoder("m4a-48k-mono", memorySink(), { codecs: fake.codecs })
+    const outcome = await (async () => {
+      for (let i = 0; i < 10; i += 1) await file.write([noise(4800, i)])
+      return file.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ code: "encode-failed" })
+    file.abort()
+    expect(fake.log.encoderState()).toBe("closed")
+  })
+})

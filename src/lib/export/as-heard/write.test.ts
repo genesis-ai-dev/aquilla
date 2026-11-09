@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
-import { ClipStore, mixParts, samplesOf } from "./render"
+import { ClipStore, floatChunks, mixParts, samplesOf } from "./render"
 import {
   MAIN, MUSIC, VOICE2, bookLine, fakeAudio, takeId, timedLine, wavSamples, withCutTake, withTake, type FakeRecording,
 } from "./test-lines"
@@ -288,5 +288,36 @@ describe("file names", () => {
     const clip = { lineNumber: 47, piece: 2, character: { key: "j", name: "JESUS" } } as Parameters<typeof clipFileStem>[0]
     expect(clipFileStem(clip, "JHN 6:5", "swh_")).toBe("swh_L0047p2_JHN_6_5_JESUS")
     expect(clipFileStem({ ...clip, piece: undefined }, null)).toBe("L0047_JESUS")
+  })
+})
+
+describe("the seam for the format module (AQU-2489)", () => {
+  it("hands a file's samples to a chunk-fed encoder a few at a time, and the result is the same audio", async () => {
+    const { list, ctx } = setup(sermon(), sermonAudio, { keepSilentLines: true })
+    const written: number[] = []
+    let closed = false
+    // An encoder shaped like the format module's: write(channels) awaited, then close().
+    const kept: Float32Array[] = []
+    const encoder = {
+      write: async (channels: Float32Array[]) => { written.push(channels[0].length); kept.push(channels[0]) },
+      close: async () => { closed = true },
+    }
+    const out = await writeMix(list, {
+      ...ctx, name: "sermon",
+      format: {
+        ext: "raw", mime: "application/octet-stream",
+        encode: async (parts) => {
+          for await (const chunk of floatChunks(parts, 48000)) await encoder.write([chunk])
+          await encoder.close()
+          return new Blob(kept as BlobPart[])
+        },
+      },
+    })
+    expect(out.entries[0].name).toBe("sermon.raw")
+    expect(closed).toBe(true)
+    // 9.5 s, never more than a second at a time.
+    expect(written.reduce((a, b) => a + b, 0)).toBe(9.5 * 48000)
+    expect(Math.max(...written)).toBeLessThanOrEqual(48000)
+    expect(Number(kept[0][100].toFixed(2))).toBe(0.1)
   })
 })

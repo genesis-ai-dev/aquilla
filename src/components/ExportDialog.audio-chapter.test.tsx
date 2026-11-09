@@ -100,15 +100,17 @@ beforeEach(() => {
     chapters: 1,
     clips: 2,
     skipped: 0,
+    skippedClips: [],
     silenced: 0,
+    peakPcmBytes: 0,
   })
   mockByCharacter.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    skipped: 0, clips: 2, characters: 1, untimed: 0,
+    skipped: 0, skippedClips: [], clips: 2, characters: 1, untimed: 0, silenced: 0, peakPcmBytes: 0,
   })
   mockByLine.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    files: 2, clips: 2, skipped: 0, untimed: 0, untrimmed: 0,
+    files: 2, clips: 2, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0,
   })
 })
 

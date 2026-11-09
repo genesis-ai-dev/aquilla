@@ -100,7 +100,10 @@ export class ClipStore {
   private readonly recordings = new Map<string, Recording>()
   private readonly recordingOf: (Recording | null)[] = []
   private readonly ready = new Map<number, ReadyClip | null>()
+  private unread = new Set<string>()
+  private unreadCount = 0
   private readonly order: Recording[] = []
+  private readonly orderOf = new Map<Recording, number>()
 
   private readonly clips: readonly AsHeardClip[]
   private readonly io: AsHeardIo
@@ -126,6 +129,7 @@ export class ClipStore {
       if (!rec) {
         rec = { key, fileId: clip.fileId, audioId: parsed.audioId, ext: parsed.ext, preferWav: clip.generated && parsed.ext === "webm", uses: [] }
         this.recordings.set(key, rec)
+        this.orderOf.set(rec, this.order.length)
         this.order.push(rec)
       }
       rec.uses.push(i)
@@ -163,10 +167,24 @@ export class ClipStore {
     return rec.bytes
   }
 
-  /** Start fetching the recordings the clips after `index` will need. */
-  private fetchAhead(index: number): void {
+  /** Is this clip's sound already cut and waiting (its recording was decoded
+   *  for an earlier clip)? */
+  isReady(index: number): boolean {
+    return this.ready.get(index) != null
+  }
+
+  /** What the clip's recording is stored as ("wav" where a generated voice
+   *  keeps a lossless copy). */
+  storedExt(index: number): string | null {
     const rec = this.recordingOf[index]
-    const at = rec ? this.order.indexOf(rec) : -1
+    return rec ? (rec.preferWav ? "wav" : rec.ext) : null
+  }
+
+  /** Start fetching the recordings the clips after `index` will need, so a
+   *  long export is not one network round-trip after another. */
+  fetchAhead(index: number): void {
+    const rec = this.recordingOf[index]
+    const at = rec ? (this.orderOf.get(rec) ?? -1) : -1
     for (let k = at + 1; k <= at + FETCH_AHEAD && k < this.order.length; k++) {
       const next = this.order[k]
       if (!next.cut && next.uses.length > 0) void this.storedBytes(next.uses[0])
@@ -243,7 +261,12 @@ export class ClipStore {
   /** Was this clip read? False for one withheld, or one that failed. */
   wasRead(index: number): boolean {
     const clip = this.clips[index]
-    return !clip.withheld && !this.skipped.some((s) => s.cellId === clip.cellId && s.audioId === clip.audioId)
+    if (clip.withheld) return false
+    if (this.unreadCount !== this.skipped.length) {
+      this.unread = new Set(this.skipped.map((s) => `${s.cellId}\u0000${s.audioId}`))
+      this.unreadCount = this.skipped.length
+    }
+    return !this.unread.has(`${clip.cellId}\u0000${clip.audioId}`)
   }
 }
 
@@ -335,4 +358,27 @@ export async function mixParts(
     opts.onClip?.()
   }
   return parts
+}
+
+/**
+ * AQU-2489's seam: the samples of a file's parts as floats, a few seconds at a
+ * time, for an encoder that is fed and awaited chunk by chunk
+ * (`openAudioEncoder(format, sink)` → `await encoder.write([chunk])`). A file's
+ * parts stay in blob storage; only the chunk being encoded is on the heap.
+ */
+export async function* floatChunks(
+  parts: readonly Blob[],
+  chunkSamples = SILENCE_CHUNK_SAMPLES,
+  signal?: AbortSignal,
+): AsyncGenerator<Float32Array> {
+  for (const part of parts) {
+    const total = Math.floor(part.size / 2)
+    for (let at = 0; at < total; at += chunkSamples) {
+      throwIfAborted(signal)
+      const pcm = await readPcm16(part, at, Math.min(chunkSamples, total - at))
+      const out = new Float32Array(pcm.length)
+      for (let k = 0; k < pcm.length; k++) out[k] = pcm[k] < 0 ? pcm[k] / 0x8000 : pcm[k] / 0x7fff
+      yield out
+    }
+  }
 }

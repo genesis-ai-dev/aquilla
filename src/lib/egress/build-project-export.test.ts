@@ -286,9 +286,11 @@ describe("buildProjectExport — source docs, audio, dedupe", () => {
         decodeAudio: async () => new Float32Array(48),
       }),
     )
-    // Untrimmed unique clip passes through as stored bytes under the cast
-    // voice's name (no settings → preset "Narrator").
-    expect(entries.map((e) => e.path)).toEqual(["audio/fr/GEN/000_c1_Narrator.wav"])
+    // Untrimmed unique clip passes through as stored bytes. AQU-2488: named
+    // by its line's own number, a line nobody cast is NO_CHARACTER (it used to
+    // take the default voice's name), and the list of what sits where is
+    // beside it.
+    expect(entries.map((e) => e.path)).toEqual(["audio/fr/GEN/L0001_NO_CHARACTER.wav", "audio/fr/GEN/manifest.csv"])
     expect(new Uint8Array(await (entries[0].data as Blob).arrayBuffer())).toEqual(
       new Uint8Array([1, 2, 3]),
     )
@@ -614,6 +616,56 @@ describe("buildProjectExport — file×lane fetch concurrency", () => {
       "fr:fast\n",
       "de:slow\n",
       "de:fast\n",
+    ])
+  })
+})
+
+// AQU-2488 (Sam, Nov 9): an export is what Play plays, so each file's audio is
+// assembled in the file's own Timing choice, with the file's own tracks.
+describe("buildProjectExport — the file's own Timing choice and tracks", () => {
+  const assembledWith = async (file: EgressFileRef, cells: CellData[]) => {
+    const assembleAudio = vi.fn<NonNullable<BuildProjectExportDeps["assembleAudio"]>>(async () => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+    await buildProjectExport(
+      sel([file]),
+      opts({ textMode: "none", audioMode: "file-clip" }),
+      makeDeps({ assembleAudio, loadCellFiles: async () => [{ fileId: file.id, fileName: file.name, cells }] }),
+    )
+    return assembleAudio.mock.calls[0][0]
+  }
+  const timed = (id: string) => ({ ...cell({ fileId: "f1" }), id, startTime: 1, endTime: 2 }) as CellData
+  const untimed = (id: string) => {
+    const { startTime: _s, endTime: _e, ...rest } = cell({ fileId: "f1" }) as CellData & { startTime?: number; endTime?: number }
+    return { ...rest, id } as CellData
+  }
+
+  it("a file with times that never chose follows its source", async () => {
+    const args = await assembledWith({ id: "f1", name: "ep1.vtt", type: "vtt" }, [timed("c1")])
+    expect(args.timing).toBe("source")
+  })
+
+  it("a file set to Follows recordings is assembled following its recordings", async () => {
+    const args = await assembledWith({ id: "f1", name: "sermon.vtt", type: "vtt", timingMode: "audioFirst" }, [timed("c1")])
+    expect(args.timing).toBe("recordings")
+  })
+
+  it("a book, with no times and no source recording, can only follow its recordings", async () => {
+    const args = await assembledWith({ id: "f1", name: "GEN.SFM", type: "usfm", timingMode: "dubbing" }, [untimed("c1")])
+    expect(args.timing).toBe("recordings")
+  })
+
+  it("hands over the file's added tracks, layers marked", async () => {
+    const args = await assembledWith(
+      {
+        id: "f1", name: "ep1.vtt", type: "vtt",
+        trackOverrides: {
+          "trk-music": { kind: "audio", name: "Music", setsLineLengths: false },
+          "trk-v2": { kind: "audio", name: "Voices 2" },
+        } as EgressFileRef["trackOverrides"],
+      },
+      [timed("c1")],
+    )
+    expect(args.tracks?.map((tr) => [tr.slot, tr.name, tr.layer])).toEqual([
+      ["recording", "Target audio", false], ["trk-music", "Music", true], ["trk-v2", "Voices 2", false],
     ])
   })
 })

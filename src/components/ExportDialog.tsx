@@ -65,7 +65,6 @@ import {
   type ExportContentMode,
 } from "@/lib/export/validation-scope"
 import {
-  scopeAudioCellsForExport,
   unvalidatedAudioLineIds,
 } from "@/lib/export/audio-validation-scope"
 import { audioLineLabels } from "@/lib/export/audio-line-labels"
@@ -107,6 +106,9 @@ import type {
 } from "@/lib/partners/types"
 import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import type { TimelineTrack } from "@/lib/timeline/tracks"
+import type { AudioTimingMode } from "@/lib/parsers/types"
+import { asHeardTracks, exportTimingOf } from "@/lib/export/as-heard/list"
+import { asHeardCharacterOf } from "@/lib/export/audio-by-character"
 import { isSubtitleImportFile } from "@/lib/parsers/types"
 import type { CharacterResolution, ProjectTtsSettings } from "@/lib/parsers/types"
 import {
@@ -435,6 +437,12 @@ interface ExportDialogProps {
   /** Project TTS settings including cast assignments and voice library.
    *  Required for "audio-by-character" export; safe to omit for other formats. */
   ttsSettings?: ProjectTtsSettings
+  /**
+   * AQU-2488 (Sam, Nov 9): the file's own Timing choice. An export is what
+   * Play plays, so every audio export is written in it (E2). Absent reads as
+   * Follows source, the default a file starts on.
+   */
+  timingMode?: AudioTimingMode
   getToken: (fileId: string) => Promise<string | null>
   /** Organization identifier used for internal/beta rollout allowlists. */
   orgId?: string
@@ -546,6 +554,7 @@ export function ExportDialog({
   targetLanguage = "und",
   targetLang = "",
   ttsSettings,
+  timingMode,
   getToken,
   orgId,
   onRepairIdmlCopy,
@@ -809,7 +818,10 @@ export function ExportDialog({
    * cells. So: take the one that demonstrably HAS a recording, and only fall
    * back when neither does.
    */
-  const audioSourceCells = useMemo(() => {
+  // AQU-2488: the exports are handed EVERY line, hidden ones too. A hidden
+  // line's takes never sound (as in Play), and because it is still counted, a
+  // file's name does not change when another line is hidden.
+  const audioLineCells = useMemo(() => {
     const hasTake = (list: CellData[] | undefined) =>
       list?.some((c) => {
         const id = c.selectedAudioId ?? c.selectedGeneratedVoiceAudioId
@@ -830,10 +842,18 @@ export function ExportDialog({
     // decision above is unchanged — a file whose only recording hangs off a
     // hidden cell still picks the list that holds it, and then drops that one
     // segment, instead of silently falling through to a take-less list.
-    if (hasTake(audioCells)) return dropHiddenCells(audioCells!)
-    if (hasTake(cells)) return dropHiddenCells(cells)
-    return dropHiddenCells(audioCells ?? cells)
+    if (hasTake(audioCells)) return audioCells!
+    if (hasTake(cells)) return cells
+    return audioCells ?? cells
   }, [audioCells, cells])
+  /** The same lines with the hidden ones dropped: what the previews and the
+   *  counts describe. */
+  const audioSourceCells = useMemo(() => dropHiddenCells(audioLineCells), [audioLineCells])
+  // AQU-2488 (Sam, Nov 9): what every audio export is written by — the file's
+  // own Timing choice, and its audio tracks (every one that holds sound is
+  // exported, layers included; mute and hide are never read).
+  const exportTiming = exportTimingOf(timingMode)
+  const exportTracks = useMemo(() => asHeardTracks(timelineTracks), [timelineTracks])
 
   /**
    * Is this a DUBBING file?
@@ -860,16 +880,16 @@ export function ExportDialog({
    *  reads the totals to decide whether it can export at all, and the preview
    *  list under it reads the same rows. */
   const audioPreview = useMemo(
-    () => previewAudioByCharacter(audioSourceCells, ttsSettings, resolveCharacterName),
-    [audioSourceCells, ttsSettings, resolveCharacterName],
+    () => previewAudioByCharacter(audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks),
+    [audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks],
   )
   const recordedLines = useMemo(
     () => audioPreview.reduce((n, c) => n + c.clipCount, 0),
     [audioPreview],
   )
   const chapterPreview = useMemo(
-    () => previewAudioByChapter(audioSourceCells, { includeChapterHeadings }),
-    [audioSourceCells, includeChapterHeadings],
+    () => previewAudioByChapter(audioSourceCells, { includeChapterHeadings, tracks: exportTracks }),
+    [audioSourceCells, includeChapterHeadings, exportTracks],
   )
   /**
    * AQU-646 stage 4: takes living on ADDED tracks, which the preview above
@@ -895,54 +915,6 @@ export function ExportDialog({
       ),
     [audioSourceCells],
   )
-  /**
-   * Does this file carry tracks beyond the four derived ones?
-   *
-   * FOLDERS DO NOT COUNT, and that is Sam's own rule read back: "folders are
-   * not tracks". A folder holds no takes, so warning that one will not be
-   * exported would be noise about a thing that could never have been.
-   */
-  const hasAddedAudioTracks = useMemo(
-    () => (timelineTracks ?? []).some((t) => t.kind === "audio"),
-    [timelineTracks],
-  )
-
-  /**
-   * OPEN ON A MODE THAT CAN ACTUALLY PRODUCE SOMETHING. (Sam, 2026-08-27)
-   *
-   * "By character" reads the default Target audio row only, deliberately — so
-   * on a file whose takes all live on ADDED tracks it finds nothing, while the
-   * Export button beside it is enabled (its gate is an OR across both counters,
-   * blind to the mode) and refuses AFTER the press with "No recordings found in
-   * this file". Untrue of a file that plainly has recordings, and the preview
-   * beside it agreed with the lie.
-   *
-   * The same discipline `export-dialog-memory.ts` states for itself — validate
-   * on read against the live thing, not against what was stored — applied to
-   * the one field it cannot validate on its own, because only this component
-   * knows what the file holds.
-   *
-   * A FALLBACK, NOT AN OVERRIDE. It waits until the counts mean something
-   * (they are both zero while the cells are still arriving), fires at most once
-   * per opening, and never touches a mode that works — so switching back to by
-   * character afterwards stands.
-   *
-   * Its own effect rather than a line in the restore above, because a
-   * dependency array is evaluated at RENDER: naming these counts up there,
-   * where they are not yet declared, is a temporal-dead-zone crash.
-   */
-  const steeredModeRef = useRef(false)
-  useEffect(() => {
-    if (!open) {
-      steeredModeRef.current = false
-      return
-    }
-    if (steeredModeRef.current) return
-    if (recordedLines === 0 && addedTrackTakes === 0) return
-    steeredModeRef.current = true
-    if (recordedLines === 0 && addedTrackTakes > 0) setAudioMode("audio-by-line")
-  }, [open, recordedLines, addedTrackTakes])
-
   /**
    * Remember the selection, per project and per user.
    *
@@ -1274,24 +1246,22 @@ export function ExportDialog({
   /** AQU-2073: those lines named for the note's pills — a line's reference
    *  ("JHN 6:5"), or "L3" the way the by-line export numbers its files. */
   const unvalidatedAudioPills = useMemo(() => {
-    const labels = audioLineLabels(audioSourceCells)
+    // AQU-2488: numbered over every line, hidden ones too, as the exported
+    // files are — so the pill "L3" and the file "…_L0003_…" stay the same line
+    // when another line is hidden.
+    const labels = audioLineLabels(audioLineCells)
     return unvalidatedAudioLines.map((id) => ({ id, label: labels.get(id) ?? id }))
-  }, [audioSourceCells, unvalidatedAudioLines])
+  }, [audioLineCells, unvalidatedAudioLines])
   const [showAllUnvalidatedLines, setShowAllUnvalidatedLines] = useState(false)
 
-  /**
-   * The cells the AUDIO deliverables export from, with the content mode
-   * applied. Identical to `audioSourceCells` by identity under "current", so
-   * every existing audio export is byte-for-byte what it was.
-   *
-   * The previews above deliberately keep reading the unscoped array: they
-   * describe who is recorded in the file, which is true whatever this download
-   * is allowed to contain.
-   */
-  const audioExportCells = useMemo(
-    () => scopeAudioCellsForExport(audioSourceCells, contentMode, audioValidationRequirement),
-    [audioSourceCells, contentMode, audioValidationRequirement],
-  )
+  // AQU-2488: "Validated translations only" is the engine's "only approved
+  // recordings": a take short of approval is silence in the mix and the stems
+  // (so the timing holds) and has no file among the clips. The same meaning
+  // in every export.
+  const audioApproval = {
+    onlyApproved: contentMode === "validated-only",
+    approvalsNeeded: audioValidationRequirement,
+  }
 
   const chapterLabels = useMemo(() => listChapterLabels(cells), [cells])
 
@@ -1591,7 +1561,10 @@ export function ExportDialog({
         // (projectId, fileId) — wrap it to match the fetchCellAudio signature.
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioByCharacter({
-          cells: audioExportCells,
+          cells: audioLineCells,
+          timing: exportTiming,
+          tracks: exportTracks,
+          ...audioApproval,
           resolveName: resolveCharacterName,
           settings: ttsSettings,
           projectId,
@@ -1632,7 +1605,10 @@ export function ExportDialog({
           const msg =
             result.clips === 0
               ? "No recordings found in this file, so there is nothing to export."
-              : `None of the ${result.clips} recordings could be read, so the export would be empty.`
+              : result.silenced > 0 && result.skipped === 0
+                ? // AQU-2488: "only approved" left nothing to write. Say that, not "could not be read".
+                  t("importExport.status.audioNothingApproved", { count: result.silenced })
+                : `None of the ${result.clips} recordings could be read, so the export would be empty.`
           setStatus({ kind: "error", msg })
           if (exportToastRef.current != null) {
             toast.update(exportToastRef.current, { type: "error", title: msg })
@@ -1684,12 +1660,13 @@ export function ExportDialog({
         const decode = (await import("@/lib/audio/decode-mono")).decodeToMono48k
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioPerLine({
-          cells: audioExportCells,
+          cells: audioLineCells,
+          timing: exportTiming,
+          ...audioApproval,
           resolveName: resolveCharacterName,
-          // AQU-646 stage 4: per line is the deliverable that carries every
-          // track (Sam, 2026-08-26). Absent, or with only the derived rows, it
-          // writes the flat classic zip exactly as before.
-          tracks: timelineTracks,
+          // One folder per track when more than one has a recording in the
+          // export (Sam, 2026-08-26); otherwise a flat zip.
+          tracks: exportTracks,
           settings: ttsSettings,
           projectId,
           langCode: targetLanguage || "und",
@@ -1712,6 +1689,9 @@ export function ExportDialog({
             msg:
               result.clips === 0
                 ? "No recordings found in this file, so there is nothing to export."
+                : result.silenced > 0 && result.skipped === 0
+                ? // AQU-2488: "only approved" left nothing to write. Say that, not "could not be read".
+                  t("importExport.status.audioNothingApproved", { count: result.silenced })
                 : `None of the ${result.clips} recordings could be read, so the export would be empty.`,
           })
           return
@@ -1724,17 +1704,7 @@ export function ExportDialog({
         }
         if (result.untimed > 0) {
           lineNotes.push(
-            `${result.untimed} ${result.untimed === 1 ? "has" : "have"} no timing, so ${result.untimed === 1 ? "it carries" : "they carry"} no timestamp`,
-          )
-        }
-        // 2026-08-27: a trim is applied on the way out, so the file holds what
-        // the line sounds like. That is a byte-range cut on a PCM WAV and
-        // needs no decoder — but a webm or mp3 take cannot be cut that way, so
-        // it goes out whole. Said out loud, because a file longer than its
-        // line is not something anyone notices until the mix.
-        if (result.untrimmed > 0) {
-          lineNotes.push(
-            `${result.untrimmed} ${result.untrimmed === 1 ? "is" : "are"} not a WAV, so ${result.untrimmed === 1 ? "its trim" : "their trims"} could not be applied`,
+            `${result.untimed} ${result.untimed === 1 ? "has" : "have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
           )
         }
         setStatus({
@@ -1752,7 +1722,11 @@ export function ExportDialog({
         const { fetchCellAudio } = await import("@/lib/audio/upload")
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioByChapter({
-          cells: audioExportCells,
+          cells: audioLineCells,
+          timing: exportTiming,
+          tracks: exportTracks,
+          ...audioApproval,
+          characterOf: asHeardCharacterOf(ttsSettings, resolveCharacterName),
           projectId,
           fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
             fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
@@ -1765,7 +1739,10 @@ export function ExportDialog({
           const msg =
             result.clips === 0
               ? "No recordings found in this file, so there is nothing to export."
-              : `None of the ${result.clips} recordings could be read, so the export would be empty.`
+              : result.silenced > 0 && result.skipped === 0
+                ? // AQU-2488: "only approved" left nothing to write. Say that, not "could not be read".
+                  t("importExport.status.audioNothingApproved", { count: result.silenced })
+                : `None of the ${result.clips} recordings could be read, so the export would be empty.`
           setStatus({ kind: "error", msg })
           return
         }
@@ -2515,22 +2492,6 @@ export function ExportDialog({
                     <span className="flex flex-col gap-0.5 min-w-0">
                       <span className="text-sm font-medium leading-tight">{mode.label}</span>
                       <span className="text-xs text-muted-foreground leading-relaxed">{mode.hint}</span>
-                      {/* AQU-646 stage 4: by character is the DEFAULT TRACK's
-                          deliverable, deliberately (Sam, 2026-08-26) — a
-                          character's lines merged across several tracks is not
-                          a mix stem anyone asked for. So where a file has added
-                          tracks, this says what it is leaving behind and where
-                          to find it, and does not gate anything: a small,
-                          subtle notice were Sam's words, and by character is
-                          still the right export for most of these files. */}
-                      {mode.id === "audio-by-character" && hasAddedAudioTracks && (
-                        <span
-                          data-testid="export-audio-added-tracks-note"
-                          className="mt-0.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400"
-                        >
-                          {t("importExport.dialog.audioAddedTracksNote")}
-                        </span>
-                      )}
                     </span>
                   </label>
                 ))}

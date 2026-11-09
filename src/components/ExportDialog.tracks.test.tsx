@@ -106,65 +106,26 @@ const note = () => screen.queryByTestId("export-audio-added-tracks-note")
  *  described was broken, and kept passing when the fix was reverted. */
 const exportAudioButton = () => screen.getByRole("button", { name: /Export audio/i })
 
-describe("the by-character notice", () => {
-  // THE CONDITION SAM SPECIFIED, in his words: anything beyond the four
-  // default source/target pairs.
-  it("is absent on a file with only the four derived tracks", () => {
-    render(<ExportDialog {...BASE_PROPS} cells={[recorded("s1", 5)]} timelineTracks={DERIVED} />)
+// AQU-2488 (Sam, Nov 9): EVERY AUDIO EXPORT CARRIES EVERY TRACK THAT HOLDS
+// SOUND. By character used to read the main Target audio track only, and said
+// so in a small amber notice wherever a file had added tracks. An export is
+// what Play plays, so the notice is gone because what it warned about is gone:
+// a second voice goes to its line's character, a layer is a stem of its own.
+
+describe("added tracks and the by-character export", () => {
+  it("shows no notice about tracks being left out, with or without added tracks", () => {
+    const { unmount } = render(<ExportDialog {...BASE_PROPS} cells={[recorded("s1", 5)]} timelineTracks={DERIVED} />)
     openAudioCard()
     expect(note()).toBeNull()
-  })
-
-  it("appears as soon as one audio track has been added", () => {
+    unmount()
     render(
       <ExportDialog
         {...BASE_PROPS} cells={[recorded("s1", 5)]}
         timelineTracks={[...DERIVED, track("trk-es", "Spanish", "audio")]}
-      />,
-    )
-    openAudioCard()
-    expect(note()).toBeInTheDocument()
-    expect(note()).toHaveTextContent(/Export by line/i)
-  })
-
-  // "Tracks that have been added" — existence, not content. A track somebody
-  // made and has not recorded onto yet is still a track this export omits, and
-  // finding that out after the zip arrives is the whole failure being avoided.
-  it("appears for an added track nobody has recorded onto yet", () => {
-    render(
-      <ExportDialog
-        {...BASE_PROPS} cells={[recorded("s1", 5)]}
-        timelineTracks={[...DERIVED, track("trk-es", "Spanish", "audio")]}
-      />,
-    )
-    openAudioCard()
-    expect(note()).toBeInTheDocument()
-  })
-
-  // Sam's own ruling read back: "folders are not tracks." A folder holds no
-  // takes, so warning that one will not be exported is noise about a thing
-  // that could never have been in the zip.
-  it("is not triggered by a folder", () => {
-    render(
-      <ExportDialog
-        {...BASE_PROPS} cells={[recorded("s1", 5)]}
-        timelineTracks={[...DERIVED, track("grp", "Dubs", "folder")]}
       />,
     )
     openAudioCard()
     expect(note()).toBeNull()
-  })
-
-  // A notice, not a gate (Sam: "small subtle warning"). By character is still
-  // the right export for most of these files.
-  it("does not disable anything", () => {
-    render(
-      <ExportDialog
-        {...BASE_PROPS} cells={[recorded("s1", 5)]}
-        timelineTracks={[...DERIVED, track("trk-es", "Spanish", "audio")]}
-      />,
-    )
-    openAudioCard()
     expect(exportAudioButton()).toBeEnabled()
   })
 })
@@ -176,9 +137,7 @@ describe("a file whose recordings are ONLY on an added track", () => {
     timelineTracks: [...DERIVED, track("trk-es", "Spanish", "audio")],
   }
 
-  // Without slot-aware gating this button is dead, on a file that plainly has
-  // recordings and a per-line export that would write them.
-  it("still offers the audio export", () => {
+  it("offers the audio export", () => {
     render(<ExportDialog {...props} />)
     openAudioCard()
     expect(exportAudioButton()).toBeEnabled()
@@ -192,50 +151,21 @@ describe("a file whose recordings are ONLY on an added track", () => {
     expect(exportAudioButton()).toBeDisabled()
   })
 
-  it("still shows the notice, because by character would write nothing", () => {
+  // The preview says who is recorded, and a line recorded on an added voice
+  // track is recorded: its take is in that character's stem.
+  it("counts the line as recorded in the by-character preview", () => {
     render(<ExportDialog {...props} />)
     openAudioCard()
-    expect(note()).toBeInTheDocument()
-  })
-
-  // The by-character PREVIEW describes the by-character deliverable, which is
-  // deliberately default-row-only — so it correctly reports no lines here. It
-  // must not start counting takes that export will not contain.
-  it("does not pretend by character will include them", () => {
-    render(<ExportDialog {...props} />)
-    openAudioCard()
-    // Scoped to the by-character preview: AQU-965's unvalidated-recording
-    // warning sits in the same card and counts lines of its own.
-    expect(within(screen.getByTestId("export-character-preview")).queryByText(/1 line/)).toBeNull()
-  })
-
-  // …BUT IT MUST NOT CLAIM THE FILE IS EMPTY EITHER (2026-08-27). The preview
-  // is default-row-only, so "Nothing is recorded yet" was literally false here
-  // — sitting one line from a button that, pressed in by-character mode, then
-  // refused with "No recordings found in this file".
-  it("says what is true: nothing on the main track, takes on an added one", () => {
-    render(<ExportDialog {...props} />)
-    openAudioCard()
+    const preview = within(screen.getByTestId("export-character-preview"))
+    expect(preview.getByText(/1 line/)).toBeInTheDocument()
     expect(screen.queryByText(/Nothing is recorded yet/)).toBeNull()
-    expect(screen.getByText(/1 take is on an added track/)).toBeInTheDocument()
+    expect(screen.queryByText(/is on an added track/)).toBeNull()
   })
 
-  // Sam, 2026-08-27: open on the mode that can see them. The remembered mode is
-  // validated against what this file can produce, the same way the remembered
-  // fold format is validated against the formats on offer.
-  it("opens on By line, the mode that can actually export them", async () => {
+  // By character can write these takes now, so the window no longer moves the
+  // choice to By line.
+  it("stays on By character, which now exports them", async () => {
     render(<ExportDialog {...props} />)
-    openAudioCard()
-    await waitFor(() => {
-      expect(screen.getByRole("radio", { name: /By line/ })).toBeChecked()
-    })
-    expect(screen.getByRole("radio", { name: /By character/ })).not.toBeChecked()
-  })
-
-  // A FALLBACK, NOT AN OVERRIDE: a file the default row CAN export keeps
-  // by character, which is the default and the right export for most files.
-  it("leaves By character alone when the main track has recordings", async () => {
-    render(<ExportDialog {...props} cells={[recorded("s1", 5), onTrack("s2", 9, "trk-es")]} />)
     openAudioCard()
     await waitFor(() => {
       expect(screen.getByRole("radio", { name: /By character/ })).toBeChecked()

@@ -9,6 +9,8 @@
  * record. All work is client-side over existing sync-worker read endpoints.
  */
 
+import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
+
 export type EgressTextMode = "original" | "convert" | "none"
 
 /** Uniform conversion formats — the client-side structured exporters. */
@@ -69,6 +71,13 @@ export interface EgressFileRef {
   id: string
   name: string
   type: string
+  /** AQU-2488: what the file's audio is exported by — its own Timing choice
+   *  (absent: none stored), its linked film, and its timeline's tracks. An
+   *  export is what Play plays, so the organization's export needs to know
+   *  how the file plays. */
+  timingMode?: "dubbing" | "audioFirst" | null
+  coreMediaUrl?: string | null
+  trackOverrides?: PersistedTrackOverrides | null
 }
 
 /** One project's slice of the user's selection. */

@@ -45,7 +45,12 @@ function buildSelections(
       }
       byProject.set(row.projectId, sel)
     }
-    sel.files.push({ id: row.fileId, name: row.fileName, type: row.fileType })
+    sel.files.push({
+      id: row.fileId, name: row.fileName, type: row.fileType,
+      // AQU-2488: an export is what Play plays, so each file's audio is
+      // written in its own Timing choice, with its own tracks.
+      timingMode: row.timingMode ?? null, coreMediaUrl: row.coreMediaUrl ?? null, trackOverrides: row.trackOverrides ?? null,
+    })
   }
   return [...byProject.values()]
 }

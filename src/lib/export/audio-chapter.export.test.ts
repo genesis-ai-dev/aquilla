@@ -1,9 +1,14 @@
 import { describe, it, expect } from "vitest"
 import JSZip from "jszip"
-import { exportAudioByChapter } from "./audio-chapter"
+import { exportAudioByChapter, type ExportChapterArgs } from "./audio-chapter"
 import { quantisePcm16 } from "@/lib/audio/wav-encode"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { CellData } from "@/hooks/useCells"
+
+// AQU-2488 (Sam, Nov 9): By chapter is the Mix, split at chapters, written
+// from the list of what plays when. These fixtures are a book (lines with no
+// times), which follows its recordings: the verses end to end, each as long as
+// its take.
 
 function cell(over: Partial<CellData>): CellData {
   return {
@@ -13,14 +18,30 @@ function cell(over: Partial<CellData>): CellData {
   }
 }
 
-const withTake = (id: string, ref: string, extra: Partial<CellData> = {}): CellData =>
+const MS = TARGET_RATE / 1000 // samples per millisecond
+
+/** A verse with a take `ms` long. The fake decoder reads the length and the
+ *  level of each recording from this table, by its stored id. */
+const withTake = (id: string, ref: string, ms = 10, extra: Partial<CellData> = {}): CellData =>
   cell({
     id,
     group: ref,
     selectedAudioId: `a-${id}`,
-    attachments: { [`a-${id}`]: { url: `frontier-audio://a-${id}.wav`, type: "audio/wav" } },
+    attachments: { [`a-${id}`]: { url: `frontier-audio://a-${id}.wav`, type: "audio/wav", durationMs: ms } },
     ...extra,
   })
+
+const fetchBytes: ExportChapterArgs["fetchBytes"] = async ({ audioId }) => new TextEncoder().encode(audioId)
+
+/** A decoder: each recording `[ms, level]`, by stored id. */
+const decodeFrom = (table: Record<string, [number, number]>): ExportChapterArgs["decode"] =>
+  async (bytes) => {
+    const [ms, level] = table[new TextDecoder().decode(bytes)] ?? [10, 0]
+    return new Float32Array(ms * MS).fill(level)
+  }
+
+const run = (over: Partial<ExportChapterArgs> & Pick<ExportChapterArgs, "cells">) =>
+  exportAudioByChapter({ projectId: "p1", timing: "recordings", fetchBytes, decode: decodeFrom({}), ...over })
 
 async function pcmFromWav(blob: Blob): Promise<number[]> {
   const buf = await blob.arrayBuffer()
@@ -30,102 +51,105 @@ async function pcmFromWav(blob: Blob): Promise<number[]> {
   return samples
 }
 
+/** The level of each run of equal samples and how many milliseconds it lasts. */
+function runs(samples: number[]): [number, number][] {
+  const out: [number, number][] = []
+  for (const s of samples) {
+    const last = out[out.length - 1]
+    if (last && last[0] === s) last[1] += 1
+    else out.push([s, 1])
+  }
+  return out.map(([level, n]) => [level, n / MS])
+}
+
 describe("exportAudioByChapter", () => {
   it("writes verses back-to-back so playing the file is a continuous listen", async () => {
-    const pcmById: Record<string, Float32Array> = {
-      "a-v1": new Float32Array([0.5, 0.5]),
-      "a-v2": new Float32Array([-0.5]),
-      "a-v3": new Float32Array([0.25, 0.25, 0.25]),
-    }
-    const result = await exportAudioByChapter({
-      cells: [withTake("v2", "MAT 1:2"), withTake("v1", "MAT 1:1"), withTake("v3", "MAT 1:3")],
-      projectId: "p1",
-      fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
-      decode: async (bytes) => pcmById[new TextDecoder().decode(bytes)] ?? new Float32Array([0]),
+    const result = await run({
+      // AQU-2488: in the order Play plays them — the file's own. (The old
+      // stitch sorted a chapter's verses by number.)
+      cells: [withTake("v1", "MAT 1:1", 20), withTake("v2", "MAT 1:2", 10), withTake("v3", "MAT 1:3", 30)],
+      decode: decodeFrom({ "a-v1": [20, 0.5], "a-v2": [10, -0.5], "a-v3": [30, 0.25] }),
     })
     expect(result.chapters).toBe(1)
     expect(result.extension).toBe("wav")
     expect(result.downloadSuffix).toBe("_MAT_1.wav")
     expect(result.skipped).toBe(0)
-    const samples = await pcmFromWav(result.blob)
-    expect(samples).toEqual([
-      quantisePcm16(0.5), quantisePcm16(0.5),
-      quantisePcm16(-0.5),
-      quantisePcm16(0.25), quantisePcm16(0.25), quantisePcm16(0.25),
+    expect(runs(await pcmFromWav(result.blob))).toEqual([
+      [quantisePcm16(0.5), 20],
+      [quantisePcm16(-0.5), 10],
+      [quantisePcm16(0.25), 30],
     ])
   })
 
   it("skips a missing verse without inserting silence", async () => {
-    const pcmById: Record<string, Float32Array> = {
-      "a-v1": new Float32Array([0.5]),
-      "a-v3": new Float32Array([-0.5]),
-    }
-    const result = await exportAudioByChapter({
-      cells: [
-        withTake("v1", "MAT 1:1"),
-        cell({ id: "v2", group: "MAT 1:2" }),
-        withTake("v3", "MAT 1:3"),
-      ],
-      projectId: "p1",
-      fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
-      decode: async (bytes) => pcmById[new TextDecoder().decode(bytes)] ?? new Float32Array([0]),
-    })
-    expect(await pcmFromWav(result.blob)).toEqual([quantisePcm16(0.5), quantisePcm16(-0.5)])
+    const cells = [
+      withTake("v1", "MAT 1:1"),
+      cell({ id: "v2", group: "MAT 1:2", translated: "A verse nobody has read yet." }),
+      withTake("v3", "MAT 1:3"),
+    ]
+    const decode = decodeFrom({ "a-v1": [10, 0.5], "a-v3": [10, -0.5] })
+    const result = await run({ cells, decode })
+    expect(runs(await pcmFromWav(result.blob))).toEqual([[quantisePcm16(0.5), 10], [quantisePcm16(-0.5), 10]])
+    // AQU-2488 (E6): …unless it is kept, as silence of its timeline length.
+    const kept = runs(await pcmFromWav((await run({ cells, decode, keepSilentLines: true })).blob))
+    expect(kept.map(([level]) => level)).toEqual([quantisePcm16(0.5), 0, quantisePcm16(-0.5)])
+    expect(kept[1][1]).toBeGreaterThan(1000)
   })
 
-  it("zips one WAV per chapter when the file holds more than one", async () => {
-    const result = await exportAudioByChapter({
-      cells: [withTake("a", "MAT 1:1"), withTake("b", "MAT 2:1")],
-      projectId: "p1",
-      fetchBytes: async () => new Uint8Array([1]),
-      decode: async () => new Float32Array([0.1]),
-    })
+  it("zips one WAV per chapter when the file holds more than one, with the list beside them", async () => {
+    const result = await run({ cells: [withTake("a", "MAT 1:1"), withTake("b", "MAT 2:1")] })
     expect(result.extension).toBe("zip")
     expect(result.downloadSuffix).toBe("_audio-chapters.zip")
     expect(result.chapters).toBe(2)
-    const zip = await JSZip.loadAsync(result.blob)
-    expect(Object.keys(zip.files).sort()).toEqual(["MAT_1.wav", "MAT_2.wav"])
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    // AQU-2488: one list in every zip.
+    expect(Object.keys(zip.files).sort()).toEqual(["MAT_1.wav", "MAT_2.wav", "manifest.csv"])
+    const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1).map((r) => r.split(","))
+    // Each chapter's file starts at 0:00 of its own clock.
+    expect(rows.map((r) => [r[0], r[8], r[9]])).toEqual([["MAT_1.wav", "0", "0.01"], ["MAT_2.wav", "0", "0.01"]])
+  })
+
+  it("AQU-2488: names a chapter's file in the book's own script", async () => {
+    // A chapter the file names in Arabic; it used to come out `unnamed.wav`.
+    const result = await run({ cells: [withTake("a", "تكوين 1:1")] })
+    expect(result.downloadSuffix).toBe("_تكوين_1.wav")
   })
 
   it("prefers the lossless WAV sibling for generated webm clips", async () => {
     const fetched: string[] = []
-    await exportAudioByChapter({
+    await run({
       cells: [
         cell({
           id: "v1",
           group: "MAT 1:1",
           selectedGeneratedVoiceAudioId: "gen-1.webm",
-          attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio/webm" } },
+          attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio/webm", durationMs: 10 } },
         }),
       ],
-      projectId: "p1",
       fetchBytes: async ({ audioId, ext }) => {
         fetched.push(`${audioId}.${ext}`)
         return new Uint8Array([1, 2, 3, 4])
       },
-      decode: async () => new Float32Array([0.1]),
     })
     expect(fetched).toEqual(["gen-1.wav"])
   })
 
   it("falls back to the compressed bytes when the WAV sibling is missing", async () => {
     const fetched: string[] = []
-    await exportAudioByChapter({
+    await run({
       cells: [
         cell({
           id: "v1",
           group: "MAT 1:1",
           selectedGeneratedVoiceAudioId: "gen-1.webm",
-          attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio/webm" } },
+          attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio/webm", durationMs: 10 } },
         }),
       ],
-      projectId: "p1",
       fetchBytes: async ({ audioId, ext }) => {
         fetched.push(`${audioId}.${ext}`)
         if (ext === "wav") throw new Error("no sibling")
         return new Uint8Array([1, 2, 3, 4])
       },
-      decode: async () => new Float32Array([0.1]),
     })
     expect(fetched).toEqual(["gen-1.wav", "gen-1.webm"])
   })
@@ -135,21 +159,14 @@ describe("exportAudioByChapter", () => {
     const full = new Float32Array(TARGET_RATE)
     full.fill(0.5, 0, TARGET_RATE)
     full.fill(-0.5, Math.round(0.25 * TARGET_RATE), Math.round(0.75 * TARGET_RATE))
-    const result = await exportAudioByChapter({
+    const result = await run({
       cells: [
-        withTake("v1", "MAT 1:1", {
+        withTake("v1", "MAT 1:1", 1000, {
           attachments: {
-            "a-v1": {
-              url: "frontier-audio://a-v1.wav",
-              type: "audio/wav",
-              trimStartMs: 250,
-              trimEndMs: 750,
-            },
+            "a-v1": { url: "frontier-audio://a-v1.wav", type: "audio/wav", durationMs: 1000, trimStartMs: 250, trimEndMs: 750 },
           },
         }),
       ],
-      projectId: "p1",
-      fetchBytes: async () => new Uint8Array([1]),
       decode: async () => full,
     })
     const samples = await pcmFromWav(result.blob)
@@ -157,12 +174,24 @@ describe("exportAudioByChapter", () => {
     expect(samples.every((s) => s === quantisePcm16(-0.5))).toBe(true)
   })
 
+  it("measures a take whose length nobody stored, by decoding it, and writes it whole", async () => {
+    // AQU-2488: a take with no stored length cannot be laid out (Play has no
+    // layout for a book that holds one), so the export measures it first.
+    const result = await run({
+      cells: [
+        cell({ id: "v1", group: "MAT 1:1", selectedAudioId: "a-v1", attachments: { "a-v1": { url: "frontier-audio://a-v1.wav", type: "audio/wav" } } }),
+        withTake("v2", "MAT 1:2", 10),
+      ],
+      decode: decodeFrom({ "a-v1": [30, 0.5], "a-v2": [10, 0.25] }),
+    })
+    expect(result).toMatchObject({ chapters: 1, clips: 2, skipped: 0 })
+    expect(runs(await pcmFromWav(result.blob))).toEqual([[quantisePcm16(0.5), 30], [quantisePcm16(0.25), 10]])
+  })
+
   it("refuses rather than handing over an empty file when nothing decoded", async () => {
-    const result = await exportAudioByChapter({
+    const result = await run({
       cells: [withTake("v1", "MAT 1:1")],
-      projectId: "p1",
       fetchBytes: async () => new Uint8Array([]),
-      decode: async () => new Float32Array([0.1]),
     })
     expect(result.chapters).toBe(0)
     expect(result.clips).toBe(1)
@@ -172,46 +201,41 @@ describe("exportAudioByChapter", () => {
 
   it("puts a chapter heading's samples ahead of the verses only when asked", async () => {
     const cells = [
-      withTake("title", "", { type: "heading", group: "" }),
+      withTake("title", "", 10, { type: "heading", group: "" }),
       withTake("v1", "GEN 1:1"),
       withTake("v2", "GEN 1:2"),
     ]
-    const pcmById: Record<string, Float32Array> = {
-      "a-title": new Float32Array([0.9]),
-      "a-v1": new Float32Array([0.5]),
-      "a-v2": new Float32Array([-0.5]),
-    }
-    const run = (includeChapterHeadings: boolean) =>
-      exportAudioByChapter({
-        cells,
-        projectId: "p1",
-        includeChapterHeadings,
-        fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
-        decode: async (bytes) => pcmById[new TextDecoder().decode(bytes)] ?? new Float32Array([0]),
-      })
-    const versesOnly = await run(false)
-    expect(await pcmFromWav(versesOnly.blob)).toEqual([quantisePcm16(0.5), quantisePcm16(-0.5)])
-    const withHeading = await run(true)
-    expect(await pcmFromWav(withHeading.blob)).toEqual([
-      quantisePcm16(0.9),
-      quantisePcm16(0.5),
-      quantisePcm16(-0.5),
-    ])
+    const decode = decodeFrom({ "a-title": [10, 0.9], "a-v1": [10, 0.5], "a-v2": [10, -0.5] })
+    const levels = async (includeChapterHeadings: boolean) =>
+      runs(await pcmFromWav((await run({ cells, includeChapterHeadings, decode })).blob)).map(([level]) => level)
+    expect(await levels(false)).toEqual([quantisePcm16(0.5), quantisePcm16(-0.5)])
+    expect(await levels(true)).toEqual([quantisePcm16(0.9), quantisePcm16(0.5), quantisePcm16(-0.5)])
   })
 
   it("counts a fetch failure as skipped rather than throwing", async () => {
-    const result = await exportAudioByChapter({
+    const result = await run({
       cells: [withTake("v1", "MAT 1:1"), withTake("v2", "MAT 1:2")],
-      projectId: "p1",
       fetchBytes: async ({ audioId }) => {
         if (audioId === "a-v1") throw new Error("missing")
         return new TextEncoder().encode(audioId)
       },
-      decode: async () => new Float32Array([0.1]),
+      decode: decodeFrom({ "a-v2": [10, 0.25] }),
     })
     expect(result.chapters).toBe(1)
     expect(result.skipped).toBe(1)
-    expect(await pcmFromWav(result.blob)).toHaveLength(1)
+    expect(result.skippedClips).toEqual([{ cellId: "v1", audioId: "a-v1", reason: "audio failed: missing" }])
+    // AQU-2488: the verse that could not be read keeps its place, as silence,
+    // so the rest of the chapter sits where Play has it. (The old stitch
+    // closed it up.)
+    expect(runs(await pcmFromWav(result.blob))).toEqual([[0, 10], [quantisePcm16(0.25), 10]])
+  })
+
+  it("AQU-2488: lets each decoded take go once it is written, and says how much it held", async () => {
+    const cells = Array.from({ length: 40 }, (_, i) => withTake(`v${i}`, `MAT 1:${i + 1}`, 500))
+    const result = await run({ cells, decode: async () => new Float32Array(500 * MS).fill(0.1) })
+    expect(await pcmFromWav(result.blob)).toHaveLength(40 * 500 * MS)
+    // One take's floats and its 16-bit copy, not all forty.
+    expect(result.peakPcmBytes).toBeLessThanOrEqual(500 * MS * 4 * 1.5)
   })
 })
 
@@ -220,26 +244,18 @@ describe("exportAudioByChapter", () => {
 // app, so the chapter puts it in as silence and sounds like playback. Every
 // piece of a cut take is in it, not just the first.
 describe("exportAudioByChapter — a book's dragged-open pauses", () => {
-  const MS = TARGET_RATE / 1000 // samples per millisecond
   const take = (id: string, ref: string, attachments: Record<string, unknown>) =>
     cell({ id, group: ref, selectedAudioId: Object.keys(attachments)[0], attachments: attachments as CellData["attachments"] })
 
   it("puts the pause before a verse's take in as silence", async () => {
-    const result = await exportAudioByChapter({
+    const result = await run({
       cells: [
         take("v1", "RUT 1:1", { "audio-v1-1700000000-take": { url: "frontier-audio://audio-v1-1700000000-take.wav", type: "audio", durationMs: 100, targetOffsetMs: 50 } }),
-        withTake("v2", "RUT 1:2"),
+        withTake("v2", "RUT 1:2", 10),
       ],
-      projectId: "p1",
-      fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
-      decode: async (bytes) =>
-        new TextDecoder().decode(bytes) === "audio-v1-1700000000-take" ? new Float32Array(100 * MS).fill(0.5) : new Float32Array([0.25]),
+      decode: decodeFrom({ "audio-v1-1700000000-take": [100, 0.5], "a-v2": [10, 0.25] }),
     })
-    const samples = await pcmFromWav(result.blob)
-    expect(samples).toHaveLength(50 * MS + 100 * MS + 1)
-    expect(samples.slice(0, 50 * MS).every((s) => s === 0)).toBe(true)
-    expect(samples[50 * MS]).toBe(quantisePcm16(0.5))
-    expect(samples.at(-1)).toBe(quantisePcm16(0.25))
+    expect(runs(await pcmFromWav(result.blob))).toEqual([[0, 50], [quantisePcm16(0.5), 100], [quantisePcm16(0.25), 10]])
   })
 
   it("puts every piece of a cut take in, with the silence dragged open between them", async () => {
@@ -249,32 +265,23 @@ describe("exportAudioByChapter — a book's dragged-open pauses", () => {
     const recording = new Float32Array(100 * MS)
     recording.fill(0.5, 0, 50 * MS)
     recording.fill(-0.5, 50 * MS)
-    const result = await exportAudioByChapter({
+    const result = await run({
       cells: [
         take("v1", "RUT 1:1", {
           "audio-v1-1700000000-take": { url: "frontier-audio://audio-v1-1700000000-take.wav", type: "audio", durationMs: 100, trimEndMs: 40 },
           "audio-v1-1700000001-take": { url: "frontier-audio://audio-v1-1700000000-take.wav", type: "audio", durationMs: 100, trimStartMs: 60, pieceOf: "audio-v1-1700000000-take", targetOffsetMs: 60 },
         }),
       ],
-      projectId: "p1",
-      fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
       decode: async () => recording,
     })
-    const samples = await pcmFromWav(result.blob)
-    expect(samples).toHaveLength(40 * MS + 60 * MS + 40 * MS)
-    expect(samples[0]).toBe(quantisePcm16(0.5))
-    expect(samples.slice(40 * MS, 100 * MS).every((s) => s === 0)).toBe(true)
-    expect(samples[100 * MS]).toBe(quantisePcm16(-0.5))
-    expect(samples.at(-1)).toBe(quantisePcm16(-0.5))
+    expect(runs(await pcmFromWav(result.blob))).toEqual([[quantisePcm16(0.5), 40], [0, 60], [quantisePcm16(-0.5), 40]])
   })
 })
-
 
 // AQU-2432 (Sam, Nov 6, rule 7): a verse's take dragged over the end of the
 // verse before it starts that much before it ends in the chapter too, and the
 // two are mixed, as playback plays them.
 describe("exportAudioByChapter — a verse dragged over the end of the one before it (AQU-2432)", () => {
-  const MS = TARGET_RATE / 1000
   const verse = (id: string, ref: string, recordingsOffsetMs?: number) =>
     cell({
       id,
@@ -287,24 +294,24 @@ describe("exportAudioByChapter — a verse dragged over the end of the one befor
         },
       } as CellData["attachments"],
     })
-  const run = (cells: CellData[]) =>
-    exportAudioByChapter({
+  const runVerses = (cells: CellData[]) =>
+    run({
       cells,
-      projectId: "p1",
-      fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
       decode: async (bytes) => new Float32Array(100 * MS).fill(new TextDecoder().decode(bytes).includes("-v1-") ? 0.5 : 0.25),
     })
 
   it("starts it 60 ms before the verse before it ends, and mixes the two", async () => {
-    const samples = await pcmFromWav((await run([verse("v1", "RUT 1:1"), verse("v2", "RUT 1:2", -60)])).blob)
-    expect(samples).toHaveLength(140 * MS)
-    expect(samples[10]).toBe(quantisePcm16(0.5))
-    expect(samples[80 * MS]).toBe(quantisePcm16(0.75))
-    expect(samples.at(-1)).toBe(quantisePcm16(0.25))
+    const samples = await pcmFromWav((await runVerses([verse("v1", "RUT 1:1"), verse("v2", "RUT 1:2", -60)])).blob)
+    // The two takes' 16-bit samples, summed where both sound.
+    expect(runs(samples)).toEqual([
+      [quantisePcm16(0.5), 40],
+      [quantisePcm16(0.5) + quantisePcm16(0.25), 60],
+      [quantisePcm16(0.25), 40],
+    ])
   })
 
   it("verses end to end are joined end to end, as before", async () => {
-    const samples = await pcmFromWav((await run([verse("v1", "RUT 1:1"), verse("v2", "RUT 1:2")])).blob)
+    const samples = await pcmFromWav((await runVerses([verse("v1", "RUT 1:1"), verse("v2", "RUT 1:2")])).blob)
     expect(samples).toHaveLength(200 * MS)
   })
 })

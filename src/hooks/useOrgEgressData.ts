@@ -24,11 +24,16 @@ import {
 } from "@/lib/frontier/portfolio"
 import { displayLanes } from "@/components/org/project-lanes"
 import { isHiddenTimelineFile } from "@/lib/parsers/types"
+import type { EgressFileRef } from "@/lib/egress/types"
 
 export interface EgressFileRow {
   fileId: string
   fileName: string
   fileType: string
+  /** AQU-2488: how the file plays (see `EgressFileRef`). */
+  timingMode?: "dubbing" | "audioFirst" | null
+  coreMediaUrl?: string | null
+  trackOverrides?: EgressFileRef["trackOverrides"]
   projectId: string
   projectName: string
   cellCount: number
@@ -181,6 +186,9 @@ export function useOrgEgressData(jwt: string | null, orgId: number | null): OrgE
             fileId: f.id,
             fileName: f.name,
             fileType: f.type,
+            timingMode: f.timingMode ?? null,
+            coreMediaUrl: f.coreMediaUrl ?? null,
+            trackOverrides: f.trackOverrides ?? null,
             projectId: p.id,
             projectName: p.name,
             cellCount: f.cellCount,

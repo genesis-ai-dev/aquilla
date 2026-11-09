@@ -4,22 +4,22 @@
 // whoever mixes the episode; this is for whoever reviews it — and the thing it
 // must never do is hand over a folder of audio that has forgotten where any of
 // it belongs.
+//
+// AQU-2488 (Sam, Nov 9): By line is Clips, written from the list of what plays
+// when (lib/export/as-heard). Everything here goes through the export a person
+// presses; the placing helpers these tests used to call are gone. Where an
+// expectation changed by design, a comment on the case says what changed.
 
 import { describe, expect, it } from "vitest"
 import JSZip from "jszip"
 
-import {
-  buildManifestCsv,
-  collectPerLineClips,
-  exportAudioPerLine,
-  perLineFileName,
-  timecode,
-  trackFolderNames,
-} from "./audio-per-line"
+import { exportAudioPerLine, type ExportPerLineArgs } from "./audio-per-line"
 import { buildBextPayload, withBwfTimestamp } from "./audio-bwf"
+import { timecode } from "./as-heard/write"
+import type { AsHeardTrack } from "./as-heard/list"
+import { MAIN, timedLine, withCutTake } from "./as-heard/test-lines"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
-import type { TimelineTrack } from "@/lib/timeline/tracks"
 
 const SETTINGS: ProjectTtsSettings = {
   voices: [{ id: "v-mary", name: "Mary" }],
@@ -34,14 +34,15 @@ function cell(over: Partial<CellData>): CellData {
   } as CellData
 }
 
-const withTake = (id: string, startTime: number, ext = "wav") =>
+/** A line with a one-second take on the main track. */
+const withTake = (id: string, startTime: number, ext = "wav", over: Record<string, unknown> = {}) =>
   cell({
     id,
     startTime,
     endTime: startTime + 1,
     selectedAudioId: `a-${id}`,
-    attachments: { [`a-${id}`]: { url: `frontier-audio://a-${id}.${ext}`, type: "audio" } },
-  })
+    attachments: { [`a-${id}`]: { url: `frontier-audio://a-${id}.${ext}`, type: "audio", durationMs: 1000, ...over } },
+  } as Partial<CellData>)
 
 /** A minimal but real RIFF/WAVE: header, `fmt `, `data`. */
 function makeWav(dataBytes = 8, sampleRate = 48000): Uint8Array {
@@ -65,85 +66,178 @@ function makeWav(dataBytes = 8, sampleRate = 48000): Uint8Array {
   return bytes
 }
 
+/** Stored bytes that are not a WAV (a webm mic take). */
+const WEBM = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4])
+
+/** Every take decodes to one second of 48 kHz audio. */
+const oneSecond = async () => new Float32Array(48_000).fill(0.25)
+
+/** What every case hands the export unless it says otherwise: a file that
+ *  follows its source, stored WAVs, a decoder for whatever needs one. */
+const base = {
+  settings: SETTINGS,
+  projectId: "p1",
+  langCode: "es",
+  timing: "source",
+  decode: oneSecond,
+  fetchBytes: async () => makeWav(),
+} satisfies Partial<ExportPerLineArgs>
+
+const MANIFEST_HEADER =
+  "file,line,reference,character,track,piece,start,end,start_seconds,end_seconds,take,approved,note,line_id"
+
+async function unzip(blob: Blob) {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir)
+  return {
+    zip,
+    names,
+    audio: names.filter((n) => n !== "manifest.csv"),
+    bytes: (name: string) => zip.file(name)!.async("uint8array"),
+    /** The list beside the audio: its header and its rows (the BOM dropped). */
+    manifest: async () => {
+      const text = (await zip.file("manifest.csv")!.async("string")).replace(/^﻿/, "")
+      const [header, ...rows] = text.trim().split("\n")
+      return { header, rows, cells: rows.map((r) => r.split(",")) }
+    },
+  }
+}
+
+/** A written WAV's chunks, read from its own header. */
+function wavChunks(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const chunks = new Map<string, { start: number; size: number }>()
+  let at = 12
+  while (at + 8 <= bytes.length) {
+    const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
+    const size = view.getUint32(at + 4, true)
+    chunks.set(id, { start: at + 8, size })
+    at += 8 + size + (size % 2)
+  }
+  const fmt = chunks.get("fmt ")
+  const bext = chunks.get("bext")
+  return {
+    view,
+    chunks,
+    audioFormat: fmt ? view.getUint16(fmt.start, true) : null,
+    channels: fmt ? view.getUint16(fmt.start + 2, true) : null,
+    sampleRate: fmt ? view.getUint32(fmt.start + 4, true) : null,
+    bitsPerSample: fmt ? view.getUint16(fmt.start + 14, true) : null,
+    dataBytes: chunks.get("data")?.size ?? null,
+    /** The BWF time reference, in samples of this file. */
+    timeReference: bext ? view.getUint32(bext.start + 342, true) * 2 ** 32 + view.getUint32(bext.start + 338, true) : null,
+  }
+}
+
 describe("numbering the lines", () => {
-  it("counts every line, not just the recorded ones", () => {
+  it("counts every line, not just the recorded ones", async () => {
     // L003 has to mean the third line of the episode in both of two exports
     // taken a week apart, whatever got recorded in between.
-    const clips = collectPerLineClips(
-      [withTake("c1", 10), cell({ id: "c2", startTime: 20 }), withTake("c3", 30)],
-      SETTINGS,
-    )
-    expect(clips.map((c) => c.lineNumber)).toEqual([1, 3])
+    const result = await exportAudioPerLine({
+      ...base,
+      cells: [withTake("c1", 10), cell({ id: "c2", startTime: 20, endTime: 21 }), withTake("c3", 30)],
+    })
+    expect((await unzip(result.blob)).audio).toEqual(["es_L0001_NO_CHARACTER.wav", "es_L0003_NO_CHARACTER.wav"])
   })
 
-  it("numbers in the order the lines are heard, not the order they arrive", () => {
-    const clips = collectPerLineClips([withTake("late", 90), withTake("early", 5)], SETTINGS)
-    expect(clips.map((c) => c.cellId)).toEqual(["early", "late"])
-    expect(clips.map((c) => c.lineNumber)).toEqual([1, 2])
+  it("numbers in the order the lines are heard, not the order they arrive", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("late", 90), withTake("early", 5)] })
+    const { cells } = await (await unzip(result.blob)).manifest()
+    // line, line_id
+    expect(cells.map((r) => [r[1], r[13]])).toEqual([["1", "early"], ["2", "late"]])
   })
 
-  it("keeps an untimed recording, at the end, rather than dropping it", () => {
-    // It cannot be placed, but it exists and somebody recorded it.
-    const clips = collectPerLineClips([withTake("c1", 10), withTake("loose", NaN)], SETTINGS)
-    expect(clips).toHaveLength(2)
+  // AQU-2488: "a file's number does not change when another line is hidden".
+  // The Export window used to drop hidden lines before numbering.
+  it("keeps every other line's number when a line is hidden", async () => {
+    const lines = [withTake("c1", 10), withTake("c2", 20), withTake("c3", 30)]
+    const hidden = lines.map((c) => (c.id === "c2" ? ({ ...c, hidden: true } as CellData) : c))
+    const result = await exportAudioPerLine({ ...base, cells: hidden })
+    expect((await unzip(result.blob)).audio).toEqual(["es_L0001_NO_CHARACTER.wav", "es_L0003_NO_CHARACTER.wav"])
   })
 
-  it("carries the resolved character, not the fallback voice", () => {
-    const clips = collectPerLineClips([withTake("c1", 10)], SETTINGS, () => "NICODEMUS")
-    expect(clips[0]!.character).toBe("NICODEMUS")
+  // CHANGED BY DESIGN (AQU-2488): a line with no times in a file that follows
+  // its source has no place on the file's clock. It used to be exported with
+  // no timestamp; now it is left out and counted, as By character counts it.
+  it("leaves out a recording on a line with no times, and says so", async () => {
+    const loose = cell({
+      id: "loose",
+      selectedAudioId: "a-loose",
+      attachments: { "a-loose": { url: "frontier-audio://a-loose.wav", type: "audio", durationMs: 1000 } },
+    })
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 10), loose] })
+    expect(result.untimed).toBe(1)
+    expect(result.files).toBe(1)
+    expect(result.clips).toBe(2)
+  })
+
+  it("carries the resolved character, not the fallback voice", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 10)], resolveName: () => "NICODEMUS" })
+    const { audio, manifest } = await unzip(result.blob)
+    expect(audio).toEqual(["es_L0001_NICODEMUS.wav"])
+    expect((await manifest()).cells[0][3]).toBe("NICODEMUS")
   })
 })
 
 describe("naming the files", () => {
-  const clip = { lineNumber: 47, character: "MARY MAGDALENE" } as never
-
-  it("puts the line number before the character, so the folder sorts into playing order", () => {
-    expect(perLineFileName(clip, "wav", { fileBase: "The Chosen 101", langCode: "swh" }))
-      .toBe("The_Chosen_101_swh_L0047_MARY_MAGDALENE.wav")
+  it("puts the file, the language and the padded line number before the character, so the folder sorts into playing order", async () => {
+    const result = await exportAudioPerLine({
+      ...base, langCode: "swh", fileBase: "The Chosen 101",
+      cells: [withTake("c1", 10)], resolveName: () => "MARY MAGDALENE",
+    })
+    expect((await unzip(result.blob)).audio).toEqual(["The_Chosen_101_swh_L0001_MARY_MAGDALENE.wav"])
   })
 
-  it("pads the number so 9 and 100 still sort correctly", () => {
-    const early = perLineFileName({ lineNumber: 9, character: "X" } as never, "wav", { langCode: "es" })
-    const later = perLineFileName({ lineNumber: 100, character: "X" } as never, "wav", { langCode: "es" })
-    expect([later, early].sort()).toEqual([early, later])
+  // CHANGED BY DESIGN (AQU-2488): names keep their script. A character named
+  // in Arabic used to become "unnamed".
+  it("keeps a name in its own script", async () => {
+    const result = await exportAudioPerLine({ ...base, langCode: "ar", cells: [withTake("c1", 10)], resolveName: () => "موسى" })
+    expect((await unzip(result.blob)).audio).toEqual(["ar_L0001_موسى.wav"])
+  })
+
+  // AQU-2488: a file is named by the line's own reference, where it has one.
+  it("carries the line's own reference", async () => {
+    const result = await exportAudioPerLine({
+      ...base, cells: [{ ...withTake("c1", 10), context: "JHN 6:5" }], resolveName: () => "JESUS",
+    })
+    const { audio, manifest } = await unzip(result.blob)
+    expect(audio).toEqual(["es_L0001_JHN_6_5_JESUS.wav"])
+    expect((await manifest()).cells[0][2]).toBe("JHN 6:5")
   })
 })
 
 describe("the manifest", () => {
-  it("gives every file a row with both timecode and raw seconds", () => {
-    const csv = buildManifestCsv([
-      {
-        name: "ep_es_L0002_JESUS.wav",
-        clip: { cellId: "q2", lineNumber: 2, character: "JESUS", startSec: 61.5, endSec: 63 } as never,
-      },
-    ], false)
-    const [header, row] = csv.trim().split("\n")
-    expect(header).toBe("file,line,character,start,end,start_seconds,end_seconds,cell_id")
-    expect(row).toBe("ep_es_L0002_JESUS.wav,2,JESUS,00:01:01.500,00:01:03.000,61.5,63,q2")
+  // CHANGED BY DESIGN (AQU-2488): one list in every zip, one set of columns
+  // (reference, track, piece, take, approved and a note are new; the times
+  // are the take's on the export's clock).
+  it("gives every file a row with both timecode and raw seconds", async () => {
+    const result = await exportAudioPerLine({
+      ...base, fileBase: "episode", cells: [withTake("c1", 61.5)], resolveName: () => "JESUS",
+    })
+    const { header, rows } = await (await unzip(result.blob)).manifest()
+    expect(header).toBe(MANIFEST_HEADER)
+    expect(rows).toEqual([
+      "episode_es_L0001_JESUS.wav,1,,JESUS,Target audio,,00:01:01.500,00:01:02.500,61.5,62.5,a-c1,no,,c1",
+    ])
   })
 
-  it("quotes a character whose name contains a comma", () => {
-    const csv = buildManifestCsv([
-      {
-        name: "f.wav",
-        clip: { cellId: "q1", lineNumber: 1, character: "SIMON, CALLED PETER", startSec: 0, endSec: 1 } as never,
-      },
-    ], false)
-    expect(csv).toContain('"SIMON, CALLED PETER"')
+  it("starts with a byte-order mark, so a spreadsheet opens names in any script as themselves", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 1)] })
+    const raw = await (await unzip(result.blob)).bytes("manifest.csv")
+    expect(Array.from(raw.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf])
   })
 
-  it("leaves the timing columns empty for a line that has none", () => {
-    const csv = buildManifestCsv([
-      { name: "f.wav", clip: { cellId: "q1", lineNumber: 1, character: "X", startSec: null, endSec: null } as never },
-    ], false)
-    expect(csv.trim().split("\n")[1]).toBe("f.wav,1,X,,,,,q1")
+  it("quotes a character whose name contains a comma", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 1)], resolveName: () => "SIMON, CALLED PETER" })
+    const { rows } = await (await unzip(result.blob)).manifest()
+    expect(rows[0]).toContain('"SIMON, CALLED PETER"')
   })
 })
 
 describe("timecode", () => {
   it("formats hours, minutes, seconds and milliseconds", () => {
-    expect(timecode(3661.25)).toBe("01:01:01.250")
     expect(timecode(0)).toBe("00:00:00.000")
+    expect(timecode(3723.456)).toBe("01:02:03.456")
   })
 
   it("is blank for no time at all", () => {
@@ -225,22 +319,15 @@ describe("the BWF timestamp", () => {
 // ── End to end ───────────────────────────────────────────────────────────
 
 describe("the exported folder", () => {
-  const base = {
-    settings: SETTINGS,
-    projectId: "p1",
-    langCode: "es",
-    fileBase: "episode",
-    fetchBytes: async () => makeWav(),
-  }
+  const episode = { ...base, fileBase: "episode" }
 
   it("writes one file per recording, plus a manifest", async () => {
     const result = await exportAudioPerLine({
-      ...base,
+      ...episode,
       cells: [withTake("c1", 10), withTake("c2", 20)],
       resolveName: () => "JESUS",
     })
-    const names = Object.keys((await JSZip.loadAsync(result.blob)).files).sort()
-    expect(names).toEqual([
+    expect((await unzip(result.blob)).names.sort()).toEqual([
       "episode_es_L0001_JESUS.wav",
       "episode_es_L0002_JESUS.wav",
       "manifest.csv",
@@ -250,30 +337,27 @@ describe("the exported folder", () => {
 
   it("stamps each file with its own position", async () => {
     const result = await exportAudioPerLine({
-      ...base,
+      ...episode,
       cells: [withTake("c1", 10), withTake("c2", 20)],
       resolveName: () => "JESUS",
     })
-    const zip = await JSZip.loadAsync(result.blob)
+    const { bytes } = await unzip(result.blob)
     for (const [name, atSec] of [["episode_es_L0001_JESUS.wav", 10], ["episode_es_L0002_JESUS.wav", 20]] as const) {
-      const bytes = await zip.file(name)!.async("uint8array")
-      const at = new TextDecoder("latin1").decode(bytes).indexOf("bext")
-      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      expect(view.getUint32(at + 8 + 338, true)).toBe(atSec * 48000)
+      expect(wavChunks(await bytes(name)).timeReference).toBe(atSec * 48000)
     }
   })
 
   it("prefers the lossless sibling of a generated voice", async () => {
     const fetched: string[] = []
     await exportAudioPerLine({
-      ...base,
+      ...episode,
       cells: [
         cell({
           id: "g1",
           startTime: 5,
           endTime: 6,
           selectedGeneratedVoiceAudioId: "gen-1.webm",
-          attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio" } },
+          attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio", durationMs: 1000 } },
         }),
       ],
       fetchBytes: async ({ audioId, ext }) => { fetched.push(`${audioId}.${ext}`); return makeWav() },
@@ -282,82 +366,65 @@ describe("the exported folder", () => {
   })
 
   it("counts a recording it cannot read rather than failing the export", async () => {
-    let call = 0
     const result = await exportAudioPerLine({
-      ...base,
+      ...episode,
       cells: [withTake("c1", 10), withTake("c2", 20)],
-      fetchBytes: async () => {
-        call += 1
-        if (call === 1) throw new Error("gone")
+      fetchBytes: async ({ audioId }) => {
+        if (audioId === "a-c1") throw new Error("gone")
         return makeWav()
       },
     })
     expect(result.skipped).toBe(1)
+    expect(result.skippedClips).toEqual([{ cellId: "c1", audioId: "a-c1", reason: "audio failed: gone" }])
     expect(result.files).toBe(1)
+    // The list says which recording is in no file, and why.
+    const { cells } = await (await unzip(result.blob)).manifest()
+    expect(cells.map((r) => [r[13], r[0], r[12]])).toEqual([
+      ["c1", "", "could not be read"],
+      ["c2", "episode_es_L0002_NO_CHARACTER.wav", ""],
+    ])
   })
 
-  it("reports an unplaceable recording but still exports it", async () => {
-    // The opposite of the character export, where it cannot be placed at all:
-    // here the file is perfectly useful, it just has no timestamp to carry.
+  // CHANGED BY DESIGN (AQU-2488): one recording over several lines is written
+  // once (a chapter uploaded as one file, a voice generated for lines
+  // together). It used to come out once per line it covers.
+  it("writes a recording that covers several lines once", async () => {
+    const shared = { url: "frontier-audio://shared.wav", type: "audio" as const, durationMs: 1000 }
     const result = await exportAudioPerLine({
-      ...base,
-      cells: [cell({
-        id: "loose",
-        selectedAudioId: "a-loose",
-        attachments: { "a-loose": { url: "frontier-audio://a-loose.wav", type: "audio" } },
-      })],
-    })
-    expect(result.untimed).toBe(1)
-    expect(result.files).toBe(1)
-  })
-
-  it("never lets one file overwrite another", async () => {
-    // A clip shared by two lines resolves to two rows, and both are wanted.
-    const shared = { url: "frontier-audio://shared.wav", type: "audio" as const }
-    const result = await exportAudioPerLine({
-      ...base,
+      ...episode,
       cells: [
         cell({ id: "c1", startTime: 10, endTime: 11, selectedAudioId: "shared", attachments: { shared } }),
         cell({ id: "c2", startTime: 20, endTime: 21, selectedAudioId: "shared", attachments: { shared } }),
       ],
       resolveName: () => "CROWD",
     })
-    expect(result.files).toBe(2)
-    const names = Object.keys((await JSZip.loadAsync(result.blob)).files)
-    expect(new Set(names).size).toBe(names.length)
+    expect(result.files).toBe(1)
+    expect((await unzip(result.blob)).audio).toEqual(["episode_es_L0001_CROWD.wav"])
   })
 
-  it("produces an empty archive with no manifest when nothing is recorded", async () => {
-    const result = await exportAudioPerLine({ ...base, cells: [cell({ id: "c1", startTime: 1 })] })
+  it("writes no audio when nothing is recorded", async () => {
+    const result = await exportAudioPerLine({ ...episode, cells: [cell({ id: "c1", startTime: 1, endTime: 2 })] })
     expect(result.files).toBe(0)
-    expect(Object.keys((await JSZip.loadAsync(result.blob)).files)).toEqual([])
+    expect(result.clips).toBe(0)
+    expect((await unzip(result.blob)).audio).toEqual([])
   })
 
   it("reports progress over the recordings it will write", async () => {
     const seen: string[] = []
     await exportAudioPerLine({
-      ...base,
+      ...episode,
       cells: [withTake("c1", 10), withTake("c2", 20)],
       onProgress: (d, t) => seen.push(`${d}/${t}`),
     })
     expect(seen).toEqual(["1/2", "2/2"])
   })
-})
 
-describe("the manifest inside the archive", () => {
-  it("lines up with the files that were written", async () => {
-    const result = await exportAudioPerLine({
-      settings: SETTINGS,
-      projectId: "p1",
-      langCode: "es",
-      fileBase: "episode",
-      fetchBytes: async () => makeWav(),
-      cells: [withTake("c1", 61.5)],
-      resolveName: () => "JESUS",
-    })
-    const zip = await JSZip.loadAsync(result.blob)
-    const csv = await zip.file("manifest.csv")!.async("string")
-    expect(csv).toContain("episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500")
+  it("stops when asked", async () => {
+    const stop = new AbortController()
+    stop.abort()
+    await expect(
+      exportAudioPerLine({ ...episode, cells: [withTake("c1", 10)], signal: stop.signal }),
+    ).rejects.toBeTruthy()
   })
 })
 
@@ -373,12 +440,11 @@ describe("the test fixture", () => {
 
 // ── AQU-646 stage 4: one folder per track ────────────────────────────────────
 //
-// Sam, 2026-08-26: per line is the multi-track deliverable and the only one.
-// One folder per track, names sanitised, everything a single-track export
-// already carries carried per folder.
+// Sam, 2026-08-26: per line is the multi-track deliverable. One folder per
+// track, names sanitised, everything a single-track export already carries
+// carried per folder.
 
-const track = (id: string, name: string, kind: "audio" | "target-audio" = "audio") =>
-  ({ id, kind, name, order: 0 }) as unknown as TimelineTrack
+const track = (id: string, name: string): AsHeardTrack => ({ id, slot: id, name, layer: false })
 
 /** A cell with a take on an ADDED track — its slot IS the track id, and it
  *  holds recorded and generated takes alike. */
@@ -397,177 +463,129 @@ const withTrackTake = (
       [`t-${id}-${trackId}`]: {
         url: `frontier-audio://t-${id}-${trackId}.${over.ext ?? "wav"}`,
         type: "audio",
+        slot: trackId,
+        durationMs: 1000,
         voiceId: over.voiceId ?? null,
       },
     },
   } as Partial<CellData>)
 
-describe("the classic single-track export is untouched", () => {
-  // THE HEADLINE GUARD. Everything below adds a dimension that most projects
-  // will never use, and the price of getting it wrong is that every existing
-  // client's zip quietly changes shape. So: no tracks argument, and no tracks
-  // that contribute, must both produce exactly the flat zip and the exact CSV
-  // schema that shipped.
-  it("writes flat entries and the original manifest header with no tracks given", async () => {
-    const cells = [withTake("a", 1), withTake("b", 5)]
-    const result = await exportAudioPerLine({
-      cells, settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => makeWav(),
-    })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    const names = Object.keys(zip.files).sort()
+/** One line with a take on the main track and one on the Spanish track. */
+const twoTrackLine = () =>
+  cell({
+    id: "c1", startTime: 1, endTime: 2,
+    selectedAudioId: "a-main",
+    selectedBySlot: { "trk-es": "a-es" },
+    attachments: {
+      "a-main": { url: "frontier-audio://a-main.wav", type: "audio", durationMs: 1000 },
+      "a-es": { url: "frontier-audio://a-es.wav", type: "audio", slot: "trk-es", durationMs: 1000 },
+    },
+  } as Partial<CellData>)
+
+describe("the single-track export stays flat", () => {
+  // CHANGED BY DESIGN (AQU-2488): the manifest's columns are the same in
+  // every export now (they used to widen by a "track" column only when the
+  // zip had folders). What still holds: no folders unless more than one track
+  // has a recording in the export.
+  it("writes flat entries with no tracks given", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("a", 1), withTake("b", 5)] })
+    const { names, manifest } = await unzip(result.blob)
     expect(names.every((n) => !n.includes("/"))).toBe(true)
-    const csv = await zip.file("manifest.csv")!.async("string")
-    expect(csv.split("\n")[0]).toBe("file,line,character,start,end,start_seconds,end_seconds,cell_id")
+    expect((await manifest()).header).toBe(MANIFEST_HEADER)
   })
 
   // A file that HAS added tracks but nobody has recorded onto them is still a
   // one-track export. A lone folder — or one folder beside empty siblings — is
-  // a worse deliverable than the flat zip it replaced.
-  // THE PRODUCTION SHAPE. The dialog ALWAYS passes tracks and every file has a
-  // derived Target audio row, so the case above — no `tracks` argument — is one
-  // this export never actually receives. This is the call that ships, and until
-  // 2026-08-27 it asserted flatness only: the zip was flat while the manifest
-  // had silently grown a ninth column naming "Target audio" on every row, which
-  // is exactly what the block header promises cannot happen. The two now travel
-  // together so they cannot drift apart again.
-  it("stays flat AND keeps the original manifest header when only one track contributed", async () => {
-    const cells = [withTake("a", 1)]
+  // a worse deliverable than the flat zip it replaced. THE PRODUCTION SHAPE:
+  // the dialog always passes the file's tracks.
+  it("stays flat when only one track contributed", async () => {
     const result = await exportAudioPerLine({
-      cells, settings: SETTINGS, projectId: "p1", langCode: "es",
-      tracks: [track("target-audio", "Target audio", "target-audio"), track("trk-es", "Spanish")],
-      fetchBytes: async () => makeWav(),
+      ...base, cells: [withTake("a", 1)], tracks: [MAIN, track("trk-es", "Spanish")],
     })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    expect(Object.keys(zip.files).every((n) => !n.includes("/"))).toBe(true)
-    const csv = await zip.file("manifest.csv")!.async("string")
-    expect(csv.split("\n")[0]).toBe("file,line,character,start,end,start_seconds,end_seconds,cell_id")
+    const { names, manifest } = await unzip(result.blob)
+    expect(names.every((n) => !n.includes("/"))).toBe(true)
+    expect((await manifest()).cells[0][4]).toBe("Target audio")
   })
 
-  // The mirror, so neither half can be satisfied alone: folders and the column
-  // arrive together or not at all.
-  it("folders AND widens the header once a second track contributes", async () => {
-    const shared = {
-      id: "c1", startTime: 1, endTime: 2,
-      selectedAudioId: "a-main",
-      selectedBySlot: { "trk-es": "a-es" },
-      attachments: {
-        "a-main": { url: "frontier-audio://a-main.wav", type: "audio" },
-        "a-es": { url: "frontier-audio://a-es.wav", type: "audio" },
-      },
-    } as unknown as CellData
+  it("folders once a second track contributes", async () => {
     const result = await exportAudioPerLine({
-      cells: [shared], settings: SETTINGS, projectId: "p1", langCode: "es",
-      tracks: [track("target-audio", "Target audio", "target-audio"), track("trk-es", "Spanish")],
-      fetchBytes: async () => makeWav(),
+      ...base, cells: [twoTrackLine()], tracks: [MAIN, track("trk-es", "Spanish")],
     })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    expect(Object.keys(zip.files).some((n) => n.includes("/"))).toBe(true)
-    const csv = await zip.file("manifest.csv")!.async("string")
-    expect(csv.split("\n")[0]).toBe("file,track,line,character,start,end,start_seconds,end_seconds,cell_id")
+    const { audio, manifest } = await unzip(result.blob)
+    expect(audio.every((n) => n.includes("/"))).toBe(true)
+    expect((await manifest()).header).toBe(MANIFEST_HEADER)
   })
 })
 
-describe("collecting across tracks", () => {
-  it("finds the default row's takes and each added track's own slot", () => {
-    const merged = cell({
-      id: "c1", startTime: 1, endTime: 2,
-      selectedAudioId: "a-main",
-      selectedBySlot: { "trk-es": "a-es" },
-      attachments: {
-        "a-main": { url: "frontier-audio://a-main.wav", type: "audio" },
-        "a-es": { url: "frontier-audio://a-es.wav", type: "audio" },
-      },
-    } as Partial<CellData>)
-    const clips = collectPerLineClips(
-      [merged], SETTINGS, undefined,
-      [track("target-audio", "Target audio", "target-audio"), track("trk-es", "Spanish")],
-    )
-    expect(clips.map((c) => [c.trackId, c.audioId])).toEqual([
-      ["target-audio", "a-main"],
-      ["trk-es", "a-es"],
-    ])
-  })
-
+describe("across tracks", () => {
   // L047 has to mean the forty-seventh line of the episode in EVERY folder, or
   // the folders cannot be talked about together — "L047 in Spanish" would name
   // a different line from "L047 in Target audio".
-  it("numbers lines per FILE, never per track", () => {
-    const clips = collectPerLineClips(
-      [withTake("a", 1), withTrackTake("b", 5, "trk-es"), withTake("c", 9)],
-      SETTINGS, undefined,
-      [track("target-audio", "Target audio", "target-audio"), track("trk-es", "Spanish")],
-    )
-    const es = clips.find((c) => c.trackId === "trk-es")!
-    expect(es.lineNumber).toBe(2)
-    expect(clips.filter((c) => c.trackId === "target-audio").map((c) => c.lineNumber)).toEqual([1, 3])
+  it("numbers lines per FILE, never per track", async () => {
+    const result = await exportAudioPerLine({
+      ...base,
+      cells: [withTake("a", 1), withTrackTake("b", 5, "trk-es"), withTake("c", 9)],
+      tracks: [MAIN, track("trk-es", "Spanish")],
+    })
+    expect((await unzip(result.blob)).audio.sort()).toEqual([
+      "Spanish/es_L0002_NO_CHARACTER.wav",
+      "Target_audio/es_L0001_NO_CHARACTER.wav",
+      "Target_audio/es_L0003_NO_CHARACTER.wav",
+    ])
   })
 
   // The lossless-WAV preference asks "is this a generated voice". On the
   // default row a pointer says so; an added track's ONE slot holds both kinds,
   // so the take itself has to — via `voiceId`, the discriminator stage 3
   // verified against all three synthesis paths.
-  it("reads generated-ness off the take on an added track", () => {
-    const [recorded] = collectPerLineClips(
-      [withTrackTake("a", 1, "trk-es")], SETTINGS, undefined, [track("trk-es", "Spanish")],
-    )
-    const [voiced] = collectPerLineClips(
-      [withTrackTake("b", 1, "trk-es", { voiceId: "v-mary" })], SETTINGS, undefined,
-      [track("trk-es", "Spanish")],
-    )
-    expect(recorded.generated).toBe(false)
-    expect(voiced.generated).toBe(true)
-  })
-
-  it("ignores folders and text rows — only audio tracks hold takes", () => {
-    const clips = collectPerLineClips(
-      [withTake("a", 1)], SETTINGS, undefined,
-      [
-        // A REAL text row. It used to be declared `target-audio`, so it sailed
-        // through the very kind filter this test exists to pin — delete that
-        // filter and the test stayed green (2026-08-27).
-        { id: "source-subtitles", kind: "source-subtitles", name: "Source text", order: 0 } as unknown as TimelineTrack,
-        { id: "grp", kind: "folder", name: "Dubs", order: 1 } as unknown as TimelineTrack,
-        track("target-audio", "Target audio", "target-audio"),
-      ],
-    )
-    expect(clips).toHaveLength(1)
-    expect(clips[0].trackId).toBe("target-audio")
+  it("reads generated-ness off the take on an added track", async () => {
+    const fetchedFor = async (line: CellData) => {
+      const fetched: string[] = []
+      await exportAudioPerLine({
+        ...base, cells: [line], tracks: [MAIN, track("trk-es", "Spanish")],
+        fetchBytes: async ({ audioId, ext }) => { fetched.push(`${audioId}.${ext}`); return ext === "wav" ? makeWav() : WEBM },
+      })
+      return fetched
+    }
+    expect(await fetchedFor(withTrackTake("a", 1, "trk-es", { ext: "webm" }))).toEqual(["t-a-trk-es.webm"])
+    expect(await fetchedFor(withTrackTake("b", 1, "trk-es", { ext: "webm", voiceId: "v-mary" }))).toEqual(["t-b-trk-es.wav"])
   })
 })
 
 describe("folder names", () => {
-  // The SAME sanitiser character names use, deliberately — one rule for both,
-  // so a folder and a filename cannot disagree about what is safe. It is
-  // ASCII-only (`[^\w.-]`), so accents fold to underscores exactly as they
-  // already do for a character called "Nicodemús". Matching that is the point;
-  // widening it here would make track folders and character files disagree.
-  it("sanitises the way character names already are", () => {
-    const names = trackFolderNames([
-      { id: "a", name: "Español (M)" },
-      { id: "b", name: "Target audio" },
-    ])
-    expect(names.get("a")).toBe("Espa_ol_M")
-    expect(names.get("b")).toBe("Target_audio")
+  /** The folders a file's tracks get, in track order: one line with a take on
+   *  each of them. */
+  const foldersFor = async (names: string[]) => {
+    const tracks = names.map((name, i) => track(`trk-${i}`, name))
+    const line = cell({
+      id: "c1", startTime: 1, endTime: 2,
+      selectedBySlot: Object.fromEntries(tracks.map((tr) => [tr.slot, `t-${tr.id}`])),
+      attachments: Object.fromEntries(
+        tracks.map((tr) => [`t-${tr.id}`, { url: `frontier-audio://t-${tr.id}.wav`, type: "audio", slot: tr.slot, durationMs: 1000 }]),
+      ),
+    } as Partial<CellData>)
+    const result = await exportAudioPerLine({ ...base, cells: [line], tracks: [MAIN, ...tracks] })
+    const { cells } = await (await unzip(result.blob)).manifest()
+    return cells.map((r) => r[0].split("/")[0])
+  }
+
+  // CHANGED BY DESIGN (AQU-2488): names keep their script. "Español (M)" used
+  // to become "Espa_ol_M"; only what a filesystem cannot hold is replaced.
+  it("sanitises the way character names are, keeping the name's own letters", async () => {
+    expect(await foldersFor(["Español (M)", "Target audio"])).toEqual(["Español_M", "Target_audio"])
   })
 
   // Track names are free text and REPEAT in practice — the client's own test
   // file carries two called "Audio". Without de-duplication the second would
   // silently overwrite the first's entire folder.
-  it("de-duplicates repeated names rather than letting one eat the other", () => {
-    const names = trackFolderNames([
-      { id: "a", name: "Audio" },
-      { id: "b", name: "Audio" },
-      { id: "c", name: "Audio" },
-    ])
-    expect([...names.values()]).toEqual(["Audio", "Audio_2", "Audio_3"])
+  it("de-duplicates repeated names rather than letting one eat the other", async () => {
+    expect(await foldersFor(["Audio", "Audio", "Audio"])).toEqual(["Audio", "Audio_2", "Audio_3"])
   })
 
-  it("never produces an empty folder name", () => {
-    // `characterKey` already ends in `|| "unnamed"`, so this can never be
-    // empty — which is why `trackFolderNames` no longer carries its own
-    // unreachable `|| "track"` fallback.
-    expect(trackFolderNames([{ id: "a", name: "///" }]).get("a")).toBe("unnamed")
+  it("never produces an empty folder name", async () => {
+    // CHANGED BY DESIGN (AQU-2488): a track with nothing nameable in its name
+    // is "track" (it used to be "unnamed", a character's word).
+    expect(await foldersFor(["///", "Spanish"])).toEqual(["track", "Spanish"])
   })
 
   // …AND NAMES THAT DIFFER ONLY BY CASE ARE THE SAME NAME to the filesystem
@@ -575,51 +593,20 @@ describe("folder names", () => {
   // macOS and Windows merge them on extraction and one track's take per line
   // is silently lost — the exact loss the de-duplication above exists to
   // prevent, reached the long way round (2026-08-27).
-  it("de-duplicates names that differ only by case", () => {
-    const names = trackFolderNames([
-      { id: "a", name: "Spanish" },
-      { id: "b", name: "spanish" },
-      { id: "c", name: "SPANISH" },
-    ])
-    expect([...names.values()]).toEqual(["Spanish", "spanish_2", "SPANISH_3"])
-    // Every folder is distinct even once the filesystem folds them.
-    const folded = [...names.values()].map((n) => n.toLowerCase())
-    expect(new Set(folded).size).toBe(3)
-  })
-
-  // The case fold belongs to the DEDUPE, not the name: lowercasing the name
-  // would rename every folder that already ships and break its agreement with
-  // the character filenames, which the test above pins.
-  it("leaves an unambiguous name's own case alone", () => {
-    expect(trackFolderNames([{ id: "a", name: "Spanish" }]).get("a")).toBe("Spanish")
+  it("de-duplicates names that differ only by case, and leaves an unambiguous name's own case alone", async () => {
+    const folders = await foldersFor(["Spanish", "spanish", "SPANISH"])
+    expect(folders).toEqual(["Spanish", "spanish_2", "SPANISH_3"])
+    expect(new Set(folders.map((n) => n.toLowerCase())).size).toBe(3)
   })
 })
 
 describe("the multi-track zip", () => {
-  const twoTracks = [
-    track("target-audio", "Target audio", "target-audio"),
-    track("trk-es", "Spanish"),
-  ]
-  const cells = [
-    cell({
-      id: "c1", startTime: 1, endTime: 2,
-      selectedAudioId: "a-main",
-      selectedBySlot: { "trk-es": "a-es" },
-      attachments: {
-        "a-main": { url: "frontier-audio://a-main.wav", type: "audio" },
-        "a-es": { url: "frontier-audio://a-es.wav", type: "audio" },
-      },
-    } as Partial<CellData>),
-    withTake("c2", 5),
-  ]
+  const twoTracks = [MAIN, track("trk-es", "Spanish")]
+  const cells = () => [twoTrackLine(), withTake("c2", 5)]
 
   it("puts each track's files in its own folder", async () => {
-    const result = await exportAudioPerLine({
-      cells, settings: SETTINGS, projectId: "p1", langCode: "es", tracks: twoTracks,
-      fetchBytes: async () => makeWav(),
-    })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    const audio = Object.keys(zip.files).filter((n) => n.endsWith(".wav")).sort()
+    const result = await exportAudioPerLine({ ...base, cells: cells(), tracks: twoTracks })
+    const audio = (await unzip(result.blob)).audio.sort()
     expect(audio).toEqual([
       "Spanish/es_L0001_NO_CHARACTER.wav",
       "Target_audio/es_L0001_NO_CHARACTER.wav",
@@ -631,19 +618,14 @@ describe("the multi-track zip", () => {
   })
 
   it("writes ONE manifest at the root, naming each file's track", async () => {
-    const result = await exportAudioPerLine({
-      cells, settings: SETTINGS, projectId: "p1", langCode: "es", tracks: twoTracks,
-      fetchBytes: async () => makeWav(),
-    })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    expect(Object.keys(zip.files).filter((n) => n.endsWith("manifest.csv"))).toEqual(["manifest.csv"])
-    const csv = await zip.file("manifest.csv")!.async("string")
-    const [header, ...rows] = csv.trim().split("\n")
-    expect(header).toBe("file,track,line,character,start,end,start_seconds,end_seconds,cell_id")
+    const result = await exportAudioPerLine({ ...base, cells: cells(), tracks: twoTracks })
+    const { names, manifest } = await unzip(result.blob)
+    expect(names.filter((n) => n.endsWith("manifest.csv"))).toEqual(["manifest.csv"])
+    const { header, cells: rows } = await manifest()
+    expect(header).toBe(MANIFEST_HEADER)
     // The REAL name, not the sanitised folder — the sidecar is where a name a
     // filesystem could not hold survives.
-    expect(rows.some((r) => r.includes("Target audio"))).toBe(true)
-    expect(rows).toHaveLength(3)
+    expect(rows.map((r) => r[4]).sort()).toEqual(["Spanish", "Target audio", "Target audio"])
   })
 })
 
@@ -653,152 +635,97 @@ describe("the multi-track zip", () => {
 // offset as the permanent fallback for takes made before there was anywhere
 // else to put one — and both exporters went on stamping `cell.startTime`. So a
 // chip somebody dragged came out of the zip at the position it USED to have,
-// and the deliverable disagreed with the timeline that produced it. Wrong on
-// the default track today, before any of the multi-track work.
+// and the deliverable disagreed with the timeline that produced it.
 describe("where a take is placed in the export", () => {
-  /** Read the BWF time reference back out of a written WAV. */
-  const placedSeconds = async (blob: Blob, entry: string) => {
-    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-    const bytes = await zip.file(entry)!.async("uint8array")
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    // Walk the RIFF chunks to `bext`; its timeReference is a 64-bit sample
-    // count at offset 338 of the payload (low dword then high).
-    let at = 12
-    while (at + 8 <= bytes.length) {
-      const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
-      const size = view.getUint32(at + 4, true)
-      if (id === "bext") {
-        const lo = view.getUint32(at + 8 + 338, true)
-        const hi = view.getUint32(at + 8 + 342, true)
-        return (hi * 2 ** 32 + lo) / 48000
-      }
-      at += 8 + size + (size % 2)
-    }
-    return null
-  }
-
-  it("stamps the take's own placement, not the line's start", async () => {
-    // The line starts at 10s; the take was dragged to 2.5s past that.
-    const dragged = cell({
-      id: "c1", startTime: 10, endTime: 14,
-      selectedAudioId: "a1",
-      attachments: {
-        a1: {
-          url: "frontier-audio://a1.wav", type: "audio",
-          durationMs: 1000, targetOffsetMs: 2500,
-        },
-      },
-    } as Partial<CellData>)
-    const result = await exportAudioPerLine({
-      cells: [dragged], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => makeWav(),
-    })
-    expect(await placedSeconds(result.blob, "es_L0001_NO_CHARACTER.wav")).toBeCloseTo(12.5, 3)
-  })
-
-  // ── The export contains what you hear (Sam, 2026-08-27) ──────────────────
-  //
-  // `placeSec` is the take's AUDIBLE start — anchor plus head trim — so
-  // exporting the untrimmed bytes stamped with it put the line into a DAW late
-  // by exactly that trim, with the material the trim hides audible in front of
-  // it. And it is the ordinary case: `take-margins.ts` gives every recorded
-  // take a head trim at birth to undo the pre-roll anchor shift. Nothing in
-  // this suite set a trim before today, which is exactly why nothing caught it.
-  const dataBytesOf = async (blob: Blob, entry: string) => {
-    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-    const bytes = await zip.file(entry)!.async("uint8array")
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    let at = 12
-    while (at + 8 <= bytes.length) {
-      const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
-      const size = view.getUint32(at + 4, true)
-      if (id === "data") return size
-      at += 8 + size + (size % 2)
-    }
-    return null
-  }
+  const ENTRY = "es_L0001_NO_CHARACTER.wav"
+  /** The BWF time reference of a written WAV, in seconds at 48 kHz. */
+  const placedSeconds = async (blob: Blob, entry = ENTRY) =>
+    (wavChunks(await (await unzip(blob)).bytes(entry)).timeReference ?? NaN) / 48000
+  const dataBytesOf = async (blob: Blob, entry = ENTRY) => wavChunks(await (await unzip(blob)).bytes(entry)).dataBytes
 
   /** A one-second take at 48 kHz mono 16-bit: 48,000 frames, 96,000 bytes. */
-  const secondLongWav = () => makeWav(96_000)
+  const secondLongWav = async () => makeWav(96_000)
 
-  const trimmed = (over: Record<string, unknown>) =>
+  const take = (over: Record<string, unknown>, line: Partial<CellData> = { startTime: 10, endTime: 14 }) =>
     cell({
-      id: "c1", startTime: 10, endTime: 14,
+      id: "c1", ...line,
       selectedAudioId: "a1",
       attachments: {
         a1: { url: "frontier-audio://a1.wav", type: "audio", durationMs: 1000, ...over },
       },
     } as Partial<CellData>)
 
+  it("stamps the take's own placement, not the line's start", async () => {
+    // The line starts at 10s; the take was dragged to 2.5s past that.
+    const result = await exportAudioPerLine({ ...base, cells: [take({ targetOffsetMs: 2500 })] })
+    expect(await placedSeconds(result.blob)).toBeCloseTo(12.5, 3)
+  })
+
+  // ── The export contains what you hear (Sam, 2026-08-27) ──────────────────
+  //
+  // The stamp is the take's AUDIBLE start — anchor plus head trim — so
+  // exporting the untrimmed bytes stamped with it put the line into a DAW late
+  // by exactly that trim, with the material the trim hides audible in front of
+  // it. And it is the ordinary case: `take-margins.ts` gives every recorded
+  // take a head trim at birth to undo the pre-roll anchor shift.
   it("exports only the audible part of a trimmed take, and stamps where that part starts", async () => {
     // 250 ms cut off the head. The take is anchored at the line's start, so
     // the audible content begins at 10.25s — and THAT is the first sample now.
+    let decodes = 0
     const result = await exportAudioPerLine({
-      cells: [trimmed({ trimStartMs: 250 })], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => secondLongWav(),
+      ...base, cells: [take({ trimStartMs: 250 })], fetchBytes: secondLongWav,
+      decode: async () => { decodes += 1; return oneSecond() },
     })
-    const entry = "es_L0001_NO_CHARACTER.wav"
-    expect(await placedSeconds(result.blob, entry)).toBeCloseTo(10.25, 3)
+    expect(await placedSeconds(result.blob)).toBeCloseTo(10.25, 3)
     // 750 ms survives: 36,000 frames at 2 bytes each.
-    expect(await dataBytesOf(result.blob, entry)).toBe(72_000)
-    expect(result.untrimmed).toBe(0)
+    expect(await dataBytesOf(result.blob)).toBe(72_000)
+    // A PCM WAV is cut by byte range, in its own format: nothing is decoded.
+    expect(decodes).toBe(0)
   })
 
   it("cuts the tail too", async () => {
     const result = await exportAudioPerLine({
-      cells: [trimmed({ trimStartMs: 100, trimEndMs: 600 })], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => secondLongWav(),
+      ...base, cells: [take({ trimStartMs: 100, trimEndMs: 600 })], fetchBytes: secondLongWav,
     })
     // 500 ms of audio, starting a tenth of a second into the line.
-    expect(await dataBytesOf(result.blob, "es_L0001_NO_CHARACTER.wav")).toBe(48_000)
-    expect(await placedSeconds(result.blob, "es_L0001_NO_CHARACTER.wav")).toBeCloseTo(10.1, 3)
+    expect(await dataBytesOf(result.blob)).toBe(48_000)
+    expect(await placedSeconds(result.blob)).toBeCloseTo(10.1, 3)
   })
 
   // 2026-09-29: the cut ran only beside the timestamp, on a timed line, so a
   // take trimmed in the recorder on an untimed line exported its false start.
-  it("cuts a trimmed take on an untimed line too", async () => {
-    const untimed = cell({
-      id: "c1",
-      selectedAudioId: "a1",
-      attachments: {
-        a1: { url: "frontier-audio://a1.wav", type: "audio", durationMs: 1000, trimStartMs: 250 },
-      },
-    } as Partial<CellData>)
+  // (AQU-2488: a file whose lines have no times follows its recordings.)
+  it("cuts a trimmed take on a line with no times too", async () => {
     const result = await exportAudioPerLine({
-      cells: [untimed], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => secondLongWav(),
+      ...base, timing: "recordings", cells: [take({ trimStartMs: 250 }, {})], fetchBytes: secondLongWav,
     })
-    expect(result.untimed).toBe(1)
-    const entry = Object.keys((await JSZip.loadAsync(result.blob)).files).find((n) => n.endsWith(".wav"))!
-    expect(await dataBytesOf(result.blob, entry)).toBe(72_000)
-    expect(result.untrimmed).toBe(0)
+    expect(result.untimed).toBe(0)
+    expect(result.files).toBe(1)
+    expect(await dataBytesOf(result.blob)).toBe(72_000)
   })
 
   it("leaves an untrimmed take byte-for-byte as it was", async () => {
-    const result = await exportAudioPerLine({
-      cells: [trimmed({})], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => secondLongWav(),
-    })
-    expect(await dataBytesOf(result.blob, "es_L0001_NO_CHARACTER.wav")).toBe(96_000)
+    const result = await exportAudioPerLine({ ...base, cells: [take({})], fetchBytes: secondLongWav })
+    expect(await dataBytesOf(result.blob)).toBe(96_000)
   })
 
-  // A webm cannot be cut without the decoder this exporter refuses to have, so
-  // it goes out whole — but it is COUNTED, because a file longer than the line
-  // sounds is the sort of thing nobody notices until the mix.
-  it("reports a trimmed take it could not cut", async () => {
-    const webmTake = cell({
-      id: "c1", startTime: 10, endTime: 14,
-      selectedAudioId: "a1",
-      attachments: {
-        a1: { url: "frontier-audio://a1.webm", type: "audio", durationMs: 1000, trimStartMs: 250 },
-      },
-    } as Partial<CellData>)
+  // CHANGED BY DESIGN (AQU-2488, review dev-io 19): a trimmed webm or MP3 used
+  // to go out whole and be counted "untrimmed". An export contains what you
+  // hear: it is decoded, cut to its trim and written as WAV, WAV box or not.
+  it("decodes and cuts a trimmed take that is not a WAV", async () => {
     const result = await exportAudioPerLine({
-      cells: [webmTake], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]),
+      ...base,
+      cells: [cell({
+        id: "c1", startTime: 10, endTime: 14,
+        selectedAudioId: "a1",
+        attachments: { a1: { url: "frontier-audio://a1.webm", type: "audio", durationMs: 1000, trimStartMs: 250 } },
+      } as Partial<CellData>)],
+      format: "original",
+      fetchBytes: async () => WEBM,
     })
-    expect(result.untrimmed).toBe(1)
     expect(result.files).toBe(1)
+    expect(await dataBytesOf(result.blob)).toBe(72_000)
+    expect(await placedSeconds(result.blob)).toBeCloseTo(10.25, 3)
   })
 
   // AQU-1575: the timestamp is a count of the FILE'S samples. Inworld takes
@@ -807,47 +734,41 @@ describe("where a take is placed in the export", () => {
   it("stamps a 24 kHz and a 22.05 kHz take at their own sample rates", async () => {
     const rates: Record<string, number> = { "a-inworld": 24_000, "a-converted": 22_050 }
     const result = await exportAudioPerLine({
+      ...base,
       cells: [withTake("inworld", 10), withTake("converted", 20)],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
       fetchBytes: async ({ audioId }) => makeWav(8, rates[audioId]),
     })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    const timeReference = async (entry: string) => {
-      const bytes = await zip.file(entry)!.async("uint8array")
-      const at = new TextDecoder("latin1").decode(bytes).indexOf("bext")
-      return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at + 8 + 338, true)
-    }
+    const { bytes } = await unzip(result.blob)
     // 10 s at 24,000 a second, and 20 s at 22,050 a second.
-    expect(await timeReference("es_L0001_NO_CHARACTER.wav")).toBe(240_000)
-    expect(await timeReference("es_L0002_NO_CHARACTER.wav")).toBe(441_000)
+    expect(wavChunks(await bytes("es_L0001_NO_CHARACTER.wav")).timeReference).toBe(240_000)
+    expect(wavChunks(await bytes("es_L0002_NO_CHARACTER.wav")).timeReference).toBe(441_000)
   })
 
   it("falls back to the line's start for a take nobody has placed", async () => {
-    const result = await exportAudioPerLine({
-      cells: [withTake("c1", 7)], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => makeWav(),
-    })
-    expect(await placedSeconds(result.blob, "es_L0001_NO_CHARACTER.wav")).toBeCloseTo(7, 3)
+    const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 7)] })
+    expect(await placedSeconds(result.blob)).toBeCloseTo(7, 3)
   })
 
-  // The MANIFEST keeps describing the LINE. That is what a reviewer uses to
-  // find the line in the episode; repurposing those columns to mean the take's
-  // position would silently re-document a CSV somebody is already reading.
-  it("leaves the manifest's start/end describing the line", async () => {
-    const dragged = cell({
-      id: "c1", startTime: 10, endTime: 14,
-      selectedAudioId: "a1",
-      attachments: {
-        a1: { url: "frontier-audio://a1.wav", type: "audio", durationMs: 1000, targetOffsetMs: 2500 },
-      },
-    } as Partial<CellData>)
-    const result = await exportAudioPerLine({
-      cells: [dragged], settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => makeWav(),
-    })
-    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    const csv = await zip.file("manifest.csv")!.async("string")
-    expect(csv).toContain("00:00:10.000")
+  // CHANGED BY DESIGN (AQU-2488, review dev-io 19): the manifest used to keep
+  // describing the LINE, so the stamp inside the file and the list disagreed
+  // about a dragged take. The list now says where the take itself sits on the
+  // export's clock, the same place the stamp carries.
+  it("puts the take's own place in the manifest, the place the stamp carries", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [take({ targetOffsetMs: 2500 })] })
+    const { cells } = await (await unzip(result.blob)).manifest()
+    expect(cells[0].slice(6, 10)).toEqual(["00:00:12.500", "00:00:13.500", "12.5", "13.5"])
+    expect(await placedSeconds(result.blob)).toBeCloseTo(12.5, 3)
+  })
+
+  // AQU-2488 (E2): the same file, following its recordings, is stamped and
+  // listed where Play plays it there.
+  it("follows the file's Timing choice", async () => {
+    const lines = [withTake("c1", 10, "wav", { durationMs: 3000 }), withTake("c2", 11)]
+    const result = await exportAudioPerLine({ ...base, timing: "recordings", cells: lines })
+    const { cells } = await (await unzip(result.blob)).manifest()
+    // Laid end to end: the first take's three seconds, then the second.
+    expect(cells.map((r) => [r[8], r[9]])).toEqual([["0", "3"], ["3", "4"]])
+    expect(await placedSeconds(result.blob, "es_L0002_NO_CHARACTER.wav")).toBeCloseTo(3, 3)
   })
 })
 
@@ -856,37 +777,11 @@ describe("where a take is placed in the export", () => {
 // LOTE's broadcast vendor needs exactly that file, and the stored takes are a
 // mix: 24 kHz Inworld WAVs, 22.05 kHz converted WAVs, compressed webm for Gemini
 // and MMS and for denoised takes. The WAV choice decodes each one and writes it
-// again on the chapter export's path.
+// again.
 describe("the WAV format", () => {
-  /** What a written entry says about itself, read from its own header. */
-  const entryOf = async (blob: Blob, name: string) => {
-    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
-    const bytes = await zip.file(name)!.async("uint8array")
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    const chunks = new Map<string, { start: number; size: number }>()
-    let at = 12
-    while (at + 8 <= bytes.length) {
-      const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
-      const size = view.getUint32(at + 4, true)
-      chunks.set(id, { start: at + 8, size })
-      at += 8 + size + (size % 2)
-    }
-    const fmt = chunks.get("fmt ")!
-    const bext = chunks.get("bext")
-    return {
-      audioFormat: view.getUint16(fmt.start, true),
-      channels: view.getUint16(fmt.start + 2, true),
-      sampleRate: view.getUint32(fmt.start + 4, true),
-      bitsPerSample: view.getUint16(fmt.start + 14, true),
-      dataBytes: chunks.get("data")!.size,
-      timeReference: bext ? view.getUint32(bext.start + 338, true) : null,
-    }
-  }
+  const entryOf = async (blob: Blob, name: string) => wavChunks(await (await unzip(blob)).bytes(name))
 
-  /** Every take decodes to one second of 48 kHz audio. */
-  const oneSecond = async () => new Float32Array(48_000).fill(0.25)
-
-  const mixed = [
+  const mixed = () => [
     // A recorded mic take, stored compressed.
     withTake("mic", 10, "webm"),
     // A 24 kHz Inworld take, stored as a WAV.
@@ -895,19 +790,16 @@ describe("the WAV format", () => {
     cell({
       id: "gemini", startTime: 30, endTime: 31,
       selectedGeneratedVoiceAudioId: "gen-1.webm",
-      attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio" } },
+      attachments: { "gen-1.webm": { url: "frontier-audio://gen-1.webm", type: "audio", durationMs: 1000 } },
     }),
   ]
 
   it("writes every take as a 16-bit, 48 kHz, mono WAV, whatever it was stored as", async () => {
     const result = await exportAudioPerLine({
-      cells: mixed, settings: SETTINGS, projectId: "p1", langCode: "es",
-      format: "wav",
-      decode: oneSecond,
-      fetchBytes: async ({ ext }) =>
-        ext === "wav" ? makeWav(8, 24_000) : new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]),
+      ...base, cells: mixed(), format: "wav",
+      fetchBytes: async ({ ext }) => (ext === "wav" ? makeWav(8, 24_000) : WEBM),
     })
-    const names = Object.keys((await JSZip.loadAsync(result.blob)).files).filter((n) => n !== "manifest.csv")
+    const names = (await unzip(result.blob)).audio
     expect(names.sort()).toEqual([
       "es_L0001_NO_CHARACTER.wav",
       "es_L0002_NO_CHARACTER.wav",
@@ -918,15 +810,14 @@ describe("the WAV format", () => {
       expect(entry).toMatchObject({ audioFormat: 1, channels: 1, sampleRate: 48_000, bitsPerSample: 16 })
       // One second of audio: 48,000 frames of 2 bytes.
       expect(entry.dataBytes).toBe(96_000)
+      // The RIFF size is honest with the timestamp chunk in front of the audio.
+      expect(entry.view.getUint32(4, true)).toBe(entry.view.byteLength - 8)
     }
   })
 
   it("stamps each converted take's position in 48 kHz samples", async () => {
     const result = await exportAudioPerLine({
-      cells: mixed, settings: SETTINGS, projectId: "p1", langCode: "es",
-      format: "wav",
-      decode: oneSecond,
-      fetchBytes: async () => makeWav(8, 24_000),
+      ...base, cells: mixed(), format: "wav", fetchBytes: async () => makeWav(8, 24_000),
     })
     expect((await entryOf(result.blob, "es_L0001_NO_CHARACTER.wav")).timeReference).toBe(10 * 48_000)
     expect((await entryOf(result.blob, "es_L0002_NO_CHARACTER.wav")).timeReference).toBe(20 * 48_000)
@@ -935,120 +826,119 @@ describe("the WAV format", () => {
 
   it("decodes a generated take from its WAV copy, and from the webm only when there is none", async () => {
     const fetched: string[] = []
-    const generated = (id: string) => cell({
-      id, startTime: 5, endTime: 6,
+    const generated = (id: string, at: number) => cell({
+      id, startTime: at, endTime: at + 1,
       selectedGeneratedVoiceAudioId: `${id}.webm`,
-      attachments: { [`${id}.webm`]: { url: `frontier-audio://${id}.webm`, type: "audio" } },
+      attachments: { [`${id}.webm`]: { url: `frontier-audio://${id}.webm`, type: "audio", durationMs: 1000 } },
     })
     const result = await exportAudioPerLine({
-      cells: [generated("with-copy"), generated("no-copy")],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
-      format: "wav",
-      decode: oneSecond,
+      ...base, cells: [generated("with-copy", 5), generated("no-copy", 15)], format: "wav",
       fetchBytes: async ({ audioId, ext }) => {
         fetched.push(`${audioId}.${ext}`)
         if (audioId === "no-copy" && ext === "wav") throw new Error("404")
-        return ext === "wav" ? makeWav() : new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
+        return ext === "wav" ? makeWav() : WEBM
       },
     })
-    expect(fetched).toEqual(["with-copy.wav", "no-copy.wav", "no-copy.webm"])
+    // (Fetches run ahead of the writing, so their order is not the lines'.)
+    expect([...fetched].sort()).toEqual(["no-copy.wav", "no-copy.webm", "with-copy.wav"])
+    expect(fetched.indexOf("no-copy.wav")).toBeLessThan(fetched.indexOf("no-copy.webm"))
     expect(result.files).toBe(2)
   })
 
   it("cuts a trim out of the decoded audio, compressed takes included", async () => {
-    const webmTake = cell({
-      id: "c1", startTime: 10, endTime: 14,
-      selectedAudioId: "a1",
-      attachments: {
-        a1: { url: "frontier-audio://a1.webm", type: "audio", durationMs: 1000, trimStartMs: 250 },
-      },
-    } as Partial<CellData>)
     const result = await exportAudioPerLine({
-      cells: [webmTake], settings: SETTINGS, projectId: "p1", langCode: "es",
+      ...base,
+      cells: [cell({
+        id: "c1", startTime: 10, endTime: 14,
+        selectedAudioId: "a1",
+        attachments: { a1: { url: "frontier-audio://a1.webm", type: "audio", durationMs: 1000, trimStartMs: 250 } },
+      } as Partial<CellData>)],
       format: "wav",
-      decode: oneSecond,
-      fetchBytes: async () => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      fetchBytes: async () => WEBM,
     })
     const entry = await entryOf(result.blob, "es_L0001_NO_CHARACTER.wav")
     // 750 ms survives, and it starts a quarter second into the line.
     expect(entry.dataBytes).toBe(72_000)
     expect(entry.timeReference).toBe(10.25 * 48_000)
-    expect(result.untrimmed).toBe(0)
   })
 
   // AQU-2327, found in the browser walk: the dialog handed no decoder unless
   // the WAV box was ticked, so a take at its own volume came out as stored.
   it("writes a take at its own volume and fades as WAV even when the rest are copied as stored", async () => {
-    const take = (id: string, at: number, level: Record<string, number>) => cell({
-      id, startTime: at, endTime: at + 1,
-      selectedAudioId: `${id}.webm`,
-      attachments: { [`${id}.webm`]: { url: `frontier-audio://${id}.webm`, type: "audio", ...level } },
-    } as Partial<CellData>)
     const result = await exportAudioPerLine({
-      cells: [take("quiet", 10, { gainDb: -6, fadeInMs: 100 }), take("plain", 20, {})],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
+      ...base,
+      cells: [withTake("quiet", 10, "webm", { gainDb: -6, fadeInMs: 100 }), withTake("plain", 20, "webm")],
       format: "original",
-      decode: oneSecond,
-      fetchBytes: async () => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      fetchBytes: async () => WEBM,
     })
-    const zip = await JSZip.loadAsync(result.blob)
-    const names = Object.keys(zip.files).filter((n) => n !== "manifest.csv").sort()
-    expect(names).toEqual(["es_L0001_NO_CHARACTER.wav", "es_L0002_NO_CHARACTER.webm"])
-    const wav = await zip.files["es_L0001_NO_CHARACTER.wav"].async("uint8array")
-    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength)
-    let o = 12
-    while (String.fromCharCode(...wav.subarray(o, o + 4)) !== "data") o += 8 + view.getUint32(o + 4, true)
-    const at = (i: number) => view.getInt16(o + 8 + i * 2, true) / 32767
+    const { audio, bytes } = await unzip(result.blob)
+    expect(audio.sort()).toEqual(["es_L0001_NO_CHARACTER.wav", "es_L0002_NO_CHARACTER.webm"])
+    // The plain take is the stored bytes, untouched.
+    expect(Array.from(await bytes("es_L0002_NO_CHARACTER.webm"))).toEqual(Array.from(WEBM))
+    const wav = wavChunks(await bytes("es_L0001_NO_CHARACTER.wav"))
+    const data = wav.chunks.get("data")!
+    const at = (i: number) => wav.view.getInt16(data.start + i * 2, true) / 32767
     expect(at(0)).toBe(0) // the fade starts from silence
     expect(at(24_000)).toBeCloseTo(0.25 * Math.pow(10, -6 / 20), 3) // −6 dB after it
   })
 
-  it("decodes a clip shared by neighbouring lines once", async () => {
-    // A combined generation is attached to every line it covers under one id.
-    const shared = (id: string, at: number) => cell({
-      id, startTime: at, endTime: at + 1,
-      selectedAudioId: "combo",
-      attachments: { combo: { url: "frontier-audio://combo.wav", type: "audio" } },
-    })
+  // A cut take's pieces are parts of one recording: one fetch, one decode,
+  // each piece its own file. (A recording shared by neighbouring LINES is one
+  // file now — see "writes a recording that covers several lines once".)
+  it("decodes a recording once for every piece cut from it", async () => {
+    const cut = withCutTake(timedLine("c1", 1, 4), 3000, [
+      { trimStartMs: 0, trimEndMs: 1000 }, { trimStartMs: 1000, trimEndMs: 2000 }, { trimStartMs: 2000, trimEndMs: 3000 },
+    ])
     let decodes = 0
+    let fetches = 0
     const result = await exportAudioPerLine({
-      cells: [shared("c1", 1), shared("c2", 2), shared("c3", 3)],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
-      format: "wav",
-      decode: async () => { decodes += 1; return oneSecond() },
-      fetchBytes: async () => makeWav(),
+      ...base, cells: [cut], tracks: [MAIN], format: "wav",
+      decode: async () => { decodes += 1; return new Float32Array(144_000).fill(0.25) },
+      fetchBytes: async () => { fetches += 1; return WEBM },
     })
     expect(result.files).toBe(3)
-    expect(decodes).toBe(1)
+    expect((await unzip(result.blob)).audio.sort()).toEqual([
+      "es_L0001p1_NO_CHARACTER.wav", "es_L0001p2_NO_CHARACTER.wav", "es_L0001p3_NO_CHARACTER.wav",
+    ])
+    expect([fetches, decodes]).toEqual([1, 1])
   })
 
   it("counts a take it cannot decode rather than slipping the original into a WAV export", async () => {
     const result = await exportAudioPerLine({
+      ...base,
       cells: [withTake("c1", 10, "webm"), withTake("c2", 20)],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
       format: "wav",
       decode: async (bytes) => {
         if (bytes[0] === 0x1a) throw new Error("EncodingError")
         return oneSecond()
       },
-      fetchBytes: async ({ ext }) => (ext === "wav" ? makeWav() : new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])),
+      fetchBytes: async ({ ext }) => (ext === "wav" ? makeWav() : WEBM),
     })
     expect(result.skipped).toBe(1)
-    expect(Object.keys((await JSZip.loadAsync(result.blob)).files).sort())
-      .toEqual(["es_L0002_NO_CHARACTER.wav", "manifest.csv"])
+    expect((await unzip(result.blob)).names.sort()).toEqual(["es_L0002_NO_CHARACTER.wav", "manifest.csv"])
   })
 
   it("leaves the stored files alone when the format is the original", async () => {
     let decodes = 0
     const result = await exportAudioPerLine({
+      ...base,
       cells: [withTake("c1", 10, "webm")],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
       format: "original",
       decode: async () => { decodes += 1; return oneSecond() },
-      fetchBytes: async () => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      fetchBytes: async () => WEBM,
     })
-    expect(Object.keys((await JSZip.loadAsync(result.blob)).files)).toContain("es_L0001_NO_CHARACTER.webm")
+    expect((await unzip(result.blob)).audio).toEqual(["es_L0001_NO_CHARACTER.webm"])
     expect(decodes).toBe(0)
+  })
+
+  // AQU-2488 (review dev-io 14's rule, for every export): a decoded take is
+  // let go once it is written, so what is held does not grow with the file.
+  it("holds one take's decoded audio at a time, however many there are", async () => {
+    const lines = Array.from({ length: 40 }, (_, i) => withTake(`c${i}`, i + 1, "webm"))
+    const result = await exportAudioPerLine({ ...base, cells: lines, format: "wav", fetchBytes: async () => WEBM })
+    expect(result.files).toBe(40)
+    // One second of 48 kHz floats and its 16-bit copy.
+    expect(result.peakPcmBytes).toBeLessThanOrEqual(48_000 * 4 * 1.5)
   })
 })
 
@@ -1056,13 +946,12 @@ describe("the WAV format", () => {
 // only after the one before it had been written: every network round-trip
 // sat end to end. Fetches now run ahead; the zip must not notice.
 describe("fetching ahead", () => {
-  const lines = Array.from({ length: 12 }, (_, i) => withTake(`c${i}`, i + 1))
-
-  it("has several fetches in flight at once", async () => {
+  const lines = () => Array.from({ length: 12 }, (_, i) => withTake(`c${i}`, i + 1))
+  const mostInFlight = async (format: "original" | "wav") => {
     let inFlight = 0
     let most = 0
     await exportAudioPerLine({
-      cells: lines, settings: SETTINGS, projectId: "p1", langCode: "es",
+      ...base, cells: lines(), format,
       fetchBytes: async () => {
         inFlight += 1
         most = Math.max(most, inFlight)
@@ -1071,12 +960,20 @@ describe("fetching ahead", () => {
         return makeWav()
       },
     })
-    expect(most).toBeGreaterThan(1)
+    return most
+  }
+
+  it("has several fetches in flight at once, copying recordings as stored", async () => {
+    expect(await mostInFlight("original")).toBeGreaterThan(1)
+  })
+
+  it("has several fetches in flight at once, writing every take as WAV", async () => {
+    expect(await mostInFlight("wav")).toBeGreaterThan(1)
   })
 
   it("still writes files and manifest rows in line order when later fetches finish first", async () => {
     const result = await exportAudioPerLine({
-      cells: lines, settings: SETTINGS, projectId: "p1", langCode: "es",
+      ...base, cells: lines(),
       // Earlier lines answer slowest, so arrival order is the reverse of line order.
       fetchBytes: async ({ audioId }) => {
         const n = Number(audioId.match(/\d+/)![0])
@@ -1084,20 +981,15 @@ describe("fetching ahead", () => {
         return makeWav()
       },
     })
-    const zip = await JSZip.loadAsync(result.blob)
-    const audio = Object.keys(zip.files).filter((n) => n !== "manifest.csv")
-    const expected = lines.map((_, i) => `es_L${String(i + 1).padStart(4, "0")}_NO_CHARACTER.wav`)
+    const { audio, manifest } = await unzip(result.blob)
+    const expected = lines().map((_, i) => `es_L${String(i + 1).padStart(4, "0")}_NO_CHARACTER.wav`)
     expect(audio).toEqual(expected)
-    const rows = (await zip.file("manifest.csv")!.async("string")).trim().split(/\r?\n/).slice(1)
-    expect(rows.map((r) => r.split(",")[0])).toEqual(expected)
+    expect((await manifest()).cells.map((r) => r[0])).toEqual(expected)
   })
 
   it("stores audio uncompressed, since DEFLATE only slows a big export down", async () => {
-    const result = await exportAudioPerLine({
-      cells: lines.slice(0, 1), settings: SETTINGS, projectId: "p1", langCode: "es",
-      fetchBytes: async () => makeWav(),
-    })
-    const zip = await JSZip.loadAsync(result.blob)
+    const result = await exportAudioPerLine({ ...base, cells: lines().slice(0, 1) })
+    const { zip } = await unzip(result.blob)
     const entry = zip.file("es_L0001_NO_CHARACTER.wav") as unknown as { _data: { compression: { magic: string } } }
     // JSZip's STORE method is magic "\x00\x00".
     expect(entry._data.compression.magic).toBe("\x00\x00")

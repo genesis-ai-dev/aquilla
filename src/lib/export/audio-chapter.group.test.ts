@@ -1,10 +1,17 @@
 import { describe, it, expect } from "vitest"
 import {
-  chapterFileName,
+  chapterFileStem,
   groupAudioByChapter,
   previewAudioByChapter,
 } from "./audio-chapter"
+import { buildAsHeardList } from "./as-heard/list"
+import { MAIN } from "./as-heard/test-lines"
 import type { CellData } from "@/hooks/useCells"
+
+// AQU-2488 (Sam, Nov 9): By chapter is the Mix, split at chapters. This module
+// only says which lines belong to which chapter (every line, recorded or not,
+// in the file's order) and names the files; the list of what plays when
+// places the takes.
 
 function cell(over: Partial<CellData>): CellData {
   return {
@@ -19,12 +26,14 @@ const withTake = (id: string, ref: string, extra: Partial<CellData> = {}): CellD
     id,
     group: ref,
     selectedAudioId: `a-${id}`,
-    attachments: { [`a-${id}`]: { url: `frontier-audio://a-${id}.wav`, type: "audio/wav" } },
+    attachments: { [`a-${id}`]: { url: `frontier-audio://a-${id}.wav`, type: "audio/wav", durationMs: 1000 } },
     ...extra,
   })
 
 describe("groupAudioByChapter", () => {
-  it("buckets verses by chapter and sorts each chapter in verse order", () => {
+  it("buckets verses by chapter, in the order the file plays them", () => {
+    // AQU-2488: an export is what Play plays, and Play plays the file's own
+    // order. (The old stitch sorted a chapter's verses by number.)
     const groups = groupAudioByChapter([
       withTake("v3", "MAT 1:3"),
       withTake("v1", "MAT 1:1"),
@@ -32,35 +41,31 @@ describe("groupAudioByChapter", () => {
     ])
     expect(groups).toHaveLength(1)
     expect(groups[0]!.key).toBe("MAT 1")
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["v1", "v2", "v3"])
+    expect(groups[0]!.cellIds).toEqual(["v3", "v1", "v2"])
   })
 
-  it("keeps chapters apart and orders them numerically", () => {
+  it("keeps chapters apart, in the order they come in the file", () => {
+    // AQU-2488: first appearance, not chapter number (the files are named by
+    // chapter, so a zip's listing still sorts).
     const groups = groupAudioByChapter([
       withTake("c2v1", "JHN 2:1"),
       withTake("c1v2", "JHN 1:2"),
       withTake("c1v1", "JHN 1:1"),
     ])
-    expect(groups.map((g) => g.key)).toEqual(["JHN 1", "JHN 2"])
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["c1v1", "c1v2"])
-    expect(groups[1]!.clips.map((c) => c.cellId)).toEqual(["c2v1"])
+    expect(groups.map((g) => g.key)).toEqual(["JHN 2", "JHN 1"])
+    expect(groups[0]!.cellIds).toEqual(["c2v1"])
+    expect(groups[1]!.cellIds).toEqual(["c1v2", "c1v1"])
   })
 
-  it("skips verses with nothing recorded rather than inventing a gap", () => {
+  it("lists every line of the chapter, recorded or not", () => {
+    // AQU-2488: what an unrecorded verse becomes is the list's to say (left
+    // out and closed up following the recordings, unless kept as silence).
     const groups = groupAudioByChapter([
       withTake("v1", "MAT 1:1"),
       cell({ id: "v2", group: "MAT 1:2" }),
       withTake("v3", "MAT 1:3"),
     ])
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["v1", "v3"])
-  })
-
-  it("sorts a verse range with its first number (1-2 before 3)", () => {
-    const groups = groupAudioByChapter([
-      withTake("v3", "LUK 1:3"),
-      withTake("v12", "LUK 1:1-2"),
-    ])
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["v12", "v3"])
+    expect(groups[0]!.cellIds).toEqual(["v1", "v2", "v3"])
   })
 
   it("collects cells without a canonical ref into one file-shaped group", () => {
@@ -70,9 +75,8 @@ describe("groupAudioByChapter", () => {
     ])
     expect(groups).toHaveLength(1)
     expect(groups[0]!.key).toBe("__file__")
-    // Document order, not startTime — this export is verse/document concat,
-    // not a mix timeline. The two cells arrived as a then b.
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["a", "b"])
+    // Grouping keeps the file's order; where each take plays is the list's.
+    expect(groups[0]!.cellIds).toEqual(["a", "b"])
   })
 
   it("keeps a line added under a verse in that verse's chapter, right after it", () => {
@@ -89,23 +93,25 @@ describe("groupAudioByChapter", () => {
       withTake("loose", ""),
     ])
     expect(groups.map((g) => g.key)).toEqual(["JHN 6", "__file__"])
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["v4", "v5", "v5-quote", "v6"])
+    expect(groups[0]!.cellIds).toEqual(["v4", "v5", "v5-quote", "v6"])
   })
 
-  it("does not change by-character grouping of the same cells", () => {
-    // Sanity that we only read the recording slot the other exports use, so a
-    // cell with both a recording and a generated voice still prefers the take.
+  it("ships the recording, not the generated voice, when a line has both", () => {
+    // The same take every other export ships: a cell with both a recording
+    // and a generated voice still prefers the take.
     const recorded = cell({
       id: "v1",
       group: "MAT 1:1",
       selectedAudioId: "take",
       selectedGeneratedVoiceAudioId: "gen",
       attachments: {
-        take: { url: "frontier-audio://take.wav", type: "audio/wav" },
-        gen: { url: "frontier-audio://gen.wav", type: "audio/wav" },
+        take: { url: "frontier-audio://take.wav", type: "audio/wav", durationMs: 1000 },
+        gen: { url: "frontier-audio://gen.wav", type: "audio/wav", durationMs: 1000 },
       },
     })
-    expect(groupAudioByChapter([recorded])[0]!.clips[0]!.audioId).toBe("take")
+    const [part] = groupAudioByChapter([recorded])
+    const list = buildAsHeardList({ cells: [recorded], timing: "recordings", tracks: [MAIN], lineIds: new Set(part!.cellIds) })
+    expect(list.clips.map((c) => c.audioId)).toEqual(["take"])
   })
 })
 
@@ -121,7 +127,7 @@ describe("chapter headings", () => {
     ])
     expect(groups).toHaveLength(1)
     expect(groups[0]!.key).toBe("GEN 1")
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["v1", "v2"])
+    expect(groups[0]!.cellIds).toEqual(["v1", "v2"])
   })
 
   it("stitches a heading ahead of the verses that follow it", () => {
@@ -139,8 +145,8 @@ describe("chapter headings", () => {
       { includeChapterHeadings: true },
     )
     expect(groups.map((g) => g.key)).toEqual(["GEN 1", "GEN 2"])
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["title", "v1", "section", "v2"])
-    expect(groups[1]!.clips.map((c) => c.cellId)).toEqual(["next", "c2"])
+    expect(groups[0]!.cellIds).toEqual(["title", "v1", "section", "v2"])
+    expect(groups[1]!.cellIds).toEqual(["next", "c2"])
   })
 
   it("uses an explicit chapter label on the heading when the cell still has one", () => {
@@ -148,7 +154,7 @@ describe("chapter headings", () => {
       [heading("title", { group: "MAT 3" }), withTake("v1", "MAT 3:1")],
       { includeChapterHeadings: true },
     )
-    expect(groups[0]!.clips.map((c) => c.cellId)).toEqual(["title", "v1"])
+    expect(groups[0]!.cellIds).toEqual(["title", "v1"])
   })
 })
 
@@ -161,16 +167,31 @@ describe("previewAudioByChapter", () => {
     ])
     expect(preview).toEqual({ chapterCount: 2, clipCount: 2, missingCount: 1 })
   })
+
+  it("AQU-2488: counts a verse recorded only on an added track, and no chapter nothing is recorded in", () => {
+    const voice2 = { id: "trk-voice2", slot: "trk-voice2", name: "Voices 2", layer: false }
+    const preview = previewAudioByChapter(
+      [
+        cell({
+          id: "v1", group: "MAT 1:1", selectedBySlot: { "trk-voice2": "a-x" },
+          attachments: { "a-x": { url: "frontier-audio://a-x.wav", type: "audio/wav", slot: "trk-voice2", durationMs: 1000 } },
+        }),
+        cell({ id: "v2", group: "MAT 2:1" }),
+      ],
+      { tracks: [MAIN, voice2] },
+    )
+    expect(preview).toEqual({ chapterCount: 1, clipCount: 1, missingCount: 1 })
+  })
 })
 
-describe("chapterFileName", () => {
-  it("names a scripture chapter MAT_1.wav", () => {
+describe("chapterFileStem", () => {
+  it("names a scripture chapter MAT_1", () => {
     const [group] = groupAudioByChapter([withTake("v1", "MAT 1:1")])
-    expect(chapterFileName(group!)).toBe("MAT_1.wav")
+    expect(chapterFileStem(group!)).toBe("MAT_1")
   })
 
-  it("names a file with no refs stitched.wav", () => {
+  it("names a file with no refs stitched", () => {
     const [group] = groupAudioByChapter([withTake("a", "")])
-    expect(chapterFileName(group!)).toBe("stitched.wav")
+    expect(chapterFileStem(group!)).toBe("stitched")
   })
 })

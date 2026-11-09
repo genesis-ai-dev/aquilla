@@ -11,27 +11,12 @@
 //     The Export dialog shows the count before the export runs, which is the
 //     half of the fix that applies in every mode: the failure above was not
 //     that the export ran, it was that it ran silently.
-//   - `scopeAudioCellsForExport` — under `validated-only`, the cells with
-//     those takes withdrawn, so the deliverable carries only signed-off audio.
 //
-// WHAT "WITHDRAWN" MEANS IS PER DELIVERABLE, and deliberately so (the product
-// call recorded on AQU-965, consistent with the text mode):
-//
-//   - the per-line zip simply has no file for that line — the omission is the
-//     absence, exactly as an unrecorded line's is;
-//   - by character and the egress assembly lay takes on a silent timeline at
-//     their own second, so withdrawing one leaves SILENCE IN PLACE and every
-//     other take keeps its position;
-//   - the chapter stitch concatenates, so silence in place has to be written:
-//     `audio-chapter.ts` emits a gap the length of the withdrawn take rather
-//     than closing it up and shortening the chapter.
-//
-// So this module does not drop anything itself. It MARKS the take —
-// `silencedForExport` on the attachment, which keeps the url, duration and
-// trim window the chapter stitch needs to size its gap — and each exporter
-// says in its own code what it does with a marked take. A single "filter the
-// cells" step would have been smaller and would have silently chosen "closed
-// up" for the two deliverables where that is the wrong answer.
+// AQU-2488 (Sam, Nov 9): WHAT "ONLY APPROVED" DOES is no longer decided here,
+// export by export. The list every audio export is written from marks a take
+// short of approval as withheld (lib/export/as-heard/list), and it means one
+// thing everywhere: silence in a Mix or a Stem, so the timing holds, and no
+// file among Clips.
 //
 // "Validated" is read through `isTakeValidated` against the project's AUDIO
 // threshold (`readValidationCountAudio`), and the take set through
@@ -43,7 +28,6 @@
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { audioEntryFromCell } from "@/lib/audio/audio-validation-permissions"
 import { isTakeValidated, selectedDubTakes, selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
-import type { ExportContentMode } from "./validation-scope"
 
 /** The cell fields this module reads. `CellData` satisfies it; so does the
  *  attachment-merged audio-cue row, which is what a dubbing file exports. */
@@ -162,51 +146,4 @@ export function defaultTrackTakeId(
     return selectedPieceIds(cell.attachments, audioId).some(usable) ? audioId : null
   }
   return live(cell.selectedAudioId) ?? live(cell.selectedGeneratedVoiceAudioId)
-}
-
-/**
- * True when this take was withdrawn from the export for want of validation.
- *
- * The exporters' one read of the mark, so "what does a withdrawn take look
- * like?" is answered here rather than four times over.
- */
-export function isSilencedForExport(
-  attachment: Pick<CodexCellAttachment, "silencedForExport"> | undefined,
-): boolean {
-  return attachment?.silencedForExport === true
-}
-
-/**
- * The cells an audio exporter should see.
- *
- * Under `current` this is the caller's own array, by identity — today's
- * exports stay byte-identical, and so does a fully-validated file's in either
- * mode. Under `validated-only` every shipping take short of the threshold is
- * marked; the cells are copied rather than mutated, because the previews and
- * the dialog's counts read the caller's array and must keep describing what
- * the file actually holds.
- */
-export function scopeAudioCellsForExport<C extends AudioScopableCell>(
-  cells: C[],
-  mode: ExportContentMode,
-  requirement: number,
-): C[] {
-  if (mode !== "validated-only") return cells
-  const silenced = new Map<string, string[]>()
-  for (const cell of cells) {
-    const short = shippingDubTakes(cell)
-      .filter((take) => !isTakeValidated(take.attachment, requirement))
-      .map((take) => take.audioId)
-    if (short.length > 0) silenced.set(cell.id, short)
-  }
-  if (silenced.size === 0) return cells
-  return cells.map((cell) => {
-    const short = silenced.get(cell.id)
-    if (!short) return cell
-    const attachments: Record<string, CodexCellAttachment> = { ...cell.attachments }
-    for (const audioId of short) {
-      attachments[audioId] = { ...attachments[audioId], silencedForExport: true }
-    }
-    return { ...cell, attachments }
-  })
 }

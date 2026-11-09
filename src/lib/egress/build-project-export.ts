@@ -14,7 +14,10 @@ import { loadProjectCellFiles } from "@/hooks/useProjectCells"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
-import type { ProjectTtsSettings } from "@/lib/parsers/types"
+import { resolveFileTimingMode, type ProjectTtsSettings } from "@/lib/parsers/types"
+import { asHeardTracks, exportTimingOf } from "@/lib/export/as-heard/list"
+import { hasNothingToFollow } from "@/lib/timeline/stand-in"
+import { deriveTracksForFile } from "@/lib/timeline/tracks"
 import {
   fetchInjectedSourceText,
   fetchRawOriginalSource,
@@ -440,6 +443,18 @@ export async function buildProjectExport(
       try {
         const [bareCells, listing] = await Promise.all([getCells(), getAudioListing(file, lane)])
         const cells = mergeCellsWithAudio(bareCells, new Map(Object.entries(listing.cells)))
+        // AQU-2488 (Sam, Nov 9): an export is what Play plays. The file's own
+        // Timing choice (a file with nothing to follow follows its
+        // recordings), and its own tracks, as the workspace reads them. The
+        // project's old project-wide timing setting is not in this listing;
+        // a file that never chose reads as Follows source, the default.
+        const timing = exportTimingOf(
+          resolveFileTimingMode(
+            { timingMode: file.timingMode ?? undefined, coreMediaUrl: file.coreMediaUrl ?? undefined } as Parameters<typeof resolveFileTimingMode>[0],
+            undefined,
+            { nothingToFollow: hasNothingToFollow(cells) },
+          ),
+        )
         const result = await assembleAudio({
           cells,
           settings: deps.ttsSettings,
@@ -447,6 +462,8 @@ export async function buildProjectExport(
           fileSlug: fileBase,
           langCode: laneLang,
           mode: audioMode,
+          timing,
+          tracks: asHeardTracks(deriveTracksForFile(file)),
           audioFormat: options.audioFormat,
           fetchBytes: fetchAudioBytes,
           decode: decodeAudio,

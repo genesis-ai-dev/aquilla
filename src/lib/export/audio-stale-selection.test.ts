@@ -8,19 +8,27 @@
 // every character track of the zip while the line's own audio control played
 // its new take, with nothing in the preview to say so (Joel, 2026-10-23).
 //
-// The rule these tests pin, across all four audio deliverables and the
-// preview: the default track ships the selected recording take WHEN IT IS
-// STILL THERE, else the selected generated voice. It is a fall-through, never
-// a re-ordering — a live recording still wins, exactly as it always did.
+// The rule these tests pin, across every audio deliverable and the preview:
+// the default track ships the selected recording take WHEN IT IS STILL THERE,
+// else the selected generated voice. It is a fall-through, never a
+// re-ordering — a live recording still wins, exactly as it always did.
+//
+// AQU-2488 (Sam, Nov 9): the exports are now written from the list of what
+// plays when, which resolves a line's take the way Play does
+// (`resolveTargetAudio`). These run each export a person presses, and the list
+// itself, to hold the rule there.
 import { describe, it, expect } from "vitest"
+import JSZip from "jszip"
 import type { CellData } from "@/hooks/useCells"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
-import { defaultTrackTakeId, scopeAudioCellsForExport } from "./audio-validation-scope"
-import { groupAudioByCharacter, previewAudioByCharacter } from "./audio-by-character"
-import { groupAudioByChapter } from "./audio-chapter"
-import { collectPerLineClips } from "./audio-per-line"
+import { defaultTrackTakeId } from "./audio-validation-scope"
+import { asHeardCharacterOf, exportAudioByCharacter, previewAudioByCharacter } from "./audio-by-character"
+import { exportAudioByChapter } from "./audio-chapter"
+import { exportAudioPerLine } from "./audio-per-line"
 import { assembleAudioEntries } from "./audio-assembly"
+import { buildAsHeardList, type AsHeardArgs } from "./as-heard/list"
+import { MAIN } from "./as-heard/test-lines"
 
 const SETTINGS: ProjectTtsSettings = {
   voices: [{ id: "v-chip", name: "Chip" }],
@@ -121,14 +129,34 @@ describe("defaultTrackTakeId", () => {
   })
 })
 
+/** The list every export is written from, for a file that follows its source. */
+const listOf = (cells: CellData[], over: Partial<AsHeardArgs> = {}) =>
+  buildAsHeardList({ cells, timing: "source", tracks: [MAIN], characterOf: asHeardCharacterOf(SETTINGS), ...over })
+
+const io = {
+  projectId: "p1",
+  fetchBytes: async () => new Uint8Array([1]),
+  decode: async () => new Float32Array(48000).fill(0.5),
+}
+
+const audioNames = async (blob: Blob): Promise<string[]> =>
+  Object.keys((await JSZip.loadAsync(await blob.arrayBuffer())).files).filter((n) => n !== "manifest.csv")
+
 describe("every audio deliverable ships the take that is still there", () => {
   it.each(["absent", "flagged"] as const)(
-    "by character: the line lands on its cast member's track (%s removal)",
+    "the list holds the new voice, on its cast member (%s removal)",
     (removal) => {
-      const groups = groupAudioByCharacter([recast(removal)], SETTINGS)
-      expect(groups).toHaveLength(1)
-      expect(groups[0].key).toBe("v-chip")
-      expect(groups[0].clips.map((c) => c.audioId)).toEqual(["g-new"])
+      const { clips } = listOf([recast(removal)])
+      expect(clips.map((c) => [c.audioId, c.character.key, c.generated])).toEqual([["g-new", "v-chip", true]])
+    },
+  )
+
+  it.each(["absent", "flagged"] as const)(
+    "by character: the line lands on its cast member's track (%s removal)",
+    async (removal) => {
+      const result = await exportAudioByCharacter({ cells: [recast(removal)], settings: SETTINGS, langCode: "arb", timing: "source", ...io })
+      expect(await audioNames(result.blob)).toEqual(["arb_Chip.wav"])
+      expect(result).toMatchObject({ characters: 1, clips: 1, skipped: 0 })
     },
   )
 
@@ -138,40 +166,41 @@ describe("every audio deliverable ships the take that is still there", () => {
     expect(rows[0]).toMatchObject({ name: "Chip", clipCount: 1, missingCount: 0 })
   })
 
-  it("by chapter: the stitch writes the take instead of a gap", () => {
-    const groups = groupAudioByChapter([recast("absent")])
-    expect(groups.flatMap((g) => g.clips).map((c) => c.audioId)).toEqual(["g-new"])
+  it("by chapter: the stitch writes the take instead of a gap", async () => {
+    const result = await exportAudioByChapter({ cells: [recast("absent")], timing: "source", ...io })
+    expect(result).toMatchObject({ chapters: 1, clips: 1, skipped: 0 })
+    // The file's clock: silence to 1 s, where the line is, then the voice.
+    const view = new DataView(await result.blob.arrayBuffer())
+    expect(view.getInt16(44 + 48000 * 2 * 1.5, true)).toBeGreaterThan(0)
   })
 
-  it("by line: the line gets a file, flagged as the generated take it is", () => {
-    const clips = collectPerLineClips([recast("absent")], SETTINGS)
-    expect(clips).toHaveLength(1)
-    expect(clips[0]).toMatchObject({ cellId: "c1", audioId: "g-new", generated: true })
+  it("by line: the line gets a file", async () => {
+    const result = await exportAudioPerLine({ cells: [recast("absent")], settings: SETTINGS, langCode: "arb", timing: "source", ...io })
+    expect(await audioNames(result.blob)).toEqual(["arb_L0001_Chip.wav"])
+    expect(result).toMatchObject({ files: 1, skipped: 0 })
   })
 
   it("assembly: the manifest no longer reports the line as having no audio", async () => {
     const result = await assembleAudioEntries({
       cells: [recast("absent")],
       settings: SETTINGS,
-      projectId: "p1",
       fileSlug: "journey",
       langCode: "arb",
       mode: "separate-clips",
-      fetchBytes: async () => new Uint8Array([1]),
-      decode: async () => new Float32Array([0]),
+      timing: "source",
+      ...io,
     })
     expect(result.skipped).toEqual([])
-    expect(result.entries).toHaveLength(1)
+    expect(result.entries.filter((e) => e.name !== "manifest.csv")).toHaveLength(1)
   })
 
-  it("by character: a live recording take is unchanged by all of this", () => {
-    const groups = groupAudioByCharacter([bothLive()], SETTINGS)
-    expect(groups[0].clips.map((c) => c.audioId)).toEqual(["a-old"])
+  it("a live recording take is unchanged by all of this", () => {
+    expect(listOf([bothLive()]).clips.map((c) => c.audioId)).toEqual(["a-old"])
   })
 })
 
-describe("validated-only still withdraws, and never falls through to escape it", () => {
-  it("a withdrawn recording take leaves silence in place rather than shipping the voice", () => {
+describe("only approved still withholds, and never falls through to escape it", () => {
+  it("a withheld recording take leaves silence in place rather than shipping the voice", async () => {
     // AQU-965's promise is the one thing a fall-through could quietly undo:
     // the recording take is the one the line's validation is measured over, so
     // reaching past it to an unsigned-off generated voice would ship exactly
@@ -186,7 +215,13 @@ describe("validated-only still withdraws, and never falls through to escape it",
         "g-new": take({ url: "frontier-audio://g-new.wav", slot: "generatedVoice", validatorCount: 0 }),
       },
     })
-    const scoped = scopeAudioCellsForExport([unsigned], "validated-only", 1)
-    expect(groupAudioByCharacter(scoped, SETTINGS).flatMap((g) => g.clips)).toEqual([])
+    // The recording keeps its place, withheld; the voice is not in the list.
+    const { clips } = listOf([unsigned], { onlyApproved: true, approvalsNeeded: 1 })
+    expect(clips.map((c) => [c.audioId, c.withheld ?? false])).toEqual([["a-old", true]])
+    const result = await exportAudioByCharacter({
+      cells: [unsigned], settings: SETTINGS, langCode: "arb", timing: "source", onlyApproved: true, approvalsNeeded: 1, ...io,
+    })
+    expect(result).toMatchObject({ characters: 0, silenced: 1 })
+    expect(await audioNames(result.blob)).toEqual([])
   })
 })

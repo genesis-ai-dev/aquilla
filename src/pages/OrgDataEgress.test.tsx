@@ -242,8 +242,10 @@ describe("OrgDataEgress selection + export", () => {
     expect(args.org).toEqual({ id: 1, name: "Acme" })
     // One selection per project, each carrying its own files.
     expect(args.selections.map((s) => s.projectId).sort()).toEqual(["p1", "p2"])
+    // AQU-2488: …and how each file plays (its Timing choice, its film, its
+    // tracks), which its audio is exported by. None stored on this one.
     expect(args.selections.find((s) => s.projectId === "p1")?.files).toEqual([
-      { id: "a", name: "a.usfm", type: "usfm" },
+      { id: "a", name: "a.usfm", type: "usfm", timingMode: null, coreMediaUrl: null, trackOverrides: null },
     ])
   })
 

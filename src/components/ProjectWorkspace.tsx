@@ -20100,6 +20100,9 @@ export function ProjectWorkspace() {
           // file with no cue sibling at all — an audio-first import, say —
           // carries its takes directly and would otherwise be unexportable.
           audioCells={audioCueCells ?? audioMergedCells}
+          // AQU-2488 (Sam, Nov 9): an export is what Play plays, in the file's
+          // own Timing choice.
+          timingMode={timingMode}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their

@@ -1,17 +1,22 @@
+// Audio for the organization's Data egress: one file's lines as zip entries,
+// in the shape chosen there.
+//
+// AQU-2488 (Sam, Nov 9): the four shapes are written from the list of what
+// plays when (lib/export/as-heard) — Clips, Mix, Stems closed up, Stems — in
+// the file's own Timing choice. Everything here goes through
+// `assembleAudioEntries`; the timeline helpers these tests used to call are
+// gone. Where an expectation changed by design, a comment on the case says
+// what changed.
+
 import { describe, it, expect } from "vitest"
-import {
-  applyTrimPcm,
-  assembleAudioEntries,
-  buildTimeline,
-  SILENCE_CHUNK_SAMPLES,
-  writeTimelineTrackParts,
-  type AudioAssemblyArgs,
-  type TimelineClip,
-} from "./audio-assembly"
+import { assembleAudioEntries, type AudioAssemblyArgs } from "./audio-assembly"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { CellData } from "@/hooks/useCells"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
+
+/** Samples in a millisecond: every length below is in whole milliseconds. */
+const MS = TARGET_RATE / 1000
 
 function cell(over: Partial<CellData>): CellData {
   return {
@@ -21,18 +26,20 @@ function cell(over: Partial<CellData>): CellData {
   }
 }
 
-/** Cell whose selected recording is `<audioId>.<ext>` with optional trim window. */
+/** A line of a book (no times) whose chosen recording is `<audioId>.<ext>`,
+ *  `ms` long, with an optional trim window. */
 function audioCell(
   id: string,
   audioId: string,
   ext: string,
+  ms: number,
   over: Partial<CodexCellAttachment> = {},
   slot: "selectedAudioId" | "selectedGeneratedVoiceAudioId" = "selectedAudioId",
 ): CellData {
   return cell({
     id,
     [slot]: audioId,
-    attachments: { [audioId]: { url: `frontier-audio://${audioId}.${ext}`, type: `audio/${ext}`, ...over } },
+    attachments: { [audioId]: { url: `frontier-audio://${audioId}.${ext}`, type: `audio/${ext}`, durationMs: ms, ...over } },
   })
 }
 
@@ -45,8 +52,9 @@ const SETTINGS: ProjectTtsSettings = {
 const fakeDecode = async (bytes: Uint8Array): Promise<Float32Array> =>
   new Float32Array(bytes.length).fill((bytes[0] ?? 0) / 100)
 
-function clipBytes(marker: number, samples: number): Uint8Array {
-  const b = new Uint8Array(samples)
+/** "Stored bytes" that decode to `ms` of audio at `marker / 100`. */
+function clipBytes(marker: number, ms: number): Uint8Array {
+  const b = new Uint8Array(ms * MS)
   b.fill(marker)
   return b
 }
@@ -72,102 +80,128 @@ function baseArgs(over: Partial<AudioAssemblyArgs>): AudioAssemblyArgs {
     fileSlug: "genesis",
     langCode: "swh",
     mode: "separate-clips",
+    // A book has nothing to follow, so it follows its recordings.
+    timing: "recordings",
     fetchBytes: async () => new Uint8Array([1]),
     decode: fakeDecode,
     ...over,
   }
 }
 
-async function wavSamples(blob: Blob): Promise<Int16Array> {
-  const dv = new DataView(await blob.arrayBuffer())
-  const n = dv.getUint32(40, true) / 2 // data-chunk bytes → 16-bit sample count
-  const out = new Int16Array(n)
-  for (let i = 0; i < n; i++) out[i] = dv.getInt16(44 + i * 2, true)
-  return out
+/** The audio entries: everything but the list beside them. */
+const audioOf = (result: { entries: { name: string; data: Blob }[] }) => result.entries.filter((e) => e.name !== "manifest.csv")
+const namesOf = (result: { entries: { name: string; data: Blob }[] }) => audioOf(result).map((e) => e.name)
+
+/** A written WAV: its format and its samples, found by walking its chunks (a
+ *  clip's WAV carries a timestamp chunk ahead of its audio). */
+async function readWav(blob: Blob) {
+  const buf = await blob.arrayBuffer()
+  const dv = new DataView(buf)
+  const chunks = new Map<string, { start: number; size: number }>()
+  let at = 12
+  while (at + 8 <= buf.byteLength) {
+    const id = String.fromCharCode(dv.getUint8(at), dv.getUint8(at + 1), dv.getUint8(at + 2), dv.getUint8(at + 3))
+    const size = dv.getUint32(at + 4, true)
+    chunks.set(id, { start: at + 8, size })
+    at += 8 + size + (size % 2)
+  }
+  const fmt = chunks.get("fmt ")!
+  const data = chunks.get("data")!
+  const samples = new Int16Array(data.size / 2)
+  for (let i = 0; i < samples.length; i++) samples[i] = dv.getInt16(data.start + i * 2, true)
+  return {
+    samples,
+    audioFormat: dv.getUint16(fmt.start, true),
+    channels: dv.getUint16(fmt.start + 2, true),
+    sampleRate: dv.getUint32(fmt.start + 4, true),
+    bitsPerSample: dv.getUint16(fmt.start + 14, true),
+  }
 }
 
-const wavSampleCount = (blob: Blob): number => (blob.size - 44) / 2
+const wavSamples = async (blob: Blob): Promise<Int16Array> => (await readWav(blob)).samples
+const wavSampleCount = async (blob: Blob): Promise<number> => (await wavSamples(blob)).length
 
-describe("applyTrimPcm", () => {
-  it("slices the ms trim window into sample offsets at the given rate", () => {
-    const pcm = new Float32Array(480) // 10ms at 48k
-    for (let i = 0; i < pcm.length; i++) pcm[i] = i
-    const out = applyTrimPcm(pcm, TARGET_RATE, 2, 7)
-    expect(out.length).toBe(240) // [96, 336)
-    expect(out[0]).toBe(96)
-    expect(out[239]).toBe(335)
-  })
-
-  it("clamps out-of-range windows and empties inverted ones", () => {
-    const pcm = new Float32Array(100)
-    expect(applyTrimPcm(pcm, TARGET_RATE, null, 9999).length).toBe(100)
-    expect(applyTrimPcm(pcm, TARGET_RATE, 9999, null).length).toBe(0)
-    expect(applyTrimPcm(pcm, TARGET_RATE, 7, 2).length).toBe(0)
-  })
-
-  it("returns the untouched input when there is nothing to trim (no per-cell copies of shared clips)", () => {
-    const pcm = new Float32Array(100)
-    expect(applyTrimPcm(pcm, TARGET_RATE, 0, null)).toBe(pcm)
-    expect(applyTrimPcm(pcm, TARGET_RATE)).toBe(pcm)
-  })
-})
+async function manifestRows(result: { entries: { name: string; data: Blob }[] }): Promise<string[][]> {
+  const text = (await result.entries.find((e) => e.name === "manifest.csv")!.data.text()).replace(/^﻿/, "")
+  return text.trim().split("\n").slice(1).map((r) => r.split(","))
+}
 
 describe("assembleAudioEntries — separate-clips", () => {
+  // CHANGED BY DESIGN (AQU-2488): entries are named by the line's number among
+  // the file's lines and its character (they were `<nnn>_<line id>_<voice>`).
   it("passes untrimmed unique clips through as raw stored bytes, never decoding", async () => {
     const stored = clipBytes(10, 6)
     const { fetchBytes } = makeFetch({ "a1.mp3": stored })
     let decodes = 0
     const result = await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "a1", "mp3")],
+      cells: [audioCell("c1", "a1", "mp3", 6)],
       fetchBytes,
       decode: async (b) => { decodes++; return fakeDecode(b) },
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["000_c1_Mary.mp3"])
+    expect(namesOf(result)).toEqual(["L0001_Mary.mp3"])
     expect(result.entries[0].data.type).toBe("audio/mpeg")
     expect(new Uint8Array(await result.entries[0].data.arrayBuffer())).toEqual(stored)
     expect(decodes).toBe(0) // raw passthrough must not transcode
   })
 
-  it("decodes + slices trimmed clips to per-cell WAVs", async () => {
-    const { fetchBytes } = makeFetch({ "a1.webm": clipBytes(10, 480) })
+  // AQU-2488: one list in every zip.
+  it("writes the list beside the clips: line, character, track, place and take", async () => {
+    const { fetchBytes } = makeFetch({ "a1.mp3": clipBytes(10, 100), "a2.mp3": clipBytes(20, 150) })
     const result = await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "a1", "webm", { trimStartMs: 2, trimEndMs: 7 })],
+      cells: [audioCell("c1", "a1", "mp3", 100), audioCell("c2", "a2", "mp3", 150)],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["000_c1_Mary.wav"])
-    expect(wavSampleCount(result.entries[0].data)).toBe(240) // 5ms of the 10ms clip
+    expect(result.entries.map((e) => e.name)).toEqual(["L0001_Mary.mp3", "L0002_John.mp3", "manifest.csv"])
+    // file, line, character, track, start_seconds, end_seconds, take, line_id
+    expect((await manifestRows(result)).map((r) => [r[0], r[1], r[3], r[4], r[8], r[9], r[10], r[13]])).toEqual([
+      ["L0001_Mary.mp3", "1", "Mary", "Target audio", "0", "0.1", "a1", "c1"],
+      ["L0002_John.mp3", "2", "John", "Target audio", "0.1", "0.25", "a2", "c2"],
+    ])
   })
 
-  it("fetches a clip shared by multiple cells ONCE, emitting one WAV per cell", async () => {
-    // Combined-voice generations attach one untrimmed clip to many cells — the
-    // decode path (not raw copy) keeps the zip from repeating the full clip.
-    const { calls, fetchBytes } = makeFetch({ "combo.webm": clipBytes(10, 100) })
+  it("decodes + slices trimmed clips to per-cell WAVs", async () => {
+    const { fetchBytes } = makeFetch({ "a1.webm": clipBytes(10, 10) })
     const result = await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "combo", "webm"), audioCell("c2", "combo", "webm")],
+      cells: [audioCell("c1", "a1", "webm", 10, { trimStartMs: 2, trimEndMs: 7 })],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["000_c1_Mary.wav", "001_c2_John.wav"])
-    expect(calls).toEqual(["combo.webm"]) // deduped fetch+decode
+    expect(namesOf(result)).toEqual(["L0001_Mary.wav"])
+    expect(await wavSampleCount(result.entries[0].data)).toBe(5 * MS) // 5ms of the 10ms clip
+  })
+
+  // CHANGED BY DESIGN (AQU-2488): one recording over several lines (a voice
+  // generated for lines together, a chapter uploaded as one file) is written
+  // ONCE. It used to come out as one WAV per line it covers.
+  it("writes a clip shared by neighbouring lines once, fetched once", async () => {
+    const { calls, fetchBytes } = makeFetch({ "combo.webm": clipBytes(10, 100) })
+    const result = await assembleAudioEntries(baseArgs({
+      cells: [audioCell("c1", "combo", "webm", 100), audioCell("c2", "combo", "webm", 100)],
+      fetchBytes,
+    }))
+    expect(namesOf(result)).toEqual(["L0001_Mary.webm"])
+    expect(calls).toEqual(["combo.webm"])
+    // Neither line is reported as having no audio.
+    expect(result.skipped).toEqual([])
   })
 
   it("prefers the lossless WAV sibling for generated webm clips, falling back when missing", async () => {
     const wavBytes = clipBytes(20, 8)
     const havingSibling = makeFetch({ "gen-1.wav": wavBytes, "gen-1.webm": clipBytes(10, 4) })
     const withSibling = await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "gen-1", "webm", {}, "selectedGeneratedVoiceAudioId")],
+      cells: [audioCell("c1", "gen-1", "webm", 8, {}, "selectedGeneratedVoiceAudioId")],
       fetchBytes: havingSibling.fetchBytes,
     }))
     expect(havingSibling.calls).toEqual(["gen-1.wav"])
-    expect(withSibling.entries.map((e) => e.name)).toEqual(["000_c1_Mary.wav"])
+    expect(namesOf(withSibling)).toEqual(["L0001_Mary.wav"])
     expect(new Uint8Array(await withSibling.entries[0].data.arrayBuffer())).toEqual(wavBytes)
 
     const missingSibling = makeFetch({ "gen-1.webm": clipBytes(10, 4) })
     const fallback = await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "gen-1", "webm", {}, "selectedGeneratedVoiceAudioId")],
+      cells: [audioCell("c1", "gen-1", "webm", 4, {}, "selectedGeneratedVoiceAudioId")],
       fetchBytes: missingSibling.fetchBytes,
     }))
     expect(missingSibling.calls).toEqual(["gen-1.wav", "gen-1.webm"])
-    expect(fallback.entries.map((e) => e.name)).toEqual(["000_c1_Mary.webm"])
+    expect(namesOf(fallback)).toEqual(["L0001_Mary.webm"])
     expect(fallback.skipped).toEqual([]) // a sibling miss is not a skipped clip
   })
 
@@ -184,25 +218,22 @@ describe("assembleAudioEntries — separate-clips", () => {
     const result = await assembleAudioEntries(baseArgs({
       audioFormat: "wav",
       cells: [
-        audioCell("c1", "a1", "mp3"),
-        audioCell("c2", "gen-1", "webm", {}, "selectedGeneratedVoiceAudioId"),
+        audioCell("c1", "a1", "mp3", 6),
+        audioCell("c2", "gen-1", "webm", 8, {}, "selectedGeneratedVoiceAudioId"),
       ],
       fetchBytes,
       decode: async (b) => { decodes++; return fakeDecode(b) },
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["000_c1_Mary.wav", "001_c2_John.wav"])
-    // The generated clip still starts from its lossless copy.
-    expect(calls).toEqual(["a1.mp3", "gen-1.wav"])
+    expect(namesOf(result)).toEqual(["L0001_Mary.wav", "L0002_John.wav"])
+    // The generated clip still starts from its lossless copy. (Fetches run
+    // ahead of the writing, so their order is not the lines'.)
+    expect([...calls].sort()).toEqual(["a1.mp3", "gen-1.wav"])
     expect(decodes).toBe(2)
-    for (const entry of result.entries) {
-      const dv = new DataView(await entry.data.arrayBuffer())
-      expect(dv.getUint16(20, true)).toBe(1) // PCM
-      expect(dv.getUint16(22, true)).toBe(1) // mono
-      expect(dv.getUint32(24, true)).toBe(48_000)
-      expect(dv.getUint16(34, true)).toBe(16)
+    for (const entry of audioOf(result)) {
+      expect(await readWav(entry.data)).toMatchObject({ audioFormat: 1, channels: 1, sampleRate: 48_000, bitsPerSample: 16 })
     }
-    expect(wavSampleCount(result.entries[0].data)).toBe(6)
-    expect(wavSampleCount(result.entries[1].data)).toBe(8)
+    expect(await wavSampleCount(result.entries[0].data)).toBe(6 * MS)
+    expect(await wavSampleCount(result.entries[1].data)).toBe(8 * MS)
   })
 
   it("keeps passing stored clips through when the format is the original", async () => {
@@ -210,31 +241,46 @@ describe("assembleAudioEntries — separate-clips", () => {
     const { fetchBytes } = makeFetch({ "a1.mp3": stored })
     const result = await assembleAudioEntries(baseArgs({
       audioFormat: "original",
-      cells: [audioCell("c1", "a1", "mp3")],
+      cells: [audioCell("c1", "a1", "mp3", 6)],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["000_c1_Mary.mp3"])
+    expect(namesOf(result)).toEqual(["L0001_Mary.mp3"])
     expect(new Uint8Array(await result.entries[0].data.arrayBuffer())).toEqual(stored)
   })
 
   it("records skips (no audio, fetch failure) and still completes with the rest", async () => {
     const { fetchBytes } = makeFetch({ "a1.mp3": clipBytes(10, 6) }) // a2 missing → 404
     const result = await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "a1", "mp3"), cell({ id: "c-text" }), audioCell("c2", "a2", "mp3")],
+      cells: [audioCell("c1", "a1", "mp3", 6), cell({ id: "c-text" }), audioCell("c2", "a2", "mp3", 6)],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["000_c1_Mary.mp3"])
+    expect(namesOf(result)).toEqual(["L0001_Mary.mp3"])
     expect(result.skipped).toEqual([
       { cellId: "c-text", reason: "no audio" },
       { cellId: "c2", reason: expect.stringContaining("404") },
     ])
   })
 
+  // AQU-2488: a take nobody has measured is measured by decoding it before it
+  // is placed; one that cannot be read is reported, not dropped in silence.
+  it("measures a take whose length nobody stored, and reports one it cannot read", async () => {
+    const unmeasured = (id: string, audioId: string) =>
+      cell({ id, selectedAudioId: audioId, attachments: { [audioId]: { url: `frontier-audio://${audioId}.mp3`, type: "audio/mp3" } } })
+    const { fetchBytes } = makeFetch({ "a1.mp3": clipBytes(10, 100) })
+    const result = await assembleAudioEntries(baseArgs({
+      cells: [unmeasured("c1", "a1"), unmeasured("c2", "a2")],
+      fetchBytes,
+    }))
+    expect(namesOf(result)).toEqual(["L0001_Mary.mp3"])
+    expect((await manifestRows(result)).map((r) => [r[8], r[9]])).toEqual([["0", "0.1"]])
+    expect(result.skipped).toEqual([{ cellId: "c2", reason: expect.stringContaining("404") }])
+  })
+
   it("reports per-clip progress and aborts between clips with an AbortError", async () => {
     const { fetchBytes } = makeFetch({ "a1.mp3": clipBytes(10, 6), "a2.mp3": clipBytes(10, 6) })
     const progress: [number, number][] = []
     await assembleAudioEntries(baseArgs({
-      cells: [audioCell("c1", "a1", "mp3"), audioCell("c2", "a2", "mp3")],
+      cells: [audioCell("c1", "a1", "mp3", 6), audioCell("c2", "a2", "mp3", 6)],
       fetchBytes,
       onProgress: (done, total) => progress.push([done, total]),
     }))
@@ -243,7 +289,7 @@ describe("assembleAudioEntries — separate-clips", () => {
     const controller = new AbortController()
     await expect(
       assembleAudioEntries(baseArgs({
-        cells: [audioCell("c1", "a1", "mp3"), audioCell("c2", "a2", "mp3")],
+        cells: [audioCell("c1", "a1", "mp3", 6), audioCell("c2", "a2", "mp3", 6)],
         fetchBytes,
         signal: controller.signal,
         onProgress: (done) => { if (done === 1) controller.abort() },
@@ -253,22 +299,22 @@ describe("assembleAudioEntries — separate-clips", () => {
 })
 
 describe("assembleAudioEntries — file-clip", () => {
-  it("concatenates every cell's post-trim audio into one <fileSlug>_all.wav", async () => {
+  it("joins every line's post-trim audio into one <fileSlug>_all.wav", async () => {
     const { fetchBytes } = makeFetch({
       "a1.webm": clipBytes(10, 100),
-      "a2.webm": clipBytes(20, 480),
+      "a2.webm": clipBytes(20, 10),
     })
     const result = await assembleAudioEntries(baseArgs({
       mode: "file-clip",
       cells: [
-        audioCell("c1", "a1", "webm"),
-        audioCell("c2", "a2", "webm", { trimStartMs: 2, trimEndMs: 7 }), // → 240 samples
+        audioCell("c1", "a1", "webm", 100),
+        audioCell("c2", "a2", "webm", 10, { trimStartMs: 2, trimEndMs: 7 }), // → 5 ms
         cell({ id: "c-text" }),
       ],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["genesis_all.wav"])
-    expect(wavSampleCount(result.entries[0].data)).toBe(340) // 100 + 240, trims applied
+    expect(result.entries.map((e) => e.name)).toEqual(["genesis_all.wav", "manifest.csv"])
+    expect(await wavSampleCount(result.entries[0].data)).toBe(105 * MS) // 100 + 5, trims applied
     expect(result.skipped).toEqual([{ cellId: "c-text", reason: "no audio" }])
   })
 
@@ -276,33 +322,71 @@ describe("assembleAudioEntries — file-clip", () => {
     const { fetchBytes } = makeFetch({})
     const result = await assembleAudioEntries(baseArgs({
       mode: "file-clip",
-      cells: [audioCell("c1", "a1", "webm")],
+      cells: [audioCell("c1", "a1", "webm", 100)],
       fetchBytes,
     }))
     expect(result.entries).toEqual([])
     expect(result.skipped).toEqual([{ cellId: "c1", reason: expect.stringContaining("404") }])
   })
+
+  // AQU-2488: every track that holds sound is in the export (it used to be
+  // the main track only).
+  it("mixes a second voice on an added track in with the main one", async () => {
+    const line = cell({
+      id: "c1",
+      selectedAudioId: "a-main",
+      selectedBySlot: { "trk-2": "a-two" },
+      attachments: {
+        "a-main": { url: "frontier-audio://a-main.webm", type: "audio/webm", durationMs: 100 },
+        "a-two": { url: "frontier-audio://a-two.webm", type: "audio/webm", durationMs: 100, slot: "trk-2" },
+      },
+    } as Partial<CellData>)
+    const { fetchBytes } = makeFetch({ "a-main.webm": clipBytes(20, 100), "a-two.webm": clipBytes(30, 100) })
+    const result = await assembleAudioEntries(baseArgs({ mode: "file-clip", cells: [line], fetchBytes }))
+    const s = await wavSamples(result.entries[0].data)
+    expect(s.length).toBe(100 * MS)
+    expect(Math.abs(s[50 * MS] - (Math.round(0.2 * 32767) + Math.round(0.3 * 32767)))).toBeLessThanOrEqual(1)
+  })
+
+  // Data egress takes everything: a hidden line's recording too (its own
+  // option for that is a later step).
+  it("includes a hidden line's recording", async () => {
+    const { fetchBytes } = makeFetch({ "a1.webm": clipBytes(10, 100), "a2.webm": clipBytes(20, 50) })
+    const result = await assembleAudioEntries(baseArgs({
+      mode: "file-clip",
+      cells: [audioCell("c1", "a1", "webm", 100), { ...audioCell("c2", "a2", "webm", 50), hidden: true } as CellData],
+      fetchBytes,
+    }))
+    expect(await wavSampleCount(result.entries[0].data)).toBe(150 * MS)
+    expect(result.skipped).toEqual([])
+  })
 })
 
 describe("assembleAudioEntries — voice-clips", () => {
-  it("concatenates per voice with trims applied, first-appearance order", async () => {
+  it("joins each voice's sound with trims applied, first-appearance order", async () => {
     const { fetchBytes } = makeFetch({
-      "a1.webm": clipBytes(10, 480),
+      "a1.webm": clipBytes(10, 10),
       "a2.webm": clipBytes(20, 150),
       "a3.webm": clipBytes(30, 60),
     })
     const result = await assembleAudioEntries(baseArgs({
       mode: "voice-clips",
       cells: [
-        audioCell("c1", "a1", "webm", { trimStartMs: 2, trimEndMs: 7 }), // Mary, 240
-        audioCell("c2", "a2", "webm"), // John, 150
-        audioCell("c3", "a3", "webm"), // Mary, 60
+        audioCell("c1", "a1", "webm", 10, { trimStartMs: 2, trimEndMs: 7 }), // Mary, 5 ms
+        audioCell("c2", "a2", "webm", 150), // John, 150 ms
+        audioCell("c3", "a3", "webm", 60), // Mary, 60 ms
       ],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["Mary.wav", "John.wav"])
-    expect(wavSampleCount(result.entries[0].data)).toBe(300) // 240 + 60
-    expect(wavSampleCount(result.entries[1].data)).toBe(150)
+    expect(namesOf(result)).toEqual(["Mary.wav", "John.wav"])
+    expect(await wavSampleCount(result.entries[0].data)).toBe(65 * MS) // 5 + 60
+    expect(await wavSampleCount(result.entries[1].data)).toBe(150 * MS)
+    // The list says where each recording sits in the file it is in.
+    expect((await manifestRows(result)).map((r) => [r[13], r[0], r[8], r[9]])).toEqual([
+      ["c1", "Mary.wav", "0", "0.005"],
+      ["c2", "John.wav", "0", "0.15"],
+      ["c3", "Mary.wav", "0.005", "0.065"],
+    ])
   })
 
   it("disambiguates same-named cast members with _2 suffixes", async () => {
@@ -314,72 +398,28 @@ describe("assembleAudioEntries — voice-clips", () => {
     const result = await assembleAudioEntries(baseArgs({
       mode: "voice-clips",
       settings: twins,
-      cells: [audioCell("c1", "a1", "webm"), audioCell("c2", "a2", "webm")],
+      cells: [audioCell("c1", "a1", "webm", 10), audioCell("c2", "a2", "webm", 10)],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["Sam.wav", "Sam_2.wav"])
+    expect(namesOf(result)).toEqual(["Sam.wav", "Sam_2.wav"])
+  })
+
+  // CHANGED BY DESIGN (AQU-2488): one word for a line nobody cast. Data egress
+  // used to file it under the project's default voice's name.
+  it("files a line nobody cast under NO_CHARACTER, names in their own script kept", async () => {
+    const cast: ProjectTtsSettings = { voices: [{ id: "v-m", name: "موسى" }], castAssignments: { c1: "v-m" } }
+    const { fetchBytes } = makeFetch({ "a1.webm": clipBytes(10, 10), "a2.webm": clipBytes(20, 10) })
+    const result = await assembleAudioEntries(baseArgs({
+      mode: "voice-clips",
+      settings: cast,
+      cells: [audioCell("c1", "a1", "webm", 10), audioCell("c-uncast", "a2", "webm", 10)],
+      fetchBytes,
+    }))
+    expect(namesOf(result)).toEqual(["موسى.wav", "NO_CHARACTER.wav"])
   })
 })
 
-/** A placed clip as the assembler hands them to the timeline: PCM16 in blob
- *  storage, never a Float32Array (AQU-1862). */
-function placedClip(
-  cellId: string,
-  voiceId: string,
-  samples: number,
-  value = 0,
-): TimelineClip {
-  return { cellId, voiceId, samples, data: new Blob([new Int16Array(samples).fill(value)]) }
-}
-
-async function pcm16Of(parts: readonly Blob[]): Promise<Int16Array> {
-  const buf = await new Blob(parts as BlobPart[]).arrayBuffer()
-  return new Int16Array(buf)
-}
-
 describe("voice-timeline", () => {
-  it("buildTimeline places clips at cumulative document-order offsets", () => {
-    const timeline = buildTimeline([
-      placedClip("c1", "v-mary", 100),
-      placedClip("c2", "v-john", 150),
-      placedClip("c3", "v-mary", 50),
-    ])
-    expect(timeline.totalSamples).toBe(300)
-    expect(timeline.placements.map((p) => p.offset)).toEqual([0, 100, 250])
-  })
-
-  it("writeTimelineTrackParts fills only that voice's spans, zeros elsewhere", async () => {
-    const timeline = buildTimeline([
-      placedClip("c1", "v-mary", 100, 500),
-      placedClip("c2", "v-john", 150, 400),
-      placedClip("c3", "v-mary", 50, 300),
-    ])
-    const mary = await pcm16Of(writeTimelineTrackParts(timeline, "v-mary"))
-    expect(mary.length).toBe(300)
-    expect(mary[0]).toBe(500)
-    expect(mary[99]).toBe(500)
-    expect(mary[100]).toBe(0) // silence while John speaks
-    expect(mary[249]).toBe(0)
-    expect(mary[250]).toBe(300)
-  })
-
-  it("emits a stem's silence in bounded chunks, never one full-length buffer", async () => {
-    // A long middle clip by another voice is the gap that used to be allocated
-    // whole on every other voice's stem (AQU-1862).
-    const gap = SILENCE_CHUNK_SAMPLES * 2 + 5
-    const timeline = buildTimeline([
-      placedClip("c1", "v-mary", 1, 7),
-      placedClip("c2", "v-john", gap, 9),
-      placedClip("c3", "v-mary", 1, 7),
-    ])
-    const parts = writeTimelineTrackParts(timeline, "v-mary")
-    const total = parts.reduce((n, b) => n + b.size, 0)
-    expect(total).toBe(timeline.totalSamples * 2)
-    // Every part Mary's stem allocates is a chunk or a clip, both bounded.
-    expect(Math.max(...parts.map((b) => b.size))).toBeLessThanOrEqual(SILENCE_CHUNK_SAMPLES * 2)
-    expect(parts.length).toBeGreaterThan(2)
-  })
-
   it("emits equal-length stems per voice with clips at their offsets", async () => {
     const { fetchBytes } = makeFetch({
       "a1.webm": clipBytes(50, 100), // Mary
@@ -389,25 +429,61 @@ describe("voice-timeline", () => {
     const result = await assembleAudioEntries(baseArgs({
       mode: "voice-timeline",
       cells: [
-        audioCell("c1", "a1", "webm"),
-        audioCell("c2", "a2", "webm"),
-        audioCell("c3", "a3", "webm"),
+        audioCell("c1", "a1", "webm", 100),
+        audioCell("c2", "a2", "webm", 150),
+        audioCell("c3", "a3", "webm", 50),
       ],
       fetchBytes,
     }))
-    expect(result.entries.map((e) => e.name)).toEqual(["Mary_timeline.wav", "John_timeline.wav"])
+    expect(namesOf(result)).toEqual(["Mary_timeline.wav", "John_timeline.wav"])
     // Identical length is the mode's contract — stems must line up in a DAW.
-    expect(wavSampleCount(result.entries[0].data)).toBe(300)
-    expect(wavSampleCount(result.entries[1].data)).toBe(300)
-
     const mary = await wavSamples(result.entries[0].data)
     const john = await wavSamples(result.entries[1].data)
+    expect(mary.length).toBe(300 * MS)
+    expect(john.length).toBe(300 * MS)
     expect(mary[0]).not.toBe(0)
-    expect(mary[150]).toBe(0) // John's span is silence on Mary's stem
-    expect(mary[250]).not.toBe(0)
+    expect(mary[150 * MS]).toBe(0) // John's span is silence on Mary's stem
+    expect(mary[250 * MS]).not.toBe(0)
     expect(john[0]).toBe(0)
-    expect(john[150]).not.toBe(0)
-    expect(john[250]).toBe(0)
+    expect(john[150 * MS]).not.toBe(0)
+    expect(john[250 * MS]).toBe(0)
+  })
+
+  // CHANGED BY DESIGN (AQU-2488): "Voice timeline stems" IS the timeline now.
+  // On a file that follows its source each take sits at its own time on the
+  // file's clock (the stems used to be the takes laid end to end in document
+  // order, which did not line up with a film).
+  it("on a file that follows its source, lays each voice's takes at their own times", async () => {
+    const timed = (id: string, audioId: string, startTime: number) =>
+      ({ ...audioCell(id, audioId, "webm", 100), startTime, endTime: startTime + 0.5 }) as CellData
+    const { fetchBytes } = makeFetch({ "a1.webm": clipBytes(50, 100), "a2.webm": clipBytes(40, 100) })
+    const result = await assembleAudioEntries(baseArgs({
+      mode: "voice-timeline",
+      timing: "source",
+      cells: [timed("c1", "a1", 1), timed("c2", "a2", 2)],
+      fetchBytes,
+    }))
+    const mary = await wavSamples(result.entries[0].data)
+    const john = await wavSamples(result.entries[1].data)
+    // From 0:00 to the end of the last line: 2.5 s.
+    expect([mary.length, john.length]).toEqual([2500 * MS, 2500 * MS])
+    expect([mary[500 * MS], mary[1050 * MS], mary[2050 * MS]]).toEqual([0, Math.round(0.5 * 32767), 0])
+    expect([john[1050 * MS], john[2050 * MS]]).toEqual([0, Math.round(0.4 * 32767)])
+  })
+
+  // AQU-2488: a line with no times has no place on the clock of a file that
+  // follows its source. It is left out and the manifest says why.
+  it("reports a line with no place on the file's clock", async () => {
+    const timed = { ...audioCell("c1", "a1", "webm", 100), startTime: 1, endTime: 2 } as CellData
+    const { fetchBytes } = makeFetch({ "a1.webm": clipBytes(50, 100), "a2.webm": clipBytes(40, 100) })
+    const result = await assembleAudioEntries(baseArgs({
+      mode: "voice-timeline",
+      timing: "source",
+      cells: [timed, audioCell("c2", "a2", "webm", 100)],
+      fetchBytes,
+    }))
+    expect(namesOf(result)).toEqual(["Mary_timeline.wav"])
+    expect(result.skipped).toEqual([{ cellId: "c2", reason: "no time on this file's clock" }])
   })
 })
 
@@ -416,51 +492,58 @@ describe("voice-timeline", () => {
 // reports it; these lock it to roughly one clip in every mode.
 describe("assembleAudioEntries — retained PCM is bounded by one clip", () => {
   const clips = { "a1.webm": clipBytes(50, 100), "a2.webm": clipBytes(40, 150), "a3.webm": clipBytes(30, 50) }
-  const cells = [
-    audioCell("c1", "a1", "webm"),
-    audioCell("c2", "a2", "webm"),
-    audioCell("c3", "a3", "webm"),
+  const cells = () => [
+    audioCell("c1", "a1", "webm", 100),
+    audioCell("c2", "a2", "webm", 150),
+    audioCell("c3", "a3", "webm", 50),
   ]
   /** Decoded Float32 (4 B) + its PCM16 copy (2 B) for the biggest clip. */
-  const oneClipCeiling = 150 * 6
-  const allClipsFloat32 = (100 + 150 + 50) * 4
+  const oneClipCeiling = 150 * MS * 6
+  const allClipsFloat32 = (100 + 150 + 50) * MS * 4
 
   for (const mode of ["file-clip", "voice-clips", "voice-timeline"] as const) {
     it(`${mode} never retains more than the clip in flight`, async () => {
       const { fetchBytes } = makeFetch(clips)
-      const result = await assembleAudioEntries(baseArgs({ mode, cells, fetchBytes }))
+      const result = await assembleAudioEntries(baseArgs({ mode, cells: cells(), fetchBytes }))
       expect(result.entries.length).toBeGreaterThan(0)
       expect(result.peakPcmBytes).toBeLessThanOrEqual(oneClipCeiling)
       expect(result.peakPcmBytes).toBeLessThan(allClipsFloat32)
     })
   }
 
-  it("drops a clip shared by several cells once the last cell has had it", async () => {
-    // Shared clips are decoded once and must not then sit in the cache for the
-    // rest of the file — with 3 cells on one clip that is 3× the retention.
-    const { fetchBytes, calls } = makeFetch({ "shared.webm": clipBytes(60, 200) })
+  it("decodes a recording once for every piece cut from it, and lets it go", async () => {
+    // A take cut in three is one recording: one fetch, one decode, and it must
+    // not then sit in memory for the rest of the file.
+    const P1 = "audio-c1-1700000000-take", P2 = "audio-c1-1700000001-take", P3 = "audio-c1-1700000002-take"
+    const piece = (trimStartMs: number, trimEndMs: number, pieceOf?: string) => ({
+      url: `frontier-audio://${P1}.webm`, type: "audio/webm", durationMs: 300, trimStartMs, trimEndMs, ...(pieceOf ? { pieceOf } : {}),
+    })
+    const cut = cell({
+      id: "c1",
+      selectedAudioId: P1,
+      attachments: { [P1]: piece(0, 100), [P2]: piece(100, 200, P1), [P3]: piece(200, 300, P1) } as unknown as CellData["attachments"],
+    })
+    const { fetchBytes, calls } = makeFetch({ [`${P1}.webm`]: clipBytes(60, 300) })
+    let decodes = 0
     const result = await assembleAudioEntries(baseArgs({
       mode: "separate-clips",
-      cells: [
-        audioCell("c1", "shared", "webm", { trimStartMs: 1 }),
-        audioCell("c2", "shared", "webm", { trimStartMs: 1 }),
-        audioCell("c3", "shared", "webm", { trimStartMs: 1 }),
-      ],
+      cells: [cut],
       fetchBytes,
+      decode: async (b) => { decodes++; return fakeDecode(b) },
     }))
-    expect(calls).toEqual(["shared.webm"]) // one fetch+decode, as before
-    expect(result.entries).toHaveLength(3)
-    // 200 samples Float32 + the trimmed PCM16 copy of one cell's slice.
-    expect(result.peakPcmBytes).toBeLessThanOrEqual(200 * 4 + 200 * 2)
+    expect(calls).toEqual([`${P1}.webm`])
+    expect(decodes).toBe(1)
+    expect(namesOf(result)).toEqual(["L0001p1_Mary.wav", "L0001p2_Mary.wav", "L0001p3_Mary.wav"])
+    // The recording's floats, plus one piece's 16-bit copy at a time.
+    expect(result.peakPcmBytes).toBeLessThanOrEqual(300 * MS * 4 + 100 * MS * 2)
   })
 })
 
 // AQU-1758 (Sam, Oct 29): on a book, a pause someone dragged open — before a
 // verse's take, or between two pieces of a cut take — plays as silence in the
-// app, so every mode that joins a book's takes end to end puts it in as
-// silence, and every piece of a cut take is in it.
+// app, so the shapes that keep the timeline put it in as silence, and every
+// piece of a cut take is in it.
 describe("assembleAudioEntries — a book's dragged-open pauses", () => {
-  const MS = TARGET_RATE / 1000
   // A take is the line's own when its id is seeded with the line's.
   const A1 = "audio-c1-1700000000-take", P1 = "audio-c2-1700000000-take", P2 = "audio-c2-1700000001-take"
   // c1 (Mary): a 100 ms take, 50 ms into its line → 50 + 100 ms.
@@ -481,7 +564,7 @@ describe("assembleAudioEntries — a book's dragged-open pauses", () => {
       } as unknown as CellData["attachments"],
     }),
   ]
-  const clips = () => makeFetch({ [`${A1}.webm`]: clipBytes(50, 100 * MS), [`${P1}.webm`]: clipBytes(40, 100 * MS) })
+  const clips = () => makeFetch({ [`${A1}.webm`]: clipBytes(50, 100), [`${P1}.webm`]: clipBytes(40, 100) })
   const C1 = (50 + 100) * MS
   const C2 = (40 + 60 + 40) * MS
 
@@ -499,12 +582,18 @@ describe("assembleAudioEntries — a book's dragged-open pauses", () => {
     expect(calls.filter((c) => c === `${P1}.webm`)).toHaveLength(1)
   })
 
-  it("voice-clips: each voice's line keeps its pause and its pieces", async () => {
+  // CHANGED BY DESIGN (AQU-2488, E3): "One clip per voice" is Stems with the
+  // silence closed up — each voice's SOUND joined with no silence, for a voice
+  // sample. It used to keep the dragged pause and the gap between pieces
+  // (150 ms and 140 ms); every piece is still there.
+  it("voice-clips: each voice's sound, every piece, with no silence between", async () => {
     const { fetchBytes } = clips()
     const result = await assembleAudioEntries(baseArgs({ mode: "voice-clips", cells: book(), fetchBytes }))
-    expect(result.entries.map((e) => e.name)).toEqual(["Mary.wav", "John.wav"])
-    expect(wavSampleCount(result.entries[0].data)).toBe(C1)
-    expect(wavSampleCount(result.entries[1].data)).toBe(C2)
+    expect(namesOf(result)).toEqual(["Mary.wav", "John.wav"])
+    expect(await wavSampleCount(result.entries[0].data)).toBe(100 * MS)
+    const john = await wavSamples(result.entries[1].data)
+    expect(john.length).toBe((40 + 40) * MS)
+    expect(john.every((v) => v !== 0)).toBe(true)
   })
 
   it("voice-timeline: each line takes its whole length, pause and gaps included", async () => {
@@ -522,12 +611,10 @@ describe("assembleAudioEntries — a book's dragged-open pauses", () => {
   })
 })
 
-
 // AQU-2432 (Sam, Nov 6, rule 7): following the recordings a take can be
 // dragged over the end of the take before it, and playback plays both. The
-// modes that lay a book's lines as playback does lay it there and mix the two.
+// shapes that keep the timeline lay it there and mix the two.
 describe("assembleAudioEntries — a book's line dragged over the end of the one before it (AQU-2432)", () => {
-  const MS = TARGET_RATE / 1000
   const A1 = "audio-c1-1700000000-take", A2 = "audio-c2-1700000000-take", A3 = "audio-c3-1700000000-take"
   // c1 (Mary) and c2 (John): 100 ms takes; c2 pulled 60 ms back over c1's end (more than the 50 ms wobble).
   const line = (id: string, take: string, recordingsOffsetMs?: number) =>
@@ -536,7 +623,7 @@ describe("assembleAudioEntries — a book's line dragged over the end of the one
       selectedAudioId: take,
       attachments: { [take]: { url: `frontier-audio://${take}.webm`, type: "audio/webm", durationMs: 100, ...(recordingsOffsetMs != null ? { recordingsOffsetMs } : {}) } },
     })
-  const clips = () => makeFetch({ [`${A1}.webm`]: clipBytes(50, 100 * MS), [`${A2}.webm`]: clipBytes(40, 100 * MS), [`${A3}.webm`]: clipBytes(30, 100 * MS) })
+  const clips = () => makeFetch({ [`${A1}.webm`]: clipBytes(50, 100), [`${A2}.webm`]: clipBytes(40, 100), [`${A3}.webm`]: clipBytes(30, 100) })
   const q = (v: number) => Math.round(v * 32767)
 
   it("file-clip: the later take starts 60 ms before the earlier ends, and the two are summed there", async () => {
@@ -566,22 +653,11 @@ describe("assembleAudioEntries — a book's line dragged over the end of the one
     const { fetchBytes } = clips()
     // c1 and c3 are both Mary's; c3 pulled 60 ms back over c1's end.
     const result = await assembleAudioEntries(baseArgs({ mode: "voice-timeline", cells: [line("c1", A1), line("c3", A3, -60)], fetchBytes }))
-    expect(result.entries).toHaveLength(1)
+    expect(audioOf(result)).toHaveLength(1)
     const mary = await wavSamples(result.entries[0].data)
     expect(mary.length).toBe(140 * MS)
     expect(mary[10]).toBe(q(0.5))
     expect(Math.abs(mary[80 * MS] - (q(0.5) + q(0.3)))).toBeLessThanOrEqual(1)
     expect(mary[130 * MS]).toBe(q(0.3))
-  })
-
-  it("buildTimeline places a clip with an overlap that far before the end of the one before it", () => {
-    const blob = new Blob([])
-    const t = buildTimeline([
-      { cellId: "a", voiceId: "v", data: blob, samples: 10 },
-      { cellId: "b", voiceId: "w", data: blob, samples: 2, overlap: 8 },
-      { cellId: "c", voiceId: "w", data: blob, samples: 3 },
-    ])
-    expect(t.placements.map((p) => p.offset)).toEqual([0, 2, 4])
-    expect(t.totalSamples).toBe(10)
   })
 })

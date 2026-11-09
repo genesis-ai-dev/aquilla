@@ -82,7 +82,7 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useProjectCells>)
   mockByLine.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    files: 1, clips: 1, skipped: 0, untimed: 0, untrimmed: 0,
+    files: 1, clips: 1, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0,
   })
 })
 
@@ -182,9 +182,9 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
     await waitFor(() => expect(mockByLine).toHaveBeenCalledTimes(1))
     // Every recorded line still ships, validated or not.
-    const { cells } = mockByLine.mock.calls[0][0] as { cells: CellData[] }
-    expect(cells.map((c) => c.attachments?.[c.selectedAudioId!]?.silencedForExport))
-      .toEqual([undefined, undefined, undefined])
+    const args = mockByLine.mock.calls[0][0] as { cells: CellData[]; onlyApproved?: boolean }
+    expect(args.onlyApproved).toBe(false)
+    expect(args.cells).toHaveLength(3)
   })
 
   it("withdraws the unvalidated takes once 'Validated only' is chosen", async () => {
@@ -195,8 +195,13 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
 
     fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
     await waitFor(() => expect(mockByLine).toHaveBeenCalledTimes(1))
-    const { cells } = mockByLine.mock.calls[0][0] as { cells: CellData[] }
-    expect(cells.map((c) => c.attachments?.[c.selectedAudioId!]?.silencedForExport))
-      .toEqual([undefined, true, true])
+    // AQU-2488: the export is asked for only approved recordings, at the
+    // project's own requirement; the list every export is written from
+    // withholds the rest (lib/export/as-heard/list.test.ts), the same way in
+    // every shape.
+    const args = mockByLine.mock.calls[0][0] as { cells: CellData[]; onlyApproved?: boolean; approvalsNeeded?: number }
+    expect(args.onlyApproved).toBe(true)
+    expect(args.approvalsNeeded).toBe(1)
+    expect(args.cells).toHaveLength(3)
   })
 })

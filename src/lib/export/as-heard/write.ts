@@ -28,6 +28,23 @@ import { uniqueEntryNames } from "./zip-store"
 
 // ── The file format (the seam for AQU-2489) ─────────────────────────────────
 
+//
+// HOW THE FORMAT MODULE PLUGS IN. Every writer ends at one call:
+// `await format.encode(parts, sampleRate, meta)`, where `parts` are the file's
+// 16-bit mono samples as blob parts, in order. A format backed by a streaming
+// encoder (`openAudioEncoder(format, sink)` returning `write/close/abort`,
+// each `write` awaited) is an `ExportAudioFormat` whose `encode` does:
+//
+//   const sink = createBlobSink()
+//   const encoder = await openAudioEncoder(id, sink, { sampleRate, channels: 1 })
+//   try { for await (const chunk of floatChunks(parts)) await encoder.write([chunk]) }
+//   catch (err) { await encoder.abort(); throw err }
+//   await encoder.close()            // …and the sink's blob is the file
+//
+// (`floatChunks` is in ./render: a few seconds of floats at a time, so the
+// file is never on the heap.) Nothing else in the writers knows the format:
+// names take `format.ext`, and `encode` may be async.
+
 export interface ExportAudioFormat {
   /** The file extension, without the dot. */
   ext: string
@@ -217,14 +234,14 @@ function rowsFor(
   place: (clip: AsHeardClip, index: number) => { startSec: number; endSec: number } = (c) => c,
 ): ManifestRow[] {
   const trackName = trackNameOf(ctx)
-  const unread = new Set(store.skipped.map((s) => `${s.cellId}\u0000${s.audioId}`))
+  const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
   return list.clips.map((clip, i) => {
-    const failed = unread.has(`${clip.cellId}\u0000${clip.audioId}`)
+    const failed = !clip.withheld && !store.wasRead(i)
     const at = place(clip, i)
     return {
       file: clip.withheld || failed ? "" : fileOf(clip, i),
       line: clip.lineNumber,
-      reference: list.lines.find((l) => l.cellId === clip.cellId)?.reference ?? null,
+      reference: referenceOf.get(clip.cellId) ?? null,
       character: clip.original ? "" : clip.character.name,
       track: trackName(clip),
       piece: clip.piece ?? null,
@@ -436,7 +453,13 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     let ext = format.ext
     try {
       const whole = clip.window.start <= 0 && clip.openEnd
-      if (ctx.as === "original" && !hasClipLevel(clip)) {
+      store.fetchAhead(i)
+      // Copied as stored only when that can be what plays: the whole
+      // recording, or a WAV (which is cut by byte range). A piece whose
+      // recording was already decoded for the piece before it is not fetched
+      // a second time.
+      const copyable = whole || store.storedExt(i) === "wav"
+      if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i)) {
         const stored = await store.storedBytes(i)
         if (stored && stored.bytes.length > 0) {
           // A PCM WAV is cut to what plays by byte range, in its own format.

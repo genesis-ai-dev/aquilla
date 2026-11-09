@@ -15,10 +15,11 @@ import {
   UNNAMED_CHARACTER_KEY,
   UNNAMED_CHARACTER_LABEL,
 } from "./audio-by-character"
-import { exportAudioPerLine, perLineFileName, trackFolderNames } from "./audio-per-line"
+import { exportAudioPerLine, type ExportPerLineArgs } from "./audio-per-line"
+import { asHeardTracks } from "./as-heard/list"
+import { fileNamePart } from "./as-heard/write"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
-import type { TimelineTrack } from "@/lib/timeline/tracks"
 
 /** The id Jade's export actually shipped, completed to a full UUID. */
 const REPORTED_ID = "a89dec11-d60e-48c1-9f3a-7b2c4d5e6f70"
@@ -37,8 +38,21 @@ const audioCell = (id: string, startTime: number) =>
     startTime,
     endTime: startTime + 1,
     selectedAudioId: `${id}-take`,
-    attachments: { [`${id}-take`]: { url: `frontier-audio://${id}-take.wav`, type: "audio/wav" } },
+    attachments: { [`${id}-take`]: { url: `frontier-audio://${id}-take.wav`, type: "audio/wav", durationMs: 1000 } },
   })
+
+/** AQU-2488: the exports are written from the list of what plays when; a
+ *  dubbing episode follows its source. One second of audio per recording. */
+const io = {
+  projectId: "p1",
+  timing: "source" as const,
+  fetchBytes: async () => new Uint8Array([1, 2, 3, 4]),
+  decode: async () => new Float32Array(48000).fill(0.1),
+}
+
+/** The audio entries of a zip (the list beside them, manifest.csv, apart). */
+const audioNames = async (blob: Blob): Promise<string[]> =>
+  Object.keys((await JSZip.loadAsync(await blob.arrayBuffer())).files).filter((n) => n !== "manifest.csv" && !n.endsWith("/"))
 
 describe("stripInternalIds", () => {
   it("leaves a name with no id in it byte-identical", () => {
@@ -101,51 +115,38 @@ describe("the character segment (AQU-1461 candidate 2)", () => {
   })
 
   it("ships no UUID in the character export's entry names", async () => {
-    const result = await exportAudioByCharacter({
-      cells: [audioCell("c1", 1)],
-      settings: idNamedVoice,
-      projectId: "p1",
-      langCode: "swh",
-      fetchBytes: async () => new Uint8Array([1, 2, 3, 4]),
-      decode: async () => new Float32Array([0.1, 0.2, 0.3]),
-    })
-    const names = Object.keys((await JSZip.loadAsync(result.blob)).files)
+    const result = await exportAudioByCharacter({ cells: [audioCell("c1", 1)], settings: idNamedVoice, langCode: "swh", ...io })
+    const names = await audioNames(result.blob)
     expect(names).toEqual([`swh_${UNNAMED_CHARACTER_KEY}.wav`])
     expect(names.join()).not.toContain("a89dec11")
+    // …nor in the list beside them, where the character is the same one word.
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const manifest = await zip.file("manifest.csv")!.async("string")
+    expect(manifest.split("\n")[1].split(",").slice(0, 4)).toEqual([`swh_${UNNAMED_CHARACTER_KEY}.wav`, "1", "", UNNAMED_CHARACTER_KEY])
   })
 })
 
 describe("the file-name segment (AQU-1461 candidate 1)", () => {
-  const clip = {
-    cellId: "c1", audioId: "a1", url: "frontier-audio://a1.wav",
-    lineNumber: 7, character: "JESUS", startSec: 1, endSec: 2,
-  }
+  // AQU-2488: a clip's file is named `<file>_<lang>_L<line>_<CHARACTER>`; the
+  // file segment is the file's display name, checked here through the export.
+  const perLine = (over: Partial<ExportPerLineArgs>) =>
+    exportAudioPerLine({ cells: [audioCell("c1", 1)], settings: undefined, langCode: "swh", resolveName: () => "JESUS", ...io, ...over })
 
-  it("drops a stem that is nothing but an id rather than shipping it", () => {
-    expect(perLineFileName(clip, "wav", { fileBase: REPORTED_ID, langCode: "swh" }))
-      .toBe("swh_L0007_JESUS.wav")
+  it("drops a stem that is nothing but an id rather than shipping it", async () => {
+    expect(await audioNames((await perLine({ fileBase: REPORTED_ID })).blob)).toEqual(["swh_L0001_JESUS.wav"])
   })
 
-  it("keeps the readable part of a stem that contains an id", () => {
-    expect(perLineFileName(clip, "wav", { fileBase: `episode-101-${REPORTED_ID}`, langCode: "swh" }))
-      .toBe("episode-101_swh_L0007_JESUS.wav")
+  it("keeps the readable part of a stem that contains an id", async () => {
+    expect(await audioNames((await perLine({ fileBase: `episode-101-${REPORTED_ID}` })).blob)).toEqual(["episode-101_swh_L0001_JESUS.wav"])
   })
 
-  it("leaves an ordinary stem untouched", () => {
-    expect(perLineFileName(clip, "wav", { fileBase: "episode-101", langCode: "swh" }))
-      .toBe("episode-101_swh_L0007_JESUS.wav")
+  it("leaves an ordinary stem untouched", async () => {
+    expect(await audioNames((await perLine({ fileBase: "episode-101" })).blob)).toEqual(["episode-101_swh_L0001_JESUS.wav"])
   })
 
   it("ships no UUID in the per-line export's entry names", async () => {
-    const result = await exportAudioPerLine({
-      cells: [audioCell("c1", 1)],
-      settings: undefined,
-      projectId: "p1",
-      langCode: "swh",
-      fileBase: REPORTED_ID,
-      fetchBytes: async () => new Uint8Array([1, 2, 3, 4]),
-    })
-    const names = Object.keys((await JSZip.loadAsync(result.blob)).files)
+    const result = await perLine({ fileBase: REPORTED_ID, resolveName: undefined })
+    const names = await audioNames(result.blob)
     expect(names).toContain(`swh_L0001_${UNNAMED_CHARACTER_KEY}.wav`)
     expect(names.join()).not.toContain("a89dec11")
   })
@@ -154,39 +155,61 @@ describe("the file-name segment (AQU-1461 candidate 1)", () => {
     const result = await exportAudioByCharacter({
       cells: [audioCell("c1", 1)],
       settings: { voices: [{ id: "v-mary", name: "Mary" }], castAssignments: { c1: "v-mary" } },
-      projectId: "p1",
       langCode: "swh",
       fileBase: `episode-101-${REPORTED_ID}`,
-      fetchBytes: async () => new Uint8Array([1, 2, 3, 4]),
-      decode: async () => new Float32Array([0.1, 0.2, 0.3]),
+      ...io,
     })
-    expect(Object.keys((await JSZip.loadAsync(result.blob)).files)).toEqual(["episode-101_swh_Mary.wav"])
+    expect(await audioNames(result.blob)).toEqual(["episode-101_swh_Mary.wav"])
   })
 })
 
 describe("the track-folder segment (AQU-1461 candidate 3)", () => {
-  const track = (id: string, name: string): Pick<TimelineTrack, "id" | "name"> => ({ id, name })
+  // AQU-2488: By line writes one folder per track when more than one track
+  // has a recording in the export. A line with a take on every track, so every
+  // track's folder is in the zip.
+  const OTHER_ID = "b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d"
+  const onEveryTrack = (trackIds: string[]): CellData => {
+    const base = audioCell("c1", 1)
+    const attachments = { ...base.attachments }
+    const selectedBySlot: Record<string, string> = {}
+    for (const id of trackIds) {
+      attachments[`c1-${id}`] = { url: `frontier-audio://c1-${id}.wav`, type: "audio/wav", slot: id, durationMs: 1000 }
+      selectedBySlot[id] = `c1-${id}`
+    }
+    return { ...base, attachments, selectedBySlot }
+  }
+  const foldersFor = async (tracks: { id: string; name: string }[]): Promise<string[]> => {
+    const result = await exportAudioPerLine({
+      cells: [onEveryTrack(tracks.map((t) => t.id))],
+      settings: undefined,
+      langCode: "swh",
+      tracks: asHeardTracks([
+        { id: "target-audio", kind: "target-audio", name: "Target audio" },
+        ...tracks.map((t) => ({ ...t, kind: "audio" })),
+      ]),
+      ...io,
+    })
+    return (await audioNames(result.blob)).map((n) => n.split("/")[0])
+  }
 
-  it("never names a folder after an id", () => {
-    const folders = trackFolderNames([
-      track("t1", REPORTED_ID),
-      track("t2", `Spanish-${REPORTED_ID}`),
-      track("target-audio", "Target audio"),
+  it("never names a folder after an id", async () => {
+    const folders = await foldersFor([
+      { id: "t1", name: REPORTED_ID },
+      { id: "t2", name: `Spanish-${REPORTED_ID}` },
     ])
-    expect(folders.get("t1")).toBe("track")
-    expect(folders.get("t2")).toBe("Spanish")
-    expect(folders.get("target-audio")).toBe("Target_audio")
+    expect(folders).toEqual(["Target_audio", "track", "Spanish"])
+    expect(fileNamePart(REPORTED_ID, "track")).toBe("track")
   })
 
-  it("still de-duplicates once ids are stripped", () => {
+  it("still de-duplicates once ids are stripped", async () => {
     // Two tracks whose names differ only by their id collapse to one readable
     // name, and the second must not silently overwrite the first's folder.
-    const folders = trackFolderNames([
-      track("t1", `Audio-${REPORTED_ID}`),
-      track("t2", "Audio-b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d"),
-      track("t3", REPORTED_ID),
-      track("t4", "b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d"),
+    const folders = await foldersFor([
+      { id: "t1", name: `Audio-${REPORTED_ID}` },
+      { id: "t2", name: `Audio-${OTHER_ID}` },
+      { id: "t3", name: REPORTED_ID },
+      { id: "t4", name: OTHER_ID },
     ])
-    expect([...folders.values()]).toEqual(["Audio", "Audio_2", "track", "track_2"])
+    expect(folders).toEqual(["Target_audio", "Audio", "Audio_2", "track", "track_2"])
   })
 })

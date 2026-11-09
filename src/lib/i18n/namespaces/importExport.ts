@@ -736,6 +736,11 @@ export const importExport = defineNamespace({
       one: "Exported {count} chapter as a continuous audio file.",
       other: "Exported {count} chapters as continuous audio files.",
     }),
+    // AQU-2488: "Validated translations only" left no recording to write.
+    "importExport.status.audioNothingApproved": plural({
+      one: "The {count} recording in this export isn't approved yet, so there is nothing to export.",
+      other: "None of the {count} recordings in this export are approved yet, so there is nothing to export.",
+    }),
     "importExport.format.characterSheets.label": "Character sheets (corrected)",
     "importExport.format.characterSheets.description":
       "Both character spreadsheets back — subtitle and audio — in her own columns, with every " +
@@ -2691,6 +2696,11 @@ export const importExport = defineNamespace({
         description:
           "Success-status message after stitching verse recordings into one continuous file per chapter.",
         placeholders: { count: "Number of chapter audio files exported." },
+      },
+      "importExport.status.audioNothingApproved": {
+        description:
+          "Error-status message when an audio export was asked for validated (approved) recordings only and none of the file's recordings is approved, so no file is written.",
+        placeholders: { count: "Number of recordings in the export, none of them approved." },
       },
       "importExport.status.couldNotLoadProject": {
         description: "Error-status message when loading all project files for a project-scope export fails.",

@@ -7,8 +7,8 @@
 //     played from the raw recording in memory — on a jump into the overlap it
 //     plays the joined copy, on a player;
 //   - a tail is already sounding on its line's player, so it is never handed to
-//     the mixer a second time beside a memory clip that starts with it, and its
-//     recording is never decoded into memory for that.
+//     the mixer a second time beside a memory clip that starts just before it,
+//     and its recording is never decoded into memory for that.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { encodeWavPcm16 } from "./wav-encode"
@@ -242,14 +242,16 @@ describe("a split take's tail, on a jump into the overlap", () => {
   })
 })
 
-describe("a tail beside a memory clip that starts at the same moment", () => {
+describe("a tail beside a memory clip that starts a moment before it", () => {
   const MAIN = "audio-b1-1700000000-main"
   const MAIN_URL = `frontier-audio://${MAIN}.wav`
   const FX = "audio-b1-1700000000-fx"
 
   /** Mia's b1 (a 3 s take, one of the app's own clips); Lee's b2 (2 s) pulled
    *  1 s back over its end, so b1's line is 0–2 s and its last second rings on
-   *  under b2 — and a half-second effect on Track 1 starts right there, at 2 s. */
+   *  under b2 — and a half-second effect on Track 1 starts 50 ms before that,
+   *  at 1.95 s: the timer that hands the effect to the mixer wakes with the
+   *  tail's start inside its reach. */
   const scene = (): CellData[] => {
     lengths.set(MAIN, 3)
     lengths.set(FX, 0.5)
@@ -260,7 +262,7 @@ describe("a tail beside a memory clip that starts at the same moment", () => {
         selectedBySlot: { [TRACK]: `${FX}.wav` },
         attachments: {
           [`${MAIN}.wav`]: { type: "audio", url: MAIN_URL, slot: "recording", durationMs: 3000 },
-          [`${FX}.wav`]: { type: "audio", url: `frontier-audio://${FX}.wav`, slot: TRACK, durationMs: 500, recordingsOffsetMs: 2000 },
+          [`${FX}.wav`]: { type: "audio", url: `frontier-audio://${FX}.wav`, slot: TRACK, durationMs: 500, recordingsOffsetMs: 1950 },
         },
       } as unknown as CellData,
       {
@@ -280,7 +282,7 @@ describe("a tail beside a memory clip that starts at the same moment", () => {
     startQueue(ctxFor(scene()), 0)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    mia().tick(1.9)
+    mia().tick(1.88)
     await wait(200)
     await settle()
   }

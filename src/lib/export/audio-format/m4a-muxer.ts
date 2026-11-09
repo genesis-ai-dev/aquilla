@@ -300,6 +300,19 @@ export interface M4aTrack {
   bitrate: number
 }
 
+/**
+ * AQU-2489 (review, Nov 9): where the real audio sits among the frames. An
+ * AAC encoder puts a short lead-in ("priming") in front of the audio and pads
+ * the last frame with silence; a file has to say so, or a player that takes
+ * it at its word plays the lead-in and runs long.
+ */
+export interface M4aAudioTiming {
+  /** Samples of real audio: the length of the mix. */
+  audioSamples: number
+  /** Samples of lead-in before the first real one. */
+  primingSamples: number
+}
+
 export interface M4aMuxer {
   /** What the decoder needs to know about the AAC (the encoder's
    *  "description"). Optional: without it the standard one for the track's
@@ -319,8 +332,17 @@ export interface M4aMuxer {
   /** Resolves when everything added so far has reached the sink. Rejects if a
    *  write failed. */
   settled(): Promise<void>
-  /** Write the index and the sizes. */
-  close(): Promise<{ frames: number; byteLength: number }>
+  /**
+   * Write the index and the sizes.
+   *
+   * AQU-2489 (review, Nov 9): told the `timing`, the file also says where the
+   * real audio starts and how long it is, in the two ways players look for:
+   * an edit list ("start at this sample, play this many"), which makes the
+   * stated length the mix's own, and the `iTunSMPB` note Apple's writer adds
+   * (lead-in, padding, real length). Without it the file is every frame from
+   * the first, as before. Values that point past the frames are cut to fit.
+   */
+  close(timing?: M4aAudioTiming): Promise<{ frames: number; byteLength: number }>
 }
 
 export async function openM4aMuxer(
@@ -417,13 +439,20 @@ export async function openM4aMuxer(
       return writing
     },
 
-    async close() {
+    async close(timing) {
       if (closed) throw new AudioFormatError("bad-input", "audio-format: closed twice")
       closed = true
       flushBatch()
       await writing
 
-      const duration = frameCount * AAC_FRAME_SAMPLES
+      // Everything the frames decode to, lead-in and padding included.
+      const mediaDuration = frameCount * AAC_FRAME_SAMPLES
+      const within = (value: number, most: number) => Math.max(0, Math.min(most, Math.round(value)))
+      const priming = timing ? within(timing.primingSamples, mediaDuration) : 0
+      // What a player should play, and so what the file states as its length.
+      const duration = timing ? within(timing.audioSamples, mediaDuration - priming) : mediaDuration
+      const padding = mediaDuration - priming - duration
+      const edited = timing != null && frameCount > 0
       const config = decoderConfig ?? aacAudioSpecificConfig(track.sampleRate, track.channels)
 
       // The descriptors inside `esds` are an older, nested format: a tag byte,
@@ -503,7 +532,8 @@ export async function openM4aMuxer(
         // Times are left at zero, as the bext chunk leaves its date blank: an
         // export is not a recording session, and it keeps the bytes the same
         // for the same audio. 0x55c4 is the language "undetermined".
-        fullBox("mdhd", 0, 0, fields([4, 0], [4, 0], [4, track.sampleRate], [4, duration], [2, 0x55c4], [2, 0])),
+        // The one length that counts every frame: it is the frames' own.
+        fullBox("mdhd", 0, 0, fields([4, 0], [4, 0], [4, track.sampleRate], [4, mediaDuration], [2, 0x55c4], [2, 0])),
         fullBox("hdlr", 0, 0, fields([4, 0], "soun", [4, 0], [4, 0], [4, 0], "SoundHandler\0")),
         minf,
       )
@@ -517,7 +547,37 @@ export async function openM4aMuxer(
           UNITY_MATRIX,
           fields([4, 0], [4, 0]),
         ),
+        // AQU-2489 (review, Nov 9): the edit list. One edit: `duration`
+        // samples of the film's time, taken from the frames starting at
+        // sample `priming`, at normal speed. (The film's clock and the
+        // track's both tick once a sample, so both numbers are samples.)
+        ...(edited ? [box("edts", fullBox("elst", 0, 0, fields([4, 1], [4, duration], [4, priming], [4, 0x0001_0000])))] : []),
         mdia,
+      )
+      // AQU-2489 (review, Nov 9): the same facts as the note Apple's own M4A
+      // writer leaves, which iTunes-family and many other players read in
+      // preference to the edit list: twelve hex numbers, of which the second
+      // is the lead-in, the third the padding and the fourth the real length.
+      const hex = (value: number, digits: number) => value.toString(16).toUpperCase().padStart(digits, "0")
+      const gapless = ` 00000000 ${hex(priming, 8)} ${hex(padding, 8)} ${hex(duration, 16)}${" 00000000".repeat(8)}`
+      const udta = box(
+        "udta",
+        fullBox(
+          "meta",
+          0,
+          0,
+          // "What follows is iTunes-style tags."
+          fullBox("hdlr", 0, 0, fields([4, 0], "mdir", "appl", [4, 0], [4, 0], [1, 0])),
+          box(
+            "ilst",
+            box(
+              "----", // a free-form tag: whose it is, its name, its value
+              fullBox("mean", 0, 0, fields("com.apple.iTunes")),
+              fullBox("name", 0, 0, fields("iTunSMPB")),
+              box("data", fields([4, 1], [4, 0], gapless)), // 1: the value is text
+            ),
+          ),
+        ),
       )
       const moov = box(
         "moov",
@@ -531,6 +591,7 @@ export async function openM4aMuxer(
           fields([4, 0], [4, 0], [4, 0], [4, 0], [4, 0], [4, 0], [4, 2]),
         ),
         trak,
+        ...(edited ? [udta] : []),
       )
 
       await sink.write(moov)

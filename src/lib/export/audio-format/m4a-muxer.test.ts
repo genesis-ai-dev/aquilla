@@ -26,6 +26,7 @@ import {
   coreAudioDecode,
   coreAudioInfo,
   db,
+  m4aTiming,
   memorySink,
   mp4Boxes,
   mp4Find,
@@ -326,6 +327,65 @@ describe("M4A: frames that arrive with ADTS headers on", () => {
     const lookalike = adts(new Uint8Array(50).fill(3))
     const bare = await mux([new Uint8Array(40).fill(1), lookalike])
     expect([...mp4Boxes(bare.bytes)[1]!.body]).toEqual([...new Uint8Array(40).fill(1), ...lookalike])
+  })
+})
+
+// AQU-2489 (review, Nov 9): an AAC encoder puts a short lead-in before the
+// audio and pads the last frame. The file used to say nothing about either.
+describe("M4A: where the real audio starts and ends", () => {
+  async function muxTimed(frameCount: number, timing: { audioSamples: number; primingSamples: number }, track: M4aTrack = TRACK) {
+    const sink = memorySink()
+    const muxer = await openM4aMuxer(sink, track)
+    for (const frame of testFrames(frameCount)) muxer.addFrame(frame)
+    const result = await muxer.close(timing)
+    return { bytes: sink.bytes(), result }
+  }
+
+  it("an edit list says: start after the lead-in, play exactly the mix; and the stated length is the mix's", async () => {
+    // 144,000 samples through Apple's encoder: 143 frames, 2,112 of lead-in, 320 of padding.
+    const { bytes, result } = await muxTimed(143, { audioSamples: 144_000, primingSamples: 2112 })
+    expect(result.byteLength).toBe(bytes.length)
+    const timing = m4aTiming(bytes)
+    expect(timing.edit).toEqual({ duration: 144_000, mediaTime: 2112, rate: 1 })
+    expect(timing.movieDuration).toBe(144_000)
+    expect(timing.trackDuration).toBe(144_000)
+    // The frames themselves are still all counted where the frames are counted.
+    expect(timing.mediaDuration).toBe(143 * AAC_FRAME_SAMPLES)
+    const kids = (path: string) => {
+      const parent = mp4Find(bytes, path)
+      return mp4Boxes(bytes, parent.offset + 8, parent.offset + parent.size).map((b) => b.type)
+    }
+    expect(kids("moov")).toEqual(["mvhd", "trak", "udta"])
+    expect(kids("moov/trak")).toEqual(["tkhd", "edts", "mdia"])
+    expect(kids("moov/trak/edts")).toEqual(["elst"])
+  })
+
+  it("the iTunSMPB note says the same, in the form Apple's own writer uses: lead-in, padding, real length", async () => {
+    const { bytes } = await muxTimed(143, { audioSamples: 144_000, primingSamples: 2112 })
+    expect(m4aTiming(bytes).iTunSMPB).toBe(
+      " 00000000 00000840 00000140 0000000000023280 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000",
+    )
+  })
+
+  it("no lead-in is said as plainly: start at the first sample", async () => {
+    const { bytes } = await muxTimed(47, { audioSamples: 48_000, primingSamples: 0 }, { sampleRate: 44100, channels: 2, bitrate: 128_000 })
+    const timing = m4aTiming(bytes)
+    expect(timing.edit).toEqual({ duration: 48_000, mediaTime: 0, rate: 1 })
+    expect(timing.iTunSMPB).toMatch(/^ 00000000 00000000 00000080 000000000000BB80 /)
+  })
+
+  it("never points past the frames it has: a lead-in or a length that does not fit is cut to what is there", async () => {
+    const { bytes } = await muxTimed(10, { audioSamples: 20_000, primingSamples: 2112 })
+    const timing = m4aTiming(bytes)
+    expect(timing.edit).toEqual({ duration: 10 * 1024 - 2112, mediaTime: 2112, rate: 1 })
+    expect(timing.movieDuration).toBe(10 * 1024 - 2112)
+    const empty = await muxTimed(0, { audioSamples: 0, primingSamples: 2112 })
+    expect(m4aTiming(empty.bytes)).toMatchObject({ edit: null, movieDuration: 0, mediaDuration: 0 })
+  })
+
+  it("closed without being told, the file is as before: no edit list, no note, every frame counted", async () => {
+    const { bytes } = await mux(testFrames(10))
+    expect(m4aTiming(bytes)).toEqual({ edit: null, movieDuration: 10_240, trackDuration: 10_240, mediaDuration: 10_240, iTunSMPB: null })
   })
 })
 

@@ -20,6 +20,7 @@ import {
   db,
   fakeAudioCodecs,
   inChunks,
+  m4aTiming,
   memorySink,
   mp4Boxes,
   mp4Find,
@@ -263,6 +264,114 @@ describe("M4A writer: what the encoder returns is checked", () => {
       expect(decoded.sampleRate).toBe(48000)
       expect(decoded.channels.length).toBe(1)
       expect(Math.abs(db(rms(decoded.channels[0]!, 24_000, 72_000) / (0.5 / Math.SQRT2)))).toBeLessThan(0.2)
+    })
+  })
+})
+
+// AQU-2489 (review, Nov 9): the encoder's lead-in. The file used to say
+// nothing about it, so Apple's players (which assume 2,112 samples when a
+// file is silent on it) played the mix in place while everything built on
+// ffmpeg played the lead-in too and put the mix 44 ms late; and the stated
+// length counted the lead-in and the padding of the last frame.
+describe("M4A writer: the lead-in and the real length are written into the file", () => {
+  const frames = (count: number) => Array.from({ length: count }, (_, i) => new Uint8Array(30).fill(i + 1))
+
+  it("an encoder that does not report its lead-in gets the standard 2,112 samples, and the stated length is the mix's", async () => {
+    // 48,000 samples from an encoder with a 2,112 lead-in: 49 frames (50,176).
+    const { bytes, result } = await writeM4a(MONO, [[noise(48_000)]], { realFrames: frames(49) })
+    expect(result.frames).toBe(48_000)
+    const timing = m4aTiming(bytes)
+    expect(timing.edit).toEqual({ duration: 48_000, mediaTime: 2112, rate: 1 })
+    expect(timing.movieDuration).toBe(48_000)
+    expect(timing.trackDuration).toBe(48_000)
+    expect(timing.mediaDuration).toBe(49 * 1024)
+    // Lead-in 0x840, padding 64 (0x40), length 0xBB80.
+    expect(timing.iTunSMPB).toMatch(/^ 00000000 00000840 00000040 000000000000BB80 /)
+  })
+
+  it("an encoder that reports its lead-in (a first frame stamped before zero) is taken at its word", async () => {
+    // One frame of lead-in: the first frame is stamped 1024 samples early.
+    const { bytes } = await writeM4a(MONO, [[noise(48_000)]], {
+      realFrames: frames(49),
+      firstTimestamp: -Math.round((1024 * 1_000_000) / 48000),
+    })
+    const timing = m4aTiming(bytes)
+    expect(timing.edit).toEqual({ duration: 48_000, mediaTime: 1024, rate: 1 })
+    expect(timing.iTunSMPB).toMatch(/^ 00000000 00000400 00000480 000000000000BB80 /)
+  })
+
+  it("frames stamped from zero report nothing: the standard lead-in still applies", async () => {
+    const { bytes } = await writeM4a(MONO, [[noise(48_000)]], { realFrames: frames(49), firstTimestamp: 0 })
+    expect(m4aTiming(bytes).edit).toEqual({ duration: 48_000, mediaTime: 2112, rate: 1 })
+  })
+
+  it("when the frames returned leave no room for 2,112, the lead-in is the whole frames that do fit, so no real audio is cut", async () => {
+    // 48 frames is 1,152 more than the mix: room for one frame of lead-in.
+    const one = await writeM4a(MONO, [[noise(48_000)]], { realFrames: frames(48) })
+    expect(m4aTiming(one.bytes).edit).toEqual({ duration: 48_000, mediaTime: 1024, rate: 1 })
+    // The stand-in encoder has no lead-in at all: 47 frames, 128 of padding.
+    const none = await writeM4a(STEREO, [[noise(48_000)]])
+    const timing = m4aTiming(none.bytes)
+    expect(timing.edit).toEqual({ duration: 48_000, mediaTime: 0, rate: 1 })
+    expect(timing.movieDuration).toBe(48_000)
+    expect(timing.iTunSMPB).toMatch(/^ 00000000 00000000 00000080 000000000000BB80 /)
+  })
+
+  it("an empty file has no edit to make", async () => {
+    const { bytes } = await writeM4a(MONO, [])
+    expect(m4aTiming(bytes)).toMatchObject({ edit: null, movieDuration: 0 })
+  })
+
+  // Real AAC from Core Audio (2,112 samples of lead-in, as in Safari and in
+  // Chrome on a Mac), measured with Apple's own reader. Nothing is played.
+  describe.skipIf(!HAS_CORE_AUDIO)("measured by macOS's own tools (Mac only)", () => {
+    /** Something with no repeats, so there is one place it lines up: noise
+     *  with the top rolled off (AAC keeps the low end faithfully). */
+    function program(samples: number): Float32Array {
+      const raw = noise(samples, 31, 1)
+      const out = new Float32Array(samples)
+      let y = 0
+      for (let i = 0; i < samples; i += 1) {
+        y += 0.08 * (raw[i]! - y)
+        out[i] = y * 1.5
+      }
+      return out
+    }
+
+    /** How many samples late `decoded` is against `source` (negative: early). */
+    function offsetOf(decoded: Float32Array, source: Float32Array): number {
+      const from = 40_000
+      const length = 20_000
+      let best = 0
+      let bestScore = -Infinity
+      for (let lag = -3000; lag <= 3000; lag += 1) {
+        let score = 0
+        for (let i = 0; i < length; i += 1) score += source[from + i]! * (decoded[from + i + lag] ?? 0)
+        if (score > bestScore) {
+          bestScore = score
+          best = lag
+        }
+      }
+      return best
+    }
+
+    it("a 144,000-sample mix: Apple's reader reports exactly 144,000 real samples, and the audio is at offset 0", async () => {
+      const source = program(144_000)
+      const wavSink = memorySink()
+      const wav = await openWavWriter({ container: "wav", bitDepth: 16, sampleRate: 48000, channels: 1 }, wavSink)
+      await wav.write([source])
+      await wav.close()
+      const aac = coreAudioAacFrames(wavSink.bytes(), 96_000)
+      expect(aac.frames.length).toBe(143)
+
+      const { bytes } = await writeM4a(MONO, inChunks(source, [4800]).map((c) => [c]), { realFrames: aac.frames })
+      expect(m4aTiming(bytes).edit).toEqual({ duration: 144_000, mediaTime: 2112, rate: 1 })
+
+      // Before: "144320 valid frames + 2112 priming + 0 remainder".
+      expect(coreAudioInfo(bytes, "m4a")).toMatch(/144000 valid frames \+ 2112 priming \+ 320 remainder = 146432/)
+      const decoded = coreAudioDecode(bytes, "m4a").channels[0]!
+      expect(decoded.length).toBe(144_000)
+      expect(offsetOf(decoded, source)).toBe(0)
     })
   })
 })

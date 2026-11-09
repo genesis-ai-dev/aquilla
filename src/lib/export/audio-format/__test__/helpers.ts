@@ -244,13 +244,63 @@ export function mp4Find(bytes: Uint8Array, path: string): Mp4Box {
     found = boxes.find((b) => b.type === type)
     if (!found) throw new Error(`mp4: no ${type} box on the way to ${path}`)
     const start = found.offset + 8
-    boxes = ["moov", "trak", "mdia", "minf", "stbl", "dinf"].includes(type) ? mp4Boxes(bytes, start, found.offset + found.size) : []
+    boxes = ["moov", "trak", "edts", "mdia", "minf", "stbl", "dinf", "udta"].includes(type)
+      ? mp4Boxes(bytes, start, found.offset + found.size)
+      : []
   }
   return found!
 }
 
 export function be32(bytes: Uint8Array, at: number): number {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at)
+}
+
+/** What an M4A says about where its real audio starts and how long it is. */
+export interface M4aTiming {
+  /** The edit list: play from `mediaTime`, for `duration` samples. Null when
+   *  the file has none. */
+  edit: { duration: number; mediaTime: number; rate: number } | null
+  /** The length stated for the film and for the track, in samples. */
+  movieDuration: number
+  trackDuration: number
+  /** The length of everything the frames decode to, lead-in and padding included. */
+  mediaDuration: number
+  /** The text of the `iTunSMPB` note, or null when the file has none. */
+  iTunSMPB: string | null
+}
+
+export function m4aTiming(bytes: Uint8Array): M4aTiming {
+  const trak = mp4Find(bytes, "moov/trak")
+  const hasEdit = mp4Boxes(bytes, trak.offset + 8, trak.offset + trak.size).some((b) => b.type === "edts")
+  let edit: M4aTiming["edit"] = null
+  if (hasEdit) {
+    const elst = mp4Find(bytes, "moov/trak/edts/elst").body
+    if (be32(elst, 0) !== 0 || be32(elst, 4) !== 1) throw new Error("mp4: expected a version 0 edit list with one entry")
+    edit = { duration: be32(elst, 8), mediaTime: be32(elst, 12), rate: be32(elst, 16) / 0x1_0000 }
+  }
+  let iTunSMPB: string | null = null
+  const moov = mp4Find(bytes, "moov")
+  if (mp4Boxes(bytes, moov.offset + 8, moov.offset + moov.size).some((b) => b.type === "udta")) {
+    const meta = mp4Find(bytes, "moov/udta/meta")
+    // `meta` has a version and flags before its boxes; `----` is a free-form
+    // tag: who defined it, its name, its value.
+    const ilst = mp4Boxes(bytes, meta.offset + 12, meta.offset + meta.size).find((b) => b.type === "ilst")!
+    for (const item of mp4Boxes(bytes, ilst.offset + 8, ilst.offset + ilst.size)) {
+      const parts = mp4Boxes(bytes, item.offset + 8, item.offset + item.size)
+      const text = (type: string, skip: number) =>
+        String.fromCharCode(...parts.find((b) => b.type === type)!.body.subarray(skip))
+      if (item.type === "----" && text("mean", 4) === "com.apple.iTunes" && text("name", 4) === "iTunSMPB") {
+        iTunSMPB = text("data", 8)
+      }
+    }
+  }
+  return {
+    edit,
+    movieDuration: be32(mp4Find(bytes, "moov/mvhd").body, 16),
+    trackDuration: be32(mp4Find(bytes, "moov/trak/tkhd").body, 20),
+    mediaDuration: be32(mp4Find(bytes, "moov/trak/mdia/mdhd").body, 16),
+    iTunSMPB,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +345,10 @@ export function fakeAudioCodecs(
      *  for every 1024 samples fed, and whatever is left when flushed, as a
      *  real encoder's lead-in makes it return more frames than it was fed. */
     realFrames?: readonly Uint8Array[]
+    /** Stamp the frames with times, the first one at this many microseconds
+     *  (negative for an encoder that reports its lead-in that way). Left out,
+     *  the frames carry no time at all. */
+    firstTimestamp?: number
   } = {},
 ): { codecs: { AudioEncoder: typeof AudioEncoder; AudioData: typeof AudioData }; log: FakeCodecLog } {
   const description = options.description === undefined ? new Uint8Array([0x11, 0x88]) : options.description
@@ -371,7 +425,13 @@ export function fakeAudioCodecs(
         const frameBytes = real ? real[index]!.slice() : new Uint8Array(Math.max(bytes.length, options.frameBytes ?? 0))
         if (!real) frameBytes.set(bytes)
         log.frames.push(frameBytes)
-        const chunk = { byteLength: frameBytes.byteLength, copyTo: (dest: Uint8Array) => dest.set(frameBytes) }
+        const chunk = {
+          byteLength: frameBytes.byteLength,
+          copyTo: (dest: Uint8Array) => dest.set(frameBytes),
+          ...(options.firstTimestamp == null
+            ? {}
+            : { timestamp: options.firstTimestamp + Math.round((index * 1024 * 1_000_000) / log.configured[0]!.sampleRate) }),
+        }
         const meta = index === 0 && description ? { decoderConfig: { description } } : index === 0 ? {} : undefined
         this.init.output(chunk, meta)
       }

@@ -18,7 +18,7 @@
 
 import { AudioFormatError } from "./errors"
 import type { M4aFileFormat } from "./formats"
-import { M4A_SIZE_LIMIT, openM4aMuxer } from "./m4a-muxer"
+import { AAC_FRAME_SAMPLES, M4A_SIZE_LIMIT, openM4aMuxer, type M4aAudioTiming } from "./m4a-muxer"
 import type { ByteSink } from "./sink"
 
 /** The two WebCodecs classes this uses. Passed in by tests; the browser's own
@@ -77,6 +77,28 @@ const ENCODE_BLOCK_SECONDS = 0.1
 /** Pieces the encoder may have waiting before more are held back. */
 const MAX_QUEUED = 16
 
+/**
+ * AQU-2489 (review, Nov 9): the lead-in ("priming") written into the file
+ * when the encoder does not report its own: 2,112 samples, 44 ms at 48 kHz.
+ *
+ * It is the standard figure for AAC-LC: what Apple's encoder adds (the one
+ * behind Safari, and behind Chrome and Edge on a Mac), and what Apple's
+ * players assume of any M4A that says nothing, so with it stated every player
+ * agrees with what Apple's already did. No browser reports the figure today
+ * (WebCodecs has no field for it), so in practice this is what is used.
+ *
+ * Players do act on what is written (measured with Apple's reader: the same
+ * frames stated as 1,024 come out 1,088 samples late, stated as 2,112 exactly
+ * in place), so the figure has to be the encoder's real one.
+ *
+ * NOT MEASURED: the encoders behind Chrome and Edge on Windows and on
+ * Android. If theirs is shorter, a file made there starts that much into the
+ * mix in every player (before this, only in Apple's). That needs a run in
+ * those browsers; `audioTiming` below catches the one case that can be seen
+ * from here, frames too few to hold 2,112.
+ */
+export const AAC_LC_STANDARD_PRIMING = 2112
+
 export interface M4aWriter {
   /** Add audio at the file's own rate: one array per channel, or a single
    *  array, which a stereo file gets on both channels. */
@@ -101,6 +123,32 @@ export async function openM4aWriter(
   let failure: AudioFormatError | null = null
   let frames = 0
   let ended = false
+  /** Frames the encoder has handed back and the muxer has taken. */
+  let encodedFrames = 0
+  let seenFirstChunk = false
+  /** The lead-in the encoder itself reported, in samples, if it did. */
+  let reportedPriming: number | null = null
+
+  /**
+   * AQU-2489 (review, Nov 9): where the real audio sits among the frames.
+   *
+   * The lead-in is the encoder's own figure when it gives one. The only way a
+   * WebCodecs encoder can is by stamping its first frame before time zero, so
+   * that is what is read. Otherwise it is the standard 2,112 samples.
+   *
+   * Either way it has to FIT: the frames must hold the lead-in and the whole
+   * mix. If they do not, the encoder's real lead-in is shorter than the
+   * figure, and using the figure would cut real audio off the start; it is
+   * lowered to the whole frames that do fit (encoders that are not Apple's
+   * mostly lead in by whole frames). An encoder with no lead-in at all, like
+   * the tests' stand-in, comes out as 0.
+   */
+  const audioTiming = (): M4aAudioTiming => {
+    const room = encodedFrames * AAC_FRAME_SAMPLES - frames
+    let primingSamples = reportedPriming ?? AAC_LC_STANDARD_PRIMING
+    if (primingSamples > room) primingSamples = Math.max(0, Math.floor(room / AAC_FRAME_SAMPLES)) * AAC_FRAME_SAMPLES
+    return { audioSamples: frames, primingSamples }
+  }
 
   const fail = (error: unknown): void => {
     if (failure) return
@@ -132,11 +180,21 @@ export async function openM4aWriter(
             : new Uint8Array(description),
         )
       }
+      if (!seenFirstChunk) {
+        seenFirstChunk = true
+        // A first frame stamped before zero is the encoder saying how much
+        // lead-in it put in front of the audio.
+        const stamp = (chunk as { timestamp?: number }).timestamp
+        if (typeof stamp === "number" && stamp < 0) {
+          reportedPriming = Math.round((-stamp * format.sampleRate) / 1_000_000)
+        }
+      }
       const frame = new Uint8Array(chunk.byteLength)
       chunk.copyTo(frame)
       if (frame.byteLength === 0) return
       try {
         muxer.addFrame(frame)
+        encodedFrames += 1
       } catch (error) {
         fail(error)
       }
@@ -230,7 +288,7 @@ export async function openM4aWriter(
       }
       stop()
       if (failure) throw failure
-      const { byteLength } = await muxer.close()
+      const { byteLength } = await muxer.close(audioTiming())
       return { frames, byteLength }
     },
 

@@ -1,7 +1,7 @@
 // AQU-2489 (Sam, Nov 9): the two ready-made places a file's bytes can go.
 
-import { describe, it, expect } from "vitest"
-import { createBlobSink, fileStreamSink, type SinkBytes } from "./sink"
+import { describe, it, expect, expectTypeOf } from "vitest"
+import { createBlobSink, fileStreamSink, type PositionedWriter, type SinkBytes } from "./sink"
 import { openWavWriter } from "./wav-writer"
 import { memorySink, noise } from "./__test__/helpers"
 
@@ -91,6 +91,10 @@ describe("fileStreamSink", () => {
     const sink = fileStreamSink(stream)
     await Promise.all([sink.write(bytesOf(1, 2)), sink.write(bytesOf(3, 4))])
     expect(file).toEqual([1, 2, 3, 4])
+  })
+
+  it("the browser's real file stream is something it accepts (checked by the type checker)", () => {
+    expectTypeOf<FileSystemWritableFileStream>().toExtend<PositionedWriter>()
   })
 
   it("refuses a patch past the end", async () => {

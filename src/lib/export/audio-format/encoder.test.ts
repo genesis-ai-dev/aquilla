@@ -407,3 +407,166 @@ describe("openAudioEncoder: when the file cannot be written", () => {
     await expect(file.write([noise(100)])).rejects.toMatchObject({ code: "write-failed", cause: boom })
   })
 })
+
+// AQU-2489 (review, Nov 9): cancelling. abort() used to flip a flag that the
+// write in flight never looked at: the rest of the chunk still went to the
+// file, the writer then reopened itself, took more audio and "finished" the
+// cancelled file.
+describe("openAudioEncoder: cancelling with abort()", () => {
+  /** A sink that takes a while over each write, like a real file, and can
+   *  run something the moment its nth write starts. */
+  function slowSink(msPerWrite: number) {
+    const inner = memorySink()
+    const sink = {
+      started: 0,
+      onWriteStart: null as ((n: number) => void) | null,
+      async write(bytes: Parameters<typeof inner.write>[0]) {
+        sink.started += 1
+        sink.onWriteStart?.(sink.started)
+        await new Promise((resolve) => setTimeout(resolve, msPerWrite))
+        inner.write(bytes)
+      },
+      async patch(position: number, bytes: Parameters<typeof inner.write>[0]) {
+        inner.patch(position, bytes)
+      },
+      bytes: inner.bytes,
+      patches: inner.patches,
+    }
+    return sink
+  }
+
+  const ABORTED = { name: "AudioFormatError", code: "aborted" }
+
+  it("WAV: abort during a ten-block write stops it there; nothing more reaches the file and the write does not resolve", async () => {
+    const sink = slowSink(5)
+    const file = await openAudioEncoder("wav-16-48k-mono", sink)
+    let startedAtAbort = -1
+    // Writes: 1 is the header, 2 the first block. Cancel while the third is going.
+    sink.onWriteStart = (n) => {
+      if (n === 3) {
+        file.abort()
+        startedAtAbort = sink.started
+      }
+    }
+    const inFlight = file.write([noise(16_384 * 10, 3)])
+    await expect(inFlight).rejects.toMatchObject(ABORTED)
+    expect(startedAtAbort).toBe(3)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(sink.started).toBe(3)
+
+    // And it stays cancelled: no more audio is taken, and the cancelled file
+    // is never "finished" with a whole header.
+    await expect(file.write([noise(100)])).rejects.toMatchObject(ABORTED)
+    await expect(file.close()).rejects.toMatchObject(ABORTED)
+    expect(sink.started).toBe(3)
+    expect(sink.patches).toEqual([])
+    expect(new DataView(sink.bytes().buffer).getUint32(4, true)).toBe(0xffff_ffff)
+  })
+
+  it("abort between writes: the next write and close are refused as cancelled, and nothing is sent", async () => {
+    const sink = memorySink()
+    const file = await openAudioEncoder("wav-24-44k-stereo", sink)
+    await file.write([noise(4800)])
+    const before = sink.bytes().length
+    file.abort()
+    await expect(file.write([noise(4800)])).rejects.toMatchObject(ABORTED)
+    await expect(file.close()).rejects.toMatchObject(ABORTED)
+    expect(sink.bytes().length).toBe(before)
+    expect(sink.patches).toEqual([])
+  })
+
+  it("abort while close is finishing: close is refused as cancelled and the sizes are not filled in", async () => {
+    const sink = slowSink(5)
+    const file = await openAudioEncoder("wav-16-44k-mono", sink)
+    await file.write([noise(4800)])
+    // At 44.1 kHz close first writes the resampler's tail; cancel during that.
+    const startedBeforeClose = sink.started
+    sink.onWriteStart = (n) => {
+      if (n === startedBeforeClose + 1) file.abort()
+    }
+    await expect(file.close()).rejects.toMatchObject(ABORTED)
+    expect(sink.patches).toEqual([])
+  })
+
+  it("one very large chunk into a sink that never waits can still be cancelled part-way", async () => {
+    // Two minutes in one array, to a memory sink: nothing in the write ever
+    // waits on its own, so the timer below can only run if the writer steps
+    // aside for it. It used to run after the whole chunk had been written.
+    const sink = memorySink()
+    const file = await openAudioEncoder("wav-16-44k-mono", sink)
+    const chunk = noise(48_000 * 120, 5)
+    setTimeout(() => file.abort(), 0)
+    await expect(file.write([chunk])).rejects.toMatchObject(ABORTED)
+    const whole = 44 + 44_100 * 120 * 2
+    expect(sink.bytes().length).toBeLessThan(whole / 2)
+  })
+
+  it("M4A: abort during a write is the same 'cancelled', the batch waiting behind the one in flight never reaches the file, and the encoder is let go", async () => {
+    // Frames padded to 140 KB: every two fill a batch, so one piece of audio
+    // (four frames) queues two sink writes, the second behind the first.
+    const fake = fakeAudioCodecs({ frameBytes: 140_000 })
+    const sink = slowSink(15)
+    const file = await openAudioEncoder("m4a-48k-mono", sink, { codecs: fake.codecs })
+    // Writes: 1 is the opening boxes, 2 the first batch of audio.
+    sink.onWriteStart = (n) => {
+      if (n === 2) file.abort()
+    }
+    const inFlight = file.write([noise(48_000, 7)])
+    await expect(inFlight).rejects.toMatchObject(ABORTED)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(sink.started).toBe(2)
+    expect(fake.log.encoderState()).toBe("closed")
+    await expect(file.write([noise(100)])).rejects.toMatchObject(ABORTED)
+    await expect(file.close()).rejects.toMatchObject(ABORTED)
+    expect(sink.started).toBe(2)
+  })
+
+  it("abort after a finished file changes nothing", async () => {
+    const sink = memorySink()
+    const file = await openAudioEncoder("wav-16-48k-mono", sink)
+    await file.write([noise(100)])
+    const result = await file.close()
+    file.abort()
+    expect(sink.bytes().length).toBe(result.byteLength)
+  })
+})
+
+// AQU-2489 (review, Nov 9): an exporter that only catches the error (and never
+// calls abort) must not leave the browser's AAC encoder held.
+describe("openAudioEncoder: a failed file lets go of the encoder by itself", () => {
+  it("an encoder failure, with no abort() from the caller", async () => {
+    const fake = fakeAudioCodecs({ failAfterFrames: 3 })
+    const file = await openAudioEncoder("m4a-48k-mono", memorySink(), { codecs: fake.codecs })
+    const outcome = await (async () => {
+      for (let i = 0; i < 10; i += 1) await file.write([noise(4800, i)])
+      return file.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ code: "encode-failed" })
+    expect(fake.log.encoderState()).toBe("closed")
+  })
+
+  it("the size limit, a failed file write, and overlapping writes, the same", async () => {
+    const tooLarge = fakeAudioCodecs()
+    const small = await openAudioEncoder("m4a-48k-mono", memorySink(), { codecs: tooLarge.codecs, sizeLimit: 36 + 40 })
+    const outcome = await (async () => {
+      for (let i = 0; i < 20; i += 1) await small.write([noise(4800, i)])
+      return small.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ code: "too-large" })
+    expect(tooLarge.log.encoderState()).toBe("closed")
+
+    const diskFull = fakeAudioCodecs({ frameBytes: 140_000 })
+    const sink = memorySink()
+    const file = await openAudioEncoder("m4a-48k-mono", sink, { codecs: diskFull.codecs })
+    sink.write = () => {
+      throw new Error("disk full")
+    }
+    await expect(file.write([noise(48_000)])).rejects.toMatchObject({ code: "write-failed" })
+    expect(diskFull.log.encoderState()).toBe("closed")
+
+    const overlap = fakeAudioCodecs()
+    const twice = await openAudioEncoder("m4a-48k-mono", memorySink(), { codecs: overlap.codecs })
+    await Promise.allSettled([twice.write([noise(4800)]), twice.write([noise(4800)])])
+    expect(overlap.log.encoderState()).toBe("closed")
+  })
+})

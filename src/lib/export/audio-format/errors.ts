@@ -19,6 +19,12 @@ export type AudioFormatErrorCode =
    *  `cause`, so a caller can word "out of space" apart from the rest. The
    *  bytes already on the sink are an unfinished file to throw away. */
   | "write-failed"
+  /** AQU-2489 (review, Nov 9): the caller cancelled with abort(). The one
+   *  outcome of a cancel: the write or close that was going when abort() was
+   *  called rejects with this, and so does every call after it. Not a fault to
+   *  show a person; the bytes on the sink are an unfinished file to throw
+   *  away. */
+  | "aborted"
 
 export class AudioFormatError extends Error {
   readonly code: AudioFormatErrorCode

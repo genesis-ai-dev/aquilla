@@ -117,7 +117,9 @@ export async function openM4aWriter(
     output: (chunk, metadata) => {
       // Runs outside any caller's stack, so nothing may escape it: a refusal
       // here (the size limit) is kept and thrown from the next write or close.
-      if (failure) return
+      // AQU-2489 (review, Nov 9): and nothing is added once the file has been
+      // given up: a frame that arrives after abort() is dropped.
+      if (failure || ended) return
       const description = metadata?.decoderConfig?.description
       if (description) {
         muxer.setDecoderConfig(
@@ -143,7 +145,7 @@ export async function openM4aWriter(
 
   /** Wait until the encoder has worked through some of what it was given. */
   const encoderHasRoom = async (): Promise<void> => {
-    while (!failure && encoder.encodeQueueSize > MAX_QUEUED) {
+    while (!failure && !ended && encoder.encodeQueueSize > MAX_QUEUED) {
       await new Promise<void>((resolve) => {
         // Whichever comes first: the encoder says it took one, or a short
         // wait, so a missed event can never stall an export.
@@ -179,6 +181,10 @@ export async function openM4aWriter(
       }
 
       for (let from = 0; from < count; from += blockFrames) {
+        // AQU-2489 (review, Nov 9): abort() while this write is going stops it
+        // at the next tenth of a second, before the closed encoder is handed
+        // anything more.
+        if (ended) throw new AudioFormatError("bad-input", "audio-format: the file was given up while a write was going")
         const length = Math.min(blockFrames, count - from)
         // "Planar": the whole of channel 1, then the whole of channel 2.
         const planes = new Float32Array(length * format.channels)

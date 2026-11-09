@@ -68,8 +68,17 @@ export interface AudioFileEncoder {
   write(channels: readonly Float32Array[]): Promise<void>
   /** Finish the file. Nothing is valid on the sink until this resolves. */
   close(): Promise<AudioFileResult>
-  /** Give up after an error or a cancel. Releases the browser's encoder; the
-   *  bytes already on the sink are an unfinished file to throw away. */
+  /**
+   * Give up after an error or a cancel. Releases the browser's encoder; the
+   * bytes already on the sink are an unfinished file to throw away.
+   *
+   * AQU-2489 (review, Nov 9): a cancel sticks. Nothing more is sent to the
+   * sink from the moment this is called (a sink write already under way
+   * cannot be recalled). A write or close that is going stops within one
+   * working block (a third of a second of audio) and rejects with the code
+   * "aborted", as does every later write and close. Safe to call at any time
+   * and more than once; after a finished close() it does nothing.
+   */
   abort(): void
 }
 
@@ -84,7 +93,46 @@ const BLOCK_FRAMES = 16_384
  * and the sizes filled in at close. Before this it came up as the browser's
  * raw error with no code, which the Export window had no words for.
  */
-function reportingSink(sink: ByteSink): ByteSink {
+function cancelledError(): AudioFormatError {
+  return new AudioFormatError("aborted", "audio-format: the file was cancelled with abort(); what was written is not a finished file: discard it")
+}
+
+/** AQU-2489 (review, Nov 9): how long the writer works before it steps aside
+ *  for the rest of the page. */
+const YIELD_EVERY_MS = 50
+
+const now = (): number => (typeof performance === "undefined" ? Date.now() : performance.now())
+
+/**
+ * AQU-2489 (review, Nov 9): let the page's other work run (a click on Cancel
+ * above all). With a sink that never waits (the Blob sink) a write of a whole
+ * mix is one unbroken run: the click that calls abort() could not even be
+ * delivered until the last block was written. A message to ourselves, not a
+ * timer: browsers slow timers in a background tab to one a second, which
+ * would make a long export crawl whenever the tab is not in front.
+ */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof MessageChannel !== "function") {
+      setTimeout(resolve, 0)
+      return
+    }
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      resolve()
+    }
+    channel.port2.postMessage(null)
+  })
+}
+
+function reportingSink(sink: ByteSink, cancelled: () => boolean): ByteSink {
+  // AQU-2489 (review, Nov 9): and nothing passes once the file is cancelled.
+  // Checked here, at the last step before the caller's sink, so it holds for
+  // every writer and for bytes that were already queued behind a slow write.
+  const refuseIfCancelled = (): void => {
+    if (cancelled()) throw cancelledError()
+  }
   const writeFailed = (error: unknown): AudioFormatError =>
     error instanceof AudioFormatError
       ? error
@@ -95,6 +143,7 @@ function reportingSink(sink: ByteSink): ByteSink {
         )
   return {
     async write(bytes) {
+      refuseIfCancelled()
       try {
         await sink.write(bytes)
       } catch (error) {
@@ -102,6 +151,7 @@ function reportingSink(sink: ByteSink): ByteSink {
       }
     },
     async patch(position, bytes) {
+      refuseIfCancelled()
       try {
         await sink.patch(position, bytes)
       } catch (error) {
@@ -141,7 +191,12 @@ export async function openAudioEncoder(
   options: AudioEncoderOptions = {},
 ): Promise<AudioFileEncoder> {
   const fileFormat = resolveAudioFormat(format)
-  const sink = reportingSink(target)
+  type State = "open" | "busy" | "closed" | "failed" | "aborted"
+  let state: State = "open"
+  // Read through a function wherever another call may have changed it while
+  // this one was waiting: abort() and an overlapping write both do.
+  const stateNow = (): State => state
+  const sink = reportingSink(target, () => stateNow() === "aborted")
   const inputRate = options.inputSampleRate ?? TARGET_RATE
   const outputRate = fileFormat.sampleRate
 
@@ -173,7 +228,7 @@ export async function openAudioEncoder(
   let inputChannels = 0
   let resamplers: StreamResampler[] = []
   let inputFrames = 0
-  let state: "open" | "busy" | "closed" | "failed" = "open"
+  let lastYield = now()
 
   const begin = (channels: number): void => {
     if (channels !== 1 && channels !== 2) {
@@ -206,6 +261,25 @@ export async function openAudioEncoder(
       "audio-format: write() called before the last call finished, so audio was dropped; the file cannot be finished: discard it",
     )
 
+  /** Why a call that was going must stop: the file was cancelled or failed
+   *  from outside while it waited. */
+  const interrupted = (): AudioFormatError => (stateNow() === "aborted" ? cancelledError() : overlapped())
+
+  /**
+   * AQU-2489 (review, Nov 9): what every failed write or close does. The file
+   * is finished with, and the browser's encoder is let go here, not left for
+   * the caller's abort(): an exporter that only catches the error and shows
+   * it used to keep one AAC encoder held for every failed export. After a
+   * cancel the caller is told "aborted" whatever the call in flight tripped
+   * over (a closed encoder, a stream the exporter had already closed).
+   */
+  const failWith = (error: unknown): unknown => {
+    if (stateNow() === "aborted") return cancelledError()
+    state = "failed"
+    writer.abort?.()
+    return error
+  }
+
   return {
     format: fileFormat,
 
@@ -220,6 +294,7 @@ export async function openAudioEncoder(
         state = "failed"
         throw overlapped()
       }
+      if (state === "aborted") throw cancelledError()
       if (state !== "open") {
         throw new AudioFormatError(
           "bad-input",
@@ -238,24 +313,31 @@ export async function openAudioEncoder(
       state = "busy"
       try {
         for (let from = 0; from < count; from += BLOCK_FRAMES) {
-          // Looked at before every block: once the file has been failed from
-          // outside, no more of this chunk goes to the sink.
-          if (state !== "busy") throw overlapped()
+          // Looked at before every block: once the file has been cancelled or
+          // failed from outside, no more of this chunk is worked on or sent.
+          // (AQU-2489 review, Nov 9: abort() used to be noticed only by the
+          // NEXT write, and this one set the state back to "open" when it
+          // ended, so a cancelled file went on to be finished.)
+          if (stateNow() !== "busy") throw interrupted()
           const to = Math.min(count, from + BLOCK_FRAMES)
           const streams = toStreams(channels.map((c) => c.subarray(from, to)))
           const out = inputRate === outputRate ? streams : streams.map((s, i) => resamplers[i]!.process(s))
           if (out[0]!.length > 0) await writer.write(out)
+          if (now() - lastYield >= YIELD_EVERY_MS) {
+            await yieldToEventLoop()
+            lastYield = now()
+          }
         }
-        if (state !== "busy") throw overlapped()
+        if (stateNow() !== "busy") throw interrupted()
         inputFrames += count
         state = "open"
       } catch (error) {
-        state = "failed"
-        throw error
+        throw failWith(error)
       }
     },
 
     async close() {
+      if (state === "aborted") throw cancelledError()
       if (state !== "open") {
         throw new AudioFormatError(
           "bad-input",
@@ -268,21 +350,23 @@ export async function openAudioEncoder(
           const tail = resamplers.map((r) => r.flush())
           if (tail[0]!.length > 0) await writer.write(tail)
         }
+        if (stateNow() !== "busy") throw interrupted()
         const { byteLength } = await writer.close()
-        // A write that arrived while this was finishing was dropped: the file
-        // on the sink is not what the caller meant, so it is not a success.
-        if (state !== "busy") throw overlapped()
+        // A write that arrived while this was finishing was dropped, or the
+        // file was cancelled: what is on the sink is not what the caller
+        // meant, so it is not a success.
+        if (stateNow() !== "busy") throw interrupted()
         state = "closed"
         const frames = resampledLength(inputFrames, inputRate, outputRate)
         return { frames, durationSeconds: frames / outputRate, byteLength }
       } catch (error) {
-        state = "failed"
-        throw error
+        throw failWith(error)
       }
     },
 
     abort() {
-      state = "closed"
+      // A finished file stays finished; a failed one stays failed.
+      if (state === "open" || state === "busy") state = "aborted"
       writer.abort?.()
     },
   }

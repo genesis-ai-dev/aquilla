@@ -254,6 +254,9 @@ export function fakeAudioCodecs(
     failAfterFrames?: number
     /** Take this long over each piece, like a slow machine. */
     slowMs?: number
+    /** Pad every frame out to this many bytes, so a few of them fill one of
+     *  the muxer's 256 KB batches and the sink sees writes mid-file. */
+    frameBytes?: number
   } = {},
 ): { codecs: { AudioEncoder: typeof AudioEncoder; AudioData: typeof AudioData }; log: FakeCodecLog } {
   const description = options.description === undefined ? new Uint8Array([0x11, 0x88]) : options.description
@@ -322,7 +325,8 @@ export function fakeAudioCodecs(
           for (const at of [0, 256, 512, 768]) bytes.push(Math.round((frame[at]! + 1) * 127.5) & 0xff)
         }
         for (let i = 0; i < index % 7; i += 1) bytes.push(0xa0 + i)
-        const frameBytes = new Uint8Array(bytes)
+        const frameBytes = new Uint8Array(Math.max(bytes.length, options.frameBytes ?? 0))
+        frameBytes.set(bytes)
         log.frames.push(frameBytes)
         const chunk = { byteLength: frameBytes.byteLength, copyTo: (dest: Uint8Array) => dest.set(frameBytes) }
         const meta = index === 0 && description ? { decoderConfig: { description } } : index === 0 ? {} : undefined

@@ -9,7 +9,10 @@ import {
   getDubDebugSnapshot,
   setExternalDubsPlaying,
   setQueueAudibility,
+  getQueueState,
+  setQueueLayerTrackSlots,
   setQueueRate,
+  setQueueTargetSlots,
   setQueueTimingMode,
   startExternalDubs,
   startQueue,
@@ -279,5 +282,95 @@ describe("a take moved, deleted or re-recorded while the file plays (review find
     await vi.advanceTimersByTimeAsync(450) // the film at 9.95
     expect(sourceFor("a")).toBeUndefined()
     expect(pool()).toEqual([])
+  })
+})
+
+// ── Finding 5 ───────────────────────────────────────────────────────────────
+
+describe("following the recordings, a clip on another track near a line change (review finding 5)", () => {
+  const TRACK = "trk-1"
+  /** A line of a book with a main take on a player and, with `fxAtMs`, a
+   *  half-second effect on Track 1 that far into the line. */
+  function bookLine(id: string, mainSec: number, fxAtMs?: number): CellData {
+    const mainId = `audio-${id}-1700000000-main.webm`
+    const fx = `audio-${id}-1700000000-take`
+    lengths.set(fx, 0.5)
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+      selectedAudioId: mainId,
+      ...(fxAtMs != null ? { selectedBySlot: { [TRACK]: `${fx}.wav` } } : {}),
+      attachments: {
+        [mainId]: { type: "audio", url: `http://audio.test/${id}.webm`, slot: "recording", durationMs: mainSec * 1000 },
+        ...(fxAtMs != null
+          ? { [`${fx}.wav`]: { type: "audio", url: `frontier-audio://${fx}.wav`, slot: TRACK, durationMs: 500, recordingsOffsetMs: fxAtMs } }
+          : {}),
+      },
+    } as unknown as CellData
+  }
+  const el = (id: string) => [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${id}.webm`)!
+  /** Every buffer source ever made for a clip, stopped or not. */
+  const everFor = (id: string) => StubSource.all.filter((x) => x.started && x.buffer != null && buffers.get(x.buffer) === id)
+  /** A boundary check (every 60 ms) and the timer it aims come round. */
+  const beat = async () => { await new Promise((r) => setTimeout(r, 150)); await settle() }
+
+  beforeEach(() => {
+    setQueueTargetSlots(["recording", TRACK])
+    setQueueLayerTrackSlots([TRACK])
+    setQueueTimingMode("audioFirst")
+  })
+  afterEach(() => {
+    stopQueue()
+    setQueueTimingMode("dubbing")
+    setQueueTargetSlots(["recording"])
+    setQueueLayerTrackSlots([])
+  })
+
+  it("one that starts just after the line change plays once, from its start — never stopped and started again", async () => {
+    startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 50)]), 0)
+    await settle()
+    el("b1").tick(1.96) // 90 ms before the effect, 40 ms before the line change
+    await beat()
+    // Line 1 is still the line playing: the effect is not timed against its clock.
+    expect(everFor("b2")).toHaveLength(0)
+    ctx.currentTime += 0.11 // the audio clock runs on while the line change is noticed
+    el("b1").tick(2)
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    el("b2").tick(0.06) // line 2 is 60 ms in: the effect is due
+    await beat()
+    const made = everFor("b2")
+    expect(made).toHaveLength(1)
+    expect(made[0].stopped).toBe(false)
+    expect(made[0].started!.offset).toBeLessThan(0.05)
+  })
+
+  it("one that starts ON the line change comes in with that line's own take, not ahead of it", async () => {
+    startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 0)]), 0)
+    await settle()
+    el("b1").tick(1.92) // inside the hand-over window of the effect's start
+    await beat()
+    // Line 1 is still the line playing: nothing of line 2 has been started.
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    expect(everFor("b2")).toHaveLength(0)
+    el("b1").tick(2)
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(el("b2").paused).toBe(false)
+    expect(everFor("b2")).toHaveLength(1)
+    expect(everFor("b2")[0].stopped).toBe(false)
+  })
+
+  it("one handed to the mixer inside its own line is kept when the line's clock reads a little behind", async () => {
+    startQueue(ctxFor([bookLine("b1", 3, 1000)]), 0)
+    await settle()
+    el("b1").tick(0.92)
+    await beat()
+    const made = everFor("b1")
+    expect(made).toHaveLength(1) // handed over, to start at 1.0
+    ctx.currentTime = made[0].started!.when + 0.02 // it has started…
+    el("b1").tick(0.96) // …while the line's player still reads 40 ms short of it
+    await beat()
+    expect(made[0].stopped).toBe(false)
+    expect(everFor("b1")).toHaveLength(1)
   })
 })

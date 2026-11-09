@@ -1360,9 +1360,17 @@ function progLayersSync(atSec: number): void {
     const l = due.get(key)
     // AQU-2471: a layer from memory handed to the mixer just ahead of its start
     // is not due yet — it stays while its place in the programme does.
-    if (!l && entry.memory?.voice.pending() && progLayerAt(key, entry.layer.startSec)) {
-      if (!playing) entryPause(entry)
-      continue
+    // (review, Nov 9): …and so does one that has since STARTED, on the audio
+    // clock, while the line's clock still reads a little short of its start
+    // (a player's clock trails, and stands still while a line hands over):
+    // stopping it here, to start it again a beat later, was heard as a stutter.
+    if (!l && entry.memory && progLayerAt(key, entry.layer.startSec)) {
+      const shortSec = entry.layer.startSec - atSec
+      const startedAhead = entry.memory.dueSec != null && shortSec > 0 && shortSec <= MEMORY_LEAD_SEC + MEMORY_STARTED_SLACK_SEC
+      if (entry.memory.voice.pending() || startedAhead) {
+        if (!playing) entryPause(entry)
+        continue
+      }
     }
     // Gone from here, or moved (a drag, a head trim, its line re-flowing):
     // stop it; a moved one starts again at its new place below.
@@ -1401,6 +1409,10 @@ function progLayersSync(atSec: number): void {
       if (!memoryBufferFor(plan, l.cell)) {
         if (room <= 0) continue
         room--
+      } else if (!progLayerInThisLine(l)) {
+        // AQU-2471 (review, Nov 9): from memory it would sound this instant,
+        // ahead of the line it belongs to; it comes in as that line opens.
+        continue
       }
       executeFire(plan)
     }
@@ -1425,6 +1437,23 @@ function layerFire(l: ProgLayerRef, into: number): FirePlan {
     // that copy's clock, so the fire must say which pieces it is made of.
     ...(l.joinPieces ? { joinPieces: l.joinPieces } : {}),
   }
+}
+
+/**
+ * AQU-2471 (review, Nov 9): does this layer start inside the line that is
+ * playing? The programme clock does not run on through a line change: the
+ * change is noticed up to a beat late, and the next line's own take then has
+ * to start, while the audio clock runs on. So a layer that starts at or after
+ * the end of the line that is playing is never timed against this line's
+ * clock: handed to the mixer ahead it sounded before its own line's take did
+ * (and, a little into that line, was stopped and started again). It comes in
+ * as its line opens, at its moment — from memory still, so with no player to
+ * wait for. After the last line there is no line change left to cross.
+ */
+function progLayerInThisLine(l: ProgLayerRef): boolean {
+  const slot = progCurrentSlot()
+  if (!slot || progInTail()) return true
+  return l.startSec < slot.startSec + slot.slotLenSec - 0.001
 }
 
 /** AQU-2471: is the layer `key` still placed at `startSec` in the programme? */
@@ -1491,6 +1520,9 @@ function progAimLayerTimer(atSec: number): void {
   if (!next) return
   const target = next
   const fromMemory = memoryBufferFor(layerFire(target, 0), target.cell) != null
+  // (review, Nov 9): only inside the line that is playing. One of a later line
+  // needs no timer here: it comes in as its line opens, and that sync aims again.
+  if (fromMemory && !progLayerInThisLine(target)) return
   const wakeSec = fromMemory ? target.startSec - MEMORY_LEAD_SEC : target.startSec
   const rate = progress.rate || 1
   progLayerTimer = setTimeout(() => {
@@ -1519,6 +1551,8 @@ function progScheduleMemoryLayers(liveSec: number): void {
     // the mixer ahead: its line's own player rings on into it (`progRingOn`),
     // and a second copy from memory would double the end of that take.
     if (l.tail) continue
+    // (review, Nov 9): nor one of a later line — and every one after it is too.
+    if (!progLayerInThisLine(l)) break
     if (progLayerFailed.has(layerKey(l)) || progLayerInPool(l)) continue
     executeFire(layerFire(l, 0), { aheadOfSec: l.startSec })
   }
@@ -3438,6 +3472,10 @@ const DECODE_AHEAD_SEC = 8
  *  the context clock: a timer that wakes late by less than this (a busy page)
  *  still lands it on its sample. */
 const MEMORY_LEAD_SEC = 0.1
+/** AQU-2471 (review, Nov 9): how far short of a layer's start the line's clock
+ *  may still read, beyond the hand-over lead, once the layer has started on
+ *  the audio clock — and the layer is left playing rather than restarted. */
+const MEMORY_STARTED_SLACK_SEC = 0.15
 
 /**
  * Under a recording or a film: the clips in memory due in the next few

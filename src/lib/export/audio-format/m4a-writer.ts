@@ -120,6 +120,10 @@ export async function openM4aWriter(
       // AQU-2489 (review, Nov 9): and nothing is added once the file has been
       // given up: a frame that arrives after abort() is dropped.
       if (failure || ended) return
+      // AQU-2489 (review, Nov 9): the description is offered to the muxer,
+      // which checks it and only uses it if it is right for this file.
+      // Safari's is not (a 39-byte wrapper, WebKit bug 302253); an encoder
+      // that gives none, or gives it late, is fine either way.
       const description = metadata?.decoderConfig?.description
       if (description) {
         muxer.setDecoderConfig(

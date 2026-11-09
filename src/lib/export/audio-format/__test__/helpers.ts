@@ -143,9 +143,41 @@ export function coreAudioDecode(file: Uint8Array, extension: string): Decoded {
   })
 }
 
+/** What macOS's `afinfo` says about a file, as text. It throws when Core
+ *  Audio cannot open the file at all, which is the failure a phone shows as
+ *  "cannot play". Only reads the file's description; nothing is played. */
+export function coreAudioInfo(file: Uint8Array, extension: string): string {
+  return inTempDir((dir) => {
+    const input = join(dir, `in.${extension}`)
+    writeFileSync(input, file)
+    return execFileSync("/usr/bin/afinfo", [input], { stdio: "pipe" }).toString()
+  })
+}
+
+/**
+ * AQU-2489 (review, Nov 9): what Safari's AAC encoder hands back as its
+ * "description" for 48 kHz mono, byte for byte from WebKit bug 302253
+ * (https://bugs.webkit.org/show_bug.cgi?id=302253). It should be the two
+ * bytes 0x11 0x88; Safari gives the whole 39-byte stream descriptor that has
+ * those two bytes inside it (third line from the end).
+ */
+export const SAFARI_AAC_DESCRIPTION_48K_MONO = new Uint8Array([
+  3, 128, 128, 128, 34, // the stream: 34 bytes follow
+  0, 0, 0,
+  4, 128, 128, 128, 20, // how to decode it: 20 bytes follow
+  64, 20, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  5, 128, 128, 128, 2, // the decoder's own config: 2 bytes follow
+  17, 136, // AAC-LC, 48 kHz, 1 channel
+  6, 128, 128, 128, 1, 2,
+])
+
 /** Encode a WAV to raw AAC frames with Core Audio's encoder (the one Safari
- *  and Chrome on a Mac use), so the M4A writer can be fed real AAC in Node. */
-export function coreAudioAacFrames(wav: Uint8Array, bitrate: number): { frames: Uint8Array[]; sampleRateIndex: number; channels: number } {
+ *  and Chrome on a Mac use), so the M4A writer can be fed real AAC in Node.
+ *  `adtsFrames` are the same frames with their ADTS headers left on. */
+export function coreAudioAacFrames(
+  wav: Uint8Array,
+  bitrate: number,
+): { frames: Uint8Array[]; adtsFrames: Uint8Array[]; sampleRateIndex: number; channels: number } {
   return inTempDir((dir) => {
     const input = join(dir, "in.wav")
     const output = join(dir, "out.aac")
@@ -155,6 +187,7 @@ export function coreAudioAacFrames(wav: Uint8Array, bitrate: number): { frames: 
     // ADTS: each frame has a 7-byte header (9 with a checksum) that carries
     // its own length. Strip the headers and what is left is what an MP4 holds.
     const frames: Uint8Array[] = []
+    const adtsFrames: Uint8Array[] = []
     let at = 0
     let sampleRateIndex = 0
     let channels = 0
@@ -165,9 +198,10 @@ export function coreAudioAacFrames(wav: Uint8Array, bitrate: number): { frames: 
       channels = ((adts[at + 2]! & 0x01) << 2) | (adts[at + 3]! >> 6)
       const length = ((adts[at + 3]! & 0x03) << 11) | (adts[at + 4]! << 3) | (adts[at + 5]! >> 5)
       frames.push(adts.slice(at + (hasChecksum ? 9 : 7), at + length))
+      adtsFrames.push(adts.slice(at, at + length))
       at += length
     }
-    return { frames, sampleRateIndex, channels }
+    return { frames, adtsFrames, sampleRateIndex, channels }
   })
 }
 
@@ -257,6 +291,10 @@ export function fakeAudioCodecs(
     /** Pad every frame out to this many bytes, so a few of them fill one of
      *  the muxer's 256 KB batches and the sink sees writes mid-file. */
     frameBytes?: number
+    /** Hand back THESE frames (real AAC, say) in place of made-up ones: one
+     *  for every 1024 samples fed, and whatever is left when flushed, as a
+     *  real encoder's lead-in makes it return more frames than it was fed. */
+    realFrames?: readonly Uint8Array[]
   } = {},
 ): { codecs: { AudioEncoder: typeof AudioEncoder; AudioData: typeof AudioData }; log: FakeCodecLog } {
   const description = options.description === undefined ? new Uint8Array([0x11, 0x88]) : options.description
@@ -311,7 +349,11 @@ export function fakeAudioCodecs(
       state = "configured"
     }
     private emit(final: boolean) {
-      while (state === "configured" && (this.pending[0]!.length >= 1024 || (final && this.pending[0]!.length > 0))) {
+      const real = options.realFrames
+      const more = () =>
+        this.pending[0]!.length >= 1024 ||
+        (final && (this.pending[0]!.length > 0 || (real != null && log.frames.length < real.length)))
+      while (state === "configured" && more()) {
         const index = log.frames.length
         if (options.failAfterFrames != null && index >= options.failAfterFrames) {
           state = "closed"
@@ -325,8 +367,9 @@ export function fakeAudioCodecs(
           for (const at of [0, 256, 512, 768]) bytes.push(Math.round((frame[at]! + 1) * 127.5) & 0xff)
         }
         for (let i = 0; i < index % 7; i += 1) bytes.push(0xa0 + i)
-        const frameBytes = new Uint8Array(Math.max(bytes.length, options.frameBytes ?? 0))
-        frameBytes.set(bytes)
+        if (real && index >= real.length) return
+        const frameBytes = real ? real[index]!.slice() : new Uint8Array(Math.max(bytes.length, options.frameBytes ?? 0))
+        if (!real) frameBytes.set(bytes)
         log.frames.push(frameBytes)
         const chunk = { byteLength: frameBytes.byteLength, copyTo: (dest: Uint8Array) => dest.set(frameBytes) }
         const meta = index === 0 && description ? { decoderConfig: { description } } : index === 0 ? {} : undefined

@@ -9,7 +9,24 @@
 import { describe, it, expect } from "vitest"
 import type { M4aFileFormat } from "./formats"
 import { browserAudioCodecs, m4aWriteSupport, openM4aWriter } from "./m4a-writer"
-import { be32, fakeAudioCodecs, inChunks, memorySink, mp4Boxes, mp4Find, noise, sine } from "./__test__/helpers"
+import { openWavWriter } from "./wav-writer"
+import {
+  HAS_CORE_AUDIO,
+  SAFARI_AAC_DESCRIPTION_48K_MONO,
+  be32,
+  coreAudioAacFrames,
+  coreAudioDecode,
+  coreAudioInfo,
+  db,
+  fakeAudioCodecs,
+  inChunks,
+  memorySink,
+  mp4Boxes,
+  mp4Find,
+  noise,
+  rms,
+  sine,
+} from "./__test__/helpers"
 
 const MONO: M4aFileFormat = { container: "m4a", sampleRate: 48000, channels: 1, bitrate: 96_000 }
 const STEREO: M4aFileFormat = { container: "m4a", sampleRate: 48000, channels: 2, bitrate: 128_000 }
@@ -167,5 +184,85 @@ describe("M4A writer", () => {
     await writer.write([noise(4800)])
     writer.abort()
     expect(fake.log.encoderState()).toBe("closed")
+  })
+})
+
+// AQU-2489 (review, Nov 9): what a real encoder can hand back that the writer
+// used to pass straight into the file.
+describe("M4A writer: what the encoder returns is checked", () => {
+  const find = (bytes: Uint8Array, wanted: number[]) => [...bytes].some((_, i) => wanted.every((b, k) => bytes[i + k] === b))
+
+  it("Safari's 39-byte description (WebKit bug 302253) is unwrapped: the file states the two bytes, not the wrapper", async () => {
+    const { bytes } = await writeM4a(MONO, [[noise(4800)]], { description: SAFARI_AAC_DESCRIPTION_48K_MONO })
+    expect(find(bytes, [0x05, 2, 0x11, 0x88, 0x06, 1, 0x02])).toBe(true)
+    expect(find(bytes, [...SAFARI_AAC_DESCRIPTION_48K_MONO.subarray(0, 8)])).toBe(false)
+  })
+
+  it("a description for some other audio, an empty one, or none at all: the file states the format it was asked for", async () => {
+    for (const description of [new Uint8Array([0x12, 0x10]), new Uint8Array(0), new Uint8Array(39).fill(0x55), null]) {
+      const { bytes } = await writeM4a(MONO, [[noise(4800)]], { description })
+      expect(find(bytes, [0x05, 2, 0x11, 0x88, 0x06, 1, 0x02])).toBe(true)
+    }
+  })
+
+  it("the description may be handed over as an ArrayBuffer or as a view into a larger one", async () => {
+    const padded = new Uint8Array(60)
+    padded.set(SAFARI_AAC_DESCRIPTION_48K_MONO, 11)
+    for (const description of [
+      SAFARI_AAC_DESCRIPTION_48K_MONO.slice().buffer as unknown as Uint8Array,
+      new DataView(padded.buffer, 11, 39) as unknown as Uint8Array,
+    ]) {
+      const { bytes } = await writeM4a(MONO, [[noise(4800)]], { description })
+      expect(find(bytes, [0x05, 2, 0x11, 0x88, 0x06, 1, 0x02])).toBe(true)
+    }
+  })
+
+  it("ADTS frames for some other audio than the file was opened for stop the export as an encoder failure", async () => {
+    // A 44.1 kHz stereo ADTS header on every frame, into a 48 kHz mono file.
+    const frame = new Uint8Array(57)
+    frame.set([0xff, 0xf1, 0x50, 0x80, (57 >> 3) & 0xff, ((57 & 7) << 5) | 0x1f, 0xfc])
+    const fake = fakeAudioCodecs({ realFrames: Array.from({ length: 8 }, () => frame) })
+    const writer = await openM4aWriter(MONO, memorySink(), { codecs: fake.codecs })
+    const outcome = await (async () => {
+      await writer.write([noise(4800)])
+      return writer.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ name: "AudioFormatError", code: "encode-failed" })
+    expect((outcome as Error).message).toMatch(/44100 Hz, 2 channel/)
+    writer.abort()
+  })
+
+  // The whole path a Safari export takes, with everything real but the
+  // browser: Core Audio's AAC (the encoder Safari uses), the description
+  // Safari gives with it, our writer and container, and macOS's own tools to
+  // open and decode the result. Nothing is played.
+  describe.skipIf(!HAS_CORE_AUDIO)("opened by macOS's own tools (Mac only)", () => {
+    async function realAac() {
+      const tone = sine(1000, 48000, 96_000, 0.5)
+      const wavSink = memorySink()
+      const wav = await openWavWriter({ container: "wav", bitDepth: 16, sampleRate: 48000, channels: 1 }, wavSink)
+      await wav.write([tone])
+      await wav.close()
+      return { tone, aac: coreAudioAacFrames(wavSink.bytes(), 96_000) }
+    }
+
+    it.each([
+      ["Safari's 39-byte description and bare frames", "frames", SAFARI_AAC_DESCRIPTION_48K_MONO],
+      ["no description and ADTS-framed frames", "adtsFrames", null],
+      ["Safari's description AND ADTS-framed frames", "adtsFrames", SAFARI_AAC_DESCRIPTION_48K_MONO],
+    ] as const)("%s: afinfo opens it as 48 kHz mono AAC and afconvert decodes the tone", async (_what, which, description) => {
+      const { tone, aac } = await realAac()
+      const { bytes } = await writeM4a(MONO, inChunks(tone, [4800, 1111]).map((c) => [c]), {
+        realFrames: aac[which],
+        description,
+      })
+      const info = coreAudioInfo(bytes, "m4a")
+      expect(info).toMatch(/1 ch,\s+48000 Hz,\s+aac/)
+      expect(info).toMatch(new RegExp(`audio packets: ${aac.frames.length}\\b`))
+      const decoded = coreAudioDecode(bytes, "m4a")
+      expect(decoded.sampleRate).toBe(48000)
+      expect(decoded.channels.length).toBe(1)
+      expect(Math.abs(db(rms(decoded.channels[0]!, 24_000, 72_000) / (0.5 / Math.SQRT2)))).toBeLessThan(0.2)
+    })
   })
 })

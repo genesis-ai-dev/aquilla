@@ -8,13 +8,23 @@
 
 import { describe, it, expect } from "vitest"
 import { AudioFormatError } from "./errors"
-import { AAC_FRAME_SAMPLES, aacAudioSpecificConfig, openM4aMuxer, type M4aTrack } from "./m4a-muxer"
+import {
+  AAC_FRAME_SAMPLES,
+  aacAudioSpecificConfig,
+  openM4aMuxer,
+  readAacAudioSpecificConfig,
+  readAdtsHeader,
+  usableAacConfig,
+  type M4aTrack,
+} from "./m4a-muxer"
 import { openWavWriter } from "./wav-writer"
 import {
   HAS_CORE_AUDIO,
+  SAFARI_AAC_DESCRIPTION_48K_MONO,
   be32,
   coreAudioAacFrames,
   coreAudioDecode,
+  coreAudioInfo,
   db,
   memorySink,
   mp4Boxes,
@@ -144,7 +154,8 @@ describe("M4A layout", () => {
   })
 
   it("uses the encoder's own description of the audio when it gives one", async () => {
-    const own = new Uint8Array([0x11, 0x90, 0x56, 0xe5, 0x00])
+    // AAC-LC, 48 kHz, mono, with the optional "and no SBR" note on the end.
+    const own = new Uint8Array([0x11, 0x88, 0x56, 0xe5, 0x00])
     const { bytes } = await mux(testFrames(3), TRACK, own)
     const stsd = mp4Find(bytes, "moov/trak/mdia/minf/stbl/stsd")
     const text = [...bytes.subarray(stsd.offset, stsd.offset + stsd.size)]
@@ -164,6 +175,157 @@ describe("M4A layout", () => {
     const { bytes } = await mux([])
     expect(mp4Boxes(bytes).map((b) => b.type)).toEqual(["ftyp", "mdat", "moov"])
     expect(be32(mp4Find(bytes, "moov/trak/mdia/minf/stbl/stsz").body, 8)).toBe(0)
+  })
+})
+
+/** The decoder's config as the file states it: the body of the `0x05`
+ *  descriptor inside `esds`. */
+function configInFile(bytes: Uint8Array): number[] {
+  const stsd = mp4Find(bytes, "moov/trak/mdia/minf/stbl/stsd")
+  const [mp4a] = mp4Boxes(bytes, stsd.offset + 16, stsd.offset + stsd.size)
+  const [esds] = mp4Boxes(bytes, mp4a!.offset + 8 + 28, mp4a!.offset + mp4a!.size)
+  const body = esds!.body
+  // version/flags (4), 0x03 + length (2) + 3, 0x04 + length (2) + 13, then 0x05.
+  const at = 4 + 2 + 3 + 2 + 13
+  expect(body[at]).toBe(0x05)
+  return [...body.subarray(at + 2, at + 2 + body[at + 1]!)]
+}
+
+/** A stream descriptor around `config`, with one-byte lengths (the short
+ *  form; Safari's uses the four-byte form). */
+function esDescriptor(config: readonly number[]): Uint8Array {
+  const decoder = [0x04, 13 + 2 + config.length, 0x40, 0x15, 0, 0, 0, 0, 1, 0x77, 0, 0, 1, 0x77, 0, 0x05, config.length, ...config]
+  return new Uint8Array([0x03, 3 + decoder.length + 3, 0, 0, 0, ...decoder, 0x06, 1, 0x02])
+}
+
+// AQU-2489 (review, Nov 9): the encoder's "description" is written where a
+// decoder reads its first two bytes, so a wrong one is a file that will not
+// open anywhere. Safari's is wrong (WebKit bug 302253): it is never trusted
+// as it comes.
+describe("M4A: what the encoder says about the audio is checked, never trusted", () => {
+  const MONO_48K = [0x11, 0x88]
+
+  it("reads a config: the kind of AAC, the rate, the channels", () => {
+    expect(readAacAudioSpecificConfig(new Uint8Array([0x11, 0x88]))).toMatchObject({ objectType: 2, sampleRate: 48000, channels: 1, frameSamples: 1024 })
+    expect(readAacAudioSpecificConfig(new Uint8Array([0x12, 0x10]))).toMatchObject({ objectType: 2, sampleRate: 44100, channels: 2 })
+    // Object type 5 is HE-AAC; 0x2b is 22.05 kHz... a different thing entirely.
+    expect(readAacAudioSpecificConfig(new Uint8Array([0x2b, 0x92, 0x08, 0x00]))).toMatchObject({ objectType: 5 })
+    // A rate written out in full (index 15, then 24 bits of 48000) reads the same.
+    expect(readAacAudioSpecificConfig(new Uint8Array([0x17, 0x80, 0x5d, 0xc0, 0x08]))).toMatchObject({ objectType: 2, sampleRate: 48000, channels: 1 })
+    expect(readAacAudioSpecificConfig(new Uint8Array([0x11]))).toBeNull()
+    expect(readAacAudioSpecificConfig(new Uint8Array(0))).toBeNull()
+  })
+
+  it("Safari's 39-byte wrapper is opened and the two bytes inside it are used", async () => {
+    expect(SAFARI_AAC_DESCRIPTION_48K_MONO.length).toBe(39)
+    expect([...usableAacConfig(SAFARI_AAC_DESCRIPTION_48K_MONO, TRACK)!]).toEqual(MONO_48K)
+    const { bytes } = await mux(testFrames(3), TRACK, SAFARI_AAC_DESCRIPTION_48K_MONO)
+    expect(configInFile(bytes)).toEqual(MONO_48K)
+  })
+
+  it("the same wrapper in its other shapes: short lengths, a whole esds box, or starting part-way in", async () => {
+    const short = esDescriptor(MONO_48K)
+    const esdsBox = new Uint8Array([0, 0, 0, 12 + short.length, 0x65, 0x73, 0x64, 0x73, 0, 0, 0, 0, ...short])
+    const fromDecoderConfig = short.subarray(5, short.length - 3)
+    const fromSpecificInfo = new Uint8Array([0x05, 2, ...MONO_48K])
+    for (const wrapped of [short, esdsBox, fromDecoderConfig, fromSpecificInfo]) {
+      expect([...usableAacConfig(wrapped, TRACK)!]).toEqual(MONO_48K)
+      expect(configInFile((await mux(testFrames(3), TRACK, wrapped)).bytes)).toEqual(MONO_48K)
+    }
+    // An inner config with the optional tail is kept whole.
+    expect([...usableAacConfig(esDescriptor([0x11, 0x88, 0x56, 0xe5, 0x00]), TRACK)!]).toEqual([0x11, 0x88, 0x56, 0xe5, 0x00])
+  })
+
+  it.each<[string, number[]]>([
+    ["a config for stereo", [0x11, 0x90]],
+    ["a config for 44.1 kHz", [0x12, 0x08]],
+    ["a config for another kind of AAC (HE-AAC)", [0x2b, 0x92, 0x08, 0x00]],
+    ["a config for 960-sample frames", [0x11, 0x8c]],
+    ["a wrapper around the wrong config", [...esDescriptor([0x12, 0x10])]],
+    ["a wrapper cut off before the config", [...SAFARI_AAC_DESCRIPTION_48K_MONO.subarray(0, 28)]],
+    ["a wrapper with nothing in it", [0x03, 0x00]],
+    ["one byte", [0x11]],
+    ["nothing", []],
+    ["39 bytes of anything", Array.from({ length: 39 }, (_, i) => (i * 37 + 11) & 0xff)],
+    ["a plausible start with far too much after it", [0x11, 0x88, ...Array<number>(30).fill(0)]],
+  ])("%s is not used: the file gets the writer's own two bytes for the format it was asked for", async (_what, description) => {
+    expect(usableAacConfig(new Uint8Array(description), TRACK)).toBeNull()
+    const { bytes } = await mux(testFrames(3), TRACK, new Uint8Array(description))
+    expect(configInFile(bytes)).toEqual(MONO_48K)
+  })
+
+  it("a good description after a bad one is used, and a bad one after a good one changes nothing", async () => {
+    const sink = memorySink()
+    const muxer = await openM4aMuxer(sink, TRACK)
+    muxer.setDecoderConfig(new Uint8Array([0x11, 0x88, 0x56, 0xe5, 0x00]))
+    muxer.setDecoderConfig(new Uint8Array([0x12, 0x10]))
+    muxer.addFrame(new Uint8Array(20))
+    await muxer.close()
+    expect(configInFile(sink.bytes())).toEqual([0x11, 0x88, 0x56, 0xe5, 0x00])
+  })
+})
+
+// AQU-2489 (review, Nov 9): the other AAC framing. Not seen from any browser,
+// but if an encoder ever hands back frames with ADTS headers on, they used to
+// go into the file as they were: it opened, showed the right length, and
+// failed the moment it was played.
+describe("M4A: frames that arrive with ADTS headers on", () => {
+  /** An ADTS header for AAC-LC around `payload`. */
+  function adts(payload: Uint8Array, o: { rateIndex?: number; channels?: number; profile?: number; checksum?: boolean; blocks?: number } = {}): Uint8Array {
+    const head = o.checksum ? 9 : 7
+    const length = head + payload.length
+    const out = new Uint8Array(length)
+    out[0] = 0xff
+    out[1] = 0xf0 | (o.checksum ? 0 : 1)
+    out[2] = ((o.profile ?? 1) << 6) | ((o.rateIndex ?? 3) << 2) | ((o.channels ?? 1) >> 2)
+    out[3] = (((o.channels ?? 1) & 3) << 6) | (length >> 11)
+    out[4] = (length >> 3) & 0xff
+    out[5] = ((length & 7) << 5) | 0x1f
+    out[6] = 0xfc | (o.blocks ?? 0)
+    out.set(payload, head)
+    return out
+  }
+
+  it("reads an ADTS header, and says no to a frame that only looks a little like one", () => {
+    const payload = new Uint8Array(100).fill(9)
+    expect(readAdtsHeader(adts(payload))).toEqual({ headerBytes: 7, objectType: 2, sampleRate: 48000, channels: 1, blocks: 1 })
+    expect(readAdtsHeader(adts(payload, { checksum: true, rateIndex: 4, channels: 2 }))).toEqual({
+      headerBytes: 9, objectType: 2, sampleRate: 44100, channels: 2, blocks: 1,
+    })
+    // The length a header states must be the frame's own length.
+    expect(readAdtsHeader(adts(payload).subarray(0, 50))).toBeNull()
+    expect(readAdtsHeader(new Uint8Array([0xff, 0xf1, 0x4c, 0x40, 0x00, 0x1f, 0xfc, 1, 2, 3]))).toBeNull()
+    expect(readAdtsHeader(new Uint8Array([0x21, 0x1b, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x00]))).toBeNull()
+    expect(readAdtsHeader(new Uint8Array(3))).toBeNull()
+  })
+
+  it("the headers are taken off: the file holds the bare frames, with and without the checksum", async () => {
+    const payloads = testFrames(60)
+    const plain = await mux(payloads)
+    const framed = await mux(payloads.map((p, i) => adts(p, { checksum: i % 2 === 1 })))
+    expect(framed.bytes).toEqual(plain.bytes)
+  })
+
+  it.each<[string, Parameters<typeof adts>[1]]>([
+    ["another rate", { rateIndex: 4 }],
+    ["another channel count", { channels: 2 }],
+    ["another kind of AAC", { profile: 0 }],
+    ["more than one block of audio to a frame", { blocks: 1 }],
+  ])("ADTS frames for %s than the file was opened for are refused as an encoder failure", async (_what, options) => {
+    const muxer = await openM4aMuxer(memorySink(), TRACK)
+    expect(() => muxer.addFrame(adts(new Uint8Array(50), options))).toThrow(
+      expect.objectContaining({ name: "AudioFormatError", code: "encode-failed" }),
+    )
+  })
+
+  it("a stream that starts with ADTS headers and then drops them is refused; one that starts bare is never searched for headers", async () => {
+    const framed = await openM4aMuxer(memorySink(), TRACK)
+    framed.addFrame(adts(new Uint8Array(50)))
+    expect(() => framed.addFrame(new Uint8Array(50))).toThrow(expect.objectContaining({ code: "encode-failed" }))
+
+    const lookalike = adts(new Uint8Array(50).fill(3))
+    const bare = await mux([new Uint8Array(40).fill(1), lookalike])
+    expect([...mp4Boxes(bare.bytes)[1]!.body]).toEqual([...new Uint8Array(40).fill(1), ...lookalike])
   })
 })
 
@@ -270,5 +432,45 @@ describe.skipIf(!HAS_CORE_AUDIO)("M4A played back by macOS's own decoder (Mac on
       for (let i = from + 1; i < to; i += 1) if (channel[i - 1]! < 0 && channel[i]! >= 0) crossings += 1
       expect(Math.abs(crossings - 1000)).toBeLessThanOrEqual(1)
     }
+  })
+})
+
+// AQU-2489 (review, Nov 9): the reviewer's probe, kept. Real AAC from Core
+// Audio, with the exact description Safari gives (WebKit bug 302253), used to
+// make a file `afinfo` could not open ("AudioFileOpenURL failed").
+describe.skipIf(!HAS_CORE_AUDIO)("M4A from what Safari's encoder hands back, opened by macOS's own tools (Mac only)", () => {
+  async function realAac() {
+    const tone = sine(1000, 48000, 96_000, 0.5)
+    const wavSink = memorySink()
+    const wav = await openWavWriter({ container: "wav", bitDepth: 16, sampleRate: 48000, channels: 1 }, wavSink)
+    await wav.write([tone])
+    await wav.close()
+    return coreAudioAacFrames(wavSink.bytes(), 96_000)
+  }
+
+  function expectTheTone(bytes: Uint8Array) {
+    const decoded = coreAudioDecode(bytes, "m4a")
+    expect(decoded.sampleRate).toBe(48000)
+    expect(decoded.channels.length).toBe(1)
+    const channel = decoded.channels[0]!
+    expect(channel.length).toBeGreaterThanOrEqual(96_000)
+    expect(Math.abs(db(rms(channel, 24_000, 72_000) / (0.5 / Math.SQRT2)))).toBeLessThan(0.2)
+  }
+
+  it("Safari's 39-byte description: afinfo opens the file as 48 kHz mono AAC, and afconvert decodes the tone", async () => {
+    const aac = await realAac()
+    const { bytes } = await mux(aac.frames, TRACK, SAFARI_AAC_DESCRIPTION_48K_MONO)
+    const info = coreAudioInfo(bytes, "m4a")
+    expect(info).toMatch(/1 ch,\s+48000 Hz,\s+aac/)
+    expect(info).toMatch(new RegExp(`audio packets: ${aac.frames.length}\\b`))
+    expectTheTone(bytes)
+  })
+
+  it("frames with ADTS headers on: the file still decodes to the tone (it used to open and then fail to play)", async () => {
+    const aac = await realAac()
+    const { bytes } = await mux(aac.adtsFrames, TRACK)
+    expect(coreAudioInfo(bytes, "m4a")).toMatch(/1 ch,\s+48000 Hz,\s+aac/)
+    expectTheTone(bytes)
+    expect(bytes).toEqual((await mux(aac.frames, TRACK)).bytes)
   })
 })

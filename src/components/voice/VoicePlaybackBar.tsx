@@ -359,7 +359,7 @@ export function VoicePlaybackBar({
             compact
             volume={volume}
             muted={drivesVideo ? !sourceAudible : volume === 0}
-            what={drivesVideo ? "the film's own sound" : "playback"}
+            what={drivesVideo ? "filmSound" : "playback"}
             onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
               if (drivesVideo && fileId) {
@@ -467,7 +467,7 @@ export function VoicePlaybackBar({
             // takes playing over the picture are untouched — which is exactly
             // what an operator wants and could not tell from the word "Mute".
             // Driving the queue it is the queue's own volume, i.e. everything.
-            what={drivesVideo ? "the film's own sound" : "playback"}
+            what={drivesVideo ? "filmSound" : "playback"}
             onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
               if (drivesVideo && fileId) {
@@ -618,8 +618,12 @@ function VolumeControl({
   /** What goes quiet, named. This button silences DIFFERENT things depending on
    *  which engine is driving, and it used to say only "Mute" — so on a film with
    *  takes playing over it there was no way to tell, before clicking, whether
-   *  you were about to lose the picture's sound or your own recordings. */
-  what: string
+   *  you were about to lose the picture's sound or your own recordings.
+   *
+   *  AQU-2434 (review, Nov 9): which of the two, not its English name. The
+   *  name used to be glued on after a translated verb, so Arabic read
+   *  "كتم الصوت the film's own sound"; each sentence is one catalog string. */
+  what: "filmSound" | "playback"
   onChange: (v: number) => void
   onToggleMute: () => void
   /** The media view's strip: the speaker alone, opening these two controls. */
@@ -627,7 +631,10 @@ function VolumeControl({
 }) {
   const t = useT()
   const { dir } = useI18n()
-  const label = `${muted ? t("audio.playbackBar.unmute") : t("audio.playbackBar.mute")} ${what}`
+  const label =
+    what === "filmSound"
+      ? t(muted ? "audio.playbackBar.unmuteFilmSound" : "audio.playbackBar.muteFilmSound")
+      : t(muted ? "audio.playbackBar.unmutePlayback" : "audio.playbackBar.mutePlayback")
   const controls = (
     <div className="flex items-center gap-2">
       <AppTooltip content={label}>

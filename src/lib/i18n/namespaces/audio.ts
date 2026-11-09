@@ -207,6 +207,15 @@ export const audio = defineNamespace({
     "audio.playbackBar.playbackSpeed": "Playback speed",
     "audio.playbackBar.unmute": "Unmute",
     "audio.playbackBar.mute": "Mute",
+    // AQU-2434 (review, Nov 9): the speaker's tooltip, one whole sentence for
+    // each thing it can silence. It was the verb above with English words
+    // glued on after it, which no translation could reach. The two bare verbs
+    // above are no longer shown; they stay because the translated catalogs
+    // carry them.
+    "audio.playbackBar.mutePlayback": "Mute playback",
+    "audio.playbackBar.unmutePlayback": "Unmute playback",
+    "audio.playbackBar.muteFilmSound": "Mute the film's own sound",
+    "audio.playbackBar.unmuteFilmSound": "Unmute the film's own sound",
 
     // CombinedBoundaryEditor — split a multi-line "Voice together" clip.
     "audio.boundaryEditor.title": "Split the combined clip by line",
@@ -1622,6 +1631,33 @@ export const audio = defineNamespace({
         description:
           "Tooltip and accessible name for the volume button when audio is " +
           "currently audible (pressing it mutes).",
+      },
+      "audio.playbackBar.mutePlayback": {
+        description:
+          "Tooltip and accessible name for the playback bar's speaker button " +
+          "while the sound is on, on a file whose recordings are what is " +
+          "playing: pressing it silences all of the playback. Verb plus " +
+          "what goes quiet, as one sentence.",
+      },
+      "audio.playbackBar.unmutePlayback": {
+        description:
+          "The opposite of audio.playbackBar.mutePlayback: the same speaker " +
+          "button while the playback is silent, so pressing it brings the " +
+          "sound back.",
+      },
+      "audio.playbackBar.muteFilmSound": {
+        description:
+          "Tooltip and accessible name for the playback bar's speaker button " +
+          "while the sound is on, on a file with a film: pressing it silences " +
+          "only the sound that came with the film (its original soundtrack), " +
+          "not the recordings playing over the picture. Verb plus what goes " +
+          "quiet, as one sentence.",
+      },
+      "audio.playbackBar.unmuteFilmSound": {
+        description:
+          "The opposite of audio.playbackBar.muteFilmSound: the same speaker " +
+          "button while the film's original soundtrack is silent, so pressing " +
+          "it brings that sound back.",
       },
       "audio.boundaryEditor.title": {
         description:

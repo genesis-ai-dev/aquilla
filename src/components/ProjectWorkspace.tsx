@@ -140,6 +140,7 @@ import { fetchContextualDrafts } from "@/lib/contextual/transport"
 import { ContextualRunPillMount } from "./contextual/ContextualRunPill"
 import type { CellData } from "@/hooks/useCells"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
+import { cellsForAudioExport } from "@/lib/export/as-heard/export-cells"
 import { consumeMediaImportSeed, type MediaImportSeed } from "@/lib/audio/auto-transcribe"
 import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
@@ -14029,6 +14030,14 @@ export function ProjectWorkspace() {
     () => mergeCellsWithAudio(legacyCells, workspaceAudioByCellId),
     [legacyCells, workspaceAudioByCellId],
   )
+  // AQU-2488 (review dev-io 7, Nov 9): the lines the Export window exports
+  // audio from. In the Text view the read above is empty (it feeds the
+  // timeline), so every audio export said "No recordings found" on a file that
+  // has them; the read that runs in every view stands in.
+  const exportAudioCells = useMemo(
+    () => cellsForAudioExport(legacyCells, workspaceAudioByCellId, audioValidationByCellId),
+    [legacyCells, workspaceAudioByCellId, audioValidationByCellId],
+  )
   // AQU-2461 (review, Nov 9): Change film names the film itself. A video
   // dropped on an empty file is not named after the file; the upload's name is
   // on its Source audio line.
@@ -20099,7 +20108,10 @@ export function ProjectWorkspace() {
           // active file's OWN merged cells rather than `legacyCells`, because a
           // file with no cue sibling at all — an audio-first import, say —
           // carries its takes directly and would otherwise be unexportable.
-          audioCells={audioCueCells ?? audioMergedCells}
+          // AQU-2488 (review dev-io 7, Nov 9): …and in EVERY VIEW. The
+          // timeline's read of the recordings does not run in the Text view,
+          // so the export falls back to the read that does.
+          audioCells={audioCueCells ?? exportAudioCells}
           // AQU-2488 (Sam, Nov 9): an export is what Play plays, in the file's
           // own Timing choice.
           timingMode={timingMode}

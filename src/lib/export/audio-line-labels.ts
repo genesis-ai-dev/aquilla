@@ -21,6 +21,13 @@ interface LabelledLine {
  *  ("00:00:02.000 --> 00:00:06.500"): that is when it plays, not its name. */
 const CUE_TIMING = /-->|^\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?$/
 
+/** AQU-2488: a line's own reference ("JHN 6:5"), or undefined when it has
+ *  none — what an exported file is named by, so hiding another line never
+ *  renames it. */
+export function lineReference(cell: Pick<LabelledLine, "context" | "globalReferences">): string | undefined {
+  return lineName({ id: "", ...cell })
+}
+
 function lineName(cell: LabelledLine): string | undefined {
   const isName = (value?: string | null) => Boolean(value) && !CUE_TIMING.test(value!.trim())
   return namedCellRef({

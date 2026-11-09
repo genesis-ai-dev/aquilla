@@ -1,0 +1,624 @@
+// AQU-2488 (Sam, Nov 9): AN EXPORT IS WHAT PLAY PLAYS.
+//
+// The timeline keeps a list of what plays when. Every audio export is written
+// from that list, in the file's own Timing choice. This module IS that list,
+// for both timings, as one flat answer: each recording that sounds, the window
+// inside it, where it starts on the export's clock, its track, line, piece and
+// character, its volume and fades, and whether it is approved — plus where
+// every line starts and ends, and how long the whole thing is.
+//
+// FOLLOWING THE RECORDINGS it is read off what playback already lays out:
+// `playedProgramme` (the lines end to end, each as long as its recordings) and
+// `buildLayerSchedule` (the takes on the other tracks). Nothing is laid out a
+// second time here.
+//
+// FOLLOWING THE SOURCE playback never writes a list down: a planner decides
+// tick by tick (`planTargetOverlay` in lib/audio/play-queue). The list is built
+// from the same place-readers that planner asks (`resolveTargetPieces`,
+// `targetChipGeom`, `effectiveAttachmentDurationMs`), and list.proof.test.ts
+// steps the real planner across the file's clock to hold the two together.
+//
+// Pure: no fetching, no decoding, no globals. The timing is an argument (E2),
+// so is the set of tracks (E4), the original (E5), what happens to a line with
+// nothing to play (E6) and which lines are asked for (E7). The writers
+// (lib/export/as-heard/write) turn the list into files.
+
+import type { CellData } from "@/hooks/useCells"
+import type { CodexCellAttachment } from "@/lib/codex-editor/types"
+import type { AudioTimingMode } from "@/lib/parsers/types"
+import { buildLayerSchedule } from "@/lib/audio/play-queue-layers"
+import { isGeneratedTake, resolveTargetPieces, sourceClipAudioForCell } from "@/lib/audio/track-audio"
+import { isHiddenCell } from "@/lib/cells/hidden"
+import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
+import { hasTiming } from "@/lib/timeline/derive"
+import { effectiveAttachmentDurationMs, targetChipGeom } from "@/lib/timeline/lane-timing"
+import { playedProgramme, programmeLines } from "@/lib/timeline/programme"
+import { DEFAULT_TARGET_TRACK_ID, RECORDING_SLOT, isDefaultTrackSlot, slotForTrack } from "@/lib/timeline/track-slots"
+import { lineReference } from "@/lib/export/audio-line-labels"
+
+/** The two choices of a file's Timing control, as an export names them. */
+export type ExportTiming = "source" | "recordings"
+
+export function exportTimingOf(mode: AudioTimingMode | null | undefined): ExportTiming {
+  return mode === "audioFirst" ? "recordings" : "source"
+}
+
+/** The slot the original is listed under. No take is ever stored in it. */
+export const ORIGINAL_SLOT = "original"
+export const ORIGINAL_TRACK_ID = "original"
+
+/** One of the file's audio tracks. */
+export interface AsHeardTrack {
+  /** Its timeline id (`target-audio` for the main one). */
+  id: string
+  /** Where its takes are stored (`recording` for the main one). */
+  slot: string
+  name: string
+  /** A track made a layer (music, effects): its takes set no line's length. */
+  layer: boolean
+}
+
+/** Who speaks a line. */
+export interface AsHeardCharacter {
+  key: string
+  name: string
+}
+
+/** A line nobody cast. ONE word for it, in every file name and every list. */
+export const NO_CHARACTER: AsHeardCharacter = { key: "NO_CHARACTER", name: "NO_CHARACTER" }
+
+export interface AsHeardArgs {
+  /** The lines that hold the file's takes, in one language: the file's own
+   *  lines, or its heard lines where its takes live on those. */
+  cells: readonly CellData[]
+  /** E2: an argument, never read from a global. */
+  timing: ExportTiming
+  /** Every audio track of the file, the main one first. Following the
+   *  recordings all of them lay the file out, as they do for Play. */
+  tracks: readonly AsHeardTrack[]
+  /** E4: the tracks to export, by slot. Absent: every track. Mute and hide are
+   *  one person's browser preferences and are never read. */
+  exportSlots?: ReadonlySet<string>
+  /** E5: the original (the source audio of an imported recording or film), on
+   *  the lines nobody recorded. Out unless asked for. */
+  includeOriginal?: boolean
+  /** E6: following the recordings, keep a line with nothing to play as silence
+   *  of its timeline length. Absent: it is left out and the lines after it
+   *  close up. Following the source such a line is always silence. */
+  keepSilentLines?: boolean
+  /** E7: the lines asked for. Absent: the whole file. */
+  lineIds?: ReadonlySet<string>
+  /** Treat hidden lines as shown. Absent: a hidden line's takes never sound,
+   *  as in Play. */
+  includeHiddenLines?: boolean
+  characterOf?: (cell: CellData) => AsHeardCharacter
+  /** How many approvals a take needs to count as approved. */
+  approvalsNeeded?: number
+  /** Only approved recordings: a take short of approval keeps its place and
+   *  is marked `withheld` (silence in a Mix or a Stem, no file among Clips). */
+  onlyApproved?: boolean
+  /** Following the source: how long the file's clock runs (a film's length),
+   *  when that is known. The whole-file export lasts at least this long. */
+  clockLengthSec?: number | null
+}
+
+export interface AsHeardClip {
+  cellId: string
+  /** The file the recording is stored under. */
+  fileId: string
+  lineNumber: number
+  trackId: string
+  slot: string
+  /** The take (or the piece of a cut take) on its line. */
+  audioId: string
+  url: string
+  /** The part of the recording that sounds, in seconds on its own clock. */
+  window: { start: number; end: number }
+  /** The take has no tail trim: it sounds to the recording's own end. */
+  openEnd: boolean
+  /** Where it starts and ends on the export's clock. */
+  startSec: number
+  endSec: number
+  /** Which piece of a cut take (1-based) and of how many; absent for a take
+   *  never cut. */
+  piece?: number
+  pieces?: number
+  character: AsHeardCharacter
+  gainDb: number | null
+  fadeInMs: number | null
+  fadeOutMs: number | null
+  /** Null for the original, which nobody approves. */
+  approved: boolean | null
+  /** Only approved recordings were asked for and this one is not. */
+  withheld?: true
+  /** The original, not a take. */
+  original?: true
+  /** A generated voice (its lossless copy is preferred when read). */
+  generated: boolean
+  /** The take's own name ("Take 3"), when it has one. */
+  label: string | null
+}
+
+export type AsHeardLineState =
+  /** Something of the export sounds in it. */
+  | "plays"
+  /** Nothing sounds in it and it is kept, as silence. */
+  | "silent"
+  /** Nothing sounds in it, so it was left out and the lines after it closed up. */
+  | "left-out"
+  /** Its recording is the one already written for the line `sharedWith`. */
+  | "shared"
+  | "hidden"
+  | "not-asked"
+  /** It has no place on this clock (a line with no times, following the source). */
+  | "no-place"
+
+export interface AsHeardLine {
+  cellId: string
+  lineNumber: number
+  /** The line's own reference ("JHN 6:5"), when it has one. */
+  reference: string | null
+  character: AsHeardCharacter
+  state: AsHeardLineState
+  /** On the export's clock; null when the line is not in the export. */
+  startSec: number | null
+  endSec: number | null
+  sharedWith?: string
+}
+
+export interface AsHeardList {
+  timing: ExportTiming
+  /** Every recording that sounds, soonest first. */
+  clips: AsHeardClip[]
+  /** Every line handed in, in the order it plays, with what became of it. */
+  lines: AsHeardLine[]
+  totalSec: number
+  /** Following the source: where the export's 0:00 sits on the file's clock
+   *  (0 for a whole file). Always 0 following the recordings. */
+  originSec: number
+  /** Takes whose length nobody has measured. They cannot be placed honestly;
+   *  the caller measures them (lib/export/as-heard/measure) and asks again. */
+  unmeasured: { cellId: string; slot: string; audioId: string }[]
+}
+
+/** Sounds closer together than this are the same moment (rounding). */
+const EPS_SEC = 1e-6
+
+/** The file's audio tracks as the list wants them, from its timeline tracks. */
+export function asHeardTracks(
+  tracks: readonly { id: string; kind: string; name?: string; setsLineLengths?: boolean }[] | null | undefined,
+  mainName = "Target audio",
+): AsHeardTrack[] {
+  const main = tracks?.find((tr) => tr.kind === "target-audio")
+  const out: AsHeardTrack[] = [
+    { id: DEFAULT_TARGET_TRACK_ID, slot: RECORDING_SLOT, name: main?.name?.trim() || mainName, layer: false },
+  ]
+  for (const tr of tracks ?? []) {
+    if (tr.kind !== "audio") continue
+    out.push({ id: tr.id, slot: slotForTrack(tr.id), name: tr.name?.trim() || tr.id, layer: tr.setsLineLengths === false })
+  }
+  return out
+}
+
+/**
+ * The tracks a set of lines holds takes on, when nothing says what the file's
+ * tracks are (the organization's export reads lines, not timelines): the main
+ * one, and one for every other slot a line has a take chosen in.
+ */
+export function asHeardTracksFromCells(cells: readonly CellData[], mainName = "Target audio"): AsHeardTrack[] {
+  const out: AsHeardTrack[] = [{ id: DEFAULT_TARGET_TRACK_ID, slot: RECORDING_SLOT, name: mainName, layer: false }]
+  const seen = new Set<string>()
+  for (const cell of cells) {
+    for (const slot of Object.keys(cell.selectedBySlot ?? {})) {
+      if (isDefaultTrackSlot(slot) || seen.has(slot)) continue
+      seen.add(slot)
+      out.push({ id: slot, slot, name: `Track ${out.length + 1}`, layer: false })
+    }
+  }
+  return out
+}
+
+function slotArg(slot: string): string | undefined {
+  return isDefaultTrackSlot(slot) ? undefined : slot
+}
+
+/** Every line's number: its place among ALL the lines handed in, by start
+ *  time, hidden or not — so hiding a line renumbers nothing. */
+function lineNumbers(cells: readonly CellData[]): Map<string, number> {
+  const ordered = [...cells].sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
+  return new Map(ordered.map((cell, i) => [cell.id, i + 1]))
+}
+
+/**
+ * ONE RECORDING OVER SEVERAL LINES IS WRITTEN ONCE. A chapter uploaded as one
+ * file is attached whole to every verse it covers, and a voice generated for
+ * several lines together is attached to each of them. Each line after the
+ * first whose take on a track is that same recording, the same part of it, is
+ * `shared`: its sound is already in the first line's clip.
+ *
+ * Play is not consistent here (see the proof's notes): the plain line-by-line
+ * player skips the repeats (AQU-981), the Follows-recordings layout plays the
+ * recording once per line, and the Follows-source planner starts it again at
+ * every line. The export writes it once.
+ */
+function sharedTakes(lines: readonly CellData[], tracks: readonly AsHeardTrack[]): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>()
+  for (const track of tracks) {
+    let first: { key: string; cellId: string } | null = null
+    for (const cell of lines) {
+      if (isHiddenCell(cell)) continue
+      const pieces = resolveTargetPieces(cell, slotArg(track.slot))
+      if (pieces.length === 0) continue
+      const att = pieces.length === 1 ? cell.attachments?.[pieces[0].audioId] : undefined
+      if (!att?.url) {
+        first = null
+        continue
+      }
+      const key = `${att.url}\u0000${att.trimStartMs ?? ""}\u0000${att.trimEndMs ?? ""}`
+      if (first && first.key === key) {
+        const bySlot = out.get(cell.id) ?? new Map<string, string>()
+        bySlot.set(track.slot, first.cellId)
+        out.set(cell.id, bySlot)
+      } else {
+        first = { key, cellId: cell.id }
+      }
+    }
+  }
+  return out
+}
+
+/** `cell` with its take on `slot` taken off (the copy the layout is handed). */
+function withoutTake(cell: CellData, slot: string): CellData {
+  if (isDefaultTrackSlot(slot)) {
+    const { selectedAudioId: _a, selectedGeneratedVoiceAudioId: _g, ...rest } = cell
+    return rest as CellData
+  }
+  const selectedBySlot = { ...cell.selectedBySlot }
+  delete selectedBySlot[slot]
+  return { ...cell, selectedBySlot }
+}
+
+interface RawClip {
+  cell: CellData
+  track: AsHeardTrack | null
+  audioId: string
+  url: string
+  window: { start: number; end: number }
+  /** On the timing's own clock (the programme's, or the file's). */
+  startSec: number
+  piece?: number
+  pieces?: number
+}
+
+function levelOf(att: CodexCellAttachment | undefined): Pick<AsHeardClip, "gainDb" | "fadeInMs" | "fadeOutMs"> {
+  return { gainDb: att?.gainDb ?? null, fadeInMs: att?.fadeInMs ?? null, fadeOutMs: att?.fadeOutMs ?? null }
+}
+
+export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
+  const tracks = args.tracks
+  const numbers = lineNumbers(args.cells)
+  const characterOf = args.characterOf ?? (() => NO_CHARACTER)
+  const needed = args.approvalsNeeded ?? 1
+  const asked = (cellId: string) => !args.lineIds || args.lineIds.has(cellId)
+  const exported = (slot: string) => !args.exportSlots || args.exportSlots.has(slot)
+  const shown = args.includeHiddenLines
+    ? args.cells.map((c) => (isHiddenCell(c) ? { ...c, hidden: false } : c))
+    : [...args.cells]
+
+  // A take of unknown length cannot be placed (following the source it would
+  // play to an end nobody can name; following the recordings it sets its
+  // line's length). The caller measures these first.
+  const unmeasured: AsHeardList["unmeasured"] = []
+  for (const cell of shown) {
+    if (isHiddenCell(cell)) continue
+    for (const track of tracks) {
+      for (const piece of resolveTargetPieces(cell, slotArg(track.slot))) {
+        if (effectiveAttachmentDurationMs(cell.attachments?.[piece.audioId]) == null) {
+          unmeasured.push({ cellId: cell.id, slot: track.slot, audioId: piece.audioId })
+        }
+      }
+    }
+  }
+
+  const finishClip = (raw: RawClip, startSec: number): AsHeardClip => {
+    const att = raw.cell.attachments?.[raw.audioId]
+    const original = raw.track == null
+    const approved = original ? null : att ? isTakeValidated(att, needed) : false
+    const lenSec = raw.window.end - raw.window.start
+    return {
+      cellId: raw.cell.id,
+      fileId: raw.cell.fileId,
+      lineNumber: numbers.get(raw.cell.id) ?? 0,
+      trackId: raw.track?.id ?? ORIGINAL_TRACK_ID,
+      slot: raw.track?.slot ?? ORIGINAL_SLOT,
+      audioId: raw.audioId,
+      url: raw.url,
+      window: raw.window,
+      openEnd: !original && att?.trimEndMs == null,
+      startSec,
+      endSec: startSec + lenSec,
+      ...(raw.piece != null ? { piece: raw.piece, pieces: raw.pieces } : {}),
+      character: characterOf(raw.cell),
+      // The original plays at its own level: a take's volume and fades are the
+      // take's.
+      ...(original ? { gainDb: null, fadeInMs: null, fadeOutMs: null } : levelOf(att)),
+      approved,
+      ...(args.onlyApproved && approved === false ? { withheld: true as const } : {}),
+      ...(original ? { original: true as const } : {}),
+      generated: !original && isGeneratedTake(raw.cell, raw.audioId, att),
+      label: original ? null : (att?.label ?? null),
+    }
+  }
+  const lineOf = (cell: CellData, state: AsHeardLineState, startSec: number | null, endSec: number | null, sharedWith?: string): AsHeardLine => ({
+    cellId: cell.id,
+    lineNumber: numbers.get(cell.id) ?? 0,
+    reference: lineReference(cell) ?? null,
+    character: characterOf(cell),
+    state,
+    startSec,
+    endSec,
+    ...(sharedWith ? { sharedWith } : {}),
+  })
+
+  return args.timing === "recordings"
+    ? followingRecordings(args, shown, { unmeasured, asked, exported, finishClip, lineOf })
+    : followingSource(args, shown, { unmeasured, asked, exported, finishClip, lineOf })
+}
+
+interface Shared {
+  unmeasured: AsHeardList["unmeasured"]
+  asked: (cellId: string) => boolean
+  exported: (slot: string) => boolean
+  finishClip: (raw: RawClip, startSec: number) => AsHeardClip
+  lineOf: (cell: CellData, state: AsHeardLineState, startSec: number | null, endSec: number | null, sharedWith?: string) => AsHeardLine
+}
+
+/** Does anything in `spans` (sorted by start) sound inside [from, to)? */
+function soundsIn(spans: readonly { start: number; end: number }[], maxLen: number, from: number, to: number): boolean {
+  // Binary search to the first span that could still reach `from`.
+  let lo = 0
+  let hi = spans.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (spans[mid].start < from - maxLen - EPS_SEC) lo = mid + 1
+    else hi = mid
+  }
+  for (let i = lo; i < spans.length && spans[i].start < to - EPS_SEC; i++) {
+    if (spans[i].end > from + EPS_SEC) return true
+  }
+  return false
+}
+
+// ── Following the recordings ────────────────────────────────────────────────
+
+function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: Shared): AsHeardList {
+  const tracks = args.tracks
+  const added = tracks.filter((tr) => !isDefaultTrackSlot(tr.slot))
+  const trackBySlot = new Map(tracks.map((tr) => [tr.slot, tr]))
+  const mainTrack = tracks.find((tr) => isDefaultTrackSlot(tr.slot)) ?? null
+
+  // The lines Play lays out, in its order; one recording over several of them
+  // counts once (see `sharedTakes`).
+  const { lines: playLines } = programmeLines(shown)
+  const shared = sharedTakes(playLines, tracks)
+  const cells = shown.map((cell) => {
+    const bySlot = shared.get(cell.id)
+    if (!bySlot) return cell
+    let out = cell
+    for (const slot of bySlot.keys()) out = withoutTake(out, slot)
+    return out
+  })
+  const byId = new Map(cells.map((c) => [c.id, c]))
+
+  const played = playedProgramme(cells, {
+    layerSlots: added.map((tr) => tr.slot),
+    layerTrackSlots: added.filter((tr) => tr.layer).map((tr) => tr.slot),
+  })
+  const laidOut = new Set(played?.programme.slots.map((sl) => sl.cellId) ?? [])
+  const notPlaced = (state: AsHeardLineState = "no-place") =>
+    shown.filter((c) => !laidOut.has(c.id)).map((c) => s.lineOf(c, isHiddenCell(c) ? "hidden" : state, null, null))
+  // Null: a file with no times holds a take nobody has measured, which Play
+  // only plays line by line, with no layout. There is nothing to list yet.
+  if (!played) return { timing: "recordings", clips: [], lines: notPlaced(), totalSec: 0, originSec: 0, unmeasured: s.unmeasured }
+
+  const prog = played.programme
+  const raws: RawClip[] = []
+  for (const slot of prog.slots) {
+    const cell = byId.get(slot.cellId)
+    if (!cell) continue
+    // The line's own take on the main track: whole, to its own end — where
+    // the line after it was pulled back over it, it plays on under that one.
+    if (slot.targetWindow && mainTrack) {
+      const refs = resolveTargetPieces(cell)
+      if (slot.targetPieces) {
+        slot.targetPieces.forEach((p, i) => {
+          const url = cell.attachments?.[p.audioId]?.url
+          if (!url) return
+          raws.push({
+            cell, track: mainTrack, audioId: p.audioId, url,
+            window: { start: p.start, end: p.end }, startSec: slot.startSec + p.atSec,
+            piece: i + 1, pieces: slot.targetPieces!.length,
+          })
+        })
+      } else if (refs[0]?.url) {
+        raws.push({
+          cell, track: mainTrack, audioId: refs[0].audioId, url: refs[0].url,
+          window: slot.targetWindow, startSec: slot.startSec + (slot.targetLeadSec ?? 0),
+        })
+      }
+    }
+    // E5: the original, on a line nobody recorded. Play plays it under a
+    // recorded line too when both speakers are on; a delivery does not.
+    const recorded = slot.targetLenSec > 0 || Boolean(slot.layers?.some((l) => l.setsLength))
+    if (args.includeOriginal && slot.sourceWindow && !recorded && !played.hiddenCellIds.has(slot.cellId)) {
+      const src = sourceClipAudioForCell(cell)
+      if (src?.url) raws.push({ cell, track: null, audioId: src.audioId, url: src.url, window: slot.sourceWindow, startSec: slot.startSec })
+    }
+  }
+  // The takes on every other track, exactly as the transport schedules them.
+  // Its `tail` entries are the ends of main takes already listed whole above.
+  for (const layer of buildLayerSchedule(prog, cells).layers) {
+    if (layer.tail) continue
+    const track = trackBySlot.get(layer.slot)
+    if (!track) continue
+    const pieces = resolveTargetPieces(layer.cell, layer.slot)
+    const at = pieces.findIndex((p) => p.audioId === layer.audioId)
+    raws.push({
+      cell: layer.cell, track, audioId: layer.audioId, url: layer.url, window: layer.window, startSec: layer.startSec,
+      ...(pieces.length > 1 && at >= 0 ? { piece: at + 1, pieces: pieces.length } : {}),
+    })
+  }
+
+  // E7 and E4: only the lines asked for, only the tracks asked for.
+  const kept = raws
+    .filter((r) => s.asked(r.cell.id) && s.exported(r.track?.slot ?? ORIGINAL_SLOT))
+    .sort((a, b) => a.startSec - b.startSec)
+  const spans = kept.map((r) => ({ start: r.startSec, end: r.startSec + (r.window.end - r.window.start) }))
+  const maxLen = spans.reduce((m, sp) => Math.max(m, sp.end - sp.start), 0)
+
+  // E6: a line with nothing to play is left out and the lines after it close
+  // up — unless it is kept as silence of its timeline length. "Nothing to
+  // play" is asked of the export itself, the way Play asks it of the file
+  // (`slotHasNothingToPlay`): nothing of its own, and nothing from another
+  // line sounding over it. A hidden line is always stepped over, as in Play.
+  const lines: AsHeardLine[] = []
+  const shiftByCell = new Map<string, number>()
+  let removedSec = 0
+  let endSec = 0
+  for (const slot of prog.slots) {
+    const cell = byId.get(slot.cellId)
+    if (!cell) continue
+    const sharedWith = shared.get(cell.id)
+    let state: AsHeardLineState
+    if (played.hiddenCellIds.has(cell.id)) state = "hidden"
+    else if (!s.asked(cell.id)) state = "not-asked"
+    else if (soundsIn(spans, maxLen, slot.startSec, slot.startSec + slot.slotLenSec)) state = "plays"
+    else if (sharedWith && [...sharedWith.keys()].some((sl) => s.exported(sl))) state = "shared"
+    else state = args.keepSilentLines ? "silent" : "left-out"
+    if (state === "plays" || state === "silent") {
+      const startSec = slot.startSec - removedSec
+      shiftByCell.set(cell.id, removedSec)
+      lines.push(s.lineOf(cell, state, startSec, startSec + slot.slotLenSec))
+      endSec = Math.max(endSec, startSec + slot.slotLenSec)
+    } else {
+      removedSec += slot.slotLenSec
+      const first = state === "shared" ? [...sharedWith!.values()][0] : undefined
+      lines.push(s.lineOf(cell, state, null, null, first))
+    }
+  }
+  // A clip moves with its own line.
+  const clips = kept
+    .map((r) => s.finishClip(r, r.startSec - (shiftByCell.get(r.cell.id) ?? 0)))
+    .sort((a, b) => a.startSec - b.startSec)
+  // A line that shares the recording of the line before it sits where that
+  // recording does.
+  for (const line of lines) {
+    if (line.state !== "shared" || !line.sharedWith) continue
+    const over = clips.find((c) => c.cellId === line.sharedWith && !c.original)
+    if (over) {
+      line.startSec = over.startSec
+      line.endSec = over.endSec
+    }
+  }
+  const totalSec = clips.reduce((t, c) => Math.max(t, c.endSec), endSec)
+  return { timing: "recordings", clips, lines: [...lines, ...notPlaced()], totalSec, originSec: 0, unmeasured: s.unmeasured }
+}
+
+// ── Following the source ────────────────────────────────────────────────────
+
+function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Shared): AsHeardList {
+  const tracks = args.tracks
+  // The file's clock: every line with times, in time order. A line with no
+  // times has no place on it.
+  const timed = shown
+    .filter((c) => hasTiming(c))
+    .sort((a, b) => (a.startTime as number) - (b.startTime as number))
+  const shared = sharedTakes(timed, tracks)
+
+  const raws: RawClip[] = []
+  for (const cell of timed) {
+    if (isHiddenCell(cell) || !s.asked(cell.id)) continue
+    let recorded = false
+    for (const track of tracks) {
+      const pieces = resolveTargetPieces(cell, slotArg(track.slot))
+      if (pieces.length > 0 && !track.layer) recorded = true
+      if (!s.exported(track.slot) || shared.get(cell.id)?.has(track.slot)) continue
+      // The place-readers the planner asks: where the take's sound starts on
+      // the file's clock, and the window of the recording it plays.
+      pieces.forEach((piece, i) => {
+        const att = cell.attachments?.[piece.audioId]
+        const geom = targetChipGeom(cell, att)
+        const effMs = effectiveAttachmentDurationMs(att)
+        if (!geom || effMs == null || !piece.url) return
+        raws.push({
+          cell, track, audioId: piece.audioId, url: piece.url,
+          window: { start: geom.trimStartSec, end: geom.trimStartSec + effMs / 1000 },
+          startSec: geom.start,
+          ...(pieces.length > 1 ? { piece: i + 1, pieces: pieces.length } : {}),
+        })
+      })
+    }
+    // E5: the original, on a line nobody recorded: its own section of the
+    // imported recording, at its own time.
+    if (args.includeOriginal && !recorded && s.exported(ORIGINAL_SLOT)) {
+      const src = sourceClipAudioForCell(cell)
+      const start = cell.startTime as number
+      const end = cell.endTime as number
+      if (src?.url && end > start) raws.push({ cell, track: null, audioId: src.audioId, url: src.url, window: { start, end }, startSec: start })
+    }
+  }
+  raws.sort((a, b) => a.startSec - b.startSec)
+  const spans = raws.map((r) => ({ start: r.startSec, end: r.startSec + (r.window.end - r.window.start) }))
+  const maxLen = spans.reduce((m, sp) => Math.max(m, sp.end - sp.start), 0)
+
+  // E7: a whole file starts at 0:00 of its clock, so it drops under the film.
+  // A part of one (a chapter, some lines) starts with its first line, or with
+  // the first of their takes when one leads its line.
+  const askedLines = timed.filter((c) => !isHiddenCell(c) && s.asked(c.id))
+  const whole = !args.lineIds
+  const originSec = whole
+    ? 0
+    : Math.max(0, Math.min(
+        askedLines.reduce((m, c) => Math.min(m, c.startTime as number), Infinity),
+        spans.reduce((m, sp) => Math.min(m, sp.start), Infinity),
+      ))
+  const origin = Number.isFinite(originSec) ? originSec : 0
+
+  const clips = raws.map((r) => s.finishClip(r, r.startSec - origin))
+  const placed = new Set(timed.map((c) => c.id))
+  const lines: AsHeardLine[] = []
+  let endSec = 0
+  for (const cell of timed) {
+    if (isHiddenCell(cell)) {
+      lines.push(s.lineOf(cell, "hidden", null, null))
+      continue
+    }
+    if (!s.asked(cell.id)) {
+      lines.push(s.lineOf(cell, "not-asked", null, null))
+      continue
+    }
+    const start = (cell.startTime as number) - origin
+    const end = (cell.endTime as number) - origin
+    const sharedWith = shared.get(cell.id)
+    const state: AsHeardLineState = soundsIn(spans, maxLen, cell.startTime as number, cell.endTime as number)
+      ? "plays"
+      : sharedWith && [...sharedWith.keys()].some((sl) => s.exported(sl)) ? "shared" : "silent"
+    // E6: the clock is fixed, so a line with nothing to play is silence.
+    lines.push(s.lineOf(cell, state, start, end, state === "shared" ? [...sharedWith!.values()][0] : undefined))
+    endSec = Math.max(endSec, end)
+  }
+  for (const cell of shown) {
+    if (!placed.has(cell.id)) lines.push(s.lineOf(cell, isHiddenCell(cell) ? "hidden" : "no-place", null, null))
+  }
+  const clockEnd = whole && args.clockLengthSec != null && Number.isFinite(args.clockLengthSec) ? args.clockLengthSec : 0
+  const totalSec = clips.reduce((t, c) => Math.max(t, c.endSec), Math.max(endSec, clockEnd))
+  return { timing: "source", clips, lines, totalSec, originSec: origin, unmeasured: s.unmeasured }
+}
+
+/** The lines of a list that would export a recording nobody has approved, on
+ *  the tracks the list was made for. */
+export function unapprovedLineIds(list: AsHeardList): string[] {
+  const ids = new Set<string>()
+  for (const clip of list.clips) if (clip.approved === false) ids.add(clip.cellId)
+  return [...ids]
+}

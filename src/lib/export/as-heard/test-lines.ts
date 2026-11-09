@@ -140,3 +140,73 @@ export function withGeneratedVoice(cell: CellData, ms: number): CellData {
     },
   }
 }
+
+// ── Fake audio: stored bytes that name a recording, and a decoder that knows
+// how long each one is and what it sounds like ───────────────────────────────
+
+export interface FakeRecording {
+  /** Seconds of audio, at 48 kHz. */
+  sec: number
+  /** Every sample's value — or, for a recording whose parts must be told
+   *  apart, the value of each second. */
+  level: number | readonly number[]
+  /** Stored bytes are not decodable (a missing or broken file). */
+  broken?: boolean
+}
+
+/** A fake store of recordings, by the `audioId.ext` their url names. */
+export function fakeAudio(recordings: Record<string, FakeRecording>): {
+  fetchBytes: (args: { projectId: string; fileId: string; audioId: string; ext: string }) => Promise<Uint8Array>
+  decode: (bytes: Uint8Array) => Promise<Float32Array>
+  fetched: string[]
+  decoded: string[]
+} {
+  const names = Object.keys(recordings)
+  const fetched: string[] = []
+  const decoded: string[] = []
+  return {
+    fetched,
+    decoded,
+    fetchBytes: async ({ audioId, ext }) => {
+      const name = `${audioId}.${ext}`
+      const at = names.indexOf(name)
+      if (at < 0) throw new Error(`no such recording: ${name}`)
+      fetched.push(name)
+      // "Stored bytes": a marker and which recording this is.
+      return new Uint8Array([0xfa, at & 0xff, at >> 8])
+    },
+    decode: async (bytes) => {
+      const name = names[bytes[1] | (bytes[2] << 8)]
+      const rec = recordings[name]
+      decoded.push(name)
+      if (rec.broken) throw new Error("Unable to decode audio data")
+      const out = new Float32Array(Math.round(rec.sec * 48000))
+      if (typeof rec.level === "number") out.fill(rec.level)
+      else for (let i = 0; i < out.length; i++) out[i] = rec.level[Math.min(rec.level.length - 1, Math.floor(i / 48000))]
+      return out
+    },
+  }
+}
+
+/** The samples of a 16-bit mono WAV, as fractions of full scale. */
+export async function wavSamples(blob: Blob): Promise<{ at: (sec: number) => number; seconds: number; samples: number }> {
+  const buf = await blob.arrayBuffer()
+  const view = new DataView(buf)
+  // Find `data` (a clip's WAV carries a `bext` chunk ahead of it).
+  let at = 12
+  while (at + 8 <= buf.byteLength) {
+    const id = String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
+    const size = view.getUint32(at + 4, true)
+    if (id === "data") {
+      const start = at + 8
+      const samples = Math.floor(Math.min(size, buf.byteLength - start) / 2)
+      return {
+        samples,
+        seconds: samples / 48000,
+        at: (sec) => view.getInt16(start + Math.min(samples - 1, Math.round(sec * 48000)) * 2, true) / 32767,
+      }
+    }
+    at += 8 + size + (size % 2)
+  }
+  throw new Error("not a WAV with a data chunk")
+}

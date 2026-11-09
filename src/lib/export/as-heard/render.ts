@@ -1,0 +1,338 @@
+// AQU-2488 (Sam, Nov 9): turning the list's clips into sound, WITHOUT ever
+// holding a long export in memory.
+//
+// An hour of audio is about 690 MB as decoded 48 kHz floats and 345 MB as the
+// 16-bit samples that get written, so a 3.5-hour book cannot sit on the heap,
+// as one array or as a cache of its decoded takes. The rules (AQU-1862's, from
+// the organization's export, now for every export):
+//
+//   1. A recording is decoded ONCE, when the first clip that plays it is
+//      needed. Every clip of the list that plays it is cut from it there and
+//      then — its window, at its volume and fades — quantised to 16-bit and
+//      handed to blob storage, which the browser keeps on disk. The decoded
+//      floats are dropped before anything else is decoded.
+//   2. A file is assembled as a list of blob parts: silence in reusable
+//      chunks, a clip that sounds alone as a slice of its own blob (never
+//      read), and only the stretches where clips sound over one another read
+//      back, a few seconds at a time, summed and held at full scale.
+//
+// `peakPcmBytes` reports what a run really held, so the bound is a number the
+// tests assert and a browser check can record.
+
+import { parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { TARGET_RATE } from "@/lib/audio/decode-mono"
+import { toPcm16 } from "@/lib/audio/wav-encode"
+import { applyClipLevelPcm } from "@/lib/export/clip-level"
+import type { AsHeardClip } from "./list"
+
+/** How the export reads audio. Injected: Web Audio is browser-only, and tests
+ *  pass fakes. */
+export interface AsHeardIo {
+  projectId: string
+  /** Fetch one stored recording's bytes (cache-first in production). */
+  fetchBytes: (args: { projectId: string; fileId: string; audioId: string; ext: string }) => Promise<Uint8Array>
+  /** Decode bytes to mono PCM at 48 kHz (production: decodeToMono48k). */
+  decode: (bytes: Uint8Array) => Promise<Float32Array>
+  signal?: AbortSignal
+}
+
+export interface SkippedClip {
+  cellId: string
+  audioId: string
+  reason: string
+}
+
+/** A clip's sound, ready to write: 16-bit samples in blob storage. */
+export interface ReadyClip {
+  blob: Blob
+  samples: number
+}
+
+/** Silence is written in chunks of this many samples (about 5.5 s) cut from
+ *  one reusable buffer; a stem is mostly silence. */
+export const SILENCE_CHUNK_SAMPLES = 1 << 18
+
+/** How many recordings ahead of the one being written are fetched. Bytes
+ *  only: decoding ahead would hold several recordings' floats at once. */
+const FETCH_AHEAD = 4
+
+export function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw (signal.reason as unknown) ?? new DOMException("Aborted", "AbortError")
+}
+
+export function samplesOf(sec: number): number {
+  return Math.round(sec * TARGET_RATE)
+}
+
+/** Append `samples` of silence to `parts`. */
+export function pushSilence(parts: Blob[], samples: number): void {
+  if (samples <= 0) return
+  const zeros = new Int16Array(Math.min(samples, SILENCE_CHUNK_SAMPLES))
+  let left = samples
+  while (left > 0) {
+    const n = Math.min(left, zeros.length)
+    parts.push(new Blob([n === zeros.length ? zeros : zeros.subarray(0, n)]))
+    left -= n
+  }
+}
+
+interface Recording {
+  key: string
+  fileId: string
+  audioId: string
+  ext: string
+  /** A generated voice stored as webm keeps a lossless WAV beside it. */
+  preferWav: boolean
+  /** The clips (by index) that play it and have not been read yet. */
+  uses: number[]
+  bytes?: Promise<{ bytes: Uint8Array; ext: string }>
+  cut?: Promise<void>
+}
+
+/**
+ * The clips of one export, each decoded when first needed and kept in blob
+ * storage until it has been written.
+ */
+export class ClipStore {
+  readonly skipped: SkippedClip[] = []
+  peakPcmBytes = 0
+  private livePcmBytes = 0
+  private readonly recordings = new Map<string, Recording>()
+  private readonly recordingOf: (Recording | null)[] = []
+  private readonly ready = new Map<number, ReadyClip | null>()
+  private readonly order: Recording[] = []
+
+  private readonly clips: readonly AsHeardClip[]
+  private readonly io: AsHeardIo
+
+  constructor(clips: readonly AsHeardClip[], io: AsHeardIo) {
+    this.clips = clips
+    this.io = io
+    clips.forEach((clip, i) => {
+      // A withheld clip is never read: it is silence, or no file.
+      if (clip.withheld) {
+        this.recordingOf.push(null)
+        return
+      }
+      const parsed = parseFrontierAudioUrl(clip.url)
+      if (!parsed) {
+        this.recordingOf.push(null)
+        this.ready.set(i, null)
+        this.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: "unsupported audio URL (legacy clip)" })
+        return
+      }
+      const key = `${clip.fileId}\u0000${parsed.audioId}.${parsed.ext}`
+      let rec = this.recordings.get(key)
+      if (!rec) {
+        rec = { key, fileId: clip.fileId, audioId: parsed.audioId, ext: parsed.ext, preferWav: clip.generated && parsed.ext === "webm", uses: [] }
+        this.recordings.set(key, rec)
+        this.order.push(rec)
+      }
+      rec.uses.push(i)
+      this.recordingOf.push(rec)
+    })
+  }
+
+  private retain(bytes: number): void {
+    this.livePcmBytes += bytes
+    if (this.livePcmBytes > this.peakPcmBytes) this.peakPcmBytes = this.livePcmBytes
+  }
+
+  private release(bytes: number): void {
+    this.livePcmBytes -= bytes
+  }
+
+  /** The stored bytes of a clip's recording, as they were saved (the lossless
+   *  copy of a generated voice where there is one). */
+  storedBytes(index: number): Promise<{ bytes: Uint8Array; ext: string }> | null {
+    const rec = this.recordingOf[index]
+    if (!rec) return null
+    rec.bytes ??= (async () => {
+      if (rec.preferWav) {
+        const wav = await this.io
+          .fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: "wav" })
+          .catch(() => null)
+        if (wav && wav.length > 0) return { bytes: wav, ext: "wav" }
+      }
+      const bytes = await this.io.fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: rec.ext })
+      return { bytes, ext: rec.ext }
+    })()
+    // Awaited where it is used; this only keeps a failure that is still
+    // queued from being reported as unhandled.
+    rec.bytes.catch(() => {})
+    return rec.bytes
+  }
+
+  /** Start fetching the recordings the clips after `index` will need. */
+  private fetchAhead(index: number): void {
+    const rec = this.recordingOf[index]
+    const at = rec ? this.order.indexOf(rec) : -1
+    for (let k = at + 1; k <= at + FETCH_AHEAD && k < this.order.length; k++) {
+      const next = this.order[k]
+      if (!next.cut && next.uses.length > 0) void this.storedBytes(next.uses[0])
+    }
+  }
+
+  private fail(rec: Recording, reason: string): void {
+    for (const i of rec.uses) {
+      this.ready.set(i, null)
+      this.skipped.push({ cellId: this.clips[i].cellId, audioId: this.clips[i].audioId, reason })
+    }
+  }
+
+  /** Decode a recording and cut every clip that plays it. */
+  private cut(rec: Recording): Promise<void> {
+    rec.cut ??= (async () => {
+      let pcm: Float32Array | null = null
+      try {
+        const stored = await this.storedBytes(rec.uses[0])!
+        // The compressed bytes are not needed again once decoded.
+        rec.bytes = undefined
+        pcm = stored.bytes.length > 0 ? await this.io.decode(stored.bytes) : null
+      } catch (err) {
+        rec.bytes = undefined
+        this.fail(rec, `audio failed: ${err instanceof Error ? err.message : String(err)}`)
+        return
+      }
+      if (!pcm || pcm.length === 0) {
+        this.fail(rec, "empty audio clip")
+        return
+      }
+      this.retain(pcm.length * 4)
+      for (const i of [...rec.uses]) {
+        const clip = this.clips[i]
+        const start = Math.min(pcm.length, Math.max(0, samplesOf(clip.window.start)))
+        // A take with no tail trim sounds to the recording's own end; the list
+        // only knows that end from the length somebody stored.
+        const end = clip.openEnd ? pcm.length : Math.min(pcm.length, Math.max(start, samplesOf(clip.window.end)))
+        // The kept part at its volume and fades, as the timeline plays it.
+        const kept = applyClipLevelPcm(pcm.subarray(start, end), TARGET_RATE, clip)
+        const quantised = toPcm16(kept)
+        this.retain(quantised.byteLength)
+        this.ready.set(i, { blob: new Blob([quantised]), samples: quantised.length })
+        this.release(quantised.byteLength)
+      }
+      this.release(pcm.length * 4)
+    })()
+    return rec.cut
+  }
+
+  /** A clip's sound; null when it could not be read (and `skipped` says why)
+   *  or was withheld. */
+  async get(index: number): Promise<ReadyClip | null> {
+    throwIfAborted(this.io.signal)
+    if (this.ready.has(index)) return this.ready.get(index) ?? null
+    const rec = this.recordingOf[index]
+    if (!rec) return null
+    this.fetchAhead(index)
+    await this.cut(rec)
+    return this.ready.get(index) ?? null
+  }
+
+  /** The clip has been written (or will not be): let go of its blob, and of
+   *  its recording's stored bytes once no clip still needs them. */
+  drop(index: number): void {
+    const rec = this.recordingOf[index]
+    if (!rec) return
+    // Kept as "read" (null) so a second ask never decodes again.
+    this.ready.set(index, null)
+    rec.uses = rec.uses.filter((i) => i !== index)
+    if (rec.uses.length === 0) rec.bytes = undefined
+  }
+
+  /** Was this clip read? False for one withheld, or one that failed. */
+  wasRead(index: number): boolean {
+    const clip = this.clips[index]
+    return !clip.withheld && !this.skipped.some((s) => s.cellId === clip.cellId && s.audioId === clip.audioId)
+  }
+}
+
+export interface MixClip {
+  /** Its place in the store. */
+  index: number
+  /** Where it starts on the file being written, in samples (may be < 0: its
+   *  head is cut at 0:00). */
+  at: number
+  /** How long the list says it sounds, in samples. */
+  samples: number
+}
+
+async function readPcm16(blob: Blob, from: number, count: number): Promise<Int16Array> {
+  if (count <= 0) return new Int16Array(0)
+  const buf = await blob.slice(from * 2, (from + count) * 2).arrayBuffer()
+  return new Int16Array(buf, 0, Math.floor(buf.byteLength / 2))
+}
+
+/**
+ * The clips laid on `totalSamples` of silence, each at its place, as 16-bit
+ * blob parts to join. Where several sound at once they are summed and held at
+ * full scale, as a mixer does: no ducking, no cutting off (AQU-2432, rule 7).
+ */
+export async function mixParts(
+  clips: readonly MixClip[],
+  totalSamples: number,
+  store: ClipStore,
+  opts: { onClip?: () => void; signal?: AbortSignal; keep?: boolean } = {},
+): Promise<Blob[]> {
+  const parts: Blob[] = []
+  // Each clip's span on the file, clamped to it.
+  const spans = clips
+    .map((c) => ({ ...c, from: Math.max(0, c.at), to: Math.min(totalSamples, c.at + c.samples) }))
+    .filter((c) => c.to > c.from)
+    .sort((a, b) => a.from - b.from)
+  const edges = [...new Set([0, totalSamples, ...spans.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b)
+  let next = 0
+  let active: typeof spans = []
+  for (let e = 0; e + 1 < edges.length; e++) {
+    throwIfAborted(opts.signal)
+    const from = edges[e]
+    const to = edges[e + 1]
+    // Clips that ended are finished with; clips that start here come in.
+    for (const c of active) {
+      if (c.to <= from) {
+        if (!opts.keep) store.drop(c.index)
+        opts.onClip?.()
+      }
+    }
+    active = active.filter((c) => c.to > from)
+    while (next < spans.length && spans[next].from <= from) active.push(spans[next++])
+
+    const sounding: { clip: (typeof spans)[number]; ready: ReadyClip }[] = []
+    for (const c of active) {
+      const ready = await store.get(c.index)
+      if (ready) sounding.push({ clip: c, ready })
+    }
+    if (sounding.length === 0) {
+      pushSilence(parts, to - from)
+      continue
+    }
+    if (sounding.length === 1) {
+      // Alone: a slice of its own blob, never read. Past the end of what was
+      // decoded (a recording shorter than its stored length), silence.
+      const { clip, ready } = sounding[0]
+      const offset = from - clip.at
+      const have = Math.max(0, Math.min(to - from, ready.samples - offset))
+      if (have > 0) parts.push(ready.blob.slice(offset * 2, (offset + have) * 2))
+      pushSilence(parts, to - from - have)
+      continue
+    }
+    // Several at once: read back a few seconds at a time and sum.
+    for (let at = from; at < to; at += SILENCE_CHUNK_SAMPLES) {
+      const n = Math.min(SILENCE_CHUNK_SAMPLES, to - at)
+      const sum = new Int32Array(n)
+      for (const { clip, ready } of sounding) {
+        const offset = at - clip.at
+        const pcm = await readPcm16(ready.blob, offset, Math.max(0, Math.min(n, ready.samples - offset)))
+        for (let k = 0; k < pcm.length; k++) sum[k] += pcm[k]
+      }
+      const out = new Int16Array(n)
+      for (let k = 0; k < n; k++) out[k] = sum[k] > 32767 ? 32767 : sum[k] < -32768 ? -32768 : sum[k]
+      parts.push(new Blob([out]))
+    }
+  }
+  for (const c of active) {
+    if (!opts.keep) store.drop(c.index)
+    opts.onClip?.()
+  }
+  return parts
+}

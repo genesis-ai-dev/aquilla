@@ -281,3 +281,85 @@ describe("openAudioEncoder: M4A", () => {
     expect(fake.log.encoderState()).toBe("closed")
   })
 })
+
+// AQU-2489 (review, Nov 9): a full disk is the failure most likely on a
+// multi-hour export, and it must reach the Export window with a code it can
+// word, on every path and at every stage of the file.
+describe("openAudioEncoder: when the file cannot be written", () => {
+  /** A sink that behaves like storage running out: its nth call fails the way
+   *  a browser's does, with a DOMException named QuotaExceededError. */
+  function fullDiskSink(failOn: { write?: number; patch?: number }) {
+    const inner = memorySink()
+    const quota = new DOMException("The quota has been exceeded.", "QuotaExceededError")
+    let writes = 0
+    let patches = 0
+    return {
+      quota,
+      async write(bytes: Parameters<typeof inner.write>[0]) {
+        writes += 1
+        if (writes === failOn.write) throw quota
+        inner.write(bytes)
+      },
+      async patch(position: number, bytes: Parameters<typeof inner.write>[0]) {
+        patches += 1
+        if (patches === failOn.patch) throw quota
+        inner.patch(position, bytes)
+      },
+    }
+  }
+
+  const writeFailed = (sink: { quota: DOMException }) => ({
+    name: "AudioFormatError",
+    code: "write-failed",
+    cause: sink.quota,
+  })
+
+  it("WAV: storage running out part-way is 'write-failed', with the browser's own error kept as the cause", async () => {
+    const sink = fullDiskSink({ write: 3 })
+    const file = await openAudioEncoder("wav-24-48k-stereo", sink)
+    await file.write([noise(4800, 1)])
+    const refused = await file.write([noise(4800, 2)]).catch((e: unknown) => e)
+    expect(refused).toMatchObject(writeFailed(sink))
+    expect((refused as Error).message).toMatch(/could not be written/)
+    expect((refused as Error).message).toMatch(/quota has been exceeded/)
+    // The file is finished with: it cannot be closed as if it were whole.
+    await expect(file.close()).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  it("WAV: the same when the very first bytes fail, and when going back to fill in the sizes fails", async () => {
+    const atOpen = fullDiskSink({ write: 1 })
+    await expect(openAudioEncoder("wav-16-48k-mono", atOpen)).rejects.toMatchObject(writeFailed(atOpen))
+    const atClose = fullDiskSink({ patch: 1 })
+    const file = await openAudioEncoder("wav-16-48k-mono", atClose)
+    await file.write([noise(4800)])
+    await expect(file.close()).rejects.toMatchObject(writeFailed(atClose))
+  })
+
+  it("M4A: storage running out is 'write-failed' too, not an encoder failure and not a bare error", async () => {
+    // Sink writes on this path: the opening boxes, then the audio in batches,
+    // then the index. The second is the first batch of audio.
+    const sink = fullDiskSink({ write: 2 })
+    const file = await openAudioEncoder("m4a-48k-mono", sink, { codecs: fakeAudioCodecs().codecs })
+    const outcome = await (async () => {
+      for (let i = 0; i < 10; i += 1) await file.write([noise(4800, i)])
+      return file.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject(writeFailed(sink))
+    file.abort()
+
+    const atOpen = fullDiskSink({ write: 1 })
+    await expect(
+      openAudioEncoder("m4a-48k-mono", atOpen, { codecs: fakeAudioCodecs().codecs }),
+    ).rejects.toMatchObject(writeFailed(atOpen))
+  })
+
+  it("a sink that throws straight away (not through a promise) is reported the same way", async () => {
+    const sink = memorySink()
+    const file = await openAudioEncoder("wav-16-48k-mono", sink)
+    const boom = new Error("drive unplugged")
+    sink.write = () => {
+      throw boom
+    }
+    await expect(file.write([noise(100)])).rejects.toMatchObject({ code: "write-failed", cause: boom })
+  })
+})

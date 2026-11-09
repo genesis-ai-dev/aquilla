@@ -74,6 +74,41 @@ export interface AudioFileEncoder {
 const BLOCK_FRAMES = 16_384
 
 /**
+ * AQU-2489 (review, Nov 9): every byte goes to the caller's sink through
+ * this, so a sink that fails (a full disk, a storage quota, an unplugged
+ * drive) reaches the exporter as "write-failed" with the sink's own error as
+ * its cause, on both paths and at every stage: the first bytes, the audio,
+ * and the sizes filled in at close. Before this it came up as the browser's
+ * raw error with no code, which the Export window had no words for.
+ */
+function reportingSink(sink: ByteSink): ByteSink {
+  const writeFailed = (error: unknown): AudioFormatError =>
+    error instanceof AudioFormatError
+      ? error
+      : new AudioFormatError(
+          "write-failed",
+          `audio-format: the file could not be written: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        )
+  return {
+    async write(bytes) {
+      try {
+        await sink.write(bytes)
+      } catch (error) {
+        throw writeFailed(error)
+      }
+    },
+    async patch(position, bytes) {
+      try {
+        await sink.patch(position, bytes)
+      } catch (error) {
+        throw writeFailed(error)
+      }
+    },
+  }
+}
+
+/**
  * The longest file a format can hold, in seconds, so an exporter that knows
  * its length can refuse before it starts instead of an hour in. Exact for WAV
  * (the 4 GB limit of its size fields). For M4A it is the lower of 4 GB at the
@@ -94,14 +129,16 @@ export function maxAudioSeconds(format: AudioFileFormat | string, options: { bro
  * Start writing an audio file to `sink`.
  *
  * Rejects with an `AudioFormatError` whose code is "cannot-write" when this
- * browser has no encoder for the format; nothing has been written then.
+ * browser has no encoder for the format; nothing has been written then. From
+ * here on, a sink that fails rejects with the code "write-failed".
  */
 export async function openAudioEncoder(
   format: AudioFileFormat | string,
-  sink: ByteSink,
+  target: ByteSink,
   options: AudioEncoderOptions = {},
 ): Promise<AudioFileEncoder> {
   const fileFormat = resolveAudioFormat(format)
+  const sink = reportingSink(target)
   const inputRate = options.inputSampleRate ?? TARGET_RATE
   const outputRate = fileFormat.sampleRate
 

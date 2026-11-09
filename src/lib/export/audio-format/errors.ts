@@ -13,12 +13,18 @@ export type AudioFormatErrorCode =
   | "encode-failed"
   /** The caller broke the contract: wrong channel count, write after close. */
   | "bad-input"
+  /** AQU-2489 (review, Nov 9): the file itself could not be written: the disk
+   *  or the browser's storage is full, the drive went away, the stream was
+   *  closed. The sink's own error (a `QuotaExceededError`, say) is kept as
+   *  `cause`, so a caller can word "out of space" apart from the rest. The
+   *  bytes already on the sink are an unfinished file to throw away. */
+  | "write-failed"
 
 export class AudioFormatError extends Error {
   readonly code: AudioFormatErrorCode
 
-  constructor(code: AudioFormatErrorCode, message: string) {
-    super(message)
+  constructor(code: AudioFormatErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options)
     this.name = "AudioFormatError"
     this.code = code
   }

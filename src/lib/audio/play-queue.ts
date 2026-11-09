@@ -28,6 +28,7 @@ import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, setMixerVolume } from "./mixer"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
 import { isHiddenCell } from "@/lib/cells/hidden"
+import { isHandheldDevice } from "@/lib/platform"
 
 export type { QueueForFile }
 
@@ -357,8 +358,8 @@ let currentSeq = 0
 // start. Round 7: a bounded POOL instead of a single element — an overlong
 // dub rings to its natural end WHILE the next one starts on time ("both
 // sound"; the timeline draws the same overlap). Entries die at their natural
-// end, at their trim end-stop, on error, on eviction (oldest, at the cap),
-// or when their cell re-fires (replacement — no echo).
+// end, at their trim end-stop, on error, on eviction (oldest, at the player
+// ceiling — AQU-2471), or when their cell re-fires (replacement — no echo).
 
 interface OverlayEntry {
   cellId: string
@@ -401,9 +402,24 @@ interface OverlayEntry {
 }
 
 const overlayPool: OverlayEntry[] = []
-/** Realistic dialogue overlap is ≤2; one slack slot. Oldest-evicted. PER TRACK
- *  since stage 3 — see `overlayCapacity`. */
-const MAX_OVERLAYS_PER_TRACK = 3
+
+/**
+ * AQU-2471 (Sam, Nov 9): players are made as clips need them — one when a clip
+ * starts, dropped when it ends — with no per-track allowance. Three per track
+ * assumed dialogue (two voices overlapping, one slack); effects, footsteps and
+ * several tracks over each other blew through it, and a clip due with no
+ * player free came in late or not at all.
+ *
+ * The only limit left is a SAFETY CEILING, because browsers start pausing or
+ * refusing audio players somewhere in the dozens, and phones and iPads far
+ * sooner than computers. Past it the rule that held at the old cap still
+ * holds: the clips already playing carry on, a layer that comes due waits for
+ * a player to come free, and a fired take pushes out the oldest layer first.
+ */
+const PLAYER_CEILING_COMPUTER = 32
+const PLAYER_CEILING_HANDHELD = 16
+/** Read once, on first use: what kind of device this is does not change. */
+let playerCeilingMemo: number | null = null
 
 /**
  * The target slots currently on screen, published by the timeline.
@@ -448,10 +464,16 @@ export function setQueueLayerTrackSlots(slots: readonly string[]): void {
   if (timingMode === "audioFirst" && progIndex >= 0 && activeContext) updateQueueCells(activeContext.cells)
 }
 
-/** Three slots per sounding track. With one track this is the 3 that shipped;
- *  with N it is what stops N tracks evicting each other on every line. */
-function overlayCapacity(): number {
-  return MAX_OVERLAYS_PER_TRACK * Math.max(1, targetSlots.length)
+/** AQU-2471 (Sam, Nov 9): how many players may sound at once — 32 on a
+ *  computer, 16 on a phone or an iPad. Not per track: every track shares it. */
+function playerCeiling(): number {
+  playerCeilingMemo ??= isHandheldDevice() ? PLAYER_CEILING_HANDHELD : PLAYER_CEILING_COMPUTER
+  return playerCeilingMemo
+}
+
+/** @internal — tests change the device and read the ceiling again. */
+export function __resetPlayerCeilingForTests(): void {
+  playerCeilingMemo = null
 }
 
 /** The (cell, slot) pairs currently sounding. A cell alone is not enough: two
@@ -1251,12 +1273,13 @@ function progLayersSync(atSec: number): void {
     else if (!playing && !el.paused) el.pause()
   }
   if (playing) {
-    // At the pool's cap a due layer waits for a player to come free rather
+    // At the player ceiling a due layer waits for a player to come free rather
     // than taking one: firing it would push out another due layer, which the
     // next beat would fire again, round and round every 60 ms. The earliest
     // keep theirs (a music bed under the effects starts first); a waiting one
-    // joins at its place when one ends.
-    let room = overlayCapacity() - overlayPool.length
+    // joins at its place when one ends. AQU-2471 (Sam, Nov 9): the ceiling is
+    // a safety limit (playerCeiling), no longer three players per track.
+    let room = playerCeiling() - overlayPool.length
     for (const l of due.values()) {
       if (room <= 0) break
       if (progLayerFailed.has(layerKey(l))) continue
@@ -2938,9 +2961,10 @@ function executeFire(
     e.cellId === plan.cellId && e.slot === plan.slot && (plan.layer ? e.layer != null && e.audioId === plan.audioId : !e.layer),
   )
   if (prior) removeOverlayEntry(prior)
-  // Bounded pool: evict the OLDEST ringing dub at the cap — a layer before a
-  // line's own take, which the programme transport clocks the line by.
-  while (overlayPool.length >= overlayCapacity()) removeOverlayEntry(overlayPool.find((e) => e.layer) ?? overlayPool[0])
+  // At the player ceiling (AQU-2471: a safety limit, not a per-track
+  // allowance) evict the OLDEST ringing dub — a layer before a line's own
+  // take, which the programme transport clocks the line by.
+  while (overlayPool.length >= playerCeiling()) removeOverlayEntry(overlayPool.find((e) => e.layer) ?? overlayPool[0])
   const entry: OverlayEntry = {
     cellId: plan.cellId,
     slot: plan.slot,

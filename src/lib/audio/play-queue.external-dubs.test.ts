@@ -25,6 +25,7 @@ import {
   getExternalDubsSnapshot,
   setQueueAudibility,
   planTargetOverlay,
+  __resetPlayerCeilingForTests,
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
@@ -335,6 +336,52 @@ describe("dubs driven by a linked picture", () => {
     tickExternalDubs(10.1)
     await settle()
     expect(poolIds()).toEqual([])
+  })
+})
+
+// AQU-2471 (Sam, Nov 9): players are made as clips need them. There used to be
+// three per track; now the only limit is a safety ceiling, 32 on a computer
+// and 16 on a phone or an iPad. Past it the rule that held at the old cap
+// holds: a take fired over a film pushes out the oldest one sounding.
+describe("many takes sounding at once (AQU-2471)", () => {
+  const takes = (n: number) => Array.from({ length: n }, (_, i) => line(`t${i}`, 10, 12, 5000))
+  const fireAll = async (n: number) => {
+    startExternalDubs(ctxFor(takes(n)))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(10.1)
+    await settle()
+  }
+  const sounding = () => FakeAudio.instances.filter((a) => !a.paused).length
+
+  afterEach(() => {
+    for (const key of ["userAgent", "maxTouchPoints"]) delete (navigator as unknown as Record<string, unknown>)[key]
+    __resetPlayerCeilingForTests()
+  })
+
+  it("every one sounds — there is no three-per-track limit", async () => {
+    await fireAll(20)
+    expect(poolIds()).toHaveLength(20)
+    expect(sounding()).toBe(20)
+  })
+
+  it("a computer stops at 32 players: the newest take pushes out the oldest", async () => {
+    await fireAll(40)
+    expect(poolIds()).toHaveLength(32)
+    expect(poolIds()).toContain("t39")
+    expect(poolIds()).not.toContain("t0")
+    expect(sounding()).toBe(32)
+  })
+
+  it("an iPad, which reports itself as a Mac, stops at 16", async () => {
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    })
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    __resetPlayerCeilingForTests()
+    await fireAll(20)
+    expect(poolIds()).toHaveLength(16)
+    expect(sounding()).toBe(16)
   })
 })
 

@@ -135,28 +135,43 @@ export function isMixed(el: HTMLMediaElement | null | undefined): boolean {
   return Boolean(el && routes.has(el))
 }
 
-/** The schedule for an element's take gain from where it is now. */
-function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
-  const p = r.clip.gain
-  const now = ctx.currentTime
+/**
+ * A take gain's schedule from one moment of its clip: at context time `now`
+ * the clip is at `pos`, moving at `rate` unless `paused`. Shared by a routed
+ * element (now = this instant) and, AQU-2471, a clip played from memory, whose
+ * `now` can be the moment still to come that it is scheduled to start at.
+ */
+export function scheduleClipLevel(
+  p: AudioParam,
+  at: { now: number; pos: number; rate: number; paused: boolean; muted: boolean },
+  l: ClipLevel | null,
+): void {
+  const { now, pos } = at
   p.cancelScheduledValues(now)
-  if (el.muted) {
+  if (at.muted) {
     p.setValueAtTime(0, now)
     return
   }
-  const l = r.level
   if (!l) {
     p.setValueAtTime(1, now)
     return
   }
-  const pos = el.currentTime
-  const rate = el.playbackRate || 1
+  const rate = at.rate || 1
   p.setValueAtTime(levelAt(pos, l), now)
-  if (el.paused) return
+  if (at.paused) return
   const keys = [l.startSec, l.startSec + l.fadeInSec, ...(l.endSec != null ? [l.endSec - l.fadeOutSec, l.endSec] : [])]
     .filter((k) => k > pos)
     .sort((a, b) => a - b)
   for (const k of keys) p.linearRampToValueAtTime(levelAt(k, l), now + (k - pos) / rate)
+}
+
+/** The schedule for an element's take gain from where it is now. */
+function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
+  scheduleClipLevel(
+    r.clip.gain,
+    { now: ctx.currentTime, pos: el.currentTime, rate: el.playbackRate || 1, paused: el.paused, muted: el.muted },
+    r.level,
+  )
 }
 
 /**

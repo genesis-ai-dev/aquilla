@@ -470,20 +470,23 @@ describe("a line's own take that stops short, under another track's take (AQU-22
 })
 
 describe("more layers sounding at once than the players allow (AQU-2252)", () => {
-  // Eight lines of 0.1 s, each with a 3 s take on Track 1, a layer: at 0.75 s
-  // all eight are sounding, over the six players two tracks get.
-  const book = () =>
-    Array.from({ length: 8 }, (_, i) => line(`b${i + 1}`, 100, { durationMs: 3000, targetOffsetMs: 0 }))
+  // AQU-2471 (Sam, Nov 9): no more three players per track, only a safety
+  // ceiling of 32 on a computer. Forty lines of 0.1 s, each with a 6 s take on
+  // Track 1, a layer: at 3.95 s all forty are sounding, over the 32 players —
+  // one of them the last line's own take.
+  const book = (n: number) =>
+    Array.from({ length: n }, (_, i) => line(`b${i + 1}`, 100, { durationMs: 6000, targetOffsetMs: 0 }))
   const layerPlayers = () => FakeAudio.instances.filter((a) => a.src.endsWith("-track.webm"))
 
   beforeEach(() => setQueueLayerTrackSlots([TRACK]))
 
-  it("the ones sounding keep sounding; the rest wait instead of pushing each other out", async () => {
-    startQueueAtTime(ctxFor(book()), 0.75)
+  it("past the ceiling the ones sounding keep sounding; the rest wait instead of pushing each other out", async () => {
+    startQueueAtTime(ctxFor(book(40)), 3.95)
     await settle()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b8" })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b40" })
     const sounding = trackEntries().map((e) => e.cellId)
-    expect(sounding.length).toBeGreaterThan(0)
+    // Every player the ceiling allows is used: 32, less the line's own take.
+    expect(sounding).toHaveLength(31)
     const made = layerPlayers().length
     await wait(320) // five boundary checks
     await settle()
@@ -492,5 +495,13 @@ describe("more layers sounding at once than the players allow (AQU-2252)", () =>
     expect(trackEntries().map((e) => e.cellId)).toEqual(sounding)
     // The earliest ones sound (a music bed under the effects starts first).
     expect(sounding).toContain("b1")
+    expect(sounding).not.toContain("b40")
+  })
+
+  it("eight at once all sound, more than the old three per track allowed", async () => {
+    startQueueAtTime(ctxFor(book(8)), 0.75)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b8" })
+    expect(trackEntries().map((e) => e.cellId).sort()).toEqual(["b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8"])
   })
 })

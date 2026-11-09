@@ -7,7 +7,9 @@ export type AudioFormatErrorCode =
   /** This browser has no encoder for the format (M4A in Firefox, on Linux, or
    *  in Safari before 26). Nothing was written. */
   | "cannot-write"
-  /** The file would pass the format's size limit (4 GB for both containers). */
+  /** The file would pass the format's size limit (4 GB for both containers).
+   *  AQU-2489 (review, Nov 9): the file cannot be finished after this and is
+   *  to be discarded; `maxAudioSeconds` is the check to make before starting. */
   | "too-large"
   /** The browser's encoder failed part-way. */
   | "encode-failed"

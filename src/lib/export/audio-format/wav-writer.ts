@@ -186,7 +186,11 @@ export async function openWavWriter(
       if (count === 0) return
       if (frames + count > maxFrames) {
         // Refused before a byte of this chunk is written, so the file is still
-        // whole up to here: close() will finish it as a valid, shorter WAV.
+        // whole up to here: THIS writer's close() would finish it as a valid,
+        // shorter WAV. AQU-2489 (review, Nov 9): that is not what an exporter
+        // gets. `openAudioEncoder` fails the file on any refused write and
+        // will not close it, so there the file is to be discarded (see
+        // `maxAudioSeconds`, which is how an exporter avoids getting here).
         throw new AudioFormatError(
           "too-large",
           `audio-format: a WAV cannot be larger than 4 GB; this format holds at most ${maxFrames} frames`,

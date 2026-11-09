@@ -167,6 +167,15 @@ function reportingSink(sink: ByteSink, cancelled: () => boolean): ByteSink {
  * (the 4 GB limit of its size fields). For M4A it is the lower of 4 GB at the
  * stated bit rate and the roughly 24 hours its index can count; the encoder
  * decides the real size, so treat that one as approximate.
+ *
+ * AQU-2489 (review, Nov 9): ASK THIS BEFORE STARTING. It is the only way to
+ * keep a too-long export from being lost: a file that runs into the limit
+ * while it is being written cannot be closed. The write that would cross it
+ * rejects with "too-large", the file is failed from then on (close() refuses
+ * it), and what is on the sink is an unfinished file whose sizes were never
+ * filled in. Discard it; there is no shorter good file to keep. Compare the
+ * planned length in seconds, at the file's own rate, with what this returns
+ * (pass `broadcastStamp: true` if the WAV will carry one).
  */
 export function maxAudioSeconds(format: AudioFileFormat | string, options: { broadcastStamp?: boolean } = {}): number {
   const f = resolveAudioFormat(format)
@@ -277,6 +286,16 @@ export async function openAudioEncoder(
     if (stateNow() === "aborted") return cancelledError()
     state = "failed"
     writer.abort?.()
+    // AQU-2489 (review, Nov 9): the size limit, said in full. Through this
+    // door a file that hits it cannot be closed, so the refusal must not
+    // leave a caller thinking a shorter file can still be saved.
+    if (error instanceof AudioFormatError && error.code === "too-large") {
+      return new AudioFormatError(
+        "too-large",
+        `${error.message}. The file cannot be finished: discard it. Check the planned length against maxAudioSeconds() before starting.`,
+        { cause: error },
+      )
+    }
     return error
   }
 

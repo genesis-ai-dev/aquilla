@@ -269,6 +269,43 @@ describe("openAudioEncoder: the rules of use", () => {
     file.abort()
   })
 
+  // AQU-2489 (review, Nov 9): a file that runs into the limit is not a
+  // shorter good file: it cannot be closed. The refusal has to say so, and
+  // point at the check that avoids it.
+  it("a file that hits the size limit cannot be finished: the refusal says to discard it, and close refuses", async () => {
+    const wav = await openAudioEncoder("wav-16-48k-mono", memorySink(), { sizeLimit: 36 + 2000 })
+    await wav.write([noise(900)])
+    const refused = await wav.write([noise(200)]).catch((e: unknown) => e)
+    expect(refused).toMatchObject({ name: "AudioFormatError", code: "too-large" })
+    expect((refused as Error).message).toMatch(/cannot be finished: discard it/)
+    expect((refused as Error).message).toMatch(/maxAudioSeconds/)
+    const closed = await wav.close().catch((e: unknown) => e)
+    expect(closed).toMatchObject({ code: "bad-input" })
+    expect((closed as Error).message).toMatch(/discard/)
+
+    const m4a = await openAudioEncoder("m4a-48k-mono", memorySink(), { codecs: fakeAudioCodecs().codecs, sizeLimit: 36 + 40 })
+    const outcome = await (async () => {
+      for (let i = 0; i < 20; i += 1) await m4a.write([noise(4800, i)])
+      return m4a.close()
+    })().catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ name: "AudioFormatError", code: "too-large" })
+    expect((outcome as Error).message).toMatch(/cannot be finished: discard it/)
+    await expect(m4a.close()).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  it("asked first, maxAudioSeconds says whether a planned length fits, to the frame", async () => {
+    // 1000 frames of room: a 1000-frame file closes, and 1001 would not.
+    const options = { sizeLimit: 36 + 2000 }
+    const fits = await openAudioEncoder("wav-16-48k-mono", memorySink(), options)
+    await fits.write([noise(1000)])
+    expect((await fits.close()).frames).toBe(1000)
+    const over = await openAudioEncoder("wav-16-48k-mono", memorySink(), options)
+    await expect(over.write([noise(1001)])).rejects.toMatchObject({ code: "too-large" })
+    // The real limits, for the longest and the shortest WAV on offer.
+    expect(Math.floor(maxAudioSeconds("wav-16-48k-mono") * 48000)).toBe(Math.floor((0xffff_ffff - 36) / 2))
+    expect(Math.floor(maxAudioSeconds("wav-24-48k-stereo") * 48000)).toBe(Math.floor((0xffff_ffff - 36) / 6))
+  })
+
   it("every format can hold the 3.5-hour mix, and says how much more", () => {
     for (const info of AUDIO_FORMATS) expect(maxAudioSeconds(info.id) / 3600).toBeGreaterThan(3.5)
     expect(maxAudioSeconds("wav-16-48k-mono") / 3600).toBeCloseTo(12.43, 2)

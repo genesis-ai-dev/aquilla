@@ -4,7 +4,9 @@
 //                                          whether this browser can write each
 //   openAudioEncoder(format, sink, opts?)  → { write(channels), close(), abort() }
 //   createBlobSink() / fileStreamSink(s)   where the bytes go
-//   maxAudioSeconds(format)                the longest file a format can hold
+//   maxAudioSeconds(format)                the longest file a format can hold:
+//                                          ask BEFORE starting, a file that
+//                                          hits the limit cannot be finished
 //   AudioFormatError                       every refusal, with a code
 //
 // Everything else in this folder is how those are made.

@@ -202,14 +202,58 @@ describe("openAudioEncoder: the rules of use", () => {
     await expect(ragged.write([noise(10), noise(11)])).rejects.toMatchObject({ code: "bad-input" })
   })
 
-  it("refuses a write started before the last one finished, and anything after close", async () => {
+  it("refuses anything after close", async () => {
     const file = await openAudioEncoder("wav-16-44k-mono", memorySink())
-    const first = file.write([noise(40_000)])
-    await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
-    await first
+    await file.write([noise(40_000)])
     await file.close()
     await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
     await expect(file.close()).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  // AQU-2489 (review, Nov 9): writes fired without waiting for each one used
+  // to drop the extra chunks and still close as a good, shorter file.
+  it.each(["wav-16-48k-mono", "m4a-48k-mono"])(
+    "%s: three writes fired without waiting never pass as a finished file",
+    async (id) => {
+      const sink = memorySink()
+      const file = await openAudioEncoder(id, sink, { codecs: fakeAudioCodecs().codecs })
+      const results = await Promise.allSettled([
+        file.write([noise(1000, 1)]),
+        file.write([noise(1000, 2)]),
+        file.write([noise(1000, 3)]),
+      ])
+      // The two that overlapped are refused, as before...
+      expect(results[1]).toMatchObject({ status: "rejected", reason: { name: "AudioFormatError", code: "bad-input" } })
+      expect(results[2]).toMatchObject({ status: "rejected", reason: { name: "AudioFormatError", code: "bad-input" } })
+      // ...and now the file is failed for good: the write that was going is
+      // refused too, and close cannot hand back a file with a third of its audio.
+      expect(results[0]).toMatchObject({ status: "rejected", reason: { code: "bad-input" } })
+      const closed = await file.close().catch((e: unknown) => e)
+      expect(closed).toMatchObject({ name: "AudioFormatError", code: "bad-input" })
+      expect((closed as Error).message).toMatch(/discard/)
+      await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+      file.abort()
+    },
+  )
+
+  it("an overlapping write stops the one in flight: no more of a failed file is written", async () => {
+    const sink = memorySink()
+    const file = await openAudioEncoder("wav-16-48k-mono", sink)
+    // Three working blocks' worth; the overlap arrives during the first.
+    const first = file.write([noise(40_000)])
+    await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+    await expect(first).rejects.toMatchObject({ code: "bad-input" })
+    expect(sink.bytes().length).toBe(44 + 16_384 * 2)
+    // The sizes were never filled in: nothing on the sink claims to be whole.
+    expect(new DataView(sink.bytes().buffer).getUint32(4, true)).toBe(0xffff_ffff)
+  })
+
+  it("a write that arrives while close is finishing fails the file too: close does not report success", async () => {
+    const file = await openAudioEncoder("wav-16-44k-mono", memorySink())
+    await file.write([noise(4800)])
+    const closing = file.close()
+    await expect(file.write([noise(10)])).rejects.toMatchObject({ code: "bad-input" })
+    await expect(closing).rejects.toMatchObject({ code: "bad-input" })
   })
 
   it("an unknown format id is refused by name", async () => {

@@ -61,6 +61,9 @@ export interface AudioFileEncoder {
    * on both sides); two are taken as left and right (a mono file gets their
    * average). The count must stay the same for the whole file. Wait for each
    * write before the next; the arrays are the caller's again once it resolves.
+   * A write started before the last call finished fails the whole file (it,
+   * the call in flight and close() all reject with "bad-input"): its audio
+   * would be missing, and a short file must never pass as a finished one.
    */
   write(channels: readonly Float32Array[]): Promise<void>
   /** Finish the file. Nothing is valid on the sink until this resolves. */
@@ -197,14 +200,32 @@ export async function openAudioEncoder(
     return [...block]
   }
 
+  const overlapped = (): AudioFormatError =>
+    new AudioFormatError(
+      "bad-input",
+      "audio-format: write() called before the last call finished, so audio was dropped; the file cannot be finished: discard it",
+    )
+
   return {
     format: fileFormat,
 
     async write(channels) {
       if (state === "busy") {
-        throw new AudioFormatError("bad-input", "audio-format: write() called before the last write finished")
+        // AQU-2489 (review, Nov 9): a write that arrives while another call is
+        // still going was refused and nothing else: its audio was dropped, the
+        // rest of the file carried on, and close() handed back a good, shorter
+        // file. Now the overlap fails the file: this write, the call in
+        // flight and close() all reject, so a missed `await` cannot ship an
+        // export with part of its audio.
+        state = "failed"
+        throw overlapped()
       }
-      if (state !== "open") throw new AudioFormatError("bad-input", "audio-format: write after close or after an error")
+      if (state !== "open") {
+        throw new AudioFormatError(
+          "bad-input",
+          "audio-format: write after close or after an error; a file that failed cannot be finished: discard it",
+        )
+      }
       if (inputChannels === 0) begin(channels.length)
       if (channels.length !== inputChannels) {
         throw new AudioFormatError("bad-input", "audio-format: the number of channels changed part-way through a file")
@@ -217,11 +238,15 @@ export async function openAudioEncoder(
       state = "busy"
       try {
         for (let from = 0; from < count; from += BLOCK_FRAMES) {
+          // Looked at before every block: once the file has been failed from
+          // outside, no more of this chunk goes to the sink.
+          if (state !== "busy") throw overlapped()
           const to = Math.min(count, from + BLOCK_FRAMES)
           const streams = toStreams(channels.map((c) => c.subarray(from, to)))
           const out = inputRate === outputRate ? streams : streams.map((s, i) => resamplers[i]!.process(s))
           if (out[0]!.length > 0) await writer.write(out)
         }
+        if (state !== "busy") throw overlapped()
         inputFrames += count
         state = "open"
       } catch (error) {
@@ -232,7 +257,10 @@ export async function openAudioEncoder(
 
     async close() {
       if (state !== "open") {
-        throw new AudioFormatError("bad-input", "audio-format: close() on a file that is busy, closed or failed")
+        throw new AudioFormatError(
+          "bad-input",
+          "audio-format: close() on a file that is busy, closed or failed; a file that failed cannot be finished: discard it",
+        )
       }
       state = "busy"
       try {
@@ -241,6 +269,9 @@ export async function openAudioEncoder(
           if (tail[0]!.length > 0) await writer.write(tail)
         }
         const { byteLength } = await writer.close()
+        // A write that arrived while this was finishing was dropped: the file
+        // on the sink is not what the caller meant, so it is not a success.
+        if (state !== "busy") throw overlapped()
         state = "closed"
         const frames = resampledLength(inputFrames, inputRate, outputRate)
         return { frames, durationSeconds: frames / outputRate, byteLength }

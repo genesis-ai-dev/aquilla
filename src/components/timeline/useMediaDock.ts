@@ -109,6 +109,10 @@ export interface UseMediaDockInput {
   left: DockLeftPanel
   /** Blur whatever is being edited before the text goes out of sight. */
   onBeforeHideText?: () => void
+  /** AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+   *  whole view, so its keys stand down: they rearranged a view nobody could
+   *  see, and ⌘⇧F went to full screen here instead of to the search. */
+  covered?: boolean
 }
 
 /** Which region a DOM node belongs to, from the `data-media-region` on each. */
@@ -150,7 +154,7 @@ function moveKeepingScroll(root: HTMLElement, into: HTMLElement): void {
 }
 
 export function useMediaDock(input: UseMediaDockInput) {
-  const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText } = input
+  const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText, covered = false } = input
   const presence = useMemo(() => ({ film: filmPresent }), [filmPresent])
 
   const [layout, setLayout] = useState<DockLayout>(() => readStoredDock(fileId) ?? startDockLayout())
@@ -663,7 +667,8 @@ export function useMediaDock(input: UseMediaDockInput) {
   const keys = useRef({ toggleFull, fold, restore, show, canRestore, fullRegion })
   keys.current = { toggleFull, fold, restore, show, canRestore, fullRegion }
   useEffect(() => {
-    if (!timelineStacked) return
+    // AQU-2341 (review, Nov 9): no keys while the search results cover the view.
+    if (!timelineStacked || covered) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const mod = e.metaKey || e.ctrlKey
@@ -699,7 +704,7 @@ export function useMediaDock(input: UseMediaDockInput) {
     // also fire in the media view, where ⌘⇧F is full screen.
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
-  }, [timelineStacked])
+  }, [timelineStacked, covered])
 
   // ——— The console seam, in the shape of __aqQueueState: what the browser
   // pass reads, and how the next Safari-only bug gets diagnosed.

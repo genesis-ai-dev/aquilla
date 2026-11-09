@@ -422,7 +422,7 @@ import { FileChapterToolbar, type FileChapterToolbarProps } from "./FileChapterT
 import { runDeterministicCheck, type CheckRunResult } from "@/lib/check/deterministic-check"
 import { useBibleChecks } from "@/hooks/useBibleChecks"
 import { SearchDockPanel } from "./SearchDockPanel"
-import { SearchResultsView } from "./search/SearchResultsView"
+import { SearchResultsView, UnderSearchResults } from "./search/SearchResultsView"
 import { LeftDock } from "./LeftDock"
 import { useWorkspaceDockTabs } from "@/hooks/useWorkspaceDockTabs"
 import { useFileFilterFocus } from "@/hooks/useFileFilterFocus"
@@ -14237,6 +14237,8 @@ export function ProjectWorkspace() {
     filmPresent: filmShown,
     start: mediaStart,
     left: dockLeft,
+    // AQU-2341 (review, Nov 9): under the search results its keys stand down.
+    covered: searchExpandedQuery !== null,
     // A hidden text panel stays mounted (frozen, or a tab behind the film), so
     // a cell being edited would keep focus and keep taking keystrokes out of
     // sight. Blurring runs the editor's real path: TipTap commits the text,
@@ -18011,7 +18013,13 @@ export function ProjectWorkspace() {
         ) : cellAreaState.kind === "ready" ? (
           // FRO-309: relative wrapper so the search-expanded overlay can cover the editor
           <div className="relative flex h-full w-full flex-col">
+            {/* AQU-2341 (review, Nov 9): everything the expanded results cover
+                is inert while they do, so neither the focus nor a key reaches
+                a view nobody can see. Two stretches, because the results (and
+                the drafting pill over them) sit between and stay live. */}
+            <UnderSearchResults covered={searchExpandedQuery !== null}>
             <ExtensionsBar choice={extensionEditorChoice} />
+            </UnderSearchResults>
             {/* FRO-309: Expanded search results overlay */}
             {searchExpandedQuery !== null && (
               <div className="absolute inset-0 z-20 bg-background">
@@ -18039,6 +18047,7 @@ export function ProjectWorkspace() {
                 canControl={currentRoleLevel >= ROLE.CONTRIBUTOR}
               />
             )}
+            <UnderSearchResults covered={searchExpandedQuery !== null}>
             {timelineStacked && activeFile && project ? (
               // Media redesign, layout: ONE 40 px bar for the whole view, in
               // two groups (canvas board 55, option E). Left: the timeline's
@@ -18151,6 +18160,8 @@ export function ProjectWorkspace() {
                   >
                   <TimelineEditor
                     cells={timelineCells}
+                    // AQU-2341 (review, Nov 9): under the search results its keys stand down.
+                    covered={searchExpandedQuery !== null}
                     // AQU-1758: a book's text has no times to drag it to.
                     sequenceOrdered={!activeFileTimeOrdered}
                     showSources={filmAndSourcesOn}
@@ -18681,6 +18692,7 @@ export function ProjectWorkspace() {
                 onClose={() => setFootnoteViewMode("off")}
               />
             )}
+            </UnderSearchResults>
           </div>
         ) : (
           <CellAreaPlaceholder

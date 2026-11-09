@@ -9,7 +9,7 @@
  * jumpToCellId (same mechanism as comments/anchor scrolling).
  */
 
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import { X, FileText, ChevronRight, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/page"
@@ -58,6 +58,25 @@ function highlightSnippet(text: string, query: string): React.ReactNode {
       </mark>
       {text.slice(best.start + best.len)}
     </>
+  )
+}
+
+/**
+ * AQU-2341 (review, Nov 9): what the expanded results are drawn over. The
+ * view underneath stays mounted, so while it is covered nothing in it may take
+ * the focus or a click: Tab used to walk on from the last result into the
+ * hidden view's buttons, where Enter pressed them unseen.
+ *
+ * `contents` gives this no box of its own: the view is laid out and stacked
+ * exactly as it was without it. Keys heard on the window (the timeline's
+ * Space, B and S, the layout's shortcuts) do not pass through here, so those
+ * listeners are told separately that they are covered.
+ */
+export function UnderSearchResults({ covered, children }: { covered: boolean; children: ReactNode }) {
+  return (
+    <div className="contents" inert={covered || undefined}>
+      {children}
+    </div>
   )
 }
 

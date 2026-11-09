@@ -3,7 +3,9 @@
  */
 import { describe, it, expect, vi } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
-import { SearchResultsView } from "./SearchResultsView"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { SearchResultsView, UnderSearchResults } from "./SearchResultsView"
 import type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
 
 function makeResult(overrides: Partial<WorkspaceSearchResult> = {}): WorkspaceSearchResult {
@@ -150,5 +152,68 @@ describe("SearchResultsView", () => {
     expect(resultButtons.length).toBeGreaterThanOrEqual(2)
     fireEvent.click(resultButtons[1])
     expect(onJump).toHaveBeenCalledTimes(1)
+  })
+})
+
+// AQU-2341 (review, Nov 9): the expanded results are drawn over the view the
+// reader was in, which stays mounted underneath. Covered, nothing in it may
+// take the focus or a key: Tab walked on into its hidden buttons, and in the
+// media view Space started playback and S cut a take out of sight.
+describe("what the expanded search results cover (AQU-2341)", () => {
+  it("is inert while covered, and live again after", () => {
+    const view = (covered: boolean) => (
+      <UnderSearchResults covered={covered}>
+        <button type="button">Play</button>
+      </UnderSearchResults>
+    )
+    const { rerender } = render(view(true))
+    expect(screen.getByText("Play").closest("[inert]")).not.toBeNull()
+    rerender(view(false))
+    expect(screen.getByText("Play").closest("[inert]")).toBeNull()
+  })
+
+  it("adds no box of its own, so the view under it is laid out as before", () => {
+    render(
+      <UnderSearchResults covered={false}>
+        <button type="button">Play</button>
+      </UnderSearchResults>,
+    )
+    expect(screen.getByText("Play").parentElement?.className).toBe("contents")
+  })
+
+  describe("in the workspace", () => {
+    const source = readFileSync(join(__dirname, "..", "ProjectWorkspace.tsx"), "utf8")
+    const OPEN = "<UnderSearchResults covered={searchExpandedQuery !== null}>"
+    const CLOSE = "</UnderSearchResults>"
+    /** Is the first appearance of `marker` inside a covered stretch? */
+    const covered = (marker: string): boolean => {
+      const at = source.indexOf(marker)
+      expect(at, marker).toBeGreaterThan(-1)
+      const opened = source.lastIndexOf(OPEN, at)
+      return opened !== -1 && source.indexOf(CLOSE, opened) > at
+    }
+
+    it("covers every part of the view: the bars, the body, the playback strip and the footnotes", () => {
+      for (const part of [
+        "<ExtensionsBar choice=",
+        "<MediaTopBar",
+        "<div className={MEDIA_VIEW_BODY_CLASS}>",
+        'variant="strip"',
+        "<FootnotesTray",
+      ]) {
+        expect(covered(part), part).toBe(true)
+      }
+    })
+
+    it("leaves the results themselves live", () => {
+      expect(covered("<SearchResultsView")).toBe(false)
+    })
+
+    it("tells the timeline and the layout, whose keys are heard on the window, to stand down", () => {
+      const timeline = source.slice(source.indexOf("<TimelineEditor"))
+      expect(timeline.slice(0, timeline.indexOf("/>"))).toContain("covered={searchExpandedQuery !== null}")
+      const dock = source.slice(source.indexOf("const dock = useMediaDock({"))
+      expect(dock.slice(0, dock.indexOf("\n  })"))).toContain("covered: searchExpandedQuery !== null,")
+    })
   })
 })

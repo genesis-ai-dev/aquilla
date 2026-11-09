@@ -303,6 +303,11 @@ export interface TimelineEditorProps {
    *  paused→resume, idle→start). The editor claims the app-wide audio
    *  shortcut while mounted so a last-played single cell can't steal Space. */
   onTogglePlay?(): void
+  /** AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+   *  whole view. The timeline stays mounted underneath and hears its keys on
+   *  the window, so out of sight they stand down: Space and ⌘/Ctrl+Enter (the
+   *  transport), B and S (the blade and the split). */
+  covered?: boolean
   /** When provided, shows a "Link video" control that opens the workspace's
    *  link dialog. The dialog lives up there because the video pane offers the
    *  same action from its could-not-load state. */
@@ -1290,6 +1295,7 @@ export function TimelineEditor({
   voteStateFor,
   onHistoryResult,
   onTogglePlay,
+  covered = false,
   onRequestLinkVideo,
   film,
   onAddLine,
@@ -2077,9 +2083,15 @@ export function TimelineEditor({
   onTogglePlayRef.current = onTogglePlay
   const onSeekToTimeRef = useRef(onSeekToTime)
   onSeekToTimeRef.current = onSeekToTime
+  // AQU-2341 (review, Nov 9): covered by the search results, no key acts here.
+  // The claim on Space is kept, so the playback strip and the last-played
+  // clip stay stood down too: nothing plays out of sight.
+  const coveredRef = useRef(covered)
+  coveredRef.current = covered
   useEffect(() => {
     const releaseOverride = pushAudioShortcutOverride()
     const onKeyDown = (e: KeyboardEvent) => {
+      if (coveredRef.current) return
       if (isInEditableContext(e.target)) return
       // SUB-52: the timeline holds this claim for as long as it is mounted,
       // and the recording modal opens on top of it without unmounting it —
@@ -2805,6 +2817,8 @@ export function TimelineEditor({
   useEffect(() => {
     if (!canCut) return
     function onKeyDown(event: KeyboardEvent) {
+      // AQU-2341 (review, Nov 9): S cut the selected take under the search results.
+      if (coveredRef.current) return
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTextEntryTarget(event.target)) return
       if (event.key === "b" || event.key === "B") {

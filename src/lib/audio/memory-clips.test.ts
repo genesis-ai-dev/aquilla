@@ -143,3 +143,31 @@ describe("what is never decoded, or never kept (review finding 10)", () => {
     expect(decodes).toBe(1)
   })
 })
+
+// AQU-2471 (browser pass, Nov 9): the mixer's peak guard needs a moment of
+// running before it passes a sound at full level (mixer.test.ts says why). It
+// used to be made with the first clip that played, a tenth of a second before
+// that clip's first sample. It is made when the first clip is DECODED, seconds
+// ahead of its start, so it is settled and guarding by then.
+describe("the mixer is made when the first clip is decoded, ahead of its start (AQU-2471)", () => {
+  it("decoding a clip ahead makes the mixer's peak guard", async () => {
+    let guards = 0
+    const node = () => ({ gain: { value: 1 }, connect() {} })
+    vi.stubGlobal("AudioContext", function AC(this: unknown) {
+      return Object.assign(new FakeCtx(), {
+        createGain: node,
+        createDynamicsCompressor: () => {
+          guards++
+          const p = () => ({ value: 0 })
+          return { ...node(), threshold: p(), knee: p(), ratio: p(), attack: p(), release: p() }
+        },
+      })
+    } as unknown as typeof AudioContext)
+    sizesMb = [1]
+    const pending = decode("a", 0)
+    // Before the bytes have even been fetched.
+    expect(guards).toBe(1)
+    await pending
+    expect(guards).toBe(1)
+  })
+})

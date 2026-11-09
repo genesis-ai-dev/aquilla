@@ -74,6 +74,57 @@ interface Route {
   level: ClipLevel | null
 }
 
+/** The peak guard's attack: fast, so a raised take or two overlapping never clip. */
+const GUARD_ATTACK_SEC = 0.003
+/**
+ * AQU-2471 (browser pass, Nov 9): how long a newly made peak guard is given to
+ * settle. See `settleGuard`. Measured against the real engine (an offline
+ * render): 80 ms is enough; this leaves it room.
+ */
+const GUARD_SETTLE_SEC = 0.15
+/** The guard's attack while it settles: the slowest the node allows. */
+const GUARD_SETTLING_ATTACK_SEC = 1
+
+/**
+ * AQU-2471 (browser pass, Nov 9): the first clip after a quiet stretch faded in
+ * — its first 10 ms at 32% of its level, a tenth of a second to reach full.
+ *
+ * The cause is the peak guard. A compressor's level detector starts CLOSED (at
+ * zero) and opens over about a tenth of a second of running; and a browser does
+ * not run a compressor at all while nothing is feeding it, once the context is
+ * more than a second or two old. The guard is made when the first sound needs
+ * the mixer, so on a context that had already run a while (Play pressed 1.5 s
+ * or more before the first clip from memory) it had never run when that clip's
+ * first sample arrived, and opened ON the clip. A player through the mixer hid
+ * it: it feeds the guard from the moment it is routed, long before it sounds.
+ *
+ * So a guard is run from the moment it is made, on digital silence, and while
+ * its detector opens its attack is held slow: the detector's climb from zero
+ * then pulls nothing down, and a sound that starts with the guard — the worst
+ * case — is at full level from its first sample (within 0.06 dB, with no step).
+ * After GUARD_SETTLE_SEC the attack is fast again and it guards as before.
+ * Both are timed on the context's clock, so a context that is asleep when the
+ * guard is made settles it when it wakes.
+ */
+function settleGuard(ctx: AudioContext, guard: DynamicsCompressorNode): void {
+  const now = ctx.currentTime
+  if (typeof guard.attack.setValueAtTime === "function") {
+    guard.attack.setValueAtTime(GUARD_SETTLING_ATTACK_SEC, now)
+    guard.attack.setValueAtTime(GUARD_ATTACK_SEC, now + GUARD_SETTLE_SEC)
+  }
+  if (typeof ctx.createBuffer !== "function" || typeof ctx.createBufferSource !== "function") return
+  try {
+    const rate = ctx.sampleRate || 48000
+    const silence = ctx.createBufferSource()
+    // A new buffer is all zeros. Twice the settle time: it must not run out first.
+    silence.buffer = ctx.createBuffer(1, Math.ceil(rate * GUARD_SETTLE_SEC * 2), rate)
+    silence.connect(guard)
+    silence.start(now)
+  } catch {
+    // It plays, as it did: only the very first sound may come in soft.
+  }
+}
+
 let graph: Graph | null = null
 let masterVolume = 1
 const trackDb = new Map<string, number>()
@@ -93,7 +144,7 @@ function ensureGraph(): Graph | null {
     guard.threshold.value = -1
     guard.knee.value = 0
     guard.ratio.value = 20
-    guard.attack.value = 0.003
+    guard.attack.value = GUARD_ATTACK_SEC
     guard.release.value = 0.1
   }
   const master = ctx.createGain()
@@ -101,6 +152,7 @@ function ensureGraph(): Graph | null {
   if (guard) {
     master.connect(guard)
     guard.connect(ctx.destination)
+    settleGuard(ctx, guard)
   } else {
     master.connect(ctx.destination)
   }

@@ -200,6 +200,10 @@ export function decodeClipAhead(
     refused.set(key, Infinity)
     return Promise.resolve(null)
   }
+  // AQU-2471 (browser pass, Nov 9): the mixer is made now, seconds ahead of the
+  // clip, not with its first sample: its peak guard needs a moment of running
+  // before it guards (mixer.ts, `settleGuard`), and has it long before then.
+  mixerInput()
   const task = (async (): Promise<AudioBuffer | null> => {
     let bytes: Uint8Array | null
     try {

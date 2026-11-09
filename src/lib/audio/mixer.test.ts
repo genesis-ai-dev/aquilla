@@ -46,6 +46,86 @@ describe("a take's level", () => {
   })
 })
 
+// AQU-2471 (browser pass, Nov 9): the first clip after a quiet stretch faded in
+// over a tenth of a second (its first 10 ms at 32% of its level). The cause is
+// the peak guard: a compressor's detector starts closed, and a compressor made
+// on a context that has already run a while is not run at all until its first
+// sound arrives — which it then opens on. Shown against the real engine with an
+// offline render (no device): a guard made 3 s into a context gives 0.33 0.49
+// 0.63 0.75 0.85 … of the level in 10 ms steps; run on silence from the moment
+// it is made, with its attack held slow while it settles, it gives the full
+// level from the first sample, even for a sound that starts with it.
+describe("the peak guard is open before the first sound reaches it (AQU-2471)", () => {
+  type Scheduled = { value: number; time: number }
+  const param = (value: number) => {
+    const p = { value, scheduled: [] as Scheduled[], setValueAtTime(v: number, time: number) { p.scheduled.push({ value: v, time }); p.value = v } }
+    return p
+  }
+  function fakeContext(currentTime: number) {
+    const made = {
+      connections: [] as string[],
+      guard: null as null | { attack: ReturnType<typeof param> },
+      sources: [] as { buffer: { data: Float32Array; duration: number } | null; startedAt: number | null }[],
+    }
+    const node = (name: string) => ({ name, gain: param(1), connect: (to: { name?: string }) => made.connections.push(`${name}→${to.name ?? "?"}`) })
+    const ctx = {
+      state: "running",
+      currentTime,
+      sampleRate: 48000,
+      destination: { name: "out" },
+      resume: () => Promise.resolve(),
+      createGain: () => node("gain"),
+      createDynamicsCompressor: () => {
+        const g = { ...node("guard"), threshold: param(0), knee: param(0), ratio: param(0), attack: param(0), release: param(0) }
+        made.guard = g
+        return g
+      },
+      createBuffer: (_channels: number, length: number, rate: number) => {
+        const data = new Float32Array(length)
+        return { data, duration: length / rate }
+      },
+      createBufferSource: () => {
+        const s = { ...node("silence"), buffer: null as null | { data: Float32Array; duration: number }, startedAt: null as number | null, start(when: number) { s.startedAt = when } }
+        made.sources.push(s)
+        return s
+      },
+    }
+    vi.stubGlobal("AudioContext", function AC(this: unknown) { return ctx } as unknown as typeof AudioContext)
+    return made
+  }
+
+  it("a guard made on a context that has run a while is run on silence from that moment", () => {
+    const made = fakeContext(5)
+    expect(mixerInput()).not.toBeNull()
+    expect(made.sources).toHaveLength(1)
+    const silence = made.sources[0]
+    expect(made.connections).toContain("silence→guard")
+    expect(silence.startedAt).toBe(5)
+    // Digital silence, for as long as the guard takes to settle and more.
+    expect(silence.buffer!.data.every((v) => v === 0)).toBe(true)
+    expect(silence.buffer!.duration).toBeGreaterThanOrEqual(0.1)
+  })
+
+  it("its attack is held slow while it settles, so a sound that starts with it is not pulled down, then guards as before", () => {
+    const made = fakeContext(5)
+    mixerInput()
+    const attack = made.guard!.attack.scheduled
+    expect(attack[0]).toEqual({ value: 1, time: 5 })
+    expect(attack[1].value).toBe(0.003)
+    expect(attack[1].time).toBeGreaterThan(5.05)
+    expect(attack[1].time).toBeLessThanOrEqual(5.5)
+    // …and the silence lasts until then.
+    expect(5 + made.sources[0].buffer!.duration).toBeGreaterThanOrEqual(attack[1].time)
+  })
+
+  it("is made, and settling, once: asking again adds nothing", () => {
+    const made = fakeContext(5)
+    mixerInput()
+    mixerInput("recording")
+    expect(made.sources).toHaveLength(1)
+  })
+})
+
 describe("a take's level in an export", () => {
   it("raises, lowers and fades the kept part, and leaves a flat take alone", () => {
     const kept = new Float32Array(100).fill(0.5)

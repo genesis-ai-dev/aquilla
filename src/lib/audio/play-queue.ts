@@ -689,7 +689,8 @@ function soundingPlayerCount(): number {
  * (`dubStash`, two per track) and the next line's own take (`progPrefetch`).
  * A browser counts those too, and on an iPad with eight tracks they doubled
  * the ceiling. Sounding comes first: at the ceiling no player is made ready
- * (stockDub), and one already made gives way to a clip that is due
+ * (stockDub; browser pass, Nov 9: nor for the next line's take —
+ * progPrefetchNext), and one already made gives way to a clip that is due
  * (makeRoomForPlayer) before any sounding clip is pushed out.
  */
 function playerCount(): number {
@@ -716,6 +717,34 @@ function makeRoomForPlayer(plan: FirePlan): void {
 /** The player the ceiling pushes out first: the oldest layer, then the oldest. */
 function oldestPlayer(): OverlayEntry | undefined {
   return overlayPool.find((e) => !e.memory && e.layer) ?? overlayPool.find((e) => !e.memory)
+}
+
+/**
+ * AQU-2471 (browser pass, Nov 9): room for the player a LINE'S OWN take is
+ * about to take, following the recordings. A line's own new take is never kept
+ * waiting by layers. Its own made-ready player (`adopting`) is a seat it
+ * already holds. Without one, at the ceiling, what gives way is first the
+ * players made ready for other clips — a head start, not sound — and then the
+ * oldest layer sounding on a player: a take on another track before an earlier
+ * line's own take that is ringing on under this one (AQU-2432), which is the
+ * last to go. So the ceiling holds here too; it used to be passed by one.
+ */
+function makeRoomForLineTake(adopting: boolean): void {
+  const full = () => playerCount() - (adopting ? 1 : 0) >= playerCeiling()
+  if (!full()) return
+  for (const key of [...dubStash.keys()]) {
+    disposeStashed(key)
+    if (!full()) return
+  }
+  // One made ready for some other take (the lines re-flowed since) is no use now.
+  if (!adopting) disposeProgPrefetch()
+  while (full()) {
+    const oldest =
+      overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
+      overlayPool.find((e) => !e.memory && e.layer)
+    if (!oldest) return
+    removeOverlayEntry(oldest)
+  }
 }
 
 function disposeAllOverlays(): void {
@@ -1438,6 +1467,12 @@ function progLayersSync(atSec: number): void {
     // (Review, Nov 9: the players made ready count against the ceiling too, but
     // one gives way to a due layer — makeRoomForPlayer — so they are no part
     // of what a due layer must wait for.)
+    // AQU-2471 (browser pass, Nov 9): …except the one made ready for the next
+    // LINE's own take, which keeps its seat so that take comes in on time. It
+    // is only ever made while a player is free (progPrefetchNext), so it can
+    // no longer be what takes each seat as it comes free: a waiting layer gets
+    // the first free player, the one that has waited longest first (`due` is
+    // soonest first), joined where the line is by then.
     let room = playerCeiling() - (playerCount() - dubStash.size)
     for (const l of due.values()) {
       if (progLayerFailed.has(layerKey(l))) continue
@@ -1457,6 +1492,10 @@ function progLayersSync(atSec: number): void {
       }
       executeFire(plan)
     }
+    // AQU-2471 (browser pass, Nov 9): the next line's take was not made ready
+    // because every player was in use. One is free now and no due layer wanted
+    // it (they were served just above): make it ready after all.
+    if (progPrefetchOwed && playerCount() < playerCeiling()) progPrefetchNext()
   }
   progStockLayers(atSec)
   progAimLayerTimer(atSec)
@@ -4279,8 +4318,16 @@ interface ProgPrefetch {
 }
 
 let progPrefetch: ProgPrefetch | null = null
+/**
+ * AQU-2471 (browser pass, Nov 9): the next line's take was due a made-ready
+ * player and did not get one, because every player the ceiling allows was in
+ * use. It is made as soon as one is free and no layer is waiting for it
+ * (progLayersSync); until then the take makes its own when its line opens.
+ */
+let progPrefetchOwed = false
 
 function disposeProgPrefetch(): void {
+  progPrefetchOwed = false
   const stash = progPrefetch
   if (!stash) return
   progPrefetch = null
@@ -4320,6 +4367,15 @@ function progPrefetchNext(): void {
     return // already stocked
   }
   disposeProgPrefetch()
+  // AQU-2471 (browser pass, Nov 9): a player made ready counts against the
+  // ceiling, so at the ceiling none is made — the rule the next takes on each
+  // track already follow (stockDub). One made anyway, a seventeenth of sixteen,
+  // then took every seat that came free, and the layers waiting for a player
+  // got in only at a later line change, or never (check 6b).
+  if (playerCount() >= playerCeiling()) {
+    progPrefetchOwed = true
+    return
+  }
   const stash: ProgPrefetch = {
     cellId: slot.cellId,
     audioId: target.audioId,
@@ -4387,6 +4443,26 @@ function progCueTarget(
   // deliberately single-track for now.
   const prior = progMainEntry(slot.cellId)
   if (prior) removeOverlayEntry(prior)
+  // Adoption: identity must match EXACTLY — updateQueueCells re-flows can
+  // swap the active take between stash time and now; a mismatch is discarded.
+  // FORTIFY: a stash whose element already errored (network blip while
+  // stocked) is dead weight — adopting it would park the gate for the full
+  // patience window; fall through to a fresh resolve instead.
+  const stash = progPrefetch
+  const adopt =
+    stash &&
+    stash.element &&
+    stash.element.error == null &&
+    stash.cellId === slot.cellId &&
+    stash.audioId === target.audioId &&
+    stash.url === target.url &&
+    stash.joinKey === progJoinKey(slot) &&
+    // A quality flip after stocking makes the stash the WRONG bytes — fall
+    // through to a fresh resolve, exactly like a take swap.
+    stash.quality === getAudioQualityPref()
+      ? stash
+      : null
+  makeRoomForLineTake(adopt != null)
   const entry: OverlayEntry = {
     cellId: slot.cellId,
     slot: RECORDING_SLOT,
@@ -4419,26 +4495,9 @@ function progCueTarget(
         },
   }
 
-  // Adoption: identity must match EXACTLY — updateQueueCells re-flows can
-  // swap the active take between stash time and now; a mismatch is discarded.
-  // FORTIFY: a stash whose element already errored (network blip while
-  // stocked) is dead weight — adopting it would park the gate for the full
-  // patience window; fall through to a fresh resolve instead.
-  const stash = progPrefetch
-  if (
-    stash &&
-    stash.element &&
-    stash.element.error == null &&
-    stash.cellId === slot.cellId &&
-    stash.audioId === target.audioId &&
-    stash.url === target.url &&
-    stash.joinKey === progJoinKey(slot) &&
-    // A quality flip after stocking makes the stash the WRONG bytes — fall
-    // through to a fresh resolve, exactly like a take swap.
-    stash.quality === getAudioQualityPref()
-  ) {
+  if (adopt?.element) {
     progPrefetch = null
-    wireOverlayElement(entry, { element: stash.element, objectUrl: stash.objectUrl }, startAtClipSec, cueOpts)
+    wireOverlayElement(entry, { element: adopt.element, objectUrl: adopt.objectUrl }, startAtClipSec, cueOpts)
     return
   }
   void (async () => {

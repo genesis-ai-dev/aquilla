@@ -308,3 +308,170 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     expect(bed.volume).toBe(1)
   })
 })
+
+// ── Check 6b ────────────────────────────────────────────────────────────────
+// Eighteen long layers and a ceiling of 16 players. A player came free at 3 s
+// (the first line's take ended), but the layer that had waited longest, due at
+// 1.5 s, only came in at 5.2 s and the next at 8.5 s; two were never heard.
+//
+// The cause: when line 2 opened with every player sounding, a player was still
+// MADE READY for line 3's take, one over the ceiling, and it was that player
+// that took each seat as it came free. So a waiting layer got in only when a
+// line's take ended with no made-ready player in hand.
+
+describe("following the recordings, a layer waiting for a player gets the first one that comes free (browser pass, check 6b)", () => {
+  const TRACKS = Array.from({ length: 18 }, (_, i) => `trk-${i + 1}`)
+
+  /**
+   * A line of a book with a 3 s take on the main track, pulled `pullBackMs`
+   * back over the take before it. With `layers`: eighteen layer tracks, each
+   * with a 12 s clip due 0.1 s apart from 0.1 s into the line — except the
+   * first, which is 3.2 s long (0.1 s to 3.3 s).
+   */
+  function bookLine(id: string, pullBackMs = 0, layers = false): CellData {
+    const mainId = `audio-${id}-1700000000-main.webm`
+    const attachments: Record<string, unknown> = {
+      [mainId]: {
+        type: "audio", url: `http://audio.test/${id}.webm`, slot: "recording", durationMs: 3000,
+        ...(pullBackMs ? { recordingsOffsetMs: -pullBackMs } : {}),
+      },
+    }
+    const selectedBySlot: Record<string, string> = {}
+    if (layers) {
+      TRACKS.forEach((track, i) => {
+        const layerId = `audio-${id}-1700000500-${track}.webm`
+        selectedBySlot[track] = layerId
+        attachments[layerId] = {
+          type: "audio", url: `http://audio.test/${id}-${track}.webm`, slot: track,
+          durationMs: i === 0 ? 3200 : 12000, recordingsOffsetMs: (i + 1) * 100,
+        }
+      })
+    }
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+      selectedAudioId: mainId, ...(layers ? { selectedBySlot } : {}), attachments,
+    } as unknown as CellData
+  }
+  /** b1 0–2 s (its take rings on to 3 s), b2 2–4 s (to 5 s), b3 4–7 s. */
+  const scene = () => [bookLine("b1", 0, true), bookLine("b2", 1000), bookLine("b3", 1000)]
+
+  const el = (name: string) => [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${name}.webm`)
+  /** Every player there is: sounding, or made ready for a clip still to start. */
+  const players = () => FakeAudio.instances.filter((a) => a.src !== "")
+  const layersSounding = () => pool().filter((e) => e.slot !== "recording").map((e) => e.slot)
+  const tracks = (from: number, to: number) => TRACKS.slice(from - 1, to)
+  /** A boundary check (every 60 ms) comes round. */
+  const beat = async () => { await new Promise((r) => setTimeout(r, 150)); await settle() }
+
+  /** Play to just after line 2 has opened over the end of line 1's take. */
+  async function toLineTwo(): Promise<void> {
+    startQueue(ctxFor(scene()), 0)
+    await settle()
+    el("b1")!.tick(1.9)
+    await beat()
+    el("b1")!.tick(2)
+    await beat()
+  }
+  /** …and on to 3.05 s: line 1's take has ended, so a player is free. */
+  async function toFirstFreePlayer(): Promise<void> {
+    await toLineTwo()
+    el("b1")!.tick(3)
+    el("b2")!.tick(1.05)
+    await beat()
+  }
+
+  beforeEach(() => {
+    // An iPad, which reports itself as a Mac: 16 players.
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15" })
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    __resetPlayerCeilingForTests()
+    setQueueTargetSlots(["recording", ...TRACKS])
+    setQueueLayerTrackSlots(TRACKS)
+    setQueueTimingMode("audioFirst")
+  })
+  afterEach(() => {
+    stopQueue()
+    setQueueTimingMode("dubbing")
+    setQueueTargetSlots(["recording"])
+    setQueueLayerTrackSlots([])
+    for (const key of ["userAgent", "maxTouchPoints"]) delete (navigator as unknown as Record<string, unknown>)[key]
+    __resetPlayerCeilingForTests()
+  })
+
+  it("with every player sounding, none is made ready for the next line's take: never more than 16 in all", async () => {
+    startQueue(ctxFor(scene()), 0)
+    await settle()
+    el("b1")!.tick(1.9)
+    await beat()
+    // Line 1's take, fourteen layers, and the player made ready for line 2's take.
+    expect(layersSounding()).toEqual(tracks(1, 14))
+    expect(players()).toHaveLength(16)
+    el("b1")!.tick(2)
+    await beat()
+    // Line 2's take came in on its made-ready player, on time, pushing nobody out…
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(el("b2")!.paused).toBe(false)
+    expect(el("b1")!.paused).toBe(false)
+    expect(layersSounding()).toEqual(tracks(1, 14))
+    // …and that is all sixteen: no seventeenth is made ready for line 3's take.
+    expect(pool()).toHaveLength(16)
+    expect(players()).toHaveLength(16)
+  })
+
+  it("the layer that has waited longest starts as soon as a player is free, from the right place in its recording", async () => {
+    await toFirstFreePlayer()
+    expect(layersSounding()).toEqual(tracks(1, 15))
+    const late = el("b1-trk-15")!
+    expect(late.paused).toBe(false)
+    // Due at 1.5 s, started at 3.05 s: it joins 1.55 s into its recording.
+    expect(late.currentTime).toBeCloseTo(1.55, 1)
+    expect(players()).toHaveLength(16)
+  })
+
+  it("the next one follows when the next player comes free, in the order they were due", async () => {
+    await toFirstFreePlayer()
+    el("b1-trk-1")!.tick(3.2) // the short layer reaches its end (3.3 s)
+    el("b2")!.tick(1.35)
+    await beat()
+    expect(layersSounding()).toEqual(tracks(2, 16))
+    expect(el("b1-trk-16")!.currentTime).toBeCloseTo(3.35 - 1.6, 1)
+    expect(el("b1-trk-17")).toBeUndefined()
+    expect(players()).toHaveLength(16)
+  })
+
+  it("a line's own new take is never kept waiting by layers: with every player sounding it pushes out the oldest layer", async () => {
+    await toFirstFreePlayer()
+    el("b1-trk-1")!.tick(3.2)
+    el("b2")!.tick(1.35)
+    await beat()
+    // Line 2's take and fifteen layers: sixteen sounding, none made ready.
+    expect(pool()).toHaveLength(16)
+    el("b2")!.tick(2) // line 2 ends at 4 s; its take rings on, and line 3's is due
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(el("b3")!.paused).toBe(false)
+    // The take before it plays on (AQU-2432); the oldest LAYER gave up its player.
+    expect(el("b2")!.paused).toBe(false)
+    expect(layersSounding()).toEqual(tracks(3, 16))
+    expect(pool()).toHaveLength(16)
+    expect(players().length).toBeLessThanOrEqual(16)
+  })
+
+  it("once a player is free and no layer is waiting, the next line's take is made ready again", async () => {
+    // Three layers only: nothing ever waits. Line 2 opens under the ceiling.
+    const few = () => {
+      const cells = scene()
+      const b1 = cells[0]
+      for (const track of TRACKS.slice(3)) delete (b1.selectedBySlot as Record<string, string>)[track]
+      return cells
+    }
+    startQueue(ctxFor(few()), 0)
+    await settle()
+    el("b1")!.tick(2)
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    // Line 3's take is made ready ahead, as it always was.
+    expect(el("b3")).toBeTruthy()
+    expect(el("b3")!.paused).toBe(true)
+  })
+})

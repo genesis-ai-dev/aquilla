@@ -26,7 +26,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, setMixerVolume } from "./mixer"
-import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, type MemoryVoice } from "./memory-clips"
+import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { peekOutputContext } from "./output-context"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
 import { isHiddenCell } from "@/lib/cells/hidden"
@@ -641,9 +641,16 @@ function entryMuted(e: OverlayEntry): boolean | null {
   return e.memory ? e.memory.voice.muted : null
 }
 
+/** May replace the entry in the pool: sweep a copy. */
 function entryPlay(e: OverlayEntry): void {
   if (e.element) void e.element.play().catch(() => { /* user-driven, ignore */ })
-  else e.memory?.voice.play()
+  else if (e.memory) {
+    // AQU-2471 (review, Nov 9): the audio context stopped running while it was
+    // paused (a phone call, the tab gone away): it carries on from its place
+    // on a player, which is heard now and keeps time.
+    if (!memoryPlaybackReady()) handMemoryToPlayer(e)
+    else e.memory.voice.play()
+  }
 }
 
 /** May take the entry out of the pool: sweep a copy. */
@@ -2307,7 +2314,7 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
     // preview that is sounding — it used to only record itself, and a take
     // playing in an expanded line's Recording tab went on over the timeline.
     claimActiveAudio(coordinatorController)
-    for (const e of overlayPool) entryPlay(e)
+    for (const e of [...overlayPool]) entryPlay(e)
     setState({ kind: "playing", ...progStateCell() })
   }
   audio.onpause = () => {
@@ -3533,6 +3540,9 @@ function memoryBufferFor(plan: MemoryPlan, cell: CellData): AudioBuffer | null {
   if (!clip) return null
   const buffer = decodedClip(clip.key)
   if (!buffer || !memoryWindowFits(cell.attachments?.[plan.audioId], plan.stopAtClipSec, buffer.duration)) return null
+  // AQU-2471 (review, Nov 9): …or the audio context not running (Safari, an
+  // iPad after a phone call): "not ready", so nothing goes silent or late.
+  if (!memoryPlaybackReady()) return null
   return buffer
 }
 
@@ -3647,7 +3657,8 @@ function memoryAheadClock(): { sec: number; rate: number } | null {
 /**
  * The speed moved off 1×: a clip sounding from memory is handed to a player at
  * its place, which keeps its pitch as it changes speed. One not sounding yet
- * just goes: it fires on a player at its moment.
+ * just goes: it fires on a player at its moment. (Review, Nov 9: the same for
+ * one resumed after the audio context stopped running — entryPlay.)
  */
 function handMemoryToPlayer(entry: OverlayEntry): void {
   const memory = entry.memory
@@ -4691,7 +4702,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // playing in an expanded line's Recording tab went on over the timeline.
     claimActiveAudio(coordinatorController)
     // The dub overlays ride the master's transport (rounds 5-7).
-    for (const e of overlayPool) entryPlay(e)
+    for (const e of [...overlayPool]) entryPlay(e)
     setState({ kind: "playing", ...stateCell() })
     aimDueTimer()
     aimTakeEdge()

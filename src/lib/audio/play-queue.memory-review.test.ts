@@ -77,6 +77,8 @@ class StubSource {
 class StubCtx {
   state = "running"
   currentTime = 100
+  resumes = 0
+  resume(): Promise<void> { this.resumes++; return Promise.resolve() }
   destination = {}
   gains: StubGain[] = []
   createGain() { const g = new StubGain(); this.gains.push(g); return g }
@@ -372,5 +374,62 @@ describe("following the recordings, a clip on another track near a line change (
     await beat()
     expect(made[0].stopped).toBe(false)
     expect(everFor("b1")).toHaveLength(1)
+  })
+})
+
+// ── Finding 9 ───────────────────────────────────────────────────────────────
+
+describe("an audio context that is not running (review finding 9)", () => {
+  const playersSounding = () => FakeAudio.instances.filter((a) => !a.paused)
+  /** Under a film: decode what is due (which opens the context), then go on. */
+  async function film(cells: CellData[]): Promise<void> {
+    startExternalDubs(ctxFor(cells))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(5)
+    await settle()
+  }
+
+  // Safari keeps a context made outside a tap suspended; iOS reports one cut
+  // off by a phone call (or the tab going away) as "interrupted".
+  for (const state of ["suspended", "interrupted"]) {
+    it(`${state}: a take in memory plays on a player, so it is heard — and the context is asked to wake`, async () => {
+      await film([line("a", 10, 12, 2)])
+      ctx.state = state
+      tickExternalDubs(10.05)
+      await settle()
+      expect(sourceFor("a")).toBeUndefined()
+      expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
+      expect(playersSounding()).toHaveLength(1)
+      expect(ctx.resumes).toBeGreaterThan(0)
+    })
+  }
+
+  it("once it runs again, the next take plays from memory", async () => {
+    await film([line("a", 10, 12, 2), line("b", 20, 22, 2)])
+    ctx.state = "suspended"
+    tickExternalDubs(10.05)
+    await settle()
+    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
+    ctx.state = "running"
+    tickExternalDubs(20.05) // a scrub on to line b
+    await settle()
+    expect(pool()).toMatchObject([{ cellId: "b", memory: true }])
+  })
+
+  it("a take paused in memory, resumed after the context was interrupted, carries on from its place on a player", async () => {
+    await film([line("a", 10, 20, 4)])
+    tickExternalDubs(10.05)
+    await settle()
+    const src = sourceFor("a")!
+    ctx.currentTime = src.started!.when + 1 // a second of it has played
+    setExternalDubsPlaying(false)
+    ctx.state = "interrupted" // a phone call
+    setExternalDubsPlaying(true)
+    await settle()
+    expect(sourcesFor("a")).toHaveLength(0)
+    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
+    const player = playersSounding()[0]
+    expect(player).toBeTruthy()
+    expect(player.currentTime).toBeCloseTo(1.05, 2)
   })
 })

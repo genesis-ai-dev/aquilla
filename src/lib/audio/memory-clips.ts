@@ -118,6 +118,33 @@ function memoryContext(): AudioContext | null {
   return getOutputContext()
 }
 
+/** How often a context that is not running is asked to wake. */
+const WAKE_EVERY_MS = 1_000
+let wokeAtMs = -Infinity
+
+/**
+ * AQU-2471 (review, Nov 9): can a clip be played from memory RIGHT NOW? Only on
+ * a context that is running. Safari keeps a context that was first opened
+ * outside a tap suspended (and decoding ahead, from a timer, can be what opens
+ * it), and iOS reports one cut off by a phone call or a tab switch as
+ * "interrupted": a clip scheduled on either is silent, or starts late when the
+ * clock wakes and stays late for its whole length. So a context that is not
+ * running counts as "not ready", like a clip not decoded yet: the queue plays
+ * the clip on a player, which keeps its place, and the context is asked to
+ * wake so later clips can use it.
+ */
+export function memoryPlaybackReady(): boolean {
+  const ctx = peekOutputContext()
+  if (!ctx) return false
+  if (ctx.state === "running") return true
+  const now = Date.now()
+  if (now - wokeAtMs >= WAKE_EVERY_MS && typeof ctx.resume === "function") {
+    wokeAtMs = now
+    void ctx.resume().catch(() => { /* needs a tap: a player plays it meanwhile */ })
+  }
+  return false
+}
+
 /**
  * Decode a clip into memory ahead of its turn. Idempotent and cheap to call on
  * every beat: a clip in memory, being decoded, or refused returns at once.
@@ -259,7 +286,8 @@ export function createMemoryVoice(opts: {
   const voice: MemoryVoice = {
     play(when) {
       if (done || source) return
-      if (ctx.state === "suspended") void ctx.resume().catch(() => { /* user-driven */ })
+      // Not running: "suspended", or iOS's "interrupted" (review, Nov 9).
+      if (ctx.state !== "running") void ctx.resume().catch(() => { /* user-driven */ })
       const left = end - pos
       if (left <= 0.001) {
         // Nothing left to sound: over, as a player at its end would be.
@@ -334,6 +362,7 @@ export function __resetMemoryClipsForTests(): void {
   decoding.clear()
   refused.clear()
   budgetMemo = null
+  wokeAtMs = -Infinity
 }
 
 /** @internal — what the cache holds, oldest first. */

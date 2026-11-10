@@ -632,6 +632,14 @@ describe("the list against Play, following the source under the file's imported 
     expect(list.clips.map((c) => c.cellId)).not.toContain("c")
   })
 
+  it("one track alone: the voice track's takes where Play plays them, and the file as long", async () => {
+    const cells = sermon()
+    cells[1] = withTake(cells[1], { ms: 1000, slot: VOICE2.slot, offsetMs: 500 })
+    cells[5] = withTake(cells[5], { ms: 4000, slot: MUSIC.slot, offsetMs: -3000 })
+    const list = await proveForReal(cells, [MAIN, VOICE2, MUSIC], { exportSlots: new Set([VOICE2.slot]) }, { driver: "recording", sourceSec: 18 })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["b", 3.5]])
+  })
+
   it("a hidden line's original, ticked, is the recording Play plays on under it", async () => {
     const cells = sermon().map((c) => (c.id === "c" ? ({ ...c, hidden: true } as CellData) : c))
     const list = await proveForReal(cells, [MAIN], { includeOriginal: true }, { driver: "recording", sourceSec: 18 })
@@ -721,6 +729,29 @@ describe("the list against Play, following the recordings", () => {
     // The second voice sets its line's length: 0.4 s in, 2.6 s long.
     expect(list.lines[0]).toMatchObject({ startSec: 0, endSec: 3 })
     expect(list.lines.find((l) => l.cellId === "v3")?.state).toBe("plays")
+  })
+
+  // AQU-2488 (review finding 6, Nov 9): leaving a track out never moves what
+  // remains. Muting a track in Play moves nothing, and the export follows
+  // Play: "nothing to play" is asked of every track that holds sound.
+  it("the voices without the music: every take where Play plays it, the line under the music kept as silence", async () => {
+    const exportSlots = new Set([MAIN.slot, VOICE2.slot])
+    const list = await proveForReal(voicesAndMusic(), [MAIN, VOICE2, MUSIC], { exportSlots }, { driver: "programme" })
+    expect(list.lines.find((l) => l.cellId === "v3")).toMatchObject({ state: "silent" })
+    const all = buildAsHeardList({ cells: voicesAndMusic(), timing: "recordings", tracks: [MAIN, VOICE2, MUSIC] })
+    expect(list.clips.map((c) => [c.cellId, c.slot, c.startSec])).toEqual(all.clips.filter((c) => exportSlots.has(c.slot)).map((c) => [c.cellId, c.slot, c.startSec]))
+    expect(list.totalSec).toBe(all.totalSec)
+  })
+
+  it("the music alone lasts as long as the whole file, and sits where the whole file has it", async () => {
+    const cells = [
+      withTake(bookLine("v1"), { ms: 2000 }),
+      withTake(withTake(bookLine("v2"), { ms: 1500 }), { ms: 1000, slot: MUSIC.slot, offsetMs: 200 }),
+      withTake(bookLine("v3"), { ms: 3000 }),
+    ]
+    const list = await proveForReal(cells, [MAIN, MUSIC], { exportSlots: new Set([MUSIC.slot]) }, { driver: "programme" })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v2", 2.2]])
+    expect(list.totalSec).toBe(6.5)
   })
 
   it("music running on past the last line: the file lasts until it ends", async () => {

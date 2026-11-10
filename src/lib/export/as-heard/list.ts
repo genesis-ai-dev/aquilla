@@ -386,6 +386,14 @@ interface Shared {
   lineOf: (cell: CellData, state: AsHeardLineState, startSec: number | null, endSec: number | null, sharedWith?: string) => AsHeardLine
 }
 
+function spansOf(raws: readonly RawClip[]): { start: number; end: number }[] {
+  return raws.map((r) => ({ start: r.startSec, end: r.startSec + (r.window.end - r.window.start) }))
+}
+
+function longestOf(spans: readonly { start: number; end: number }[]): number {
+  return spans.reduce((m, sp) => Math.max(m, sp.end - sp.start), 0)
+}
+
 /** Does anything in `spans` (sorted by start) sound inside [from, to)? */
 function soundsIn(spans: readonly { start: number; end: number }[], maxLen: number, from: number, to: number): boolean {
   // Binary search to the first span that could still reach `from`.
@@ -494,8 +502,19 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
   const kept = raws
     .filter((r) => s.asked(r.cell.id) && s.exported(r.track?.slot ?? ORIGINAL_SLOT))
     .sort((a, b) => a.startSec - b.startSec)
-  const spans = kept.map((r) => ({ start: r.startSec, end: r.startSec + (r.window.end - r.window.start) }))
-  const maxLen = spans.reduce((m, sp) => Math.max(m, sp.end - sp.start), 0)
+  const spans = spansOf(kept)
+  const maxLen = longestOf(spans)
+  // AQU-2488 (review finding 6, Nov 9): LEAVING A TRACK OUT NEVER MOVES WHAT
+  // REMAINS. Muting a track in Play moves nothing (nothing that lays out or
+  // skips reads mute), so whether a line has anything to play is asked of
+  // every track that holds sound — and of every line, since a line held under
+  // another line's music is held in Play whichever lines are asked — never of
+  // the ticked ones only. The ticks pick what is written, not where. The one
+  // exception is the original (E5): out unless ticked, so a line only it
+  // plays has nothing to play.
+  const heard = [...raws].sort((a, b) => a.startSec - b.startSec)
+  const heardSpans = spansOf(heard)
+  const heardMax = longestOf(heardSpans)
 
   // AQU-2488 (review finding 3, Nov 9): HOW LONG PLAY GIVES A HIDDEN LINE.
   // Its takes are taken out (`withoutHiddenTakes`), but Play does not always
@@ -544,7 +563,9 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
       else if (heldUnder || (keptSec > 0 && args.keepSilentLines)) state = "silent"
       else state = "hidden"
     } else if (soundsIn(spans, maxLen, slot.startSec, slot.startSec + slot.slotLenSec)) state = "plays"
-    else if (sharedWith && [...sharedWith.keys()].some((sl) => s.exported(sl))) state = "shared"
+    else if (sharedWith) state = "shared"
+    // Something on a track not exported sounds here: kept, as silence.
+    else if (soundsIn(heardSpans, heardMax, slot.startSec, slot.startSec + slot.slotLenSec)) state = "silent"
     else state = args.keepSilentLines ? "silent" : "left-out"
     if (state !== "plays" && state !== "silent") keptSec = 0
     const startSec = slot.startSec - removedSec
@@ -572,7 +593,14 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
       line.endSec = over.endSec
     }
   }
-  const totalSec = clips.reduce((t, c) => Math.max(t, c.endSec), endSec)
+  // As long as Play takes: to the end of the last line kept, or of whatever
+  // of the asked lines rings on past it, on any track (finding 6: a stem of
+  // one track is as long as the rest).
+  const reachSec = heard.reduce((t, r) => {
+    const shift = shiftByCell.get(r.cell.id)
+    return shift == null || !s.asked(r.cell.id) ? t : Math.max(t, r.startSec - shift + (r.window.end - r.window.start))
+  }, 0)
+  const totalSec = clips.reduce((t, c) => Math.max(t, c.endSec), Math.max(endSec, reachSec))
   return { timing: "recordings", clips, lines: [...lines, ...notPlaced()], totalSec, originSec: 0, unmeasured: s.unmeasured }
 }
 
@@ -599,7 +627,7 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     for (const track of hidden ? [] : tracks) {
       const pieces = resolveTargetPieces(cell, slotArg(track.slot))
       if (pieces.length > 0 && !track.layer) recorded = true
-      if (!s.exported(track.slot) || shared.get(cell.id)?.has(track.slot)) continue
+      if (shared.get(cell.id)?.has(track.slot)) continue
       // The place-readers the planner asks: where the take's sound starts on
       // the file's clock, and the window of the recording it plays.
       pieces.forEach((piece, i) => {
@@ -617,7 +645,7 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     }
     // E5: the original, on a line nobody recorded: its own section of the
     // imported recording, at its own time.
-    if (args.includeOriginal && !recorded && s.exported(ORIGINAL_SLOT)) {
+    if (args.includeOriginal && !recorded) {
       const src = sourceClipAudioForCell(cell)
       const start = cell.startTime as number
       const end = cell.endTime as number
@@ -625,8 +653,13 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     }
   }
   raws.sort((a, b) => a.startSec - b.startSec)
-  const spans = raws.map((r) => ({ start: r.startSec, end: r.startSec + (r.window.end - r.window.start) }))
-  const maxLen = spans.reduce((m, sp) => Math.max(m, sp.end - sp.start), 0)
+  // AQU-2488 (review finding 6, Nov 9): every track that holds sound decides
+  // where a part starts and how long the export lasts; the ticked ones are
+  // what is written.
+  const heardSpans = spansOf(raws)
+  const kept = raws.filter((r) => s.exported(r.track?.slot ?? ORIGINAL_SLOT))
+  const spans = spansOf(kept)
+  const maxLen = longestOf(spans)
 
   // E7: a whole file starts at 0:00 of its clock, so it drops under the film.
   // A part of one (a chapter, some lines) starts with its first line, or with
@@ -637,11 +670,11 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     ? 0
     : Math.max(0, Math.min(
         askedLines.reduce((m, c) => Math.min(m, c.startTime as number), Infinity),
-        spans.reduce((m, sp) => Math.min(m, sp.start), Infinity),
+        heardSpans.reduce((m, sp) => Math.min(m, sp.start), Infinity),
       ))
   const origin = Number.isFinite(originSec) ? originSec : 0
 
-  const clips = raws.map((r) => s.finishClip(r, r.startSec - origin))
+  const clips = kept.map((r) => s.finishClip(r, r.startSec - origin))
   const placed = new Set(timed.map((c) => c.id))
   const lines: AsHeardLine[] = []
   let endSec = 0
@@ -659,7 +692,7 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     const sharedWith = shared.get(cell.id)
     const state: AsHeardLineState = soundsIn(spans, maxLen, cell.startTime as number, cell.endTime as number)
       ? "plays"
-      : sharedWith && [...sharedWith.keys()].some((sl) => s.exported(sl)) ? "shared" : "silent"
+      : sharedWith ? "shared" : "silent"
     // E6: the clock is fixed, so a line with nothing to play is silence.
     lines.push(s.lineOf(cell, state, start, end, state === "shared" ? [...sharedWith!.values()][0] : undefined))
     endSec = Math.max(endSec, end)
@@ -668,7 +701,8 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     if (!placed.has(cell.id)) lines.push(s.lineOf(cell, isHiddenCell(cell) ? "hidden" : "no-place", null, null))
   }
   const clockEnd = whole && args.clockLengthSec != null && Number.isFinite(args.clockLengthSec) ? args.clockLengthSec : 0
-  const totalSec = clips.reduce((t, c) => Math.max(t, c.endSec), Math.max(endSec, clockEnd))
+  const reachSec = heardSpans.reduce((t, sp) => Math.max(t, sp.end - origin), 0)
+  const totalSec = Math.max(endSec, clockEnd, reachSec)
   return { timing: "source", clips, lines, totalSec, originSec: origin, unmeasured: s.unmeasured }
 }
 

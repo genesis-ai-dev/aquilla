@@ -26,16 +26,34 @@ describe("buildAsHeardList", () => {
     expect(all.clips.map((c) => [c.cellId, c.trackId, c.startSec])).toEqual([
       ["v1", MAIN.id, 0], ["v2", MAIN.id, 2], ["v4", MAIN.id, 5], ["v4", VOICE2.id, 5],
     ])
-    // The second voice alone: its one take, and the lines it does not sound in
-    // are left out, so it starts at 0:00.
+    // AQU-2488 (review finding 6, Nov 9): the second voice alone sits where
+    // the whole file has it and lasts as long. Leaving a track out never
+    // moves what remains (muting it in Play moves nothing): "nothing to play"
+    // is asked of every track that holds sound, not of the ones ticked.
     const voice2 = buildAsHeardList({ cells: book(), timing: "recordings", tracks: [MAIN, VOICE2], exportSlots: new Set([VOICE2.slot]) })
-    expect(voice2.clips.map((c) => [c.cellId, c.trackId, c.startSec, c.endSec])).toEqual([["v4", VOICE2.id, 0, 1.5]])
-    expect(voice2.totalSec).toBe(1.5)
-    // Kept as silence, it sits where the whole file has it.
+    expect(voice2.clips.map((c) => [c.cellId, c.trackId, c.startSec, c.endSec])).toEqual([["v4", VOICE2.id, 5, 6.5]])
+    expect(voice2.totalSec).toBe(all.totalSec)
+    expect(voice2.lines.map((l) => [l.cellId, l.state])).toEqual([["v1", "silent"], ["v2", "silent"], ["v3", "left-out"], ["v4", "plays"]])
+    // Kept as silence too, it sits where the whole file has it.
     const inPlace = buildAsHeardList({ cells: book(), timing: "recordings", tracks: [MAIN, VOICE2], exportSlots: new Set([VOICE2.slot]), keepSilentLines: true })
     const wholeInPlace = buildAsHeardList({ cells: book(), timing: "recordings", tracks: [MAIN, VOICE2], keepSilentLines: true })
     expect(inPlace.clips[0].startSec).toBe(wholeInPlace.clips.find((c) => c.trackId === VOICE2.id)!.startSec)
     expect(inPlace.totalSec).toBe(wholeInPlace.totalSec)
+  })
+
+  it("E4 following the source: a part starts where it does with every track, whichever are ticked", () => {
+    const cells = [
+      withTake(timedLine("a", 0, 2), { ms: 1000 }),
+      withTake(withTake(timedLine("b", 4, 6), { ms: 1000 }), { ms: 3000, slot: MUSIC.slot, offsetMs: -1000 }),
+      withTake(timedLine("c", 6, 8), { ms: 1000, slot: VOICE2.slot }),
+    ]
+    const tracks = [MAIN, VOICE2, MUSIC]
+    const lineIds = new Set(["b", "c"])
+    const every = buildAsHeardList({ cells, timing: "source", tracks, lineIds })
+    const voices = buildAsHeardList({ cells, timing: "source", tracks, lineIds, exportSlots: new Set([MAIN.slot, VOICE2.slot]) })
+    expect(every.originSec).toBe(3)
+    expect(voices.originSec).toBe(3)
+    expect(voices.totalSec).toBe(every.totalSec)
   })
 
   it("E7: some lines of a file following the recordings start at 0:00 and close up", () => {

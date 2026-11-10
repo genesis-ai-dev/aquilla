@@ -482,3 +482,23 @@ describe("places are read from the layout (review, finding 5)", () => {
     expect(moves.map((m) => [m.audioId, m.after.recordingsOffsetMs])).toEqual([[takeId("l4"), 500], [takeId("l4", VOICE), 0]])
   })
 })
+
+// Review (Nov 10), finding 8: the window's line says a line moves only when
+// what you HEAR of it moves — not when only its card's edge does.
+describe("the consequence is what you hear (review, finding 8)", () => {
+  it("a pause before the next take absorbs the change: nothing you hear moves, so it says so", () => {
+    const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: 500 }])
+    const without = choice(fr(lines), "withoutRoom")
+    const prog = after(lines, without)
+    const l4 = prog.byCellId.get("l4")!
+    // Its take is heard at 8.5 s, as while line 3 was hidden; line 5 at 12.5.
+    expect(l4.startSec + (l4.targetLeadSec ?? 0)).toBeCloseTo(8.5, 5)
+    expect(prog.byCellId.get("l5")!.startSec).toBeCloseTo(12.5, 5)
+    expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
+  })
+
+  it("Make room for it says how far what you hear moves", () => {
+    const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: 500 }])
+    expect(choice(fr(lines), "makeRoom").consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 4 })
+  })
+})

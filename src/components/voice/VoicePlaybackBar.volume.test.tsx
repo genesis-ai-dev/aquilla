@@ -1,10 +1,11 @@
 // AQU-2498 (review, Nov 9): the playback bar's volume can be dragged, in the
-// media view's strip and in the full bar.
+// media view's strip and in the full bar, in either direction.
 //
 // The strip's volume popover showed the speaker alone: the popover was 48 px
 // wide and the slider in it 0 px, so the volume could not be dragged at all.
-// The page lays nothing out here, so a press is measured against a control
-// given 100 px by hand.
+// And in Arabic or Urdu a press landed at the other end from where it was
+// made. The page lays nothing out here, so a press is measured against a
+// control given 100 px by hand.
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import type { CellData } from "@/hooks/useCells"
@@ -63,11 +64,25 @@ describe("VoicePlaybackBar — volume", () => {
     expect(setQueueVolume).toHaveBeenLastCalledWith(0.2)
   })
 
-  it("the full bar's slider keeps its own width and sets the volume where it is pressed", () => {
-    render(<VoicePlaybackBar cells={[cell]} projectId="p" session={null} settings={undefined} />)
+  it("the strip's slider sets the volume where it is pressed, right to left", async () => {
+    // The popup opens in the interface's direction, so it is drawn from the right.
+    document.documentElement.dir = "rtl"
+    await openStripVolume()
+    pressNearTheLeft()
+    expect(setQueueVolume).toHaveBeenLastCalledWith(0.8)
+  })
+
+  it("the full bar's slider keeps its own width and sets the volume where it is pressed, both ways", () => {
+    const { unmount } = render(<VoicePlaybackBar cells={[cell]} projectId="p" session={null} settings={undefined} />)
     expect(sliderRoot().className.split(/\s+/)).toContain("w-24")
     expect(sliderRoot().className).not.toMatch(/(^|\s)(\S+:)?w-full(\s|$)/)
     pressNearTheLeft()
     expect(setQueueVolume).toHaveBeenLastCalledWith(0.2)
+    unmount()
+
+    document.documentElement.dir = "rtl"
+    render(<VoicePlaybackBar cells={[cell]} projectId="p" session={null} settings={undefined} />)
+    pressNearTheLeft()
+    expect(setQueueVolume).toHaveBeenLastCalledWith(0.8)
   })
 })

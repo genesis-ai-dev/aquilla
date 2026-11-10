@@ -1,5 +1,5 @@
 // AQU-2498 (review, Nov 9): the slider takes the width its caller asks for,
-// and a press lands where it is made.
+// and a press lands where it is drawn, in either direction.
 //
 // The page lays nothing out here, so a press is measured against a control
 // given a width by hand: 100 px from x = 0. What is pinned is the value a
@@ -57,6 +57,29 @@ describe("Slider", () => {
   it("left to right, a press near the left is near the bottom", () => {
     const onChange = vi.fn()
     drawVolume(onChange)
+    pressNearTheLeft()
+    expect(onChange).toHaveBeenLastCalledWith(0.2)
+  })
+
+  // In Arabic or Urdu the slider is drawn from the right (its fill and thumb
+  // are placed from the inline start), but a press was measured from the
+  // left: a press near one end moved the thumb to the other.
+  it("right to left, a press near the left is near the top, as it is drawn", () => {
+    document.documentElement.dir = "rtl"
+    const onChange = vi.fn()
+    drawVolume(onChange)
+    pressNearTheLeft()
+    expect(onChange).toHaveBeenLastCalledWith(0.8)
+  })
+
+  it("inside a part pinned left to right in a right-to-left interface, is measured left to right", () => {
+    document.documentElement.dir = "rtl"
+    const onChange = vi.fn()
+    render(
+      <div dir="ltr">
+        <Slider min={0} max={1} step={0.01} value={[0.5]} onValueChange={(next) => onChange(Array.isArray(next) ? next[0] : next)} />
+      </div>,
+    )
     pressNearTheLeft()
     expect(onChange).toHaveBeenLastCalledWith(0.2)
   })

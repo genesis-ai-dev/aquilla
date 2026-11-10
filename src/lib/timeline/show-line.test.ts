@@ -502,3 +502,35 @@ describe("the consequence is what you hear (review, finding 8)", () => {
     expect(choice(fr(lines), "makeRoom").consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 4 })
   })
 })
+
+// Review (Nov 10), finding 4: when the next line has no take, "without room"
+// can keep the lines after it in place only by closing the next line's room —
+// which cuts its original, and moves its music later. It is offered only when
+// nothing of the next line is heard and its room takes the whole length;
+// otherwise the window offers "Make room for it" alone.
+describe("without room when the next line has no take (review, finding 4)", () => {
+  const ids = (plan: ShowLinePlan) => (plan.kind === "choose" ? plan.choices.map((c) => c.id) : plan.kind)
+
+  it("a next line with an original of its own: only Make room for it", () => {
+    const SRC = "audio-f1-1690000000-shared.mp3"
+    const l4 = { ...bookLine("l4", []), attachments: { [SRC]: { type: "audio", url: "frontier-audio://src" } }, medium: "media", startTime: 0, endTime: 4 } as unknown as CellData
+    // A file of media lines (an imported recording), each with its section.
+    const media = (c: CellData, s: number) => ({ ...c, medium: "media", startTime: s, endTime: s + 4, attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } } }) as unknown as CellData
+    const lines = drawn().map((c, i) => (c.id === "l4" ? { ...l4, startTime: 12, endTime: 16 } as CellData : media(c, i * 4)))
+    expect(ids(fr(lines))).toEqual(["makeRoom"])
+  })
+
+  it("a next line with music on it: only Make room for it", () => {
+    expect(ids(fr(drawn([{ ms: 4_000 }], [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }])))).toEqual(["makeRoom"])
+  })
+
+  it("a returning line longer than the next line's room: only Make room for it", () => {
+    expect(ids(fr(drawn([{ ms: 9_000 }], [])))).toEqual(["makeRoom"])
+  })
+
+  it("a next line with nothing heard, and room enough: offered, and nothing after it moves", () => {
+    const plan = fr(drawn([{ ms: 4_000 }], []))
+    expect(ids(plan)).toEqual(["makeRoom", "withoutRoom"])
+    expect(choice(plan, "withoutRoom").consequence).toMatchObject({ kind: "narrows", cellId: "l4" })
+  })
+})

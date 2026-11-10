@@ -159,3 +159,16 @@ describe("when something changed while it was open", () => {
     expect(screen.queryByTestId("show-line-changed")).toBeNull()
   })
 })
+
+// Review (Nov 10), finding 4: the (i) describes what happens here, not a red
+// take that does not exist.
+describe("without room, the next line having no take", () => {
+  it("its (i) says the next line gives up its room", () => {
+    const lines = [book("1", 4_000), book("2", 4_000), book("3", 4_000, { hidden: true }), book("4"), book("5", 4_000)]
+    open(planShowLine({ cellId: "3", timing: "audioFirst", lines }))
+    fireEvent.click(screen.getByTestId("show-line-choice-withoutRoom-info"))
+    const text = screen.getByTestId("show-line-choice-withoutRoom-info-text")
+    expect(text).toHaveTextContent("gives up the room")
+    expect(text).not.toHaveTextContent("red")
+  })
+})

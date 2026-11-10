@@ -111,10 +111,14 @@ function choiceLabel(t: T, id: ShowChoiceId): string {
   }
 }
 
-function choiceInfo(t: T, id: ShowChoiceId, recorded: boolean): string {
-  switch (id) {
+function choiceInfo(t: T, choice: ShowChoice, recorded: boolean): string {
+  switch (choice.id) {
     case "makeRoom": return t("editor.showLine.makeRoomInfo")
-    case "withoutRoom": return recorded ? t("editor.showLine.withoutRoomTakeInfo") : t("editor.showLine.withoutRoomEmptyInfo")
+    case "withoutRoom":
+      // Review (Nov 10), finding 4: the next line, having no take, gives up
+      // its room — no take turns red.
+      if (choice.consequence.kind === "narrows") return t("editor.showLine.withoutRoomNarrowsInfo")
+      return recorded ? t("editor.showLine.withoutRoomTakeInfo") : t("editor.showLine.withoutRoomEmptyInfo")
     case "oldTime": return t("editor.showLine.oldTimeInfo")
     case "fit": return t("editor.showLine.fitInfo")
   }
@@ -145,7 +149,7 @@ function ChoiceRow({ choice, selected, recorded, says }: {
         </span>
       </div>
       <InfoReveal open={open} id={id} testId={`show-line-choice-${choice.id}-info-text`} className="ps-8 pe-2 text-xs leading-snug text-muted-foreground">
-        {choiceInfo(t, choice.id, recorded)}
+        {choiceInfo(t, choice, recorded)}
       </InfoReveal>
     </div>
   )

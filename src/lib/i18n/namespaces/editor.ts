@@ -1013,6 +1013,8 @@ export const editor = defineNamespace({
       "The lines after it move later by its length, so everything, music included, lines up as it did before it was hidden.",
     "editor.showLine.withoutRoomTakeInfo":
       "Nothing moves. Its take comes in over the next line's take, which turns red the way a dragged overlap does. Drag the takes apart yourself to give it room.",
+    "editor.showLine.withoutRoomNarrowsInfo":
+      "Nothing you hear moves. The next line has no recording to come in over this one, so it gives up the room instead. With none left, it shows as a dashed marker between the lines.",
     "editor.showLine.withoutRoomEmptyInfo":
       "Nothing moves. It shows as a dashed marker between the lines, ready to be recorded, or given room by dragging the next take later.",
     "editor.showLine.oldTimeInfo":
@@ -7897,6 +7899,10 @@ export const editor = defineNamespace({
       "editor.showLine.withoutRoomTakeInfo": {
         description:
           "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Bring it back without room' for a line with a recording. 'Red' is the colour two overlapping recordings are drawn in. Plain sentences.",
+      },
+      "editor.showLine.withoutRoomNarrowsInfo": {
+        description:
+          "In the window shown when a hidden line is brought back: the longer explanation beside 'Bring it back without room' when the line after it has no recording yet, so that line's room is made smaller instead. Plain sentences.",
       },
       "editor.showLine.withoutRoomEmptyInfo": {
         description:

@@ -399,7 +399,7 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
   const recorded = !isUnrecordedSlot(slot)
   const trialOf = (cells: CellData[]) => layOutProgramme(cells, tracks).programme
 
-  let withoutRoom: ShowChoice
+  let withoutRoom: ShowChoice | null
   if (!recorded) {
     // No take here: no room at all, drawn as the marker at the seam.
     const rooms = [{ cellId, roomMs: 0 }]
@@ -409,23 +409,28 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
       writes: { ...NO_WRITES, rooms },
       consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "marker" },
     }
-  } else if (isUnrecordedSlot(next) && was) {
-    // The next line has no take to come in over it: its room is closed
-    // instead, so it ends where it ended while this line was hidden. (Its
-    // stand-in can change once this line's take is back — the reading pace
-    // is learnt from the lines' takes — so it is measured from its end, not
-    // its new length.)
-    const roomSec = Math.max(0, was.startSec + was.slotLenSec - next.startSec)
-    const rooms = [{ cellId: next.cellId, roomMs: roomMsToStore(roomSec) }]
-    const trial = trialOf(withRooms(back, rooms))
-    const later = movesAfter(before, trial, at + 1)
-    withoutRoom = {
-      id: "withoutRoom",
-      writes: { ...NO_WRITES, rooms },
-      consequence: later.cellIds.length > 0
-        ? { kind: "moves", cellIds: [next.cellId, ...later.cellIds], bySec: later.bySec }
-        : { kind: "narrows", cellId: next.cellId, bySec: Math.max(0, was.slotLenSec - roomSec) },
-    }
+  } else if (isUnrecordedSlot(next)) {
+    // The next line has no take to come in over it, so only its ROOM can
+    // give: closed so that it ends where it ended while this line was hidden.
+    // (Its stand-in can change once this line's take is back — the reading
+    // pace is learnt from the lines' takes — so it is measured from its end.)
+    // Review (Nov 10), finding 4: that is "without room" only when nothing of
+    // the next line is heard — a room shorter than its original cuts the
+    // original, and its music is placed from where it would start, which
+    // moves later — and when its room takes the whole length. Otherwise there
+    // is no way to bring the line back without moving or cutting something,
+    // and the window offers "Make room for it" alone.
+    const heard = next.sourceWindow != null || (next.layers ?? []).some((l) => l.window)
+    const roomSec = was ? was.startSec + was.slotLenSec - next.startSec : -1
+    const rooms = [{ cellId: next.cellId, roomMs: roomMsToStore(Math.max(0, roomSec)) }]
+    const later = !heard && was && roomSec >= 0 ? movesAfter(before, trialOf(withRooms(back, rooms)), at + 1, true) : null
+    withoutRoom = later && later.cellIds.length === 0
+      ? {
+          id: "withoutRoom",
+          writes: { ...NO_WRITES, rooms },
+          consequence: { kind: "narrows", cellId: next.cellId, bySec: Math.max(0, was!.slotLenSec - roomSec) },
+        }
+      : null
   } else {
     // The next line comes in over it: every take and piece of it, on every
     // track, pulled back together, its place following the recordings only.
@@ -450,7 +455,7 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
       consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "over", cellId: next.cellId },
     }
   }
-  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: [makeRoom, withoutRoom] }
+  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: withoutRoom ? [makeRoom, withoutRoom] : [makeRoom] }
 }
 
 /**

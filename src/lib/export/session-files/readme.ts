@@ -13,21 +13,38 @@ export interface ReadmeArgs {
   xml: string
   labels: readonly string[]
   layout: XmemlLayout
+  /** AQU-2502 (review finding 3, Nov 9): where the recordings are in this
+   *  zip: the track folders at its top, in the app's track order; none when
+   *  they sit loose at the top (one track). */
+  folders: readonly string[]
 }
 
 const ms = (value: number) => `${(Math.round(value * 10) / 10).toFixed(1)} ms`
 
 export function sessionReadme(args: ReadmeArgs): string {
   const { layout } = args
+  const loose = args.folders.length === 0
   const fps = layout.ntsc ? layout.timebase * (1000 / 1001) : layout.timebase
   const fpsText = layout.ntsc ? (Math.round(fps * 1000) / 1000).toString() : String(layout.timebase)
   const out = [
     `Session files for ${args.name}`,
     "",
-    "These files open this export's recordings in a studio program, every",
-    "take already on its track at the time it plays in Aquilla. They find",
-    "the recordings in the folders beside this one, so keep the folders as",
-    "they were unzipped. None of them holds any picture.",
+    "These files open this export's recordings in a studio program. REAPER,",
+    "Premiere Pro and DaVinci Resolve put every take on its track at the time",
+    "it plays in Aquilla; Audacity gets a label for each take to place it by.",
+    "None of them holds any picture.",
+    "",
+    ...(loose
+      ? [
+          "The recordings are at the top of the export, beside this folder. Keep the",
+          "export's files where they were unzipped: the session files find them there.",
+        ]
+      : [
+          "The recordings are in the track folders at the top of the export, beside",
+          "this folder:",
+          ...args.folders.map((f) => `  ${f}`),
+          "Keep the folders as they were unzipped: the session files find them there.",
+        ]),
     "",
     args.rpp,
     "  REAPER: File > Open project, then choose this file.",
@@ -37,8 +54,9 @@ export function sessionReadme(args: ReadmeArgs): string {
     "  Adobe Premiere Pro: File > Import, then choose this file.",
     "  DaVinci Resolve: File > Import > Timeline, then choose this file.",
     "  If the program says the recordings are missing, show it where they are.",
-    "  Premiere: press Locate and pick the first file it asks for, in the",
-    "  folders beside this one; it looks for the others from there.",
+    ...(loose
+      ? ["  Premiere: press Locate and pick the first file it asks for, at the top", "  of the export; it looks for the others from there."]
+      : ["  Premiere: press Locate and pick the first file it asks for, in its track", "  folder at the top of the export; it looks for the others from there."]),
     "  Resolve: right-click the timeline in the Media Pool, choose Relink Clips",
     "  for Selected Timeline, and pick the export's top folder.",
     "  Its tracks:",
@@ -69,7 +87,9 @@ export function sessionReadme(args: ReadmeArgs): string {
     ...args.labels,
     "  Audacity: File > Import > Labels, once for each file. A label for every",
     "  take at its time, named by its line, its character and its reference.",
-    "  Labels place no audio: bring the recordings in with File > Import > Audio.",
+    "  Labels place no audio. File > Import > Audio brings each recording in on",
+    "  a track of its own, starting at 0:00: drag each one to the start of its",
+    "  label.",
     "",
     "Every recording already holds its own volume and fades; none of these",
     "files adds any.",

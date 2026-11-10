@@ -14,12 +14,25 @@
 
 import { fileNamePart } from "@/lib/export/as-heard/write"
 import { audacityLabelTracks } from "./audacity"
-import type { SessionInput } from "./input"
+import { sessionTracks, type SessionInput } from "./input"
 import { sessionReadme } from "./readme"
 import { reaperProject } from "./reaper"
 import { xmemlLayout, xmemlSequence } from "./xmeml"
 
 export type { SessionClip, SessionInput, SessionLine } from "./input"
+
+/** The folders at the zip's top that hold its recordings, in the app's
+ *  track order; none when they sit loose at the top. */
+function topFolders(session: SessionInput): string[] {
+  const out: string[] = []
+  for (const track of sessionTracks(session)) {
+    for (const clip of track.clips) {
+      const slash = clip.path.indexOf("/")
+      if (slash > 0 && !out.includes(clip.path.slice(0, slash))) out.push(clip.path.slice(0, slash))
+    }
+  }
+  return out
+}
 
 /** The folder inside the zip. */
 export const SESSION_FOLDER = "session"
@@ -50,7 +63,9 @@ export function sessionFiles(input: Omit<SessionInput, "folder"> & { prefix: str
   return [
     {
       name: readme,
-      text: sessionReadme({ name: input.name, rpp: own(rpp), xml: own(xml), labels: labels.map((l) => own(l.name)), layout: xmemlLayout(session) }),
+      text: sessionReadme({
+        name: input.name, rpp: own(rpp), xml: own(xml), labels: labels.map((l) => own(l.name)), layout: xmemlLayout(session), folders: topFolders(session),
+      }),
     },
     { name: rpp, text: reaperProject(session) },
     { name: xml, text: xmemlSequence(session) },

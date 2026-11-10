@@ -289,5 +289,12 @@ describe("with the session tick on", () => {
     const zip = await unzip(result.blob)
     expect(zip.names).toEqual(["MAT_ar_L0001_NO_CHARACTER.wav", "manifest.csv", "session/README.txt", "session/MAT_ar_session.rpp", "session/MAT_ar_session.xml", "session/MAT_ar_Target_audio_labels.txt"])
     expect(await zip.text("session/MAT_ar_session.rpp")).toContain('FILE "../MAT_ar_L0001_NO_CHARACTER.wav"')
+    // AQU-2502 (review finding 3, Nov 9): …and its README says so.
+    expect(await zip.text("session/README.txt")).toContain("The recordings are at the top of the export, beside this folder.")
+  })
+
+  it("tells a studio which track folders a several-track export keeps its recordings in", async () => {
+    const readme = await (await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)).text("session/README.txt")
+    expect(readme).toContain("in the track folders at the top of the export, beside\nthis folder:\n  Target_audio\n  Voices_2\n")
   })
 })

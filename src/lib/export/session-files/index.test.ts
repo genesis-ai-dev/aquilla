@@ -56,10 +56,16 @@ describe("the README", () => {
       [
         "Session files for MAT (ar)",
         "",
-        "These files open this export's recordings in a studio program, every",
-        "take already on its track at the time it plays in Aquilla. They find",
-        "the recordings in the folders beside this one, so keep the folders as",
-        "they were unzipped. None of them holds any picture.",
+        "These files open this export's recordings in a studio program. REAPER,",
+        "Premiere Pro and DaVinci Resolve put every take on its track at the time",
+        "it plays in Aquilla; Audacity gets a label for each take to place it by.",
+        "None of them holds any picture.",
+        "",
+        "The recordings are in the track folders at the top of the export, beside",
+        "this folder:",
+        "  Target_audio",
+        "  Voices_2",
+        "Keep the folders as they were unzipped: the session files find them there.",
         "",
         "MAT_ar_session.rpp",
         "  REAPER: File > Open project, then choose this file.",
@@ -69,8 +75,8 @@ describe("the README", () => {
         "  Adobe Premiere Pro: File > Import, then choose this file.",
         "  DaVinci Resolve: File > Import > Timeline, then choose this file.",
         "  If the program says the recordings are missing, show it where they are.",
-        "  Premiere: press Locate and pick the first file it asks for, in the",
-        "  folders beside this one; it looks for the others from there.",
+        "  Premiere: press Locate and pick the first file it asks for, in its track",
+        "  folder at the top of the export; it looks for the others from there.",
         "  Resolve: right-click the timeline in the Media Pool, choose Relink Clips",
         "  for Selected Timeline, and pick the export's top folder.",
         "  Its tracks:",
@@ -84,13 +90,37 @@ describe("the README", () => {
         "MAT_ar_Voices_2_labels.txt",
         "  Audacity: File > Import > Labels, once for each file. A label for every",
         "  take at its time, named by its line, its character and its reference.",
-        "  Labels place no audio: bring the recordings in with File > Import > Audio.",
+        "  Labels place no audio. File > Import > Audio brings each recording in on",
+        "  a track of its own, starting at 0:00: drag each one to the start of its",
+        "  label.",
         "",
         "Every recording already holds its own volume and fades; none of these",
         "files adds any.",
         "",
       ].join("\n"),
     )
+  })
+
+  // AQU-2502 (review finding 3, Nov 9): the README says where the
+  // recordings really are in the zip it is in.
+  it("says the recordings sit loose at the top of a one-track export", () => {
+    const readme = sessionFiles(
+      { ...input([clip({ path: "MAT_ar_L0001_JESUS.wav", startSec: 1, lengthSec: 1 })], { tracks: [GOLDEN.tracks[0]] }), prefix: "MAT_ar_" },
+      uniqueEntryNames(),
+    )[0].text
+    expect(readme).toContain(
+      "The recordings are at the top of the export, beside this folder. Keep the\n" +
+        "export's files where they were unzipped: the session files find them there.\n",
+    )
+    expect(readme).toContain("  Premiere: press Locate and pick the first file it asks for, at the top\n  of the export; it looks for the others from there.\n")
+    expect(readme).not.toContain("track folder")
+  })
+
+  it("says Audacity's imported audio starts at 0:00 and is dragged to its label", () => {
+    const readme = sessionFiles(golden, uniqueEntryNames())[0].text
+    expect(readme).toContain("File > Import > Audio brings each recording in on\n  a track of its own, starting at 0:00: drag each one to the start of its\n  label.")
+    // …so the opening never says Audacity places the takes.
+    expect(readme).toContain("Audacity gets a label for each take to place it by.")
   })
 
   it("names the extra XML tracks that overlapping clips needed", () => {

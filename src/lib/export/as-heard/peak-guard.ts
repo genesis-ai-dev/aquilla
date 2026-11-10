@@ -91,6 +91,8 @@ export class PeakGuard {
   private rampNotUnity = 0
   /** Index of the next input. */
   private next = 0
+  /** Outputs still to drop: those of the silence the guard was primed with. */
+  private skip = 0
   /** The most it ever took off, as a gain (1 = never acted). */
   lowestGain = 1
 
@@ -105,6 +107,18 @@ export class PeakGuard {
     this.dqGain = new Float64Array(this.window + 1)
     this.ramp = new Float64Array(this.window).fill(1)
     this.rampSum = this.window
+    // AQU-2488 (second review, Nov 9): AS IF SILENCE CAME BEFORE THE FILE.
+    // The gain at a sample is the average of the gains asked for over the 6 ms
+    // before it; at the start of a file there were none, so a file loud from
+    // its first sample (a raised Clip, a chapter file that starts inside an
+    // overlap) was only partly turned down for its first 6 ms and the hard
+    // ceiling clipped the rest. The guard is primed with 6 ms of silence whose
+    // output is never handed back: the ramp then comes down over that silence,
+    // and the first real sample meets a gain already low enough. Nothing moves
+    // in time, nothing is added before the file and nothing is lost after it.
+    const none = new Float32Array(1)
+    for (let i = 0; i < this.delay; i++) this.step(0, none, 0)
+    this.skip = this.delay
   }
 
   /** Did it ever change a sample? */
@@ -150,6 +164,11 @@ export class PeakGuard {
     // Exactly 1 when nothing in the ramp is lowered, so untouched material is
     // handed back bit for bit.
     const gain = this.rampNotUnity === 0 ? 1 : this.rampSum / w
+    // The silence it was primed with is not part of the file.
+    if (this.skip > 0) {
+      this.skip--
+      return false
+    }
     if (gain < this.lowestGain) this.lowestGain = gain
     const y = this.hist[slot] * gain
     // The last safety: full scale.
@@ -169,7 +188,9 @@ export class PeakGuard {
         const k = this.next++
         this.hist[k % w] = input[i]
         const m = k - this.delay
-        if (m >= 0) out[n++] = this.hist[m % w]
+        if (m < 0) continue
+        if (this.skip > 0) this.skip--
+        else out[n++] = this.hist[m % w]
       }
     } else {
       for (let i = 0; i < input.length; i++) if (this.step(input[i], out, n)) n++

@@ -1941,9 +1941,13 @@ function progClockRead(slot: ProgrammeSlot, clock: number): number {
   // its late player at every line it was cued again added that lateness up
   // (89, 185, 305 ms on three such lines), and every take after them came in
   // that much after where the timeline draws it.
-  if (keeper === "original") {
+  // Finding 6: …but in a pause left before this line's take, with its
+  // original sounding, the take is timed on the original: there the clock
+  // follows the original both ways.
+  const forTake = keeper === "hold" && progLead?.then === "take" && progOriginalSounding(slot)
+  if (keeper === "original" || forTake) {
     const at = slot.startSec + (currentAudio!.currentTime - slot.sourceWindow!.start)
-    if (at > clock + PROG_TOLERANCE_SEC || at < clock - PROG_STALL_SEC) {
+    if (at > clock + PROG_TOLERANCE_SEC || at < clock - (forTake ? PROG_TOLERANCE_SEC : PROG_STALL_SEC)) {
       progReanchorClock(at)
       return at
     }
@@ -2721,10 +2725,11 @@ function progStartSides(gate: ProgGate): void {
     progAdvance()
     return
   }
-  // (Review, Nov 9, finding 2): the player this line's sides are timed
-  // against, when it is only being started now — it sounds a moment after it
-  // is told to (40-120 ms).
+  // (Review, Nov 9, findings 2 and 6): the player this line's sides are
+  // timed against, when it is only being started now — it sounds a moment
+  // after it is told to (40-120 ms).
   const startingDub = Boolean(dubEl?.paused)
+  const startingSrc = Boolean(srcEl?.paused)
   if (srcEl) void srcEl.play().catch(() => { /* user-driven, ignore */ })
   if (dubEl) void dubEl.play().catch(() => { /* user-driven, ignore */ })
   setState({ kind: "playing", ...progStateCell() })
@@ -2734,8 +2739,23 @@ function progStartSides(gate: ProgGate): void {
     // the next take comes in as it ends, never over it.
     progHoldClock(progEntryLineSec(slot, dubEntry) ?? slot.startSec + into, dubEl)
   } else if (dubMem) {
-    progReleaseClock()
-    progStartOwnFromMemory(dubMem, slot)
+    const mem = dubMem
+    if (srcEl && startingSrc && slot.sourceWindow) {
+      // Finding 6: a take from memory starts WITH its original — put on the
+      // clock for the moment the original's player is really moving, not the
+      // moment it was told to play (it sounded 40-120 ms ahead of it). The
+      // takes on other tracks due with them wait too.
+      progHoldClock(slot.startSec + (srcEl.currentTime - slot.sourceWindow.start), srcEl, () => {
+        const now = progCurrentSlot()
+        if (now && now.cellId === mem.cellId && overlayPool.includes(mem)) progStartOwnFromMemory(mem, now)
+      })
+    } else {
+      // …its original already moving (it runs on from the line before): on
+      // the clock where the original is.
+      if (srcEl && slot.sourceWindow) progAlignToOriginal(slot, srcEl)
+      progReleaseClock()
+      progStartOwnFromMemory(mem, slot)
+    }
   }
   // A clock held while the line waited for a side runs again.
   if (progClock?.held && !progClock.held.el) progReleaseClock()
@@ -2744,6 +2764,42 @@ function progStartSides(gate: ProgGate): void {
   // This verse is rolling — stock the NEXT one so its boundary is warm.
   progPrefetchNext()
   progScheduleNextTake() // AQU-2501
+}
+
+/** AQU-2501 (review, Nov 9), finding 6: the line's take is timed on its
+ *  original, already sounding: the clock goes to where the original is. */
+function progAlignToOriginal(slot: ProgrammeSlot, src: HTMLAudioElement): void {
+  const win = slot.sourceWindow
+  const clock = progClockSec()
+  if (!win || clock == null || src.paused) return
+  const at = slot.startSec + (src.currentTime - win.start)
+  if (Math.abs(at - clock) <= PROG_TOLERANCE_SEC) return
+  if (progClock?.held) progReleaseClock(at)
+  else progReanchorClock(at)
+}
+
+/** Finding 6: is the original sounding, in step with the clock, for `slot`? */
+function progOriginalInStep(slot: ProgrammeSlot): boolean {
+  const src = currentAudio
+  const clock = progClockSec()
+  if (!src || src.paused || !slot.sourceWindow || clock == null) return false
+  return Math.abs(slot.startSec + (src.currentTime - slot.sourceWindow.start) - clock) <= PROG_TOLERANCE_SEC
+}
+
+/**
+ * Finding 6: will the original run straight on from `from` into `next`, in
+ * step with the clock — one player through windows that touch, playing to
+ * its line's end? Only then can `next`'s take be handed to the mixer ahead on
+ * the clock: anywhere else the original is cued again (or woken) at the line
+ * change and sounds a moment late, and the take waits to start with it.
+ */
+function progOriginalRunsOnInto(from: ProgrammeSlot, next: ProgrammeSlot): boolean {
+  if (!from.sourceWindow || !next.sourceWindow || !progOriginalInStep(from)) return false
+  if (from.sourceLenSec < from.slotLenSec - 0.001) return false
+  if (Math.abs(next.sourceWindow.start - from.sourceWindow.end) > 0.001) return false
+  if (Math.abs(next.startSec - (from.startSec + from.slotLenSec)) > 0.001) return false
+  const cell = activeContext?.cells.find((c) => c.id === next.cellId)
+  return Boolean(cell && sourceClipAudioForCell(cell)?.url === currentAttachmentUrl)
 }
 
 // ── Precise end-stop (smooth-playback round) ────────────────────────────────
@@ -3100,6 +3156,9 @@ function progScheduleNextTake(): void {
     const j = progNextPlayable(progIndex + 1)
     if (j < 0) return
     next = prog.slots[j]
+    // (Review, Nov 9, finding 6): a line whose original is cued again, or
+    // woken, at the line change: its take starts with its original then.
+    if (next.sourceWindow && next.sourceLenSec > 0 && !progOriginalRunsOnInto(slot, next)) return
     // From where this line ends, on the clock — across any lines stepped over.
     const handAt = progAudioAt(slot.startSec + slot.slotLenSec)
     when = handAt == null ? null : handAt + (next.targetLeadSec ?? 0) / progClock.rate
@@ -3381,7 +3440,10 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
     // preview that is sounding — it used to only record itself, and a take
     // playing in an expanded line's Recording tab went on over the timeline.
     claimActiveAudio(coordinatorController)
-    for (const e of [...overlayPool]) entryPlay(e)
+    // AQU-2501 (review, Nov 9), finding 6: a line's own take from memory that
+    // waits for this original to sound (the clock held for it) starts with
+    // it, then — not now, at its play() (`progStartSides`).
+    for (const e of [...overlayPool]) if (!(progClock?.held && e.memory && !e.layer)) entryPlay(e)
     setState({ kind: "playing", ...progStateCell() })
   }
   audio.onpause = () => {
@@ -3545,9 +3607,12 @@ async function progPlaySlot(
   // moment, is kept for progCueTarget to adopt; and the take before, ringing
   // out its last moment under this line, plays it out.
   const target = slot.targetWindow ? progTargetFor(cell) : null
+  // (Review, Nov 9, finding 6): …unless its original must be cued again or
+  // woken here: then it waits for the original, and starts with it.
+  const originalStartsHere = Boolean(slot.sourceWindow && into < slot.sourceLenSec) && !(srcPlan.kind === "continue" && progOriginalInStep(slot))
   for (const e of [...overlayPool]) {
     if (e.layer || (seamless && e.ringOut)) continue
-    if (e.cellId === slot.cellId && target && progAheadFits(e, slot, target)) continue
+    if (e.cellId === slot.cellId && target && !originalStartsHere && progAheadFits(e, slot, target)) continue
     removeOverlayEntry(e)
   }
   pendingDubs = []

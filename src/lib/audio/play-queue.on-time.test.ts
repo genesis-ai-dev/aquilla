@@ -1077,3 +1077,54 @@ describe("review finding 3 (cont.): an original a little behind the clock runs s
     expect(late).toBeLessThan(PLAYER_START_SEC + 0.01)
   })
 })
+
+describe("review finding 6: under an original, each line's take starts with its original (AQU-2501)", () => {
+  /** How far each line's take starts from its original, in ms (the take from
+   *  memory or on its player; the original from its window's start). */
+  const skewMs = (cells: CellData[], windows: number[]) =>
+    cells.map((c, i) => {
+      const take = memStart(c.id)
+      const takeAt = take ? take.when - take.offset : heardAt(c.id)
+      const orig = originalHeardAt(windows[i])
+      return takeAt == null || orig == null ? null : Math.round((takeAt - orig) * 1000)
+    })
+
+  it("lines cued again at every line (gaps in the recording): the original and its take within the tolerance of each other on every line", async () => {
+    const windows = [0, 2.5, 5, 7.5, 10]
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(11)
+    const skew = skewMs(cells, windows)
+    expect(skew.every((ms) => ms != null && Math.abs(ms) <= 20)).toBe(true)
+    // The take handed to the mixer ahead never sounds alone, ahead of its original.
+    for (const c of cells.slice(1)) {
+      const early = heardSourcesOf(c.id).filter((x) => x.started!.offset === 0 && x.stoppedAt != null && x.stoppedAt > x.started!.when && x.stoppedAt - x.started!.when < 1)
+      expect(early).toEqual([])
+    }
+  })
+
+  it("a pause left before a line's take, its original cued again at the line: the take comes in that long after its original, not after the clock", async () => {
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.5, 5, 2), recLine("r3", 5.5, 7.5, 2)]
+    ;(cells[1].attachments as Record<string, Record<string, unknown>>)["audio-r2-1700000000-main.wav"].recordingsOffsetMs = 500
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(5.5)
+    const take = memStart("r2")!
+    expect(take.offset).toBeLessThan(0.012)
+    expect(Math.abs(take.when - take.offset - (originalHeardAt(2.5)! + 0.5))).toBeLessThanOrEqual(0.02)
+  })
+
+  it("lines that touch in the recording: the original runs on, and every take is on its sample with it", async () => {
+    const windows = [0, 2, 4, 6]
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(8.5)
+    expect(FakeAudio.starts.filter((x) => x.line === "clip").map((x) => x.pos)).toEqual([0])
+    const zero = originalHeardAt(0)!
+    for (const [i, c] of cells.slice(1).entries()) {
+      expect(memStart(c.id)).toEqual({ when: expect.closeTo(zero + (i + 1) * 2, 3), offset: 0 })
+    }
+  })
+})

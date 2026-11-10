@@ -6815,6 +6815,10 @@ export function updateQueueCells(cells: CellData[]): void {
       // merged / timing zeroed). A dangling numeric index mapped the clock
       // through the WRONG verse (or none — a dead-end stuck in "playing").
       // Re-enter cleanly at the nearest surviving verse, or finish.
+      // Review (Nov 10), finding 1: …and the take of the verse that left stops
+      // now, rather than playing on under the next one.
+      const left = progMainEntry(onCellId)
+      if (left) removeOverlayEntry(left)
       const from = Math.min(progIndex, Math.max(0, slots.length - 1))
       const next = slots.length > 0 ? progNextPlayable(from) : -1
       if (next >= 0) {

@@ -164,3 +164,9 @@ describe("the hidden lines are published to playback (review, finding 2)", () =>
     has("setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split(\"\\u0000\") : []))")
   })
 })
+
+describe("under a film, the driver is handed every new list (review, finding 1)", () => {
+  it("with no gate, so a hidden line's take is stopped there too", () => {
+    has("useEffect(() => { updateExternalDubCells(dubDriverCells) }, [dubDriverCells])")
+  })
+})

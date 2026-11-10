@@ -476,7 +476,7 @@ import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
 import { confirmShowPlan, hideLineResets, planShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
-import { hideLineWithResets, showLineWithWrites, showWritesAnything } from "@/lib/history/show-line-steps"
+import { placeChangeOf, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
 import { ImportAudioVttDialog } from "./timeline/ImportAudioVttDialog"
@@ -3864,15 +3864,30 @@ export function ProjectWorkspace() {
    * rejected would read as data loss, which is the one thing this feature must
    * never look like.
    */
+  // AQU-2503 (DECISIONS 9; review, Nov 10, finding 6): what hiding a line
+  // does to the line after it — planned and written further down, where the
+  // lines and the take writes are in scope (`hideResetsRef.current = …`).
+  const hideResetsRef = useRef<{
+    plan(cellId: string): TakePlaceData[]
+    apply(heals: readonly TakePlaceData[], side: "before" | "after"): Promise<unknown>
+  }>({ plan: () => [], apply: async () => undefined })
   const applyCellHidden = useCallback(
-    async (cellId: string, hidden: boolean): Promise<boolean> => {
+    async (cellId: string, hidden: boolean, opts?: { heals?: TakePlaceData[] }): Promise<boolean> => {
       if (!project?.id || !activeFileId) return false
+      // AQU-2503 (DECISIONS 9): every hide — "Hide cell", an Undo of a Show, a
+      // Redo of a Hide, the extension API, in either timing — puts the next
+      // line back on its own start when it came in over this one, started
+      // (painted, queued) before the hide itself.
+      const heals = hidden ? (opts?.heals ?? hideResetsRef.current.plan(cellId)) : []
       const previous = cellStore.applyOptimisticCellHidden(cellId, hidden)
       // Null ⇒ no source row to park. Nothing was done, so there is nothing to
       // say and nothing to roll back.
       if (previous === null) return false
+      const resetting = hideResetsRef.current.apply(heals, "after")
       const restore = () => {
         cellStore.applyOptimisticCellHidden(cellId, previous)
+        // …and a refused hide leaves the next line where it was.
+        void hideResetsRef.current.apply(heals, "before")
         revalidateCells()
       }
       try {
@@ -3911,6 +3926,7 @@ export function ProjectWorkspace() {
           toast.add({ type: "error", title: t("editor.hideCell.forbiddenToast") })
         },
       })
+      await resetting
       revalidateCells()
       return !refused
     },
@@ -3919,12 +3935,15 @@ export function ProjectWorkspace() {
   const handleSetCellHidden = useCallback(
     async (cellId: string, hidden: boolean) => {
       const fileId = activeFileId
-      const applying = applyCellHidden(cellId, hidden)
+      // AQU-2503 (DECISIONS 9): the step keeps what the hide moved, so its
+      // Undo puts the next line back over the line.
+      const heals = hidden ? hideResetsRef.current.plan(cellId) : []
+      const applying = applyCellHidden(cellId, hidden, { heals })
       // Recorded as it starts; dropped if the change is refused.
       recordStep(
         {
           kind: "row.hidden",
-          data: { cellId, hidden },
+          data: { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) },
           labelKey: hidden ? "editor.history.stepHideRow" : "editor.history.stepShowRow",
           fileId,
           fileName: activeFileNameRef.current,
@@ -10583,9 +10602,6 @@ export function ProjectWorkspace() {
   // AQU-2503: "Show cell" goes through the window (see `requestShowCellRef`
   // below, where the lines it plans from are in scope).
   const requestShowCellRef = useRef<(cellId: string, opts?: { ask?: boolean }) => void>(() => {})
-  // AQU-2503 (DECISIONS 9): …and "Hide cell" puts the next line back on its
-  // own start when it came in over this one (see `hideCellRef` below).
-  const hideCellRef = useRef<(cellId: string) => void>(() => {})
 
   /**
    * Take a maintainer to the switch that locks timings, rather than flipping
@@ -13850,7 +13866,7 @@ export function ProjectWorkspace() {
   // asks first (`requestShowCell`); the extension API passes `ask: false` and
   // shows with the default.
   setCellHiddenRef.current = (cellId, hidden, opts) => {
-    if (hidden) hideCellRef.current(cellId)
+    if (hidden) void handleSetCellHidden(cellId, true)
     else requestShowCellRef.current(cellId, opts)
   }
 
@@ -15764,6 +15780,27 @@ export function ProjectWorkspace() {
     )
   }, [lineUntouched, removeLineCore, applyRestoreRow, activeFileId, cellsLoading, getActiveCells, handleDeleteFile, handleRestoreFile, syncRoleLevel])
 
+  // AQU-2503: what a Show with writes reads and writes (lib/history/
+  // show-line-steps) — the same writes the timeline and Undo use, the hide
+  // with DECISIONS 9's reset.
+  const showLineStepContext = (): ShowLineStepContext => ({
+    readHidden: (id) => {
+      const cell = getActiveCell(id)
+      return cell ? Boolean(cell.hidden) : null
+    },
+    readTiming: (id) => readRowTiming(id)?.timing ?? null,
+    readRoom: readLineRoom,
+    readTake: (id, audioId) => readTake(id, audioId)?.att ?? null,
+    rowMode: (id) => readRowTiming(id)?.mode ?? "text",
+    applyRooms: applyLineRooms,
+    applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
+    applyRetime: (id, startSec, endSec) => applyRetimeSubtitle(id, startSec, endSec),
+    setHidden: async (id, hidden) => {
+      const heals = hidden ? hideResetsRef.current.plan(id) : []
+      const ok = await applyCellHidden(id, hidden, { heals })
+      return { ok, heals }
+    },
+  })
   useEffect(() => {
     const readAtt = (cellId: string, audioId: string) => readTake(cellId, audioId)?.att ?? null
     const unregister = registerStepKinds({
@@ -15812,6 +15849,8 @@ export function ProjectWorkspace() {
         },
         takeRestored: (cellId) => handleTakeSaved(cellId),
       }),
+      // AQU-2503: a hidden line brought back with writes, all or nothing.
+      ...showLineStepHandlers(showLineStepContext()),
       // AQU-2432 (Sam, Nov 9): a drag that changed unrecorded lines' rooms.
       ...lineRoomStepHandlers({
         // AQU-2432 (review, Nov 9): read in the file that owns the line.
@@ -15834,9 +15873,14 @@ export function ProjectWorkspace() {
         retime: async (cellId, _mode, timing) => {
           await applyRetimeSubtitle(cellId, timing.startMs / 1000, timing.endMs / 1000)
         },
+        // AQU-2503 (DECISIONS 9): a hide here (an Undo of a Show, a Redo of
+        // a Hide) puts the next line back too, and the step keeps what it moved.
         setHidden: async (cellId, hidden) => {
-          await applyCellHidden(cellId, hidden)
+          const heals = hidden ? hideResetsRef.current.plan(cellId) : []
+          await applyCellHidden(cellId, hidden, { heals })
+          return { heals }
         },
+        putBackPlaces: (heals) => putBackPlaces({ readTake: readAtt, applyPlace: applyTakePlace }, heals),
         remove: (cellId) => removeLineCore(cellId),
         restore: (cellId) => applyRestoreRow(cellId),
         repoint: (cellId, anchor) => applyRepoint(cellId, anchor),
@@ -16081,39 +16125,27 @@ export function ProjectWorkspace() {
   const applyShowChoice = (cellId: string, choice: ShowChoice | null): Promise<unknown> => {
     // "Make room for it", or nothing to choose: today's plain show step.
     if (!choice || !showWritesAnything(choice.writes)) return handleSetCellHidden(cellId, false)
-    return showLineWithWrites({
-      readRoom: readLineRoom,
-      rowMode: (id) => readRowTiming(id)?.mode ?? "text",
-      applyRooms: applyLineRooms,
-      applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
-      applyRetime: (id, startSec, endSec) => applyRetimeSubtitle(id, startSec, endSec),
-      show: (id) => applyCellHidden(id, false),
-    }, { cellId, writes: choice.writes, fileId: activeFileId ?? null, fileName: activeFileNameRef.current })
+    return showLineWithWrites(showLineStepContext(), {
+      cellId, writes: choice.writes, fileId: activeFileId ?? null, fileName: activeFileNameRef.current,
+    })
   }
-  // DECISIONS 9: following the recordings, hiding the line the next line
-  // comes in over puts the next line back on its own start, in the same Undo
-  // step as the Hide; otherwise the Hide is today's plain step.
-  hideCellRef.current = (cellId) => {
-    const places = timingMode === "audioFirst"
-      ? hideLineResets({
-          cellId,
-          lines: recordingsRunFor({
-            cellId,
-            fileLines: mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current),
-            heardLines: showLineHeardLines(),
-            book: showLineBook(),
-          }),
-          tracks: programmeTracks,
-        })
-      : []
-    if (places.length === 0) {
-      void handleSetCellHidden(cellId, true)
-      return
-    }
-    void hideLineWithResets({
-      applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
-      hide: (id) => applyCellHidden(id, true),
-    }, { cellId, places, fileId: activeFileId ?? null, fileName: activeFileNameRef.current })
+  // DECISIONS 9; review (Nov 10), finding 6: the next line's places a hide
+  // puts back on their own start — in either timing (they are its places
+  // following the recordings), over a line with a take or not.
+  hideResetsRef.current = {
+    plan: (cellId) => hideLineResets({
+      cellId,
+      lines: recordingsRunFor({
+        cellId,
+        fileLines: mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current),
+        heardLines: showLineHeardLines(),
+        book: showLineBook(),
+      }),
+      tracks: programmeTracks,
+    }).map(placeChangeOf),
+    apply: (heals, side) => side === "after"
+      ? Promise.all(heals.map((h) => applyTakePlace(h.cellId, h.audioId, { targetOffsetMs: h.after, recordingsOffsetMs: h.recordingsAfter ?? null })))
+      : putBackPlaces({ readTake: (id, audioId) => readTake(id, audioId)?.att ?? null, applyPlace: applyTakePlace }, heals),
   }
   requestShowCellRef.current = (cellId, opts) => {
     const plan = planShowCell(cellId)

@@ -83,15 +83,33 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   }
 
   it("Show cell asks first; Hide does not", () => {
-    has("setCellHiddenRef.current = (cellId, hidden, opts) => { if (hidden) hideCellRef.current(cellId) else requestShowCellRef.current(cellId, opts) }")
+    has("setCellHiddenRef.current = (cellId, hidden, opts) => { if (hidden) void handleSetCellHidden(cellId, true) else requestShowCellRef.current(cellId, opts) }")
   })
 
-  it("Hide puts the next line back on its own start, following the recordings, in the same Undo step (DECISIONS 9)", () => {
-    const hide = squash(source.slice(source.indexOf("hideCellRef.current = (cellId) => {"), source.indexOf("requestShowCellRef.current = (cellId, opts) => {")))
-    expect(hide).toContain('const places = timingMode === "audioFirst" ? hideLineResets({')
-    expect(hide).toContain("fileLines: mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current)")
-    expect(hide).toContain("if (places.length === 0) { void handleSetCellHidden(cellId, true) return }")
-    expect(hide).toContain("void hideLineWithResets({")
+  // Review (Nov 10), finding 6: DECISIONS 9 lives where the hidden state
+  // changes — every hide on this device goes through applyCellHidden — in
+  // either timing, and the Hide's step carries what it moved.
+  it("every hide puts the next line back on its own start, in either timing", () => {
+    const apply = bodyOf("const applyCellHidden = useCallback(")
+    expect(apply).toContain("const heals = hidden ? (opts?.heals ?? hideResetsRef.current.plan(cellId)) : []")
+    expect(apply).toContain('const resetting = hideResetsRef.current.apply(heals, "after")')
+    // A refused hide puts them back.
+    expect(apply).toContain('void hideResetsRef.current.apply(heals, "before")')
+    const plan = squash(source.slice(source.indexOf("hideResetsRef.current = {"), source.indexOf("requestShowCellRef.current = (cellId, opts) => {")))
+    expect(plan).not.toContain("timingMode")
+    expect(plan).toContain("hideLineResets({")
+  })
+
+  it("Hide cell records the reset on its own step; the row step's hide resets and keeps what it moved", () => {
+    const hide = bodyOf("const handleSetCellHidden = useCallback(")
+    expect(hide).toContain("const heals = hidden ? hideResetsRef.current.plan(cellId) : []")
+    expect(hide).toContain("data: { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) },")
+    has("setHidden: async (cellId, hidden) => { const heals = hidden ? hideResetsRef.current.plan(cellId) : [] await applyCellHidden(cellId, hidden, { heals }) return { heals } },")
+    has("putBackPlaces: (heals) => putBackPlaces({ readTake: readAtt, applyPlace: applyTakePlace }, heals),")
+  })
+
+  it("a Show with writes is one all-or-nothing step", () => {
+    has("...showLineStepHandlers(showLineStepContext()),")
   })
 
   it("plans from the lines read on demand, so the window opens from the Text view with no timeline on screen", () => {
@@ -125,10 +143,10 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     has("onCancel={() => setPendingShowLine(null)}")
   })
 
-  it("Make room for it, or nothing to choose, is today's plain show step; any other choice is one group step", () => {
+  it("Make room for it, or nothing to choose, is today's plain show step; any other choice is one step with its writes", () => {
     const apply = bodyOf("const applyShowChoice = (cellId: string, choice: ShowChoice | null): Promise<unknown> => {")
     expect(apply).toContain("if (!choice || !showWritesAnything(choice.writes)) return handleSetCellHidden(cellId, false)")
-    expect(apply).toContain("return showLineWithWrites({")
+    expect(apply).toContain("return showLineWithWrites(showLineStepContext(), {")
   })
 
   it("the extension API shows with the default and no window", () => {
@@ -138,7 +156,9 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   })
 
   it("Undo of Hide never opens the window (DECISIONS 7): the row step shows the line directly", () => {
-    has("setHidden: async (cellId, hidden) => { await applyCellHidden(cellId, hidden) },")
+    has("setHidden: async (cellId, hidden) => { const heals = hidden ? hideResetsRef.current.plan(cellId) : [] await applyCellHidden(cellId, hidden, { heals }) return { heals } },")
+    const rowSteps = bodyOf("      ...rowStepHandlers({")
+    expect(rowSteps).not.toContain("requestShowCell")
   })
 })
 

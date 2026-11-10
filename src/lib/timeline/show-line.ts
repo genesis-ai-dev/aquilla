@@ -491,8 +491,11 @@ export function hideLineResets(args: {
     const att = cell.attachments?.[audioId]
     if (!att) continue
     const recordingsOffsetMs = placeMs + pullMs
+    // Review (Nov 10), finding 6: over a line with no take a pull-back reads
+    // as none, but its number stays on the take, and with that line gone it
+    // would apply against the line before. It is put where it is read now.
     const own = att.recordingsOffsetMs ?? null
-    if (pullMs === 0) continue
+    if (pullMs === 0 && (own == null || own === recordingsOffsetMs)) continue
     const targetOffsetMs = att.targetOffsetMs ?? null
     out.push({ cellId: cell.id, audioId, before: { targetOffsetMs, recordingsOffsetMs: own }, after: { targetOffsetMs, recordingsOffsetMs } })
   }

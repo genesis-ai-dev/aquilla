@@ -397,8 +397,19 @@ describe("hideLineResets — Hide puts the next line back on its own start", () 
 
   it("nothing when the next line does not come in over it", () => {
     expect(hideLineResets({ cellId: "l3", lines: shownLines(), tracks: TRACKS })).toEqual([])
-    // Over an unrecorded line a pull-back reads as none: nothing came in over it.
-    expect(hideLineResets({ cellId: "l3", lines: shownLines([], [{ ms: 4_000, recordingsOffsetMs: -2_000 }]), tracks: TRACKS })).toEqual([])
+  })
+
+  // Review (Nov 10), finding 6: over an unrecorded line a pull-back reads as
+  // none, but its number is still on the take; with that line hidden it would
+  // apply against the line before. Hide puts it where it is read now.
+  it("hiding an empty line the next take still carries a pull-back over: the take is put where it is heard now", () => {
+    const lines = shownLines([], [{ ms: 4_000, recordingsOffsetMs: -2_000 }])
+    const moves = hideLineResets({ cellId: "l3", lines, tracks: TRACKS })
+    expect(moves.map((m) => [m.audioId, m.before.recordingsOffsetMs, m.after.recordingsOffsetMs])).toEqual([[takeId("l4"), -2_000, 0]])
+    const prog = hideAndLayOut(lines, moves)
+    // Line 4 starts at the end of line 2, not 2 s over it.
+    expect(prog.byCellId.get("l4")!.startSec).toBe(8)
+    expect(prog.byCellId.get("l2")!.slotLenSec).toBe(4)
   })
 
   it("nothing for the last line, or a line not laid out", () => {

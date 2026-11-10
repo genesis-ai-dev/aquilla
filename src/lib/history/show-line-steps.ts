@@ -2,49 +2,69 @@
  * AQU-2503 (Sam, Nov 9): bringing a hidden line back with a choice that writes
  * something besides the Show — "Bring it back without room" (a room, or the
  * next line's takes' places), "Give it its old time back" or "Fit it into the
- * space that's left" (lines' times) — is ONE Undo step. "Make room for it"
- * writes nothing else, and stays today's plain show step.
+ * space that's left" (lines' times) — is ONE Undo step, `row.showWith`.
+ * "Make room for it" writes nothing else, and stays the plain `row.hidden`
+ * show step.
  *
- * Recorded with the Show first and the writes after it, so Undo puts the
- * writes back, newest first, and then hides the line again; Redo shows it and
- * writes them again. Each part is an ordinary step (`row.hidden`,
- * `line.room`, `take.place`, `row.retime`) with its usual "changed since?"
- * guard, so a part someone has changed since is left alone.
+ * ALL OR NOTHING (review, Nov 10, finding 6). Undo checks every part before it
+ * writes anything: the line is still shown and every room, place and time is
+ * still as the Show left it. If anything was changed since — someone nudged
+ * the next line's take — the whole step is left alone (the usual "changed
+ * since" skip), never half of it: undoing the rest would hide the line again
+ * with the next line still pulled back over it, now over the line before.
+ * Undo puts the writes back, then hides the line again (with DECISIONS 9's
+ * reset, through the same hide everything else uses); Redo shows it, puts
+ * back what that reset moved, and writes again.
  *
  * WRITTEN BEFORE THE SHOW (Part 3: someone else shows a line with a choice):
  * every write is started — painted on screen and queued — before the Show is,
  * so the outbox sends them ahead of it, in the same flush, and another device
- * never draws the line back with no room arranged for it. Nothing is waited
- * for inside the group: its steps are all recorded at once, so no other
- * action's step can join it.
+ * never draws the line back with no room arranged for it.
  *
  * Undo of Hide never opens the window (DECISIONS 7): the row step handler
  * shows the line directly.
  */
-import { recordStep, withGroup } from "./history"
-import type { LineRoomStepData } from "./line-room-steps"
-import type { RowHiddenData, RowRetimeData } from "./row-steps"
+import { recordStep, type StepHandler, type StepOutcome } from "./history"
+import type { RowTiming } from "./row-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
+import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
 import type { ShowLineWrites, ShowTakeMove } from "@/lib/timeline/show-line"
 
-export interface ShowLineWriter {
+const DONE: StepOutcome = { kind: "done" }
+const GONE: StepOutcome = { kind: "skipped", reason: "gone" }
+const CHANGED: StepOutcome = { kind: "skipped", reason: "changed" }
+
+/** One `row.showWith` step: the Show and everything written with it. */
+export interface ShowStepData {
+  cellId: string
+  rooms: { cellId: string; before: number | null; after: number | null }[]
+  places: TakePlaceData[]
+  retimes: { cellId: string; mode: "text" | "media"; before: RowTiming; after: RowTiming }[]
+  /** The next line's places the Hide of an Undo put back on its own start
+   *  (DECISIONS 9); Redo puts them where they were. */
+  heals?: TakePlaceData[]
+}
+
+export interface ShowLineStepContext {
+  /** Whether the line is hidden now; null when it is gone. */
+  readHidden(cellId: string): boolean | null
+  /** A line's span as Undo compares it (ms); null when gone or untimed. */
+  readTiming(cellId: string): RowTiming | null
   /** A line's stored room now, in ms (null: none); undefined when it is gone. */
   readRoom(cellId: string): number | null | undefined
+  readTake(cellId: string, audioId: string): CodexCellAttachment | null
   /** How a line's span is retimed: a text line's own times, a media line's subtitle span. */
   rowMode(cellId: string): "text" | "media"
   applyRooms(rooms: readonly LineRoomChange[]): Promise<void>
   applyPlace(cellId: string, audioId: string, place: StoredTakePlace): Promise<void>
   applyRetime(cellId: string, startSec: number, endSec: number): Promise<unknown>
-  /** Show the line. Resolves false when the server refused it. */
-  show(cellId: string): Promise<boolean>
-}
-
-/** What hiding a line writes besides the Hide (DECISIONS 9). */
-export interface HideLineWriter {
-  applyPlace(cellId: string, audioId: string, place: StoredTakePlace): Promise<void>
-  /** Hide the line. Resolves false when the server refused it. */
-  hide(cellId: string): Promise<boolean>
+  /**
+   * Show or hide the line, through the workspace's one hide — which puts the
+   * next line back on its own start when it came in over this one
+   * (DECISIONS 9). Resolves whether it took, and the places that reset moved.
+   */
+  setHidden(cellId: string, hidden: boolean): Promise<{ ok: boolean; heals: TakePlaceData[] }>
 }
 
 /** Whether a choice writes anything besides the Show. */
@@ -54,117 +74,119 @@ export function showWritesAnything(w: ShowLineWrites): boolean {
 
 const ms = (sec: number) => Math.round(sec * 1000)
 
+/** A planner's move as a history step's place change. */
+export function placeChangeOf(m: ShowTakeMove): TakePlaceData {
+  return {
+    cellId: m.cellId,
+    audioId: m.audioId,
+    before: m.before.targetOffsetMs,
+    after: m.after.targetOffsetMs,
+    recordingsBefore: m.before.recordingsOffsetMs,
+    recordingsAfter: m.after.recordingsOffsetMs,
+  }
+}
+
+const placeOf = (p: TakePlaceData, side: "before" | "after"): StoredTakePlace => ({
+  targetOffsetMs: (side === "before" ? p.before : p.after) ?? null,
+  recordingsOffsetMs: (side === "before" ? p.recordingsBefore : p.recordingsAfter) ?? null,
+})
+
+function placeIsAt(ctx: Pick<ShowLineStepContext, "readTake">, p: TakePlaceData, side: "before" | "after"): boolean {
+  const att = ctx.readTake(p.cellId, p.audioId)
+  const want = placeOf(p, side)
+  return att != null &&
+    (att.targetOffsetMs ?? null) === want.targetOffsetMs &&
+    (att.recordingsOffsetMs ?? null) === want.recordingsOffsetMs
+}
+
+/** Every part of the step is as `side` has it, now — a place the Undo's own
+ *  reset moved (`d.heals`) counts as where the reset put it. */
+function partsAt(ctx: ShowLineStepContext, d: ShowStepData, side: "before" | "after"): boolean {
+  const healed = (p: TakePlaceData) =>
+    (d.heals ?? []).some((h) => h.cellId === p.cellId && h.audioId === p.audioId && placeIsAt(ctx, h, "after"))
+  return d.rooms.every((r) => ctx.readRoom(r.cellId) === r[side]) &&
+    d.places.every((p) => placeIsAt(ctx, p, side) || (side === "before" && healed(p))) &&
+    d.retimes.every((r) => {
+      const now = ctx.readTiming(r.cellId)
+      return now != null && now.startMs === r[side].startMs && now.endMs === r[side].endMs
+    })
+}
+
+/** Write every part as `side` has it: all started at once, painted first. */
+function writeParts(ctx: ShowLineStepContext, d: ShowStepData, side: "before" | "after"): Promise<unknown> {
+  const started: Promise<unknown>[] = []
+  if (d.rooms.length > 0) started.push(ctx.applyRooms(d.rooms.map((r) => ({ cellId: r.cellId, roomMs: r[side] }))))
+  for (const p of d.places) started.push(ctx.applyPlace(p.cellId, p.audioId, placeOf(p, side)))
+  for (const r of d.retimes) started.push(ctx.applyRetime(r.cellId, r[side].startMs / 1000, r[side].endMs / 1000))
+  return Promise.all(started)
+}
+
+/** Put back places a Hide's reset moved — each only while still where it put it. */
+export async function putBackPlaces(
+  ctx: Pick<ShowLineStepContext, "readTake" | "applyPlace">,
+  heals: readonly TakePlaceData[] | undefined,
+): Promise<void> {
+  await Promise.all((heals ?? []).filter((h) => placeIsAt(ctx, h, "after")).map((h) => ctx.applyPlace(h.cellId, h.audioId, placeOf(h, "before"))))
+}
+
 export async function showLineWithWrites(
-  w: ShowLineWriter,
+  ctx: ShowLineStepContext,
   args: { cellId: string; writes: ShowLineWrites; fileId: string | null; fileName?: string | null },
 ): Promise<boolean> {
   const { cellId, writes, fileId } = args
-  const fileName = args.fileName ?? null
-  const label = { labelKey: "editor.history.stepShowRow", fileId, fileName }
-  const { done } = await withGroup(label, async () => {
-    let settleShow: (ok: boolean) => void = () => {}
-    const showDone = new Promise<boolean>((resolve) => { settleShow = resolve })
-    recordStep<RowHiddenData>(
-      { kind: "row.hidden", data: { cellId, hidden: false }, labelKey: "editor.history.stepShowRow", fileId, fileName },
-      undefined,
-      { pending: showDone },
-    )
-    const started: Promise<unknown>[] = []
-    if (writes.rooms.length > 0) {
-      recordStep<LineRoomStepData>({
-        kind: "line.room",
-        data: { rooms: writes.rooms.map((r) => ({ cellId: r.cellId, before: w.readRoom(r.cellId) ?? null, after: r.roomMs })) },
-        labelKey: "editor.history.stepLineRoom",
-        fileId,
-        fileName,
-      })
-      started.push(w.applyRooms(writes.rooms))
-    }
-    for (const p of writes.places) {
-      recordStep<TakePlaceData>({
-        kind: "take.place",
-        data: {
-          cellId: p.cellId,
-          audioId: p.audioId,
-          before: p.before.targetOffsetMs,
-          after: p.after.targetOffsetMs,
-          recordingsBefore: p.before.recordingsOffsetMs,
-          recordingsAfter: p.after.recordingsOffsetMs,
-        },
-        labelKey: "editor.history.stepMove",
-        fileId,
-        fileName,
-      })
-      started.push(w.applyPlace(p.cellId, p.audioId, p.after))
-    }
-    for (const r of writes.retimes) {
-      recordStep<RowRetimeData>({
-        kind: "row.retime",
-        data: {
-          cellId: r.cellId,
-          mode: w.rowMode(r.cellId),
-          before: { startMs: ms(r.before.start), endMs: ms(r.before.end) },
-          after: { startMs: ms(r.after.start), endMs: ms(r.after.end) },
-        },
-        labelKey: "editor.history.stepRetimeRow",
-        fileId,
-        fileName,
-      })
-      started.push(w.applyRetime(r.cellId, r.after.start, r.after.end))
-    }
-    // The Show last of all, so it is queued after what makes room for it.
-    const showing = w.show(cellId).catch(() => false)
-    void showing.then(settleShow)
-    // Handed out unwaited: the group closes with its steps, and the writes
-    // finish after it.
-    return { done: Promise.all([...started, showing]).then(() => showing) }
-  }, { alwaysGroup: true })
-  return done
+  const d: ShowStepData = {
+    cellId,
+    rooms: writes.rooms.map((r) => ({ cellId: r.cellId, before: ctx.readRoom(r.cellId) ?? null, after: r.roomMs })),
+    places: writes.places.map(placeChangeOf),
+    retimes: writes.retimes.map((r) => ({
+      cellId: r.cellId,
+      mode: ctx.rowMode(r.cellId),
+      before: { startMs: ms(r.before.start), endMs: ms(r.before.end) },
+      after: { startMs: ms(r.after.start), endMs: ms(r.after.end) },
+    })),
+  }
+  let settle: (ok: boolean) => void = () => {}
+  const done = new Promise<boolean>((resolve) => { settle = resolve })
+  recordStep<ShowStepData>(
+    { kind: "row.showWith", data: d, labelKey: "editor.history.stepShowRow", fileId, fileName: args.fileName ?? null },
+    undefined,
+    { pending: done },
+  )
+  // The writes first, then the Show, so they are queued ahead of it.
+  const writing = writeParts(ctx, d, "after")
+  const showing = ctx.setHidden(cellId, false).then((r) => r.ok, () => false)
+  let ok = false
+  try {
+    ;[, ok] = await Promise.all([writing, showing])
+  } catch {
+    ok = false
+  }
+  settle(ok)
+  return ok
 }
 
-/**
- * AQU-2503 (DECISIONS 9): hiding the line the next line comes in over puts
- * the next line back on its own start (lib/timeline/show-line,
- * `hideLineResets`), in the SAME Undo step as the Hide. Recorded with the
- * places first and the Hide last, so Undo shows the line again (directly —
- * never the window, DECISIONS 7) and then pulls the next line back over it,
- * as it was.
- */
-export async function hideLineWithResets(
-  w: HideLineWriter,
-  args: { cellId: string; places: readonly ShowTakeMove[]; fileId: string | null; fileName?: string | null },
-): Promise<boolean> {
-  const { cellId, places, fileId } = args
-  const fileName = args.fileName ?? null
-  const { done } = await withGroup({ labelKey: "editor.history.stepHideRow", fileId, fileName }, async () => {
-    const started: Promise<unknown>[] = []
-    for (const p of places) {
-      recordStep<TakePlaceData>({
-        kind: "take.place",
-        data: {
-          cellId: p.cellId,
-          audioId: p.audioId,
-          before: p.before.targetOffsetMs,
-          after: p.after.targetOffsetMs,
-          recordingsBefore: p.before.recordingsOffsetMs,
-          recordingsAfter: p.after.recordingsOffsetMs,
-        },
-        labelKey: "editor.history.stepMove",
-        fileId,
-        fileName,
-      })
-      started.push(w.applyPlace(p.cellId, p.audioId, p.after))
-    }
-    let settleHide: (ok: boolean) => void = () => {}
-    const hideDone = new Promise<boolean>((resolve) => { settleHide = resolve })
-    recordStep<RowHiddenData>(
-      { kind: "row.hidden", data: { cellId, hidden: true }, labelKey: "editor.history.stepHideRow", fileId, fileName },
-      undefined,
-      { pending: hideDone },
-    )
-    const hiding = w.hide(cellId).catch(() => false)
-    void hiding.then(settleHide)
-    return { done: Promise.all([...started, hiding]).then(() => hiding) }
-  }, { alwaysGroup: true })
-  return done
+export function showLineStepHandlers(ctx: ShowLineStepContext): Record<string, StepHandler<never>> {
+  return {
+    "row.showWith": {
+      async undo(d: ShowStepData) {
+        const hidden = ctx.readHidden(d.cellId)
+        if (hidden == null) return GONE
+        if (hidden || !partsAt(ctx, d, "after")) return CHANGED
+        await writeParts(ctx, d, "before")
+        const hid = await ctx.setHidden(d.cellId, true)
+        d.heals = hid.heals.length > 0 ? hid.heals : undefined
+        return DONE
+      },
+      async redo(d: ShowStepData) {
+        const hidden = ctx.readHidden(d.cellId)
+        if (hidden == null) return GONE
+        if (!hidden || !partsAt(ctx, d, "before")) return CHANGED
+        await ctx.setHidden(d.cellId, false)
+        await putBackPlaces(ctx, d.heals)
+        d.heals = undefined
+        await writeParts(ctx, d, "after")
+        return DONE
+      },
+    } as StepHandler<never>,
+  }
 }

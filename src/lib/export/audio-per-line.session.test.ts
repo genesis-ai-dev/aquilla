@@ -322,6 +322,39 @@ describe("with the session tick on", () => {
     expect(await zip.text("session/xml/MAT_ar_session_24fps.xml")).toContain("<out>55</out>")
   })
 
+  // AQU-2502 (review finding 7, Nov 9): a stereo upload copied as it was
+  // saved could come into Premiere or Resolve as its left channel only (one
+  // clipitem names one source track). With session files on, every take is
+  // written by the export (finding 1), as the mono WAV Play's mix is made of.
+  it("writes a stereo upload as the mono WAV the export makes, never copied as it was saved", async () => {
+    const stereo = (() => {
+      const frames = 48_000
+      const bytes = new Uint8Array(44 + frames * 4)
+      const v = new DataView(bytes.buffer)
+      const tag = (at: number, t: string) => { for (let i = 0; i < 4; i++) v.setUint8(at + i, t.charCodeAt(i)) }
+      tag(0, "RIFF"); v.setUint32(4, bytes.length - 8, true); tag(8, "WAVE")
+      tag(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true)
+      v.setUint32(24, 48_000, true); v.setUint32(28, 48_000 * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true)
+      tag(36, "data"); v.setUint32(40, frames * 4, true)
+      return bytes
+    })()
+    const cells = [withTake(timedLine("c1", 1, 2), { ms: 1000, url: "frontier-audio://upload-1700000000.wav" })]
+    const args = {
+      ...base, cells, tracks: [MAIN],
+      fetchBytes: async () => stereo,
+      decode: async () => new Float32Array(48_000).fill(0.25),
+    }
+    // Without session files (and the WAV box off), it is copied: two channels.
+    const off = await exportAudioPerLine(args)
+    expect([off.clipFiles[0].copied, off.clipFiles[0].channels]).toEqual([true, 2])
+    // With them, written by the export: one channel, and the XML says so.
+    const on = await exportAudioPerLine({ ...args, sessionFiles: true })
+    expect([on.clipFiles[0].copied, on.clipFiles[0].channels]).toEqual([false, 1])
+    const zip = await unzip(on.blob)
+    expect(wavInfo(await zip.bytes(on.clipFiles[0].path))).toMatchObject({ channels: 1, sampleRate: 48000 })
+    expect(await zip.text("session/xml/MAT_ar_session_60fps.xml")).toContain("<channelcount>1</channelcount>")
+  })
+
   it("writes no session folder when the export has no clips", async () => {
     const result = await exportAudioPerLine({ ...base, cells: [timedLine("c1", 1, 2)], tracks: [MAIN], sessionFiles: true, fetchBytes: async () => new Uint8Array(), decode: async () => new Float32Array() })
     expect(result.files).toBe(0)

@@ -32,8 +32,9 @@ import { isHiddenCell } from "@/lib/cells/hidden"
 import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { hasTiming } from "@/lib/timeline/derive"
 import { effectiveAttachmentDurationMs, targetChipGeom } from "@/lib/timeline/lane-timing"
-import { playedProgramme, programmeLines } from "@/lib/timeline/programme"
-import { sharedRecordingCarriers } from "@/lib/timeline/shared-recording"
+import { buildProgramme, programmeLines, withoutHiddenTakes, type Programme } from "@/lib/timeline/programme"
+import { recordingRuns } from "@/lib/timeline/shared-recording"
+import { standInEstimator } from "@/lib/timeline/stand-in"
 import { DEFAULT_TARGET_TRACK_ID, RECORDING_SLOT, isDefaultTrackSlot, slotForTrack } from "@/lib/timeline/track-slots"
 import { lineReference } from "@/lib/export/audio-line-labels"
 
@@ -128,8 +129,17 @@ export interface AsHeardClip {
   gainDb: number | null
   fadeInMs: number | null
   fadeOutMs: number | null
-  /** Null for the original, which nobody approves. */
+  /** Null for the original, which nobody approves. A recording shared by
+   *  several lines is approved only when every one of them being exported
+   *  is approved on its own copy (finding 5). */
   approved: boolean | null
+  /** AQU-2488 (review finding 5, Nov 9): the lines whose sound this clip
+   *  holds, when it is one recording covering several (the carrier first):
+   *  those of them being exported. Absent for a clip of one line's take. */
+  coversCellIds?: string[]
+  /** The lines whose own take in this clip is short of approval — what the
+   *  "not validated" warning counts. Absent when it is approved. */
+  unapprovedCellIds?: string[]
   /** Only approved recordings were asked for and this one is not. */
   withheld?: true
   /** The original, not a take. */
@@ -255,16 +265,33 @@ function lineNumbers(cells: readonly CellData[]): Map<string, number> {
  * recording once per line, and the Follows-source planner starts it again at
  * every line. The export writes it once.
  */
-function sharedTakes(lines: readonly CellData[], tracks: readonly AsHeardTrack[]): Map<string, Map<string, string>> {
-  const out = new Map<string, Map<string, string>>()
-  for (const track of tracks) {
-    for (const [cellId, carrier] of sharedRecordingCarriers(lines, track.slot)) {
-      const bySlot = out.get(cellId) ?? new Map<string, string>()
-      bySlot.set(track.slot, carrier)
-      out.set(cellId, bySlot)
-    }
-  }
-  return out
+interface SharedRun {
+  slot: string
+  /** Every line of it, in play order. */
+  cellIds: string[]
+  /** AQU-2488 (review finding 5, Nov 9): the line its sound is written
+   *  under — the first of its lines being exported, so a set of lines that
+   *  leaves out its first verse still has it. */
+  carrier: string
+  /** Its lines being exported (the carrier first); the carrier alone when
+   *  none are. */
+  covers: string[]
+}
+
+function sharedRuns(lines: readonly CellData[], tracks: readonly AsHeardTrack[], asked: (cellId: string) => boolean): SharedRun[] {
+  return tracks.flatMap((track) =>
+    recordingRuns(lines, track.slot).map((run) => {
+      const inScope = run.cellIds.filter(asked)
+      const carrier = inScope[0] ?? run.cellIds[0]
+      return { slot: track.slot, cellIds: run.cellIds, carrier, covers: inScope.length > 0 ? inScope : [carrier] }
+    }),
+  )
+}
+
+function markShared(shared: Map<string, Map<string, string>>, cellId: string, slot: string, carrier: string): void {
+  const bySlot = shared.get(cellId) ?? new Map<string, string>()
+  bySlot.set(slot, carrier)
+  shared.set(cellId, bySlot)
 }
 
 /** `cell` with its take on `slot` taken off (the copy the layout is handed). */
@@ -288,6 +315,13 @@ interface RawClip {
   startSec: number
   piece?: number
   pieces?: number
+  /** One recording covering several lines: those being exported, whose own
+   *  copies decide its approval (finding 5). */
+  covers?: readonly CellData[]
+  /** Only a stretch of a shared recording, cut before its start or its end:
+   *  its fade there is not in it. */
+  cutHead?: true
+  cutTail?: true
 }
 
 function levelOf(att: CodexCellAttachment | undefined): Pick<AsHeardClip, "gainDb" | "fadeInMs" | "fadeOutMs"> {
@@ -325,10 +359,23 @@ export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
     }
   }
 
+  // Is this line's own take on `slot` approved? (`att`: the one already found.)
+  const ownApproved = (cell: CellData, slot: string, att?: CodexCellAttachment): boolean => {
+    const own = att ?? cell.attachments?.[resolveTargetPieces(cell, slotArg(slot))[0]?.audioId ?? ""]
+    return own ? isTakeValidated(own, needed) : false
+  }
   const finishClip = (raw: RawClip, startSec: number): AsHeardClip => {
     const att = raw.cell.attachments?.[raw.audioId]
     const original = raw.track == null
-    const approved = original ? null : att ? isTakeValidated(att, needed) : false
+    // AQU-2488 (review finding 5, Nov 9): a recording shared by several lines
+    // is in when every one of them being exported is approved on its own copy
+    // (bulk upload gives each verse its own take, with its own votes), and
+    // out otherwise; the warning names the lines that are not.
+    const covers = raw.covers ?? [raw.cell]
+    const unapprovedCellIds = original
+      ? []
+      : covers.filter((c) => !ownApproved(c, raw.track!.slot, c.id === raw.cell.id ? att : undefined)).map((c) => c.id)
+    const approved = original ? null : unapprovedCellIds.length === 0
     const lenSec = raw.window.end - raw.window.start
     return {
       cellId: raw.cell.id,
@@ -339,7 +386,7 @@ export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
       audioId: raw.audioId,
       url: raw.url,
       window: raw.window,
-      openEnd: !original && att?.trimEndMs == null,
+      openEnd: !original && att?.trimEndMs == null && !raw.cutTail,
       startSec,
       endSec: startSec + lenSec,
       ...(raw.piece != null ? { piece: raw.piece, pieces: raw.pieces } : {}),
@@ -347,7 +394,11 @@ export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
       // The original plays at its own level: a take's volume and fades are the
       // take's.
       ...(original ? { gainDb: null, fadeInMs: null, fadeOutMs: null } : levelOf(att)),
+      ...(raw.cutHead ? { fadeInMs: null } : {}),
+      ...(raw.cutTail ? { fadeOutMs: null } : {}),
       approved,
+      ...(raw.covers && raw.covers.length > 1 ? { coversCellIds: raw.covers.map((c) => c.id) } : {}),
+      ...(approved === false ? { unapprovedCellIds } : {}),
       ...(args.onlyApproved && approved === false ? { withheld: true as const } : {}),
       ...(original ? { original: true as const } : {}),
       generated: !original && isGeneratedTake(raw.cell, raw.audioId, att),
@@ -405,6 +456,27 @@ function soundsIn(spans: readonly { start: number; end: number }[], maxLen: numb
 
 // ── Following the recordings ────────────────────────────────────────────────
 
+/**
+ * The programme as Play plays it (`playedProgramme`: the layout, the hidden
+ * lines' takes taken out), laid out from `cells` — the lines with a shared
+ * recording's later copies taken off — with the reading pace learned from
+ * `paceLines`, the lines as Play has them. AQU-2488 (review finding 5, Nov 9):
+ * a line nobody recorded is laid out at a stand-in learned from every line
+ * with a take, so taking the copies off must not change it: the export's
+ * stand-ins are Play's. The same functions Play composes, in the same order.
+ */
+function playedLayout(
+  cells: readonly CellData[],
+  paceLines: readonly CellData[],
+  tracks: { layerSlots: string[]; layerTrackSlots: string[] },
+): { programme: Programme; hiddenCellIds: ReadonlySet<string> } | null {
+  const { lines, untimed } = programmeLines(cells)
+  const built = buildProgramme(lines, { standInLenSec: standInEstimator(paceLines), ...tracks })
+  if (untimed && built.slots.some((slot) => slot.targetLenSec > 0 && slot.targetWindow == null)) return null
+  const hiddenCellIds = new Set(lines.filter(isHiddenCell).map((c) => c.id))
+  return { programme: withoutHiddenTakes(built, hiddenCellIds), hiddenCellIds }
+}
+
 function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: Shared): AsHeardList {
   const tracks = args.tracks
   const added = tracks.filter((tr) => !isDefaultTrackSlot(tr.slot))
@@ -412,9 +484,18 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
   const mainTrack = tracks.find((tr) => isDefaultTrackSlot(tr.slot)) ?? null
 
   // The lines Play lays out, in its order; one recording over several of them
-  // counts once (see `sharedTakes`).
+  // counts once (lib/timeline/shared-recording), written under the first of
+  // its lines being exported. The lines after that one have its take taken
+  // off before the layout: their sound is in the carrier's clip.
   const { lines: playLines } = programmeLines(shown)
-  const shared = sharedTakes(playLines, tracks)
+  const shownById = new Map(shown.map((c) => [c.id, c]))
+  const shared = new Map<string, Map<string, string>>()
+  const coversOf = new Map<string, CellData[]>()
+  for (const run of sharedRuns(playLines, tracks, s.asked)) {
+    for (const id of run.cellIds.slice(run.cellIds.indexOf(run.carrier) + 1)) markShared(shared, id, run.slot, run.carrier)
+    coversOf.set(`${run.carrier}\u0000${run.slot}`, run.covers.map((id) => shownById.get(id)!))
+  }
+  const coversFor = (cellId: string, slot: string) => coversOf.get(`${cellId}\u0000${slot}`)
   const cells = shown.map((cell) => {
     const bySlot = shared.get(cell.id)
     if (!bySlot) return cell
@@ -424,7 +505,7 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
   })
   const byId = new Map(cells.map((c) => [c.id, c]))
 
-  const played = playedProgramme(cells, {
+  const played = playedLayout(cells, playLines, {
     layerSlots: added.map((tr) => tr.slot),
     layerTrackSlots: added.filter((tr) => tr.layer).map((tr) => tr.slot),
   })
@@ -462,6 +543,7 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
         raws.push({
           cell, track: mainTrack, audioId: refs[0].audioId, url: refs[0].url,
           window: slot.targetWindow, startSec: slot.startSec + (slot.targetLeadSec ?? 0),
+          covers: coversFor(cell.id, mainTrack.slot),
         })
       }
     }
@@ -488,6 +570,7 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
     raws.push({
       cell: layer.cell, track, audioId: layer.audioId, url: layer.url, window: layer.window, startSec: layer.startSec,
       ...(pieces.length > 1 && at >= 0 ? { piece: at + 1, pieces: pieces.length } : {}),
+      covers: coversFor(layer.cellId, layer.slot),
     })
   }
 
@@ -508,6 +591,8 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
   const heard = [...raws].sort((a, b) => a.startSec - b.startSec)
   const heardSpans = spansOf(heard)
   const heardMax = longestOf(heardSpans)
+  // The lines with a sound of their own, on any track.
+  const heardOwn = new Set(heard.filter((r) => r.track != null).map((r) => r.cell.id))
 
   // AQU-2488 (review finding 3, Nov 9): HOW LONG PLAY GIVES A HIDDEN LINE.
   // Its takes are taken out (`withoutHiddenTakes`), but Play does not always
@@ -555,8 +640,8 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
       // plays there, which is out, so it is a line with nothing to play.
       else if (heldUnder || (keptSec > 0 && args.keepSilentLines)) state = "silent"
       else state = "hidden"
-    } else if (soundsIn(spans, maxLen, slot.startSec, slot.startSec + slot.slotLenSec)) state = "plays"
-    else if (sharedWith) state = "shared"
+    } else if (sharedWith && !heardOwn.has(cell.id)) state = "shared"
+    else if (soundsIn(spans, maxLen, slot.startSec, slot.startSec + slot.slotLenSec)) state = "plays"
     // Something on a track not exported sounds here: kept, as silence.
     else if (soundsIn(heardSpans, heardMax, slot.startSec, slot.startSec + slot.slotLenSec)) state = "silent"
     else state = args.keepSilentLines ? "silent" : "left-out"
@@ -599,6 +684,69 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
 
 // ── Following the source ────────────────────────────────────────────────────
 
+/**
+ * AQU-2488 (review finding 5, Nov 9): one recording over several lines,
+ * following the source — the part of it the lines being exported cover. The
+ * recording sounds where the first of its lines places it; each line's
+ * stretch of it is what sounds from that line's start to the next one's (the
+ * first line's from the recording's own start, the last line's to its own
+ * end). The lines' times say so, so a set of its lines gets its stretch of it
+ * (all of them: the whole recording, once), one clip per run of lines being
+ * exported, written under the first of them.
+ */
+function runStretches(
+  run: SharedRun,
+  track: AsHeardTrack,
+  byId: ReadonlyMap<string, CellData>,
+  asked: (cellId: string) => boolean,
+  shared: Map<string, Map<string, string>>,
+): RawClip[] {
+  const first = byId.get(run.cellIds[0])
+  const take = first ? resolveTargetPieces(first, slotArg(track.slot))[0] : undefined
+  const att = take ? first!.attachments?.[take.audioId] : undefined
+  const geom = first ? targetChipGeom(first, att) : null
+  const effMs = effectiveAttachmentDurationMs(att)
+  if (!first || !take?.url || !geom || effMs == null) return []
+  const recStart = geom.start
+  const recEnd = geom.start + effMs / 1000
+  const startOf = (id: string) => Math.min(recEnd, Math.max(recStart, byId.get(id)?.startTime ?? recStart))
+  const out: RawClip[] = []
+  let open: { from: number; to: number; ids: string[] } | null = null
+  const close = () => {
+    if (!open || open.to - open.from <= EPS_SEC) {
+      open = null
+      return
+    }
+    const carrier = byId.get(open.ids[0])!
+    const own = resolveTargetPieces(carrier, slotArg(track.slot))[0] ?? take
+    for (const id of open.ids.slice(1)) markShared(shared, id, track.slot, carrier.id)
+    out.push({
+      cell: carrier, track, audioId: own.audioId, url: take.url,
+      window: { start: geom.trimStartSec + (open.from - recStart), end: geom.trimStartSec + (open.to - recStart) },
+      startSec: open.from,
+      covers: open.ids.map((id) => byId.get(id)!),
+      ...(open.from > recStart + EPS_SEC ? { cutHead: true as const } : {}),
+      ...(open.to < recEnd - EPS_SEC ? { cutTail: true as const } : {}),
+    })
+    open = null
+  }
+  run.cellIds.forEach((id, i) => {
+    if (!asked(id)) {
+      close()
+      return
+    }
+    const from = i === 0 ? recStart : startOf(id)
+    const to = i === run.cellIds.length - 1 ? recEnd : startOf(run.cellIds[i + 1])
+    const current = open as { from: number; to: number; ids: string[] } | null
+    if (current) {
+      current.to = to
+      current.ids.push(id)
+    } else open = { from, to, ids: [id] }
+  })
+  close()
+  return out
+}
+
 function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Shared): AsHeardList {
   const tracks = args.tracks
   // The file's clock: every line with times, in time order. A line with no
@@ -606,7 +754,13 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
   const timed = shown
     .filter((c) => hasTiming(c))
     .sort((a, b) => (a.startTime as number) - (b.startTime as number))
-  const shared = sharedTakes(timed, tracks)
+  const timedById = new Map(timed.map((c) => [c.id, c]))
+  // One recording over several lines (lib/timeline/shared-recording), by
+  // line and track; it is written from its carrier, the first of its lines
+  // being exported.
+  const shared = new Map<string, Map<string, string>>()
+  const runOf = new Map<string, SharedRun>()
+  for (const run of sharedRuns(timed, tracks, s.asked)) for (const id of run.cellIds) runOf.set(`${id}\u0000${run.slot}`, run)
 
   const raws: RawClip[] = []
   for (const cell of timed) {
@@ -620,7 +774,11 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     for (const track of hidden ? [] : tracks) {
       const pieces = resolveTargetPieces(cell, slotArg(track.slot))
       if (pieces.length > 0 && !track.layer) recorded = true
-      if (shared.get(cell.id)?.has(track.slot)) continue
+      const run = runOf.get(`${cell.id}\u0000${track.slot}`)
+      if (run) {
+        if (run.carrier === cell.id) raws.push(...runStretches(run, track, timedById, s.asked, shared))
+        continue
+      }
       // The place-readers the planner asks: where the take's sound starts on
       // the file's clock, and the window of the recording it plays.
       pieces.forEach((piece, i) => {
@@ -668,11 +826,13 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
   const origin = Number.isFinite(originSec) ? originSec : 0
 
   const clips = kept.map((r) => s.finishClip(r, r.startSec - origin))
+  const withTake = new Set(clips.filter((c) => !c.original).map((c) => c.cellId))
+  const withOriginal = new Set(clips.filter((c) => c.original).map((c) => c.cellId))
   const placed = new Set(timed.map((c) => c.id))
   const lines: AsHeardLine[] = []
   let endSec = 0
   for (const cell of timed) {
-    if (isHiddenCell(cell) && !(s.asked(cell.id) && clips.some((c) => c.original && c.cellId === cell.id))) {
+    if (isHiddenCell(cell) && !(s.asked(cell.id) && withOriginal.has(cell.id))) {
       lines.push(s.lineOf(cell, "hidden", null, null))
       continue
     }
@@ -683,9 +843,9 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
     const start = (cell.startTime as number) - origin
     const end = (cell.endTime as number) - origin
     const sharedWith = shared.get(cell.id)
-    const state: AsHeardLineState = soundsIn(spans, maxLen, cell.startTime as number, cell.endTime as number)
-      ? "plays"
-      : sharedWith ? "shared" : "silent"
+    const state: AsHeardLineState = sharedWith && !withTake.has(cell.id)
+      ? "shared"
+      : soundsIn(spans, maxLen, cell.startTime as number, cell.endTime as number) ? "plays" : "silent"
     // E6: the clock is fixed, so a line with nothing to play is silence.
     lines.push(s.lineOf(cell, state, start, end, state === "shared" ? [...sharedWith!.values()][0] : undefined))
     endSec = Math.max(endSec, end)
@@ -703,6 +863,9 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
  *  the tracks the list was made for. */
 export function unapprovedLineIds(list: AsHeardList): string[] {
   const ids = new Set<string>()
-  for (const clip of list.clips) if (clip.approved === false) ids.add(clip.cellId)
+  // AQU-2488 (review finding 5, Nov 9): by line, as "only approved" judges
+  // them — a recording shared by several lines names each line whose own
+  // copy is short, not only the one it is written under.
+  for (const clip of list.clips) for (const id of clip.unapprovedCellIds ?? []) ids.add(id)
   return [...ids]
 }

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { asHeardTracks, asHeardTracksFromCells, buildAsHeardList, exportTimingOf, unapprovedLineIds } from "./list"
+import { playedProgramme } from "@/lib/timeline/programme"
 import { MAIN, MUSIC, VOICE2, bookLine, timedLine, withCutTake, withTake } from "./test-lines"
 
 const book = () => [
@@ -137,5 +138,69 @@ describe("the file's tracks", () => {
   it("…or, with no timeline to read, off the lines' own takes", () => {
     const cells = [withTake(withTake(bookLine("v1"), { ms: 1000 }), { ms: 1000, slot: "trk-x" })]
     expect(asHeardTracksFromCells(cells).map((t) => [t.slot, t.layer])).toEqual([["recording", false], ["trk-x", false]])
+  })
+})
+
+// AQU-2488 (review finding 5, Nov 9): a recording shared by several lines
+// belongs to all of them.
+describe("a recording shared by several lines", () => {
+  const CHAPTER = "frontier-audio://audio-range-1700000000-gen3.mp3"
+  const timedChapter = (approvals: Record<string, number> = {}) =>
+    [timedLine("v1", 0, 3), timedLine("v2", 3, 6), timedLine("v3", 6, 9)].map((c) =>
+      withTake(c, { ms: 9000, url: CHAPTER, approvals: approvals[c.id] ?? 0 }))
+  const bookChapter = (approvals: Record<string, number> = {}) =>
+    ["v1", "v2", "v3"].map((id) => withTake(bookLine(id), { ms: 9000, url: CHAPTER, approvals: approvals[id] ?? 0 }))
+  const shape = (l: ReturnType<typeof buildAsHeardList>) => l.clips.map((c) => [c.cellId, c.startSec, c.window.start, c.window.end, c.coversCellIds ?? [c.cellId]])
+
+  it("following the source, some of its lines export the stretch of it their times cover", () => {
+    const tail = buildAsHeardList({ cells: timedChapter(), timing: "source", tracks: [MAIN], lineIds: new Set(["v2", "v3"]) })
+    expect(shape(tail)).toEqual([["v2", 0, 3, 9, ["v2", "v3"]]])
+    expect(tail.originSec).toBe(3)
+    expect(tail.lines.map((l) => [l.cellId, l.state, l.sharedWith ?? null])).toEqual([["v1", "not-asked", null], ["v2", "plays", null], ["v3", "shared", "v2"]])
+    const middle = buildAsHeardList({ cells: timedChapter(), timing: "source", tracks: [MAIN], lineIds: new Set(["v2"]) })
+    expect(shape(middle)).toEqual([["v2", 0, 3, 6, ["v2"]]])
+    const head = buildAsHeardList({ cells: timedChapter(), timing: "source", tracks: [MAIN], lineIds: new Set(["v1"]) })
+    expect(shape(head)).toEqual([["v1", 0, 0, 3, ["v1"]]])
+    // Every line of it: the whole recording, once.
+    const whole = buildAsHeardList({ cells: timedChapter(), timing: "source", tracks: [MAIN] })
+    expect(shape(whole)).toEqual([["v1", 0, 0, 9, ["v1", "v2", "v3"]]])
+  })
+
+  it("following the recordings, where no clock says which stretch is whose, some of its lines export the whole recording once", () => {
+    const list = buildAsHeardList({ cells: bookChapter(), timing: "recordings", tracks: [MAIN], lineIds: new Set(["v2", "v3"]) })
+    expect(shape(list)).toEqual([["v2", 0, 0, 9, ["v2", "v3"]]])
+    expect(list.lines.map((l) => [l.cellId, l.state, l.sharedWith ?? null])).toEqual([["v1", "not-asked", null], ["v2", "plays", null], ["v3", "shared", "v2"]])
+    // One take of it (a line's own export).
+    expect(shape(buildAsHeardList({ cells: bookChapter(), timing: "recordings", tracks: [MAIN], lineIds: new Set(["v3"]) }))).toEqual([["v3", 0, 0, 9, ["v3"]]])
+  })
+
+  it("only approved: it is in when every line of it being exported is approved, and the warning names the lines that are not", () => {
+    for (const [timing, cellsOf] of [["source", timedChapter], ["recordings", bookChapter]] as const) {
+      const notV1 = cellsOf({ v2: 1, v3: 1 })
+      const whole = buildAsHeardList({ cells: notV1, timing, tracks: [MAIN], onlyApproved: true })
+      expect(whole.clips.map((c) => [c.approved, c.withheld ?? false])).toEqual([[false, true]])
+      expect(unapprovedLineIds(whole)).toEqual(["v1"])
+      const tail = buildAsHeardList({ cells: notV1, timing, tracks: [MAIN], onlyApproved: true, lineIds: new Set(["v2", "v3"]) })
+      expect(tail.clips.map((c) => [c.approved, c.withheld ?? false])).toEqual([[true, false]])
+      expect(unapprovedLineIds(tail)).toEqual([])
+      // Approved on its first verse alone, the copies on the others count too.
+      const onlyV1 = buildAsHeardList({ cells: cellsOf({ v1: 1 }), timing, tracks: [MAIN], onlyApproved: true })
+      expect(onlyV1.clips.map((c) => c.withheld ?? false)).toEqual([true])
+      expect(unapprovedLineIds(onlyV1)).toEqual(["v2", "v3"])
+    }
+  })
+
+  it("following the recordings, a line nobody recorded lasts as long as Play's stand-in for it", () => {
+    // Play learns its reading pace from every line with a take, the copies of
+    // the shared recording included; the export must not learn it from the
+    // first verse alone.
+    const words = ["In the beginning.", "And the earth was without form, and void; and darkness was upon the face of the deep.", "And God said, Let there be light: and there was light."]
+    const read = (["v1", "v2", "v3"] as const).map((id, i) => withTake(bookLine(id, { translated: words[i] }), { ms: 9000, url: CHAPTER }))
+    const more = ["v5", "v6"].map((id) => withTake(bookLine(id, { translated: "And God saw the light, that it was good." }), { ms: 3000 }))
+    const cells = [...read, bookLine("v4", { translated: "And God divided the light from the darkness, and called the light Day." }), ...more]
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN], keepSilentLines: true })
+    const v4 = list.lines.find((l) => l.cellId === "v4")!
+    const inPlay = playedProgramme(cells, {})!.programme.byCellId.get("v4")!
+    expect(v4.endSec! - v4.startSec!).toBeCloseTo(inPlay.slotLenSec, 6)
   })
 })

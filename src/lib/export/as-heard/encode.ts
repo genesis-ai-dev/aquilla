@@ -29,6 +29,8 @@ import {
 } from "@/lib/export/audio-format"
 import { resolveAudioFormat } from "@/lib/export/audio-format/formats"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
+import { TARGET_RATE } from "@/lib/audio/decode-mono"
+import { PeakGuard } from "./peak-guard"
 import { silenceSharingSink } from "./silence-sink"
 
 /** A format as the writers take it: one from the format module's list (by
@@ -102,6 +104,9 @@ export interface EncodeArgs {
   format: AudioFileFormat
   /** Where the file sits on the export's clock. WAV only: an M4A gets none. */
   stamp?: BroadcastStamp
+  /** AQU-2488 (review, Nov 9): put the file through Play's peak guard
+   *  (./peak-guard) on its way to the encoder. */
+  limit?: boolean
   signal?: AbortSignal
   /** For tests: stand-ins for the browser's AAC encoder. */
   codecs?: AudioCodecs | null
@@ -127,12 +132,16 @@ export async function encodeAudioFile(
   // the middle of a long write.
   const onAbort = (): void => encoder.abort()
   signal?.addEventListener("abort", onAbort)
+  const guard = args.limit ? new PeakGuard(TARGET_RATE) : null
   try {
     await render(async (chunk) => {
       if (signal?.aborted) throw abortReason(signal)
-      if (chunk.length > 0) await encoder.write([chunk])
+      const out = guard ? guard.process(chunk) : chunk
+      if (out.length > 0) await encoder.write([out])
     })
     if (signal?.aborted) throw abortReason(signal)
+    const tail = guard?.flush()
+    if (tail && tail.length > 0) await encoder.write([tail])
     await encoder.close()
   } catch (err) {
     encoder.abort()

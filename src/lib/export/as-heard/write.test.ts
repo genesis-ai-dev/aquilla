@@ -43,13 +43,15 @@ describe("Mix", () => {
     expect(out).toMatchObject({ written: 3, withheld: 0, skipped: [], totalSec: 9.5 })
   })
 
-  it("following the source the same file talks over itself where Play does, summed and held at full scale", async () => {
+  it("following the source the same file talks over itself where Play does, summed and held by Play's peak guard", async () => {
     const hot = { ...sermonAudio, [rec("A")]: { sec: 3, level: 0.7 }, [rec("B")]: { sec: 3, level: 0.6 } }
     const { list, ctx } = setup(sermon(), hot, { timing: "source" })
     const wav = await wavSamples((await writeMix(list, { ...ctx, name: "sermon" })).entries[0].data)
     // A 0–3, B 2.5–5.5, D at 6: 8 s on the file's clock.
     expect(wav.seconds).toBeCloseTo(8, 4)
-    expect([1, 2.75, 4, 5.75, 6.5, 7.5].map((s) => Number(wav.at(s).toFixed(2)))).toEqual([0.7, 1, 0.6, 0, 0.4, 0])
+    // AQU-2488 (review, Nov 9): where the two sum to 1.3 they are limited to
+    // Play's curve (0.91), not clipped at full scale.
+    expect([1, 2.75, 4, 5.75, 6.5, 7.5].map((s) => Number(wav.at(s).toFixed(2)))).toEqual([0.7, 0.91, 0.6, 0, 0.4, 0])
   })
 
   it("applies each take's trim, volume and fades", async () => {

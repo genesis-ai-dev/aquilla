@@ -205,11 +205,12 @@ describe("exportAudioByChapter", () => {
       withTake("v1", "GEN 1:1"),
       withTake("v2", "GEN 1:2"),
     ]
-    const decode = decodeFrom({ "a-title": [10, 0.9], "a-v1": [10, 0.5], "a-v2": [10, -0.5] })
+    // Levels under Play's -1 dBFS peak guard, so each comes out as it went in.
+    const decode = decodeFrom({ "a-title": [10, 0.8], "a-v1": [10, 0.5], "a-v2": [10, -0.5] })
     const levels = async (includeChapterHeadings: boolean) =>
       runs(await pcmFromWav((await run({ cells, includeChapterHeadings, decode })).blob)).map(([level]) => level)
     expect(await levels(false)).toEqual([quantisePcm16(0.5), quantisePcm16(-0.5)])
-    expect(await levels(true)).toEqual([quantisePcm16(0.9), quantisePcm16(0.5), quantisePcm16(-0.5)])
+    expect(await levels(true)).toEqual([quantisePcm16(0.8), quantisePcm16(0.5), quantisePcm16(-0.5)])
   })
 
   it("counts a fetch failure as skipped rather than throwing", async () => {

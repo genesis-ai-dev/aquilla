@@ -1,0 +1,200 @@
+// AQU-2488 (review, Nov 9): PLAY'S PEAK GUARD, OFFLINE.
+//
+// Play sends everything it mixes through one limiter just under full scale
+// (lib/audio/mixer.ts, `ensureGraph`): a Web Audio DynamicsCompressorNode at
+// threshold -1 dBFS, ratio 20, hard knee, 3 ms attack, 100 ms release. So a
+// raised take, two voices over each other, or speech over a music bed never
+// clips in Play. The exports used to add the same material and clamp it at
+// full scale, which flattens every loud syllable.
+//
+// This is the same guard for a file that is written rather than played, with
+// the same settings, made the way an offline limiter can be: it looks ahead.
+//
+//   - Above -1 dBFS each sample's level is held to Play's curve: 1 dB more out
+//     for every 20 dB more in (ratio 20, hard knee).
+//   - It looks 6 ms ahead (Play's compressor delays its audio by the same
+//     6 ms to see peaks coming), and the gain comes down over those 6 ms, so
+//     by the time a loud sample is written its gain is already low enough.
+//   - It lets go with Play's 100 ms release.
+//   - A hard ceiling at full scale comes after it, as a last safety only: with
+//     the look-ahead it is reached only by material over +19 dBFS.
+//
+// Below the threshold it changes NOTHING: a file whose material never passes
+// -1 dBFS comes out sample for sample as it went in, which is what keeps
+// today's WAVs byte-identical where no limiter acts.
+//
+// What still differs from Play (Web Audio's compressor is not specified to
+// the sample, and has a make-up gain): see `PLAY_DIFFERENCE` below.
+
+/** The settings Play's guard uses (lib/audio/mixer.ts). */
+export const PEAK_GUARD = {
+  thresholdDb: -1,
+  ratio: 20,
+  /** Play's attack is 3 ms; Chromium's compressor also delays its audio by
+   *  6 ms ("pre-delay") to see a peak coming. Here the 6 ms is the look-ahead
+   *  and the gain's ramp down. */
+  lookAheadSec: 0.006,
+  releaseSec: 0.1,
+} as const
+
+/**
+ * What still differs from Play, for the report and for anyone comparing an
+ * export with what they heard:
+ *   - Make-up gain. Web Audio's compressor raises EVERYTHING it passes by
+ *     (1 / its gain at 0 dBFS)^0.6: at these settings +0.57 dB. The export
+ *     does not, so below the threshold it keeps the recorded level (and the
+ *     bytes) exactly, and Play is 0.57 dB louder there. Above it, a steady
+ *     +3 dBFS sum comes out at -0.80 dBFS here and about -0.23 dBFS in Play.
+ *   - Ceiling. Play's output still clips where its own make-up takes a steady
+ *     level over full scale (input over about +7.6 dBFS), and on a sudden
+ *     onset its 3 ms attack can let the first milliseconds through; here the
+ *     look-ahead holds everything up to +19 dBFS under full scale.
+ *   - Release. Chromium's release is program-dependent; this one is a fixed
+ *     100 ms.
+ *   - Detection. Chromium measures in blocks of 32 samples; this per sample.
+ */
+export const PLAY_DIFFERENCE = "make-up +0.57 dB, ceiling, release shape, detection"
+
+/** What the guard makes of a steady level (full scale = 1): Play's curve,
+ *  before Web Audio's make-up gain. Unchanged at or below the threshold. */
+export function guardedLevel(level: number): number {
+  const threshold = 10 ** (PEAK_GUARD.thresholdDb / 20)
+  const a = Math.abs(level)
+  if (a <= threshold) return level
+  return Math.sign(level) * threshold * (a / threshold) ** (1 / PEAK_GUARD.ratio)
+}
+
+/**
+ * A streaming peak guard. Feed it a file's samples in pieces of any size; it
+ * hands back as many as it can (it holds the last 6 ms to look ahead), and
+ * `flush()` the rest at the end. In total it hands back exactly as many
+ * samples as it was given, in the same places.
+ */
+export class PeakGuard {
+  private readonly window: number
+  private readonly delay: number
+  private readonly threshold: number
+  private readonly slope: number
+  private readonly release: number
+  /** The last `window` inputs, by index modulo `window`. */
+  private readonly hist: Float32Array
+  /** Gains below 1 still in the look-ahead, rising: indices and gains. */
+  private readonly dqIndex: Float64Array
+  private readonly dqGain: Float64Array
+  private dqHead = 0
+  private dqLength = 0
+  /** The held gain after its release. */
+  private held = 1
+  /** The last `window` held gains, averaged for the ramp. */
+  private readonly ramp: Float64Array
+  private rampSum: number
+  private rampNotUnity = 0
+  /** Index of the next input. */
+  private next = 0
+  /** The most it ever took off, as a gain (1 = never acted). */
+  lowestGain = 1
+
+  constructor(sampleRate = 48_000) {
+    this.window = Math.max(1, Math.round(PEAK_GUARD.lookAheadSec * sampleRate))
+    this.delay = this.window - 1
+    this.threshold = 10 ** (PEAK_GUARD.thresholdDb / 20)
+    this.slope = 1 - 1 / PEAK_GUARD.ratio
+    this.release = 1 - Math.exp(-1 / (PEAK_GUARD.releaseSec * sampleRate))
+    this.hist = new Float32Array(this.window)
+    this.dqIndex = new Float64Array(this.window + 1)
+    this.dqGain = new Float64Array(this.window + 1)
+    this.ramp = new Float64Array(this.window).fill(1)
+    this.rampSum = this.window
+  }
+
+  /** Did it ever change a sample? */
+  get acted(): boolean {
+    return this.lowestGain < 1
+  }
+
+  /** One input; writes the output it makes (if any) into `out` at `at`. */
+  private step(value: number, out: Float32Array, at: number): boolean {
+    const w = this.window
+    const k = this.next++
+    this.hist[k % w] = value
+    const level = value < 0 ? -value : value
+    if (level > this.threshold) {
+      // Play's curve: 1 dB out for every `ratio` dB in, above the threshold.
+      const gain = Math.pow(level / this.threshold, -this.slope)
+      const size = w + 1
+      while (this.dqLength > 0 && this.dqGain[(this.dqHead + this.dqLength - 1) % size] >= gain) this.dqLength--
+      const slot = (this.dqHead + this.dqLength) % size
+      this.dqIndex[slot] = k
+      this.dqGain[slot] = gain
+      this.dqLength++
+    }
+    const m = k - this.delay
+    if (m < 0) return false
+    // The lowest gain any sample in the next `window` asks for.
+    const size = w + 1
+    while (this.dqLength > 0 && this.dqIndex[this.dqHead] < m) {
+      this.dqHead = (this.dqHead + 1) % size
+      this.dqLength--
+    }
+    const wanted = this.dqLength > 0 ? this.dqGain[this.dqHead] : 1
+    // Down at once (the ramp below smooths it); up at Play's release.
+    let held = wanted <= this.held ? wanted : this.held + (wanted - this.held) * this.release
+    if (held > 1 - 1e-9) held = 1
+    this.held = held
+    const slot = m % w
+    const old = this.ramp[slot]
+    if (old !== 1) this.rampNotUnity--
+    if (held !== 1) this.rampNotUnity++
+    this.rampSum += held - old
+    this.ramp[slot] = held
+    // Exactly 1 when nothing in the ramp is lowered, so untouched material is
+    // handed back bit for bit.
+    const gain = this.rampNotUnity === 0 ? 1 : this.rampSum / w
+    if (gain < this.lowestGain) this.lowestGain = gain
+    const y = this.hist[slot] * gain
+    // The last safety: full scale.
+    out[at] = y > 1 ? 1 : y < -1 ? -1 : y
+    return true
+  }
+
+  /** Guard a piece of the file. The result is valid until the next call. */
+  process(input: Float32Array): Float32Array {
+    const out = new Float32Array(input.length)
+    let n = 0
+    if (this.idle() && this.quiet(input)) {
+      // Nothing lowered and nothing loud coming: the piece passes through as
+      // it is, only delayed by the look-ahead (a stem's long silences).
+      const w = this.window
+      for (let i = 0; i < input.length; i++) {
+        const k = this.next++
+        this.hist[k % w] = input[i]
+        const m = k - this.delay
+        if (m >= 0) out[n++] = this.hist[m % w]
+      }
+    } else {
+      for (let i = 0; i < input.length; i++) if (this.step(input[i], out, n)) n++
+    }
+    return n === out.length ? out : out.subarray(0, n)
+  }
+
+  private idle(): boolean {
+    return this.dqLength === 0 && this.held === 1 && this.rampNotUnity === 0
+  }
+
+  private quiet(input: Float32Array): boolean {
+    const t = this.threshold
+    for (let i = 0; i < input.length; i++) {
+      const v = input[i]
+      if (v > t || v < -t) return false
+    }
+    return true
+  }
+
+  /** The last 6 ms, at the end of the file. */
+  flush(): Float32Array {
+    const out = new Float32Array(this.delay)
+    let n = 0
+    for (let i = 0; i < this.delay; i++) if (this.step(0, out, n)) n++
+    return out.subarray(0, n)
+  }
+}

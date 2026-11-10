@@ -10,7 +10,7 @@ import { fakeAudioCodecs } from "@/lib/export/audio-format/__test__/helpers"
 import { encodeAudioFile, exportFormatOf } from "./encode"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
 import { exportAsHeard } from "./run"
-import { MAIN, fakeAudio, takeId, timedLine, withTake, type FakeRecording } from "./test-lines"
+import { MAIN, bookLine, fakeAudio, takeId, timedLine, withTake, type FakeRecording } from "./test-lines"
 import { writeClips, writeMix, writeStems } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
@@ -222,6 +222,51 @@ describe("finding 10: every writer writes through the format module, in floating
       await write(new Float32Array(48000))
     })
     await expect(run).rejects.toMatchObject({ name: "AbortError" })
+  })
+})
+
+describe("finding 5: loud passages are limited the way Play limits them, not hard-clipped", () => {
+  const MUSIC_TRACK = { id: "trk-music", slot: "trk-music", name: "Music", layer: true }
+  /** Play's peak guard on a steady level above its -1 dBFS threshold, at
+   *  ratio 20 (lib/audio/mixer.ts), before Web Audio's make-up gain. */
+  const playCurve = (level: number) => 10 ** (-1 / 20) * (level / 10 ** (-1 / 20)) ** (1 / 20)
+
+  it("speech at 0.8 over a music bed at 0.5 sounds at Play's level, never flattened at full scale", async () => {
+    const cells = [withTake(withTake(timedLine("a", 0, 4), { ms: 2000, offsetMs: 1000 }), { ms: 4000, slot: MUSIC_TRACK.slot })]
+    const tracks = [MAIN, MUSIC_TRACK]
+    const list = buildAsHeardList({ cells, timing: "source", tracks })
+    const audio = fakeAudio({ [rec("a")]: { sec: 2, level: 0.8 }, [rec("a", MUSIC_TRACK.slot)]: { sec: 4, level: 0.5 } })
+    const out = await writeMix(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks, name: "m" })
+    const wav = await readWav(out.entries[0].data)
+    const at = (sec: number) => wav.samples[0][Math.round(sec * 48000)] / 32767
+    // The bed alone, before the speech and once the guard has let go (Play's
+    // 100 ms release), at its own level.
+    expect(at(0.5)).toBeCloseTo(0.5, 3)
+    expect(at(3.9)).toBeCloseTo(0.5, 3)
+    // Speech over the bed: 1.3 in, held to Play's curve (0.908), not 1.0.
+    expect(at(2)).toBeCloseTo(playCurve(1.3), 2)
+    const loudest = wav.samples[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0)
+    expect(loudest).toBeLessThan(32767 * 0.95)
+  })
+
+  it("a take raised in the Station whose peaks were above -6 dBFS is limited, with nothing over it", async () => {
+    const cells = [withTake(bookLine("v1"), { ms: 1000, gainDb: 6 })]
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
+    const audio = fakeAudio({ [rec("v1")]: { sec: 1, level: 0.7 } })
+    const io = { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
+    const mix = await readWav((await writeMix(list, { io, tracks: [MAIN], name: "m" })).entries[0].data)
+    expect(mix.samples[0][24000] / 32767).toBeCloseTo(playCurve(0.7 * 10 ** (6 / 20)), 2)
+    // The same take among Clips is limited the same way.
+    const clip = await readWav((await writeClips(buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] }), { io: { ...io }, tracks: [MAIN], as: "encoded" })).entries[0].data)
+    expect(clip.samples[0][24000] / 32767).toBeCloseTo(playCurve(0.7 * 10 ** (6 / 20)), 2)
+  })
+
+  it("a clip at its recorded level is written as recorded, however loud", async () => {
+    const cells = [withTake(bookLine("v1"), { ms: 1000 })]
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
+    const audio = fakeAudio({ [rec("v1")]: { sec: 1, level: 0.95 } })
+    const out = await writeClips(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], as: "encoded" })
+    expect((await readWav(out.entries[0].data)).samples[0][24000]).toBe(Math.round(Math.fround(0.95) * 32767))
   })
 })
 

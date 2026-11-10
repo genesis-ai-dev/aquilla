@@ -623,7 +623,9 @@ describe("assembleAudioEntries — a book's line dragged over the end of the one
       selectedAudioId: take,
       attachments: { [take]: { url: `frontier-audio://${take}.webm`, type: "audio/webm", durationMs: 100, ...(recordingsOffsetMs != null ? { recordingsOffsetMs } : {}) } },
     })
-  const clips = () => makeFetch({ [`${A1}.webm`]: clipBytes(50, 100), [`${A2}.webm`]: clipBytes(40, 100), [`${A3}.webm`]: clipBytes(30, 100) })
+  // AQU-2488 (review, Nov 9): levels whose sums stay under Play's -1 dBFS peak
+  // guard, so where two sound at once the sum comes out exactly.
+  const clips = () => makeFetch({ [`${A1}.webm`]: clipBytes(50, 100), [`${A2}.webm`]: clipBytes(35, 100), [`${A3}.webm`]: clipBytes(30, 100) })
   const q = (v: number) => Math.round(v * 32767)
 
   it("file-clip: the later take starts 60 ms before the earlier ends, and the two are summed there", async () => {
@@ -632,8 +634,8 @@ describe("assembleAudioEntries — a book's line dragged over the end of the one
     const s = await wavSamples(result.entries[0].data)
     expect(s.length).toBe(140 * MS)
     expect(s[10]).toBe(q(0.5))
-    expect(Math.abs(s[80 * MS] - (q(0.5) + q(0.4)))).toBeLessThanOrEqual(1)
-    expect(s[130 * MS]).toBe(q(0.4))
+    expect(Math.abs(s[80 * MS] - (q(0.5) + q(0.35)))).toBeLessThanOrEqual(1)
+    expect(s[130 * MS]).toBe(q(0.35))
   })
 
   it("voice-timeline: each voice's line where playback starts it", async () => {
@@ -646,7 +648,7 @@ describe("assembleAudioEntries — a book's line dragged over the end of the one
     expect(mary[99 * MS]).not.toBe(0)
     expect(mary[110 * MS]).toBe(0)
     expect(john[30 * MS]).toBe(0)
-    expect(john[50 * MS]).toBe(q(0.4))
+    expect(john[50 * MS]).toBe(q(0.35))
   })
 
   it("voice-timeline: one voice's lines that overlap are mixed in its stem", async () => {

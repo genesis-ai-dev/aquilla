@@ -235,7 +235,9 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   let data: Blob | null = null
   // Nothing to write when every recording is withheld for want of approval.
   if (list.clips.some((c) => !c.withheld)) {
-    data = await encodeAudioFile({ format, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
+    // AQU-2488 (review, Nov 9): through Play's peak guard, as Play's own mix
+    // is, so a loud passage is limited, not clipped.
+    data = await encodeAudioFile({ format, limit: true, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
       mixInto(toMixClips(list), total, store, write, { onClip: tick, signal: ctx.io.signal }),
     )
   } else {
@@ -319,7 +321,9 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
       stem.clips.forEach(() => tick())
       continue
     }
-    const data = await encodeAudioFile({ format, signal: ctx.io.signal, codecs: ctx.codecs }, async (write) => {
+    // AQU-2488 (review, Nov 9): each stem through Play's peak guard, so an
+    // overlap or a raised take within it is limited, not clipped.
+    const data = await encodeAudioFile({ format, limit: true, signal: ctx.io.signal, codecs: ctx.codecs }, async (write) => {
       if (!ctx.closeUpSilence) {
         await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
         return
@@ -454,7 +458,11 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       // the export's format: the time stamp for a WAV, none for an M4A.
       const ready = await store.get(i)
       if (ready) {
-        data = await encodeAudioFile({ format, stamp, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
+        // AQU-2488 (review, Nov 9): a take whose volume was raised goes
+        // through Play's peak guard; one at its recorded level (or turned
+        // down) cannot pass full scale and is written as recorded.
+        const limit = (clip.gainDb ?? 0) > 0
+        data = await encodeAudioFile({ format, stamp, limit, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
           streamClip(ready, ready.samples, write, ctx.io.signal),
         )
       }

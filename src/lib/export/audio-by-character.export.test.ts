@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest"
 import JSZip from "jszip"
 import { exportAudioByCharacter, type ExportAudioArgs } from "./audio-by-character"
 import { MANIFEST_NAME } from "./as-heard/write"
+import { guardedLevel } from "./as-heard/peak-guard"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 
@@ -26,6 +27,9 @@ const RATE = 48000
 
 /** One second of full-scale tone, so its position is unmistakable. */
 const oneSecond = () => new Float32Array(RATE).fill(1)
+/** That tone in a stem: AQU-2488 (review, Nov 9), every stem goes through
+ *  Play's peak guard, which holds full scale to Play's curve. */
+const HEARD = Math.round(guardedLevel(1) * 32767)
 
 /** A line with a one-second take on the main track. */
 const timed = (id: string, startTime: number, endTime: number, ext = "wav") =>
@@ -209,8 +213,8 @@ describe("what is actually inside the zip", () => {
     // Ten seconds of silence, then the line — not a file that opens with it.
     expect(samples[0]).toBe(0)
     expect(samples[RATE * 10 - 1]).toBe(0)
-    expect(samples[RATE * 10]).toBe(32767)
-    expect(samples[RATE * 11 - 1]).toBe(32767)
+    expect(samples[RATE * 10]).toBe(HEARD)
+    expect(samples[RATE * 11 - 1]).toBe(HEARD)
     // AQU-2488: every stem is as long as the export — here the end of the last
     // line. (It used to stop a quarter second after this character's last
     // take, so stems had different lengths.)
@@ -225,8 +229,8 @@ describe("what is actually inside the zip", () => {
     })
     const jesus = await readWav(result.blob, "swh_JESUS.wav")
     const thomas = await readWav(result.blob, "swh_THOMAS.wav")
-    expect(jesus.samples[RATE * 2]).toBe(32767)
-    expect(thomas.samples[RATE * 30]).toBe(32767)
+    expect(jesus.samples[RATE * 2]).toBe(HEARD)
+    expect(thomas.samples[RATE * 30]).toBe(HEARD)
     // Thomas's file still begins at 0:00 — it is silence up to his line.
     expect(thomas.samples[0]).toBe(0)
     expect(thomas.samples[RATE * 2]).toBe(0)
@@ -279,8 +283,8 @@ describe("what is actually inside the zip", () => {
     const eve = await readWav(result.blob, "swh_EVE.wav")
     // The verses end to end, as Play plays them; both stems two seconds long.
     expect([narrator.samples.length, eve.samples.length]).toEqual([RATE * 2, RATE * 2])
-    expect([narrator.samples[RATE * 0.5], narrator.samples[RATE * 1.5]]).toEqual([32767, 0])
-    expect([eve.samples[RATE * 0.5], eve.samples[RATE * 1.5]]).toEqual([0, 32767])
+    expect([narrator.samples[RATE * 0.5], narrator.samples[RATE * 1.5]]).toEqual([HEARD, 0])
+    expect([eve.samples[RATE * 0.5], eve.samples[RATE * 1.5]]).toEqual([0, HEARD])
   })
 
   // ── The mix contains what you hear (Sam, 2026-08-27) ─────────────────────
@@ -338,9 +342,9 @@ describe("what is actually inside the zip", () => {
     expect(decodes).toHaveLength(1)
     const { samples } = await readWav(result.blob, "swh_CROWD.wav")
     // But TWO placements, each a quarter second long, at their own cues.
-    expect(samples[RATE * 5]).toBe(32767)
+    expect(samples[RATE * 5]).toBe(HEARD)
     expect(samples[RATE * 5 + RATE * 0.3] ?? 0).toBe(0)
-    expect(samples[RATE * 30 + RATE * 0.75]).toBe(32767)
+    expect(samples[RATE * 30 + RATE * 0.75]).toBe(HEARD)
   })
 
   // ── How long the stems run ───────────────────────────────────────────────
@@ -378,7 +382,7 @@ describe("what is actually inside the zip", () => {
     const { samples } = await readWav(result.blob, "swh_PETER.wav")
     // Losing recorded audio to save silence is the wrong trade in a mix.
     expect(trackSeconds(samples)).toBeCloseTo(13, 2)
-    expect(samples[RATE * 12.5]).toBe(32767)
+    expect(samples[RATE * 12.5]).toBe(HEARD)
   })
 
   // Two characters whose names differ only by case are two files to this

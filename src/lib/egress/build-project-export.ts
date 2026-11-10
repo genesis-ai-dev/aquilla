@@ -367,6 +367,26 @@ export async function buildProjectExport(
     for (const file of selection.files) units.push({ lane, file })
   }
 
+  // AQU-2488 (second review, Nov 9): EACH FILE'S AUDIO IS A FOLDER OF ITS
+  // OWN. Two files whose names make the same folder ("Sermon 12.vtt" and
+  // "Sermon 12.srt"; "Intro" and "intro", one folder once unpacked) used to
+  // share it, and the second file's entries were renamed one by one
+  // (`manifest_2.csv`, `…_2.wav`) after its list was written, so its list
+  // named the first file's recordings. The second file's folder is
+  // `Sermon-12_2/` instead, chosen in the order the files are listed, blind to
+  // case and accents (`entryKey`), so nothing inside a folder is renamed.
+  const audioFolderOf = new Map<string, string>()
+  for (const lane of lanes) {
+    const used = new Set<string>()
+    for (const file of selection.files) {
+      const base = fileBaseSlug(file.name)
+      let folder = base
+      for (let n = 2; used.has(entryKey(folder)); n++) folder = `${base}_${n}`
+      used.add(entryKey(folder))
+      audioFolderOf.set(audioListingKey(file.id, lane), folder)
+    }
+  }
+
   // Fetches run FILE_LANE_FETCH_CONCURRENCY at a time. Outcomes stay in
   // lane/file order and are committed afterwards so path dedupe and archive
   // entry order match the sequential walk.
@@ -495,8 +515,9 @@ export async function buildProjectExport(
           `egress audio ${fileBase}/${laneSlug} peak pcm ${(result.peakPcmBytes / 1048576).toFixed(1)}MB` +
             ` stored ${((result.peakStoredBytes ?? 0) / 1048576).toFixed(1)}MB`,
         )
+        const folder = audioFolderOf.get(audioListingKey(file.id, lane)) ?? fileBase
         for (const e of result.entries) {
-          outcome.audioEntries.push({ path: `audio/${laneSlug}/${fileBase}/${e.name}`, data: e.data })
+          outcome.audioEntries.push({ path: `audio/${laneSlug}/${folder}/${e.name}`, data: e.data })
         }
         const allSilent =
           result.entries.length === 0 &&

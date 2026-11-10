@@ -22,7 +22,7 @@ import {
   writeClips, writeMix, writeStems,
   type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestRow, type StemOptions,
 } from "./write"
-import { zipStore } from "./zip-store"
+import { uniqueEntryNames, zipStore } from "./zip-store"
 
 export interface AsHeardJob extends AsHeardArgs {
   io: AsHeardIo
@@ -220,11 +220,12 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
     out.peakStoredBytes = Math.max(out.peakStoredBytes, written.peakStoredBytes)
   }
   if (shape.shape === "mix") {
+    const claim = uniqueEntryNames()
     for (const [i, list] of lists.entries()) {
       throwIfAborted(io.signal)
       // A part nothing is recorded in is not written as a file of silence.
       if (list.clips.length === 0) continue
-      add(await writeMix(list, { ...ctx, name: shape.parts ? shape.parts[i].name : shape.name, onProgress: progressFor(list) }))
+      add(await writeMix(list, { ...ctx, claim, name: shape.parts ? shape.parts[i].name : shape.name, onProgress: progressFor(list) }))
     }
     if (lists.length > 1) {
       // Counted once each, as the recordings they are, however many files a

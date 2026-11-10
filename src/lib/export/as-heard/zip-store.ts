@@ -12,6 +12,8 @@
 // Archives or entries past 4 GB, or more than 65,535 entries, are written in
 // the ZIP64 form every current unzip tool reads.
 
+import { MAX_ENTRY_PART_BYTES, cutToBytes, entryKey, safeEntryPath, utf8Bytes } from "@/lib/export/safe-names"
+
 export interface ZipStoreEntry {
   /** Path inside the archive, with `/` between folders. */
   name: string
@@ -205,25 +207,34 @@ export async function zipStore(entries: readonly ZipStoreEntry[], opts: ZipStore
 }
 
 /**
- * Entry names made unique, case-blind: two paths that differ only by case are
- * one path once the zip is unpacked on macOS or Windows. The second gets
- * `_2` before its extension.
+ * Entry names made safe to unpack and unique. AQU-2488 (review, Nov 9): every
+ * name goes through `safeEntryPath` (no Windows device names, no trailing dots
+ * or spaces, no control or bidirectional-control characters, no part over
+ * 200 UTF-8 bytes), and uniqueness is blind to case AND to how accents are
+ * encoded: two such paths are one file once the zip is unpacked on macOS or
+ * Windows. The second gets `_2` before its extension, still within the
+ * length.
  */
 export function uniqueEntryNames(): (name: string) => string {
   const used = new Set<string>()
   return (name) => {
-    let out = name
-    if (used.has(out.toLowerCase())) {
-      const slash = name.lastIndexOf("/")
-      const dot = name.lastIndexOf(".")
-      const cut = dot > slash ? dot : name.length
+    const safe = safeEntryPath(name)
+    let out = safe
+    if (used.has(entryKey(out))) {
+      const slash = safe.lastIndexOf("/")
+      const dot = safe.lastIndexOf(".")
+      const cut = dot > slash + 1 ? dot : safe.length
+      const dir = safe.slice(0, slash + 1)
+      const stem = safe.slice(slash + 1, cut)
+      const ext = safe.slice(cut)
       let n = 2
       do {
-        out = `${name.slice(0, cut)}_${n}${name.slice(cut)}`
+        const suffix = `_${n}`
+        out = `${dir}${cutToBytes(stem, MAX_ENTRY_PART_BYTES - utf8Bytes(ext) - utf8Bytes(suffix))}${suffix}${ext}`
         n += 1
-      } while (used.has(out.toLowerCase()))
+      } while (used.has(entryKey(out)))
     }
-    used.add(out.toLowerCase())
+    used.add(entryKey(out))
     return out
   }
 }

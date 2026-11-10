@@ -16,6 +16,7 @@ import { fetchProjectFiles } from "@/lib/sync/cells-read"
 import { fetchProjectSettings } from "@/lib/sync/project-settings"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
 import { isAudioCueFile } from "@/lib/parsers/types"
+import { entryKey } from "@/lib/export/safe-names"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type {
   EgressManifest,
@@ -143,8 +144,11 @@ async function runWithPacker(
   const usedSlugs = new Map<string, number>()
   const claimSlug = (name: string): string => {
     const base = egressSlug(name, "project")
-    const seen = usedSlugs.get(base) ?? 0
-    usedSlugs.set(base, seen + 1)
+    // AQU-2488 (review, Nov 9): case- and accent-encoding-blind, as an
+    // unpacked zip is on macOS and Windows.
+    const key = entryKey(base)
+    const seen = usedSlugs.get(key) ?? 0
+    usedSlugs.set(key, seen + 1)
     return seen === 0 ? base : `${base}_${seen + 1}`
   }
 

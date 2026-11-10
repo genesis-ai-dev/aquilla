@@ -14,7 +14,8 @@ import { encodeAudioFile, exportFormatOf } from "./encode"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
 import { exportAsHeard } from "./run"
 import { MAIN, bookLine, fakeAudio, takeId, timedLine, withGeneratedVoice, withTake, type FakeRecording } from "./test-lines"
-import { writeClips, writeMix, writeStems } from "./write"
+import { fileNamePart, writeClips, writeMix, writeStems } from "./write"
+import { uniqueEntryNames, zipStore } from "./zip-store"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 
@@ -443,6 +444,55 @@ describe("finding 9: Stems per character never mix a second voice into the line'
     expect(out.rows.map((r) => [r.track, r.file])).toEqual([
       ["Target audio", "NARRATOR.wav"], ["Voices 2", "NARRATOR_Voices_2.wav"], ["Music", "Music.wav"],
     ])
+  })
+})
+
+describe("finding 13: every name unpacks on Windows and macOS, in its own script", () => {
+  const bytes = (s: string) => new TextEncoder().encode(s).byteLength
+
+  it("a Windows device name gets a mark before it, with or without an extension, in any case", () => {
+    expect(["CON", "Aux", "nul", "COM1", "lpt9", "COM¹"].map((n) => fileNamePart(n))).toEqual(["_CON", "_Aux", "_nul", "_COM1", "_lpt9", "_COM¹"])
+    expect(["COM10", "Connie", "Auxiliary"].map((n) => fileNamePart(n))).toEqual(["COM10", "Connie", "Auxiliary"])
+    const claim = uniqueEntryNames()
+    expect([claim("Aux/L0001_PETER.wav"), claim("Con.wav"), claim("prn.tar.gz")]).toEqual(["_Aux/L0001_PETER.wav", "_Con.wav", "_prn.tar.gz"])
+  })
+
+  it("no trailing dots or spaces, no control or direction characters", () => {
+    expect(fileNamePart("Peter. ")).toBe("Peter")
+    expect(fileNamePart("⁨JHN 6:5⁩")).toBe("JHN_6_5")
+    const claim = uniqueEntryNames()
+    expect(claim("ep‮1_\u0007x. .wav")).toBe("ep_1__x.wav")
+  })
+
+  it("a long name in Hindi is cut by its UTF-8 bytes, on a letter boundary, with room under 255", () => {
+    const longHindi = "यीशु मसीह ने कहा कि ".repeat(6)
+    const part = fileNamePart(longHindi)
+    expect(bytes(part)).toBeLessThanOrEqual(60)
+    // Cut between letters, never between a letter and its vowel sign.
+    const letters = (t: string) => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), (g) => g.segment)
+    const whole = letters(longHindi.normalize("NFC").replace(/ /g, "_"))
+    expect(letters(part)).toEqual(whole.slice(0, letters(part).length))
+    const claim = uniqueEntryNames()
+    const name = claim(`${fileNamePart(longHindi)}_hi_L0001_${fileNamePart(longHindi)}_${fileNamePart(longHindi)}_${"नाम".repeat(40)}.wav`)
+    expect(bytes(name)).toBeLessThanOrEqual(200)
+    expect(name.endsWith(".wav")).toBe(true)
+    // …and a second with the same name is told apart within the limit.
+    const again = claim(`${fileNamePart(longHindi)}_hi_L0001_${fileNamePart(longHindi)}_${fileNamePart(longHindi)}_${"नाम".repeat(40)}.wav`)
+    expect(again).not.toBe(name)
+    expect(bytes(again)).toBeLessThanOrEqual(200)
+  })
+
+  it("names that differ only by case or by how an accent is encoded are made distinct", () => {
+    const claim = uniqueEntryNames()
+    const composed = "José.wav"
+    const decomposed = "José.wav"
+    expect([claim(composed), claim(decomposed), claim("JOSÉ.wav")]).toEqual(["José.wav", "José_2.wav", "JOSÉ_3.wav"])
+  })
+
+  it("every entry of the zip is flagged as UTF-8", async () => {
+    const zip = await zipStore([{ name: "موسى/L0001_موسى.wav", data: new Blob([new Uint8Array(4)]) }])
+    const view = new DataView(await zip.arrayBuffer())
+    expect(view.getUint16(6, true) & 0x0800).toBe(0x0800)
   })
 })
 

@@ -26,6 +26,7 @@ import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
+import { safeNamePart } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { encodeAudioFile, exportFormatOf, extensionOf, type ExportFormat } from "./encode"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
@@ -42,12 +43,17 @@ import { uniqueEntryNames } from "./zip-store"
  * spaces, become "_".
  */
 export function fileNamePart(name: string, fallback = "unnamed"): string {
-  const cleaned = stripInternalIds(name)
-    .normalize("NFC")
-    .replace(/[^\p{L}\p{M}\p{N}‌‍.-]+/gu, "_")
-    .replace(/^[_.]+|[_.]+$/g, "")
-  return cleaned || fallback
+  // AQU-2488 (review, Nov 9): and safe to unpack (lib/export/safe-names): a
+  // Windows device name ("Aux", "Con") gets "_" before it, and each part is
+  // cut to 60 UTF-8 bytes on a letter boundary, so a file named by its file,
+  // its line, its reference and its character stays under every disk's limit
+  // in any script.
+  return safeNamePart(stripInternalIds(name), { fallback, maxBytes: NAME_PART_BYTES })
 }
+
+/** The most UTF-8 bytes one part of a file's name (the file, a reference, a
+ *  character, a track) may take. */
+export const NAME_PART_BYTES = 60
 
 function characterFilePart(name: string): string {
   return fileNamePart(name, NO_CHARACTER.name)
@@ -261,6 +267,9 @@ interface WriteContext {
   tracks: readonly AsHeardTrack[]
   /** What the original is called, in the list and as a stem. */
   originalName?: string
+  /** Claims an entry's name for the whole export (`uniqueEntryNames`), when
+   *  several writers write into one zip. */
+  claim?: (name: string) => string
 }
 
 function trackNameOf(ctx: WriteContext): (clip: AsHeardClip) => string {
@@ -350,7 +359,9 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   const store = new ClipStore(list.clips, ctx.io)
   const total = samplesOf(list.totalSec)
   const tick = progressOf(ctx, list.clips.length)
-  const name = `${ctx.name}.${extensionOf(format)}`
+  // AQU-2488 (review, Nov 9): safe to unpack, and unique among the export's
+  // files (a split Mix's parts share one claim).
+  const name = (ctx.claim ?? uniqueEntryNames())(`${ctx.name}.${extensionOf(format)}`)
   let data: Blob | null = null
   // Nothing to write when every recording is withheld for want of approval.
   if (list.clips.some((c) => !c.withheld)) {

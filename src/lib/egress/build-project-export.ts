@@ -25,6 +25,7 @@ import {
   SourceExportError,
 } from "@/lib/sync/source-export"
 import { exportFileCells, type TextExportFormat } from "@/lib/export/project-zip-export"
+import { entryKey, safeNamePart } from "@/lib/export/safe-names"
 import { exportVttStructured } from "@/lib/export/exporters/vtt-structured"
 import {
   assembleAudioEntries,
@@ -145,8 +146,13 @@ export function audioListingKey(fileId: string, lane: string): string {
 }
 
 export function egressSlug(raw: string, fallback: string): string {
-  const slug = raw.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "")
-  return !slug || /^\.+$/.test(slug) ? fallback : slug
+  // AQU-2488 (review, Nov 9): IN ITS OWN SCRIPT, by the same rule as every
+  // other export's names (lib/export/safe-names): an Arabic file's folder is
+  // its Arabic name, no longer "file". Latin names come out as before
+  // ("My Project" → "My-Project"). A Windows device name gets "_" before it,
+  // trailing dots and spaces go, and a name is cut to 120 UTF-8 bytes on a
+  // letter boundary.
+  return safeNamePart(raw, { separator: "-", keep: "_", fallback, maxBytes: 120 })
 }
 
 const fileBaseSlug = (name: string): string =>
@@ -293,10 +299,13 @@ export async function buildProjectExport(
   const reportFor = (file: EgressFileRef): EgressFileReport => fileReports.get(file.id)!
 
   // Path dedupe within the project — same _2/_3 convention as audio-assembly.
+  // AQU-2488 (review, Nov 9): blind to case and to how accents are encoded,
+  // as macOS and Windows are when the zip is unpacked.
   const usedPaths = new Map<string, number>()
   const claimPath = (path: string): string => {
-    const seen = usedPaths.get(path) ?? 0
-    usedPaths.set(path, seen + 1)
+    const key = entryKey(path)
+    const seen = usedPaths.get(key) ?? 0
+    usedPaths.set(key, seen + 1)
     if (seen === 0) return path
     const dot = path.lastIndexOf(".")
     const slash = path.lastIndexOf("/")

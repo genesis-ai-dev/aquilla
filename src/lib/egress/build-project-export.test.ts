@@ -501,6 +501,20 @@ describe("buildProjectExport — source-doc honesty & slug safety", () => {
     expect(egressSlug("...", "project")).toBe("project")
     expect(egressSlug("v1..2 notes", "file")).toBe("v1..2-notes") // interior dots stay
   })
+
+  // AQU-2488 (review, Nov 9): folder names keep their script, by the same
+  // rule as every other export's names, and unpack on Windows and macOS.
+  it("egressSlug keeps a name in its own script, and makes it safe to unpack", () => {
+    expect(egressSlug("الرحلة", "file")).toBe("الرحلة")
+    expect(egressSlug("यीशु मसीह", "file")).toBe("यीशु-मसीह")
+    // Latin names as before.
+    expect(egressSlug("My Project (v2)", "project")).toBe("My-Project-v2")
+    expect(egressSlug("GEN_01.SFM", "file")).toBe("GEN_01.SFM")
+    // A Windows device name, a trailing dot, a name too long for a disk.
+    expect(egressSlug("Con", "project")).toBe("_Con")
+    expect(egressSlug("Notes.", "file")).toBe("Notes")
+    expect(new TextEncoder().encode(egressSlug("الرحلة ".repeat(40), "file")).byteLength).toBeLessThanOrEqual(120)
+  })
 })
 
 describe("buildProjectExport — file×lane fetch concurrency", () => {

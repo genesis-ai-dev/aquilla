@@ -64,14 +64,12 @@ import {
   isUnrecordedSlot,
   layOutProgramme,
   pullFloorSec,
-  recordingsPlaceMs,
   slotIndex,
   type BuildProgrammeOptions,
   type Programme,
   type ProgrammeSlot,
 } from "./programme"
 import { chapterOfCell, sequenceTimelineCells, type TimelineChapter } from "./sequence-timeline"
-import { isDefaultTrackSlot } from "./track-slots"
 
 /** Following the recordings: a move under this is no move — no window. */
 export const SHOW_MOVE_MIN_SEC = 0.05
@@ -273,12 +271,6 @@ function movesAfter(before: Programme, trial: Programme, at: number): { cellIds:
   return { cellIds, bySec }
 }
 
-/** The tracks a line's takes may sit on: the main one (null), then its added ones. */
-function tracksOf(cell: CellData, tracks: ShowLineInput["tracks"]): (string | null)[] {
-  const extra = [...new Set(tracks?.layerSlots ?? Object.keys(cell.selectedBySlot ?? {}))].filter((s) => !isDefaultTrackSlot(s))
-  return [null, ...extra]
-}
-
 /**
  * How far the takes of `next` may all be pulled back together over `prev`:
  * each take on a track that sets line lengths only to the start of the
@@ -299,6 +291,44 @@ function pullRoomSec(prev: ProgrammeSlot, next: ProgrammeSlot): number {
   }
   for (const [track, start] of firstOnTrack) room = Math.min(room, start - pullFloorSec(prev, track))
   return Number.isFinite(room) ? Math.max(0, room) : 0
+}
+
+/**
+ * Review (Nov 10), finding 5: each take and piece of a line, on every track it
+ * is laid in on, with the place the LAYOUT reads it at now, in ms — measured
+ * as places are stored: from where the line would start (`naturalStartSec`),
+ * a piece's without the pieces before it. Never the raw stored number: a take
+ * with no place of its own following the recordings reads its place following
+ * the source, and one that leads its line there (1 s before it, say) is laid
+ * out on its line here. Moving a take from its raw number pulled it back too
+ * far and put a cut take's pieces over each other.
+ */
+function placesAsLaidOut(slot: ProgrammeSlot, cell: CellData): { audioId: string; placeMs: number }[] {
+  const pb = slot.pulledBackSec ?? 0
+  const ms = (sec: number) => Math.round(sec * 1000)
+  const out: { audioId: string; placeMs: number }[] = []
+  if (slot.targetPieces) {
+    let heard = 0
+    for (const p of slot.targetPieces) {
+      out.push({ audioId: p.audioId, placeMs: ms(p.atSec - pb - heard) })
+      heard += p.end - p.start
+    }
+  } else {
+    const main = resolveTargetPieces(cell)[0]
+    if (main && slot.targetLenSec > 0) out.push({ audioId: main.audioId, placeMs: ms((slot.targetLeadSec ?? 0) - pb) })
+  }
+  const byTrack = new Map<string, NonNullable<ProgrammeSlot["layers"]>>()
+  for (const l of slot.layers ?? []) byTrack.set(l.slot, [...(byTrack.get(l.slot) ?? []), l])
+  for (const layers of byTrack.values()) {
+    let heard = 0
+    for (const l of layers) {
+      // A take on a track made a layer: its clip's start, from the line's.
+      if (!l.setsLength) { out.push({ audioId: l.audioId, placeMs: ms(l.anchorSec - pb) }); continue }
+      out.push({ audioId: l.audioId, placeMs: ms(l.atSec - pb - (layers.length > 1 ? heard : 0)) })
+      heard += l.window ? l.window.end - l.window.start : 0
+    }
+  }
+  return out
 }
 
 function withPlaces(lines: readonly CellData[], places: readonly ShowTakeMove[]): CellData[] {
@@ -380,18 +410,16 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
     const nextCell = after.lines.find((c) => c.id === next.cellId)!
     const pullMs = Math.round(Math.min(delta, pullRoomSec(slot, next)) * 1000)
     const places: ShowTakeMove[] = []
-    for (const track of tracksOf(nextCell, tracks)) {
-      for (const piece of resolveTargetPieces(nextCell, track ?? undefined)) {
-        const att = nextCell.attachments?.[piece.audioId]
-        if (!att) continue
-        const targetOffsetMs = att.targetOffsetMs ?? null
-        places.push({
-          cellId: nextCell.id,
-          audioId: piece.audioId,
-          before: { targetOffsetMs, recordingsOffsetMs: att.recordingsOffsetMs ?? null },
-          after: { targetOffsetMs, recordingsOffsetMs: recordingsPlaceMs(nextCell, piece.audioId, after.untimed) - pullMs },
-        })
-      }
+    for (const { audioId, placeMs } of placesAsLaidOut(next, nextCell)) {
+      const att = nextCell.attachments?.[audioId]
+      if (!att) continue
+      const targetOffsetMs = att.targetOffsetMs ?? null
+      places.push({
+        cellId: nextCell.id,
+        audioId,
+        before: { targetOffsetMs, recordingsOffsetMs: att.recordingsOffsetMs ?? null },
+        after: { targetOffsetMs, recordingsOffsetMs: placeMs - pullMs },
+      })
     }
     const moved = movesAfter(before, trialOf(withPlaces(back, places)), at)
     withoutRoom = {
@@ -426,31 +454,20 @@ export function hideLineResets(args: {
   const laid = layOutProgramme(lines, tracks)
   const at = slotIndex(laid.programme, cellId)
   const next = at >= 0 ? laid.programme.slots[at + 1] : undefined
-  if (!next || !((next.pulledBackSec ?? 0) > 0)) return []
-  const cell = laid.lines.find((c) => c.id === next.cellId)
-  if (!cell) return []
-  const layers = new Set(tracks?.layerTrackSlots ?? [])
-  // How far before its own start the line's earliest take was put.
-  let pullMs = 0
-  for (const track of tracksOf(cell, tracks)) {
-    if (track != null && layers.has(track)) continue
-    const first = resolveTargetPieces(cell, track ?? undefined)[0]
-    if (first) pullMs = Math.max(pullMs, -recordingsPlaceMs(cell, first.audioId, laid.untimed))
-  }
-  if (pullMs <= 0) return []
+  const cell = next ? laid.lines.find((c) => c.id === next.cellId) : undefined
+  if (!next || !cell) return []
+  // How far before its own start the line comes in: its earliest take, as
+  // laid out (review, Nov 10, finding 5).
+  const pullMs = Math.round((next.pulledBackSec ?? 0) * 1000)
   const out: ShowTakeMove[] = []
-  for (const track of tracksOf(cell, tracks)) {
-    for (const piece of resolveTargetPieces(cell, track ?? undefined)) {
-      const att = cell.attachments?.[piece.audioId]
-      if (!att) continue
-      const targetOffsetMs = att.targetOffsetMs ?? null
-      out.push({
-        cellId: cell.id,
-        audioId: piece.audioId,
-        before: { targetOffsetMs, recordingsOffsetMs: att.recordingsOffsetMs ?? null },
-        after: { targetOffsetMs, recordingsOffsetMs: recordingsPlaceMs(cell, piece.audioId, laid.untimed) + pullMs },
-      })
-    }
+  for (const { audioId, placeMs } of placesAsLaidOut(next, cell)) {
+    const att = cell.attachments?.[audioId]
+    if (!att) continue
+    const recordingsOffsetMs = placeMs + pullMs
+    const own = att.recordingsOffsetMs ?? null
+    if (pullMs === 0) continue
+    const targetOffsetMs = att.targetOffsetMs ?? null
+    out.push({ cellId: cell.id, audioId, before: { targetOffsetMs, recordingsOffsetMs: own }, after: { targetOffsetMs, recordingsOffsetMs } })
   }
   return out
 }

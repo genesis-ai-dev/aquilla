@@ -154,8 +154,8 @@ describe("following the recordings: the window (sections 3 and 5)", () => {
     const without = choice(fr(lines), "withoutRoom")
     expect(without.writes.places.map((p) => [p.audioId, p.after.recordingsOffsetMs])).toEqual([
       [takeId("l4"), -4_000],
-      [takeId("l4", MUSIC), -3_500],
       [takeId("l4", VOICE), -4_000],
+      [takeId("l4", MUSIC), -3_500],
     ])
     expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
     const l4 = after(lines, without).byCellId.get("l4")!
@@ -428,5 +428,57 @@ describe("confirmShowPlan — Show line plans again", () => {
 
   it("no choice is needed any more: it is shown with nothing else written", () => {
     expect(confirmShowPlan(shown, { kind: "show", why: "noMove" }, "withoutRoom")).toEqual({ kind: "apply", choice: null })
+  })
+})
+
+// Review (Nov 10), finding 5: a take is moved from the place the LAYOUT reads
+// now, never its raw stored number. A take placed 1 s before its line
+// following the source (common in LOTE's sermons) reads as on its line here.
+describe("places are read from the layout (review, finding 5)", () => {
+  const PIECE = "audio-l4-1700000500-piece.webm"
+  /** Line 4's take cut in two (2 s + 2 s), each placed 1 s before the line following the source. */
+  const cutL4 = (lines: CellData[]) => lines.map((c) => {
+    if (c.id !== "l4") return c
+    return {
+      ...c,
+      attachments: {
+        [takeId("l4")]: { type: "audio", url: "frontier-audio://l4-main", slot: "recording", durationMs: 4_000, trimEndMs: 2_000, targetOffsetMs: -1_000 },
+        [PIECE]: { type: "audio", url: "frontier-audio://l4-main", slot: "recording", durationMs: 4_000, trimStartMs: 2_000, targetOffsetMs: -1_000, pieceOf: takeId("l4") },
+      },
+    } as CellData
+  })
+  const pieceStarts = (prog: ReturnType<typeof after>) => {
+    const l4 = prog.byCellId.get("l4")!
+    return (l4.targetPieces ?? []).map((p) => l4.startSec + p.atSec)
+  }
+
+  it("a take placed before its line following the source is pulled back by the line's length, no more", () => {
+    const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, targetOffsetMs: -1_000 }])
+    const without = choice(fr(lines), "withoutRoom")
+    expect(without.writes.places.map((p) => p.after.recordingsOffsetMs)).toEqual([-4_000])
+    expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
+    expect(starts(after(lines, without))).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 8], ["l5", 12]])
+  })
+
+  it("a cut take's pieces keep their arrangement: never one over the other", () => {
+    const lines = cutL4(drawn())
+    const hiddenProg = layOutProgramme(lines, TRACKS).programme
+    expect(pieceStarts(hiddenProg)).toEqual([8, 10])
+    const without = choice(fr(lines), "withoutRoom")
+    expect(without.writes.places.map((p) => p.after.recordingsOffsetMs)).toEqual([-4_000, -4_000])
+    expect(pieceStarts(after(lines, without))).toEqual([8, 10])
+    expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
+  })
+
+  it("Hide's reset: the line goes back as it was laid out — its main take and its second voice keep their places against each other", () => {
+    // l4: a main take placed 1 s before the line following the source (read
+    // as on the line), and a second voice pulled 0.5 s back over line 3.
+    const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, targetOffsetMs: -1_000 }, { ms: 3_000, recordingsOffsetMs: -500, slot: VOICE }]).map((c) => ({ ...c, hidden: false }) as CellData)
+    const laid = layOutProgramme(lines, TRACKS).programme.byCellId.get("l4")!
+    const mainAt = laid.startSec + (laid.targetLeadSec ?? 0)
+    const voiceAt = laid.startSec + laid.layers!.find((l) => l.slot === VOICE)!.atSec
+    expect(mainAt - voiceAt).toBeCloseTo(0.5, 5)
+    const moves = hideLineResets({ cellId: "l3", lines, tracks: TRACKS })
+    expect(moves.map((m) => [m.audioId, m.after.recordingsOffsetMs])).toEqual([[takeId("l4"), 500], [takeId("l4", VOICE), 0]])
   })
 })

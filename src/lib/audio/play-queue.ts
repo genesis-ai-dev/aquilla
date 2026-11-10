@@ -2219,10 +2219,25 @@ function progLayerInThisLine(l: ProgLayerRef): boolean {
   // as this one ends — is timed on it exactly as that line's own take is,
   // and the two start together. (Not across lines stepped over: there the
   // programme jumps, and it comes in as its line opens.)
-  if (progClock?.base !== "audio") return false
+  if (progClock?.base !== "audio" || progClock.held) return false
   const next = progNextPlayable(progIndex + 1)
   const nextSlot = next >= 0 ? programme?.slots[next] : null
-  return Boolean(nextSlot && Math.abs(nextSlot.startSec - endSec) < 0.001 && l.startSec < nextSlot.startSec + nextSlot.slotLenSec - 0.001)
+  if (!nextSlot || Math.abs(nextSlot.startSec - endSec) >= 0.001 || l.startSec >= nextSlot.startSec + nextSlot.slotLenSec - 0.001) return false
+  // (Review, Nov 9, findings 2, 6 and 9): …only where that line itself starts
+  // on the clock. Its own take on a player sounds a moment after the line
+  // change, and its original cued again or woken there does too; the clock
+  // waits for them, and so does a take on another track due with them.
+  return progLineStartsOnTheClock(slot, nextSlot)
+}
+
+/** Does `next`, opening as `from` ends, start on the programme's clock —
+ *  nothing of its own that a player must start late at its open? */
+function progLineStartsOnTheClock(from: ProgrammeSlot, next: ProgrammeSlot): boolean {
+  if (next.sourceWindow && next.sourceLenSec > 0 && !progOriginalRunsOnInto(from, next)) return false
+  if (!next.targetWindow || progTakeAfterLine(next) || (next.targetLeadSec ?? 0) > 0) return true
+  const cell = activeContext?.cells.find((c) => c.id === next.cellId)
+  const take = cell ? progTargetFor(cell) : null
+  return !cell || !take || memoryBufferFor(progOwnPlan(next, take, next.targetWindow.start), cell) != null
 }
 
 /** AQU-2471: is the layer `key` still placed at `startSec` in the programme? */
@@ -2856,6 +2871,9 @@ let progEndStopTimer: ReturnType<typeof setInterval> | null = null
 // conditions cannot diverge.
 function progCheckBoundary(): void {
   if (timingMode !== "audioFirst" || state.kind !== "playing") return
+  // AQU-2501 (review, Nov 9): a clock held for a player that has started
+  // moving runs again first (its own watch may not have come round yet).
+  progCheckHeld()
   const slot = progCurrentSlot()
   if (!slot) return
   // AQU-2252: the layers first — fired, stopped or resumed against the live
@@ -3372,7 +3390,9 @@ function progTargetTick(entry: OverlayEntry, audio: HTMLAudioElement): void {
   const slot = progCurrentSlot()
   if (!slot || slot.cellId !== entry.cellId) return
   if (slot.clock !== "target" || !slot.targetWindow) return
-  // AQU-2501: the programme's clock, when it has one — not this player's.
+  // AQU-2501: the programme's clock, when it has one — not this player's
+  // (one held for this player runs again once it is seen moving).
+  progCheckHeld()
   const t = progClock
     ? progLiveSec()
     : slot.startSec + (slot.targetLeadSec ?? 0) + (audio.currentTime - slot.targetWindow.start)

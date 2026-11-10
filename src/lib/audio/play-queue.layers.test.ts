@@ -27,6 +27,10 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
   static instances: FakeAudio[] = []
@@ -144,6 +148,15 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
 
 const el = (name: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${name}.webm`)
+
+/** AQU-2501 (review, Nov 9), findings 2 and 9: the line's own take, told to
+ *  play, really sounds (its player moves on): the programme's clock, held for
+ *  it, runs, and what waited for it (the layers due with it) starts. */
+async function sounds(name: string): Promise<void> {
+  const a = el(name)!
+  a.tick(a.currentTime + 0.001)
+  await settle()
+}
 const layerEntries = () => getDubDebugSnapshot().pool.filter((e) => e.slot === TRACK)
 
 beforeEach(() => {
@@ -216,6 +229,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     startQueueAtTime(ctxFor(book()), 4.5)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    await sounds("b3")
     const layer = el("b2-layer")!
     expect(layer.paused).toBe(false)
     // 2 s after its audible start at 2.5 s, past its 0.5 s head trim.
@@ -225,6 +239,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
   it("is silenced by its own track's mute, and the line's take is not", async () => {
     startQueueAtTime(ctxFor(book()), 3)
     await settle()
+    await sounds("b2")
     setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
     expect(el("b2-layer")!.muted).toBe(true)
     expect(el("b2")!.muted).toBe(false)
@@ -233,6 +248,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
   it("pauses and resumes with the transport", async () => {
     startQueueAtTime(ctxFor(book()), 3)
     await settle()
+    await sounds("b2")
     const layer = el("b2-layer")!
     pauseQueue()
     expect(layer.paused).toBe(true)
@@ -253,6 +269,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     el("b3")!.makeReady()
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    await sounds("b3")
     expect(el("b2-layer")!.paused).toBe(false)
   })
 

@@ -328,20 +328,24 @@ describe("following the recordings, a clip on another track near a line change (
     setQueueLayerTrackSlots([])
   })
 
+  // AQU-2501 (review, Nov 9), findings 2 and 9: line 2's own take is on a
+  // player, which sounds a moment after it is told to play; the clock waits
+  // for it, so an effect of line 2 is not handed to the mixer ahead, during
+  // line 1, for a moment line 2's take will not be at. It is timed on the
+  // clock once that take sounds.
   it("one that starts just after the line change plays once, from its start — never stopped and started again", async () => {
     startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 50)]), 0)
     await settle()
     el("b1").tick(1.96) // 90 ms before the effect, 40 ms before the line change
     await beat()
-    // AQU-2501 (Sam, Nov 9): the programme's clock runs on through the line
-    // change, so the effect is handed to the mixer ahead, for its own sample —
-    // 90 ms from now, 50 ms after the line change.
-    expect(everFor("b2")).toHaveLength(1)
-    expect(everFor("b2")[0].started!.when).toBeCloseTo(ctx.currentTime + 0.09, 6)
+    expect(everFor("b2")).toHaveLength(0)
     ctx.currentTime += 0.11 // the audio clock runs on while the line change is noticed
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    el("b2").tick(0.001) // line 2's take sounds
+    await beat()
+    ctx.currentTime += 0.059 // the audio clock runs on with the player
     el("b2").tick(0.06) // line 2 is 60 ms in: the effect is due
     await beat()
     const made = everFor("b2")
@@ -355,19 +359,26 @@ describe("following the recordings, a clip on another track near a line change (
     await settle()
     el("b1").tick(1.92) // inside the hand-over window of the effect's start
     await beat()
-    // AQU-2501 (Sam, Nov 9): line 1 is still the line playing, and the effect
-    // is handed to the mixer ahead for the line change's own sample, 80 ms
-    // from now — the moment line 2's own take is started at too.
+    // Not handed over during line 1: line 2's take will sound a moment after
+    // the line change, and the effect waits to start with it.
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    expect(everFor("b2")).toHaveLength(1)
-    expect(everFor("b2")[0].started!.when).toBeCloseTo(ctx.currentTime + 0.08, 6)
-    ctx.currentTime += 0.08 // AQU-2501: the audio clock runs on with the player
+    expect(everFor("b2")).toHaveLength(0)
+    ctx.currentTime += 0.08 // the audio clock runs on with the player
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
     expect(el("b2").paused).toBe(false)
-    expect(everFor("b2")).toHaveLength(1)
-    expect(everFor("b2")[0].stopped).toBe(false)
+    // Told to play, not sounding yet: nor is the effect.
+    expect(everFor("b2")).toHaveLength(0)
+    ctx.currentTime += 0.09
+    el("b2").tick(0.001) // it sounds
+    await beat()
+    const made = everFor("b2")
+    expect(made).toHaveLength(1)
+    expect(made[0].stopped).toBe(false)
+    // On the take's clock: from (all but) its first sample, starting now.
+    expect(made[0].started!.offset).toBeLessThan(0.012)
+    expect(made[0].started!.when - ctx.currentTime).toBeLessThan(0.012)
   })
 
   it("one handed to the mixer inside its own line is kept when the line's clock reads a little behind", async () => {

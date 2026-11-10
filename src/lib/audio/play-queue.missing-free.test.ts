@@ -42,6 +42,10 @@ import {
   type QueueState,
 } from "./play-queue"
 import { buildFrontierAudioUrl } from "./upload"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 const SENTINEL = () => Object.assign(new Error("audio not found (404): gone"), { status: 404 })
 const CLIP = "http://audio.test/clip.mp3"

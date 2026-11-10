@@ -30,6 +30,10 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
   static instances: FakeAudio[] = []
@@ -158,6 +162,15 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
 
 const el = (name: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${name}.webm`)
+
+/** AQU-2501 (review, Nov 9), findings 2 and 9: the line's own take, told to
+ *  play, really sounds (its player moves on): the programme's clock, held for
+ *  it, runs, and what waited for it (the layers due with it) starts. */
+async function sounds(name: string): Promise<void> {
+  const a = el(name)!
+  a.tick(a.currentTime + 0.001)
+  await settle()
+}
 const sourceEl = (): FakeAudio | undefined => [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
 const trackEntries = () => getDubDebugSnapshot().pool.filter((e) => e.slot === TRACK)
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -202,6 +215,7 @@ describe("following the recordings, every track's takes set their lines' lengths
     startQueue(ctxFor(cells), 1)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    await sounds("b2")
     expect(el("b2")!.paused).toBe(false)
     expect(el("b2-track")!.paused).toBe(false)
 
@@ -341,6 +355,7 @@ describe("a layer past the last line plays out to its end (AQU-2252, Oct 29)", (
   it("keeps sounding after the last line, then playback ends", async () => {
     startQueue(ctxFor(book()), 1)
     await settle()
+    await sounds("b2")
     expect(el("b2-track")!.paused).toBe(false)
     el("b2")!.tick(0.2) // the last line is over
     await settle()
@@ -484,6 +499,7 @@ describe("more layers sounding at once than the players allow (AQU-2252)", () =>
     startQueueAtTime(ctxFor(book(40)), 3.95)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b40" })
+    await sounds("b40")
     const sounding = trackEntries().map((e) => e.cellId)
     // Every player the ceiling allows is used: 32, less the line's own take.
     expect(sounding).toHaveLength(31)
@@ -502,6 +518,7 @@ describe("more layers sounding at once than the players allow (AQU-2252)", () =>
     startQueueAtTime(ctxFor(book(8)), 0.75)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b8" })
+    await sounds("b8")
     expect(trackEntries().map((e) => e.cellId).sort()).toEqual(["b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8"])
   })
 })

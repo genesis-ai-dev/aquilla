@@ -1,0 +1,318 @@
+// AQU-2503 (Sam, Nov 9): bringing a hidden line back offers choices for what
+// happens around it. The drawings Sam approved (Hidden Lines Options,
+// sections 3–5) and the detail calls settled with them (DECISIONS 2–5).
+import { describe, expect, it } from "vitest"
+import type { CellData } from "@/hooks/useCells"
+import { layOutProgramme } from "./programme"
+import { planShowLine, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
+
+const MUSIC = "0b9b2d44-1f5e-7f11-9d0e-3c6a2b8d4e10"
+const VOICE = "01a17e67-ef58-74f7-a093-be935876197b"
+const TRACKS = { layerSlots: [MUSIC, VOICE], layerTrackSlots: [MUSIC] }
+const takeId = (id: string, slot = "main") => `audio-${id}-1700000000-${slot.slice(0, 4)}.webm`
+
+type Take = { ms: number; recordingsOffsetMs?: number; targetOffsetMs?: number; slot?: string }
+
+/** A book's line (no times): its takes, by track ("main" or a track id). */
+function bookLine(id: string, takes: Take[] = [], over: Partial<CellData> = {}): CellData {
+  const main = takes.find((t) => (t.slot ?? "main") === "main")
+  const extra = takes.filter((t) => (t.slot ?? "main") !== "main")
+  return {
+    id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+    ...(main ? { selectedAudioId: takeId(id) } : {}),
+    ...(extra.length > 0 ? { selectedBySlot: Object.fromEntries(extra.map((t) => [t.slot!, takeId(id, t.slot)])) } : {}),
+    attachments: Object.fromEntries(takes.map((t) => {
+      const slot = t.slot ?? "main"
+      return [takeId(id, slot), {
+        type: "audio", url: `frontier-audio://${id}-${slot}`, slot: slot === "main" ? "recording" : slot, durationMs: t.ms,
+        ...(t.recordingsOffsetMs != null ? { recordingsOffsetMs: t.recordingsOffsetMs } : {}),
+        ...(t.targetOffsetMs != null ? { targetOffsetMs: t.targetOffsetMs } : {}),
+      }]
+    })),
+    ...over,
+  } as unknown as CellData
+}
+const hide = (c: CellData) => ({ ...c, hidden: true }) as CellData
+
+/** Drawing 1 and 3: five lines, each a 4 s take; music (a layer) starts on
+ *  line 2, 1 s in, and runs 10 s, under lines 3 and 4. Line 3 is hidden. */
+function drawn(l3: Take[] = [{ ms: 4_000 }], l4: Take[] = [{ ms: 4_000 }]): CellData[] {
+  return [
+    bookLine("l1", [{ ms: 4_000 }]),
+    bookLine("l2", [{ ms: 4_000 }, { ms: 10_000, targetOffsetMs: 1_000, slot: MUSIC }]),
+    hide(bookLine("l3", l3)),
+    bookLine("l4", l4),
+    bookLine("l5", [{ ms: 4_000 }]),
+  ]
+}
+const fr = (lines: CellData[], cellId = "l3") => planShowLine({ cellId, timing: "audioFirst", lines, tracks: TRACKS })
+const choice = (plan: ShowLinePlan, id: ShowChoice["id"]) => {
+  if (plan.kind !== "choose") throw new Error(`no window: ${JSON.stringify(plan)}`)
+  const c = plan.choices.find((x) => x.id === id)
+  if (!c) throw new Error(`no ${id}`)
+  return c
+}
+/** The run laid out after a choice's writes, with the line shown. */
+function after(lines: CellData[], c: ShowChoice, cellId = "l3") {
+  const placed = lines.map((cell) => {
+    let out: CellData = cell.id === cellId ? { ...cell, hidden: false } : cell
+    for (const p of c.writes.places.filter((x: ShowTakeMove) => x.cellId === cell.id)) {
+      out = { ...out, attachments: { ...out.attachments, [p.audioId]: { ...out.attachments![p.audioId], recordingsOffsetMs: p.after.recordingsOffsetMs ?? undefined } } } as CellData
+    }
+    const room = c.writes.rooms.find((r) => r.cellId === cell.id)
+    if (room) out = { ...out, recordingsRoomMs: room.roomMs ?? undefined } as CellData
+    return out
+  })
+  return layOutProgramme(placed, TRACKS).programme
+}
+const starts = (prog: ReturnType<typeof after>) => prog.slots.map((s) => [s.cellId, Math.round(s.startSec * 1000) / 1000])
+
+describe("following the recordings: no window (Part 4)", () => {
+  it("when the line is the last of its run", () => {
+    const lines = [bookLine("l1", [{ ms: 4_000 }]), hide(bookLine("l2", [{ ms: 4_000 }]))]
+    expect(fr(lines, "l2")).toEqual({ kind: "show", why: "last" })
+  })
+
+  it("when the line after it would move less than 0.05 s (a line whose room was closed before it was hidden)", () => {
+    const lines = [bookLine("l1", [{ ms: 4_000 }]), hide(bookLine("l2", [], { recordingsRoomMs: 0 } as Partial<CellData>)), bookLine("l3", [{ ms: 4_000 }])]
+    expect(fr(lines, "l2")).toEqual({ kind: "show", why: "noMove" })
+  })
+
+  it("when the line is not laid out at all: a line with no times on a timed file", () => {
+    const timed = (id: string, s: number, e: number) => ({ ...bookLine(id, [{ ms: 2_000 }]), startTime: s, endTime: e }) as CellData
+    const lines = [timed("t1", 0, 2), hide(bookLine("t2", [{ ms: 2_000 }])), timed("t3", 2, 4)]
+    expect(fr(lines, "t2")).toEqual({ kind: "show", why: "notLaidOut" })
+  })
+
+  it("when the line is not laid out at all: a cue file's subtitle, laid out from the heard lines", () => {
+    // The run is the heard lines; the subtitle is not among them.
+    expect(fr([bookLine("h1", [{ ms: 4_000 }]), bookLine("h2", [{ ms: 4_000 }])], "sub-3")).toEqual({ kind: "show", why: "notLaidOut" })
+  })
+})
+
+describe("following the recordings: the window (sections 3 and 5)", () => {
+  it("offers Make room for it, then Bring it back without room — the first is the default", () => {
+    const plan = fr(drawn())
+    expect(plan).toMatchObject({ kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded: true })
+    expect(plan.kind === "choose" && plan.choices.map((c) => c.id)).toEqual(["makeRoom", "withoutRoom"])
+  })
+
+  it("Make room for it writes nothing but the Show; lines 4 and 5 move 4.0 s later, and the music lines up as before", () => {
+    const lines = drawn()
+    const room = choice(fr(lines), "makeRoom")
+    expect(room.writes).toEqual({ rooms: [], places: [], retimes: [] })
+    expect(room.consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 4 })
+    const prog = after(lines, room)
+    expect(starts(prog)).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 12], ["l5", 16]])
+    // The music: 5–15 s, ending inside line 4 as before it was hidden.
+    const music = prog.byCellId.get("l2")!.layers![0]
+    expect(4 + music.atSec).toBe(5)
+  })
+
+  it("Bring it back without room, with a take: line 4's take comes in over it, its place following the recordings only; nothing moves", () => {
+    const lines = drawn()
+    const without = choice(fr(lines), "withoutRoom")
+    expect(without.writes.rooms).toEqual([])
+    expect(without.writes.retimes).toEqual([])
+    expect(without.writes.places).toEqual([
+      { cellId: "l4", audioId: takeId("l4"), before: { targetOffsetMs: null, recordingsOffsetMs: null }, after: { targetOffsetMs: null, recordingsOffsetMs: -4_000 } },
+    ])
+    expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
+    const prog = after(lines, without)
+    expect(starts(prog)).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 8], ["l5", 12]])
+    // Line 3 has no time of its own; its take plays on under line 4's.
+    expect(prog.byCellId.get("l3")!.slotLenSec).toBe(0)
+  })
+
+  it("Bring it back without room, with no take: a room of 0, shown as the marker at the seam; nothing moves", () => {
+    const lines = drawn([])
+    const plan = fr(lines)
+    expect(plan).toMatchObject({ kind: "choose", recorded: false })
+    const without = choice(plan, "withoutRoom")
+    expect(without.writes).toEqual({ rooms: [{ cellId: "l3", roomMs: 0 }], places: [], retimes: [] })
+    expect(without.consequence).toEqual({ kind: "marker" })
+    expect(starts(after(lines, without))).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 8], ["l5", 12]])
+  })
+
+  it("a returning take after a pause: the next take comes in only to its start, so the lines after still move by the pause — and say so", () => {
+    // Line 3's take starts 1 s into its line: it needs 5 s.
+    const lines = drawn([{ ms: 4_000, recordingsOffsetMs: 1_000 }])
+    const plan = fr(lines)
+    expect(choice(plan, "makeRoom").consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 5 })
+    const without = choice(plan, "withoutRoom")
+    expect(without.writes.places.map((p) => p.after.recordingsOffsetMs)).toEqual([-4_000])
+    expect(without.consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 1 })
+    expect(starts(after(lines, without))).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 9], ["l5", 13]])
+  })
+
+  it("every take of the next line moves, on every track — a second voice and its music too", () => {
+    const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000 }, { ms: 3_000, slot: VOICE }, { ms: 2_000, targetOffsetMs: 500, slot: MUSIC }])
+    const without = choice(fr(lines), "withoutRoom")
+    expect(without.writes.places.map((p) => [p.audioId, p.after.recordingsOffsetMs])).toEqual([
+      [takeId("l4"), -4_000],
+      [takeId("l4", MUSIC), -3_500],
+      [takeId("l4", VOICE), -4_000],
+    ])
+    expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
+    const l4 = after(lines, without).byCellId.get("l4")!
+    expect(l4.startSec).toBe(8)
+    // Its music stays 0.5 s into the line, where it was before.
+    expect(l4.startSec + l4.layers!.find((l) => l.slot === MUSIC)!.atSec).toBe(8.5)
+  })
+
+  it("a split take on the next line: every piece moves by the same amount", () => {
+    const lines = drawn()
+    const l4 = lines[3]
+    const second = "audio-l4-1700000500-piece.webm"
+    lines[3] = {
+      ...l4,
+      attachments: {
+        [takeId("l4")]: { ...l4.attachments![takeId("l4")], trimEndMs: 2_000 },
+        [second]: { type: "audio", url: "frontier-audio://l4-main", slot: "recording", durationMs: 4_000, trimStartMs: 2_000, pieceOf: takeId("l4") },
+      },
+    } as CellData
+    const without = choice(fr(lines), "withoutRoom")
+    expect(without.writes.places.map((p) => p.audioId)).toEqual([takeId("l4"), second])
+    expect(without.writes.places.every((p) => p.after.recordingsOffsetMs === (p.before.recordingsOffsetMs ?? 0) - 4_000)).toBe(true)
+    expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
+  })
+
+  it("the next line has no take: its room is closed by as much instead, and nothing after it moves", () => {
+    const lines = drawn([{ ms: 4_000 }], [])
+    const without = choice(fr(lines), "withoutRoom")
+    // Line 4 has no take; its stand-in here is its words' reading length, and
+    // it ends where it ended while line 3 was hidden.
+    const natural = layOutProgramme(lines, TRACKS).programme.byCellId.get("l4")!.slotLenSec
+    expect(without.writes).toEqual({ rooms: [{ cellId: "l4", roomMs: Math.round((natural - 4) * 1000) }], places: [], retimes: [] })
+    expect(without.consequence).toEqual({ kind: "narrows", cellId: "l4", bySec: 4 })
+    const prog = after(lines, without)
+    expect(prog.byCellId.get("l5")!.startSec).toBeCloseTo(layOutProgramme(lines, TRACKS).programme.byCellId.get("l5")!.startSec, 3)
+  })
+
+  it("the next line has no take and more room than it needs: it keeps the rest", () => {
+    const lines = drawn([{ ms: 1_500 }], [])
+    const natural = layOutProgramme(lines, TRACKS).programme.byCellId.get("l4")!.slotLenSec
+    expect(natural).toBeGreaterThan(1.5)
+    const without = choice(fr(lines), "withoutRoom")
+    expect(without.writes.rooms).toEqual([{ cellId: "l4", roomMs: Math.round((natural - 1.5) * 1000) }])
+    expect(without.consequence).toEqual({ kind: "narrows", cellId: "l4", bySec: 1.5 })
+    // Line 5 is where it was.
+    expect(after(lines, without).byCellId.get("l5")!.startSec).toBeCloseTo(12, 3)
+  })
+
+  it("changes the open language only: it writes rooms and takes' places following the recordings, never a line's times (DECISIONS 5)", () => {
+    for (const lines of [drawn(), drawn([]), drawn([{ ms: 4_000 }], [])]) {
+      const without = choice(fr(lines), "withoutRoom")
+      expect(without.writes.retimes).toEqual([])
+      for (const p of without.writes.places) expect(p.after.targetOffsetMs).toBe(p.before.targetOffsetMs)
+    }
+  })
+})
+
+// ── Following the source (section 4) ─────────────────────────────────────────
+
+/** A subtitle line against a film: its own times. */
+const cue = (id: string, start: number, end: number, over: Partial<CellData> = {}): CellData =>
+  ({ id, fileId: "f1", original: id, translated: "", medium: "text", startTime: start, endTime: end, attachments: {}, ...over }) as unknown as CellData
+/** Drawing 4: lines at 0–4, 4.5–8, 8.5–12 (hidden), 12.5–16, 16.5–20. */
+const film = (l2End = 8, extra: CellData[] = [], l4Start = 12.5): CellData[] =>
+  [cue("l1", 0, 4), cue("l2", 4.5, l2End), hide(cue("l3", 8.5, 12)), cue("l4", l4Start, 16), cue("l5", 16.5, 20), ...extra]
+const fs = (lines: CellData[], mayRetime?: (id: string) => boolean) => planShowLine({ cellId: "l3", timing: "dubbing", lines, mayRetime })
+
+describe("following the source: no window", () => {
+  it("when nothing was moved across its time while it was hidden: it simply reappears", () => {
+    expect(fs(film())).toEqual({ kind: "show", why: "free" })
+  })
+
+  it("when what runs into its time does so by less than 0.2 s (DECISIONS 4)", () => {
+    expect(fs(film(8.69))).toEqual({ kind: "show", why: "free" })
+    expect(fs(film(8.7))).toMatchObject({ kind: "choose" })
+  })
+
+  it("takes over its time do not count: takes may overlap", () => {
+    const withTake = film().map((c) => c.id === "l2"
+      ? ({ ...c, selectedAudioId: "audio-l2-take.webm", attachments: { "audio-l2-take.webm": { type: "audio", url: "x", durationMs: 6_000 } } } as unknown as CellData)
+      : c)
+    expect(fs(withTake)).toEqual({ kind: "show", why: "free" })
+  })
+
+  it("another hidden line over its time does not count: it is gone too", () => {
+    expect(fs(film(8, [hide(cue("x", 9, 11))]))).toEqual({ kind: "show", why: "free" })
+  })
+})
+
+describe("following the source: the window (drawing 4: line 2 stretched across where line 3 began)", () => {
+  it("offers Give it its old time back, then Fit it into the space that's left — the first is the default", () => {
+    const plan = fs(film(10))
+    expect(plan).toMatchObject({ kind: "choose", timing: "dubbing", reason: { kind: "across", cellIds: ["l2"] } })
+    expect(plan.kind === "choose" && plan.choices.map((c) => c.id)).toEqual(["oldTime", "fit"])
+  })
+
+  it("Give it its old time back trims line 2 to where line 3 starts — 8.5, its old end not being stored (DECISIONS 2)", () => {
+    const old = choice(fs(film(10)), "oldTime")
+    expect(old.writes).toEqual({
+      rooms: [], places: [],
+      retimes: [{ cellId: "l2", before: { start: 4.5, end: 10 }, after: { start: 4.5, end: 8.5 } }],
+    })
+    expect(old.consequence).toEqual({ kind: "trims", cellIds: ["l2"], side: "end" })
+  })
+
+  it("Fit it into the space that's left: line 3 starts where line 2 now ends, 2 s instead of 3.5 s", () => {
+    const fit = choice(fs(film(10)), "fit")
+    expect(fit.writes).toEqual({
+      rooms: [], places: [],
+      retimes: [{ cellId: "l3", before: { start: 8.5, end: 12 }, after: { start: 10, end: 12 } }],
+    })
+    expect(fit.consequence).toEqual({ kind: "shorter", fromSec: 3.5, toSec: 2 })
+  })
+
+  it("a later line moved earlier into its time is trimmed to start where it ends", () => {
+    const plan = fs(film(8, [], 11))
+    expect(choice(plan, "oldTime").writes.retimes).toEqual([{ cellId: "l4", before: { start: 11, end: 16 }, after: { start: 12, end: 16 } }])
+    expect(choice(plan, "oldTime").consequence).toEqual({ kind: "trims", cellIds: ["l4"], side: "start" })
+    expect(choice(plan, "fit").writes.retimes[0].after).toEqual({ start: 8.5, end: 11 })
+  })
+
+  it("both sides: both are trimmed", () => {
+    const old = choice(fs(film(10, [], 11)), "oldTime")
+    expect(old.writes.retimes.map((r) => [r.cellId, r.after])).toEqual([["l2", { start: 4.5, end: 8.5 }], ["l4", { start: 12, end: 16 }]])
+    expect(old.consequence).toEqual({ kind: "trims", cellIds: ["l2", "l4"], side: "both" })
+  })
+})
+
+describe("following the source: what neither drawn choice can fix (DECISIONS 3)", () => {
+  it("a line now wholly inside its time: only Fit it into the space that's left, into the largest free stretch", () => {
+    const plan = fs(film(8, [cue("x", 9, 10)]))
+    expect(plan.kind === "choose" && plan.choices.map((c) => c.id)).toEqual(["fit"])
+    expect(choice(plan, "fit").writes.retimes[0].after).toEqual({ start: 10, end: 12 })
+  })
+
+  it("a neighbour's start that crossed its start: only Fit, when at least 0.2 s is free", () => {
+    // Line 4 was moved to 8–9 s: after line 3 in the file, but starting before it.
+    const lines = film().map((c) => (c.id === "l4" ? cue("l4", 8, 9) : c))
+    const plan = fs(lines)
+    expect(plan.kind === "choose" && plan.choices.map((c) => c.id)).toEqual(["fit"])
+    expect(choice(plan, "fit").writes.retimes[0].after).toEqual({ start: 9, end: 12 })
+  })
+
+  it("a neighbour's start that crossed its start and covers its time: it comes back over that line", () => {
+    expect(fs(film(8, [], 8))).toEqual({ kind: "over", cellId: "l4" })
+  })
+
+  it("with under 0.2 s free: it comes back over that line, and nothing else is offered", () => {
+    expect(fs(film(8, [cue("x", 8.6, 11.9)]))).toEqual({ kind: "over", cellId: "x" })
+  })
+})
+
+describe("following the source: locked timings", () => {
+  it("offers only the retimes allowed", () => {
+    const plan = fs(film(10), (id) => id === "l3")
+    expect(plan.kind === "choose" && plan.choices.map((c) => c.id)).toEqual(["fit"])
+    const neighbourOnly = fs(film(10), (id) => id !== "l3")
+    expect(neighbourOnly.kind === "choose" && neighbourOnly.choices.map((c) => c.id)).toEqual(["oldTime"])
+  })
+
+  it("with none allowed, it is shown at its own time, overlap and all", () => {
+    expect(fs(film(10), () => false)).toEqual({ kind: "show", why: "noneAllowed" })
+  })
+})

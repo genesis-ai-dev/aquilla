@@ -1,0 +1,423 @@
+// AQU-2503 (Sam, Nov 9): BRINGING A HIDDEN LINE BACK.
+//
+// "given hiding is intended as a more reversible removal, lets treat it that
+// way in the timeline. we essentially remove that chip/cell entirely. if it
+// needs to be added back, we need to present the user with choices of how to
+// deal with timings/chips around that cell."
+//
+// While a line is hidden it is gone from the timeline (lib/timeline/
+// media-lines): following the recordings the lines after it close up, and
+// following the source its time is a gap that a neighbour may be stretched
+// over or a new line put in. So "Show cell" may need room the line no longer
+// has. This module decides, from the lines alone, whether showing it needs a
+// choice, what each choice would write, and the true one-line consequence of
+// each — worked out on a trial layout, never assumed. It writes nothing; the
+// workspace's window (components/timeline/ShowLineDialog) asks, and
+// `requestShowCell` writes.
+//
+// FOLLOWING THE RECORDINGS (the open language only):
+//   - No window when the line is not laid out at all (a line with no times on
+//     a timed file, a heading the project does not count, a cue file's
+//     subtitle — laid out from the heard lines), when it is the last line of
+//     its run, or when the line after it would move less than 0.05 s.
+//   - "Make room for it" (the default) writes nothing but the Show: the line
+//     takes its room back and the lines after it move later — exactly where
+//     they were before it was hidden, music included.
+//   - "Bring it back without room": nothing moves.
+//       · A line with no take is given a room of 0 (lib/timeline/line-room),
+//         and shows as the marker at the seam.
+//       · A line with a take: the next line's takes and pieces, on every
+//         track, are pulled back over it by its length (their place
+//         following the recordings only), so the next line comes in over the
+//         returning one — an AQU-2432 overlap, the next take drawn red. A
+//         take can be pulled back only to the start of the returning take on
+//         its track, so a returning take that starts after a pause leaves the
+//         lines after it that much later; the consequence says so.
+//       · A line with a take whose next line has none: the next line's room
+//         is closed by as much instead.
+//
+// FOLLOWING THE SOURCE (the line's subtitle span):
+//   - No window when nothing else on its row overlaps its span by 0.2 s or
+//     more (DECISIONS 4). Takes over its time do not count: takes may overlap.
+//   - "Give it its old time back" (the default): a line that runs into its
+//     time from before is trimmed to end where it starts, one that runs in
+//     from after is trimmed to start where it ends. The neighbour's old end
+//     is not stored, so it is trimmed to the returning line's start, not to
+//     where it ended before (DECISIONS 2).
+//   - "Fit it into the space that's left": the line is retimed into the
+//     largest free stretch of its time, at least 0.2 s. Its takes move with
+//     its start (their places are from it).
+//   - A line now wholly inside its time, or one whose start crossed its
+//     start, neither drawn choice can fix: only "Fit it into the space that's
+//     left" is offered, when at least 0.2 s is free; else the window says it
+//     comes back over that line (DECISIONS 3).
+//   - Locked timings: only the retimes allowed are offered; with none, it is
+//     shown at its own time, overlap and all.
+
+import type { CellData } from "@/hooks/useCells"
+import { resolveTargetPieces } from "@/lib/audio/track-audio"
+import { isVisibleCell } from "@/lib/cells/hidden"
+import type { AudioTimingMode } from "@/lib/parsers/types"
+import { subtitleSpanSec, type SpanSec } from "./lane-timing"
+import { roomMsToStore, type LineRoomChange } from "./line-room"
+import {
+  isUnrecordedSlot,
+  layOutProgramme,
+  pullFloorSec,
+  recordingsPlaceMs,
+  slotIndex,
+  type BuildProgrammeOptions,
+  type Programme,
+  type ProgrammeSlot,
+} from "./programme"
+import { isDefaultTrackSlot } from "./track-slots"
+
+/** Following the recordings: a move under this is no move — no window. */
+export const SHOW_MOVE_MIN_SEC = 0.05
+/** Following the source: an overlap under this never opens the window (DECISIONS 4). */
+export const SHOW_OVERLAP_MIN_SEC = 0.2
+/** Following the source: the least free time "Fit it into the space that's left" fits into (DECISIONS 3). */
+export const SHOW_FIT_MIN_SEC = 0.2
+/** Two times this close are the same time. */
+const SAME_SEC = 0.0005
+
+/** A take's two places, as stored (null: none of its own there). */
+export interface ShowTakePlaces { targetOffsetMs: number | null; recordingsOffsetMs: number | null }
+
+/** One take's (or piece's) move, before and after. */
+export interface ShowTakeMove {
+  cellId: string
+  audioId: string
+  before: ShowTakePlaces
+  after: ShowTakePlaces
+}
+
+/** One line's retime following the source, in seconds. */
+export interface ShowRetime {
+  cellId: string
+  before: SpanSec
+  after: SpanSec
+}
+
+/** What a choice writes besides the Show itself. Empty for "Make room for it". */
+export interface ShowLineWrites {
+  /** Following the recordings: rooms, in the open language (null clears). */
+  rooms: LineRoomChange[]
+  /** Following the recordings: takes' places there, in the open language. */
+  places: ShowTakeMove[]
+  /** Following the source: lines' times (a media line's subtitle span). */
+  retimes: ShowRetime[]
+}
+
+/** What a person would see happen, in one line. */
+export type ShowConsequence =
+  /** These lines (in order) move, the first by `bySec` (later: positive; earlier: negative). */
+  | { kind: "moves"; cellIds: string[]; bySec: number }
+  /** Nothing moves; its take plays over this line's. */
+  | { kind: "over"; cellId: string }
+  /** Nothing moves; it shows as the marker at the seam. */
+  | { kind: "marker" }
+  /** This line gets `bySec` less room; nothing after it moves. */
+  | { kind: "narrows"; cellId: string; bySec: number }
+  /** These lines are trimmed: an earlier one's end ("end"), a later one's start ("start"), or both. */
+  | { kind: "trims"; cellIds: string[]; side: "end" | "start" | "both" }
+  /** It comes back shorter. */
+  | { kind: "shorter"; fromSec: number; toSec: number }
+
+export type ShowChoiceId = "makeRoom" | "withoutRoom" | "oldTime" | "fit"
+
+export interface ShowChoice {
+  id: ShowChoiceId
+  writes: ShowLineWrites
+  consequence: ShowConsequence
+}
+
+export type ShowLinePlan =
+  /** Show it; nothing to ask. */
+  | { kind: "show"; why: "notLaidOut" | "last" | "noMove" | "free" | "noneAllowed" }
+  /** Ask. The first choice is the default. */
+  | {
+      kind: "choose"
+      timing: AudioTimingMode
+      /** Following the recordings: the lines after it closed up. Following
+       *  the source: these lines now run across its time. */
+      reason: { kind: "closedUp" } | { kind: "across"; cellIds: string[] }
+      /** Following the recordings: whether it has a take (what "without room" means). */
+      recorded: boolean
+      choices: ShowChoice[]
+    }
+  /** Following the source, nothing can make room: it comes back over this line. */
+  | { kind: "over"; cellId: string }
+
+export interface ShowLineInput {
+  /** The hidden line to show. */
+  cellId: string
+  timing: AudioTimingMode
+  /**
+   * The lines, in the file's order, the line included as it is stored
+   * (hidden). Following the recordings: the run it is laid out in — the file,
+   * or a book's chapter, as the timeline lays it out; a file laid out from
+   * other lines (a cue file's heard lines) passes those, and the line, not
+   * being among them, comes back with no window. Following the source: the
+   * lines on its row.
+   */
+  lines: readonly CellData[]
+  /** Following the recordings: the file's added tracks, as the timeline lays them in. */
+  tracks?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">
+  /** Following the source: whether this line's time may be changed (locked timings). */
+  mayRetime?(cellId: string): boolean
+}
+
+const NO_WRITES: ShowLineWrites = { rooms: [], places: [], retimes: [] }
+
+export function planShowLine(input: ShowLineInput): ShowLinePlan {
+  return input.timing === "audioFirst" ? planFollowingRecordings(input) : planFollowingSource(input)
+}
+
+// ── Following the recordings ─────────────────────────────────────────────────
+
+function shown(lines: readonly CellData[], cellId: string): CellData[] {
+  return lines.map((c) => (c.id === cellId ? ({ ...c, hidden: false } as CellData) : c))
+}
+
+/**
+ * The lines after slot `at` of `trial` that start at least the wobble away
+ * from where they start in `before` (which lacks the returning line), in
+ * order, and how far the first of them moves (later is positive). Earlier is
+ * possible too: an unrecorded line's stand-in follows the reading pace learnt
+ * from the lines' takes, which a returning take changes.
+ */
+function movesAfter(before: Programme, trial: Programme, at: number): { cellIds: string[]; bySec: number } {
+  const cellIds: string[] = []
+  let bySec = 0
+  for (const slot of trial.slots.slice(at + 1)) {
+    const was = before.byCellId.get(slot.cellId)
+    if (!was) continue
+    const by = slot.startSec - was.startSec
+    if (Math.abs(by) < SHOW_MOVE_MIN_SEC) continue
+    if (cellIds.length === 0) bySec = by
+    cellIds.push(slot.cellId)
+  }
+  return { cellIds, bySec }
+}
+
+/** The tracks a line's takes may sit on: the main one (null), then its added ones. */
+function tracksOf(cell: CellData, tracks: ShowLineInput["tracks"]): (string | null)[] {
+  const extra = [...new Set(tracks?.layerSlots ?? Object.keys(cell.selectedBySlot ?? {}))].filter((s) => !isDefaultTrackSlot(s))
+  return [null, ...extra]
+}
+
+/**
+ * How far the takes of `next` may all be pulled back together over `prev`:
+ * each take on a track that sets line lengths only to the start of the
+ * returning take on its track (`pullFloorSec`), so the line keeps its own
+ * arrangement and no take is held at its floor alone.
+ */
+function pullRoomSec(prev: ProgrammeSlot, next: ProgrammeSlot): number {
+  let room = Infinity
+  if (next.targetWindow) {
+    const start = next.startSec + (next.targetPieces ? next.targetPieces[0].atSec : (next.targetLeadSec ?? 0))
+    room = Math.min(room, start - pullFloorSec(prev, null))
+  }
+  const firstOnTrack = new Map<string, number>()
+  for (const l of next.layers ?? []) {
+    if (!l.setsLength || !l.window) continue
+    const at = next.startSec + l.atSec
+    firstOnTrack.set(l.slot, Math.min(firstOnTrack.get(l.slot) ?? Infinity, at))
+  }
+  for (const [track, start] of firstOnTrack) room = Math.min(room, start - pullFloorSec(prev, track))
+  return Number.isFinite(room) ? Math.max(0, room) : 0
+}
+
+function withPlaces(lines: readonly CellData[], places: readonly ShowTakeMove[]): CellData[] {
+  if (places.length === 0) return [...lines]
+  return lines.map((c) => {
+    const mine = places.filter((p) => p.cellId === c.id)
+    if (mine.length === 0 || !c.attachments) return c
+    const attachments = { ...c.attachments }
+    for (const p of mine) {
+      const att = attachments[p.audioId]
+      if (att) attachments[p.audioId] = { ...att, recordingsOffsetMs: p.after.recordingsOffsetMs ?? undefined }
+    }
+    return { ...c, attachments }
+  })
+}
+
+function withRooms(lines: readonly CellData[], rooms: readonly LineRoomChange[]): CellData[] {
+  return lines.map((c) => {
+    const r = rooms.find((x) => x.cellId === c.id)
+    if (!r) return c
+    const { recordingsRoomMs: _was, ...rest } = c
+    return (r.roomMs == null ? rest : { ...rest, recordingsRoomMs: r.roomMs }) as CellData
+  })
+}
+
+function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
+  const { cellId, lines, tracks } = input
+  if (!lines.some((c) => c.id === cellId)) return { kind: "show", why: "notLaidOut" }
+  const back = shown(lines, cellId)
+  const before = layOutProgramme(lines, tracks).programme
+  const after = layOutProgramme(back, tracks)
+  const at = slotIndex(after.programme, cellId)
+  if (at < 0) return { kind: "show", why: "notLaidOut" }
+  const slot = after.programme.slots[at]
+  const next = after.programme.slots[at + 1]
+  if (!next) return { kind: "show", why: "last" }
+  const was = before.byCellId.get(next.cellId)
+  const delta = was ? next.startSec - was.startSec : 0
+  if (delta < SHOW_MOVE_MIN_SEC) return { kind: "show", why: "noMove" }
+
+  const makeRoom: ShowChoice = {
+    id: "makeRoom",
+    writes: NO_WRITES,
+    consequence: { kind: "moves", ...movesAfter(before, after.programme, at) },
+  }
+  const recorded = !isUnrecordedSlot(slot)
+  const trialOf = (cells: CellData[]) => layOutProgramme(cells, tracks).programme
+
+  let withoutRoom: ShowChoice
+  if (!recorded) {
+    // No take here: no room at all, drawn as the marker at the seam.
+    const rooms = [{ cellId, roomMs: 0 }]
+    const moved = movesAfter(before, trialOf(withRooms(back, rooms)), at)
+    withoutRoom = {
+      id: "withoutRoom",
+      writes: { ...NO_WRITES, rooms },
+      consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "marker" },
+    }
+  } else if (isUnrecordedSlot(next) && was) {
+    // The next line has no take to come in over it: its room is closed
+    // instead, so it ends where it ended while this line was hidden. (Its
+    // stand-in can change once this line's take is back — the reading pace
+    // is learnt from the lines' takes — so it is measured from its end, not
+    // its new length.)
+    const roomSec = Math.max(0, was.startSec + was.slotLenSec - next.startSec)
+    const rooms = [{ cellId: next.cellId, roomMs: roomMsToStore(roomSec) }]
+    const trial = trialOf(withRooms(back, rooms))
+    const later = movesAfter(before, trial, at + 1)
+    withoutRoom = {
+      id: "withoutRoom",
+      writes: { ...NO_WRITES, rooms },
+      consequence: later.cellIds.length > 0
+        ? { kind: "moves", cellIds: [next.cellId, ...later.cellIds], bySec: later.bySec }
+        : { kind: "narrows", cellId: next.cellId, bySec: Math.max(0, was.slotLenSec - roomSec) },
+    }
+  } else {
+    // The next line comes in over it: every take and piece of it, on every
+    // track, pulled back together, its place following the recordings only.
+    const nextCell = after.lines.find((c) => c.id === next.cellId)!
+    const pullMs = Math.round(Math.min(delta, pullRoomSec(slot, next)) * 1000)
+    const places: ShowTakeMove[] = []
+    for (const track of tracksOf(nextCell, tracks)) {
+      for (const piece of resolveTargetPieces(nextCell, track ?? undefined)) {
+        const att = nextCell.attachments?.[piece.audioId]
+        if (!att) continue
+        const targetOffsetMs = att.targetOffsetMs ?? null
+        places.push({
+          cellId: nextCell.id,
+          audioId: piece.audioId,
+          before: { targetOffsetMs, recordingsOffsetMs: att.recordingsOffsetMs ?? null },
+          after: { targetOffsetMs, recordingsOffsetMs: recordingsPlaceMs(nextCell, piece.audioId, after.untimed) - pullMs },
+        })
+      }
+    }
+    const moved = movesAfter(before, trialOf(withPlaces(back, places)), at)
+    withoutRoom = {
+      id: "withoutRoom",
+      writes: { ...NO_WRITES, places },
+      consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "over", cellId: next.cellId },
+    }
+  }
+  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: [makeRoom, withoutRoom] }
+}
+
+// ── Following the source ─────────────────────────────────────────────────────
+
+function overlapSec(a: SpanSec, b: SpanSec): number {
+  return Math.min(a.end, b.end) - Math.max(a.start, b.start)
+}
+
+/** The longest stretch of `span` that none of `others` covers, or null. */
+function largestFree(span: SpanSec, others: readonly SpanSec[]): SpanSec | null {
+  const covered = others
+    .map((o) => ({ start: Math.max(span.start, o.start), end: Math.min(span.end, o.end) }))
+    .filter((o) => o.end > o.start)
+    .sort((a, b) => a.start - b.start)
+  let best: SpanSec | null = null
+  let from = span.start
+  const consider = (start: number, end: number) => {
+    if (end - start > SAME_SEC && (!best || end - start > best.end - best.start)) best = { start, end }
+  }
+  for (const c of covered) {
+    consider(from, c.start)
+    from = Math.max(from, c.end)
+  }
+  consider(from, span.end)
+  return best
+}
+
+function planFollowingSource(input: ShowLineInput): ShowLinePlan {
+  const { cellId, lines } = input
+  const mayRetime = input.mayRetime ?? (() => true)
+  const order = lines.findIndex((c) => c.id === cellId)
+  const span = order >= 0 ? subtitleSpanSec(lines[order]) : null
+  if (!span) return { kind: "show", why: "notLaidOut" }
+  const others = lines.flatMap((cell, i) => {
+    if (i === order || !isVisibleCell(cell)) return []
+    const s = subtitleSpanSec(cell)
+    return s ? [{ cell, span: s, before: i < order }] : []
+  })
+  const across = others
+    .filter((o) => overlapSec(o.span, span) >= SHOW_OVERLAP_MIN_SEC - SAME_SEC)
+    .sort((a, b) => overlapSec(b.span, span) - overlapSec(a.span, span))
+  if (across.length === 0) return { kind: "show", why: "free" }
+
+  // Which of them a trim can clear: one before it in the file that runs into
+  // its start (and starts well before it, ends within it), or one after it
+  // that runs into its end (starts within it, ends well after it). Anything
+  // else — a line wholly inside its time, a start that crossed its start —
+  // neither drawn choice can fix (DECISIONS 3).
+  const trimmable = (o: (typeof across)[number]) =>
+    o.before
+      ? o.span.start <= span.start - SHOW_FIT_MIN_SEC && o.span.end <= span.end + SAME_SEC
+      : o.span.start >= span.start + SAME_SEC && o.span.end >= span.end + SHOW_FIT_MIN_SEC
+  const restricted = across.some((o) => !trimmable(o))
+
+  const free = largestFree(span, others.map((o) => o.span))
+  const fit: ShowChoice | null = free && free.end - free.start >= SHOW_FIT_MIN_SEC - SAME_SEC && mayRetime(cellId)
+    ? {
+        id: "fit",
+        writes: { ...NO_WRITES, retimes: [{ cellId, before: span, after: free }] },
+        consequence: { kind: "shorter", fromSec: span.end - span.start, toSec: free.end - free.start },
+      }
+    : null
+  const reason = { kind: "across" as const, cellIds: across.map((o) => o.cell.id) }
+  if (restricted) {
+    return fit
+      ? { kind: "choose", timing: "dubbing", reason, recorded: false, choices: [fit] }
+      : { kind: "over", cellId: across[0].cell.id }
+  }
+  const oldTime: ShowChoice | null = across.every((o) => mayRetime(o.cell.id))
+    ? {
+        id: "oldTime",
+        writes: {
+          ...NO_WRITES,
+          retimes: across
+            .map((o) => ({
+              cellId: o.cell.id,
+              before: o.span,
+              after: o.before ? { start: o.span.start, end: span.start } : { start: span.end, end: o.span.end },
+            }))
+            .sort((a, b) => a.before.start - b.before.start),
+        },
+        consequence: {
+          kind: "trims",
+          cellIds: [...across].sort((a, b) => a.span.start - b.span.start).map((o) => o.cell.id),
+          side: across.every((o) => o.before) ? "end" : across.every((o) => !o.before) ? "start" : "both",
+        },
+      }
+    : null
+  const choices = [oldTime, fit].filter((c): c is ShowChoice => c != null)
+  if (choices.length === 0) return { kind: "show", why: "noneAllowed" }
+  return { kind: "choose", timing: "dubbing", reason, recorded: false, choices }
+}

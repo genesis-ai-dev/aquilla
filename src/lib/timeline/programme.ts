@@ -264,6 +264,17 @@ function pauseAsked(
 }
 
 /**
+ * AQU-2503: the place, in ms, a take (or a piece of one) is read at following
+ * the recordings — its own place there, else its place following the source,
+ * as `pauseAsked` reads it. What "Bring it back without room" moves a take on
+ * from, rather than `placeNowMs`, which for a take with no place of its own
+ * here returns its place following the source unclamped.
+ */
+export function recordingsPlaceMs(cell: CellData, audioId: string, untimed: boolean): number {
+  return Math.round(pauseAsked(cell, cell.attachments?.[audioId], untimed).sec * 1000)
+}
+
+/**
  * Where a take (or a split take's first piece) starts, from where its line
  * would start (`naturalStartSec`), for its place `asked`:
  *   - a pause after it (AQU-2204), at least `MIN_TARGET_LEAD_SEC`, is kept;

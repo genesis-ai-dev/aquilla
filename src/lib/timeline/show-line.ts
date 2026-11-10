@@ -228,6 +228,24 @@ export function planShowLine(input: ShowLineInput): ShowLinePlan {
   return input.timing === "audioFirst" ? planFollowingRecordings(input) : planFollowingSource(input)
 }
 
+/**
+ * Review (Nov 10), finding 10: "Show line" works the plan out again, and
+ * applies what the window showed only while it still holds. If a
+ * collaborator moved something meanwhile, the window asks again with the new
+ * plan; if no choice is needed any more, the line is just shown. A stale
+ * plan's places are never written.
+ */
+export function confirmShowPlan(
+  shown: ShowLinePlan,
+  now: ShowLinePlan,
+  choiceId: ShowChoiceId | null,
+): { kind: "apply"; choice: ShowChoice | null } | { kind: "ask"; plan: Extract<ShowLinePlan, { kind: "choose" } | { kind: "over" }> } {
+  if (now.kind === "show") return { kind: "apply", choice: null }
+  if (JSON.stringify(now) !== JSON.stringify(shown)) return { kind: "ask", plan: now }
+  if (now.kind === "over") return { kind: "apply", choice: null }
+  return { kind: "apply", choice: now.choices.find((c) => c.id === choiceId) ?? now.choices[0] }
+}
+
 // ── Following the recordings ─────────────────────────────────────────────────
 
 function shown(lines: readonly CellData[], cellId: string): CellData[] {

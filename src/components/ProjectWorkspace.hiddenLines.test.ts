@@ -170,3 +170,16 @@ describe("under a film, the driver is handed every new list (review, finding 1)"
     has("useEffect(() => { updateExternalDubCells(dubDriverCells) }, [dubDriverCells])")
   })
 })
+
+// Review (Nov 10), finding 10.
+describe("Show line plans again (review, finding 10)", () => {
+  it("works the plan out again when Show line is pressed, and asks again when it changed", () => {
+    has("const settled = confirmShowPlan(plan, planShowCell(cellId), id)")
+    has('if (settled.kind === "ask") { setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true }) return }')
+  })
+
+  it("never writes to another file: a file switch closes the window, and a window from another file applies nothing", () => {
+    has("useEffect(() => { setPendingShowLine(null) }, [activeFileId])")
+    has("if (fileId !== activeFileId) return")
+  })
+})

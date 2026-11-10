@@ -143,3 +143,19 @@ describe("right-to-left", () => {
     expect(toggle.className).toMatch(/(^|\s)pe-1(\s|$)/)
   })
 })
+
+// Review (Nov 10), finding 10: when the plan changed while the window was
+// open, it shows the new choices and says so.
+describe("when something changed while it was open", () => {
+  it("says so, above the new choices", () => {
+    const plan = planShowLine({ cellId: "3", timing: "audioFirst", lines: drawn() })
+    if (plan.kind === "show") throw new Error("no window")
+    render(<ShowLineDialog plan={plan} name={nameOf("3")} nameOf={nameOf} changed onShow={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.getByTestId("show-line-changed")).toHaveTextContent("Something changed while this was open. Check the choices again.")
+  })
+
+  it("says nothing otherwise", () => {
+    open(planShowLine({ cellId: "3", timing: "audioFirst", lines: drawn() }))
+    expect(screen.queryByTestId("show-line-changed")).toBeNull()
+  })
+})

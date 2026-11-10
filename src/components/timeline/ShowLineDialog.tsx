@@ -151,8 +151,11 @@ function ChoiceRow({ choice, selected, recorded, says }: {
   )
 }
 
-export function ShowLineDialog({ plan, name, nameOf, onShow, onCancel }: {
+export function ShowLineDialog({ plan, name, nameOf, changed = false, onShow, onCancel }: {
   plan: Plan
+  /** Review (Nov 10), finding 10: the plan changed while the window was open
+   *  (a collaborator moved something); these are the new choices. */
+  changed?: boolean
   /** The line being brought back. */
   name: ShowLineName
   nameOf(cellId: string): ShowLineName
@@ -184,6 +187,9 @@ export function ShowLineDialog({ plan, name, nameOf, onShow, onCancel }: {
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription data-testid="show-line-why">{why}</AlertDialogDescription>
         </AlertDialogHeader>
+        {changed && (
+          <p data-testid="show-line-changed" className="text-sm font-medium">{t("editor.showLine.changed")}</p>
+        )}
         {plan.kind === "choose" && (
           <RadioGroup value={pick} onValueChange={(value) => setPick(String(value))} className="gap-1">
             {plan.choices.map((choice) => (

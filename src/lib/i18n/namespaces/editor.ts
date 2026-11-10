@@ -987,6 +987,7 @@ export const editor = defineNamespace({
     "editor.showLine.oldTime": "Give it its old time back",
     "editor.showLine.fit": "Fit it into the space that's left",
     "editor.showLine.confirm": "Show line",
+    "editor.showLine.changed": "Something changed while this was open. Check the choices again.",
     "editor.showLine.infoAria": "More about this choice",
     "editor.showLine.movesOneLater": "{line} moves {seconds} s later.",
     "editor.showLine.movesTwoLater": "{first} and {last} move {seconds} s later.",
@@ -7725,6 +7726,10 @@ export const editor = defineNamespace({
         description:
           "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the button that brings the line back with the chosen choice. Short verb phrase.",
         maxLength: 20,
+      },
+      "editor.showLine.changed": {
+        description:
+          "In the window shown when a hidden line is brought back: shown above the choices when someone changed the lines around it while the window was open, so the choices were worked out again. Plain sentences.",
       },
       "editor.showLine.infoAria": {
         description:

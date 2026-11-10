@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { emptyLineMarkers } from "./line-markers"
 import { layOutProgramme } from "./programme"
-import { hideLineResets, planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
+import { confirmShowPlan, hideLineResets, planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
 
 const MUSIC = "0b9b2d44-1f5e-7f11-9d0e-3c6a2b8d4e10"
 const VOICE = "01a17e67-ef58-74f7-a093-be935876197b"
@@ -404,5 +404,29 @@ describe("hideLineResets — Hide puts the next line back on its own start", () 
   it("nothing for the last line, or a line not laid out", () => {
     expect(hideLineResets({ cellId: "l5", lines: shownLines(), tracks: TRACKS })).toEqual([])
     expect(hideLineResets({ cellId: "nope", lines: shownLines(), tracks: TRACKS })).toEqual([])
+  })
+})
+
+// Review (Nov 10), finding 10: the window's choices are worked out again when
+// "Show line" is pressed. What was shown is applied only if it still holds.
+describe("confirmShowPlan — Show line plans again", () => {
+  const shown = fr(drawn())
+
+  it("nothing changed: the choice picked is applied, from the plan worked out now", () => {
+    const now = fr(drawn())
+    const out = confirmShowPlan(shown, now, "withoutRoom")
+    expect(out.kind).toBe("apply")
+    expect(out.kind === "apply" && out.choice?.id).toBe("withoutRoom")
+  })
+
+  it("something moved meanwhile (a collaborator dragged line 4's take): the window asks again with the new plan", () => {
+    const moved = drawn().map((c) => (c.id === "l4" ? bookLine("l4", [{ ms: 4_000, recordingsOffsetMs: 300 }]) : c))
+    const now = fr(moved)
+    const out = confirmShowPlan(shown, now, "withoutRoom")
+    expect(out).toEqual({ kind: "ask", plan: now })
+  })
+
+  it("no choice is needed any more: it is shown with nothing else written", () => {
+    expect(confirmShowPlan(shown, { kind: "show", why: "noMove" }, "withoutRoom")).toEqual({ kind: "apply", choice: null })
   })
 })

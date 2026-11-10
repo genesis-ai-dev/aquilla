@@ -475,7 +475,7 @@ import { LIVING_MEMORY_ICON } from "./LivingMemoryButton"
 import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
-import { hideLineResets, planShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
+import { confirmShowPlan, hideLineResets, planShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
 import { hideLineWithResets, showLineWithWrites, showWritesAnything } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
@@ -16040,7 +16040,13 @@ export function ProjectWorkspace() {
   const [pendingShowLine, setPendingShowLine] = useState<{
     cellId: string
     plan: Extract<ShowLinePlan, { kind: "choose" } | { kind: "over" }>
+    /** The file it was opened in: it writes to no other (review, finding 10). */
+    fileId: string | null
+    /** The plan changed while it was open, and these are the new choices. */
+    changed?: boolean
   } | null>(null)
+  // Review (Nov 10), finding 10: another file is another file's lines.
+  useEffect(() => { setPendingShowLine(null) }, [activeFileId])
   const showLineNameOf = (cellId: string): ShowLineName => {
     const cell = getActiveCell(cellId) ?? audioCueCellsAll?.find((c) => c.id === cellId) ?? null
     const index = getActiveCells().findIndex((c) => c.id === cellId)
@@ -16116,7 +16122,7 @@ export function ProjectWorkspace() {
       void applyShowChoice(cellId, plan.kind === "choose" ? plan.choices[0] : null)
       return
     }
-    setPendingShowLine({ cellId, plan })
+    setPendingShowLine({ cellId, plan, fileId: activeFileId ?? null })
   }
 
   // AQU-2251: with "Skip lines with nothing to play" on, the built-in clock
@@ -19943,15 +19949,26 @@ export function ProjectWorkspace() {
           Cancel and Escape keep the line hidden. */}
       {pendingShowLine && (
         <ShowLineDialog
+          // A new plan is a new window: its first choice chosen again.
+          key={JSON.stringify(pendingShowLine.plan)}
           plan={pendingShowLine.plan}
           name={showLineNameOf(pendingShowLine.cellId)}
           nameOf={showLineNameOf}
+          changed={pendingShowLine.changed}
           onCancel={() => setPendingShowLine(null)}
           onShow={(id) => {
-            const { cellId, plan } = pendingShowLine
+            const { cellId, plan, fileId } = pendingShowLine
             setPendingShowLine(null)
-            const choice = plan.kind === "choose" ? (plan.choices.find((c) => c.id === id) ?? plan.choices[0]) : null
-            void applyShowChoice(cellId, choice)
+            // Review (Nov 10), finding 10: never another file's lines, never a
+            // stale plan — worked out again now, and asked again if it changed.
+            if (fileId !== activeFileId) return
+            if (!getActiveCell(cellId)?.hidden) return
+            const settled = confirmShowPlan(plan, planShowCell(cellId), id)
+            if (settled.kind === "ask") {
+              setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true })
+              return
+            }
+            void applyShowChoice(cellId, settled.choice)
           }}
         />
       )}

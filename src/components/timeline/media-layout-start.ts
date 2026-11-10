@@ -8,7 +8,7 @@
 // layout" returns it here. Pure, so the picks are testable without the
 // workspace.
 
-import { SCRIPTURE_FILE_TYPES, type FileType } from "@/lib/parsers/types"
+import { fileHasSections, type FileType } from "@/lib/parsers/types"
 import { TIMELINE_PANE_DEFAULT_HEIGHT } from "./timeline-pane-layout"
 import { VIDEO_PANE_DEFAULT_WIDTH } from "./video-pane-layout"
 
@@ -21,19 +21,21 @@ export interface MediaFileKindInput {
   isSubtitleFile: boolean
   /** The file is dubbed against an audio cue track (heard lines). */
   hasAudioCues: boolean
-  /** A scripture book, by its file type (`isScriptureBookType`). */
+  /** A scripture book, by the app's Scripture-content check (`isScriptureBook`). */
   isScripture: boolean
 }
 
 /**
- * AQU-2497 (review, Nov 9): a scripture book is known by its file type alone:
- * USFM, eBible, helloao, or a Codex book (what a migrated Bible book is
- * stored as; a migrated file of any other kind gets its own type). Never by
- * its `corpusMarker`: that is where the sidebar keeps the folder a file sits
- * in, so a sermon VTT dragged into "Series 1" opened as a scripture book.
+ * AQU-2497 (review, Nov 9): a scripture book is what the app's own
+ * Scripture-content check says it is (`fileHasSections`): a USFM, eBible,
+ * helloao or Codex book, or an import whose lines carry verse addresses (a
+ * spreadsheet or custom format shaped like scripture). Never by its
+ * `corpusMarker`: that is where the sidebar keeps the folder a file sits in,
+ * so a sermon VTT dragged into "Series 1" opened as a scripture book.
  */
-export function isScriptureBookType(type: string | null | undefined): boolean {
-  return type != null && SCRIPTURE_FILE_TYPES.has(type as FileType)
+export function isScriptureBook(file: { type?: string | null; hasScriptureContent?: boolean } | null | undefined): boolean {
+  if (file?.type == null) return false
+  return fileHasSections({ type: file.type as FileType, hasScriptureContent: file.hasScriptureContent })
 }
 
 export function mediaFileKind(input: MediaFileKindInput): MediaFileKind {

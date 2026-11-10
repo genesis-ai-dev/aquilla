@@ -1,7 +1,7 @@
 // Media redesign, layout: which arrangement a file starts from, by its kind.
 
 import { describe, expect, it } from "vitest"
-import { isScriptureBookType, mediaFileKind, startingLayout } from "./media-layout-start"
+import { isScriptureBook, mediaFileKind, startingLayout } from "./media-layout-start"
 
 const kind = (over: Partial<Parameters<typeof mediaFileKind>[0]>) =>
   mediaFileKind({ hasVideo: false, isSubtitleFile: false, hasAudioCues: false, isScripture: false, ...over })
@@ -31,18 +31,33 @@ describe("mediaFileKind", () => {
 // AQU-2497 (review, Nov 9): a sermon VTT dragged into the sidebar folder
 // "Series 1" opened as a scripture book (the timeline 460 px tall, and Reset
 // layout's note said "scripture book"): the workspace also counted the file's
-// corpusMarker, which is where the sidebar keeps its folder. Only the file's
-// type says what it is.
-describe("isScriptureBookType", () => {
+// corpusMarker, which is where the sidebar keeps its folder. What the file
+// is decides, by the app's own Scripture-content check (`fileHasSections`).
+describe("isScriptureBook", () => {
   it("is a scripture book for USFM, eBible, helloao and a Codex book", () => {
-    for (const type of ["usfm", "ebible", "helloao", "codex"]) expect(isScriptureBookType(type)).toBe(true)
+    for (const type of ["usfm", "ebible", "helloao", "codex"]) expect(isScriptureBook({ type })).toBe(true)
+  })
+
+  // AQU-2497 (review, Nov 9): the earlier fix read the type alone.
+  it("is one for a spreadsheet or custom import whose lines carry verse addresses", () => {
+    expect(isScriptureBook({ type: "xlsx", hasScriptureContent: true })).toBe(true)
+    expect(isScriptureBook({ type: "custom", hasScriptureContent: true })).toBe(true)
+    expect(isScriptureBook({ type: "xlsx" })).toBe(false)
   })
 
   it("is not, for any other file, whichever folder it sits in", () => {
-    for (const type of ["vtt", "srt", "docx", "md", "audio", "source", "custom"]) expect(isScriptureBookType(type)).toBe(false)
-    expect(isScriptureBookType(undefined)).toBe(false)
-    expect(kind({ isScripture: isScriptureBookType("vtt") })).toBe("plain")
-    expect(kind({ isScripture: isScriptureBookType("codex") })).toBe("scripture")
+    for (const type of ["vtt", "srt", "docx", "md", "audio", "source", "custom"]) {
+      const inAFolder = { type, corpusMarker: "Series 1" }
+      expect(isScriptureBook(inAFolder)).toBe(false)
+    }
+    // A Biblica edition: its folder is "Treasure Hunt Bible", and its lines
+    // carry places in the IDML document, not verse addresses.
+    const biblica = { type: "idml", corpusMarker: "Treasure Hunt Bible", importProfile: "builtin:biblica-treasure-hunt" }
+    expect(isScriptureBook(biblica)).toBe(false)
+    expect(isScriptureBook(undefined)).toBe(false)
+    expect(isScriptureBook(null)).toBe(false)
+    expect(kind({ isScripture: isScriptureBook({ type: "vtt" }) })).toBe("plain")
+    expect(kind({ isScripture: isScriptureBook({ type: "codex" }) })).toBe("scripture")
   })
 })
 

@@ -20,6 +20,12 @@ export type CannotWriteReason =
    *  this until 'wasm-unsafe-eval' was added; a desktop app older than that
    *  fix still says this. */
   | "webassembly-blocked"
+  /** MP3: the encoder is the app's own file and could not be loaded: the app
+   *  is offline and has not loaded it before in this page, or a new release
+   *  replaced it since the page was opened. Not about the browser; asking
+   *  again (prepareAudioFormat) really tries again. AQU-2489 (review finding
+   *  4, Nov 9). */
+  | "encoder-unavailable"
 
 export type WriteSupport = { canWrite: true } | { canWrite: false; reason: CannotWriteReason }
 
@@ -28,6 +34,7 @@ const MESSAGES: Record<CannotWriteReason, string> = {
   "no-aac-encoder": "This browser has no AAC encoder, so it can't make M4A files. Choose MP3 or WAV.",
   "no-webassembly": "This browser has WebAssembly switched off (Lockdown Mode does this), so it can't make MP3 files. Choose WAV.",
   "webassembly-blocked": "This copy of the app doesn't let the MP3 encoder run, so MP3 can't be made here. Choose WAV, or update the app.",
+  "encoder-unavailable": "MP3 needs a file this app couldn't load. Check your connection and try again.",
 }
 
 /** The reason, in one plain sentence a person can act on. */

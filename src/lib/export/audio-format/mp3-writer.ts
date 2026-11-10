@@ -34,7 +34,7 @@ import {
   mp3InfoFrameBytes,
   type Mp3Stream,
 } from "./mp3-file"
-import { LAME_ENCODER_DELAY, openLameEncoder, type LameEncoder } from "./mp3-lame"
+import { LAME_ENCODER_DELAY, loadLame, openLameEncoder, type LameEncoder } from "./mp3-lame"
 import type { ByteSink, SinkBytes } from "./sink"
 import { cannotWriteMessage, type WriteSupport } from "./support-reasons"
 
@@ -86,6 +86,33 @@ export function mp3WriteSupport(): WriteSupport {
   }
 }
 
+/**
+ * AQU-2489 (review finding 4, Nov 9): can an MP3 be written RIGHT NOW? The
+ * same question as mp3WriteSupport(), and then the encoder is loaded (once a
+ * page; about 133 KB), so an exporter asking before it reads any recording
+ * learns at once if it cannot, and the export then opens with nothing more
+ * to fetch. "encoder-unavailable" when the load fails; asked again, it tries
+ * again. Never throws.
+ */
+export async function prepareMp3(): Promise<WriteSupport> {
+  const support = mp3WriteSupport()
+  if (!support.canWrite) return support
+  try {
+    await loadLame()
+    return { canWrite: true }
+  } catch {
+    return { canWrite: false, reason: "encoder-unavailable" }
+  }
+}
+
+function encodeFailedToStart(error: unknown): AudioFormatError {
+  return new AudioFormatError(
+    "encode-failed",
+    `audio-format: the MP3 encoder could not be started: ${error instanceof Error ? error.message : String(error)}`,
+    { cause: error },
+  )
+}
+
 /** The longest MP3 of this format, in seconds. Exact for a constant bit
  *  rate, allowing for the title tag and the encoder's lead-in and padding. */
 export function mp3MaxSeconds(format: Mp3FileFormat, sizeLimit = MP3_SIZE_LIMIT): number {
@@ -130,15 +157,18 @@ export async function openMp3Writer(format: Mp3FileFormat, sink: ByteSink, optio
 
   // Loaded before a byte is written: a browser that cannot get the encoder
   // (offline, and it never fetched it) is told so with nothing on the sink.
+  // AQU-2489 (review finding 4, Nov 9): its own code and plain sentence; it
+  // used to say "encode-failed", as if the encoder had stopped part-way.
+  try {
+    await loadLame()
+  } catch (error) {
+    throw new AudioFormatError("cannot-load", cannotWriteMessage("encoder-unavailable"), { cause: error })
+  }
   let lame: LameEncoder | null
   try {
     lame = await openLameEncoder({ sampleRate: format.sampleRate, channels: format.channels, kbps: stream.kbps })
   } catch (error) {
-    throw new AudioFormatError(
-      "encode-failed",
-      `audio-format: the MP3 encoder could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    )
+    throw encodeFailedToStart(error)
   }
 
   const tag = options.title == null ? null : id3v2TitleTag(options.title)

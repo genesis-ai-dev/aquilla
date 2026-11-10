@@ -2,6 +2,9 @@
 //
 //   describeAudioFormats()                 the list for the Export window, with
 //                                          whether this browser can write each
+//   prepareAudioFormat(format)             "can it be written RIGHT NOW?": ask
+//                                          before reading any recording (for
+//                                          MP3 it loads the encoder)
 //   openAudioEncoder(format, sink, opts?)  → { write(channels), close(), abort() }
 //   createBlobSink() / fileStreamSink(s)   where the bytes go
 //   maxAudioSeconds(format)                the longest file a format can hold:
@@ -40,6 +43,7 @@ export {
   audioFormatSupport,
   cannotWriteMessage,
   describeAudioFormats,
+  prepareAudioFormat,
   type CannotWriteReason,
   type DescribedAudioFormat,
   type WriteSupport,

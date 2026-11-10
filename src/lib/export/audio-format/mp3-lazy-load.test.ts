@@ -21,7 +21,7 @@ vi.mock("wasm-media-encoders", async (importOriginal) => {
 })
 
 // Imported after the mock is in place, the way the app imports it.
-const { describeAudioFormats, openAudioEncoder } = await import("./index")
+const { cannotWriteMessage, describeAudioFormats, openAudioEncoder, prepareAudioFormat } = await import("./index")
 
 const lame = lameFromDisk()
 const wasmFetches = () => lame.fetched.filter((url) => url.endsWith("/mp3.wasm")).length
@@ -48,33 +48,59 @@ describe("the MP3 encoder is loaded only when an MP3 is exported", () => {
     expect(lame.fetched).toEqual([])
   })
 
-  it("offline the first time: 'encode-failed' with the reason, and nothing written", async () => {
+  // AQU-2489 (review finding 4, Nov 9): the exporters ask this BEFORE they
+  // read any recording, so an export that cannot be made is refused at once,
+  // not after working through every recording.
+  it("asked first, 'can this be written right now?' answers WAV and M4A at once, without the encoder", async () => {
+    expect(await prepareAudioFormat("wav-24-48k-stereo")).toEqual({ canWrite: true })
+    expect(await prepareAudioFormat("m4a-48k-mono", fakeAudioCodecs().codecs)).toEqual({ canWrite: true })
+    expect(await prepareAudioFormat("m4a-48k-mono", null)).toEqual({ canWrite: false, reason: "no-audio-encoder" })
+    expect(lame.fetched).toEqual([])
+  })
+
+  it("for MP3 it loads the encoder; offline the first time, the answer is its own reason, and asking again really tries again", async () => {
     lame.fail = true
-    const sink = memorySink()
-    const refused = await openAudioEncoder("mp3-64-48k-mono", sink).catch((e: unknown) => e)
-    expect(refused).toMatchObject({ name: "AudioFormatError", code: "encode-failed" })
-    expect((refused as Error).message).toMatch(/could not be loaded: Failed to fetch/)
-    expect((refused as Error).cause).toBeInstanceOf(TypeError)
-    expect(sink.bytes().length).toBe(0)
-    // The encoder's file was asked for once; the package's JavaScript never.
-    expect(loads.wrapper).toBe(0)
+    expect(await prepareAudioFormat("mp3-64-48k-mono")).toEqual({ canWrite: false, reason: "encoder-unavailable" })
+    expect(cannotWriteMessage("encoder-unavailable")).toBe("MP3 needs a file this app couldn't load. Check your connection and try again.")
     expect(wasmFetches()).toBe(1)
+    // A failed load is not remembered: asked again, it tries again.
+    expect(await prepareAudioFormat("mp3-64-48k-mono")).toEqual({ canWrite: false, reason: "encoder-unavailable" })
+    expect(wasmFetches()).toBe(2)
     lame.fail = false
   })
 
-  it("the next MP3 tries again (a failed load is not kept), and later ones reuse what was loaded", async () => {
+  it("opened offline without asking first: 'cannot-load' with the plain sentence, not 'the encoder stopped part-way', and nothing written", async () => {
+    lame.fail = true
+    const sink = memorySink()
+    const refused = await openAudioEncoder("mp3-64-48k-mono", sink).catch((e: unknown) => e)
+    expect(refused).toMatchObject({ name: "AudioFormatError", code: "cannot-load" })
+    expect((refused as Error).message).toBe(cannotWriteMessage("encoder-unavailable"))
+    expect((refused as Error).cause).toBeInstanceOf(TypeError)
+    expect(sink.bytes().length).toBe(0)
+    // The encoder's file was asked for again; the package's JavaScript never.
+    expect(loads.wrapper).toBe(0)
+    expect(wasmFetches()).toBe(3)
+    lame.fail = false
+  })
+
+  it("back online, asking again loads it; the export then opens without fetching anything more", async () => {
+    expect(await prepareAudioFormat("mp3-128-44k-stereo")).toEqual({ canWrite: true })
+    expect(wasmFetches()).toBe(4)
     const first = memorySink()
     const file = await openAudioEncoder("mp3-128-44k-stereo", first)
     await file.write([noise(9600)])
     await file.close()
     expect(parseMp3(first.bytes()).info).toMatchObject({ tag: "Info", flags: 15 })
-    expect(wasmFetches()).toBe(2)
 
     const second = await openAudioEncoder("mp3-64-48k-mono", memorySink())
     await second.write([noise(4800)])
     await second.close()
     // Fetched and compiled once a page; the package's JavaScript never loaded.
-    expect(wasmFetches()).toBe(2)
+    expect(wasmFetches()).toBe(4)
     expect(loads.wrapper).toBe(0)
+    // And it keeps working offline from here: the encoder is in hand.
+    lame.fail = true
+    expect(await prepareAudioFormat("mp3-64-48k-mono")).toEqual({ canWrite: true })
+    lame.fail = false
   })
 })

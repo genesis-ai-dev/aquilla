@@ -15,12 +15,17 @@ export type AudioFormatErrorCode =
    *  to be discarded; `maxAudioSeconds` is the check to make before starting. */
   | "too-large"
   /** The encoder failed part-way: the browser's AAC encoder, or LAME for an
-   *  MP3. AQU-2489 (Sam, Nov 9): also, for MP3, when the app's encoder could
-   *  not be loaded at all: the app is offline and has not fetched it before
-   *  (trying again online works), or a new release has replaced it since
-   *  the page was opened (a reload fixes it). Nothing was written then. The
-   *  load error is the `cause`. */
+   *  MP3. */
   | "encode-failed"
+  /** AQU-2489 (review finding 4, Nov 9): MP3 only. The app's own encoder
+   *  file could not be loaded: offline before it was ever loaded in this
+   *  page, or a new release replaced it since the page was opened. The
+   *  message is the plain sentence for "encoder-unavailable" ("MP3 needs a
+   *  file this app couldn't load. Check your connection and try again."),
+   *  the load error is the `cause`, and nothing was written. Trying again
+   *  really tries again. Exporters avoid reaching this by asking
+   *  prepareAudioFormat() before they read any recording. */
+  | "cannot-load"
   /** The caller broke the contract: wrong channel count, write after close. */
   | "bad-input"
   /** AQU-2489 (review, Nov 9): the file itself could not be written: the disk

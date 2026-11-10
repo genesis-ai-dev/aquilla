@@ -79,9 +79,10 @@ describe("describeAudioFormats", () => {
   })
 
   it("every reason has a plain sentence, and the ones about the app's own settings never blame the browser", () => {
-    const reasons = ["no-audio-encoder", "no-aac-encoder", "no-webassembly", "webassembly-blocked"] as const
+    const reasons = ["no-audio-encoder", "no-aac-encoder", "no-webassembly", "webassembly-blocked", "encoder-unavailable"] as const
     for (const reason of reasons) expect(cannotWriteMessage(reason)).toMatch(/^[A-Z].+\.$/)
     expect(cannotWriteMessage("webassembly-blocked")).not.toMatch(/browser/i)
+    expect(cannotWriteMessage("encoder-unavailable")).not.toMatch(/browser/i)
     expect(cannotWriteMessage("webassembly-blocked")).toMatch(/WAV/)
   })
 

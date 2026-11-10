@@ -9,7 +9,7 @@
 
 import { AUDIO_FORMATS, resolveAudioFormat, type AudioFileFormat, type AudioFormatInfo } from "./formats"
 import { browserAudioCodecs, m4aWriteSupport, type AudioCodecs } from "./m4a-writer"
-import { mp3WriteSupport } from "./mp3-writer"
+import { mp3WriteSupport, prepareMp3 } from "./mp3-writer"
 import type { CannotWriteReason, WriteSupport } from "./support-reasons"
 
 export { cannotWriteMessage, type CannotWriteReason, type WriteSupport } from "./support-reasons"
@@ -22,6 +22,23 @@ export async function audioFormatSupport(
   if (f.container === "wav") return { canWrite: true }
   if (f.container === "mp3") return mp3WriteSupport()
   return m4aWriteSupport(f, codecs)
+}
+
+/**
+ * AQU-2489 (review finding 4, Nov 9): can this format be written RIGHT NOW?
+ * For exporters to await BEFORE they read any recording. WAV answers at once,
+ * M4A asks the browser (as audioFormatSupport does), and MP3 also loads the
+ * encoder, so a connection that has dropped since the page opened is found
+ * here, with the reason "encoder-unavailable", not at the first file. Once
+ * this has said yes for MP3, the encoder is in hand for the rest of the page,
+ * offline too. Cheap to call again; a failed load is tried again.
+ */
+export async function prepareAudioFormat(
+  format: AudioFileFormat | string,
+  codecs: AudioCodecs | null = browserAudioCodecs(),
+): Promise<WriteSupport> {
+  const f = resolveAudioFormat(format)
+  return f.container === "mp3" ? prepareMp3() : audioFormatSupport(f, codecs)
 }
 
 export interface DescribedAudioFormat extends AudioFormatInfo {

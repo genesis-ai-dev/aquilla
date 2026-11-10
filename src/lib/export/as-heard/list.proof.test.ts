@@ -433,6 +433,23 @@ const sourceFixtures: Record<string, { cells: () => CellData[]; tracks: readonly
     cells: () => [withTake(timedLine("a", 0, 2), { ms: 3000 }), withTake(timedLine("b", 2, 4), { ms: 3000, offsetMs: 500 })],
     tracks: [MAIN],
   },
+  // AQU-2488 (review, Nov 9): the same recording placed more than once plays
+  // at each place (lib/timeline/shared-recording).
+  "a sound effect placed on line 1 and again on line 3": {
+    cells: () => [
+      withTake(withTake(timedLine("a", 0, 2), { ms: 1000 }), { ms: 1500, slot: MUSIC.slot, url: "frontier-audio://audio-lib-1700000000-sting.wav" }),
+      withTake(timedLine("b", 2, 4), { ms: 1000 }),
+      withTake(withTake(timedLine("c", 4, 6), { ms: 1000 }), { ms: 1500, slot: MUSIC.slot, url: "frontier-audio://audio-lib-1700000000-sting.wav", offsetMs: 300 }),
+    ],
+    tracks: [MAIN, MUSIC],
+  },
+  "one recording cut into slices, a slice on each of two neighbouring lines": {
+    cells: () => [
+      withTake(timedLine("v1", 0, 3), { ms: 9000, url: "frontier-audio://audio-range-1700000000-gen3.mp3", trimEndMs: 3000 }),
+      withTake(timedLine("v2", 3, 6), { ms: 9000, url: "frontier-audio://audio-range-1700000000-gen3.mp3", trimStartMs: 3000, trimEndMs: 6000, offsetMs: -3000 }),
+    ],
+    tracks: [MAIN],
+  },
   "everything at once, with volume and fades": {
     cells: () => [
       withTake(timedLine("a", 0, 2), { ms: 3000, gainDb: -6, fadeInMs: 200 }),
@@ -564,6 +581,17 @@ describe("the list against Play, following the source", () => {
     const f = sourceFixtures["everything at once, with volume and fades"]
     proveFollowingSource(f.cells(), f.tracks, f.extra)
   })
+
+  for (const name of [
+    "a sound effect placed on line 1 and again on line 3",
+    "one recording cut into slices, a slice on each of two neighbouring lines",
+  ]) {
+    it(`${name}: each place plays`, () => {
+      const f = sourceFixtures[name]
+      const list = proveFollowingSource(f.cells(), f.tracks)
+      expect(new Set(list.clips.map((c) => c.cellId)).size).toBe(f.cells().length === 2 ? 2 : 3)
+    })
+  }
 
   it("some lines of a file: the export starts with the first of them", () => {
     const cells = [
@@ -754,6 +782,27 @@ describe("the list against Play, following the recordings", () => {
     expect(list.totalSec).toBe(6.5)
   })
 
+  it("a sound effect placed on line 1 and again on line 3 plays at both", async () => {
+    const sting = "frontier-audio://audio-lib-1700000000-sting.wav"
+    const cells = [
+      withTake(withTake(bookLine("v1"), { ms: 2000 }), { ms: 1500, slot: MUSIC.slot, url: sting }),
+      withTake(bookLine("v2"), { ms: 1000 }),
+      withTake(withTake(bookLine("v3"), { ms: 2000 }), { ms: 1500, slot: MUSIC.slot, url: sting, offsetMs: 500 }),
+    ]
+    const list = await proveForReal(cells, [MAIN, MUSIC], {}, { driver: "programme" })
+    expect(list.clips.filter((c) => c.slot === MUSIC.slot).map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v3", 3.5]])
+  })
+
+  it("one recording cut into slices, a slice on each of two neighbouring lines, plays each slice", async () => {
+    const chapter = "frontier-audio://audio-range-1700000000-gen3.mp3"
+    const cells = [
+      withTake(bookLine("v1"), { ms: 9000, url: chapter, trimEndMs: 3000 }),
+      withTake(bookLine("v2"), { ms: 9000, url: chapter, trimStartMs: 3000, trimEndMs: 6000 }),
+    ]
+    const list = await proveForReal(cells, [MAIN], {}, { driver: "programme" })
+    expect(list.clips.map((c) => [c.cellId, c.startSec, c.window])).toEqual([["v1", 0, { start: 0, end: 3 }], ["v2", 3, { start: 3, end: 6 }]])
+  })
+
   it("music running on past the last line: the file lasts until it ends", async () => {
     const cells = [
       withTake(bookLine("v1"), { ms: 2000 }),
@@ -870,6 +919,19 @@ describe("where Play and the list part ways, on purpose", () => {
     expect(film.sounds.map((s) => [s.cellId, Number(s.fromSec.toFixed(2))])).toEqual([["v1", 0], ["v2", 3], ["v3", 6]])
     const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["v1", 0, 9]])
+  })
+
+  // AQU-2488 (review, Nov 9): the limit of the rule in
+  // lib/timeline/shared-recording. Nothing stored tells a sound reused on two
+  // neighbouring lines from one recording made for both, so it is taken as
+  // one, and written once. Play plays it at both (here rightly: the two do not
+  // overlap). A line between them without it would make them two placements.
+  it("the same sound on two neighbouring lines, ten seconds apart: Play plays both; the list takes it as one recording over both", async () => {
+    const crowd = "frontier-audio://audio-lib-1700000000-crowd.wav"
+    const cells = [withTake(timedLine("c1", 10, 11), { ms: 1000, url: crowd }), withTake(timedLine("c2", 20, 21), { ms: 1000, url: crowd })]
+    const film = await playForReal(cells, [MAIN], { driver: "film", untilSec: 22 })
+    expect(film.sounds.map((s) => [s.cellId, Number(s.fromSec.toFixed(2))])).toEqual([["c1", 10], ["c2", 20]])
+    expect(buildAsHeardList({ cells, timing: "source", tracks: [MAIN] }).clips.map((c) => [c.cellId, c.startSec])).toEqual([["c1", 10]])
   })
 
   // AQU-2500 (review finding 8, a Play bug).

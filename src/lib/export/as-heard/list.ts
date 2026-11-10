@@ -33,6 +33,7 @@ import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { hasTiming } from "@/lib/timeline/derive"
 import { effectiveAttachmentDurationMs, targetChipGeom } from "@/lib/timeline/lane-timing"
 import { playedProgramme, programmeLines } from "@/lib/timeline/programme"
+import { sharedRecordingCarriers } from "@/lib/timeline/shared-recording"
 import { DEFAULT_TARGET_TRACK_ID, RECORDING_SLOT, isDefaultTrackSlot, slotForTrack } from "@/lib/timeline/track-slots"
 import { lineReference } from "@/lib/export/audio-line-labels"
 
@@ -240,8 +241,14 @@ function lineNumbers(cells: readonly CellData[]): Map<string, number> {
  * ONE RECORDING OVER SEVERAL LINES IS WRITTEN ONCE. A chapter uploaded as one
  * file is attached whole to every verse it covers, and a voice generated for
  * several lines together is attached to each of them. Each line after the
- * first whose take on a track is that same recording, the same part of it, is
- * `shared`: its sound is already in the first line's clip.
+ * first whose take on a track continues that recording is `shared`: its
+ * sound is already in the first line's clip.
+ *
+ * AQU-2488 (review, Nov 9): …but the SAME recording PLACED more than once (a
+ * sound effect on line 3 and line 40, a slice of one recording on each line)
+ * plays at each place. The rule that
+ * tells the two apart is lib/timeline/shared-recording, written once for the
+ * export and for Play.
  *
  * Play is not consistent here (see the proof's notes): the plain line-by-line
  * player skips the repeats (AQU-981), the Follows-recordings layout plays the
@@ -251,24 +258,10 @@ function lineNumbers(cells: readonly CellData[]): Map<string, number> {
 function sharedTakes(lines: readonly CellData[], tracks: readonly AsHeardTrack[]): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>()
   for (const track of tracks) {
-    let first: { key: string; cellId: string } | null = null
-    for (const cell of lines) {
-      if (isHiddenCell(cell)) continue
-      const pieces = resolveTargetPieces(cell, slotArg(track.slot))
-      if (pieces.length === 0) continue
-      const att = pieces.length === 1 ? cell.attachments?.[pieces[0].audioId] : undefined
-      if (!att?.url) {
-        first = null
-        continue
-      }
-      const key = `${att.url}\u0000${att.trimStartMs ?? ""}\u0000${att.trimEndMs ?? ""}`
-      if (first && first.key === key) {
-        const bySlot = out.get(cell.id) ?? new Map<string, string>()
-        bySlot.set(track.slot, first.cellId)
-        out.set(cell.id, bySlot)
-      } else {
-        first = { key, cellId: cell.id }
-      }
+    for (const [cellId, carrier] of sharedRecordingCarriers(lines, track.slot)) {
+      const bySlot = out.get(cellId) ?? new Map<string, string>()
+      bySlot.set(track.slot, carrier)
+      out.set(cellId, bySlot)
     }
   }
   return out

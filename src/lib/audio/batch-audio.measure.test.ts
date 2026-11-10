@@ -85,6 +85,8 @@ const MEASURED_TAKE = att({ audioId: "audio-c1-1700000000-take2", durationMs: 20
 const COMBINED = att({ audioId: "audio-c1-1700000000-combined", slot: "generatedVoice" })
 // A take migrated from Codex before Oct 2025: Codex's own name, no line in it.
 const CODEX_TAKE = att({ audioId: "audio-1719100000000-k3j9x2m1p" })
+// …and one from Oct–Dec 2025, tagged with the verse written Codex's own way.
+const CODEX_VERSE_TAKE = att({ audioId: "audio-gen-1:1-1730000000000-q8w7e6r5t.webm" })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -92,13 +94,15 @@ beforeEach(() => {
 
 describe("attachmentNeedsMeasure", () => {
   const notShared = () => false
+  // The lines of this file, by the seed an id built for each would carry.
+  const lines = (seed: string) => ["c1", "c2", "c3"].includes(seed)
 
   it("counts a durationless take seeded with its own cell", () => {
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", LEGACY_TAKE, notShared)).toBe(true)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", LEGACY_TAKE, notShared, lines)).toBe(true)
   })
 
   it("never counts the imported source clip", () => {
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", SOURCE_CLIP, notShared)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", SOURCE_CLIP, notShared, lines)).toBe(false)
   })
 
   it("never counts a clip shared across cells, even on the cell that seeded it", () => {
@@ -106,16 +110,16 @@ describe("attachmentNeedsMeasure", () => {
     // clip's length onto every participating cell, and COALESCE makes that
     // permanent — five chips each drawn across the entire clip.
     const shared = (id: string) => id === COMBINED.audioId
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", COMBINED, shared)).toBe(false)
-    expect(attachmentNeedsMeasure(FILE_ID, "c2", COMBINED, shared)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", COMBINED, shared, lines)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c2", COMBINED, shared, lines)).toBe(false)
   })
 
   it("never counts a foreign-seeded clip — an unmeasurable id is left alone", () => {
     // On c2 the combined clip looks like an ordinary take; the seeding test is
     // what catches it: a guessed-width chip beats a wrong, unfixable duration.
-    expect(attachmentNeedsMeasure(FILE_ID, "c2", COMBINED, notShared)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c2", COMBINED, notShared, lines)).toBe(false)
     // …even once it is the only line left holding it, its object name and all.
-    expect(attachmentNeedsMeasure(FILE_ID, "c2", { ...COMBINED, audioId: `${COMBINED.audioId}.webm` }, notShared)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c2", { ...COMBINED, audioId: `${COMBINED.audioId}.webm` }, notShared, lines)).toBe(false)
   })
 
   // AQU-2498 (review, Nov 9): a take migrated from Codex keeps Codex's file
@@ -124,16 +128,33 @@ describe("attachmentNeedsMeasure", () => {
   // timeline, but the measure banner counted none of them: one that came
   // without a length stayed at a guessed width, and could not be trimmed or cut.
   it("counts a Codex take, whose id carries no line, as the line's own", () => {
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_TAKE, notShared)).toBe(true)
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_TAKE, audioId: `${CODEX_TAKE.audioId}.wav` }, notShared)).toBe(true)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_TAKE, notShared, lines)).toBe(true)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_TAKE, audioId: `${CODEX_TAKE.audioId}.wav` }, notShared, lines)).toBe(true)
     // …but never one marked the source recording, or carried by several lines.
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_TAKE, role: "source" }, notShared)).toBe(false)
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_TAKE, (id) => id === CODEX_TAKE.audioId)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_TAKE, role: "source" }, notShared, lines)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_TAKE, (id) => id === CODEX_TAKE.audioId, lines)).toBe(false)
+  })
+
+  // AQU-2498 (review, Nov 9): own-take.ts counts these as the line's own
+  // everywhere else; Measure refused them for carrying a seed that was not
+  // the line's id.
+  it("counts a Codex take from Oct–Dec 2025, tagged with the verse Codex's way, as the line's own", () => {
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_VERSE_TAKE, notShared, lines)).toBe(true)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_VERSE_TAKE, role: "source" }, notShared, lines)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_VERSE_TAKE, (id) => id === CODEX_VERSE_TAKE.audioId, lines)).toBe(false)
+  })
+
+  it("never counts a clip voiced together and seeded with another line of this file", () => {
+    // Only c2 holds it now, but its sound is c1's and c2's together.
+    const together = { ...COMBINED, audioId: `${COMBINED.audioId}.webm` }
+    expect(attachmentNeedsMeasure(FILE_ID, "c2", together, notShared, lines)).toBe(false)
+    // An id seeded with a line this file does not have is not that.
+    expect(attachmentNeedsMeasure(FILE_ID, "c2", together, notShared, (seed) => seed === "c2")).toBe(true)
   })
 
   it("skips takes that already know their length or are still saving", () => {
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", MEASURED_TAKE, notShared)).toBe(false)
-    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...LEGACY_TAKE, pendingSync: true }, notShared)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", MEASURED_TAKE, notShared, lines)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...LEGACY_TAKE, pendingSync: true }, notShared, lines)).toBe(false)
   })
 })
 
@@ -164,6 +185,18 @@ describe("takesNeedingMeasure", () => {
       "c1:audio-1719100000000-k3j9x2m1p",
       "c2:audio-1719100000123-q8w7e6r5t",
     ])
+  })
+
+  it("offers a Codex take from Oct–Dec 2025, and still never the clip voiced together (AQU-2498)", () => {
+    const targets = takesNeedingMeasure(
+      FILE_ID,
+      new Map([
+        ["c1", entry(CODEX_VERSE_TAKE, att({ audioId: "audio-c1-1700000000-own", durationMs: 900 }))],
+        // c1 took the voiced-together clip off; c2 is the only line left holding it.
+        ["c2", entry(COMBINED)],
+      ]),
+    )
+    expect(targets.map((t) => `${t.cellId}:${t.att.audioId}`)).toEqual(["c1:audio-gen-1:1-1730000000000-q8w7e6r5t.webm"])
   })
 
   it("a one-cell generation is NOT shared, so it is still measurable", () => {

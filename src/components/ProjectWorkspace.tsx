@@ -16035,9 +16035,12 @@ export function ProjectWorkspace() {
     const index = getActiveCells().findIndex((c) => c.id === cellId)
     return showLineNameFor(cell, lineNumberFor(cellId), index + 1)
   }
-  // Following the recordings a file with a cue file is laid out from its
-  // heard lines — the subtitle is never among them; a book, chapter by chapter.
-  const showLineHeardLines = () => (audioCueSibling ? (audioCueCellsAll ?? []) : null)
+  // Following the recordings the planner lays out what the timeline lays out
+  // (TimelineEditor's layout) and Play plays (`timelineCells`): on this build
+  // that is the file's own lines, a cue file or not — review (Nov 10),
+  // finding 7 — and a book chapter by chapter. (Where a build lays a file out
+  // from its heard lines, this is where they are handed in.)
+  const showLineHeardLines = (): CellData[] | null => null
   const showLineBook = () => (activeFileTimeOrdered
     ? null
     : { chapters: timelineChaptersOf(cellStore.getNavigationIndex()), countStructural: countStructuralCells })

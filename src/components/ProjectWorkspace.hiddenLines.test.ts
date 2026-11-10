@@ -101,6 +101,15 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     expect(plan).not.toContain("timelineCells")
   })
 
+  // Review (Nov 10), finding 7: on a file with a cue file, following the
+  // recordings, the timeline (TimelineEditor's layout) and Play
+  // (timelineCells) lay out the file's own lines. The planner and Hide's reset
+  // lay out the same lines, so "Show cell" asks there too.
+  it("plans from the lines the timeline lays out — the file's own, with a cue file too", () => {
+    lacks("audioCueSibling ? (audioCueCellsAll ?? []) : null")
+    has("const showLineHeardLines = (): CellData[] | null => null")
+  })
+
   it("renders the window with the workspace's own dialogs, outside the timeline", () => {
     const removal = source.indexOf("open={pendingCellRemoval !== null}")
     const window = source.indexOf("{pendingShowLine && (")

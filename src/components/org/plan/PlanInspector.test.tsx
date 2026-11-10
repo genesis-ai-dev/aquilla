@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import type { ReactNode } from "react"
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { PlanInspector } from "./PlanInspector"
-import type { PlanOpenKind, PlanUnit } from "@/lib/plan/plan-status"
+import { audioFileIds, textFileIds, type PlanOpenKind, type PlanUnit } from "@/lib/plan/plan-status"
+import { deliversRecordsAudio, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import userEvent from "@testing-library/user-event"
 
@@ -179,52 +180,87 @@ describe("marking done", () => {
   // language a book with every recording approved showed "nothing left" and
   // then, on Mark done, "Validated is at 0%"; in a Text and audio language a
   // book with its text validated and no recording approved went straight
-  // through. It pauses on what the language delivers, and names that figure.
-  it("in an Audio language, marks a book with every recording approved done without a detour", async () => {
-    const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 40 })
-    const onPatch = vi.fn().mockResolvedValue(true)
-    render(
-      <TooltipProvider delay={0}>
-        <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
-          audioFiles={new Set(["f1"])} textFiles={new Set()}
-          onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
-      </TooltipProvider>,
-    )
-    expect(screen.getByTestId("plan-nothing-left")).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId("plan-mark-done"))
-    await waitFor(() => expect(onPatch).toHaveBeenCalledWith({ fileId: "f1", sectionKey: "", done: true }))
-    expect(screen.queryByTestId("plan-done-nudge")).toBeNull()
-  })
+  // through. Then it counted every bar the panel draws, so a Text language, or
+  // one nobody has chosen for, paused on recordings that are no part of done
+  // there. It counts what the language delivers and says which half is short.
+  // The file sets are built as the board builds them (ProjectOverview).
+  describe("by what the language delivers", () => {
+    function renderFor(book: PlanUnit, delivers: LaneDelivers | null, recordsAudio: boolean) {
+      const onPatch = vi.fn().mockResolvedValue(true)
+      render(
+        <TooltipProvider delay={0}>
+          <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
+            audioFiles={audioFileIds([book], recordsAudio)} textFiles={textFileIds([book], delivers)} delivers={delivers}
+            onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
+        </TooltipProvider>,
+      )
+      return { onPatch }
+    }
+    const marked = (onPatch: ReturnType<typeof vi.fn>) =>
+      waitFor(() => expect(onPatch).toHaveBeenCalledWith({ fileId: "f1", sectionKey: "", done: true }))
 
-  it("in an Audio language, pauses on recordings still to approve and names their share", () => {
-    const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 10 })
-    const onPatch = vi.fn().mockResolvedValue(true)
-    render(
-      <TooltipProvider delay={0}>
-        <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
-          audioFiles={new Set(["f1"])} textFiles={new Set()}
-          onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
-      </TooltipProvider>,
-    )
-    fireEvent.click(screen.getByTestId("plan-mark-done"))
-    expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent("Validated is at 25%")
-    expect(onPatch).not.toHaveBeenCalled()
-  })
+    it("a Text language: a book with its text validated goes through, whatever its stray recordings", async () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 3, audioValidatedCount: 0 })
+      const { onPatch } = renderFor(book, "text", deliversRecordsAudio("text"))
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      await marked(onPatch)
+      expect(screen.queryByTestId("plan-done-nudge")).toBeNull()
+    })
 
-  it("in a Text and audio language, pauses on a book whose text is validated and whose recordings are not", () => {
-    const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 0 })
-    const onPatch = vi.fn().mockResolvedValue(true)
-    render(
-      <TooltipProvider delay={0}>
-        <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
-          audioFiles={new Set(["f1"])} textFiles={new Set(["f1"])}
-          onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
-      </TooltipProvider>,
-    )
-    expect(screen.queryByTestId("plan-nothing-left")).toBeNull()
-    fireEvent.click(screen.getByTestId("plan-mark-done"))
-    expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent("Validated is at 0%")
-    expect(onPatch).not.toHaveBeenCalled()
+    it("a Text language: pauses on text still to validate, and says it is the text", () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 20, audioCount: 3, audioValidatedCount: 0 })
+      const { onPatch } = renderFor(book, "text", deliversRecordsAudio("text"))
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Text validated is at 50%\./)
+      expect(onPatch).not.toHaveBeenCalled()
+    })
+
+    it("a language nobody has chosen for, with Records audio on: judged by its text", async () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 10 })
+      const { onPatch } = renderFor(book, null, true)
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      await marked(onPatch)
+    })
+
+    it("a language nobody has chosen for: an audio-only file is judged by its recordings, its one bar", async () => {
+      const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 40 })
+      const { onPatch } = renderFor(book, null, true)
+      expect(screen.getByTestId("plan-nothing-left")).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      await marked(onPatch)
+    })
+
+    it("an Audio language: a book with every recording approved goes through", async () => {
+      const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 40 })
+      const { onPatch } = renderFor(book, "audio", deliversRecordsAudio("audio"))
+      expect(screen.getByTestId("plan-nothing-left")).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      await marked(onPatch)
+      expect(screen.queryByTestId("plan-done-nudge")).toBeNull()
+    })
+
+    it("an Audio language: pauses on recordings still to approve, and says it is the audio", () => {
+      const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 10 })
+      const { onPatch } = renderFor(book, "audio", deliversRecordsAudio("audio"))
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Audio validated is at 25%\./)
+      expect(onPatch).not.toHaveBeenCalled()
+    })
+
+    it("a Text and audio language: pauses on the half that is short, and on both when both are", () => {
+      const audioShort = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 0 })
+      const first = renderFor(audioShort, "text_and_audio", deliversRecordsAudio("text_and_audio"))
+      expect(screen.queryByTestId("plan-nothing-left")).toBeNull()
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Audio validated is at 0%\./)
+      expect(first.onPatch).not.toHaveBeenCalled()
+      cleanup()
+
+      const bothShort = unit({ totalCount: 40, filledCount: 40, validatedCount: 20, audioCount: 40, audioValidatedCount: 0 })
+      renderFor(bothShort, "text_and_audio", deliversRecordsAudio("text_and_audio"))
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Text validated is at 50%, audio at 0%\./)
+    })
   })
 
   it("lets the nudge be cancelled", () => {

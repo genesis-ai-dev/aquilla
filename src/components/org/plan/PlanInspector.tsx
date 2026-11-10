@@ -34,6 +34,7 @@ import {
 } from "@/lib/plan/plan-status"
 import { classifyPlanSection, numberedBookCodes } from "@/lib/plan/plan-section"
 import type { PlanUnitPatch } from "@/lib/sync/plan"
+import { laneCountsAudio, laneCountsText, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { usePlanUnitSections, type PlanSection } from "@/hooks/usePlanUnitSections"
 import { PlanStatusPill } from "./PlanStatusPill"
 import { PlanBar } from "./PlanBar"
@@ -50,7 +51,7 @@ import { shortVerses, verseChipLabel, wordChipPlaces, type ShortVerse } from "./
  */
 export function PlanInspector({
   unit, now, canPlan, showAudio, projectId, getToken, lane, dataVersion = 0, languageLabel,
-  assignments, audioFiles, textFiles, onPatch, onClose, onStep, onGoToFirstOpen, onOpenCell, onOpenUnit,
+  assignments, audioFiles, textFiles, delivers = null, onPatch, onClose, onStep, onGoToFirstOpen, onOpenCell, onOpenUnit,
 }: {
   unit: PlanUnit
   now: number
@@ -68,6 +69,13 @@ export function PlanInspector({
    * started. Absent, the unit's own expectation stands in.
    */
   textFiles?: ReadonlySet<string>
+  /**
+   * AQU-2498 (review, Nov 9): what the plan's language delivers (Project
+   * settings → Languages), the board's `planDelivers`. Mark done pauses only on
+   * what counts as done there. Absent or null: nobody has chosen, which counts
+   * by text, as every language did before.
+   */
+  delivers?: LaneDelivers | null
   /** MAINTAINER+: may set target dates and mark units done. */
   canPlan: boolean
   showAudio: boolean
@@ -159,18 +167,28 @@ export function PlanInspector({
   // AQU-1493: whether Mark done should pause to say the unit is short, judged
   // on the COUNTS. A rounded percentage once read 100 on a book six cells short
   // and let it through without a word. An empty unit still pauses, as it did.
-  // AQU-2498 (review, Nov 9): on what the language delivers, as the "nothing
-  // left" note above the button is. Judged on the text alone, an Audio
-  // language's book with every recording approved said "Validated is at 0%",
-  // and a Text and audio language's book with no recording approved went
-  // straight through. The figure is the lowest validated share it delivers,
-  // as the bars draw them.
-  const doneShort = unit.totalCount === 0 || shortfall.worst > 0
-  const deliveredPcts = [
-    ...(hasText ? [validatedPct] : []),
-    ...(hasAudio ? [planPct(unit.audioValidatedCount, planAudioTotal(unit))] : []),
-  ]
-  const doneShortPct = deliveredPcts.length > 0 ? Math.min(...deliveredPcts) : validatedPct
+  //
+  // AQU-2498 (review, Nov 9): on what counts as done in the language
+  // (lane-delivers.ts), among the bars this panel draws. Text, and a language
+  // nobody has chosen for, count by text, so their stray or unapproved
+  // recordings never pause it; Audio counts its recordings; Text and audio
+  // counts both. A file with no text work at all (an audio-only file, AQU-955)
+  // is judged by its recordings, its one bar, whatever the language. And the
+  // pause names the half that is short: a bare "Validated is at 0%" sat under
+  // a TXT bar reading 100%.
+  const judgeText = hasText && laneCountsText(delivers)
+  const judgeAudio = hasAudio && (laneCountsAudio(delivers) || !hasText)
+  const doneShortfall = planUnitShortfall(unit, judgeAudio, judgeText)
+  const doneShort = unit.totalCount === 0 || doneShortfall.worst > 0
+  const textShortNow = doneShortfall.toTranslate + doneShortfall.toValidate > 0
+  const audioShortNow = doneShortfall.toRecord + doneShortfall.toAudioValidate > 0
+  const audioValidatedPct = planPct(unit.audioValidatedCount, planAudioTotal(unit))
+  const doneShortWords =
+    textShortNow && audioShortNow
+      ? t("org.projectOverview.plan.doneShortBoth", { text: validatedPct, audio: audioValidatedPct })
+      : audioShortNow || (!textShortNow && judgeAudio && !judgeText)
+        ? t("org.projectOverview.plan.doneShortAudio", { validated: audioValidatedPct })
+        : t("org.projectOverview.plan.doneShortText", { validated: validatedPct })
   // AQU-1278: the cue sheet's cell count on a dubbing project, the unit's own
   // everywhere else. See `planAudioTotal`. The bars here are the only place it
   // is needed — the "Assigned to" block is handed its own audio gate by
@@ -669,7 +687,7 @@ export function PlanInspector({
                     cannot make, so this acknowledges the mismatch and moves on. */}
                 <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[13px] leading-relaxed"
                    data-testid="plan-done-nudge">
-                  {t("org.projectOverview.plan.doneBelowFullNudge", { validated: doneShortPct })}
+                  {doneShortWords}
                 </p>
                 <div className="flex items-center gap-2">
                   <Button size="sm" disabled={busy} data-testid="plan-mark-done-anyway" onClick={markDone}>

@@ -1544,6 +1544,13 @@ export const org = defineNamespace({
     "org.projectOverview.plan.markedDoneWithWork": "Marked done \u00b7 {work}",
     "org.projectOverview.plan.doneBelowFullNudge":
       "Validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    // AQU-2498 (review, Nov 9): the same pause, naming the half that is short.
+    "org.projectOverview.plan.doneShortText":
+      "Text validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortAudio":
+      "Audio validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortBoth":
+      "Text validated is at {text}%, audio at {audio}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
     "org.projectOverview.plan.progress": "Progress",
     "org.projectOverview.plan.lastActivity": "Last activity {when}.",
     "org.projectOverview.plan.noActivity": "No activity yet.",
@@ -3552,6 +3559,24 @@ export const org = defineNamespace({
       "org.projectOverview.plan.doneBelowFullNudge": {
         description: "Shown when marking a unit done whose validated share is under 100%. Informative, not blocking — the mark is a judgment the numbers cannot make.",
         placeholders: { validated: "Percent validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortText": {
+        description:
+          "Shown on the plan's details panel when someone presses Mark done on a unit whose TEXT is not all validated, in a language where text counts toward done. Informative, not blocking — the mark is a judgment the numbers cannot make. 'The bars' are the TXT and AUD progress bars above it.",
+        placeholders: { validated: "Percent of the unit's lines whose text is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortAudio": {
+        description:
+          "The same note as doneShortText, for a unit whose RECORDINGS are not all validated (approved), in a language where audio counts toward done.",
+        placeholders: { validated: "Percent of the unit's lines whose recording is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortBoth": {
+        description:
+          "The same note as doneShortText, for a unit in a Text and audio language where both its text and its recordings are short.",
+        placeholders: {
+          text: "Percent of the unit's lines whose text is validated — a number.",
+          audio: "Percent of the unit's lines whose recording is validated — a number.",
+        },
       },
       "org.projectOverview.plan.progress": {
         description: "Section label above the four progress bars.",

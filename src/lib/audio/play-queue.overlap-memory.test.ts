@@ -330,10 +330,12 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
     expect(FakeAudio.instances.filter((a) => a.src.includes(MAIN))).toEqual([])
   })
 
-  it("…and its recording is decoded into memory for its own line only — the tail never plays it a second time", async () => {
+  it("…and its recording, streamed for its line, is not downloaded again for memory — and the tail never plays it a second time", async () => {
     await playToTheOverlap()
-    // AQU-2501: decoded for its line's own take (for a pause or a seek back into it).
-    expect(__decodedClipKeysForTests().sort()).toEqual([`frontier-audio://${FX}.wav`, MAIN_URL].sort())
+    // AQU-2501 (review, Nov 9), finding 10: the line playing streams its take
+    // (it was not on the device); downloading it whole for memory as well
+    // would fetch it twice. Only the effect is decoded.
+    expect(__decodedClipKeysForTests()).toEqual([`frontier-audio://${FX}.wav`])
     expect(pool().filter((e) => e.cellId === "b1" && e.slot === "recording").map((e) => e.memory)).toEqual([false])
     expect(fromMemory()).toHaveLength(1) // the effect only
   })

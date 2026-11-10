@@ -1128,3 +1128,23 @@ describe("review finding 6: under an original, each line's take starts with its 
     }
   })
 })
+
+describe("review finding 10: a take not on the device is downloaded once (AQU-2501)", () => {
+  it("the next line's take is fetched once, for memory: its made-ready player takes the same bytes, and the line playing on a stream is not fetched again", async () => {
+    const { fetchCellAudio, getCellAudioStreamUrl } = await import("./upload")
+    vi.mocked(fetchCellAudio).mockClear()
+    vi.mocked(getCellAudioStreamUrl).mockClear()
+    startQueue(ctxFor(["m1", "m2", "m3"].map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(1)
+    const fetched = (line: string) => vi.mocked(fetchCellAudio).mock.calls.filter(([a]) => lineOf((a as { audioId: string }).audioId + ".") === line).length
+    const streamed = (line: string) => vi.mocked(getCellAudioStreamUrl).mock.calls.filter(([a]) => lineOf((a as { audioId: string }).audioId + ".") === line).length
+    // Line 1 plays on a stream (nothing was on the device at Play): that is its one download.
+    expect([fetched("m1"), streamed("m1")]).toEqual([0, 1])
+    // Line 2's take: one whole-file download, for memory, and no stream for its made-ready player.
+    expect([fetched("m2"), streamed("m2")]).toEqual([1, 0])
+    await run(2)
+    expect(memStart("m2")).toEqual({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
+    expect([fetched("m2"), streamed("m2")]).toEqual([1, 0])
+  })
+})

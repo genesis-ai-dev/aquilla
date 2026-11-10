@@ -1071,6 +1071,7 @@ async function resolveAudioSrc(
   fileId: string,
   session: FrontierSession,
   cell?: CellData,
+  opts?: { madeReady?: boolean },
 ): Promise<ResolvedAudioSrc> {
   const parsed = parseFrontierAudioUrl(attachmentUrl)
   if (!parsed) {
@@ -1078,8 +1079,14 @@ async function resolveAudioSrc(
     return { src: attachmentUrl, objectUrl: null, streaming: false, frontier: null, swapped: false }
   }
   if (!session.jwt) throw new Error("Sign in to play audio")
+  // AQU-2501 (review, Nov 9), finding 10: a player made READY ahead of its
+  // turn for a clip being downloaded whole for memory takes those very bytes
+  // when they arrive, rather than streaming the clip a second time. (A clip
+  // due NOW never waits for that download: it streams, as it always did.)
+  const inFlight = opts?.madeReady ? memoryBytesInFlight.get(attachmentUrl) : undefined
+  const shared = inFlight ? await inFlight.catch(() => null) : null
   const { frontier, swapped } = await playbackFrontier(parsed, projectId, fileId, session, cell)
-  const cached = await audioCacheGet(frontier.audioId, frontier.ext)
+  const cached = shared ?? (await audioCacheGet(frontier.audioId, frontier.ext))
   if (cached) {
     const url = URL.createObjectURL(
       new Blob([cached as BlobPart], { type: audioMimeForExt(frontier.ext) }),
@@ -3229,7 +3236,12 @@ function progDecodeOwnTakesAhead(atSec: number): void {
     if (!s.targetWindow || s.targetPieces) continue
     const cell = ctx.cells.find((c) => c.id === s.cellId)
     const take = cell ? progTargetFor(cell) : null
-    if (cell && take) decodeAhead(progOwnPlan(s, take, s.targetWindow.start), cell, ctx)
+    if (!cell || !take) continue
+    // (Review, Nov 9, finding 10): the line playing — on a player streaming
+    // it, when it was not on the device — only from the device: downloading
+    // it whole as well would fetch it twice.
+    if (i === progIndex) void progDecodeIfOnDevice(progOwnPlan(s, take, s.targetWindow.start), cell, ctx).catch(() => null)
+    else decodeAhead(progOwnPlan(s, take, s.targetWindow.start), cell, ctx)
   }
   // …and always the next take to HEAR, however far on it is laid: lines
   // stepped over bring it in as soon as this line ends.
@@ -4764,11 +4776,36 @@ function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext): void {
   if ((progress.rate || 1) !== 1) return
   const clip = memoryClipFor(plan, cell)
   if (!clip) return
-  void decodeClipAhead(clip.key, () => loadMemoryBytes(plan.url, cell, ctx), {
+  void decodeClipAhead(clip.key, () => loadMemoryBytesOnce(plan.url, cell, ctx), {
     durationSec: clip.durationSec,
     // In memory now: aim the timer that hands it to the mixer on time.
     onDecoded: () => { if (activeContext === ctx) memoryClipLanded() },
   })
+}
+
+/**
+ * AQU-2501 (review, Nov 9), finding 10: the whole-file downloads in flight for
+ * clips decoded into memory, by attachment url — shared with the player made
+ * ready for the same clip (`resolveAudioSrc`'s `madeReady`), so a take not on
+ * the device is downloaded once, not once for memory and again as a stream.
+ */
+const memoryBytesInFlight = new Map<string, Promise<Uint8Array | null>>()
+
+/** How long a landed download stays shared: the player made ready for the
+ *  next take is made within a line of its decode, and the device cache's own
+ *  write of the same bytes may not have landed by then. */
+const MEMORY_BYTES_SHARED_MS = 30_000
+
+/** `loadMemoryBytes`, once per clip while its download is in flight (and a
+ *  little after it lands). */
+function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext): Promise<Uint8Array | null> {
+  const had = memoryBytesInFlight.get(url)
+  if (had) return had
+  const load = loadMemoryBytes(url, cell, ctx)
+  memoryBytesInFlight.set(url, load)
+  const forget = () => { if (memoryBytesInFlight.get(url) === load) memoryBytesInFlight.delete(url) }
+  load.then(() => { setTimeout(forget, MEMORY_BYTES_SHARED_MS) }, forget)
+  return load
 }
 
 /** The bytes a clip plays from: the device's cache, or a full download
@@ -4984,7 +5021,7 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
-      resolved = await resolveAudioSrc(next.url, ctx.projectId, cell.fileId, ctx.session, cell)
+      resolved = await resolveAudioSrc(next.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true })
       resolved = await prepareDubClip(resolved, next.startAtClipSec, next.stopAtClipSec, cell, ctx)
     } catch {
       if (dubStash.get(key) === stash) dubStash.delete(key)
@@ -5613,7 +5650,7 @@ function progPrefetchNext(): void {
     try {
       resolved = slot.targetPieces
         ? await resolveJoinedSrc(target.url, slot.targetPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell)
+        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true })
     } catch {
       if (progPrefetch === stash) progPrefetch = null
       return
@@ -6652,6 +6689,7 @@ export async function resumeQueue(): Promise<void> {
 
 export function stopQueue(): void {
   progClock = null // AQU-2501
+  memoryBytesInFlight.clear() // AQU-2501 (review, Nov 9), finding 10
   progClearGate()
   progClearLead()
   progClearLayerTimer()

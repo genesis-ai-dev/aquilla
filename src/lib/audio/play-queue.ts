@@ -1511,6 +1511,14 @@ function progLayersMayPlay(): boolean {
   return timingMode === "audioFirst" && state.kind === "playing"
 }
 
+/** AQU-2501 (review, Nov 9): may a layer START now? Not while the clock is
+ *  held for a player that is starting (findings 2 and 6: it starts with that
+ *  player, on its clock) or the line waits for one of its sides (browser
+ *  pass, 6c). The layers already sounding carry on meanwhile. */
+function progLayersMayStart(): boolean {
+  return progLayersMayPlay() && !progClock?.held && !progGate
+}
+
 /** Does any layer still sound in what is left of this line from `atSec`? */
 function progSlotHolds(slot: ProgrammeSlot, atSec: number): boolean {
   return layersSoundIn(progLayers, Math.max(atSec, slot.startSec), slot.startSec + slot.slotLenSec)
@@ -1534,14 +1542,20 @@ function progSlotHolds(slot: ProgrammeSlot, atSec: number): boolean {
 // and the clock — not the player's report — ends its line, so a player's late
 // start never moves a line after it (`ringOut`).
 //
-// The clock follows a side only where the side is the better truth: a take
-// reading ahead of it (the clock stood still — a context stopped while a
-// player played straight to the output — or a re-flow moved the take), a
-// player stalled far behind it (the programme waits for it), and the original
-// while it clocks its own line (one player running on through windows that
-// touch, so following it adds nothing up). With no context at all (no Web
-// Audio, or the microphone held before one was opened) the lines are clocked
-// by their sides, as before.
+// The clock follows a side only where the side is the better truth — see
+// `progKeeper`, the one place that says who keeps time on a line, and
+// `progClockRead`. With no context at all (no Web Audio, or the microphone
+// held before one was opened) the lines are clocked by their sides, as before.
+//
+// AQU-2501 (review, Nov 9), finding 2, option (a): a take never overlaps the
+// next unless someone dragged it to. A line's own take on a PLAYER starts a
+// little after it is told to (40-120 ms), so the clock is HELD at the take's
+// start until the player is really moving, and then runs from where the take
+// is: the line ends with its take, and the next take starts as it ends. A
+// player that stutters mid-take holds the clock the same way. Takes from
+// memory after it are exact against that clock and add nothing: the lateness
+// of one player take is passed on once, never more than players themselves
+// add. (The ring-out below is left for what is within PROG_TOLERANCE_SEC.)
 
 interface ProgClock {
   /** The programme second at `at`. */
@@ -1551,23 +1565,42 @@ interface ProgClock {
   rate: number
   /** The audio context's clock, or — while it sleeps (Safari before a tap) — the page's. */
   base: "audio" | "perf"
+  /**
+   * AQU-2501 (review, Nov 9), findings 2 and 6: HELD at `sec` — it does not
+   * run — while the player the line is timed against (`el`: its own take on a
+   * player, or the original its take from memory starts with) has been told
+   * to play and is not moving yet, or has stopped moving mid-take; or (el
+   * null) while a line change waits a moment for a side (`progPlaySlot`).
+   * Nothing is handed to the mixer on a held clock, and no layer starts; when
+   * `el` moves the clock runs on from where it is (`progReleaseClock`), and
+   * `then` starts what waited for it.
+   */
+  held?: { el: HTMLAudioElement | null; clipSec: number; then: (() => void) | null; sinceMs: number }
 }
 let progClock: ProgClock | null = null
 /** When the clock last moved the playhead (a take from memory has no player to tick it). */
 let progClockShownAtMs = -Infinity
-/** The line whose own take's player stalled: the clock follows that take, both
- *  ways, for the rest of its line — the programme waits for it. */
-let progFollowsTakeOf: string | null = null
+/** Watches a held clock's player, every few ms, for the moment it moves. */
+let progHeldTimer: ReturnType<typeof setTimeout> | null = null
 
-/** How far ahead of the clock a side may read before the clock follows it. */
-const PROG_FOLLOW_SEC = 0.01
+/**
+ * AQU-2501 (review, Nov 9): THE tolerance of the programme's clock. A player
+ * this close to the clock is where the clock is; past it the clock follows
+ * the player (a late start, a stutter, one reading ahead). So two takes
+ * nobody dragged together never overlap by more than this, and a take that
+ * ends this close to its line's end ended with its line.
+ */
+const PROG_TOLERANCE_SEC = 0.02
 /** How far a player clocking its line may fall behind before the clock waits
  *  for it: a stall, not a late start (those are under a fifth of a second). */
 const PROG_STALL_SEC = 0.3
 /** This close to its end a line has reached it (an audio clock moves in steps of about 3 ms). */
 const PROG_END_EPS_SEC = 0.003
-/** A take that ends this close to its line's end ended with its line (a length measured to the ms). */
-const PROG_SAME_END_SEC = 0.02
+/** How often a held clock looks at its player. */
+const PROG_HELD_POLL_MS = 4
+/** A player that has not moved this long after it was told to play is a
+ *  stall: the clock runs on, and follows it as it does a stall. */
+const PROG_HELD_MAX_MS = 1_000
 
 function progClockBaseNow(base: ProgClock["base"]): number | null {
   if (base === "perf") return performance.now() / 1000
@@ -1579,6 +1612,7 @@ function progClockBaseNow(base: ProgClock["base"]): number | null {
 function progClockSec(): number | null {
   const c = progClock
   if (!c) return null
+  if (c.held) return c.sec
   if (c.base === "perf") {
     // The context has woken since (Safari, a moment after Play): on to its clock.
     const ctx = peekOutputContext()
@@ -1610,12 +1644,11 @@ function progAnchorClock(sec: number, aheadSec = 0): void {
   const was = progClock
   progClock = { sec, at: now + aheadSec, rate: progress.rate || 1, base }
   progClockShownAtMs = -Infinity
-  progFollowsTakeOf = null
   // AQU-2501 (review, Nov 9), finding 8: the clips handed to the mixer ahead
   // were timed on the clock as it was — a take on an added track at the start
   // of the line that now comes in early (the take before ended short) above
   // all. They go, as on any re-anchor, and are handed over again on this one.
-  if (was && (was.base !== base || Math.abs(progAudioAtOn(was, sec) - (now + aheadSec)) > 0.002)) {
+  if (was && (was.held || was.base !== base || Math.abs(progAudioAtOn(was, sec) - (now + aheadSec)) > 0.002)) {
     for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
   }
 }
@@ -1633,7 +1666,7 @@ function progReanchorClock(sec: number, rate = progClock?.rate ?? 1): void {
     progClock = null
     return
   }
-  const was = c.sec + (now - c.at) * c.rate
+  const was = c.held ? c.sec : c.sec + (now - c.at) * c.rate
   progClock = { sec, at: now, rate, base: c.base }
   // The clips handed to the mixer ahead were timed on the clock as it was:
   // they go, and are handed over again from where it is now.
@@ -1645,8 +1678,71 @@ function progReanchorClock(sec: number, rate = progClock?.rate ?? 1): void {
 function progAudioAt(sec: number): number | null {
   progClockSec() // a page clock moves onto a context that has woken
   const c = progClock
-  if (!c || c.base !== "audio") return null
+  if (!c || c.base !== "audio" || c.held) return null
   return c.at + (sec - c.sec) / c.rate
+}
+
+/**
+ * AQU-2501 (review, Nov 9), findings 2 and 6: hold the clock at programme
+ * second `sec` until `el` — told to play at clip second `clipSec`, or
+ * stopped there mid-take — is moving (`then` runs then), or until
+ * `progReleaseClock` is called (el null: a line change waiting for a side).
+ * The clips handed to the mixer ahead on the running clock are let go.
+ */
+function progHoldClock(sec: number, el: HTMLAudioElement | null, then: (() => void) | null = null): void {
+  const c = progClock
+  if (!c) return
+  const wasThen = c.held?.then ?? null
+  progClock = { sec, at: c.at, rate: c.rate, base: c.base, held: { el, clipSec: el?.currentTime ?? 0, then: then ?? wasThen, sinceMs: performance.now() } }
+  for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
+  if (el) progWatchHeld()
+}
+
+function progWatchHeld(): void {
+  if (progHeldTimer != null) clearTimeout(progHeldTimer)
+  progHeldTimer = setTimeout(() => {
+    progHeldTimer = null
+    progCheckHeld()
+  }, PROG_HELD_POLL_MS)
+}
+
+/** Is the held clock's player moving yet? Then the clock runs on from it. */
+function progCheckHeld(): void {
+  const c = progClock
+  const h = c?.held
+  if (!c || !h || !h.el) return
+  const el = h.el
+  const gone = el.paused || el.ended || el.error != null || !el.src
+  const moved = gone ? 0 : el.currentTime - h.clipSec
+  if (!gone && moved <= 0.0005 && performance.now() - h.sinceMs < PROG_HELD_MAX_MS) {
+    progWatchHeld()
+    return
+  }
+  progReleaseClock(c.sec + Math.max(0, moved))
+}
+
+/** The held clock runs again, from programme second `sec` now. */
+function progReleaseClock(sec = progClock?.sec ?? 0): void {
+  const c = progClock
+  if (!c?.held) return
+  if (progHeldTimer != null) clearTimeout(progHeldTimer)
+  progHeldTimer = null
+  const then = c.held.then
+  // A page clock moves onto a context that has woken meanwhile.
+  const ctx = peekOutputContext()
+  const base = c.base === "perf" && ctx?.state === "running" ? "audio" : c.base
+  const now = progClockBaseNow(base)
+  if (now == null) {
+    progClock = null
+    return
+  }
+  progClock = { sec, at: now, rate: c.rate, base }
+  then?.()
+  // What waited for it: the layers due, and the next take handed over on it.
+  if (timingMode === "audioFirst" && state.kind === "playing" && progIndex >= 0) {
+    progLayersSync(progLiveSec())
+    progScheduleNextTake()
+  }
 }
 
 /** Anchor the clock where playback starts, unless it runs on from the line before. */
@@ -1668,11 +1764,15 @@ function progClockHandOver(next: ProgrammeSlot): void {
   const now = progClockSec()
   const c = progClock
   if (!slot || now == null || !c) return
-  progFollowsTakeOf = null
   const endSec = slot.startSec + slot.slotLenSec
+  // A clock held at the line change (a side still to come) runs again here.
+  if (c.held) {
+    progAnchorClock(next.startSec, SCHEDULE_AHEAD_SEC)
+    return
+  }
   // Ended with its line (the clock's few-ms step, a length measured to the
   // ms): exactly at its end, or each hand-over would add its rounding.
-  if (now >= endSec - PROG_SAME_END_SEC) {
+  if (now >= endSec - PROG_TOLERANCE_SEC) {
     if (Math.abs(next.startSec - endSec) < 1e-6) return
     progClock = { ...c, sec: next.startSec, at: c.at + (endSec - c.sec) / c.rate }
     return
@@ -1737,29 +1837,94 @@ function progSoundingClipSec(entry: OverlayEntry): number | null {
   return voice.positionSec()
 }
 
-/** The clock's reading for this line, set right by a side that is the better
- *  truth (see the head of this section). */
-function progClockRead(slot: ProgrammeSlot, clock: number): number {
-  const src = currentAudio
-  if (src && !src.paused && slot.sourceWindow && src.currentTime < slot.sourceWindow.end && progEffectiveClock(slot) === "source") {
-    const at = slot.startSec + (src.currentTime - slot.sourceWindow.start)
-    if (Math.abs(at - clock) <= PROG_FOLLOW_SEC) return clock
-    progReanchorClock(at)
-    return at
-  }
+/**
+ * AQU-2501 (review, Nov 9), finding 5: WHO KEEPS TIME on the line playing. One
+ * decision, asked by everything that reads or runs the programme's clock
+ * (`progLiveSec` and `progClockRead`, `progCheckBoundary`'s line end and
+ * playhead, `progScheduleNextTake`):
+ *
+ *   "film"     a line only a linked film plays, or the film's stretch after
+ *              the last line: the FILM's second is the clock, and the audio
+ *              clock is not run (the film bundle, AQU-2253, answers this in
+ *              `progFilmKeepsTime`; never on this branch alone)
+ *   "hold"     a pause left before a take, a line played through in silence,
+ *              a line held under a take on another track, the stretch after
+ *              the last line: the audio clock, and the hold's own end
+ *   "take"     the line's own take sounds: from memory it IS on the clock; on
+ *              a player the clock follows the player (finding 2)
+ *   "original" only the original sounds: the clock runs on by itself and ends
+ *              the line, following the original only where it reads ahead or
+ *              stalls, so lines only the original plays add nothing up
+ *              (finding 3)
+ *   "clock"    nothing of the line's own sounds yet (a gate's wait, a clock
+ *              held for a side): the clock alone
+ *   "none"     no programme clock (no Web Audio): the sides clock their
+ *              lines, as before AQU-2501
+ *
+ * Lines with a take or an original have the audio clock, with a film
+ * following the playhead.
+ */
+type ProgKeeper = "film" | "hold" | "take" | "original" | "clock" | "none"
+
+function progKeeper(slot: ProgrammeSlot | null): ProgKeeper {
+  if (progFilmKeepsTime()) return "film"
+  if (!progClock) return "none"
+  if (!slot || progClock.held || progGate) return "clock"
+  if (progLead && progLead.cellId === slot.cellId) return "hold"
   const entry = progMainEntry(slot.cellId)
-  const read = entry ? progEntryLineSec(slot, entry) : null
-  // (Review, Nov 9, finding 1): a take past its own trim end has nothing more
-  // to say (a trim has just ended it, and it is stopped at once), and one
-  // ringing on past its LINE's end takes the clock no further than that end.
-  const clip = entry ? progSoundingClipSec(entry) : null
-  if (read == null || (slot.targetWindow && clip != null && clip >= slot.targetWindow.end)) return clock
-  const take = Math.min(read, slot.startSec + slot.slotLenSec)
-  if (entry!.element && take < clock - PROG_STALL_SEC) progFollowsTakeOf = slot.cellId
-  const behindSec = progFollowsTakeOf === slot.cellId ? PROG_FOLLOW_SEC : Infinity
-  if (take > clock + PROG_FOLLOW_SEC || take < clock - behindSec) {
-    progReanchorClock(take)
-    return take
+  if (entry && progSoundingClipSec(entry) != null) return "take"
+  if (progOriginalSounding(slot)) return "original"
+  return "clock"
+}
+
+/** Finding 5: the film bundle (AQU-2253) answers `progLead?.film != null`
+ *  here — a hold whose clock is the film's. This branch has no film lead. */
+function progFilmKeepsTime(): boolean {
+  return false
+}
+
+/** Is the line's original sounding, inside its window? */
+function progOriginalSounding(slot: ProgrammeSlot): boolean {
+  const src = currentAudio
+  return Boolean(src && !src.paused && slot.sourceWindow && src.currentTime < slot.sourceWindow.end)
+}
+
+/** The clock's reading for this line, set right by the side that keeps time
+ *  on it (`progKeeper`). */
+function progClockRead(slot: ProgrammeSlot, clock: number): number {
+  const keeper = progKeeper(slot)
+  if (keeper === "take") {
+    const entry = progMainEntry(slot.cellId)!
+    const el = entry.element
+    // From memory the take is on the clock itself.
+    if (!el) return clock
+    const read = progEntryLineSec(slot, entry)
+    // (Review, Nov 9, finding 1): a take past its own trim end has nothing more
+    // to say (a trim has just ended it, and it is stopped at once), and one
+    // ringing on past its LINE's end takes the clock no further than that end.
+    if (read == null || (slot.targetWindow && el.currentTime >= slot.targetWindow.end)) return clock
+    const take = Math.min(read, slot.startSec + slot.slotLenSec)
+    // Finding 2: behind — it started late, or it stutters — the clock waits
+    // for it; ahead (the clock stood still, or a re-flow moved the take), the
+    // clock goes to it.
+    if (take < clock - PROG_TOLERANCE_SEC) {
+      progHoldClock(take, el)
+      return take
+    }
+    if (take > clock + PROG_TOLERANCE_SEC) {
+      progReanchorClock(take)
+      return take
+    }
+    return clock
+  }
+  // The original while it clocks its own line: one player running on through
+  // windows that touch.
+  if (keeper === "original" && progEffectiveClock(slot) === "source") {
+    const at = slot.startSec + (currentAudio!.currentTime - slot.sourceWindow!.start)
+    if (Math.abs(at - clock) > PROG_TOLERANCE_SEC) {
+      progReanchorClock(at)
+      return at
+    }
   }
   return clock
 }
@@ -1777,7 +1942,9 @@ function progHeardSec(): number {
 function progLiveSec(): number {
   const slot = progCurrentSlot()
   if (!slot) return progress.currentTime
-  // AQU-2501: the programme's own clock, while it has one.
+  // AQU-2501: the programme's own clock, while it has one — (finding 5) or
+  // the film's, where only the film plays.
+  if (progKeeper(slot) === "film" && progLead) return progLeadNowSec(progLead)
   const clock = progClockSec()
   if (clock != null) return progClockRead(slot, clock)
   const dub = progMainEntry(slot.cellId)?.element
@@ -1884,7 +2051,7 @@ function progLayersSync(atSec: number): void {
     if (playing && entryPaused(entry)) entryPlay(entry)
     else if (!playing && !entryPaused(entry)) entryPause(entry)
   }
-  if (playing) {
+  if (playing && progLayersMayStart()) {
     // At the player ceiling a due layer waits for a player to come free rather
     // than taking one: firing it would push out another due layer, which the
     // next beat would fire again, round and round every 60 ms. The earliest
@@ -2057,7 +2224,7 @@ function progStockLayers(atSec: number): void {
  *  instead, and handed to the mixer timed on the context clock. */
 function progAimLayerTimer(atSec: number): void {
   progClearLayerTimer()
-  if (!progLayersMayPlay()) return
+  if (!progLayersMayStart()) return
   const { layers } = progLayers
   let next: ProgLayerRef | undefined
   for (let i = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC); i < layers.length && !next; i++) {
@@ -2073,7 +2240,7 @@ function progAimLayerTimer(atSec: number): void {
   const rate = progress.rate || 1
   progLayerTimer = setTimeout(() => {
     progLayerTimer = null
-    if (!progLayersMayPlay()) return
+    if (!progLayersMayStart()) return
     // Trust the timer over a clock that has only just ticked; one far behind
     // (a stall) re-aims instead.
     const live = progLiveSec()
@@ -2529,10 +2696,24 @@ function progStartSides(gate: ProgGate): void {
     progAdvance()
     return
   }
+  // (Review, Nov 9, finding 2): the player this line's sides are timed
+  // against, when it is only being started now — it sounds a moment after it
+  // is told to (40-120 ms).
+  const startingDub = Boolean(dubEl?.paused)
   if (srcEl) void srcEl.play().catch(() => { /* user-driven, ignore */ })
   if (dubEl) void dubEl.play().catch(() => { /* user-driven, ignore */ })
-  if (dubMem) progStartOwnFromMemory(dubMem, slot)
   setState({ kind: "playing", ...progStateCell() })
+  if (dubEl && dubEntry && startingDub) {
+    // Finding 2: the line's own take on a player — the clock waits for it to
+    // sound and runs from where it is, so the line ends with its take and
+    // the next take comes in as it ends, never over it.
+    progHoldClock(progEntryLineSec(slot, dubEntry) ?? slot.startSec + into, dubEl)
+  } else if (dubMem) {
+    progReleaseClock()
+    progStartOwnFromMemory(dubMem, slot)
+  }
+  // A clock held while the line waited for a side runs again.
+  if (progClock?.held && !progClock.held.el) progReleaseClock()
   // AQU-2252: the layers sounding here start (or carry on) with the line.
   progLayersSync(slot.startSec + into)
   // This verse is rolling — stock the NEXT one so its boundary is warm.
@@ -2569,8 +2750,9 @@ function progCheckBoundary(): void {
   const live = progLiveSec()
   progLayersSync(live)
   // AQU-2501: a take from memory has no player to move the playhead: the
-  // clock does, as often as a player's ticks would.
-  if (progClock && performance.now() - progClockShownAtMs >= 200) {
+  // clock does, as often as a player's ticks would. (Finding 5: never over a
+  // line the film keeps time on: its own reports move the playhead there.)
+  if (progClock && performance.now() - progClockShownAtMs >= 200 && progKeeper(slot) !== "film") {
     progClockShownAtMs = performance.now()
     setProgress({ currentTime: Math.min(Math.max(live, slot.startSec), slot.startSec + slot.slotLenSec) })
   }
@@ -2595,7 +2777,7 @@ function progCheckBoundary(): void {
   // AQU-2501: the programme's clock ends a line its own take clocks, so the
   // next line's take comes in at its moment; a player that started a little
   // late plays its last moment out under it (`progRingOut`).
-  if (progClock && progClockEndsLine(slot, entry)) {
+  if (progClock && progClockEndsLine(slot)) {
     const endSec = slot.startSec + slot.slotLenSec
     const leftSec = (endSec - live) / (progress.rate || 1)
     if (leftSec <= PROG_END_EPS_SEC) {
@@ -2709,9 +2891,10 @@ function progTakeAfterLine(slot: ProgrammeSlot): boolean {
  * the original clocks (its one player runs on through the windows), nor the
  * LAST line: the end of the run follows its sound, so its take plays out.
  */
-function progClockEndsLine(slot: ProgrammeSlot, entry: OverlayEntry | null): boolean {
-  if (progLead || progGate || !entry) return false
-  if (progEffectiveClock(slot) !== "target") return false
+function progClockEndsLine(slot: ProgrammeSlot): boolean {
+  // (Review, Nov 9, findings 2 and 5): a line its own take keeps time on (the
+  // clock follows a player, and from memory the take is on it).
+  if (progKeeper(slot) !== "take") return false
   return progNextPlayable(progIndex + 1) >= 0
 }
 
@@ -2798,7 +2981,10 @@ function progOwnMemoryVoice(
  * window has gone by on the clock (the page was frozen meanwhile); null: no
  * clock or context to time it on (it is started as it is).
  */
-function progOwnMemoryStart(entry: OverlayEntry, slot: ProgrammeSlot): { clipSec: number; when: number; buffer: AudioBuffer } | "over" | null {
+function progOwnMemoryStart(
+  entry: OverlayEntry,
+  slot: ProgrammeSlot,
+): { clipSec: number; when: number; buffer: AudioBuffer; follow: boolean } | "over" | null {
   const memory = entry.memory
   const win = slot.targetWindow
   const out = peekOutputContext()
@@ -2810,12 +2996,19 @@ function progOwnMemoryStart(entry: OverlayEntry, slot: ProgrammeSlot): { clipSec
   let when = progAudioAt(leadSec + (clipSec - win.start))
   if (!out || !buffer || when == null) return null
   const soonest = out.currentTime + SCHEDULE_AHEAD_SEC
+  let follow = false
   if (when < soonest) {
-    clipSec += (soonest - when) * (progress.rate || 1)
+    const lateSec = soonest - when
+    // (Review, Nov 9, findings 1 and 2): later than the tolerance — it was not
+    // handed over in time — it starts where its line starts it, its first
+    // words heard, and the clock follows it, as it does a late player. A page
+    // that was frozen far longer (finding 7) joins it where the clock is.
+    if (lateSec > PROG_TOLERANCE_SEC && lateSec <= PROG_WOKE_LATE_SEC) follow = true
+    else clipSec += lateSec * (progress.rate || 1)
     when = soonest
   }
   if (clipSec >= win.end - DUB_ENDSTOP_EPS_SEC) return "over"
-  return { clipSec, when, buffer }
+  return { clipSec, when, buffer, follow }
 }
 
 /** Start a line's own take, cued from memory, on the programme's clock
@@ -2829,6 +3022,9 @@ function progStartOwnFromMemory(entry: OverlayEntry, slot: ProgrammeSlot): boole
   // page was frozen is NOT played from its start, late, over the next one.
   if (start === "over") return false
   const leadSec = slot.startSec + (slot.targetLeadSec ?? 0)
+  // The clock follows a take that starts late (anchored first: anchoring lets
+  // go of what was handed to the mixer on the clock as it was).
+  if (start?.follow && slot.targetWindow) progAnchorClock(leadSec + (start.clipSec - slot.targetWindow.start), SCHEDULE_AHEAD_SEC)
   if (!start || !progOwnMemoryVoice(entry, memory.plan, start.buffer, start.clipSec, start.when, leadSec)) memory.voice.play()
   return true
 }
@@ -2858,6 +3054,10 @@ function progAheadFits(e: OverlayEntry, slot: ProgrammeSlot, take: { audioId: st
  */
 function progScheduleNextTake(): void {
   if (timingMode !== "audioFirst" || state.kind !== "playing" || progGate || !progClock || (progress.rate || 1) !== 1) return
+  // (Review, Nov 9, finding 5): nothing is timed on the audio clock while the
+  // film keeps time (it waits when the film buffers); the next take is cued
+  // when its line opens.
+  if (progKeeper(progCurrentSlot()) === "film") return
   const ctx = activeContext
   const prog = programme
   const slot = progCurrentSlot()

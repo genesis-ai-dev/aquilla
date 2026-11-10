@@ -79,18 +79,18 @@ describe("the XML, in full", () => {
         "        </format>",
         "        <track>",
         ...clipitem(1, {
-          name: "MAT_ar_L0001_JHN_6_5_JESUS", file: "MAT_ar_L0001_JHN_6_5_JESUS.wav", path: "../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav",
+          name: "L0001 · JESUS · JHN 6:5", file: "MAT_ar_L0001_JHN_6_5_JESUS.wav", path: "../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav",
           frames: 120, start: 60, tc: ["00:00:01:00", 60], rate: 48000, channels: 1,
         }),
         ...clipitem(2, {
-          name: "MAT_ar_L0002_PETER", file: "MAT_ar_L0002_PETER.wav", path: "../Target_audio/MAT_ar_L0002_PETER.wav",
+          name: "L0002 · PETER", file: "MAT_ar_L0002_PETER.wav", path: "../Target_audio/MAT_ar_L0002_PETER.wav",
           frames: 75, start: 210, tc: ["00:00:03:30", 210], rate: 48000, channels: 1,
         }),
         ...TRACK_END,
         "        <track>",
         // Copied as saved, compressed: no rate or channels to state, and no
         // time stamp in the file (only a WAV carries one).
-        ...clipitem(3, { name: "MAT_ar_L0002_CROWD", file: "MAT_ar_L0002_CROWD.mp3", path: "../Voices_2/MAT_ar_L0002_CROWD.mp3", frames: 90, start: 195 }),
+        ...clipitem(3, { name: "L0002 · CROWD", file: "MAT_ar_L0002_CROWD.mp3", path: "../Voices_2/MAT_ar_L0002_CROWD.mp3", frames: 90, start: 195 }),
         ...TRACK_END,
         "      </audio>",
         "    </media>",
@@ -194,6 +194,16 @@ describe("names and paths in the XML", () => {
     const xml = xmemlSequence(input(GOLDEN.clips, { name: `Tom & Jerry's "<Episode>"\ntwo` }))
     expect(xml).toContain("<name>Tom &amp; Jerry&apos;s &quot;&lt;Episode&gt;&quot; two</name>")
     expect(xmlText("a\u0001b\u0008c")).toBe("abc")
+  })
+
+  // AQU-2502 (review finding 4, Nov 9): a clip shows the person's own words,
+  // escaped as XML; its file keeps the safe name.
+  it("name each clip by its line, its character as typed and its reference, escaped", () => {
+    const xml = xmemlSequence(
+      input([clip({ path: "Target_audio/MAT_ar_L0004_PETER_ROCK.wav", startSec: 0, lengthSec: 1, lineNumber: 4, character: 'PETER & "ROCK" <2>', reference: "JHN 6:5" })]),
+    )
+    expect(xml).toContain("<name>L0004 · PETER &amp; &quot;ROCK&quot; &lt;2&gt; · JHN 6:5</name>")
+    expect(xml).toContain("<name>MAT_ar_L0004_PETER_ROCK.wav</name>")
   })
 
   it("keep Arabic names as they are, and write the path to an Arabic file as an escaped URL", () => {

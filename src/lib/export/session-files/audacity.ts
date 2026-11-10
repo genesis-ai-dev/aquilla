@@ -9,18 +9,11 @@
 // reference. Labels place no audio: a studio imports the recordings
 // themselves and uses the labels to see, and jump to, which line is where.
 
-import { micros, seconds, sessionTracks, singleLine, type SessionClip, type SessionInput, type SessionLine } from "./input"
+import { clipLabel, micros, seconds, sessionTracks, type SessionClip, type SessionInput } from "./input"
 
-function lineLabel(line: SessionLine): string {
-  const number = `L${String(line.lineNumber).padStart(4, "0")}${line.piece != null ? `p${line.piece}` : ""}`
-  const parts = [number, singleLine(line.character), line.reference ? singleLine(line.reference) : ""]
-  return parts.filter(Boolean).join(" - ")
-}
-
-/** A clip's label: its line's number, character and reference; every line
- *  of a recording voiced together, joined with " + ". */
+/** A clip's label: the same words every session names it by (`clipLabel`). */
 export function audacityLabel(clip: SessionClip): string {
-  return clip.lines.map(lineLabel).join(" + ")
+  return clipLabel(clip)
 }
 
 /** One label track's file: a label a clip, soonest first. */

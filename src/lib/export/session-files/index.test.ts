@@ -46,7 +46,7 @@ describe("the session folder", () => {
     const text = (suffix: string) => files.find((f) => f.name.endsWith(suffix))!.text
     expect(text(".rpp")).toContain('FILE "../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav"')
     expect(text(".xml")).toContain("<pathurl>../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav</pathurl>")
-    expect(text("Target_audio_labels.txt")).toBe("1.000000\t3.000000\tL0001 - JESUS - JHN 6:5\n3.500000\t4.750000\tL0002 - PETER\n")
+    expect(text("Target_audio_labels.txt")).toBe("1.000000\t3.000000\tL0001 · JESUS · JHN 6:5\n3.500000\t4.750000\tL0002 · PETER\n")
   })
 })
 

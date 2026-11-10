@@ -43,7 +43,7 @@
 // No audio level or fade is written: the files already hold them (./input).
 
 import {
-  micros, projectSampleRate, relativeFrom, sessionTracks, singleLine,
+  clipLabel, micros, projectSampleRate, relativeFrom, sessionTracks, singleLine,
   type SessionClip, type SessionInput,
 } from "./input"
 
@@ -215,9 +215,9 @@ export function xmemlSequence(input: SessionInput, opts: XmemlOptions = {}): str
       n += 1
       const { clip } = placed
       const fileName = clip.path.slice(clip.path.lastIndexOf("/") + 1)
-      const dot = fileName.lastIndexOf(".")
       line(5, `<clipitem id="clipitem-${n}">`)
-      el(6, "name", xmlText(dot > 0 ? fileName.slice(0, dot) : fileName))
+      // In the person's own words (finding 4); the file keeps its safe name.
+      el(6, "name", xmlText(clipLabel(clip)))
       el(6, "enabled", "TRUE")
       el(6, "duration", placed.frames)
       rateEl(6)

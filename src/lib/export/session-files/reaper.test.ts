@@ -26,7 +26,7 @@ describe("the REAPER project, in full", () => {
         "      FADEOUT 1 0 0 1 0 0 0",
         "      VOLPAN 1 0 1 -1",
         "      SOFFS 0",
-        '      NAME "MAT_ar_L0001_JHN_6_5_JESUS"',
+        '      NAME "L0001 · JESUS · JHN 6:5"',
         "      <SOURCE WAVE",
         '        FILE "../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav"',
         "      >",
@@ -39,7 +39,7 @@ describe("the REAPER project, in full", () => {
         "      FADEOUT 1 0 0 1 0 0 0",
         "      VOLPAN 1 0 1 -1",
         "      SOFFS 0",
-        '      NAME "MAT_ar_L0002_PETER"',
+        '      NAME "L0002 · PETER"',
         "      <SOURCE WAVE",
         '        FILE "../Target_audio/MAT_ar_L0002_PETER.wav"',
         "      >",
@@ -55,7 +55,7 @@ describe("the REAPER project, in full", () => {
         "      FADEOUT 1 0 0 1 0 0 0",
         "      VOLPAN 1 0 1 -1",
         "      SOFFS 0",
-        '      NAME "MAT_ar_L0002_CROWD"',
+        '      NAME "L0002 · CROWD"',
         "      <SOURCE MP3",
         '        FILE "../Voices_2/MAT_ar_L0002_CROWD.mp3"',
         "      >",
@@ -107,8 +107,27 @@ describe("what a studio sees in REAPER", () => {
       }),
     )
     expect(rpp).toContain('    NAME "مسار الصوت"')
-    expect(rpp).toContain('      NAME "MAT_ar_L0001_موسى"')
+    expect(rpp).toContain('      NAME "L0001 · موسى"')
     expect(rpp).toContain('        FILE "../مسار/MAT_ar_L0001_موسى.wav"')
+  })
+
+  // AQU-2502 (review finding 4, Nov 9): an item shows the person's own words
+  // (the line, the character as typed, the reference), the same label the
+  // Audacity labels carry; its file stays the safe name.
+  it("names each item by its line, its character as typed and its reference, by REAPER's quoting rule", () => {
+    const rpp = reaperProject(
+      input([clip({ path: "Target_audio/MAT_ar_L0004_PETER_ROCK.wav", startSec: 0, lengthSec: 1, lineNumber: 4, character: 'PETER & "ROCK"', reference: "JHN 6:5" })]),
+    )
+    expect(rpp).toContain(`      NAME 'L0004 · PETER & "ROCK" · JHN 6:5'\n`)
+    expect(rpp).toContain('        FILE "../Target_audio/MAT_ar_L0004_PETER_ROCK.wav"\n')
+  })
+
+  it("names an item of lines voiced together by every line in it", () => {
+    const together = clip({
+      path: "MAT_ar_L0005_CROWD.wav", startSec: 15, lengthSec: 2,
+      lines: [{ lineNumber: 5, character: "CROWD", reference: null, piece: null }, { lineNumber: 6, character: "CROWD", reference: null, piece: null }],
+    })
+    expect(reaperProject(input([together]))).toContain('      NAME "L0005 · CROWD + L0006 · CROWD"\n')
   })
 
   it("names a track with quotes, ampersands and newlines by REAPER's quoting rule", () => {
@@ -136,8 +155,8 @@ describe("what a studio sees in REAPER", () => {
       ]),
     )
     expect(items(rpp).map((i) => [i.match(/POSITION (\S+)/)![1], i.match(/ NAME (.+)/)![1]])).toEqual([
-      ["4", '"MAT_ar_L0047p1_JESUS"'],
-      ["8", '"MAT_ar_L0047p2_JESUS"'],
+      ["4", '"L0047p1 · NO_CHARACTER"'],
+      ["8", '"L0047p2 · NO_CHARACTER"'],
     ])
   })
 

@@ -3,8 +3,9 @@
 // One track per Aquilla track, in the app's order, named as in the app; one
 // item per clip, at its start on the export's clock, as long as its file, and
 // pointing at that file by a path relative to the project (REAPER resolves a
-// relative FILE from the project's own folder). Items named by their file's
-// name without the extension, so a studio can find each one in the folder.
+// relative FILE from the project's own folder). AQU-2502 (review finding 4,
+// Nov 9): each item is named in the person's own words (`clipLabel`: the
+// line, the character as typed, the reference); its FILE keeps the safe name.
 //
 // The format is REAPER's plain-text chunk format: `<NAME …` opens a chunk, a
 // line `>` closes it, one property per line. Only what a studio needs is
@@ -23,7 +24,7 @@
 //
 // Overlapping clips stay on their own track: REAPER plays both.
 
-import { clipExt, clipStem, micros, projectSampleRate, relativeFrom, seconds, sessionTracks, singleLine, type SessionInput } from "./input"
+import { clipExt, clipLabel, micros, projectSampleRate, relativeFrom, seconds, sessionTracks, singleLine, type SessionInput } from "./input"
 
 /**
  * A string as REAPER writes one: quoted with the first of " ' ` it does not
@@ -82,7 +83,7 @@ export function reaperProject(input: SessionInput): string {
       line(3, "FADEOUT 1 0 0 1 0 0 0")
       line(3, "VOLPAN 1 0 1 -1")
       line(3, "SOFFS 0")
-      line(3, `NAME ${rppString(clipStem(clip.path))}`)
+      line(3, `NAME ${rppString(clipLabel(clip))}`)
       line(3, `<SOURCE ${reaperSourceType(clip.path)}`)
       line(4, `FILE ${rppString(relativeFrom(input.folder, clip.path))}`)
       line(3, ">")

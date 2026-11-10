@@ -224,14 +224,14 @@ describe("with the session tick on", () => {
 
   it("names the lines voiced together on one recording in its label", async () => {
     const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
-    expect(await on.text("session/MAT_ar_Target_audio_labels.txt")).toContain("15.000000\t17.000000\tL0005 - CROWD + L0006 - CROWD\n")
+    expect(await on.text("session/MAT_ar_Target_audio_labels.txt")).toContain("15.000000\t17.000000\tL0005 · CROWD + L0006 · CROWD\n")
   })
 
   it("keeps the real names, quotes and all, where the file names had to change them", async () => {
     const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
     const labels = await on.text("session/MAT_ar_Target_audio_labels.txt")
-    expect(labels).toContain("1.000000\t3.000000\tL0001 - موسى - JHN 6:5\n")
-    expect(labels).toContain('\tL0004 - PETER & "ROCK"\n')
+    expect(labels).toContain("1.000000\t3.000000\tL0001 · موسى · JHN 6:5\n")
+    expect(labels).toContain('\tL0004 · PETER & "ROCK"\n')
   })
 
   it("adds no volume or fades for a take that has them: its file was written with them", async () => {

@@ -137,6 +137,24 @@ export function singleLine(name: string): string {
   return name.replace(/\r\n|[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/ {2,}/g, " ").trim()
 }
 
+function lineLabel(line: SessionLine): string {
+  const number = `L${String(line.lineNumber).padStart(4, "0")}${line.piece != null ? `p${line.piece}` : ""}`
+  const parts = [number, singleLine(line.character), line.reference ? singleLine(line.reference) : ""]
+  return parts.filter(Boolean).join(" · ")
+}
+
+/**
+ * AQU-2502 (review finding 4, Nov 9): WHAT A STUDIO SEES A CLIP CALLED, in
+ * every session: the line's number (as its file is numbered: L0047, L0047p2
+ * for a piece of a cut take), its character as typed and its reference, in
+ * the person's own words (L0004 · PETER & "ROCK" · JHN 6:5); every line of
+ * a recording voiced together, joined with " + ". On one line. Each format
+ * escapes it its own way; a clip's file keeps its safe name.
+ */
+export function clipLabel(clip: Pick<SessionClip, "lines">): string {
+  return clip.lines.map(lineLabel).join(" + ")
+}
+
 /** The sample rate most of the clips have. A record that states none (a
  *  file nothing read) is not guessed at: it is left out of the count. None
  *  known: 48 kHz. */

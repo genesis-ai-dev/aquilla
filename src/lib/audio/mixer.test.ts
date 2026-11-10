@@ -1,11 +1,12 @@
 // AQU-2327 slice 8: the one mixer's level arithmetic, and that nothing is
 // routed where there is no AudioContext (every element keeps its volume).
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { __resetMixerForTests, clipLevelOf, levelAt, mixElement, mixerInput, isMixed } from "./mixer"
+import { __resetMixerForTests, clipLevelOf, levelAt, mixElement, mixerInput, isMixed, playUnmixed, type ClipLevel } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   __resetMixerForTests()
   resetOutputContextForTests()
@@ -155,6 +156,87 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
     for (const [x, y] of [[2, 1], [-3, -1], [1.07, 1], [-1.03, -1], [1, 1], [0.5, 0.5], [-0.25, -0.25], [0.001, 0.001], [0, 0]]) {
       expect(shape(limit.curve!, x)).toBeCloseTo(y, 6)
     }
+  })
+})
+
+// AQU-2471 (review, Nov 9), finding 5: a player straight to the output (the
+// context asleep, a streamed take) shapes its fades on its own volume, in
+// steps. They were 40 ms apart: a take with a 20 ms de-click fade-in sat at
+// volume 0 for its first 40 ms — the first consonant gone — and then jumped
+// to full in one go, the very step a fade is there to prevent.
+describe("a player straight to the output follows its fades closely (review finding 5)", () => {
+  /** A player whose position runs on the (fake) clock while it plays. */
+  class FakePlayer {
+    paused = true
+    ended = false
+    volume = 1
+    muted = false
+    playbackRate = 1
+    src = "http://stream.test/take.webm"
+    currentSrc = "http://stream.test/take.webm"
+    private pos = 0
+    private since = 0
+    private listeners = new Map<string, Set<() => void>>()
+    get currentTime(): number { return this.paused ? this.pos : this.pos + ((Date.now() - this.since) / 1000) * this.playbackRate }
+    set currentTime(v: number) { this.pos = v; this.since = Date.now(); this.emit("seeked") }
+    addEventListener(type: string, fn: () => void) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+      this.listeners.get(type)!.add(fn)
+    }
+    play() { this.since = Date.now(); this.paused = false; this.emit("play"); this.emit("playing") }
+    pause() { this.pos = this.currentTime; this.paused = true; this.emit("pause") }
+    private emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn() }
+  }
+  const take = (l: Partial<ClipLevel>): ClipLevel => ({ gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 2, ...l })
+  /** Its volume each millisecond for `ms` milliseconds of playing. */
+  const run = (el: FakePlayer, ms: number): number[] => {
+    const seen = [el.volume]
+    for (let i = 1; i <= ms; i++) {
+      vi.advanceTimersByTime(1)
+      seen.push(el.volume)
+    }
+    return seen
+  }
+  const largestStep = (seen: number[]) => Math.max(...seen.slice(1).map((v, i) => Math.abs(v - seen[i])))
+
+  it("a 20 ms fade-in starts at the fade's own level, rises with it, and is at full level by its end — no silence and no jump to full", () => {
+    vi.useFakeTimers()
+    const el = new FakePlayer()
+    const level = take({ fadeInSec: 0.02 })
+    playUnmixed(el as unknown as HTMLMediaElement, level, 1)
+    // Set before it starts: the first sample is at the fade's starting level.
+    expect(el.volume).toBe(0)
+    el.play()
+    const seen = run(el, 40)
+    // Never more than one step behind the fade.
+    for (let ms = 0; ms <= 40; ms++) expect(seen[ms]).toBeGreaterThanOrEqual(levelAt(Math.max(0, ms - 10) / 1000, level) - 1e-9)
+    expect(seen[10]).toBeGreaterThan(0)
+    expect(seen[20]).toBe(1)
+    expect(largestStep(seen)).toBeLessThanOrEqual(0.5 + 1e-9)
+  })
+
+  it("a 100 ms fade-in and fade-out move in steps of a tenth, not in two or three jumps", () => {
+    vi.useFakeTimers()
+    const el = new FakePlayer()
+    const level = take({ fadeInSec: 0.1, fadeOutSec: 0.1, endSec: 0.5 })
+    playUnmixed(el as unknown as HTMLMediaElement, level, 1)
+    el.play()
+    const seen = run(el, 500)
+    expect(largestStep(seen.slice(0, 120))).toBeLessThanOrEqual(0.1 + 1e-9)
+    expect(seen[110]).toBe(1)
+    expect(largestStep(seen.slice(380))).toBeLessThanOrEqual(0.1 + 1e-9)
+    expect(seen[500]).toBeLessThanOrEqual(0.1)
+  })
+
+  it("resumed partway into a fade, its volume is the fade's level there before it starts", () => {
+    vi.useFakeTimers()
+    const el = new FakePlayer()
+    playUnmixed(el as unknown as HTMLMediaElement, take({ fadeInSec: 0.1 }), 0.8)
+    el.currentTime = 0.05
+    expect(el.volume).toBeCloseTo(0.8 * 0.5, 6)
+    el.play()
+    vi.advanceTimersByTime(30)
+    expect(el.volume).toBeCloseTo(0.8 * 0.8, 6)
   })
 })
 

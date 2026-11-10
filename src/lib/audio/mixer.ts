@@ -426,14 +426,48 @@ export function mixerWakeWait(src: string): Promise<void> | null {
 interface Unmixed {
   level: ClipLevel
   main: number
+  /** Steps the volume along a fade, while it is inside one. */
   timer: ReturnType<typeof setInterval> | null
+  /** Wakes it just before the next fade (review, Nov 9). */
+  wake: ReturnType<typeof setTimeout> | null
 }
 const unmixed = new WeakMap<HTMLMediaElement, Unmixed>()
-/** How often an unmixed element's volume is stepped along a fade. */
-const UNMIXED_FADE_STEP_MS = 40
+/**
+ * How often an unmixed element's volume is stepped while it is inside a fade.
+ * AQU-2471 (review, Nov 9): it was 40 ms, all the way through the take: a
+ * 20 ms de-click fade-in then sat at 0 for its first 40 ms — the first
+ * consonant gone — and jumped to full in one go. Every 10 ms inside a fade,
+ * and not at all outside one: a 100 ms fade moves in tenths, and a 20 ms one
+ * in halves, the finest a player's own volume can follow (through the mixer
+ * a fade is exact to the sample).
+ */
+const UNMIXED_FADE_STEP_MS = 10
+const UNMIXED_FADE_STEP_SEC = UNMIXED_FADE_STEP_MS / 1000
 
 function unmixedVolumeNow(el: HTMLMediaElement, u: Unmixed): number {
   return Math.max(0, Math.min(1, u.main * Math.min(1, levelAt(el.currentTime, u.level))))
+}
+
+/** Inside a fade at clip second `pos` — or one step short of one, so the
+ *  first step lands on the fade's start. */
+function inFade(pos: number, l: ClipLevel): boolean {
+  if (l.fadeInSec > 0 && pos >= l.startSec - UNMIXED_FADE_STEP_SEC && pos < l.startSec + l.fadeInSec) return true
+  if (l.fadeOutSec > 0 && l.endSec != null && pos >= l.endSec - l.fadeOutSec - UNMIXED_FADE_STEP_SEC && pos < l.endSec) return true
+  return false
+}
+
+/** Where the next fade begins after clip second `pos`; null when none is ahead. */
+function nextFadeSec(pos: number, l: ClipLevel): number | null {
+  if (l.fadeInSec > 0 && pos < l.startSec) return l.startSec
+  if (l.fadeOutSec > 0 && l.endSec != null && pos < l.endSec - l.fadeOutSec) return l.endSec - l.fadeOutSec
+  return null
+}
+
+function stopStepping(u: Unmixed): void {
+  if (u.timer != null) clearInterval(u.timer)
+  if (u.wake != null) clearTimeout(u.wake)
+  u.timer = null
+  u.wake = null
 }
 
 /**
@@ -441,11 +475,17 @@ function unmixedVolumeNow(el: HTMLMediaElement, u: Unmixed): number {
  * take's level (null = as recorded), kept up as it plays. A take with fades is
  * stepped along them while it plays; the stepping stops by itself when the
  * element pauses, ends or is let go.
+ *
+ * AQU-2471 (review, Nov 9): the level for where it is is set NOW, before it
+ * starts, so its first sample is at the fade's own starting level; it is then
+ * stepped every UNMIXED_FADE_STEP_MS inside a fade and left alone between them.
  */
 export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainVolume: number): void {
   if (routes.has(el)) return
   const main = Math.max(0, Math.min(1, mainVolume))
   if (!level) {
+    const had = unmixed.get(el)
+    if (had) stopStepping(had)
     unmixed.delete(el)
     el.volume = main
     return
@@ -457,25 +497,46 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainV
     el.volume = unmixedVolumeNow(el, had)
     return
   }
-  const u: Unmixed = { level, main, timer: null }
+  const u: Unmixed = { level, main, timer: null, wake: null }
   unmixed.set(el, u)
-  const apply = () => {
+  const apply = (): void => {
     // (Review, Nov 9): moved into the mixer since (`mixIfAwake`): its take
     // gain carries the level now, and the player stays at 1.
-    if (unmixed.get(el) !== u) return
+    if (unmixed.get(el) !== u) {
+      stopStepping(u)
+      return
+    }
     el.volume = unmixedVolumeNow(el, u)
-    if (u.timer != null || el.paused || el.ended || !(u.level.fadeInSec > 0 || u.level.fadeOutSec > 0)) return
-    u.timer = setInterval(() => {
-      if (el.paused || el.ended || unmixed.get(el) !== u) {
-        if (u.timer != null) clearInterval(u.timer)
-        u.timer = null
-        return
-      }
-      el.volume = unmixedVolumeNow(el, u)
-    }, UNMIXED_FADE_STEP_MS)
+    if (u.wake != null) clearTimeout(u.wake)
+    u.wake = null
+    if (el.paused || el.ended) {
+      stopStepping(u)
+      return
+    }
+    const pos = el.currentTime
+    if (inFade(pos, u.level)) {
+      u.timer ??= setInterval(() => {
+        if (el.paused || el.ended || unmixed.get(el) !== u) {
+          stopStepping(u)
+          return
+        }
+        el.volume = unmixedVolumeNow(el, u)
+        // Out of the fade: stop stepping, and wake for the next one.
+        if (!inFade(el.currentTime, u.level)) {
+          stopStepping(u)
+          apply()
+        }
+      }, UNMIXED_FADE_STEP_MS)
+      return
+    }
+    stopStepping(u)
+    const next = nextFadeSec(pos, u.level)
+    if (next == null) return
+    const inMs = ((next - pos) / (el.playbackRate || 1)) * 1000 - UNMIXED_FADE_STEP_MS
+    u.wake = setTimeout(apply, Math.max(1, inMs))
   }
   if (typeof el.addEventListener === "function") {
-    for (const ev of ["play", "playing", "seeked", "timeupdate"]) el.addEventListener(ev, apply)
+    for (const ev of ["play", "playing", "seeked", "timeupdate", "ratechange"]) el.addEventListener(ev, apply)
   }
   apply()
 }
@@ -495,7 +556,7 @@ export function mixIfAwake(el: HTMLMediaElement): boolean {
   if (!graph || graph.ctx.state !== "running") return false
   routeLater.delete(el)
   const u = unmixed.get(el)
-  if (u?.timer != null) clearInterval(u.timer)
+  if (u) stopStepping(u)
   unmixed.delete(el)
   return mixElement(el, later.trackKey, later.level)
 }

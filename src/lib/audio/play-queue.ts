@@ -1913,7 +1913,17 @@ function layerFire(l: ProgLayerRef, into: number): FirePlan {
 function progLayerInThisLine(l: ProgLayerRef): boolean {
   const slot = progCurrentSlot()
   if (!slot || progInTail()) return true
-  return l.startSec < slot.startSec + slot.slotLenSec - 0.001
+  const endSec = slot.startSec + slot.slotLenSec
+  if (l.startSec < endSec - 0.001) return true
+  // AQU-2501 (Sam, Nov 9): on the programme's clock the clock runs on through
+  // the line change, so a layer of the line that comes next — where it starts
+  // as this one ends — is timed on it exactly as that line's own take is,
+  // and the two start together. (Not across lines stepped over: there the
+  // programme jumps, and it comes in as its line opens.)
+  if (progClock?.base !== "audio") return false
+  const next = progNextPlayable(progIndex + 1)
+  const nextSlot = next >= 0 ? programme?.slots[next] : null
+  return Boolean(nextSlot && Math.abs(nextSlot.startSec - endSec) < 0.001 && l.startSec < nextSlot.startSec + nextSlot.slotLenSec - 0.001)
 }
 
 /** AQU-2471: is the layer `key` still placed at `startSec` in the programme? */
@@ -4370,7 +4380,20 @@ function startFromMemory(
   const clock = aheadOfSec != null && sounding
     ? entry.layer ? { sec: progLiveSec(), rate: progress.rate || 1 } : memoryAheadClock()
     : null
-  if (aheadOfSec != null && clock) {
+  // AQU-2501 (Sam, Nov 9): following the recordings a layer goes on the
+  // programme's clock: on the very sample its place gives it, or — that
+  // already gone by — joined where the programme is, never a beat behind it.
+  const onClock = entry.layer && plan.layer && sounding
+    ? progAudioAt(plan.layer.startSec + (plan.startAtClipSec - plan.layer.clipStartSec))
+    : null
+  if (onClock != null) {
+    const soonest = out.currentTime + SCHEDULE_AHEAD_SEC
+    if (onClock >= soonest) when = onClock
+    else {
+      clipSec += (soonest - onClock) * (progress.rate || 1)
+      when = soonest
+    }
+  } else if (aheadOfSec != null && clock) {
     const leadSec = (aheadOfSec - clock.sec) / (clock.rate || 1)
     if (leadSec > 0) when = out.currentTime + Math.min(leadSec, 1)
     else clipSec += -leadSec * (clock.rate || 1)
@@ -4389,7 +4412,7 @@ function startFromMemory(
     muted: !slotAudible(audibility, entry.slot),
   })
   if (!voice) return "unavailable"
-  entry.memory = { voice, plan, dueSec: when != null ? aheadOfSec : null }
+  entry.memory = { voice, plan, dueSec: when != null ? (aheadOfSec ?? (onClock != null ? plan.layer!.startSec : null)) : null }
   voice.onended = () => {
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "ended")

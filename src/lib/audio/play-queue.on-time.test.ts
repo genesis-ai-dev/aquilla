@@ -535,6 +535,25 @@ describe("everything else plays as before, now on time (AQU-2501)", () => {
     expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 4, 6), offset: 0 })
   })
 
+  it("a take on an added track and its line's own take start together, on the same sample", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 2, { layerAtMs: 0, layerSec: 1 }), bookLine("m3", 2)]), 0)
+    await settle()
+    await run(2.5)
+    const own = memStart("m2")!
+    const layer = memStart("m2x")!
+    expect(own).toEqual({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
+    expect(layer).toEqual({ when: expect.closeTo(own.when, 6), offset: 0 })
+  })
+
+  it("…and one placed into its line starts that far after the line's own take, to the sample", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 2, { layerAtMs: 300, layerSec: 1 }), bookLine("m3", 2)]), 0)
+    await settle()
+    await run(2.5)
+    const own = memStart("m2")!
+    const layer = memStart("m2x")!
+    expect(layer.when - own.when).toBeCloseTo(0.3, 6)
+  })
+
   it("a take from memory keeps its take volume and its mute", async () => {
     const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2)]
     ;(cells[1].attachments as Record<string, { gainDb?: number }>)["audio-m2-1700000000-main.wav"].gainDb = -6

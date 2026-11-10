@@ -333,8 +333,11 @@ describe("following the recordings, a clip on another track near a line change (
     await settle()
     el("b1").tick(1.96) // 90 ms before the effect, 40 ms before the line change
     await beat()
-    // Line 1 is still the line playing: the effect is not timed against its clock.
-    expect(everFor("b2")).toHaveLength(0)
+    // AQU-2501 (Sam, Nov 9): the programme's clock runs on through the line
+    // change, so the effect is handed to the mixer ahead, for its own sample —
+    // 90 ms from now, 50 ms after the line change.
+    expect(everFor("b2")).toHaveLength(1)
+    expect(everFor("b2")[0].started!.when).toBeCloseTo(ctx.currentTime + 0.09, 6)
     ctx.currentTime += 0.11 // the audio clock runs on while the line change is noticed
     el("b1").tick(2)
     await beat()
@@ -352,9 +355,13 @@ describe("following the recordings, a clip on another track near a line change (
     await settle()
     el("b1").tick(1.92) // inside the hand-over window of the effect's start
     await beat()
-    // Line 1 is still the line playing: nothing of line 2 has been started.
+    // AQU-2501 (Sam, Nov 9): line 1 is still the line playing, and the effect
+    // is handed to the mixer ahead for the line change's own sample, 80 ms
+    // from now — the moment line 2's own take is started at too.
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    expect(everFor("b2")).toHaveLength(0)
+    expect(everFor("b2")).toHaveLength(1)
+    expect(everFor("b2")[0].started!.when).toBeCloseTo(ctx.currentTime + 0.08, 6)
+    ctx.currentTime += 0.08 // AQU-2501: the audio clock runs on with the player
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })

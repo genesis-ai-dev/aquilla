@@ -812,6 +812,16 @@ describe("the list against Play, following the recordings", () => {
     expect(list.totalSec).toBe(8.5)
   })
 
+  // AQU-2488 (review finding 7, Nov 9): …and so does a take the last line was
+  // pulled back over: it rings on past the last line, and the file lasts
+  // until it ends (the writers size every file by the list's length).
+  it("a take the last line was pulled back over rings on past it: the file lasts until it ends", async () => {
+    const cells = [withTake(bookLine("v1"), { ms: 5000 }), withTake(bookLine("v2"), { ms: 1000, recordingsOffsetMs: -3000 })]
+    const list = await proveForReal(cells, [MAIN], {}, { driver: "programme" })
+    expect(list.totalSec).toBe(5)
+    expect(list.totalSec).toBe(playedProgramme(cells, {})!.programme.totalSec)
+  })
+
   it("only approved: a take short of approval is marked, and keeps the place Play plays it at", async () => {
     const list = await proveForReal(voicesAndMusic(), [MAIN, VOICE2, MUSIC], { onlyApproved: true, approvalsNeeded: 2 }, { driver: "programme" })
     expect(list.clips.filter((c) => !c.withheld).map((c) => c.cellId)).toEqual(["v2"])

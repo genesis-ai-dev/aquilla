@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { asHeardTracks, asHeardTracksFromCells, buildAsHeardList, exportTimingOf, splitAsHeardList, unapprovedLineIds } from "./list"
 import { playedProgramme } from "@/lib/timeline/programme"
-import { MAIN, MUSIC, VOICE2, bookLine, timedLine, withCutTake, withTake } from "./test-lines"
+import { MAIN, MUSIC, VOICE2, bookLine, sectionLine, timedLine, withCutTake, withTake } from "./test-lines"
 
 const book = () => [
   withTake(bookLine("v1", { context: "GEN 1:1" }), { ms: 2000, approvals: 2 }),
@@ -264,5 +264,36 @@ describe("one mix, split at its chapters", () => {
     const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN, MUSIC], lineIds: new Set(["v2"]) })
     expect(list.clips.map((c) => [c.cellId, c.slot, c.startSec])).toEqual([["v2", MUSIC.slot, 0], ["v2", MAIN.slot, 1]])
     expect(list.totalSec).toBe(3)
+  })
+})
+
+// AQU-2488 (review finding 7, Nov 9): rules no test held.
+describe("rules of the list nothing else holds", () => {
+  it("E5: a line voiced only on a second track is recorded, so the original never plays under it, in both timings", () => {
+    const cells = [
+      withTake(sectionLine("a", 0, 3), { ms: 2000, slot: VOICE2.slot }),
+      sectionLine("b", 3, 6),
+    ]
+    for (const timing of ["source", "recordings"] as const) {
+      const list = buildAsHeardList({ cells, timing, tracks: [MAIN, VOICE2], includeOriginal: true })
+      expect({ timing, originals: list.clips.filter((c) => c.original).map((c) => c.cellId) }).toEqual({ timing, originals: ["b"] })
+    }
+  })
+
+  it("…but a take on a track made a layer (music) is not a voice: the original still plays under it", () => {
+    const cells = [withTake(sectionLine("a", 0, 3), { ms: 2000, slot: MUSIC.slot })]
+    for (const timing of ["source", "recordings"] as const) {
+      const list = buildAsHeardList({ cells, timing, tracks: [MAIN, MUSIC], includeOriginal: true })
+      expect({ timing, originals: list.clips.filter((c) => c.original).map((c) => c.cellId) }).toEqual({ timing, originals: ["a"] })
+    }
+  })
+
+  it("a hidden first line of a shared recording does not swallow it: the next line carries it", () => {
+    const chapter = "frontier-audio://audio-range-1700000000-gen3.mp3"
+    const cells = ["v1", "v2", "v3"].map((id) => withTake(bookLine(id, id === "v1" ? ({ hidden: true } as Partial<CellData>) : {}), { ms: 9000, url: chapter }))
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
+    expect(list.clips.map((c) => [c.cellId, c.startSec, c.coversCellIds])).toEqual([["v2", 0, ["v2", "v3"]]])
+    const timed = [timedLine("v1", 0, 3, { hidden: true } as Partial<CellData>), timedLine("v2", 3, 6), timedLine("v3", 6, 9)].map((c) => withTake(c, { ms: 9000, url: chapter }))
+    expect(buildAsHeardList({ cells: timed, timing: "source", tracks: [MAIN] }).clips.map((c) => [c.cellId, c.startSec])).toEqual([["v2", 3]])
   })
 })

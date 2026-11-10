@@ -127,3 +127,19 @@ describe("a line known by its name", () => {
     expect(says("withoutRoom")).toBe("Nothing moves. Its take plays over Ruth 1:4's.")
   })
 })
+
+// Review (Nov 10), finding 12: in a right-to-left interface the explanation
+// opens under the choice's name, not under its radio button — start and end
+// spacing, never left and right.
+describe("right-to-left", () => {
+  it("the (i) and its explanation are spaced by start and end, not left and right", () => {
+    open(planShowLine({ cellId: "3", timing: "audioFirst", lines: drawn() }))
+    const text = screen.getByTestId("show-line-choice-makeRoom-info-text")
+    const toggle = screen.getByTestId("show-line-choice-makeRoom-info").parentElement!
+    for (const el of [text, toggle]) {
+      expect(el.className).not.toMatch(/(^|\s)(pl|pr|ml|mr)-/)
+    }
+    expect(text.className).toMatch(/(^|\s)ps-8(\s|$)/)
+    expect(toggle.className).toMatch(/(^|\s)pe-1(\s|$)/)
+  })
+})

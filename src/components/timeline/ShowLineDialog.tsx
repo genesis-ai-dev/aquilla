@@ -140,11 +140,11 @@ function ChoiceRow({ choice, selected, recorded, says }: {
             <span data-testid={`show-line-choice-${choice.id}-says`} className="text-xs text-muted-foreground">{says}</span>
           </ConflictOption>
         </div>
-        <span className="pt-2 pr-1">
+        <span className="pt-2 pe-1">
           <InfoToggle open={open} onToggle={toggle} label={t("editor.showLine.infoAria")} controls={id} testId={`show-line-choice-${choice.id}-info`} />
         </span>
       </div>
-      <InfoReveal open={open} id={id} testId={`show-line-choice-${choice.id}-info-text`} className="pl-8 pr-2 text-xs leading-snug text-muted-foreground">
+      <InfoReveal open={open} id={id} testId={`show-line-choice-${choice.id}-info-text`} className="ps-8 pe-2 text-xs leading-snug text-muted-foreground">
         {choiceInfo(t, choice.id, recorded)}
       </InfoReveal>
     </div>

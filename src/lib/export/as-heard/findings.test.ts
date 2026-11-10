@@ -54,14 +54,33 @@ const sermon = (): CellData[] => [
 const sermonAudio = { [rec("A")]: { sec: 3, level: 0.1 }, [rec("B")]: { sec: 3, level: 0.2 }, [rec("D")]: { sec: 1, level: 0.4 } }
 
 describe("dev-io 2: By character on a file that follows its recordings", () => {
-  it("lays the takes where Play plays them: A at 0–3, B at 3.5–6.5, nothing talking over anything", async () => {
+  // AQU-2488 (review finding 9, Nov 9): with the options the By character
+  // button really passes (ExportDialog: the cells, the file's timing and
+  // tracks, the approval choice, the cast names, the file's name, progress —
+  // and no "keep lines with nothing to play"), so the stem is what a person
+  // gets: the unrecorded C closed up, as Play with "Skip lines with nothing
+  // to play" on (the default).
+  it("lays the takes where Play plays them: A at 0–3, B at 3.5–6.5, D at 6.5, nothing talking over anything", async () => {
+    const result = await exportAudioByCharacter({
+      cells: sermon(), timing: "recordings", tracks: [MAIN],
+      onlyApproved: false, approvalsNeeded: 1,
+      resolveName: () => null, settings: undefined, langCode: "ar", fileBase: "sermon",
+      onProgress: () => {},
+      ...io(sermonAudio),
+    })
+    const files = await unzip(result.blob)
+    const stem = files.get("sermon_ar_NO_CHARACTER.wav")!
+    expect((await wavSamples(stem)).seconds).toBeCloseTo(7.5, 4)
+    // 2.75 s: only A (it used to be A and B together). 3.25 s: the pause. 7 s: D.
+    expect(await levels(stem, [1, 2.75, 3.25, 5, 7])).toEqual([0.1, 0.1, 0, 0.2, 0.4])
+  })
+
+  it("…and with the \"keep as silence\" option (no button passes it yet), C keeps its time: 9.5 s", async () => {
     const result = await exportAudioByCharacter({
       cells: sermon(), settings: undefined, langCode: "ar", timing: "recordings", tracks: [MAIN], keepSilentLines: true, ...io(sermonAudio),
     })
-    const files = await unzip(result.blob)
-    const stem = files.get("ar_NO_CHARACTER.wav")!
+    const stem = (await unzip(result.blob)).get("ar_NO_CHARACTER.wav")!
     expect((await wavSamples(stem)).seconds).toBeCloseTo(9.5, 4)
-    // 2.75 s: only A (it used to be A and B together). 3.25 s: the pause. 9 s: D.
     expect(await levels(stem, [1, 2.75, 3.25, 5, 7.5, 9])).toEqual([0.1, 0.1, 0, 0.2, 0, 0.4])
   })
 })
@@ -82,7 +101,12 @@ describe("dev-io 3: every piece of a cut take", () => {
 
   it("the organization's export holds both pieces in one file, and writes each as its own clip", async () => {
     const one = await assembleAudioEntries({ cells: episode(), settings: undefined, fileSlug: "ep1", langCode: "sw", mode: "file-clip", timing: "source", ...io(audio) })
-    expect((await wavSamples(one.entries.find((e) => e.name.endsWith(".wav"))!.data)).seconds).toBeCloseTo(14, 4)
+    const joined = one.entries.find((e) => e.name.endsWith(".wav"))!.data
+    expect((await wavSamples(joined)).seconds).toBeCloseTo(14, 4)
+    // AQU-2488 (review finding 9, Nov 9): the length alone would hold with the
+    // second piece missing (a whole file lasts to its last line's end). Both
+    // pieces sound, each at its place, with the cut's gap silent between.
+    expect(await levels(joined, [10.5, 11.25, 11.75, 12.5, 13.5])).toEqual([0.1, 0.2, 0, 0.3, 0.4])
     const clips = await assembleAudioEntries({ cells: episode(), settings: undefined, fileSlug: "ep1", langCode: "sw", mode: "separate-clips", timing: "source", ...io(audio) })
     const wavs = clips.entries.filter((e) => e.name.endsWith(".wav"))
     expect(wavs).toHaveLength(2)
@@ -102,7 +126,10 @@ describe("dev-io 4: a chapter uploaded as one recording", () => {
 })
 
 describe("dev-io 14: a long book by chapter", () => {
-  it("lets each decoded take go once it is written, and says how much it held", async () => {
+  // AQU-2488 (review finding 9, Nov 9): this counts DECODED audio only, in the
+  // writer's own accounting (`peakPcmBytes`). It is not the tab's memory: the
+  // stored bytes of recordings fetched ahead are not in it.
+  it("lets each decoded take go once it is written (counting decoded audio only, not the tab's memory)", async () => {
     const cells = Array.from({ length: 60 }, (_, i) => withTake(bookLine(`v${i}`, { context: `GEN 1:${i + 1}`, group: `GEN 1:${i + 1}` }), { ms: 10_000 }))
     const recordings = Object.fromEntries(cells.map((c) => [rec(c.id), { sec: 10, level: 0.2 }]))
     const result = await exportAudioByChapter({ cells, timing: "recordings", tracks: [MAIN], ...io(recordings) })

@@ -66,6 +66,7 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
       connections: [] as string[],
       guard: null as null | { attack: ReturnType<typeof param> },
       sources: [] as { buffer: { data: Float32Array; duration: number } | null; startedAt: number | null }[],
+      shapers: [] as { curve: Float32Array | null; oversample: string }[],
     }
     const node = (name: string) => ({ name, gain: param(1), connect: (to: { name?: string }) => made.connections.push(`${name}→${to.name ?? "?"}`) })
     const ctx = {
@@ -75,6 +76,11 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
       destination: { name: "out" },
       resume: () => Promise.resolve(),
       createGain: () => node("gain"),
+      createWaveShaper: () => {
+        const s = { ...node("shaper"), curve: null as Float32Array | null, oversample: "none" }
+        made.shapers.push(s)
+        return s
+      },
       createDynamicsCompressor: () => {
         const g = { ...node("guard"), threshold: param(0), knee: param(0), ratio: param(0), attack: param(0), release: param(0) }
         made.guard = g
@@ -123,6 +129,32 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
     mixerInput()
     mixerInput("recording")
     expect(made.sources).toHaveLength(1)
+  })
+
+  // AQU-2471 (review, Nov 9), finding 7: while the guard settles its attack is
+  // slow, so a sound over full scale in that window went out as it came (2.13
+  // for a sound at twice full scale, in the offline render); and even settled,
+  // the guard lets 1.03–1.07 through. Nothing may ever leave above full scale.
+  it("its last stage is a plain hard limit at full scale, after the guard: nothing leaves above it", () => {
+    const made = fakeContext(5)
+    mixerInput()
+    // The guard feeds the limit, and only the limit feeds the output.
+    expect(made.connections).toContain("guard→shaper")
+    expect(made.connections.filter((c) => c.endsWith("→out"))).toEqual(["shaper→out"])
+    const [limit] = made.shapers
+    expect(limit.oversample).toBe("none")
+    // What a WaveShaperNode does with its curve, as the Web Audio spec states it.
+    const shape = (curve: Float32Array, x: number): number => {
+      const v = ((curve.length - 1) / 2) * (x + 1)
+      if (v <= 0) return curve[0]
+      if (v >= curve.length - 1) return curve[curve.length - 1]
+      const k = Math.floor(v)
+      const f = v - k
+      return (1 - f) * curve[k] + f * curve[k + 1]
+    }
+    for (const [x, y] of [[2, 1], [-3, -1], [1.07, 1], [-1.03, -1], [1, 1], [0.5, 0.5], [-0.25, -0.25], [0.001, 0.001], [0, 0]]) {
+      expect(shape(limit.curve!, x)).toBeCloseTo(y, 6)
+    }
   })
 })
 

@@ -2,7 +2,7 @@
 // phase 1b reuses it to even out takes). Built on the ONE long-lived output
 // context (output-context.ts says why there is only one):
 //
-//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ hard limit ─▶ out
 //
 // Why a graph at all: an <audio> element's `volume` can only turn a take DOWN
 // (it stops at 1), iPhone and iPad ignore it entirely, and a fade has to land
@@ -86,6 +86,41 @@ const GUARD_SETTLE_SEC = 0.15
 const GUARD_SETTLING_ATTACK_SEC = 1
 
 /**
+ * AQU-2471 (review, Nov 9): the mixer's LAST stage, after the peak guard and
+ * always on: a plain hard limit at full scale. Nothing ever leaves the mixer
+ * above it.
+ *
+ * The guard alone did not promise that. While it settles (`settleGuard`) its
+ * attack is slow, so a sound over full scale in that window went out as it
+ * came — 2.13 for a sound at twice full scale, in the offline render of this
+ * mixer — and settled it still lets 1.03 to 1.07 through. The guard stays the
+ * thing that holds a loud passage down smoothly; this only catches what gets
+ * past it, so it is silent in ordinary playback (the same render: the first
+ * clip still starts at full level, and nothing over full scale goes out).
+ *
+ * The slow-attack window is still needed with it: the same render with the
+ * guard fed silence from the moment it is made but no slow attack faded a clip
+ * that started with the mixer (0.29 of its level in its first 10 ms, 0.58 for
+ * one 20 ms later). So both stay.
+ *
+ * A WaveShaperNode does exactly this with a two-point curve: inside ±1 the
+ * curve is the straight line from −1 to 1 (the sound as it is), and the spec
+ * holds anything past either end at that end. No oversampling: it adds no
+ * delay. A context without one plays unlimited, as before.
+ */
+function hardLimit(ctx: AudioContext): WaveShaperNode | null {
+  if (typeof ctx.createWaveShaper !== "function") return null
+  try {
+    const limit = ctx.createWaveShaper()
+    limit.curve = new Float32Array([-1, 1])
+    limit.oversample = "none"
+    return limit
+  } catch {
+    return null
+  }
+}
+
+/**
  * AQU-2471 (browser pass, Nov 9): the first clip after a quiet stretch faded in
  * — its first 10 ms at 32% of its level, a tenth of a second to reach full.
  *
@@ -149,12 +184,16 @@ function ensureGraph(): Graph | null {
   }
   const master = ctx.createGain()
   master.gain.value = masterVolume
+  // AQU-2471 (review, Nov 9): …and after it, always, the hard limit.
+  const limit = hardLimit(ctx)
+  const out: AudioNode = limit ?? ctx.destination
+  if (limit) limit.connect(ctx.destination)
   if (guard) {
     master.connect(guard)
-    guard.connect(ctx.destination)
+    guard.connect(out)
     settleGuard(ctx, guard)
   } else {
-    master.connect(ctx.destination)
+    master.connect(out)
   }
   graph = { ctx, master, guard, tracks: new Map() }
   return graph

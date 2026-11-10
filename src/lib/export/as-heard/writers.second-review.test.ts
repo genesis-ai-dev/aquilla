@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest"
 import JSZip from "jszip"
 import { exportAudioByChapter } from "@/lib/export/audio-chapter"
+import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
+import { encodeWavPcm16, quantisePcm16 } from "@/lib/audio/wav-encode"
 import { guardedLevel } from "./peak-guard"
 import { buildAsHeardList } from "./list"
 import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
@@ -29,6 +31,8 @@ async function pcm16(blob: Blob): Promise<Int16Array> {
   throw new Error("no data chunk")
 }
 
+/** Byte for byte (a failing `toEqual` on a whole WAV takes minutes to print). */
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 const loudest = (samples: Int16Array) => samples.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
 /** What the guard holds a steady level to, as a 16-bit sample (rounded up). */
 const heldTo = (level: number) => Math.ceil(guardedLevel(level) * 32767) + 1
@@ -86,5 +90,82 @@ describe("finding 4: a file loud from its very first sample is limited from that
     expect(loudest(samples.subarray(0, 600))).toBeLessThanOrEqual(heldTo(raised))
     expect(loudest(samples)).toBeLessThan(32767)
     expect(samples.length).toBe(RATE)
+  })
+})
+
+describe("finding 5: a stem, a one-voice chapter file and a raised Clip are the recordings unless their own sound would pass full scale", () => {
+  const io = (recordings: Parameters<typeof fakeAudio>[0]) => {
+    const audio = fakeAudio(recordings)
+    return { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
+  }
+  const zipped = async (blob: Blob) => {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    return {
+      wav: async (name: string) => pcm16(new Blob([(await zip.file(name)!.async("uint8array")) as BlobPart])),
+      text: async (name: string) => zip.file(name)!.async("string"),
+      bytes: async (name: string) => zip.file(name)!.async("uint8array"),
+      names: Object.keys(zip.files),
+    }
+  }
+  const atLevel = (level: number) => quantisePcm16(Math.fround(level))
+
+  it("the reviewer's probe: one take at 0.95, alone, is its stem bit for bit (the Mix is still guarded, as Play is)", async () => {
+    const cells = [withTake(timedLine("a", 0, 1), { ms: 1000 })]
+    const recordings = { [rec("a")]: { sec: 1, level: 0.95 } }
+    const result = await exportAudioByCharacter({ cells, settings: undefined, timing: "source", tracks: [MAIN], fileBase: "ep", langCode: "en", ...io(recordings) })
+    const zip = await zipped(result.blob)
+    const stem = await zip.wav("ep_en_NO_CHARACTER.wav")
+    const recorded = new Uint8Array(await encodeWavPcm16(new Float32Array(RATE).fill(0.95), RATE).arrayBuffer())
+    expect(sameBytes(await zip.bytes("ep_en_NO_CHARACTER.wav"), recorded)).toBe(true)
+    expect(stem[0]).toBe(31129)
+    // Nothing in its list says it was turned down.
+    expect(await zip.text("manifest.csv")).not.toMatch(/full scale/)
+    // The Mix of the same line still goes through Play's guard.
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    const mix = await writeMix(list, { io: io(recordings), tracks: [MAIN], name: "m" })
+    expect((await pcm16(mix.entries[0].data))[RATE / 2]).toBeLessThan(31129)
+  })
+
+  it("two overlapping loud takes in one stem are guarded from where they would pass full scale, and the list says so", async () => {
+    const cells = [withTake(timedLine("a", 0, 2), { ms: 2000 }), withTake(timedLine("b", 1, 3), { ms: 2000 })]
+    const recordings = { [rec("a")]: { sec: 2, level: 0.95 }, [rec("b")]: { sec: 2, level: 0.3 } }
+    const result = await exportAudioByCharacter({ cells, settings: undefined, timing: "source", tracks: [MAIN], fileBase: "ep", langCode: "en", ...io(recordings) })
+    const zip = await zipped(result.blob)
+    const stem = await zip.wav("ep_en_NO_CHARACTER.wav")
+    // Before the overlap it is the recording, hot as it is.
+    expect(stem[RATE / 2]).toBe(31129)
+    // Where they sum to 1.25 it is held to Play's curve, never clipped.
+    expect(loudest(stem)).toBeLessThan(32767)
+    expect(stem[Math.round(1.5 * RATE)]).toBeLessThanOrEqual(heldTo(1.25))
+    expect(stem.length).toBe(3 * RATE)
+    // Every row in that stem says it was turned down, and from when.
+    const rows = (await zip.text("manifest.csv")).trim().split("\n").slice(1)
+    expect(rows).toHaveLength(2)
+    for (const row of rows) expect(row).toMatch(/turned down from 00:00:00\.99\d on, where its sound would pass full scale/)
+  })
+
+  it("a By chapter file of one voice is its recordings; one of two voices is guarded as the Mix is", async () => {
+    const cells = [
+      withTake(bookLine("v1", { context: "GEN 1:1", group: "GEN 1:1" }), { ms: 1000 }),
+      withTake(bookLine("v2", { context: "GEN 2:1", group: "GEN 2:1" }), { ms: 1000 }),
+      withTake(bookLine("v3", { context: "GEN 2:2", group: "GEN 2:2" }), { ms: 1000 }),
+    ]
+    const recordings = { [rec("v1")]: { sec: 1, level: 0.95 }, [rec("v2")]: { sec: 1, level: 0.95 }, [rec("v3")]: { sec: 1, level: 0.95 } }
+    // Chapter 2 has two characters in it.
+    const characterOf = (cell: { id: string }) => (cell.id === "v3" ? { key: "JESUS", name: "JESUS" } : { key: "NARRATOR", name: "NARRATOR" })
+    const result = await exportAudioByChapter({ cells, timing: "recordings", tracks: [MAIN], characterOf, ...io(recordings) })
+    const zip = await zipped(result.blob)
+    const one = await zip.wav("GEN_1.wav")
+    expect([...new Set(one)]).toEqual([31129])
+    const two = await zip.wav("GEN_2.wav")
+    expect(two[RATE / 2]).toBeLessThan(31129)
+  })
+
+  it("a Clip raised by 1.5 dB that stays under full scale is written as raised, untouched", async () => {
+    const cells = [withTake(timedLine("a", 10, 11), { ms: 1000, gainDb: 1.5 })]
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    const out = await writeClips(list, { io: io({ [rec("a")]: { sec: 1, level: 0.8 } }), tracks: [MAIN], as: "encoded" })
+    const samples = await pcm16(out.entries[0].data)
+    expect([...new Set(samples)]).toEqual([atLevel(Math.fround(0.8) * 10 ** (1.5 / 20))])
   })
 })

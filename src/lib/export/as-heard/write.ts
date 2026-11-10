@@ -120,6 +120,27 @@ export function sharedNote(lineNumber: number): string {
   return `recorded together with line ${lineNumber}: its sound is in this file`
 }
 
+/** AQU-2488 (second review, Nov 9): the note on every row of a stem, a
+ *  one-voice chapter file or a raised Clip that went through the peak guard
+ *  because its own sound would pass full scale. */
+export function limitedNote(fromSec: number): string {
+  return `turned down from ${timecode(fromSec)} on, where its sound would pass full scale`
+}
+
+/** Two notes on one row, in the order given. */
+export function joinNotes(...notes: readonly string[]): string {
+  return notes.filter((n) => n !== "").join("; ")
+}
+
+/** Each row in a file the guard turned down says so. */
+function withLimitNotes(rows: ManifestRow[], limitedFrom: ReadonlyMap<string, number>): ManifestRow[] {
+  if (limitedFrom.size === 0) return rows
+  return rows.map((r) => {
+    const from = r.file ? limitedFrom.get(r.file) : undefined
+    return from == null ? r : { ...r, note: joinNotes(r.note, limitedNote(from)) }
+  })
+}
+
 const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFinite(sec) ? null : Math.round(Math.max(0, sec) * 1000) / 1000)
 
 /**
@@ -270,6 +291,11 @@ interface WriteContext {
   /** Claims an entry's name for the whole export (`uniqueEntryNames`), when
    *  several writers write into one zip. */
   claim?: (name: string) => string
+  /** AQU-2488 (second review, Nov 9): Mix only. A file that holds one voice
+   *  (By chapter's files) is that voice's recordings, like a stem: guarded
+   *  only where its own sound would pass full scale. Absent: guarded as Play
+   *  is, always. */
+  oneVoiceAsRecorded?: boolean
 }
 
 function trackNameOf(ctx: WriteContext): (clip: AsHeardClip) => string {
@@ -363,12 +389,21 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   // files (a split Mix's parts share one claim).
   const name = (ctx.claim ?? uniqueEntryNames())(`${ctx.name}.${extensionOf(format)}`)
   let data: Blob | null = null
+  const limitedFrom = new Map<string, number>()
   // Nothing to write when every recording is withheld for want of approval.
   if (list.clips.some((c) => !c.withheld)) {
     // AQU-2488 (review, Nov 9): through Play's peak guard, as Play's own mix
     // is, so a loud passage is limited, not clipped.
-    data = await encodeAudioFile({ format, limit: true, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
-      mixInto(toMixClips(list), total, store, write, { onClip: tick, signal: ctx.io.signal }),
+    // AQU-2488 (second review, Nov 9): …except a file of one voice, asked
+    // for as its recordings (By chapter): that is guarded only where its own
+    // sound would pass full scale, and its rows say so.
+    const asRecorded = ctx.oneVoiceAsRecorded === true && voicesIn(list, ctx) <= 1
+    data = await encodeAudioFile(
+      {
+        format, limit: asRecorded ? "over-full-scale" : true, signal: ctx.io.signal, codecs: ctx.codecs,
+        ...(asRecorded ? { onLimited: (from: number) => limitedFrom.set(name, from) } : {}),
+      },
+      (write) => mixInto(toMixClips(list), total, store, write, { onClip: tick, signal: ctx.io.signal }),
     )
   } else {
     list.clips.forEach(() => tick())
@@ -376,7 +411,8 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   const done = summary(list, store)
   // …or when none of them could be read.
   const entries = data && done.written > 0 ? [{ name, data }] : []
-  return { entries, rows: rowsFor(list, ctx, () => (entries.length > 0 ? name : ""), store), totalSec: list.totalSec, ...done }
+  const rows = rowsFor(list, ctx, () => (entries.length > 0 ? name : ""), store)
+  return { entries, rows: withLimitNotes(rows, limitedFrom), totalSec: list.totalSec, ...done }
 }
 
 // ── Stems ───────────────────────────────────────────────────────────────────
@@ -440,6 +476,13 @@ export function longestClosedUpStemSec(list: AsHeardList, tracks: readonly AsHea
   )
 }
 
+/** AQU-2488 (second review, Nov 9): how many voices a file holds — the
+ *  stems it would make per character (a second voice, a music track and the
+ *  original each count as one), among what it writes. */
+function voicesIn(list: AsHeardList, ctx: WriteContext): number {
+  return stemsOf(list, ctx, "character").filter((stem) => stem.clips.some((i) => !list.clips[i].withheld)).length
+}
+
 export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOptions): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io)
@@ -451,6 +494,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const entries: AsHeardEntry[] = []
   const fileOfClip = new Map<number, string>()
   const placeOfClip = new Map<number, { startSec: number; endSec: number }>()
+  const limitedFrom = new Map<string, number>()
   for (const stem of stemsOf(list, ctx, ctx.by)) {
     throwIfAborted(ctx.io.signal)
     const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${extensionOf(format)}`)
@@ -463,7 +507,16 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
     }
     // AQU-2488 (review, Nov 9): each stem through Play's peak guard, so an
     // overlap or a raised take within it is limited, not clipped.
-    const data = await encodeAudioFile({ format, limit: true, signal: ctx.io.signal, codecs: ctx.codecs }, async (write) => {
+    // AQU-2488 (second review, Nov 9): …only where its own sound would pass
+    // full scale. A stem is a voice's recordings, handed to a studio to mix:
+    // a take recorded hot (a narrator normalised to -0.3 dBFS) is no longer
+    // turned down when nothing is over it. Where something would pass full
+    // scale, the guard works from 6 ms before that moment to the stem's end,
+    // and every row of the stem says so. (Decided as the stem is written, in
+    // one pass: nothing is mixed twice or held whole.)
+    const data = await encodeAudioFile({
+      format, limit: "over-full-scale", onLimited: (from) => limitedFrom.set(name, from), signal: ctx.io.signal, codecs: ctx.codecs,
+    }, async (write) => {
       if (!ctx.closeUpSilence) {
         await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
         return
@@ -496,7 +549,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
     store,
     ctx.closeUpSilence ? (_clip, i) => placeOfClip.get(i) ?? { startSec: 0, endSec: 0 } : heardPlace(store, list.totalSec),
   )
-  return { entries, rows, totalSec: list.totalSec, ...summary(list, store) }
+  return { entries, rows: withLimitNotes(rows, limitedFrom), totalSec: list.totalSec, ...summary(list, store) }
 }
 
 // ── Clips ───────────────────────────────────────────────────────────────────
@@ -544,6 +597,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   }
 
   const clipOrder = list.clips.map((_c, i) => i)
+  const limitedClip = new Map<number, number>()
+  const limitedFrom = new Map<string, number>()
   for (const [i, clip] of list.clips.entries()) {
     throwIfAborted(ctx.io.signal)
     if (clip.withheld) {
@@ -605,9 +660,14 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
         // AQU-2488 (review, Nov 9): a take whose volume was raised goes
         // through Play's peak guard; one at its recorded level (or turned
         // down) cannot pass full scale and is written as recorded.
-        const limit = (clip.gainDb ?? 0) > 0
-        data = await encodeAudioFile({ format, stamp, limit, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
-          streamClip(ready, write, ctx.io.signal),
+        // AQU-2488 (second review, Nov 9): …and a raised one only where the
+        // raise takes it past full scale; its row says so.
+        data = await encodeAudioFile(
+          {
+            format, stamp, limit: (clip.gainDb ?? 0) > 0 ? "over-full-scale" : false,
+            onLimited: (from) => limitedClip.set(i, from), signal: ctx.io.signal, codecs: ctx.codecs,
+          },
+          (write) => streamClip(ready, write, ctx.io.signal),
         )
         shape = { sampleRate: format.sampleRate, channels: format.channels, lengthSec: ready.samples / TARGET_RATE, copied: false }
       }
@@ -616,6 +676,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     if (data) {
       const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
       fileOfClip.set(i, name)
+      const limitedAt = limitedClip.get(i)
+      if (limitedAt != null) limitedFrom.set(name, limitedAt)
       entries.push({ name, data })
       files.push({
         path: name,
@@ -641,6 +703,6 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   }
   // A clip's file is the whole of what was cut: never stopped by the end of the list.
   const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))
-  return { entries, rows, files, totalSec: list.totalSec, ...summary(list, store) }
+  return { entries, rows: withLimitNotes(rows, limitedFrom), files, totalSec: list.totalSec, ...summary(list, store) }
 }
 

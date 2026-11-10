@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest"
 import JSZip from "jszip"
 import { exportAudioByCharacter, type ExportAudioArgs } from "./audio-by-character"
 import { MANIFEST_NAME } from "./as-heard/write"
-import { guardedLevel } from "./as-heard/peak-guard"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 
@@ -27,9 +26,10 @@ const RATE = 48000
 
 /** One second of full-scale tone, so its position is unmistakable. */
 const oneSecond = () => new Float32Array(RATE).fill(1)
-/** That tone in a stem: AQU-2488 (review, Nov 9), every stem goes through
- *  Play's peak guard, which holds full scale to Play's curve. */
-const HEARD = Math.round(guardedLevel(1) * 32767)
+/** That tone in a stem. AQU-2488 (second review, Nov 9): a stem is its
+ *  recordings unless its own sound would pass full scale, and full scale
+ *  itself does not, so the tone is written as recorded. */
+const HEARD = 32767
 
 /** A line with a one-second take on the main track. */
 const timed = (id: string, startTime: number, endTime: number, ext = "wav") =>

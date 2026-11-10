@@ -105,8 +105,17 @@ export interface EncodeArgs {
   /** Where the file sits on the export's clock. WAV only: an M4A gets none. */
   stamp?: BroadcastStamp
   /** AQU-2488 (review, Nov 9): put the file through Play's peak guard
-   *  (./peak-guard) on its way to the encoder. */
-  limit?: boolean
+   *  (./peak-guard) on its way to the encoder.
+   *
+   *  AQU-2488 (second review, Nov 9): "over-full-scale" leaves the file as it
+   *  is unless its own sound would pass full scale: up to 6 ms before the
+   *  first sample that would, it is handed on bit for bit; from there the
+   *  guard works as for `true`. A stem, a one-voice chapter file and a raised
+   *  Clip are guarded this way; a Mix, as Play is, always. */
+  limit?: boolean | "over-full-scale"
+  /** Told where the guard first turned the file down, in seconds from its
+   *  start, when it did. */
+  onLimited?: (fromSec: number) => void
   signal?: AbortSignal
   /** For tests: stand-ins for the browser's AAC encoder. */
   codecs?: AudioCodecs | null
@@ -132,7 +141,7 @@ export async function encodeAudioFile(
   // the middle of a long write.
   const onAbort = (): void => encoder.abort()
   signal?.addEventListener("abort", onAbort)
-  const guard = args.limit ? new PeakGuard(TARGET_RATE) : null
+  const guard = args.limit ? new PeakGuard(TARGET_RATE, args.limit === "over-full-scale" ? { armAbove: 1 } : {}) : null
   try {
     await render(async (chunk) => {
       if (signal?.aborted) throw abortReason(signal)
@@ -143,6 +152,7 @@ export async function encodeAudioFile(
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
     await encoder.close()
+    if (guard?.firstLowered != null) args.onLimited?.(guard.firstLowered / TARGET_RATE)
   } catch (err) {
     encoder.abort()
     // A cancel is a cancel, whatever the encoder was doing when it came.

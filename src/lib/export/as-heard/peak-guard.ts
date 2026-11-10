@@ -64,6 +64,18 @@ export function guardedLevel(level: number): number {
   return Math.sign(level) * threshold * (a / threshold) ** (1 / PEAK_GUARD.ratio)
 }
 
+export interface PeakGuardOptions {
+  /**
+   * AQU-2488 (second review, Nov 9): stay out of the way until the material
+   * would pass this level (full scale is 1). Until then every sample is handed
+   * back exactly as it came, whatever its level; from the first sample over
+   * it to the end of the file the guard works as it always does (from 6 ms
+   * before that sample, which is how far it looks ahead). Absent: it works
+   * from the first sample, as Play's guard does.
+   */
+  armAbove?: number
+}
+
 /**
  * A streaming peak guard. Feed it a file's samples in pieces of any size; it
  * hands back as many as it can (it holds the last 6 ms to look ahead), and
@@ -93,10 +105,17 @@ export class PeakGuard {
   private next = 0
   /** Outputs still to drop: those of the silence the guard was primed with. */
   private skip = 0
+  /** Outputs handed back so far: the file's samples, from 0. */
+  private produced = 0
+  /** Does it look at levels yet (`PeakGuardOptions.armAbove`)? */
+  private armed: boolean
+  private readonly armAbove: number
   /** The most it ever took off, as a gain (1 = never acted). */
   lowestGain = 1
+  /** The first sample of the file it turned down, if it turned any down. */
+  firstLowered: number | null = null
 
-  constructor(sampleRate = 48_000) {
+  constructor(sampleRate = 48_000, opts: PeakGuardOptions = {}) {
     this.window = Math.max(1, Math.round(PEAK_GUARD.lookAheadSec * sampleRate))
     this.delay = this.window - 1
     this.threshold = 10 ** (PEAK_GUARD.thresholdDb / 20)
@@ -107,6 +126,8 @@ export class PeakGuard {
     this.dqGain = new Float64Array(this.window + 1)
     this.ramp = new Float64Array(this.window).fill(1)
     this.rampSum = this.window
+    this.armed = opts.armAbove == null
+    this.armAbove = opts.armAbove ?? Infinity
     // AQU-2488 (second review, Nov 9): AS IF SILENCE CAME BEFORE THE FILE.
     // The gain at a sample is the average of the gains asked for over the 6 ms
     // before it; at the start of a file there were none, so a file loud from
@@ -126,22 +147,36 @@ export class PeakGuard {
     return this.lowestGain < 1
   }
 
+  /** Sample `k` asks for its gain on Play's curve, if it is over the threshold. */
+  private admit(k: number, value: number): void {
+    const level = value < 0 ? -value : value
+    // (Written so that a NaN, from a bad decode, asks for nothing.)
+    if (!(level > this.threshold)) return
+    // Play's curve: 1 dB out for every `ratio` dB in, above the threshold.
+    const gain = Math.pow(level / this.threshold, -this.slope)
+    const size = this.window + 1
+    while (this.dqLength > 0 && this.dqGain[(this.dqHead + this.dqLength - 1) % size] >= gain) this.dqLength--
+    const slot = (this.dqHead + this.dqLength) % size
+    this.dqIndex[slot] = k
+    this.dqGain[slot] = gain
+    this.dqLength++
+  }
+
+  /** Start looking at levels: the samples still in the look-ahead, which went
+   *  in unlooked-at, are looked at now, so the gain comes down ahead of the
+   *  loud one as it always does. */
+  private arm(): void {
+    this.armed = true
+    for (let k = Math.max(0, this.next - this.delay); k < this.next; k++) this.admit(k, this.hist[k % this.window])
+  }
+
   /** One input; writes the output it makes (if any) into `out` at `at`. */
   private step(value: number, out: Float32Array, at: number): boolean {
     const w = this.window
     const k = this.next++
     this.hist[k % w] = value
-    const level = value < 0 ? -value : value
-    if (level > this.threshold) {
-      // Play's curve: 1 dB out for every `ratio` dB in, above the threshold.
-      const gain = Math.pow(level / this.threshold, -this.slope)
-      const size = w + 1
-      while (this.dqLength > 0 && this.dqGain[(this.dqHead + this.dqLength - 1) % size] >= gain) this.dqLength--
-      const slot = (this.dqHead + this.dqLength) % size
-      this.dqIndex[slot] = k
-      this.dqGain[slot] = gain
-      this.dqLength++
-    }
+    if (!this.armed && (value > this.armAbove || value < -this.armAbove)) this.arm()
+    if (this.armed) this.admit(k, value)
     const m = k - this.delay
     if (m < 0) return false
     // The lowest gain any sample in the next `window` asks for.
@@ -170,6 +205,8 @@ export class PeakGuard {
       return false
     }
     if (gain < this.lowestGain) this.lowestGain = gain
+    if (gain < 1 && this.firstLowered == null) this.firstLowered = this.produced
+    this.produced++
     const y = this.hist[slot] * gain
     // The last safety: full scale.
     out[at] = y > 1 ? 1 : y < -1 ? -1 : y
@@ -182,7 +219,8 @@ export class PeakGuard {
     let n = 0
     if (this.idle() && this.quiet(input)) {
       // Nothing lowered and nothing loud coming: the piece passes through as
-      // it is, only delayed by the look-ahead (a stem's long silences).
+      // it is, only delayed by the look-ahead (a stem's long silences; a
+      // guard not yet armed, until something would pass full scale).
       const w = this.window
       for (let i = 0; i < input.length; i++) {
         const k = this.next++
@@ -190,7 +228,10 @@ export class PeakGuard {
         const m = k - this.delay
         if (m < 0) continue
         if (this.skip > 0) this.skip--
-        else out[n++] = this.hist[m % w]
+        else {
+          out[n++] = this.hist[m % w]
+          this.produced++
+        }
       }
     } else {
       for (let i = 0; i < input.length; i++) if (this.step(input[i], out, n)) n++
@@ -202,8 +243,10 @@ export class PeakGuard {
     return this.dqLength === 0 && this.held === 1 && this.rampNotUnity === 0
   }
 
+  /** Nothing in `input` the guard would look at: nothing over the threshold,
+   *  or (not yet armed) nothing over the level that arms it. */
   private quiet(input: Float32Array): boolean {
-    const t = this.threshold
+    const t = this.armed ? this.threshold : this.armAbove
     for (let i = 0; i < input.length; i++) {
       const v = input[i]
       if (v > t || v < -t) return false

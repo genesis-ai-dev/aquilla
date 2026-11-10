@@ -18,7 +18,7 @@ import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
-  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, hasNotExported, longestClosedUpStemSec, manifestCsv, notExportedCsv, sharedNote,
+  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, hasNotExported, joinNotes, longestClosedUpStemSec, manifestCsv, notExportedCsv, sharedNote,
   writeClips, writeMix, writeStems,
   type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestRow, type StemOptions,
 } from "./write"
@@ -45,6 +45,10 @@ export type AsHeardShape =
       /** Split into one file per part (a file's chapters): each its own lines,
        *  each starting at 0:00. Absent: one file. */
       parts?: readonly { name: string; lineIds: ReadonlySet<string> }[]
+      /** AQU-2488 (second review, Nov 9): a file of one voice is that
+       *  voice's recordings (By chapter): guarded only where its own sound
+       *  would pass full scale (`WriteContext.oneVoiceAsRecorded`). */
+      oneVoiceAsRecorded?: boolean
     }
   | ({ shape: "stems" } & StemOptions)
   | ({ shape: "clips" } & ClipOptions)
@@ -225,7 +229,9 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
       throwIfAborted(io.signal)
       // A part nothing is recorded in is not written as a file of silence.
       if (list.clips.length === 0) continue
-      add(await writeMix(list, { ...ctx, claim, name: shape.parts ? shape.parts[i].name : shape.name, onProgress: progressFor(list) }))
+      add(await writeMix(list, {
+        ...ctx, claim, name: shape.parts ? shape.parts[i].name : shape.name, oneVoiceAsRecorded: shape.oneVoiceAsRecorded, onProgress: progressFor(list),
+      }))
     }
     if (lists.length > 1) {
       // Counted once each, as the recordings they are, however many files a
@@ -285,7 +291,7 @@ function everyRecordedLine(rows: readonly ManifestRow[], whole: AsHeardList, arg
       out.push({
         ...row,
         line: line.lineNumber, reference: line.reference, character: line.character.name, lineId: line.cellId, approved,
-        note: row.file ? sharedNote(lineOf.get(row.lineId)?.lineNumber ?? row.line) : row.note,
+        note: row.file ? joinNotes(sharedNote(lineOf.get(row.lineId)?.lineNumber ?? row.line), row.note) : row.note,
       })
     }
   }

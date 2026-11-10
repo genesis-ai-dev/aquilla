@@ -8,8 +8,8 @@ import { PeakGuard, guardedLevel } from "./peak-guard"
 const RATE = 48_000
 
 /** Run samples through a guard in pieces of `piece`, and flush. */
-function guard(input: Float32Array, piece = 4096): { out: Float32Array; lowestGain: number } {
-  const g = new PeakGuard(RATE)
+function guard(input: Float32Array, piece = 4096, opts: { armAbove?: number } = {}): { out: Float32Array; lowestGain: number; firstLowered: number | null } {
+  const g = new PeakGuard(RATE, opts)
   const parts: Float32Array[] = []
   for (let at = 0; at < input.length; at += piece) parts.push(g.process(input.subarray(at, at + piece)).slice())
   parts.push(g.flush().slice())
@@ -19,7 +19,7 @@ function guard(input: Float32Array, piece = 4096): { out: Float32Array; lowestGa
     out.set(p, at)
     at += p.length
   }
-  return { out, lowestGain: g.lowestGain }
+  return { out, lowestGain: g.lowestGain, firstLowered: g.firstLowered }
 }
 
 const sine = (amplitude: number, sec: number, hz = 220) =>
@@ -61,6 +61,22 @@ describe("PeakGuard", () => {
     const lowered = 1 - guardedLevel(1.2) / 1.2
     expect(after(100)).toBeCloseTo(0.5 * (1 - lowered * Math.exp(-1)), 2)
     expect(out[RATE * 3 - 1]).toBe(Math.fround(0.5))
+  })
+
+  it("armed only above full scale (AQU-2488, second review): hot material passes bit for bit, and the guard works from 6 ms before the first sample over", () => {
+    const hot = new Float32Array(RATE * 2).fill(0.95)
+    hot.fill(1.3, RATE, RATE + RATE / 10)
+    const { out, firstLowered } = guard(hot, 1000, { armAbove: 1 })
+    expect(out.length).toBe(hot.length)
+    // Everything before the 6 ms look-ahead is exactly as it came, at -0.45 dBFS.
+    expect(out.subarray(0, RATE - 287)).toEqual(hot.subarray(0, RATE - 287))
+    expect(firstLowered).toBe(RATE - 287)
+    let loudest = 0
+    for (const v of out) loudest = Math.max(loudest, Math.abs(v))
+    expect(loudest).toBeLessThan(1)
+    // Never armed: nothing at or under full scale is touched.
+    const level = new Float32Array(RATE).fill(1)
+    expect(guard(level, 777, { armAbove: 1 })).toMatchObject({ out: level, lowestGain: 1, firstLowered: null })
   })
 
   it("the same in any size of piece", () => {

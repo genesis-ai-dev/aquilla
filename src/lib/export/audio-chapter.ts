@@ -274,9 +274,12 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
     },
     // One part that is every line of the file is the whole file: following
     // the source it starts at 0:00 of the file's clock, like any other mix.
+    // AQU-2488 (second review, Nov 9): a chapter of one voice is that
+    // voice's recordings, guarded only where its own sound would pass full
+    // scale; a chapter of several voices is guarded as Play's mix is.
     parts.length === 1 && parts[0].cellIds.length === args.cells.length
-      ? { shape: "mix", name: chapterFileStem(parts[0]) }
-      : { shape: "mix", name: "stitched", parts: parts.map((p) => ({ name: chapterFileStem(p), lineIds: new Set(p.cellIds) })) },
+      ? { shape: "mix", name: chapterFileStem(parts[0]), oneVoiceAsRecorded: true }
+      : { shape: "mix", name: "stitched", oneVoiceAsRecorded: true, parts: parts.map((p) => ({ name: chapterFileStem(p), lineIds: new Set(p.cellIds) })) },
   )
   // AQU-2488 (review, Nov 9): a recording on a line with no time, in a file
   // that follows its source, is a recording the file holds, with no place.

@@ -14207,11 +14207,15 @@ export function ProjectWorkspace() {
         hasVideo: Boolean(activeFile?.coreMediaUrl),
         isSubtitleFile,
         hasAudioCues: audioCueSibling !== null,
-        // AQU-2497 (review, Nov 9): by the app's Scripture-content check, not
-        // its sidebar folder.
-        isScripture: isScriptureBook({ type: activeFile?.type, hasScriptureContent: activeFile?.hasScriptureContent }),
+        // AQU-2497 (review, Nov 9): by the app's Scripture-content check or a
+        // partner's Bible-edition import profile, not its sidebar folder.
+        isScripture: isScriptureBook({
+          type: activeFile?.type,
+          hasScriptureContent: activeFile?.hasScriptureContent,
+          importProfile: activeFile?.importProfile,
+        }),
       }),
-    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.hasScriptureContent, isSubtitleFile, audioCueSibling],
+    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.hasScriptureContent, activeFile?.importProfile, isSubtitleFile, audioCueSibling],
   )
   // AQU-2343: any file whose film panel shows starts from the film shares.
   const filmShown = showVideoPane && Boolean(activeFile?.coreMediaUrl)

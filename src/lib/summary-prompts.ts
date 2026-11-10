@@ -8,7 +8,7 @@
  * (Key Meaning / Important Insights / Application / Translation Notes).
  */
 
-import { fileHasSections, type FileType } from "@/lib/parsers/types"
+import { isScriptureBook } from "@/components/timeline/media-layout-start"
 
 const STRUCTURE = [
   "- Key Meaning — what this passage means",
@@ -38,24 +38,22 @@ export interface BibleSummaryTarget {
 
 /**
  * The Summarize book/chapter offer for the open file, or null for a file that
- * is not a Bible book. A "Bible file" is one the app's Scripture-content check
- * counts (`fileHasSections`: a USFM, eBible, helloao or Codex book, or an
- * import whose lines carry verse addresses), or one whose focused cell has a
- * canonical ref.
+ * is not a Bible book. A "Bible file" is a scripture book by the media view's
+ * own check (`isScriptureBook`: a USFM, eBible, helloao or Codex book, an
+ * import whose lines carry verse addresses, or a partner's Bible edition by
+ * its import profile, such as a Biblica study Bible volume), or one whose
+ * focused cell has a canonical ref.
  *
  * AQU-2497 (review, Nov 9): never by its `corpusMarker`, which is where the
  * sidebar keeps the folder a file sits in: a sermon VTT in "Series 1" was
- * offered "Summarize book". The same check as the media view's starting
- * layout (`isScriptureBook`).
+ * offered "Summarize book".
  */
 export function bibleSummaryFor(
-  file: { name: string; type: string; hasScriptureContent?: boolean } | null | undefined,
+  file: { name: string; type: string; hasScriptureContent?: boolean; importProfile?: string | null } | null | undefined,
   focusedCellCanonicalRef: string | null,
 ): BibleSummaryTarget | null {
   if (!file) return null
-  const isScripture =
-    fileHasSections({ type: file.type as FileType, hasScriptureContent: file.hasScriptureContent }) ||
-    Boolean(focusedCellCanonicalRef)
+  const isScripture = isScriptureBook(file) || Boolean(focusedCellCanonicalRef)
   if (!isScripture) return null
   const chapterRef = focusedCellCanonicalRef ? focusedCellCanonicalRef.split(":")[0].trim() : null
   return { bookName: file.name, chapterRef }

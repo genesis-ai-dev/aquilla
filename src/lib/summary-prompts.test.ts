@@ -43,6 +43,14 @@ describe("bibleSummaryFor", () => {
     expect(bibleSummaryFor(notes, null)).toBeNull()
   })
 
+  // AQU-2497 (review, Nov 9): a Biblica Bible edition is offered it by its
+  // import profile (the partner's own test, scripture-book.test.ts); an
+  // ordinary IDML file is not, whichever folder it sits in.
+  it("offers nothing for an ordinary IDML file", () => {
+    const brochure = { name: "Spring brochure", type: "idml", importProfile: "builtin:idml-roundtrip", corpusMarker: "Treasure Hunt Bible" }
+    expect(bibleSummaryFor(brochure, null)).toBeNull()
+  })
+
   it("offers the book for a migrated Codex book with no folder, before any verse is focused", () => {
     expect(bibleSummaryFor({ name: "GEN", type: "codex" }, null)).toEqual({ bookName: "GEN", chapterRef: null })
   })

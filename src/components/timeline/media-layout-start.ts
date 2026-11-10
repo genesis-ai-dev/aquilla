@@ -9,6 +9,7 @@
 // workspace.
 
 import { fileHasSections, type FileType } from "@/lib/parsers/types"
+import { isPartnerBibleEditionProfile } from "@/lib/partners/registry"
 import { TIMELINE_PANE_DEFAULT_HEIGHT } from "./timeline-pane-layout"
 import { VIDEO_PANE_DEFAULT_WIDTH } from "./video-pane-layout"
 
@@ -32,10 +33,21 @@ export interface MediaFileKindInput {
  * spreadsheet or custom format shaped like scripture). Never by its
  * `corpusMarker`: that is where the sidebar keeps the folder a file sits in,
  * so a sermon VTT dragged into "Series 1" opened as a scripture book.
+ *
+ * AQU-2497 (review, Nov 9): also a partner's Bible edition, by the import
+ * profile its importer stamped (a Biblica study Bible or Treasure Hunt Bible
+ * volume): its lines carry places in the InDesign document, not verse
+ * addresses, so the Scripture-content check never counts it, and before
+ * AQU-2497 only its folder did. An ordinary IDML file has the generic profile.
  */
-export function isScriptureBook(file: { type?: string | null; hasScriptureContent?: boolean } | null | undefined): boolean {
+export function isScriptureBook(
+  file: { type?: string | null; hasScriptureContent?: boolean; importProfile?: string | null } | null | undefined,
+): boolean {
   if (file?.type == null) return false
-  return fileHasSections({ type: file.type as FileType, hasScriptureContent: file.hasScriptureContent })
+  return (
+    fileHasSections({ type: file.type as FileType, hasScriptureContent: file.hasScriptureContent }) ||
+    isPartnerBibleEditionProfile(file.importProfile)
+  )
 }
 
 export function mediaFileKind(input: MediaFileKindInput): MediaFileKind {

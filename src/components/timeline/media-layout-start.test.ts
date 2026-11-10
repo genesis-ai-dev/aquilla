@@ -50,10 +50,12 @@ describe("isScriptureBook", () => {
       const inAFolder = { type, corpusMarker: "Series 1" }
       expect(isScriptureBook(inAFolder)).toBe(false)
     }
-    // A Biblica edition: its folder is "Treasure Hunt Bible", and its lines
-    // carry places in the IDML document, not verse addresses.
-    const biblica = { type: "idml", corpusMarker: "Treasure Hunt Bible", importProfile: "builtin:biblica-treasure-hunt" }
-    expect(isScriptureBook(biblica)).toBe(false)
+    // An ordinary IDML file, even in a folder named like a Biblica edition's.
+    // (A Biblica Bible edition does count, by its import profile: that is the
+    // partner's own test, src/partner-integrations/biblica/__tests__/scripture-book.test.ts.)
+    const brochure = { type: "idml", corpusMarker: "Treasure Hunt Bible", importProfile: "builtin:idml-roundtrip" }
+    expect(isScriptureBook(brochure)).toBe(false)
+    expect(isScriptureBook({ type: "idml" })).toBe(false)
     expect(isScriptureBook(undefined)).toBe(false)
     expect(isScriptureBook(null)).toBe(false)
     expect(kind({ isScripture: isScriptureBook({ type: "vtt" }) })).toBe("plain")

@@ -411,10 +411,19 @@ import {
  *     cell 1 it looks like that cell's own take.
  *
  * So a take qualifies only when it is seeded with its OWN cell's id AND no
- * other cell in the file carries the same object. Legacy ids that predate the
- * seeding convention fail the first test and are simply left alone: a chip
- * that keeps its guessed width is a far better outcome than one measured
- * wrong and unfixable.
+ * other cell in the file carries the same object. An id seeded with any
+ * other id is left alone: a chip that keeps its guessed width is a far better
+ * outcome than one measured wrong and unfixable.
+ *
+ * AQU-2498 (review, Nov 9): except an id that carries no seed at all. A take
+ * migrated from Codex keeps Codex's file name (`audio-<time>-<random>`, no
+ * line in it), and since AQU-2411 it is the line's own take everywhere else
+ * (own-take.ts): it draws on the timeline, plays and counts. One that came
+ * without a length was never offered here, so it stayed at a guessed width
+ * and could not be trimmed or cut. It qualifies like a take seeded with its
+ * line, unless it is marked the source recording; carried by one line only,
+ * it cannot be the shared source clip either (the same stand-in for a line's
+ * kind that `isOwnSelection` uses when only the file's audio is known).
  */
 export function attachmentNeedsMeasure(
   fileId: string,
@@ -429,8 +438,14 @@ export function attachmentNeedsMeasure(
   // event behind the first. Retrying the attach is the only thing that helps.
   if (att.syncFailed) return false
   if (audioIdSeededWith(att.audioId, fileId)) return false
-  if (!audioIdSeededWith(att.audioId, cellId)) return false
+  if (!audioIdSeededWith(att.audioId, cellId) && (carriesASeed(att.audioId) || att.role === "source")) return false
   return !isSharedAcrossCells(att.audioId)
+}
+
+/** Built the way `buildAudioId` builds one: `audio-{seed}-{timestamp}-{random}`,
+ *  with its extension or without. A Codex take's `audio-<time>-<random>` is not. */
+function carriesASeed(audioId: string): boolean {
+  return /^audio-.+-\d+-[a-z0-9]+(?:\.[a-z0-9]+)?$/i.test(audioId)
 }
 
 export interface MeasureTarget {

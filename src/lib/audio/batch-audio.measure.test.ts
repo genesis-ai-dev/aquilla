@@ -83,6 +83,8 @@ const MEASURED_TAKE = att({ audioId: "audio-c1-1700000000-take2", durationMs: 20
 // The combined "voice together" clip: ONE object seeded with the first chosen
 // cell's id, attached untrimmed to c1 AND c2.
 const COMBINED = att({ audioId: "audio-c1-1700000000-combined", slot: "generatedVoice" })
+// A take migrated from Codex before Oct 2025: Codex's own name, no line in it.
+const CODEX_TAKE = att({ audioId: "audio-1719100000000-k3j9x2m1p" })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -110,9 +112,23 @@ describe("attachmentNeedsMeasure", () => {
 
   it("never counts a foreign-seeded clip — an unmeasurable id is left alone", () => {
     // On c2 the combined clip looks like an ordinary take; the seeding test is
-    // what catches it. Same guard protects ids predating the convention: a
-    // guessed-width chip beats a wrong, unfixable duration.
+    // what catches it: a guessed-width chip beats a wrong, unfixable duration.
     expect(attachmentNeedsMeasure(FILE_ID, "c2", COMBINED, notShared)).toBe(false)
+    // …even once it is the only line left holding it, its object name and all.
+    expect(attachmentNeedsMeasure(FILE_ID, "c2", { ...COMBINED, audioId: `${COMBINED.audioId}.webm` }, notShared)).toBe(false)
+  })
+
+  // AQU-2498 (review, Nov 9): a take migrated from Codex keeps Codex's file
+  // name as its id (`audio-<time>-<random>`, no line in it). AQU-2411 made it
+  // the line's own take everywhere else (own-take.ts), so it now draws on the
+  // timeline, but the measure banner counted none of them: one that came
+  // without a length stayed at a guessed width, and could not be trimmed or cut.
+  it("counts a Codex take, whose id carries no line, as the line's own", () => {
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_TAKE, notShared)).toBe(true)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_TAKE, audioId: `${CODEX_TAKE.audioId}.wav` }, notShared)).toBe(true)
+    // …but never one marked the source recording, or carried by several lines.
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", { ...CODEX_TAKE, role: "source" }, notShared)).toBe(false)
+    expect(attachmentNeedsMeasure(FILE_ID, "c1", CODEX_TAKE, (id) => id === CODEX_TAKE.audioId)).toBe(false)
   })
 
   it("skips takes that already know their length or are still saving", () => {
@@ -132,6 +148,21 @@ describe("takesNeedingMeasure", () => {
     expect(targets.map((t) => `${t.cellId}:${t.att.audioId}`).sort()).toEqual([
       "c1:audio-c1-1700000000-take1",
       "c3:audio-c3-1700000000-gen",
+    ])
+  })
+
+  it("offers the Codex takes that came without a length, on every line that has one (AQU-2498)", () => {
+    const other = att({ audioId: "audio-1719100000123-q8w7e6r5t" })
+    const targets = takesNeedingMeasure(
+      FILE_ID,
+      new Map([
+        ["c1", entry(CODEX_TAKE)],
+        ["c2", entry(other, { ...att({ audioId: "audio-1719100000456-z1x2c3v4b" }), durationMs: 1500 })],
+      ]),
+    )
+    expect(targets.map((t) => `${t.cellId}:${t.att.audioId}`).sort()).toEqual([
+      "c1:audio-1719100000000-k3j9x2m1p",
+      "c2:audio-1719100000123-q8w7e6r5t",
     ])
   })
 

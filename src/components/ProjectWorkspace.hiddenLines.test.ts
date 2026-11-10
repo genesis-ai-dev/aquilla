@@ -153,3 +153,14 @@ describe("the lead's marker (AQU-2503, drawing 6)", () => {
     has("onShowHiddenLine={handleShowHiddenLine}")
   })
 })
+
+// Review (Nov 10), finding 2: the queue and the film's driver stop a take, or
+// move on, only for a line that became HIDDEN — the workspace tells them which
+// lines are, so a re-read or any other change to the lists never reads as
+// "these lines are gone".
+describe("the hidden lines are published to playback (review, finding 2)", () => {
+  it("publishes the open file's hidden lines, and its heard lines', to the queue", () => {
+    has("[...legacyCells, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join(\"\\u0000\")")
+    has("setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split(\"\\u0000\") : []))")
+  })
+})

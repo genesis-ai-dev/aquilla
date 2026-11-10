@@ -6767,10 +6767,7 @@ export function updateQueueCells(cells: CellData[]): void {
     // FORTIFY: a single-cell snapshot (a line's own play button) must NOT be
     // clobbered with the full file list — that made "play this line" march on
     // through the rest of the file and mislabel the now-playing line.
-    if (!activeContext.snapshot) {
-      activeContext.cells = cells
-      stopTakesOfLinesGone(cells)
-    }
+    if (!activeContext.snapshot) activeContext.cells = cells
   }
   // A missing-clip badge lives only as long as its cell still points at the
   // same dead clip — a new take/generation/deletion clears it here.
@@ -6852,7 +6849,9 @@ export function updateQueueCells(cells: CellData[]): void {
     if (idx >= 0) {
       currentIndex = idx
       currentTrim = masterWindowForCell(cells[idx])
-    } else if (state.kind !== "loading") {
+    } else if (state.kind !== "loading" && hiddenLineIds.has(anchorCellId)) {
+      // AQU-2503: only for a line that was HIDDEN — any other change keeps
+      // the queue as it was before AQU-2503 (review, Nov 10, finding 2).
       reanchorByTime(cells)
     }
   }
@@ -6880,20 +6879,39 @@ export function updateQueueCells(cells: CellData[]): void {
 }
 
 /**
- * AQU-2503 (Sam, Nov 9): a take whose line has left the list — hidden, or
- * removed, by someone else while it sounds — stops now, rather than playing
- * on to its end over whatever comes next. Under the queue and under a film
- * alike (`updateExternalDubCells`).
+ * AQU-2503 (Sam, Nov 9): THE LINES OF THE OPEN FILE THAT ARE HIDDEN, published
+ * by the workspace (the queue and the film's driver are handed no hidden
+ * line, so they cannot tell a hidden line from one that is not in a list for
+ * any other reason). When a line becomes hidden while it plays — by this
+ * person or another — its take stops now, rather than playing on to its end
+ * over whatever comes next, under the queue and under a film alike; and when
+ * it is the queue's line, the queue moves on (`updateQueueCells`).
+ *
+ * Review (Nov 10), finding 2: ONLY a line that became hidden. A take was
+ * stopped whenever its line was missing from a new list, and a cue file's
+ * re-read hands the film's driver an empty list while it reads — so every
+ * re-read cut every voice. A file with nothing hidden now plays exactly as
+ * before AQU-2503.
  */
-function stopTakesOfLinesGone(cells: readonly CellData[]): void {
-  if (overlayPool.length === 0) return
-  const ids = new Set(cells.map((c) => c.id))
-  for (const entry of [...overlayPool]) if (!ids.has(entry.cellId)) removeOverlayEntry(entry)
+let hiddenLineIds: ReadonlySet<string> = new Set()
+
+export function setQueueHiddenLines(ids: ReadonlySet<string>): void {
+  const newly = [...ids].filter((id) => !hiddenLineIds.has(id))
+  hiddenLineIds = new Set(ids)
+  if (newly.length === 0) return
+  const gone = new Set(newly)
+  for (const entry of [...overlayPool]) if (gone.has(entry.cellId)) removeOverlayEntry(entry)
+  // The queue's own line was hidden: it moves on now, whichever came first —
+  // this, or the bar handing it the lines without that line.
+  const ctx = activeContext
+  if (!externalDubs && ctx && !ctx.snapshot && "cellId" in state && state.cellId != null && gone.has(state.cellId)) {
+    updateQueueCells(ctx.cells.filter((c) => !gone.has(c.id)))
+  }
 }
 
 /**
  * AQU-2503 (Sam, Nov 9): following the source with a recording, the line
- * playing has left the list (hidden or removed by someone else). Its time is
+ * playing was hidden (by this person or someone else). Its time is
  * a gap now, as after a Remove: the recording plays on through it, and the
  * line the recording is in by time (`findCellAtTime`: in a gap, the line
  * after it) becomes the line playing. Before, the queue kept its old index
@@ -6966,7 +6984,6 @@ export function stopExternalDubs(): void {
 export function updateExternalDubCells(cells: CellData[]): void {
   if (!externalDubs || !activeContext) return
   activeContext = { ...activeContext, cells }
-  stopTakesOfLinesGone(cells) // AQU-2503: a hidden line's take stops now
   externalDubs.restock = true
   // AQU-2471 (review, Nov 9): the clips waiting in memory for their start are
   // planned again now — the timer that hands one to the mixer can come round

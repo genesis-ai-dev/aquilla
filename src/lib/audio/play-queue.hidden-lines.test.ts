@@ -33,6 +33,7 @@ import {
   tickExternalDubs,
   updateExternalDubCells,
   updateQueueCells,
+  setQueueHiddenLines,
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
@@ -272,9 +273,19 @@ describe("Play all from the bottom bar", () => {
 // AQU-2503 (Sam, Nov 9): a hidden line is gone from the media side, so the
 // workspace hands the queue and the film's driver no hidden line — and when
 // someone else hides a line while it plays, it leaves the list mid-play.
-describe("someone else hides a line while it plays (AQU-2503)", () => {
+describe.each(["barFirst", "hiddenFirst"] as const)("someone else hides a line while it plays (AQU-2503, %s)", (which) => {
+  beforeEach(() => { order = which })
   /** Where the take players of `name` stand: none sounding once it stopped. */
   const sounding = (name: string) => players(name).filter((a) => !a.paused && a.src !== "")
+  /** What the app does when a line is hidden: the bar hands the queue the
+   *  new list, and the workspace publishes which lines are hidden — in either
+   *  order (a child's effect runs before its parent's). */
+  let order: "barFirst" | "hiddenFirst" = "barFirst"
+  const hideWhilePlaying = (lines: CellData[], hiddenId: string) => {
+    if (order === "barFirst") { updateQueueCells(lines); setQueueHiddenLines(new Set([hiddenId])) }
+    else { setQueueHiddenLines(new Set([hiddenId])); updateQueueCells(lines) }
+  }
+  afterEach(() => setQueueHiddenLines(new Set()))
 
   it("following the source with a recording: the queue re-anchors on the line the recording is in by time, and the recording plays on", async () => {
     const s1 = line("s1", 0, 5, { source: true }), s2 = line("s2", 5, 10, { source: true }), s3 = line("s3", 10, 15, { source: true })
@@ -288,7 +299,7 @@ describe("someone else hides a line while it plays (AQU-2503)", () => {
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
     // s2 is hidden by someone else: its time is a gap now, which reports the
     // next line as playing (as after a Remove) while the recording plays on.
-    updateQueueCells([s1, s3])
+    hideWhilePlaying([s1, s3], "s2")
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s3" })
     expect(FakeAudio.instances.find((a) => a.src === CLIP)).toBe(clip)
@@ -308,7 +319,7 @@ describe("someone else hides a line while it plays (AQU-2503)", () => {
     clip.tick(5.01)
     await settle()
     expect(sounding("take-s2")).toHaveLength(1)
-    updateQueueCells([s1, s3])
+    hideWhilePlaying([s1, s3], "s2")
     await settle()
     expect(sounding("take-s2")).toHaveLength(0)
     expect(clip.paused).toBe(false)
@@ -323,6 +334,7 @@ describe("someone else hides a line while it plays (AQU-2503)", () => {
     await settle()
     expect(sounding("take-a")).toHaveLength(1)
     updateExternalDubCells([b])
+    setQueueHiddenLines(new Set(["a"]))
     tickExternalDubs(2.3)
     await settle()
     expect(sounding("take-a")).toHaveLength(0)
@@ -338,9 +350,75 @@ describe("someone else hides a line while it plays (AQU-2503)", () => {
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
     expect(sounding("take-v2")).toHaveLength(1)
-    updateQueueCells([v1, v3])
+    hideWhilePlaying([v1, v3], "v2")
     await settle()
     expect(getQueueState()).toMatchObject({ cellId: "v3" })
     expect(sounding("take-v2")).toHaveLength(0)
+  })
+})
+
+// Review (Nov 10), finding 2: on a file with NOTHING hidden, playback is what
+// it was before AQU-2503. A cue file's re-read (dragging a heard line,
+// importing characters) hands the film's driver an empty list while it reads;
+// a collaborator's edit hands it the same lines changed; a file switch hands
+// it another file's lines. None of these may cut a voice that is sounding.
+// (These use only what the queue had before AQU-2503, so they run unchanged
+// against it.)
+describe("a file with nothing hidden plays as it did before (review, finding 2)", () => {
+  const sounding = (name: string) => players(name).filter((a) => !a.paused && a.src !== "")
+  const filmPlaying = async (cells: CellData[]) => {
+    startExternalDubs(ctxFor(cells))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(1)
+    tickExternalDubs(2.05)
+    await settle()
+  }
+
+  it("under a film, a cue file's re-read does not cut the voice that is sounding", async () => {
+    const a = line("a", 2, 6), b = line("b", 7, 11)
+    await filmPlaying([a, b])
+    const voice = sounding("take-a")
+    expect(voice).toHaveLength(1)
+    updateExternalDubCells([])
+    tickExternalDubs(2.3)
+    updateExternalDubCells([a, b])
+    tickExternalDubs(2.6)
+    await settle()
+    expect(sounding("take-a")).toEqual(voice)
+    expect(players("take-a")).toHaveLength(1)
+  })
+
+  it("under a film, a collaborator's edit to the lines does not cut it either", async () => {
+    const a = line("a", 2, 6), b = line("b", 7, 11)
+    await filmPlaying([a, b])
+    const voice = sounding("take-a")
+    updateExternalDubCells([a, { ...b, startTime: 7.5 } as CellData])
+    tickExternalDubs(2.3)
+    await settle()
+    expect(sounding("take-a")).toEqual(voice)
+  })
+
+  it("under a film, a file switch does not cut it either", async () => {
+    const a = line("a", 2, 6), b = line("b", 7, 11)
+    await filmPlaying([a, b])
+    const voice = sounding("take-a")
+    updateExternalDubCells([{ ...line("x", 0, 3), fileId: "f2" } as CellData])
+    await settle()
+    expect(sounding("take-a")).toEqual(voice)
+  })
+
+  it("under a recording, the queue keeps its line and its take across a collaborator's edit", async () => {
+    const s1 = line("s1", 0, 5, { source: true }), s2 = line("s2", 5, 10, { source: true })
+    startQueue(ctxFor([s1, s2]), 0)
+    await settle()
+    const clip = FakeAudio.instances.find((a) => a.src === CLIP)!
+    clip.tick(5.01)
+    await settle()
+    const voice = sounding("take-s2")
+    expect(voice).toHaveLength(1)
+    updateQueueCells([s1, { ...s2, translated: "edited" } as CellData])
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
+    expect(sounding("take-s2")).toEqual(voice)
   })
 })

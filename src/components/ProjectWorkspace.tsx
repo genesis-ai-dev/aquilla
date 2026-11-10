@@ -220,7 +220,7 @@ import { publishProjectApplied } from "@/lib/tools/project-applied-bus"
 import { CloneVoiceModalHost } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
-  setQueueTargetSlots, setQueueLayerTrackSlots, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
+  setQueueTargetSlots, setQueueLayerTrackSlots, setQueueHiddenLines, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
   hasAnyPlayableAudio, onQueueRanOut, stopQueue } from "@/lib/audio/play-queue"
 import {
   chapterOfCell, nextPlayableChapter, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
@@ -13546,6 +13546,17 @@ export function ProjectWorkspace() {
     () => (mediaPlainCells === legacyCells ? audioMergedCells : mergeCellsWithAudio(legacyCells, workspaceAudioByCellId)),
     [mediaPlainCells, legacyCells, audioMergedCells, workspaceAudioByCellId],
   )
+  // AQU-2503: …and playback is told which lines are hidden, so a take whose
+  // line becomes hidden while it plays stops at once, and the queue moves on
+  // from it. Review (Nov 10), finding 2: only those lines — a list that merely
+  // lacks a line for a moment (a cue file's re-read) changes nothing.
+  const hiddenLineKey = useMemo(
+    () => [...legacyCells, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join("\u0000"),
+    [legacyCells, audioCueCellsAll],
+  )
+  useEffect(() => {
+    setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split("\u0000") : []))
+  }, [hiddenLineKey])
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
   const cloneVoiceCells = useMemo(

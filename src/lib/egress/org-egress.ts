@@ -34,6 +34,7 @@ import {
 import { computeOptionsHash } from "./options-hash"
 import { readEgressCache, writeEgressCache } from "./export-cache"
 import {
+  LinesReadOnce,
   audioListingKey,
   buildProjectExport,
   egressSlug,
@@ -272,6 +273,11 @@ async function runWithPacker(
         selection.files.map((f) => f.id),
       )
 
+      // AQU-2488 (third review, Nov 10): when the cache is asked, the lines its
+      // probe reads are handed to the build (bounded: `LinesReadOnce`), so a
+      // project that is rebuilt reads its lines once, not twice.
+      const probing = args.options.useCache && !cacheBypassed
+      const linesRead = probing ? new LinesReadOnce() : undefined
       const buildDeps: BuildProjectExportDeps = {
         jwt: args.jwt,
         getToken,
@@ -285,6 +291,7 @@ async function runWithPacker(
         approvalsNeeded: audioValidationRequirementOf(settings?.settings, settings?.orgValidationCountAudio),
         audioListings: audioListings ?? undefined,
         ...(deps.loadCellFiles ? { loadCellFiles: deps.loadCellFiles } : {}),
+        ...(linesRead ? { linesRead } : {}),
         signal: args.signal,
         onProgress: (phase, done, total) =>
           progress({ phase, projectName: selection.projectName, projectIndex: i, done, total }),
@@ -299,7 +306,7 @@ async function runWithPacker(
       // replay the zip from before. Asked only when a cached zip could be
       // replayed.
       let freshnessKey = ""
-      if (args.options.useCache && !cacheBypassed) {
+      if (probing) {
         freshnessKey = await combineFreshness([...keyParts, await inputsDigest({ ...selection, files: exportable }, args.options, buildDeps)])
         const cached = await readCache(selection.projectId)
         if (
@@ -311,6 +318,8 @@ async function runWithPacker(
           cached.username === args.username
         ) {
           // Replay the cached per-project zip into the org zip verbatim.
+          // (The lines read for the key are not needed: let go.)
+          linesRead?.clear()
           const cachedEntries = await packer.unpack(await cached.zipBlob.arrayBuffer())
           for (const entry of cachedEntries) {
             pushOrgEntry(`${projectSlug}/${entry.path}`, entry.data)
@@ -333,6 +342,8 @@ async function runWithPacker(
         args.options,
         { ...buildDeps, freshnessKey },
       )
+      // Whatever the build did not take (nothing, normally) is let go.
+      linesRead?.clear()
       // Stored under the digest of what THIS build read, so an edit made
       // between the probe and the build is never stored under the older key.
       if (built != null) {

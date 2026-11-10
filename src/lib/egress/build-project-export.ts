@@ -103,7 +103,62 @@ export interface BuildProjectExportDeps {
   exportDocxFn?: SidecarInjector
   exportPptxFn?: SidecarInjector
   exportIdmlFn?: SidecarInjector
+  /** AQU-2488 (third review, Nov 10): the lines the cache key's probe already
+   *  read this run (`projectInputsDigest` keeps them here): the build takes
+   *  each unit's from here instead of reading them a second time. */
+  linesRead?: LinesReadOnce
 }
+
+/**
+ * AQU-2488 (third review, Nov 10): ONE READ OF A PROJECT'S LINES WHEN IT IS
+ * REBUILT. The cache key's probe reads every unit's lines to digest them
+ * (`projectInputsDigest`); a project that is then rebuilt read them all again.
+ * The probe keeps each unit's lines here and the build takes them, each unit's
+ * once, letting them go as it does. What is kept is bounded: up to
+ * `maxCells` lines in all, the units past that read again by the build as
+ * before, so a very large project never holds more than that between the two.
+ * (A project that replays still reads its lines once, in the probe: that read
+ * is what says nothing changed.)
+ */
+export class LinesReadOnce {
+  private readonly byUnit = new Map<string, CellData[]>()
+  private held = 0
+
+  constructor(private readonly maxCells = HANDED_OVER_CELLS) {}
+
+  /** Kept for the build, while everything kept stays within `maxCells`. */
+  keep(fileId: string, lane: string, cells: CellData[]): void {
+    const key = audioListingKey(fileId, lane)
+    if (this.byUnit.has(key) || this.held + cells.length > this.maxCells) return
+    this.byUnit.set(key, cells)
+    this.held += cells.length
+  }
+
+  /** The unit's lines, once: they are let go here. */
+  take(fileId: string, lane: string): CellData[] | undefined {
+    const key = audioListingKey(fileId, lane)
+    const cells = this.byUnit.get(key)
+    if (cells) {
+      this.byUnit.delete(key)
+      this.held -= cells.length
+    }
+    return cells
+  }
+
+  /** How many lines are kept now. */
+  get cells(): number {
+    return this.held
+  }
+
+  clear(): void {
+    this.byUnit.clear()
+    this.held = 0
+  }
+}
+
+/** The most lines the probe hands to the build (`LinesReadOnce`): a whole
+ *  New Testament in two languages, or a season of episodes. */
+const HANDED_OVER_CELLS = 20_000
 
 /** FileType → native round-trip plan (mirrors ExportDialog's
  *  NATIVE_EXPORT_BY_FILE_TYPE). Types absent here (ebible, helloao, obs,
@@ -430,7 +485,8 @@ export async function buildProjectExport(
     options.audioMode === "none" ? null : options.audioMode
   const wantText = options.textMode !== "none"
 
-  const { listing: getAudioListing, cells: loadCells } = unitLoaders(selection, deps)
+  // AQU-2488 (third review, Nov 10): the lines the probe read, where it kept them.
+  const { listing: getAudioListing, cells: loadCells } = unitLoaders(selection, deps, "build")
 
   const lanes = wantText || audioMode !== null ? options.lanes : []
   const unitTotal = lanes.length * selection.files.length
@@ -666,8 +722,12 @@ export async function buildProjectExport(
 /**
  * The per-unit reads every part of an export shares: a (file, lane)'s lines,
  * once per unit, and its takes' listing, once per (file, lane) for the run.
+ *
+ * AQU-2488 (third review, Nov 10): for the cache key's probe, each unit's
+ * lines are kept as they are read (`deps.linesRead`); for the build, a unit's
+ * kept lines are taken instead of read again.
  */
-function unitLoaders(selection: EgressProjectSelection, deps: BuildProjectExportDeps): {
+function unitLoaders(selection: EgressProjectSelection, deps: BuildProjectExportDeps, role: "probe" | "build"): {
   cells: (file: EgressFileRef, lane: string) => () => Promise<CellData[]>
   listing: (file: EgressFileRef, lane: string) => Promise<FileAudioAttachmentsResponse>
 } {
@@ -706,9 +766,15 @@ function unitLoaders(selection: EgressProjectSelection, deps: BuildProjectExport
   const cells = (file: EgressFileRef, lane: string) => {
     let cellsPromise: Promise<CellData[]> | null = null
     return (): Promise<CellData[]> => {
-      cellsPromise ??= loadCellFiles({ projectId: selection.projectId, projectFiles: [file], getToken: deps.getToken, lane }).then(
-        ([loaded]) => loaded.cells,
-      )
+      if (!cellsPromise) {
+        const kept = role === "build" ? deps.linesRead?.take(file.id, lane) : undefined
+        cellsPromise = kept
+          ? Promise.resolve(kept)
+          : loadCellFiles({ projectId: selection.projectId, projectFiles: [file], getToken: deps.getToken, lane }).then(([loaded]) => {
+              if (role === "probe") deps.linesRead?.keep(file.id, lane, loaded.cells)
+              return loaded.cells
+            })
+      }
       return cellsPromise
     }
   }
@@ -742,11 +808,13 @@ async function textUnitInputs(
  * room, a hidden line, a chapter's references, and anything later added to
  * what the export reads, all move the key; nothing is picked by hand.
  *
- * It costs one read of each unit's lines before the cache is asked (the
- * build reads them again when it does not replay). Units are read a few at a
- * time and only their digests kept, so a big project's lines are never all
- * held at once. A unit that cannot be read gives a digest no good build has:
- * the cache is not replayed for it.
+ * It costs one read of each unit's lines before the cache is asked. Units are
+ * read a few at a time. AQU-2488 (third review, Nov 10): each unit's lines are
+ * kept for the build in `deps.linesRead` when it is given (`LinesReadOnce`,
+ * bounded), so a project that does not replay is built from the lines read
+ * here, not read twice; past that bound only the digests are kept and the
+ * build reads those units again. A unit that cannot be read gives a digest no
+ * good build has: the cache is not replayed for it.
  */
 export async function projectInputsDigest(
   selection: EgressProjectSelection,
@@ -757,7 +825,7 @@ export async function projectInputsDigest(
   const wantText = options.textMode !== "none"
   const lanes = wantText || audioMode !== null ? options.lanes : []
   const units = lanes.flatMap((lane) => selection.files.map((file) => ({ lane, file })))
-  const { listing, cells: loadCells } = unitLoaders(selection, deps)
+  const { listing, cells: loadCells } = unitLoaders(selection, deps, "probe")
   const digests = await mapWithConcurrency(units, FILE_LANE_FETCH_CONCURRENCY, async ({ lane, file }) => {
     if (deps.signal?.aborted) throw (deps.signal.reason as unknown) ?? new DOMException("Aborted", "AbortError")
     const getCells = loadCells(file, lane)

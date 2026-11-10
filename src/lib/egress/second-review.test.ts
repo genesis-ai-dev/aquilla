@@ -11,7 +11,7 @@ import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type { CellRow, FileSummary } from "@/lib/sync/cells-read-types"
 import { SourceExportError } from "@/lib/sync/source-export"
-import { buildProjectExport, type BuildProjectExportDeps } from "./build-project-export"
+import { LinesReadOnce, buildProjectExport, type BuildProjectExportDeps } from "./build-project-export"
 import { purgeEgressExportCache } from "./export-cache"
 import { runOrgEgress } from "./org-egress"
 import type { EgressFileRef, EgressOptions, EgressProjectSelection } from "./types"
@@ -136,6 +136,9 @@ const fileSummary = (fileId: string): FileSummary => ({
   cellCount: 2, approvedCount: 0, filledCount: 2, wordCount: 2, lastEditAt: 1111,
 } as FileSummary)
 
+/** How many times a file's lines were read, across the runs since it was set to 0. */
+let cellReads = 0
+
 /** Run Data egress once against `state`, with the real builder; did it replay the cache? */
 async function egressOnce(
   state: ServerState,
@@ -144,8 +147,12 @@ async function egressOnce(
   build: Partial<BuildProjectExportDeps> = {},
 ): Promise<{ fromCache: boolean; built: number }> {
   let built = 0
-  // The cells read, answered with the rows the server holds.
-  const loadCellFiles: typeof loadProjectCellFiles = (args) => loadProjectCellFiles(args, async () => state.rows)
+  // The cells read, answered with the rows the server holds (and counted:
+  // AQU-2488, third review, Nov 10).
+  const loadCellFiles: typeof loadProjectCellFiles = (args) => {
+    cellReads += 1
+    return loadProjectCellFiles(args, async () => state.rows)
+  }
   const result = await runOrgEgress(
     {
       org: { id: 7, name: "Acme" }, jwt: "jwt", options,
@@ -376,5 +383,45 @@ describe("third review, finding 2: a document whose original is missing or block
     const build = { fetchSidecar: failingSidecar(503) }
     expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: false, built: 1 })
     expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: false, built: 1 })
+  })
+})
+
+// ── Third review (Nov 10), finding 3: a rebuilt project reads its lines once ─
+
+describe("third review, finding 3: the lines read for the cache key are the ones a rebuild is made from", () => {
+  beforeEach(async () => {
+    await purgeEgressExportCache()
+    cellReads = 0
+  })
+
+  it("text and audio of one file: one read when it is rebuilt, one when it replays", async () => {
+    const both = opts({ textMode: "convert", convertFormat: "txt" })
+    expect(await egressOnce(baseState(), both)).toEqual({ fromCache: false, built: 1 })
+    expect(cellReads).toBe(1)
+    cellReads = 0
+    expect(await egressOnce(baseState(), both)).toEqual({ fromCache: true, built: 0 })
+    expect(cellReads).toBe(1)
+    // …and an edit since still rebuilds, from one read.
+    cellReads = 0
+    expect(await egressOnce(withRow(baseState(), "c2", { startMs: 2500, endMs: 4500 }), both)).toEqual({ fromCache: false, built: 1 })
+    expect(cellReads).toBe(1)
+  })
+
+  it("with the cache off nothing is probed, and the build reads the lines itself, once", async () => {
+    expect(await egressOnce(baseState(), opts({ useCache: false }))).toEqual({ fromCache: false, built: 1 })
+    expect(cellReads).toBe(1)
+  })
+
+  it("what is kept between the probe and the build is bounded; past the bound a unit is read again", () => {
+    const kept = new LinesReadOnce(3)
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => cell({ id: `c${i}` }))
+    kept.keep("f1", "ar", lines(2))
+    kept.keep("f2", "ar", lines(2))
+    expect(kept.cells).toBe(2)
+    expect(kept.take("f2", "ar")).toBeUndefined()
+    expect(kept.take("f1", "ar")).toHaveLength(2)
+    // Taken once, and let go.
+    expect(kept.take("f1", "ar")).toBeUndefined()
+    expect(kept.cells).toBe(0)
   })
 })

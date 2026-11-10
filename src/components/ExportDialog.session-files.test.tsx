@@ -164,6 +164,45 @@ describe("the session-files tick on Audio by line (AQU-2502)", () => {
     expect(mockByLine).toHaveBeenCalledWith(expect.objectContaining({ sessionFiles: true }))
   })
 
+  // AQU-2502 (review finding 1, Nov 9): studio programs need WAV, so with
+  // session files on every take is written as WAV: the WAV box shows ticked
+  // and cannot be changed, and says why; off again, it is as the person left it.
+  it("ticks the WAV box and holds it while session files are on, and gives it back after", async () => {
+    render(<ExportDialog {...FOLD} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    const wav = () => screen.getByTestId("export-line-audio-wav")
+    expect(wav()).toHaveAttribute("aria-checked", "false")
+    expect(screen.queryByText("Studio programs need WAV.")).toBeNull()
+    await userEvent.click(tick())
+    expect(wav()).toHaveAttribute("aria-checked", "true")
+    expect(wav()).toHaveAttribute("data-disabled")
+    expect(screen.getByText("Studio programs need WAV.")).toBeInTheDocument()
+    // A click on the held box changes nothing.
+    await userEvent.click(wav())
+    expect(wav()).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockByLine).toHaveBeenCalledTimes(1))
+    expect(mockByLine).toHaveBeenCalledWith(expect.objectContaining({ format: "wav", sessionFiles: true }))
+    // Off again: the WAV box is as it was left (off), and remembered so.
+    await userEvent.click(tick())
+    expect(wav()).toHaveAttribute("aria-checked", "false")
+    expect(wav()).not.toHaveAttribute("data-disabled")
+    expect(screen.queryByText("Studio programs need WAV.")).toBeNull()
+    const stored = JSON.parse(localStorage.getItem("aq.exportdlg.v1")!) as { state: { lineAudioFormat: string } }[]
+    expect(stored[0]!.state.lineAudioFormat).toBe("original")
+  })
+
+  it("gives back a WAV box the person had ticked, ticked", async () => {
+    writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "audio", audioMode: "audio-by-line", lineAudioFormat: "wav" })
+    render(<ExportDialog {...DUBBING} />)
+    openAudioCard()
+    await userEvent.click(tick())
+    await userEvent.click(tick())
+    expect(screen.getByTestId("export-line-audio-wav")).toHaveAttribute("aria-checked", "true")
+    expect(screen.getByTestId("export-line-audio-wav")).not.toHaveAttribute("data-disabled")
+  })
+
   it("is not offered for the other audio shapes", () => {
     render(<ExportDialog {...DUBBING} />)
     openAudioCard()

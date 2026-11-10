@@ -2180,6 +2180,9 @@ export function ExportDialog({
         // recording? With timing data?"). By default the stored bytes are
         // copied straight across, losslessly. AQU-1575: the WAV choice writes
         // every take again as 16-bit / 48 kHz / mono.
+        // AQU-2502 (review finding 1, Nov 9): session files write every take
+        // as WAV, whatever the WAV box was left at.
+        const lineWav = lineAudioFormat === "wav" || lineSessionFiles
         setStatus({ kind: "busy", msg: t("importExport.status.decodingAudio") })
         const perLine = await import("@/lib/export/audio-per-line")
         // AQU-2838 (slow machines): the zip is written file by file, but an
@@ -2194,7 +2197,8 @@ export function ExportDialog({
           settings: ttsSettings,
           resolveName: resolveCharacterName,
           tracks: exportTracks,
-          format: lineAudioFormat,
+          format: lineWav ? ("wav" as const) : ("original" as const),
+          sessionFiles: lineSessionFiles,
         }
         let lineParts: (string[] | null)[] = [null]
         if (!opts?.lineChoice) {
@@ -2252,7 +2256,7 @@ export function ExportDialog({
             scriptureNaming: isDubbingFile ? undefined : { projectName },
             fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
               fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
-            format: lineAudioFormat,
+            format: lineWav ? "wav" : "original",
             // AQU-2502: a session folder for a studio's program, when ticked.
             sessionFiles: lineSessionFiles,
             decode,
@@ -2995,14 +2999,18 @@ export function ExportDialog({
   const renderLineFormatOption = () => (
     <>
       <label className="flex items-start gap-2 text-xs text-muted-foreground">
+        {/* AQU-2502 (review finding 1, Nov 9): with session files on, the box
+            shows ticked and is held, and says why. The person's own choice
+            is kept underneath and comes back when session files go off. */}
         <Checkbox
           data-testid="export-line-audio-wav"
-          checked={lineAudioFormat === "wav"}
+          checked={lineAudioFormat === "wav" || lineSessionFiles}
+          disabled={lineSessionFiles}
           onCheckedChange={(c) => setLineAudioFormat(c === true ? "wav" : "original")}
         />
         <span className="flex flex-col gap-0.5">
           <span className="text-foreground">{t("importExport.dialog.lineAudioWav")}</span>
-          <span>{t("importExport.dialog.lineAudioWavHint")}</span>
+          <span>{t(lineSessionFiles ? "importExport.dialog.lineAudioWavForSession" : "importExport.dialog.lineAudioWavHint")}</span>
         </span>
       </label>
       {/* AQU-2502 (Sam, Nov 9): session files for studios, beside the WAV

@@ -39,9 +39,10 @@ export function rppString(raw: string): string {
   return `\`${s.replace(/`/g, "'")}\``
 }
 
-/** The source type REAPER names a file's decoder by. A compressed recording
- *  copied as it was saved keeps its own format: REAPER reads its rate and
- *  channels from the file. */
+/** The source type REAPER names a file's decoder by. With session files on,
+ *  the Clips export writes every take as WAV (./input); the other types are
+ *  for a record of another kind of file, whose rate and channels REAPER reads
+ *  from the file itself. */
 const SOURCE_TYPE: Readonly<Record<string, string>> = {
   wav: "WAVE",
   mp3: "MP3",

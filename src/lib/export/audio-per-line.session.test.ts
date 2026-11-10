@@ -94,6 +94,31 @@ describe("with the session tick off, the zip is what it always was", () => {
   })
 })
 
+/** A written WAV's format, its length in samples and its broadcast-wave
+ *  time reference, read from its own chunks. */
+function wavInfo(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tag = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null
+  const chunks = new Map<string, { start: number; size: number }>()
+  for (let at = 12; at + 8 <= bytes.length; ) {
+    const size = view.getUint32(at + 4, true)
+    chunks.set(tag(at), { start: at + 8, size })
+    at += 8 + size + (size % 2)
+  }
+  const fmt = chunks.get("fmt ")!
+  const bext = chunks.get("bext")
+  const channels = view.getUint16(fmt.start + 2, true)
+  const sampleRate = view.getUint32(fmt.start + 4, true)
+  const blockAlign = view.getUint16(fmt.start + 12, true)
+  return {
+    channels,
+    sampleRate,
+    samples: chunks.get("data")!.size / blockAlign,
+    timeReference: bext ? view.getUint32(bext.start + 342, true) * 2 ** 32 + view.getUint32(bext.start + 338, true) : null,
+  }
+}
+
 async function unzip(blob: Blob) {
   const zip = await JSZip.loadAsync(await blob.arrayBuffer())
   const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir)
@@ -112,8 +137,8 @@ function resolveFrom(from: string, rel: string): string {
 }
 
 describe("with the session tick on", () => {
-  it("adds a session folder, and leaves every other file in the zip exactly as it was", async () => {
-    const off = await unzip((await exportAudioPerLine({ ...base, ...episode() })).blob)
+  it("adds a session folder, and leaves every other file exactly as the WAV box alone writes it", async () => {
+    const off = await unzip((await exportAudioPerLine({ ...base, ...episode(), format: "wav" })).blob)
     const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
     expect(on.names.filter((n) => n.startsWith("session/"))).toEqual([
       "session/README.txt",
@@ -142,13 +167,13 @@ describe("with the session tick on", () => {
     const rpp = await on.text("session/MAT_ar_session.rpp")
     const placed = [...rpp.matchAll(/POSITION (\S+)\n\s+LENGTH (\S+)[\s\S]*?FILE "([^"]+)"/g)].map((m) => [m[3].replace(/^.*\//, ""), m[1], m[2]])
     expect(placed).toEqual([
-      ["MAT_ar_L0001_JHN_6_5_موسى.webm", "1", "2"],
+      ["MAT_ar_L0001_JHN_6_5_موسى.wav", "1", "2"],
       ["MAT_ar_L0002p1_JESUS.wav", "4", "1.5"],
       ["MAT_ar_L0002p2_JESUS.wav", "8", "2"],
       ["MAT_ar_L0003_JESUS.wav", "9", "2"],
       ["MAT_ar_L0004_PETER_ROCK.wav", "12.5", "1.5"],
-      ["MAT_ar_L0005_CROWD.webm", "15", "2"],
-      ["MAT_ar_L0004_PETER_ROCK.webm", "12", "1.5"],
+      ["MAT_ar_L0005_CROWD.wav", "15", "2"],
+      ["MAT_ar_L0004_PETER_ROCK.wav", "12", "1.5"],
     ])
   })
 
@@ -174,17 +199,35 @@ describe("with the session tick on", () => {
     expect(item).toContain("FADEIN 1 0 0 1 0 0 0")
   })
 
-  it("leaves a compressed recording copied as saved to the program to read", async () => {
-    const result = await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })
-    const webm = result.clipFiles.find((f) => f.path.endsWith("L0001_JHN_6_5_موسى.webm"))!
-    expect([webm.copied, webm.sampleRate, webm.channels]).toEqual([true, null, null])
+  // AQU-2502 (review finding 1, Nov 9): a studio program may not open a
+  // webm or an Ogg/Opus file (Premiere has no WebM or Opus import; REAPER
+  // reads webm only through FFmpeg or VLC). With the session tick on, every
+  // take is written as WAV, whatever the WAV box says.
+  it("writes every take as WAV, the WAV box ticked or not, so every studio program can read it", async () => {
+    for (const format of [undefined, "original", "wav"] as const) {
+      const result = await exportAudioPerLine({ ...base, ...episode(), format, sessionFiles: true })
+      const zip = await unzip(result.blob)
+      const audio = zip.names.filter((n) => !n.startsWith("session/") && !n.endsWith(".csv"))
+      expect(audio.every((n) => n.endsWith(".wav"))).toBe(true)
+      expect(result.clipFiles.map((f) => [f.copied, f.sampleRate, f.channels])).toEqual(result.clipFiles.map(() => [false, 48000, 1]))
+      for (const name of audio) expect(wavInfo(await zip.bytes(name))).toMatchObject({ channels: 1, sampleRate: 48000 })
+      const rpp = await zip.text("session/MAT_ar_session.rpp")
+      expect([...rpp.matchAll(/<SOURCE (\S+)/g)].every((m) => m[1] === "WAVE")).toBe(true)
+    }
+  })
+
+  it("takes each clip's length from the WAV it wrote, never from the length stored for the take", async () => {
+    // Stored as 2.0 s (a webm's wall-clock figure); the recording is 2.3 s.
+    const cells = [withTake(timedLine("c1", 1, 3), { ms: 2000 })]
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2.3, level: 0.1 } })
+    const result = await exportAudioPerLine({ ...base, cells, tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode, sessionFiles: true })
     const zip = await unzip(result.blob)
-    const rpp = await zip.text("session/MAT_ar_session.rpp")
-    expect(rpp).toMatch(/<SOURCE VIDEO\n\s+FILE "\.\.\/Target_audio\/MAT_ar_L0001_JHN_6_5_موسى\.webm"/)
-    const xml = await zip.text("session/MAT_ar_session.xml")
-    const clipitem = xml.slice(xml.indexOf("<name>MAT_ar_L0001_JHN_6_5_موسى</name>"), xml.indexOf("</clipitem>"))
-    expect(clipitem).not.toContain("<channelcount>")
-    expect(clipitem).not.toContain("<samplerate>")
+    const written = wavInfo(await zip.bytes("MAT_ar_L0001_NO_CHARACTER.wav"))!
+    expect(written.samples).toBe(110_400)
+    expect(result.clipFiles[0].lengthSec).toBe(2.3)
+    expect(await zip.text("session/MAT_ar_session.rpp")).toContain("      POSITION 1\n      LENGTH 2.3\n")
+    // 2.3 s is 138 whole frames at 60: the XML asks for no more than the file holds.
+    expect(await zip.text("session/MAT_ar_session.xml")).toContain("<out>138</out>")
   })
 
   it("writes no session folder when the export has no clips", async () => {
@@ -199,7 +242,7 @@ describe("with the session tick on", () => {
     const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.1 } })
     const result = await exportAudioPerLine({ ...base, cells, tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode, sessionFiles: true })
     const zip = await unzip(result.blob)
-    expect(zip.names).toEqual(["MAT_ar_L0001_NO_CHARACTER.webm", "manifest.csv", "session/README.txt", "session/MAT_ar_session.rpp", "session/MAT_ar_session.xml", "session/MAT_ar_Target_audio_labels.txt"])
-    expect(await zip.text("session/MAT_ar_session.rpp")).toContain('FILE "../MAT_ar_L0001_NO_CHARACTER.webm"')
+    expect(zip.names).toEqual(["MAT_ar_L0001_NO_CHARACTER.wav", "manifest.csv", "session/README.txt", "session/MAT_ar_session.rpp", "session/MAT_ar_session.xml", "session/MAT_ar_Target_audio_labels.txt"])
+    expect(await zip.text("session/MAT_ar_session.rpp")).toContain('FILE "../MAT_ar_L0001_NO_CHARACTER.wav"')
   })
 })

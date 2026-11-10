@@ -130,9 +130,25 @@ export interface ExportPerLineResult<B extends Blob | null = Blob | null> extend
   clipFiles: ClipFileRecord[]
 }
 
+/**
+ * AQU-2502 (review finding 1, Nov 9): WITH SESSION FILES, EVERY TAKE IS A
+ * WAV. A studio program may not open what a take was saved as (Premiere has
+ * no WebM or Opus import; REAPER reads webm only through FFmpeg or VLC), and
+ * a copied file's length is the length stored for the take, not its own.
+ * So the session tick writes every take as the WAV box does, in a WAV
+ * format: the asked-for one when it is a WAV, today's otherwise. Read by the
+ * export, its measuring and its size estimate alike.
+ */
+function withSessionWav<A extends Pick<ExportPerLineArgs, "format" | "audioFormat" | "sessionFiles">>(args: A): A {
+  if (args.sessionFiles !== true) return args
+  const audioFormat = exportFormatOf(args.audioFormat).container !== "wav" ? undefined : args.audioFormat
+  return { ...args, format: "wav", audioFormat }
+}
+
 /** The as-heard job By line runs: the one place its arguments are read, so
  *  measuring for a split export measures exactly what each part would. */
-function jobOf(args: ExportPerLineArgs): AsHeardJob {
+function jobOf(given: ExportPerLineArgs): AsHeardJob {
+  const args = withSessionWav(given)
   return {
     cells: args.cells, timing: args.timing, tracks: args.tracks ?? asHeardTracksFromCells(args.cells),
     exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
@@ -151,7 +167,8 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
  * AQU-2838: the same, written to `sink` (a file the person picked), where
  * the result's `blob` is null. Without one, a Blob built in parts.
  */
-export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: ExportPerLineArgs): Promise<ExportPerLineResult> {
+export async function exportAudioPerLineTo(sink: ZipSink | undefined, given: ExportPerLineArgs): Promise<ExportPerLineResult> {
+  const args = withSessionWav(given)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
   // AQU-2488 (third review, Nov 10): the file's own name whole, so two
@@ -272,7 +289,7 @@ export function perLineBudgetBytes(touch = isTouchDevice()): number {
 export type PerLineShape = Pick<
   ExportPerLineArgs,
   | "cells" | "settings" | "resolveName" | "timing" | "tracks" | "exportSlots" | "includeOriginal" | "keepSilentLines"
-  | "format" | "onlyApproved" | "approvalsNeeded" | "audioFormat"
+  | "format" | "onlyApproved" | "approvalsNeeded" | "audioFormat" | "sessionFiles"
 >
 
 /** Bytes a second of a stored recording copied as saved: a WAV is counted as
@@ -286,7 +303,8 @@ const UNKNOWN_TAKE_SEC = 10
 const PER_FILE_BYTES = 200
 
 /** Each line's estimated bytes in the zip, by cell id. */
-function estimateByCell(args: PerLineShape): Map<string, number> {
+function estimateByCell(given: PerLineShape): Map<string, number> {
+  const args = withSessionWav(given)
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // The export's own list: a take nobody has measured is given its line's
   // length (the export decodes it to learn the real one).

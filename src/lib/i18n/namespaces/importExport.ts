@@ -851,7 +851,10 @@ export const importExport = defineNamespace({
     // show partners. One short line; the rest opens under its (i).
     "importExport.dialog.lineSessionFiles": "Add session files for studio programs",
     "importExport.dialog.lineSessionFilesInfo":
-      "Adds a session folder to the zip: a REAPER project, an XML file that Premiere Pro and DaVinci Resolve open, and Audacity labels, one file for each track. Each one puts every recording on its track at the time it plays here, so a studio does not have to place the files by hand. They find the recordings in the zip's other folders, so keep the folders as they were unzipped. Audio only: the film is not included.",
+      "Adds a session folder to the zip: a REAPER project, an XML file that Premiere Pro and DaVinci Resolve open, and Audacity labels, one file for each track. Each one puts every recording on its track at the time it plays here, so a studio does not have to place the files by hand. Every recording is written as WAV, which every studio program opens. The session files find the recordings beside their own folder, so keep the zip's files where they were unzipped. Audio only: the film is not included.",
+    // AQU-2502 (review finding 1, Nov 9): under the WAV box while session
+    // files hold it ticked.
+    "importExport.dialog.lineAudioWavForSession": "Studio programs need WAV.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -3180,6 +3183,12 @@ export const importExport = defineNamespace({
           "'session files': project files a recording studio opens in its own audio or video editing " +
           "program, with every recording already placed. 'Studio programs' means such editing software. " +
           "The choice is remembered with the rest of the export dialog.",
+      },
+      "importExport.dialog.lineAudioWavForSession": {
+        description:
+          "Short reason shown under the convert-to-WAV checkbox while the session-files checkbox is ticked: " +
+          "the WAV box is then held ticked, because the editing programs a studio opens the session in " +
+          "need every recording as a WAV file.",
       },
       "importExport.dialog.lineSessionFilesInfo": {
         description:

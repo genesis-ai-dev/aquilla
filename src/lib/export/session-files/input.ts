@@ -18,11 +18,17 @@
 // file's tracks in the app's order, how long the export runs, and its name.
 // No picture is put in any session: the app does not export video.
 //
-// VOLUME AND FADES ARE ALREADY IN THE FILES. The Clips writer copies a
-// recording as it was saved only when it plays whole at its recorded level; a
-// take with its own volume or fades is decoded and written at that level
-// (`hasClipLevel` in as-heard/write). So no session adds a volume or a fade:
-// each would be applied twice.
+// EVERY FILE IS A WAV, written by the export. AQU-2502 (review finding 1, Nov
+// 9): with session files on, the Clips export writes every take as WAV (as
+// its WAV box does), because a studio program may not open what a take was
+// saved as, and a copied file's length is only the length stored for it. So
+// each record's length, rate and channels are the WAV's own. The writers here
+// still take any record (another caller's MP3, say) and never guess what a
+// record does not say.
+//
+// VOLUME AND FADES ARE ALREADY IN THE FILES. Each take is decoded and written
+// at its own volume and fades (lib/export/clip-level). So no session adds a
+// volume or a fade: each would be applied twice.
 
 import type { ClipFileRecord } from "@/lib/export/as-heard/write"
 
@@ -138,9 +144,9 @@ export function singleLine(name: string): string {
   return name.replace(/\r\n|[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/ {2,}/g, " ").trim()
 }
 
-/** The sample rate most of the clips have. A recording copied as it was
- *  saved in a compressed format has none here (nothing read it), and is not
- *  guessed at: it is left out of the count. None known: 48 kHz. */
+/** The sample rate most of the clips have. A record that states none (a
+ *  file nothing read) is not guessed at: it is left out of the count. None
+ *  known: 48 kHz. */
 export function projectSampleRate(clips: readonly Pick<SessionClip, "sampleRate">[]): number {
   const counts = new Map<number, number>()
   for (const c of clips) if (c.sampleRate != null && c.sampleRate > 0) counts.set(c.sampleRate, (counts.get(c.sampleRate) ?? 0) + 1)

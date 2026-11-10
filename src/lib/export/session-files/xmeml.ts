@@ -38,7 +38,7 @@
 // stamp (where it sits on the file's clock), which Premiere and Resolve read
 // as the file's own timecode. The `file` element states the same timecode, so
 // a program that checks the two (Resolve: "timecode extents do not match")
-// finds them agree. A compressed file carries none, and none is stated.
+// finds them agree. A file with no stamp (not a WAV) gets none.
 //
 // No audio level or fade is written: the files already hold them (./input).
 
@@ -223,8 +223,8 @@ export function xmemlSequence(input: SessionInput, opts: XmemlOptions = {}): str
       if (clipExt(clip.path) === "wav") timecodeEl(7, framesOf(micros(clip.timelineStartSec), rate, "down"))
       line(7, "<media>")
       line(8, "<audio>")
-      // A compressed recording copied as it was saved: nothing read its rate
-      // or channels, so none is stated and the program reads the file.
+      // A record that does not state its rate or channels (not a WAV the
+      // export wrote): none is stated, and the program reads the file.
       if (clip.sampleRate != null) {
         line(9, "<samplecharacteristics>")
         el(10, "samplerate", clip.sampleRate)

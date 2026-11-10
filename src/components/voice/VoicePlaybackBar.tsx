@@ -29,6 +29,7 @@ import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/
 import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -163,10 +164,9 @@ export function VoicePlaybackBar({
   // audio (what the queue plays from it), and handing the timeline's total
   // down to it would be a workspace state change on every take.
   //
-  // AQU-2252: laid out as the queue PLAYS it (`playedProgramme`), with the
-  // hidden lines' takes taken out — a hidden last line's music running on
-  // past it read 0:20 here before play and 0:18 once it played. A book whose
-  // takes the queue cannot measure yet keeps the plain layout, as it does.
+  // AQU-2252: laid out as the queue PLAYS it (`playedProgramme`). AQU-2503: a
+  // hidden line, and its music, are not in it. A book whose takes the queue
+  // cannot measure yet keeps the plain layout, as it does.
   const showsLaidOut = freeTiming && transport.source === "queue" && !transport.active
   const laidOutSec = useMemo(
     () => (showsLaidOut
@@ -272,9 +272,12 @@ export function VoicePlaybackBar({
   // PREV/NEXT on a picture step between LINES of the film, which is what the
   // buttons say. Left on the queue's `skipBack`/`skipForward` they walked a
   // programme that is not running, so on a video-first file they did nothing.
+  // AQU-2503: a hidden line is gone, so they step past its time to the next
+  // line (the workspace hands the bar no hidden line; this keeps it so).
   const lineStarts = useMemo(() => {
     if (!drivesVideo) return []
     return cells
+      .filter(isVisibleCell)
       .map((c) => c.startTime)
       .filter((t): t is number => typeof t === "number" && Number.isFinite(t))
       .sort((a, b) => a - b)

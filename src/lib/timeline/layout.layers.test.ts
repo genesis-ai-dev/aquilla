@@ -18,7 +18,7 @@
 
 import { describe, expect, it } from "vitest"
 import { buildTimelineLayout } from "./layout"
-import { buildProgramme, slotHasOwnSound, withoutHiddenTakes, type BuildProgrammeOptions } from "./programme"
+import { buildProgramme, playedProgramme, slotHasOwnSound, type BuildProgrammeOptions } from "./programme"
 import { targetOffsetMsFor } from "./lane-timing"
 import type { CellData } from "@/hooks/useCells"
 
@@ -364,20 +364,27 @@ describe("the programme's takes on added tracks (AQU-2252)", () => {
     expect(prog.byCellId.get("l2")!.slotLenSec).toBeCloseTo(2.9, 5)
   })
 
-  it("a hidden line's takes on other tracks are taken out with its own; its length stays", () => {
-    const prog = withoutHiddenTakes(buildProgramme(ruth(), STAND_IN), new Set(["l2"]))
-    expect(prog.byCellId.get("l2")!.layers).toBeUndefined()
-    expect(prog.byCellId.get("l2")!.slotLenSec).toBeCloseTo(3.055, 5)
+  // AQU-2503 (Sam, Nov 9): a hidden line is gone from the timeline, and its
+  // takes on the other tracks go with it (DECISIONS 1) — its length too.
+  it("a hidden line's takes on other tracks go with it, and so does its length", () => {
+    const cells = ruth().map((c) => (c.id === "l2" ? ({ ...c, hidden: true } as CellData) : c))
+    const prog = layoutOf(cells).programme!
+    expect(prog.slots.map((s) => s.cellId)).toEqual(["l1", "l3"])
+    expect(prog.slots.some((s) => (s.layers ?? []).length > 0)).toBe(false)
+    expect(prog.byCellId.get("l3")!.startSec).toBeCloseTo(2, 5)
   })
 
   it("a hidden last line's layer that ran on past it no longer lengthens the file", () => {
     // l2 is the last line (2–4 s); its layer runs 20 s from its start, to 22 s.
     const cells = [bookLine("l1", { durationMs: 2000 }), bookLine("l2", { durationMs: 2000 }, { durationMs: 20000, targetOffsetMs: 0 })]
-    expect(buildProgramme(cells, AS_LAYER).totalSec).toBeCloseTo(22, 5)
-    // Hidden, it plays nothing past its own end, so the file ends there.
-    expect(withoutHiddenTakes(buildProgramme(cells, AS_LAYER), new Set(["l2"])).totalSec).toBeCloseTo(4, 5)
+    const tracks = { layerSlots: [TRACK], layerTrackSlots: [TRACK] }
+    expect(playedProgramme(cells, tracks)!.programme.totalSec).toBeCloseTo(22, 5)
+    // Hidden, it and its music are gone, so the file ends with l1.
+    const hideL2 = cells.map((c) => (c.id === "l2" ? ({ ...c, hidden: true } as CellData) : c))
+    expect(playedProgramme(hideL2, tracks)!.programme.totalSec).toBeCloseTo(2, 5)
     // A line hidden elsewhere leaves the reach of the others' layers alone.
-    expect(withoutHiddenTakes(buildProgramme(cells, AS_LAYER), new Set(["l1"])).totalSec).toBeCloseTo(22, 5)
+    const hideL1 = cells.map((c) => (c.id === "l1" ? ({ ...c, hidden: true } as CellData) : c))
+    expect(playedProgramme(hideL1, tracks)!.programme.totalSec).toBeCloseTo(20, 5)
   })
 
   it("a line whose only take is on an added track has something of its own to play, whatever the track", () => {

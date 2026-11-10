@@ -13,7 +13,8 @@
 //     (`countStructuralCells`; Sam's decision 2): counted, a heading or
 //     section break sits on the timeline like any line — its take, or a dashed
 //     stand-in from its words. Not counted, it stays off unless recorded.
-//     HIDDEN (parked) lines stay off unless recorded, whatever the setting.
+//     HIDDEN (parked) lines are always off, recorded or not (AQU-2503, Sam,
+//     Nov 9: hiding is a more reversible removal), whatever the setting.
 //   - A FILE WITH NO CHAPTERS SHOWS WHOLE, however long (Sam, Oct 28: the
 //     long-file parts are dropped). The timeline draws only the clips in view
 //     and caches their waveforms, so length costs nothing; parts only added
@@ -36,13 +37,14 @@ export interface TimelineChapter {
 
 /**
  * True for a line that is not drawn on a sequence file's timeline: a hidden
- * line, or — when the project does not count headings — a heading or section
- * break, with no recording of its own. `countStructural` is the project's
- * "Count headings as translatable content" (project, else org, else true).
+ * line, always (AQU-2503), or — when the project does not count headings — a
+ * heading or section break with no recording of its own. `countStructural` is
+ * the project's "Count headings as translatable content" (project, else org,
+ * else true).
  */
 export function staysOffSequenceTimeline(cell: CellData, countStructural = true): boolean {
-  const structuralOff = !countStructural && isStructuralCell(cell.type)
-  if (!structuralOff && !isHiddenCell(cell)) return false
+  if (isHiddenCell(cell)) return true
+  if (countStructural || !isStructuralCell(cell.type)) return false
   return resolveTargetPieces(cell).length === 0
 }
 

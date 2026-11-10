@@ -266,9 +266,9 @@ describe("VoicePlaybackBar — playback speed", () => {
   })
 })
 
-// AQU-2251 (Sam, Oct 29): following the source on a file with a film, a hidden
-// line is passed through, not jumped — the film and its sound play on across
-// it. Next and previous line step to it like any other line.
+// AQU-2503 (Sam, Nov 9): following the source on a file with a film, a hidden
+// line is gone, as a removed one is — the film plays on through its time, and
+// Next and Previous line step past it to the lines either side.
 describe("VoicePlaybackBar — a hidden line on a film's clock", () => {
   const seek = vi.fn()
   const cells = [
@@ -286,18 +286,18 @@ describe("VoicePlaybackBar — a hidden line on a film's clock", () => {
     __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 })
   })
 
-  it("next line goes to the hidden line, not past it", () => {
+  it("next line goes past the hidden line, to the line after it", () => {
     act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0.5, playing: false, duration: 8 }))
     render(<VoicePlaybackBar cells={cells} projectId="p1" session={null} settings={undefined} />)
     fireEvent.click(screen.getByLabelText("Next line"))
-    expect(seek).toHaveBeenLastCalledWith(3)
+    expect(seek).toHaveBeenLastCalledWith(6)
   })
 
-  it("previous line goes back to the hidden line, not past it", () => {
+  it("previous line goes back past the hidden line, to the line before it", () => {
     act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 6.5, playing: false, duration: 8 }))
     render(<VoicePlaybackBar cells={cells} projectId="p1" session={null} settings={undefined} />)
     fireEvent.click(screen.getByLabelText("Previous line"))
-    expect(seek).toHaveBeenLastCalledWith(3)
+    expect(seek).toHaveBeenLastCalledWith(0)
   })
 })
 
@@ -428,7 +428,9 @@ describe("VoicePlaybackBar — the strip's length (AQU-1758)", () => {
   // Found in the browser, Oct 29: with the last line hidden, the strip read
   // 0:18 while it played and 0:20 after a reload, because before play it laid
   // the lines out with the hidden line's music still running on past its end.
-  it("before play, leaves out what a hidden line would play, as the queue does (AQU-2252)", () => {
+  // AQU-2503: a hidden line is gone altogether now, its music and its own
+  // length with it, on the timeline and the strip alike.
+  it("before play, leaves out a hidden line and what it would play, as the queue does (AQU-2252, AQU-2503)", () => {
     const TRACK = "01a17e67-ef58-74f7-a093-be935876197b"
     const music = `audio-v3-1700000500-music.wav`
     const v3 = {
@@ -439,10 +441,11 @@ describe("VoicePlaybackBar — the strip's length (AQU-1758)", () => {
     v3.attachments = { ...v3.attachments, [music]: { type: "audio", url: "frontier-audio://music", slot: TRACK, durationMs: 30_000, targetOffsetMs: 0 } } as never
     const cells = [...BOOK, v3]
     const tracks = { layerTrackSlots: [TRACK] }
-    // Laid out as drawn, v3's 30 s of music runs on to 1:58; played, v3 is
-    // hidden and its music with it, so the chapter ends with v3's own line.
-    expect(layOutProgramme(cells, tracks).programme.totalSec).toBeCloseTo(117.94, 2)
+    // Shown, v3's 30 s of music runs on to 1:58. Hidden, v3 and its music are
+    // gone, so the chapter ends with v2: the book's own 1:28.
+    expect(layOutProgramme(cells.map((c) => ({ ...c, hidden: false })), tracks).programme.totalSec).toBeCloseTo(117.94, 2)
+    expect(layOutProgramme(cells, tracks).programme.totalSec).toBeCloseTo(87.94, 2)
     render(<VoicePlaybackBar variant="strip" cells={cells} projectId="p" session={null} settings={undefined} freeTiming programmeTracks={tracks} />)
-    expect(screen.getByTestId("transport-time")).toHaveTextContent("0:00 / 1:31")
+    expect(screen.getByTestId("transport-time")).toHaveTextContent("0:00 / 1:28")
   })
 })

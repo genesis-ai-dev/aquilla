@@ -27,7 +27,7 @@ import { resolveTargetPieces, sourceClipAudioForCell } from "@/lib/audio/track-a
 import { hasTiming, sortByLens } from "./derive"
 import { effectiveAttachmentDurationMs, MIN_TARGET_LEN_SEC, targetChipGeom } from "./lane-timing"
 import type { CellData } from "@/hooks/useCells"
-import { isHiddenCell } from "@/lib/cells/hidden"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import { standInEstimator } from "./stand-in"
 import { isDefaultTrackSlot } from "./track-slots"
 import { roomMsToStore, storedRoomSec, type LineRoomChange } from "./line-room"
@@ -809,13 +809,26 @@ export function buildProgramme(cells: readonly CellData[], opts?: BuildProgramme
  *     its own order, each laid out at its recording's length or a stand-in.
  * `untimed` says which of the last applies: the caller then passes the stand-in
  * estimator to `buildProgramme`.
+ *
+ * AQU-2503 (Sam, Nov 9): a HIDDEN line is in none of them — "given hiding is
+ * intended as a more reversible removal, lets treat it that way in the
+ * timeline". It is laid out as a removed line is: not at all, so following the
+ * recordings the lines after it close up and nothing of it plays. Which kind
+ * of file it is (`untimed`) is still asked of every line, so hiding every
+ * timed line never turns a timed file into a book. `keepHidden` is for an
+ * export that ships hidden lines (data egress): it lays them out as before.
  */
-export function programmeLines(cells: readonly CellData[]): { lines: CellData[]; untimed: boolean } {
+export function programmeLines(
+  cells: readonly CellData[],
+  opts?: { keepHidden?: boolean },
+): { lines: CellData[]; untimed: boolean } {
+  const kept = (list: CellData[]) => (opts?.keepHidden ? list : list.filter(isVisibleCell))
   const media = cells.filter((c) => (c.medium ?? "text") === "media" && hasTiming(c))
-  if (media.length > 0) return { lines: sortByLens(media, "time"), untimed: false }
+  if (media.length > 0) return { lines: sortByLens(kept(media), "time"), untimed: false }
   const timed = cells.filter((c) => hasTiming(c))
-  if (timed.length > 0) return { lines: sortByLens(timed, "time"), untimed: false }
-  return { lines: sortByLens(cells, "sequence"), untimed: cells.length > 0 }
+  if (timed.length > 0) return { lines: sortByLens(kept(timed), "time"), untimed: false }
+  const lines = kept([...cells])
+  return { lines: sortByLens(lines, "sequence"), untimed: lines.length > 0 }
 }
 
 /**
@@ -837,36 +850,12 @@ export function layOutProgramme(
 }
 
 /**
- * Sam's decision (hidden lines on the timeline): the programme as it PLAYS
- * when some lines are hidden. Every verse keeps its place and length — the
- * timeline draws a hidden one where it always sat, faded — but a hidden
- * verse's take is taken out: it sounds only its original, clocked by it, and
- * one with no original has nothing left to play, so playback steps over it.
- * AQU-2252: its takes on the other tracks (its layers) go with it.
- */
-export function withoutHiddenTakes(prog: Programme, hiddenCellIds: ReadonlySet<string>): Programme {
-  if (hiddenCellIds.size === 0) return prog
-  const byCellId = new Map<string, ProgrammeSlot>()
-  const slots = prog.slots.map((slot) => {
-    const out: ProgrammeSlot = hiddenCellIds.has(slot.cellId)
-      ? { ...slot, targetWindow: null, targetPieces: undefined, layers: undefined, clock: slot.sourceWindow ? "source" : null }
-      : slot
-    byCellId.set(out.cellId, out)
-    return out
-  })
-  // …and so does how far past the last line they reached: a hidden last
-  // line's layer that ran on would leave seconds on the play strip that can
-  // never play.
-  const totalSec = slots.reduce((t, s) => Math.max(t, slotReachSec(s)), 0)
-  return { ...prog, slots, byCellId, totalSec }
-}
-
-/**
  * The programme as the queue PLAYS it (play-queue's `progRebuild`): the
- * layout, with the hidden lines' takes taken out. Null where a file with no
- * times has a take whose length was never measured (a generated voice nobody
- * has played yet): such a file only reaches the programme through AQU-2204's
- * stand-ins, so it keeps the plain line-by-line path rather than going quiet.
+ * layout itself — AQU-2503: a hidden line is not in it, so nothing of it
+ * plays (`programmeLines`). Null where a file with no times has a take whose
+ * length was never measured (a generated voice nobody has played yet): such a
+ * file only reaches the programme through AQU-2204's stand-ins, so it keeps
+ * the plain line-by-line path rather than going quiet.
  *
  * AQU-2252: laid out with the file's added tracks, as the queue is handed
  * them, and saying which lines a take on another track sounds in.
@@ -874,12 +863,10 @@ export function withoutHiddenTakes(prog: Programme, hiddenCellIds: ReadonlySet<s
 export function playedProgramme(
   cells: readonly CellData[],
   tracks?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">,
-): { programme: Programme; hiddenCellIds: ReadonlySet<string>; underLayers: ReadonlySet<string> } | null {
-  const { programme: built, lines, untimed } = layOutProgramme(cells, tracks)
-  if (untimed && built.slots.some((slot) => slot.targetLenSec > 0 && slot.targetWindow == null)) return null
-  const hiddenCellIds = new Set(lines.filter(isHiddenCell).map((c) => c.id))
-  const programme = withoutHiddenTakes(built, hiddenCellIds)
-  return { programme, hiddenCellIds, underLayers: linesUnderLayers(programme) }
+): { programme: Programme; underLayers: ReadonlySet<string> } | null {
+  const { programme, untimed } = layOutProgramme(cells, tracks)
+  if (untimed && programme.slots.some((slot) => slot.targetLenSec > 0 && slot.targetWindow == null)) return null
+  return { programme, underLayers: linesUnderLayers(programme) }
 }
 
 /**
@@ -918,20 +905,17 @@ export function linesUnderLayers(prog: Programme): ReadonlySet<string> {
 
 /**
  * AQU-2251: a verse "Skip lines with nothing to play" decides about — nothing
- * to hear (no original, no take the programme can play) and not hidden. A
- * hidden line is skipped whichever way the setting is: following the
- * recordings the playhead jumps it (Sam, Oct 29). (Following the source under
- * a film or a recording it is passed through instead — not this layout.)
+ * to hear (no original, no take the programme can play). AQU-2503: a hidden
+ * line is not laid out at all, so it is never one.
  *
  * AQU-2252: a take on another track is the line's to play too, and a line a
  * take from another line runs on over (`underLayers`) is held under it.
  */
 export function slotHasNothingToPlay(
   slot: ProgrammeSlot,
-  hiddenCellIds: ReadonlySet<string>,
   underLayers: ReadonlySet<string> = new Set(),
 ): boolean {
-  return !slotHasOwnSound(slot) && !underLayers.has(slot.cellId) && !hiddenCellIds.has(slot.cellId)
+  return !slotHasOwnSound(slot) && !underLayers.has(slot.cellId)
 }
 
 /** The slot a programme second falls in. Times past the end return null. */
@@ -1144,8 +1128,6 @@ export interface RoomMove {
   takeStartSec: number
 }
 
-const NO_HIDDEN: ReadonlySet<string> = new Set()
-
 /** AQU-2432: the unrecorded lines directly before `slot`, nearest first. */
 function unrecordedRunBefore(prog: Programme, slot: ProgrammeSlot): ProgrammeSlot[] {
   const run: ProgrammeSlot[] = []
@@ -1161,19 +1143,10 @@ function unrecordedRunBefore(prog: Programme, slot: ProgrammeSlot): ProgrammeSlo
  * overlap that recorded take across the empty lines. Null when the line
  * before is recorded (or there is none): no room to close.
  */
-export function roomFloorSec(
-  prog: Programme,
-  slot: ProgrammeSlot,
-  hiddenCellIds: ReadonlySet<string> = NO_HIDDEN,
-): number | null {
+export function roomFloorSec(prog: Programme, slot: ProgrammeSlot): number | null {
+  // AQU-2503: a hidden line is not in the programme, so a drag never meets it.
   const run = unrecordedRunBefore(prog, slot)
-  // AQU-2432 (review, Nov 9): a hidden line is never narrowed by a drag (it
-  // has no marker to show it), so it keeps its width; with nothing but hidden
-  // lines before the take there is no room to close.
-  if (!run.some((line) => !hiddenCellIds.has(line.cellId))) return null
-  let floor = run[run.length - 1].startSec
-  for (const line of run) if (hiddenCellIds.has(line.cellId)) floor += line.slotLenSec
-  return floor
+  return run.length > 0 ? run[run.length - 1].startSec : null
 }
 
 /**
@@ -1206,11 +1179,8 @@ export function roomsForMove(
   slot: ProgrammeSlot,
   fromStartSec: number,
   toStartSec: number,
-  /** AQU-2432 (review, Nov 9): the lines the person has hidden. A drag passes
-   *  over them, looking for the empty line to narrow (`roomFloorSec`). */
-  hiddenCellIds: ReadonlySet<string> = NO_HIDDEN,
 ): RoomMove | null {
-  const run = unrecordedRunBefore(prog, slot).filter((line) => !hiddenCellIds.has(line.cellId))
+  const run = unrecordedRunBefore(prog, slot)
   if (run.length === 0) return null
   const delta = toStartSec - fromStartSec
   // A nudge under the wobble writes nothing at all.

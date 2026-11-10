@@ -6,8 +6,10 @@ import {
   buildProgramme,
   canCarryTargetLead,
   cellStartProgrammeSec,
+  layOutProgramme,
   leadSecForMove,
   MIN_TARGET_LEAD_SEC,
+  playedProgramme,
   programmeLines,
   programmeToSource,
   programmeToTarget,
@@ -15,8 +17,6 @@ import {
   slotForCell,
   sourceFileSecToProgramme,
   targetRatio,
-  withoutHiddenTakes,
-  type Programme,
 } from "./programme"
 import type { CellData } from "@/hooks/useCells"
 
@@ -336,24 +336,71 @@ describe("buildProgramme — a split take", () => {
   })
 })
 
-// Sam's decision (hidden lines on the timeline): in Free timing a hidden verse
-// keeps its place, sounds only its original, and with none is stepped over.
-describe("withoutHiddenTakes", () => {
-  it("keeps every verse's place but takes a hidden verse's take out of what plays", () => {
-    const prog = {
-      totalSec: 20,
-      byCellId: new Map(),
-      slots: [
-        { cellId: "a", startSec: 0, sourceLenSec: 4, targetLenSec: 6, nominalLenSec: 4, cardLenSec: 4, slotLenSec: 6, clock: "target", sourceWindow: { start: 0, end: 4 }, targetWindow: { start: 0, end: 6 } },
-        { cellId: "b", startSec: 6, sourceLenSec: 0, targetLenSec: 3, nominalLenSec: 4, cardLenSec: 3, slotLenSec: 3, clock: "target", sourceWindow: null, targetWindow: { start: 0, end: 3 } },
-        { cellId: "c", startSec: 9, sourceLenSec: 0, targetLenSec: 3, nominalLenSec: 4, cardLenSec: 3, slotLenSec: 3, clock: "target", sourceWindow: null, targetWindow: { start: 0, end: 3 } },
-      ],
-    } as unknown as Programme
-    const out = withoutHiddenTakes(prog, new Set(["a", "b"]))
-    expect(out.slots.map((s) => [s.cellId, s.startSec, s.slotLenSec])).toEqual([["a", 0, 6], ["b", 6, 3], ["c", 9, 3]])
-    expect(out.byCellId.get("a")).toMatchObject({ targetWindow: null, clock: "source" })
-    expect(out.byCellId.get("b")).toMatchObject({ targetWindow: null, clock: null })
-    expect(out.byCellId.get("c")).toBe(prog.slots[2])
+// AQU-2503 (Sam, Nov 9): "given hiding is intended as a more reversible
+// removal, lets treat it that way in the timeline." Following the recordings a
+// hidden line is not laid out at all: no card, no take, no time of its own,
+// and the lines after it close up (drawing 1). Nothing of it plays — not its
+// take, not its original.
+describe("a hidden line is gone from the layout (AQU-2503)", () => {
+  const MUSIC_TRACK = "01a17e67-ef58-74f7-a093-be935876197b"
+  /** Drawing 1: five lines, each a 4 s take; music on its own track starts on
+   *  line 2 (1 s in) and runs 10 s, under lines 3 and 4. */
+  const five = (hide?: string): CellData[] =>
+    ["l1", "l2", "l3", "l4", "l5"].map((id) => {
+      const take = `audio-${id}-1700000000-take.webm`
+      const music = `audio-${id}-1700000500-music.webm`
+      return {
+        id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+        selectedAudioId: take,
+        ...(id === "l2" ? { selectedBySlot: { [MUSIC_TRACK]: music } } : {}),
+        attachments: {
+          [take]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4_000 },
+          ...(id === "l2" ? { [music]: { type: "audio", url: "frontier-audio://music", slot: MUSIC_TRACK, durationMs: 10_000, targetOffsetMs: 1_000 } } : {}),
+        },
+        ...(id === hide ? { hidden: true } : {}),
+      } as unknown as CellData
+    })
+  const TRACKS = { layerSlots: [MUSIC_TRACK], layerTrackSlots: [MUSIC_TRACK] }
+  const starts = (cells: CellData[]) => layOutProgramme(cells, TRACKS).programme.slots.map((s) => [s.cellId, s.startSec])
+
+  it("programmeLines leaves a hidden line out of every list, timed or not", () => {
+    expect(programmeLines(five("l3")).lines.map((c) => c.id)).toEqual(["l1", "l2", "l4", "l5"])
+    const timed = [verse("v1", 0, 4), { ...verse("v2", 4, 8), hidden: true } as CellData, verse("v3", 8, 12)]
+    expect(programmeLines(timed).lines.map((c) => c.id)).toEqual(["v1", "v3"])
+  })
+
+  it("following the recordings the lines after it close up (drawing 1)", () => {
+    expect(starts(five())).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 12], ["l5", 16]])
+    expect(starts(five("l3"))).toEqual([["l1", 0], ["l2", 4], ["l4", 8], ["l5", 12]])
+  })
+
+  it("music from an earlier line is untouched, so it reaches further into the later lines", () => {
+    const music = (cells: CellData[]) => {
+      const slot = layOutProgramme(cells, TRACKS).programme.byCellId.get("l2")!
+      const layer = slot.layers![0]
+      const start = slot.startSec + layer.atSec
+      return [start, start + (layer.window!.end - layer.window!.start)]
+    }
+    // Before: 5–15 s, ending inside line 4. Hidden: still 5–15 s, which now
+    // reaches 3 s into line 5 (12–16 s).
+    expect(music(five())).toEqual([5, 15])
+    expect(music(five("l3"))).toEqual([5, 15])
+  })
+
+  it("nothing of it plays, its original included", () => {
+    const cells = [verse("v1", 0, 6, { durationMs: 6_000 }), { ...verse("v2", 6, 10, { durationMs: 4_000 }), hidden: true } as CellData, verse("v3", 10, 14, { durationMs: 4_000 })]
+    const played = playedProgramme(cells)!
+    expect(played.programme.slots.map((s) => s.cellId)).toEqual(["v1", "v3"])
+    expect(played.programme.byCellId.get("v3")!.startSec).toBe(6)
+    expect(played.programme.totalSec).toBe(10)
+  })
+
+  it("a take on another track that starts on it goes with it (DECISIONS 1), and comes back with it", () => {
+    const hidden = playedProgramme(five("l2"), TRACKS)!.programme
+    expect(hidden.slots.some((s) => (s.layers ?? []).length > 0)).toBe(false)
+    expect(hidden.totalSec).toBe(16)
+    const shown = playedProgramme(five(), TRACKS)!.programme
+    expect(shown.byCellId.get("l2")!.layers).toHaveLength(1)
   })
 })
 

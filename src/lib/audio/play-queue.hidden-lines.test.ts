@@ -221,11 +221,16 @@ describe.each([
 })
 
 describe("in Free timing", () => {
-  it("plays a hidden verse's original but not its take", async () => {
+  // AQU-2503 (Sam, Nov 9): a hidden verse is gone, original and all — Play
+  // starts on the next verse, at its own section of the recording.
+  it("plays nothing of a hidden verse, not even its original", async () => {
     setQueueTimingMode("audioFirst")
     startQueue(ctxFor([hidden(line("v1", 0, 6, { source: true })), line("v2", 6, 16, { source: true })]), 0)
     await settle()
     expect(FakeAudio.instances.find((a) => a.src === CLIP)?.paused).toBe(false)
+    // The run starts on v2, at 0: v1 has no time of its own to play.
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+    expect(getQueueProgress().currentTime).toBe(0)
     expect(players("take-v1")).toHaveLength(0)
   })
 

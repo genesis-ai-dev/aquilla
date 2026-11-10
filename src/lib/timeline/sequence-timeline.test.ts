@@ -35,7 +35,7 @@ const line = (id: string, opts: { type?: string; hidden?: boolean; recorded?: bo
 const CHAPTERS: TimelineChapter[] = [
   { key: "RUT 1", cellIds: ["h1", "v1", "v2"] },
   { key: "RUT 2", cellIds: ["h2", "v3", "v4"] },
-  { key: "RUT 3", cellIds: ["v5", "v6"] },
+  { key: "RUT 3", cellIds: ["v5", "v6", "v7"] },
 ]
 
 describe("which lines a sequence file's timeline leaves off", () => {
@@ -52,15 +52,18 @@ describe("which lines a sequence file's timeline leaves off", () => {
     expect(staysOffSequenceTimeline(line("p", { type: "paratext" }), false)).toBe(true)
   })
 
-  it("leaves off a hidden line nobody recorded, whatever the setting", () => {
+  // AQU-2503 (Sam, Nov 9): hiding is a more reversible removal, so a hidden
+  // line is gone from the timeline, recorded or not.
+  it("leaves off a hidden line, recorded or not, whatever the setting", () => {
     expect(staysOffSequenceTimeline(line("x", { hidden: true }), true)).toBe(true)
     expect(staysOffSequenceTimeline(line("x", { hidden: true }), false)).toBe(true)
+    expect(staysOffSequenceTimeline(line("x", { hidden: true, recorded: true }), true)).toBe(true)
+    expect(staysOffSequenceTimeline(line("x", { hidden: true, recorded: true }), false)).toBe(true)
   })
 
-  it("draws any of them once it has a recording", () => {
+  it("draws a heading or section break once it has a recording", () => {
     expect(staysOffSequenceTimeline(line("h", { type: "heading", recorded: true }), false)).toBe(false)
     expect(staysOffSequenceTimeline(line("p", { type: "paratext", recorded: true }), false)).toBe(false)
-    expect(staysOffSequenceTimeline(line("x", { hidden: true, recorded: true }))).toBe(false)
   })
 
   it("always draws a verse, recorded or not", () => {
@@ -74,7 +77,7 @@ describe("the lines one chapter puts on the timeline", () => {
   const cells = [
     line("h1", { type: "heading" }), line("v1", { recorded: true }), line("v2"),
     line("h2", { type: "heading", recorded: true }), line("v3"), line("v4", { hidden: true }),
-    line("v5"), line("v6"),
+    line("v5"), line("v6"), line("v7", { hidden: true, recorded: true }),
   ]
 
   it("keeps only the chapter's lines, in the file's order, without its unrecorded heading when headings do not count", () => {
@@ -85,14 +88,15 @@ describe("the lines one chapter puts on the timeline", () => {
     expect(sequenceTimelineCells(cells, CHAPTERS[0], true).map((c) => c.id)).toEqual(["h1", "v1", "v2"])
   })
 
-  it("keeps a recorded heading and drops an unrecorded hidden verse", () => {
+  it("keeps a recorded heading and drops a hidden verse, recorded or not", () => {
     expect(sequenceTimelineCells(cells, CHAPTERS[1], false).map((c) => c.id)).toEqual(["h2", "v3"])
+    expect(sequenceTimelineCells(cells, CHAPTERS[2], true).map((c) => c.id)).toEqual(["v5", "v6"])
   })
 
   it("covers the whole file when there are no chapters", () => {
     expect(sequenceTimelineCells(cells, null, false).map((c) => c.id)).toEqual(["v1", "v2", "h2", "v3", "v5", "v6"])
     expect(scopeCells(cells, null)).toHaveLength(cells.length)
-    expect(scopeCells(cells, CHAPTERS[2]).map((c) => c.id)).toEqual(["v5", "v6"])
+    expect(scopeCells(cells, CHAPTERS[2]).map((c) => c.id)).toEqual(["v5", "v6", "v7"])
   })
 })
 

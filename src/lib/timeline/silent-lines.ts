@@ -16,19 +16,16 @@
 // timing, and is left alone. With the setting off the clock runs across them,
 // as it always did.
 //
-// A HIDDEN line is jumped either way. Sam's rule for hidden lines (Oct 29):
-// following the recordings, and on this built-in clock, a hidden line is
-// skipped and the playhead jumps it. Following the source on a file with a
-// film or source audio it is NOT jumped — the film and its own sound play on
-// across it, only its takes stay silent, as skipping it would cut real time
-// out of the show — and there this clock is not the transport, so nothing here
-// runs. With the setting off, the clock runs across an unrecorded line as if
-// it sounded, and jumps only the hidden lines, to the next line it plays.
+// A HIDDEN line is not a line here at all (AQU-2503, Sam, Nov 9: hiding is a
+// more reversible removal): its time is a gap like any other, which the clock
+// crosses in silence, as it does after a Remove — whichever way the setting
+// is. The workspace hands this clock no hidden line; one that
+// arrives anyway is left out the same way.
 //
 // "Something to hear" is exactly what the dub driver would sound on this
-// clock — a take on any target track, not on a hidden line — and the span it
-// covers is the line's own joined with its takes', so a take that runs past
-// its line is never cut off by a jump.
+// clock — a take on any target track — and the span it covers is the line's
+// own joined with its takes', so a take that runs past its line is never cut
+// off by a jump.
 
 import { useEffect } from "react"
 import type { CellData } from "@/hooks/useCells"
@@ -50,12 +47,9 @@ export interface ClockSpan {
 export interface ClockSoundMap {
   /** Each line with something to hear: its span joined with its takes'. By start. */
   sounding: ClockSpan[]
-  /** Each line with nothing to hear that is not hidden — the lines the setting
-   *  decides about. By start. */
+  /** Each line with nothing to hear — the lines the setting decides about.
+   *  By start. */
   silent: ClockSpan[]
-  /** Each hidden line: nothing to hear (its takes never sound), and jumped
-   *  whichever way the setting is. By start. */
-  hidden: ClockSpan[]
 }
 
 function lineSpan(cell: CellData): ClockSpan | null {
@@ -69,15 +63,10 @@ function lineSpan(cell: CellData): ClockSpan | null {
 export function clockSoundMap(cells: readonly CellData[], slots: readonly string[]): ClockSoundMap {
   const sounding: ClockSpan[] = []
   const silent: ClockSpan[] = []
-  const hidden: ClockSpan[] = []
   for (const cell of cells) {
     const span = lineSpan(cell)
-    if (!span) continue
-    // Sam's decision (hidden lines): a hidden line's takes never sound.
-    if (isHiddenCell(cell)) {
-      hidden.push(span)
-      continue
-    }
+    // AQU-2503: a hidden line is not there — its time is a gap.
+    if (!span || isHiddenCell(cell)) continue
     const pieces = slots.flatMap((slot) => resolveTargetPieces(cell, isDefaultTrackSlot(slot) ? undefined : slot))
     if (pieces.length === 0) {
       silent.push(span)
@@ -94,14 +83,13 @@ export function clockSoundMap(cells: readonly CellData[], slots: readonly string
   }
   sounding.sort((a, b) => a.start - b.start)
   silent.sort((a, b) => a.start - b.start)
-  hidden.sort((a, b) => a.start - b.start)
-  return { sounding, silent, hidden }
+  return { sounding, silent }
 }
 
 /**
  * The stretches the clock jumps, for `setVirtualClockJumps`. With
  * `skipSilent` (the setting, on by default) it plays the lines with something
- * to hear and skips the rest; off, it plays every line but a hidden one. In
+ * to hear and skips the rest; off, it plays every line. In
  * the gap between two lines it plays, it jumps to the next one from anywhere
  * up to the end of the last line it skips there — so a seek past that line
  * plays the file's own gap — and after the last line it plays, it runs out to
@@ -109,7 +97,7 @@ export function clockSoundMap(cells: readonly CellData[], slots: readonly string
  */
 export function clockJumps(map: ClockSoundMap, skipSilent = true): ClockJump[] {
   const played = joined(skipSilent ? map.sounding : [...map.sounding, ...map.silent])
-  const skipped = skipSilent ? [...map.silent, ...map.hidden] : map.hidden
+  const skipped = skipSilent ? map.silent : []
   // Gap k runs from the end of played line k-1 to the start of played line k;
   // the first opens at -Infinity and the last closes at the end (Infinity).
   const gapFrom = (k: number) => (k === 0 ? -Infinity : played[k - 1].end)
@@ -172,8 +160,8 @@ export interface SkipSilentLinesScope {
 
 /**
  * AQU-2251 (Sam, Oct 29): can the setting change anything on this file, under
- * its current timing? Only when a line has nothing to play and is not hidden
- * (a hidden line is skipped either way). Following the recordings, that is a
+ * its current timing? Only when a line has nothing to play (AQU-2503: a hidden
+ * line is not there at all). Following the recordings, that is a
  * verse of the programme as the queue plays it with no original and no take;
  * following the source, a line on the built-in clock with no take. With a
  * take or original audio on every line, or a film driving the file, there is
@@ -185,7 +173,7 @@ export function skipSilentLinesCanChange(scope: SkipSilentLinesScope): boolean {
       const played = playedProgramme(cells, scope.tracks)
       return (
         played != null &&
-        played.programme.slots.some((slot) => slotHasNothingToPlay(slot, played.hiddenCellIds, played.underLayers))
+        played.programme.slots.some((slot) => slotHasNothingToPlay(slot, played.underLayers))
       )
     })
   }
@@ -200,8 +188,8 @@ function soundingSlots(slots: readonly string[]): readonly string[] {
 
 /**
  * Hand the built-in clock its jumps while it is this file's transport
- * (`active`): every line with nothing to hear with the setting on, only the
- * hidden lines with it off. Handed the same cells the dub driver plays from,
+ * (`active`): every line with nothing to hear with the setting on, none with
+ * it off. Handed the same cells the dub driver plays from,
  * and the same target tracks (`slots`) the workspace hands the queue — never
  * the queue's own copy, which the workspace publishes only after it renders —
  * so the two agree about what sounds. The clock walks them itself

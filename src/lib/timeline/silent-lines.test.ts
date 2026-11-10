@@ -91,13 +91,16 @@ describe("clockJumps — where the clock jumps from each position", () => {
     expect(silentSkipTarget(long, 3, 6)).toBe(5)
   })
 
-  it("counts a hidden line as having nothing to hear — its take never sounds", () => {
+  // AQU-2503 (Sam, Nov 9): a hidden line is gone, as a removed one is, so its
+  // time is a gap between two lines that both sound — the file's own timing,
+  // which the clock crosses in silence.
+  it("crosses a hidden line's time in silence, like any gap", () => {
     const hidden = clockSoundMap([cue("c1", 0, 2, 2_000), cue("c2", 2, 4, 2_000, { hidden: true }), cue("c3", 4, 6, 2_000)], SLOTS)
-    expect(silentSkipTarget(hidden, 2, 6)).toBe(4)
+    expect(hidden.silent).toHaveLength(0)
+    expect(silentSkipTarget(hidden, 2, 6)).toBeNull()
+    expect(silentSkipTarget(hidden, 3, 6)).toBeNull()
   })
 
-  // AQU-2251 (Sam, Oct 29): on the built-in clock a hidden line is skipped,
-  // whichever way the setting is.
   describe("with the setting off", () => {
     // c1 [0,2] recorded; c2 [2,4] hidden; c3 [4,6] not recorded; c4 [7,9] recorded. End 9.
     const offMap = clockSoundMap(
@@ -105,9 +108,9 @@ describe("clockJumps — where the clock jumps from each position", () => {
       SLOTS,
     )
 
-    it("still jumps a hidden line, to the next line it plays", () => {
-      expect(silentSkipTarget(offMap, 2, 9, false)).toBe(4)
-      expect(silentSkipTarget(offMap, 3, 9, false)).toBe(4)
+    it("crosses a hidden line's time in silence (AQU-2503)", () => {
+      expect(silentSkipTarget(offMap, 2, 9, false)).toBeNull()
+      expect(silentSkipTarget(offMap, 3, 9, false)).toBeNull()
     })
 
     it("plays an unrecorded line through, and the file's own gap after it", () => {
@@ -116,9 +119,10 @@ describe("clockJumps — where the clock jumps from each position", () => {
       expect(silentSkipTarget(offMap, 6.5, 9, false)).toBeNull()
     })
 
-    it("runs out to the end over trailing hidden lines", () => {
+    it("plays on past the last line it plays, over a trailing hidden line's time", () => {
       const tail = clockSoundMap([cue("c1", 0, 2, 2_000), cue("c2", 3, 5, undefined, { hidden: true })], SLOTS)
-      expect(silentSkipTarget(tail, 2, 5, false)).toBe(5)
+      expect(silentSkipTarget(tail, 2, 5, false)).toBeNull()
+      expect(silentSkipTarget(tail, 4, 5, false)).toBeNull()
     })
   })
 
@@ -192,28 +196,31 @@ describe("useSkipSilentLinesOnVirtualClock — the built-in clock jumps the sile
     expect(getVirtualClockSec()).toBeCloseTo(3.05, 3)
   })
 
-  // AQU-2251 (Sam, Oct 29): on the built-in clock a hidden line is skipped,
-  // whichever way the setting is.
-  it("off: the clock still jumps a hidden line, and runs across the unrecorded one after it", () => {
+  // AQU-2503 (Sam, Nov 9; DECISIONS 6): a subtitle file with no film or
+  // recording, following the source — the built-in clock crosses a hidden
+  // line's time in silence, like any gap and like after a Remove.
+  it("off: the clock crosses a hidden line's time in silence, and the unrecorded line after it", () => {
     setSkipSilentLinesPref(false)
     const withHidden = [cue("c1", 0, 2, 2_000), cue("c2", 2, 4, 2_000, { hidden: true }), cue("c3", 4, 6), cue("c4", 7, 9, 2_000)]
     renderHook(() => useSkipSilentLinesOnVirtualClock(withHidden, SLOTS, true))
     act(() => { virtualClockPlay() })
     advance(2.05)
-    expect(getVirtualClockSec()).toBeCloseTo(4.05, 3)
+    expect(getVirtualClockSec()).toBeCloseTo(2.05, 3)
     expect(getVirtualClockPlaying()).toBe(true)
     advance(1)
-    expect(getVirtualClockSec()).toBeCloseTo(5.05, 3)
+    expect(getVirtualClockSec()).toBeCloseTo(3.05, 3)
     advance(1.5)
-    expect(getVirtualClockSec()).toBeCloseTo(6.55, 3)
+    expect(getVirtualClockSec()).toBeCloseTo(4.55, 3)
   })
 
-  it("on: the clock jumps a hidden line as it does an unrecorded one", () => {
-    const withHidden = [cue("c1", 0, 2, 2_000), cue("c2", 2, 4, 2_000, { hidden: true }), cue("c3", 4, 6), cue("c4", 7, 9, 2_000)]
+  it("on: with nothing but a hidden line between two recorded lines, the clock crosses its time", () => {
+    const withHidden = [cue("c1", 0, 2, 2_000), cue("c2", 2, 4, 2_000, { hidden: true }), cue("c3", 4, 6, 2_000)]
     renderHook(() => useSkipSilentLinesOnVirtualClock(withHidden, SLOTS, true))
     act(() => { virtualClockPlay() })
     advance(2.05)
-    expect(getVirtualClockSec()).toBeCloseTo(7.05, 3)
+    expect(getVirtualClockSec()).toBeCloseTo(2.05, 3)
+    advance(1)
+    expect(getVirtualClockSec()).toBeCloseTo(3.05, 3)
   })
 
   // AQU-2251 (Sam, Oct 29): following the source on a file with a film or a
@@ -295,7 +302,7 @@ describe("useSkipSilentLinesOnVirtualClock — the built-in clock jumps the sile
 
 // AQU-2251: the setting's row in the timeline's ⋯ is shown only where it can
 // change something — the open file, under its current timing, has a line with
-// nothing to play that is not hidden (a hidden line is skipped either way).
+// nothing to play (AQU-2503: a hidden line is not there at all).
 describe("skipSilentLinesCanChange", () => {
   const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
   /** A section of an imported recording: its original always sounds. */
@@ -327,7 +334,7 @@ describe("skipSilentLinesCanChange", () => {
       expect(followingRecordings([cue("c1", 0, 2, 2_000), cue("c2", 2, 4)])).toBe(true)
     })
 
-    it("no: the only lines with nothing to play are hidden — they are skipped either way", () => {
+    it("no: the only lines with nothing to play are hidden — they are not laid out at all (AQU-2503)", () => {
       expect(followingRecordings([cue("c1", 0, 2, 2_000), cue("c2", 2, 4, undefined, { hidden: true })])).toBe(false)
       expect(followingRecordings([cue("c1", 0, 2, 2_000), cue("c2", 2, 4, 2_000, { hidden: true })])).toBe(false)
     })

@@ -562,12 +562,6 @@ let queueTickAt: ((atSec: number) => void) | null = null
 // volume and the app-wide audio coordinator all keep working untouched.
 let timingMode: AudioTimingMode = "dubbing"
 let programme: Programme | null = null
-/** The verses of `programme` that are hidden lines. AQU-2251 (Sam, Oct 29):
- *  following the recordings a hidden line is skipped — never played through
- *  in silence, whatever "Skip lines with nothing to play" says. (Following the
- *  source under a film or a recording it is passed through instead: see
- *  `progPlaysThroughSilence`.) */
-let progHiddenCellIds: ReadonlySet<string> = new Set()
 /** AQU-2252: the verses of `programme` a take on another track sounds in (its
  *  own, or one running on from a line before). Such a verse is held under it,
  *  so it has something to hear: "Skip lines with nothing to play" never skips
@@ -1254,7 +1248,6 @@ function progRebuild(): void {
   const ctx = activeContext
   if (!ctx || timingMode !== "audioFirst") {
     programme = null
-    progHiddenCellIds = new Set()
     progUnderLayers = new Set()
     progLayers = NO_LAYERS
     return
@@ -1274,9 +1267,8 @@ function progRebuild(): void {
   // reaches the programme through AQU-2204's stand-ins, so there it keeps the
   // plain line-by-line path it always had rather than going quiet
   // (`playedProgramme` is null).
-  // Hidden lines keep their place (the timeline draws them there, faded) but
-  // their takes are taken out of what plays: a hidden verse sounds only its
-  // original, and one with no original is skipped.
+  // AQU-2503: a hidden line is not laid out at all (`programmeLines`), so
+  // nothing of it plays and the lines after it close up.
   // AQU-2251: the same answer the timeline's ⋯ asks before it offers "Skip
   // lines with nothing to play", so the row and the playback cannot disagree.
   const played = playedProgramme(ctx.cells, {
@@ -1285,13 +1277,11 @@ function progRebuild(): void {
   })
   if (!played) {
     programme = null
-    progHiddenCellIds = new Set()
     progUnderLayers = new Set()
     progLayers = NO_LAYERS
     return
   }
   programme = played.programme
-  progHiddenCellIds = played.hiddenCellIds
   progUnderLayers = played.underLayers
   progLayers = buildLayerSchedule(programme, ctx.cells)
   setProgress({ duration: programme.totalSec })
@@ -1311,20 +1301,13 @@ function progSlotHasSound(slot: ProgrammeSlot): boolean {
  * its time on the timeline in silence, the playhead runs across it, and the
  * next line follows. On, the default, it is stepped over as it always was.
  *
- * Never a hidden line: with its take taken out it has nothing to hear, and it
- * is stepped over whichever way the setting is.
- *
- * Hidden lines (Sam, Oct 29). Following the recordings, a hidden line is
- * skipped: the playhead jumps it, whatever "Skip lines with nothing to play"
- * says. So is one on the built-in clock (following the source, on a file with
- * no film and no source audio — lib/timeline/silent-lines). Following the
- * source on a file with a film or source audio, it is NOT jumped: the film and
- * its own sound play on across it and only the line's own takes stay silent,
- * because skipping it would cut real time out of the show. Following the
- * source, the queue (the recording's clock) and the dub driver (a film's)
- * already do that: a hidden section keeps its recording (masterAudioForCell),
- * so Play all, next and previous line and seeks pass through it, and
- * planTargetOverlay holds back only its take (play-queue.hidden-lines.test.ts).
+ * Hidden lines (AQU-2503, Sam, Nov 9): gone from the timeline, as a removed
+ * line is. Following the recordings it is not laid out, so the lines after it
+ * close up. Following the source the workspace hands the queue and the dub
+ * driver no hidden line, so its time is a gap: the film or the recording plays
+ * on through it and the next line is the one playing. A hidden row played from
+ * the Text table (a lead with "Show hidden cells" on) still never sounds its
+ * takes (`planTargetOverlay`).
  */
 function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
   // AQU-2432 (Sam, Nov 9): an unrecorded line whose ROOM was closed to nothing
@@ -1332,7 +1315,7 @@ function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
   // it is stepped over whichever way the setting is, so the take after it
   // follows the take before it at once and it is never "the line playing".
   if (slot.slotLenSec <= HOLD_MIN_SEC) return false
-  return slotHasNothingToPlay(slot, progHiddenCellIds, progUnderLayers) && !getSkipSilentLinesPref()
+  return slotHasNothingToPlay(slot, progUnderLayers) && !getSkipSilentLinesPref()
 }
 
 /**

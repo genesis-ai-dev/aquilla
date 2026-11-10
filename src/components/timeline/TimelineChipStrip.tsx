@@ -163,9 +163,16 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing }: TimelineChi
           </>
         ) : (
           <Pill>
-            <span className="font-mono tabular-nums">
+            <span data-testid="tl-detail-src-range" className="font-mono tabular-nums">
               {chipStats ? `${t("workspace.chipStrip.sourceLabel")} ` : ""}
-              {fmtClock(start, true)}–{fmtClock(end, true)}
+              {/* `dir="ltr"` (AQU-2498, review, Nov 9): a time range runs left
+                  to right in every language, as the timeline above does
+                  (AQU-2340). The row keeps the interface's direction for its
+                  words, but after an Arabic or Urdu label the browser reads
+                  the digits as Arabic numbers and put the end first
+                  (0:08.8–0:04.5). An element with `dir` is its own run, so
+                  only the range is pinned, never the label with it. */}
+              <span dir="ltr">{fmtClock(start, true)}–{fmtClock(end, true)}</span>
               {/* A pipe, not a middot: the range already contains a dash, and
                   at this size the dot read as part of the numbers (Sam,
                   2026-08-21). */}
@@ -179,7 +186,9 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing }: TimelineChi
         {chipStats?.kind === "dubbing" && (
           <Pill>
             <span data-testid="tl-detail-dub-range" className="font-mono tabular-nums">
-              {t("workspace.chipStrip.targetLabel")} {fmtClock(chipStats.startSec, true)}–{fmtClock(chipStats.endSec, true)}
+              {t("workspace.chipStrip.targetLabel")}{" "}
+              {/* Left to right, as the Source range is (AQU-2498). */}
+              <span dir="ltr">{fmtClock(chipStats.startSec, true)}–{fmtClock(chipStats.endSec, true)}</span>
               {" | "}
               {chipStats.pieces != null && chipStats.pieces > 1 && (
                 <span data-testid="tl-detail-pieces">

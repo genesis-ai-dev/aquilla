@@ -31,13 +31,15 @@ Source       LAME:            https://lame.sourceforge.io/ (release 3.100)
              Built by:        https://github.com/arseneyr/wasm-media-encoders/tree/v0.7.0
                               (its Makefile and src/wasm/lame/lame_enc.c)
 
-Replacing it The encoder is reached only through the package's documented
-             interface (configure, encode, finalize: src/lib/export/audio-format/
-             mp3-lame.ts is the one file that loads it). To run a modified LAME,
-             build mp3.wasm from the source above with your changes, using the
-             package's Makefile, and serve it in place of the shipped file. The
-             wrapper checks that the WebAssembly reports the same package
-             version (wasm-media-encoders-0.7.0), which the Makefile embeds.
+Replacing it The encoder is reached only through the functions the WebAssembly
+             exports, as the package's C glue defines them
+             (src/wasm/lame/lame_enc.c: enc_init, enc_get_pcm, enc_encode,
+             enc_flush, enc_free); src/lib/export/audio-format/mp3-lame.ts is
+             the one file that loads it. To run a modified LAME, build mp3.wasm
+             from the source above with your changes, using the package's
+             Makefile, and serve it in place of the shipped file. The app checks
+             that the WebAssembly reports the same build
+             (wasm-media-encoders-0.7.0, audio/mpeg), which the Makefile embeds.
 
 LAME's own   "Link to LAME as separate library", "fully acknowledge that you are
 guidance     using LAME, and give a link to our web site", and release any
@@ -50,8 +52,10 @@ guidance     using LAME, and give a link to our web site", and release any
 wasm-media-encoders 0.7.0, the JavaScript around LAME
 -----------------------------------------------------
 
-What ships   The package's ES module (dist/es/index.mjs), bundled into the
-             app's MP3 chunk, which loads only on an MP3 export.
+What ships   None of the package's JavaScript (since review finding 9, Nov 9).
+             mp3-lame.ts makes the same calls into the WebAssembly that the
+             package's wrapper makes (its src/encoder.ts and src/module.ts),
+             so that code is followed here and its notice is kept:
 Source       https://github.com/arseneyr/wasm-media-encoders
 Licence      MIT:
 
@@ -77,5 +81,5 @@ Licence      MIT:
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-It depends on @swc/helpers 0.5.23 (Apache-2.0, https://github.com/swc-project/swc),
-three small functions of which are bundled with it.
+Its dependency @swc/helpers 0.5.23 (Apache-2.0) is installed with it and not
+shipped either.

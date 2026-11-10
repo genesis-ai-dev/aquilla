@@ -6,20 +6,42 @@
 //   - It is a file of its own, never part of the app's code: LAME compiled to
 //     WebAssembly, `wasm-media-encoders/wasm/mp3.wasm`, exactly as the
 //     package ships it (nothing here or in the build changes it). The build
-//     copies it out as an asset; this fetches it when it is needed.
-//   - It is reached only through the package's small, documented interface
-//     (configure, encode, finalize), from the package's MIT-licensed wrapper.
-//   - Neither is loaded until someone exports an MP3: both come in by dynamic
-//     import, so they sit in a chunk of their own and the main bundle carries
-//     neither. Nothing else in the app imports the package (this is the only
-//     file that names it, and only inside import()).
-//   - The licence text (LAME-COPYING.txt) is loaded the same way, so every
-//     build that carries the encoder carries the licence beside it.
+//     copies it out as an asset; this fetches it the first time an MP3 is
+//     asked for, and not before.
+//   - It is reached only through the functions the WebAssembly exports, the
+//     ones the package's C glue defines (src/wasm/lame/lame_enc.c: enc_init,
+//     enc_get_pcm, enc_encode, enc_flush, enc_free). A rebuilt LAME with the
+//     same glue drops in.
+//   - The licence text (LAME-COPYING.txt) is an asset beside it, at
+//     LAME_LICENCE_URL, for anything that shows the notice.
+//
+// AQU-2489 (review findings 9 and 10, Nov 9): the package's own JavaScript is
+// not used at all; this file makes the same five calls its 5 KB MIT wrapper
+// makes (src/encoder.ts, src/module.ts in wasm-media-encoders 0.7.0; its
+// licence is in THIRD-PARTY-NOTICES). Two reasons:
+//   - That wrapper's main file also holds LAME, and an Ogg encoder, inlined
+//     as base64 text (784 KB). One careless import of it anywhere put a
+//     second copy of LAME inside the app's JavaScript. With nothing of the
+//     package's JavaScript in use there is nothing to import.
+//   - Loading it took a dynamic import(), and a browser may keep a failed
+//     import() failed for the rest of the page: offline once, MP3 would stay
+//     broken until a reload. A failed fetch is never kept, so here a retry
+//     really is a retry.
 //
 // What the licence asks for, where the source is, and how to swap the file:
 // THIRD-PARTY-NOTICES, beside this file.
 
+import lameLicenceUrl from "./LAME-COPYING.txt?url"
 import type { AudioChannelCount, AudioSampleRate } from "./formats"
+// The package's map names this file `./wasm/mp3`; its `./wasm/mp3.wasm` entry
+// points at a file that does not exist (a typo in 0.7.0). A `?url` import is
+// only the file's address: nothing is fetched until loadLame().
+import lameWasmUrl from "wasm-media-encoders/wasm/mp3?url"
+
+/** Where the encoder's WebAssembly is served from. */
+export const LAME_WASM_URL: string = lameWasmUrl
+/** Where LAME's licence text (the GNU LGPL, version 2) is served from. */
+export const LAME_LICENCE_URL: string = lameLicenceUrl
 
 /** The encoder, as the MP3 writer uses it. `encode` and `finalize` return a
  *  view into the encoder's own memory, valid only until its next call: copy
@@ -27,6 +49,8 @@ import type { AudioChannelCount, AudioSampleRate } from "./formats"
 export interface LameEncoder {
   encode(channels: readonly Float32Array[]): Uint8Array
   finalize(): Uint8Array
+  /** Hand LAME's working memory back. Nothing may be asked of it after. */
+  release(): void
 }
 
 export interface LameConfig {
@@ -36,39 +60,59 @@ export interface LameConfig {
   kbps: number
 }
 
-/** Bit rates the package's wrapper accepts, kbit/s. */
-type WrapperBitrate = 8 | 16 | 24 | 32 | 40 | 48 | 64 | 80 | 96 | 112 | 128 | 160 | 192 | 224 | 256 | 320
+/** What the WebAssembly says it is, from its own version() and mime_type():
+ *  the package's 0.7.0 build of LAME's MP3 encoder. A rebuilt file has to say
+ *  the same (the package's Makefile writes it in). */
+const EXPECTED_BUILD = "wasm-media-encoders-0.7.0"
+const EXPECTED_KIND = "audio/mpeg"
 
-interface LoadedLame {
-  createEncoder: typeof import("wasm-media-encoders").createEncoder
-  module: WebAssembly.Module
+/** The functions and memory the encoder's WebAssembly exports (lame_enc.c,
+ *  plus Emscripten's own). Pointers are byte offsets into `memory`. */
+interface LameExports {
+  memory: WebAssembly.Memory
+  _initialize(): void
+  malloc(bytes: number): number
+  free(pointer: number): void
+  version(): number
+  mime_type(): number
+  /** Takes the settings block (see openLameEncoder); returns 0 if refused. */
+  enc_init(params: number): number
+  /** Room for `samples` per channel; returns where the channels' pointers are. */
+  enc_get_pcm(cfg: number, samples: number): number
+  enc_get_out_buf(cfg: number): number
+  /** Encode `samples` per channel from that room; returns the bytes made. */
+  enc_encode(cfg: number, samples: number): number
+  enc_flush(cfg: number): number
+  enc_free(cfg: number): void
 }
 
-let loading: Promise<LoadedLame> | null = null
+let compiling: Promise<WebAssembly.Module> | null = null
 
-async function load(): Promise<LoadedLame> {
-  const [createEncoder, wasm] = await Promise.all([
-    // Taken apart right here, in this exact shape, on purpose: it is what
-    // lets the bundler keep ONLY `createEncoder`. The package's main file
-    // also carries the encoder (and an Ogg one) inlined as base64 text for
-    // its own convenience functions; a plain `import()` brings that along,
-    // which puts a second copy of LAME inside the app's JavaScript (measured
-    // in a production build with the repo's Vite 8.3.5, Nov 9: a 784 KB
-    // chunk; in this shape, 5 KB and no LAME in it).
-    import("wasm-media-encoders").then(({ createEncoder }) => createEncoder),
-    // The package's map names this file `./wasm/mp3`; its `./wasm/mp3.wasm`
-    // entry points at a file that does not exist (a typo in 0.7.0).
-    import("wasm-media-encoders/wasm/mp3?url"),
-    import("./LAME-COPYING.txt?url"),
-  ])
-  // Fetched and compiled here rather than handed to the package as a URL: the
-  // package would compile it with `instantiateStreaming`, which refuses a
-  // file the server does not label `application/wasm`; the bytes are the
-  // same either way.
-  const response = await fetch(wasm.default)
-  if (!response.ok) throw new Error(`the MP3 encoder's file could not be fetched (HTTP ${response.status})`)
-  const module = await WebAssembly.compile(await response.arrayBuffer())
-  return { createEncoder, module }
+/**
+ * Fetch and compile the encoder (about 133 KB), once a page. Every MP3 after
+ * the first reuses it, offline too. A failure is not kept: the next call
+ * fetches again.
+ *
+ * Fetched and compiled as bytes rather than streamed: streaming compile
+ * refuses a file the server does not label `application/wasm`, and the bytes
+ * are the same either way.
+ */
+export function loadLame(): Promise<WebAssembly.Module> {
+  compiling ??= (async () => {
+    const response = await fetch(LAME_WASM_URL)
+    if (!response.ok) throw new Error(`the MP3 encoder's file could not be fetched (HTTP ${response.status})`)
+    return WebAssembly.compile(await response.arrayBuffer())
+  })().catch((error: unknown) => {
+    compiling = null
+    throw error
+  })
+  return compiling
+}
+
+function readText(memory: WebAssembly.Memory, pointer: number): string {
+  const bytes = new Uint8Array(memory.buffer, pointer)
+  const end = bytes.indexOf(0)
+  return String.fromCharCode(...bytes.subarray(0, end < 0 ? 0 : end))
 }
 
 /**
@@ -76,24 +120,72 @@ async function load(): Promise<LoadedLame> {
  * rate in and out (LAME is never asked to resample, and left to itself it
  * would lower the rate of a low-bit-rate file), one or two channels.
  *
- * The first call fetches and compiles the encoder (about 130 KB, once a
- * page); later ones reuse it. A failed load is not kept, so the next export
- * tries again.
+ * Each file gets its own instance and its own memory (16 MB to start), so
+ * two files can be written at once.
  */
 export async function openLameEncoder(config: LameConfig): Promise<LameEncoder> {
-  loading ??= load().catch((error: unknown) => {
-    loading = null
-    throw error
+  const module = await loadLame()
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: {
+      proc_exit: (code: number) => {
+        throw new Error(`the MP3 encoder stopped (exit ${code})`)
+      },
+    },
+    env: { emscripten_notify_memory_growth: () => {} },
   })
-  const { createEncoder, module } = await loading
-  const encoder = await createEncoder("audio/mpeg", module)
-  encoder.configure({
-    sampleRate: config.sampleRate,
-    channels: config.channels,
-    bitrate: config.kbps as WrapperBitrate,
-    outputSampleRate: config.sampleRate,
-  })
-  return encoder
+  const lame = instance.exports as unknown as LameExports
+  lame._initialize()
+  const build = readText(lame.memory, lame.version())
+  const kind = readText(lame.memory, lame.mime_type())
+  if (build !== EXPECTED_BUILD || kind !== EXPECTED_KIND) {
+    throw new Error(`the MP3 encoder's file is "${build}" (${kind}), not "${EXPECTED_BUILD}" (${EXPECTED_KIND})`)
+  }
+
+  // The settings block (lame_enc.c's PARAMS, packed): channels and sample
+  // rate in, bit rate in kbit/s, VBR quality (below 0 means "constant bit
+  // rate"), sample rate out.
+  const params = lame.malloc(20)
+  if (!params) throw new Error("the MP3 encoder ran out of memory")
+  const settings = new DataView(lame.memory.buffer, params, 20)
+  settings.setUint32(0, config.channels, true)
+  settings.setUint32(4, config.sampleRate, true)
+  settings.setUint32(8, config.kbps, true)
+  settings.setFloat32(12, -1, true)
+  settings.setUint32(16, config.sampleRate, true)
+  let cfg = lame.enc_init(params)
+  lame.free(params)
+  if (!cfg) throw new Error(`the MP3 encoder refused ${config.kbps} kbit/s, ${config.sampleRate} Hz, ${config.channels} channel(s)`)
+
+  const alive = (): number => {
+    if (!cfg) throw new Error("the MP3 encoder was already let go")
+    return cfg
+  }
+  // Views are made afresh for every call: LAME's memory can grow, and a
+  // grown memory leaves old views pointing at nothing.
+  const output = (bytes: number): Uint8Array => {
+    if (bytes < 0) throw new Error(`the MP3 encoder failed (LAME error ${bytes})`)
+    return new Uint8Array(lame.memory.buffer, lame.enc_get_out_buf(alive()), bytes)
+  }
+
+  return {
+    encode(channels) {
+      const samples = channels[0]?.length ?? 0
+      const table = lame.enc_get_pcm(alive(), samples)
+      if (!table) throw new Error("the MP3 encoder ran out of memory")
+      const pointers = new Uint32Array(lame.memory.buffer, table, config.channels)
+      for (let c = 0; c < config.channels; c += 1) {
+        new Float32Array(lame.memory.buffer, pointers[c]!, samples).set(channels[c] ?? channels[0]!)
+      }
+      return output(lame.enc_encode(alive(), samples))
+    },
+    finalize() {
+      return output(lame.enc_flush(alive()))
+    },
+    release() {
+      if (cfg) lame.enc_free(cfg)
+      cfg = 0
+    },
+  }
 }
 
 /**

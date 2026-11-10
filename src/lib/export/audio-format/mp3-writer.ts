@@ -195,7 +195,9 @@ export async function openMp3Writer(format: Mp3FileFormat, sink: ByteSink, optio
 
   const release = (): void => {
     ended = true
-    // The package has no "free": its memory goes when nothing holds it.
+    // LAME's own working memory is freed now; the instance goes when nothing
+    // holds it.
+    lame?.release()
     lame = null
     batch = []
     batchBytes = 0

@@ -3,10 +3,13 @@
 // the formats, not by writing a WAV or an M4A. And a failed load (offline) is
 // a clean refusal with nothing written, not remembered, so the next try works.
 //
+// AQU-2489 (review finding 10, Nov 9): "loaded" is one fetch of the encoder's
+// WebAssembly file. The package's own JavaScript is never imported at all, so
+// there is no module a browser could keep as failed: a retry is a new fetch.
+//
 // Its own file on purpose: the test runner gives each file a fresh set of
 // modules, so nothing loaded by another test file can hide a load here. The
-// package is still the real one; the stand-in only counts how often the app
-// asks for it.
+// stand-in only counts whether anything asks for the package's JavaScript.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
 import { fakeAudioCodecs, lameFromDisk, memorySink, noise, parseMp3 } from "./__test__/helpers"
@@ -53,8 +56,8 @@ describe("the MP3 encoder is loaded only when an MP3 is exported", () => {
     expect((refused as Error).message).toMatch(/could not be loaded: Failed to fetch/)
     expect((refused as Error).cause).toBeInstanceOf(TypeError)
     expect(sink.bytes().length).toBe(0)
-    // The wrapper was asked for (by import()), and the encoder's file once.
-    expect(loads.wrapper).toBe(1)
+    // The encoder's file was asked for once; the package's JavaScript never.
+    expect(loads.wrapper).toBe(0)
     expect(wasmFetches()).toBe(1)
     lame.fail = false
   })
@@ -70,8 +73,8 @@ describe("the MP3 encoder is loaded only when an MP3 is exported", () => {
     const second = await openAudioEncoder("mp3-64-48k-mono", memorySink())
     await second.write([noise(4800)])
     await second.close()
-    // Fetched and compiled once a page; the wrapper module loaded once.
+    // Fetched and compiled once a page; the package's JavaScript never loaded.
     expect(wasmFetches()).toBe(2)
-    expect(loads.wrapper).toBe(1)
+    expect(loads.wrapper).toBe(0)
   })
 })

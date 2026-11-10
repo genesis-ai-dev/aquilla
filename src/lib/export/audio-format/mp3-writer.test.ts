@@ -8,15 +8,18 @@
 // players do. Nothing is ever played.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
-import { WasmMediaEncoder } from "wasm-media-encoders"
+import { readFileSync } from "node:fs"
+// Tests only: the package's own wrapper, to hold the module's calls to it.
+import { createEncoder } from "wasm-media-encoders"
 import { AUDIO_FORMATS, type Mp3FileFormat } from "./formats"
 import { maxAudioSeconds, openAudioEncoder, type AudioEncoderOptions } from "./encoder"
-import { lameLevelScale } from "./mp3-lame"
+import { lameLevelScale, openLameEncoder } from "./mp3-lame"
 import { mp3MaxSeconds } from "./mp3-writer"
 import { resampledLength } from "./resample"
 import type { SinkBytes } from "./sink"
 import {
   HAS_CORE_AUDIO,
+  LAME_WASM_PATH,
   coreAudioDecode,
   coreAudioInfo,
   crc16Reference,
@@ -121,16 +124,26 @@ describe("MP3: chunks in, chunks out", () => {
 
   it("LAME is never handed more than a third of a second at a time, its memory never grows, and the sink sees a few large writes", async () => {
     // Ten minutes of mono in ONE array, the hardest case: the working block
-    // is the only thing that keeps LAME's buffers small.
-    const seen = { largest: 0, memory: new Set<number>(), calls: 0 }
-    const real = WasmMediaEncoder.prototype.encode
-    vi.spyOn(WasmMediaEncoder.prototype, "encode").mockImplementation(function (this: WasmMediaEncoder<"audio/mpeg">, samples) {
-      seen.calls += 1
-      seen.largest = Math.max(seen.largest, samples[0]!.length)
-      const out = real.call(this, samples)
-      seen.memory.add((this as unknown as { module: { memory: WebAssembly.Memory } }).module.memory.buffer.byteLength)
-      return out
-    })
+    // is the only thing that keeps LAME's buffers small. The encoder's own
+    // exports are watched by standing in for the instance it is made into.
+    const seen = { largest: 0, calls: 0, memory: new Set<number>() }
+    const instantiate = WebAssembly.instantiate.bind(WebAssembly) as (m: WebAssembly.Module, i: WebAssembly.Imports) => Promise<WebAssembly.Instance>
+    vi.spyOn(WebAssembly, "instantiate").mockImplementation((async (module: WebAssembly.Module, imports: WebAssembly.Imports) => {
+      const real = (await instantiate(module, imports)).exports as Record<string, unknown> & { memory: WebAssembly.Memory }
+      const encode = real.enc_encode as (cfg: number, samples: number) => number
+      return {
+        exports: {
+          ...real,
+          enc_encode(cfg: number, samples: number) {
+            seen.calls += 1
+            seen.largest = Math.max(seen.largest, samples)
+            const out = encode(cfg, samples)
+            seen.memory.add(real.memory.buffer.byteLength)
+            return out
+          },
+        },
+      }
+    }) as unknown as typeof WebAssembly.instantiate)
     const writes: number[] = []
     const sink = {
       write(bytes: SinkBytes) {
@@ -151,6 +164,36 @@ describe("MP3: chunks in, chunks out", () => {
     expect(writes.reduce((n, w) => n + w, 0)).toBe(byteLength)
     expect(writes.length).toBeLessThan(25)
     expect(Math.max(...writes)).toBeLessThan(256 * 1024 + 8 * 1024)
+  })
+
+  // AQU-2489 (review findings 9 and 10, Nov 9): the module drives the
+  // WebAssembly itself instead of through the package's JavaScript. It must
+  // make exactly what the package's own wrapper makes.
+  it.each(MP3S)("%s: the same bytes as the package's own wrapper makes from the same audio", async (_id, format) => {
+    const audio = noise(37_777, 9, 0.6)
+    const left = audio
+    const right = noise(37_777, 10, 0.6)
+    const theirs = await createEncoder("audio/mpeg", new Uint8Array(readFileSync(LAME_WASM_PATH)))
+    theirs.configure({ channels: format.channels, sampleRate: format.sampleRate, bitrate: (format.bitrate / 1000) as 64, outputSampleRate: format.sampleRate })
+    const input = format.channels === 1 ? [left] : [left, right]
+    const parts: Uint8Array[] = []
+    for (let at = 0; at < audio.length; at += 16_384) parts.push(theirs.encode(input.map((c) => c.subarray(at, at + 16_384))).slice())
+    parts.push(theirs.finalize().slice())
+    const expected = Uint8Array.from(parts.flatMap((p) => [...p]))
+
+    const ours = await openLameEncoder({ channels: format.channels, sampleRate: format.sampleRate, kbps: format.bitrate / 1000 })
+    const mine: Uint8Array[] = []
+    for (let at = 0; at < audio.length; at += 16_384) mine.push(ours.encode(input.map((c) => c.subarray(at, at + 16_384))).slice())
+    mine.push(ours.finalize().slice())
+    ours.release()
+    expect(Uint8Array.from(mine.flatMap((p) => [...p]))).toEqual(expected)
+  })
+
+  it("an encoder that has been let go refuses work instead of reading freed memory", async () => {
+    const lame = await openLameEncoder({ channels: 1, sampleRate: 48000, kbps: 64 })
+    lame.release()
+    expect(() => lame.encode([noise(10)])).toThrow(/let go/)
+    expect(() => lame.finalize()).toThrow(/let go/)
   })
 })
 

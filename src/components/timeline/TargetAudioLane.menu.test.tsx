@@ -307,9 +307,10 @@ describe("TargetAudioLane — per-line Change voice (AQU-2026)", () => {
   })
 })
 
-// Sam's decision: a hidden line is not recorded onto from its take.
-describe("TargetAudioLane — a hidden line's take menu", () => {
-  it("offers no re-record", async () => {
+// AQU-2503 (Sam, Nov 9): a hidden line never reaches the timeline, so a take's
+// menu has no "hidden" case any more: it offers re-record as on any take.
+describe("TargetAudioLane — a take's menu has no hidden case (AQU-2503)", () => {
+  it("offers re-record whatever it is handed", async () => {
     render(
       <TargetAudioLane
         {...base}
@@ -319,7 +320,7 @@ describe("TargetAudioLane — a hidden line's take menu", () => {
     )
     rightClick("tl-target-c1", 80)
     expect(await screen.findByTestId("tl-take-menu-rename")).toBeInTheDocument()
-    expect(screen.queryByTestId("tl-take-menu-rerecord")).toBeNull()
+    expect(screen.getByTestId("tl-take-menu-rerecord")).toBeInTheDocument()
   })
 })
 

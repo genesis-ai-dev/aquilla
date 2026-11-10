@@ -35,6 +35,7 @@ import { OMNIVOICE_VOICES_MIGRATED } from "@/lib/event-names"
 import type { CastMemberStats } from "@/components/VoiceLibraryPanel"
 import type { CellSummary } from "@/hooks/useActiveCellStore"
 import type { ProjectTtsSettings, Voice } from "@/lib/parsers/types"
+import { isHiddenCell } from "@/lib/cells/hidden"
 
 /**
  * What the server made of a mirrored write (AQU-1943). `rejected` means it
@@ -370,6 +371,10 @@ export function useProjectTts(
     }
     for (const c of cells) {
       if (c.type === "paratext" || !c.translated?.trim()) continue
+      // AQU-2503 (Sam, Nov 9): a hidden line is gone from the media side, so
+      // it counts in no voice's lines. Its character's voice still reaches it
+      // (`castLines` reads every line), for when it is shown again.
+      if (isHiddenCell(c)) continue
       const vid = assignedCastVoiceId(laneSettings, c.id) ?? defaultVoiceId
       bump(vid, Boolean(c.selectedGeneratedVoiceAudioId))
     }

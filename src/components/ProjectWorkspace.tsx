@@ -334,6 +334,7 @@ import { planQuoteSplits, quoteSplitCandidates, quoteSplitForRow } from "@/lib/c
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
 import type { QuoteSplitPiece } from "@/lib/cells/quote-split"
 import { isHiddenCell } from "@/lib/cells/hidden"
+import { textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
 import { SplitAtQuotesDialog } from "@/components/SplitAtQuotesDialog"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
@@ -5004,7 +5005,7 @@ export function ProjectWorkspace() {
   refreshCueFileRef.current = (fileId) => {
     if (fileId === audioCueSibling?.id) refreshAudioCues()
   }
-  const audioCueCells = useMemo(() => {
+  const audioCueCellsAll = useMemo(() => {
     if (!audioCues) return null
     const merged = stampLineRooms(mergeCellsWithAudio(audioCues, cueAudioByCellId), activeLane, cueRoomOverrides)
     if (cueAnchorOverrides.size === 0) return merged
@@ -5015,8 +5016,13 @@ export function ProjectWorkspace() {
         : { ...c, metadata: { ...(c.metadata ?? {}), target_offset_ms: offset } }
     })
   }, [audioCues, cueAudioByCellId, cueAnchorOverrides, cueRoomOverrides, activeLane])
+  // AQU-2503 (Sam, Nov 9): the media side never sees a hidden line (see
+  // `mediaPlainCells`); a heard line is never hidden from the Text table, so
+  // this is a guard. The recorder and the export dialog read them all.
+  const audioCueCells = useMemo(() => (audioCueCellsAll ? withoutHiddenLines(audioCueCellsAll) : null), [audioCueCellsAll])
   // AQU-2125: what a save folds — read at save time (see `castFoldLinesRef`).
-  castFoldLinesRef.current = () => castLinesOf([...cellSummaries, ...(audioCueCells ?? [])])
+  // Every line, a hidden one included: its character's cast is kept.
+  castFoldLinesRef.current = () => castLinesOf([...cellSummaries, ...(audioCueCellsAll ?? [])])
   cueTakeCountRef.current = () => {
     let n = 0
     for (const entry of cueAudioByCellId.values()) {
@@ -13507,12 +13513,29 @@ export function ProjectWorkspace() {
     () => legacyCellsNeeded ? readAtVersion(cellStoreVersion, getActiveCells) : EMPTY_CELL_DATA,
     [cellStoreVersion, getActiveCells, legacyCellsNeeded],
   )
+  // AQU-2503 (Sam, Nov 9): "given hiding is intended as a more reversible
+  // removal, lets treat it that way in the timeline. we essentially remove
+  // that chip/cell entirely." Every media list — the timeline, the bottom
+  // bar and Play, the film's dub driver, the Station, the Voices panel —
+  // hangs off THESE lines, which have no hidden line in them, for everyone
+  // (lib/timeline/media-lines). The same array when nothing is hidden.
+  const mediaPlainCells = useMemo(
+    () => withoutHiddenLines(legacyCells),
+    [legacyCells],
+  )
 
   // AQU-646 P0: attachment-merged view of the active file's cells for the
   // timeline + playback seek context (workspaceAudioByCellId read above).
   const audioMergedCells = useMemo(
-    () => mergeCellsWithAudio(legacyCells, workspaceAudioByCellId),
-    [legacyCells, workspaceAudioByCellId],
+    () => mergeCellsWithAudio(mediaPlainCells, workspaceAudioByCellId),
+    [mediaPlainCells, workspaceAudioByCellId],
+  )
+  // AQU-2503: …and every line, hidden ones included, for the few readers that
+  // must still find one: the export dialog, the script-alignment dialog and
+  // the questions about what kind of file this is.
+  const audioMergedAllCells = useMemo(
+    () => (mediaPlainCells === legacyCells ? audioMergedCells : mergeCellsWithAudio(legacyCells, workspaceAudioByCellId)),
+    [mediaPlainCells, legacyCells, audioMergedCells, workspaceAudioByCellId],
   )
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
@@ -13975,7 +13998,9 @@ export function ProjectWorkspace() {
   const trackContext = useMemo(
     () => ({
       isSubtitleImport: isSubtitleFile,
-      hasMediaCells: audioMergedCells.some((c) => (c.medium ?? "text") === "media"),
+      // AQU-2503: of every line, hidden ones too — hiding a line never changes
+      // what kind of file this is.
+      hasMediaCells: audioMergedAllCells.some((c) => (c.medium ?? "text") === "media"),
       // null = no sibling file at all, so no cues and no row. An EMPTY array is
       // a sibling still loading: the row exists, drawn empty, rather than
       // appearing a moment after the timeline settles.
@@ -13987,9 +14012,9 @@ export function ProjectWorkspace() {
       // AQU-1758: a book or document, and whether it has a source recording
       // of its own.
       sequenceOrdered: !activeFileTimeOrdered,
-      hasSourceAudio: audioMergedCells.some((c) => sourceClipAudioForCell(c) != null),
+      hasSourceAudio: audioMergedAllCells.some((c) => sourceClipAudioForCell(c) != null),
     }),
-    [isSubtitleFile, audioMergedCells, audioCues, activeFile?.coreMediaUrl, timingMode, activeFileTimeOrdered],
+    [isSubtitleFile, audioMergedAllCells, audioCues, activeFile?.coreMediaUrl, timingMode, activeFileTimeOrdered],
   )
   // Stage 1 wired the real merge before anything wrote to it; stage 3 is the
   // first emitter. This is the SETTLED list — what the server says, with no
@@ -14083,6 +14108,9 @@ export function ProjectWorkspace() {
     enabled: editorFirstPaint && lens === "audio",
   })
   timelineTextRefreshRef.current = timelineText.refresh
+  // AQU-2503: a caption track read from another file draws none of that
+  // file's hidden cells.
+  const timelineTextTracks = useMemo(() => textTracksWithoutHidden(timelineText.cellsByFile), [timelineText.cellsByFile])
   const handleRetimeTextTrack = useCallback(async (
     contentFileId: string, cellId: string, startSec: number, endSec: number,
   ) => {
@@ -14594,11 +14622,11 @@ export function ProjectWorkspace() {
   )
   // The bottom strip reads its own audio and merges it in; it gets the same
   // lines by id.
-  const timelineBarCells = useMemo(() => {
-    if (timelineCells === audioMergedCells) return legacyCells
-    const ids = new Set(timelineCells.map((c) => c.id))
-    return legacyCells.filter((c) => ids.has(c.id))
-  }, [audioMergedCells, legacyCells, timelineCells])
+  // AQU-2503: never a hidden line — the whole file is `mediaPlainCells`.
+  const timelineBarCells = useMemo(
+    () => timelineBarLines({ timelineCells, mergedLines: audioMergedCells, plainLines: mediaPlainCells }),
+    [audioMergedCells, mediaPlainCells, timelineCells],
+  )
   // A book's chapter comes from the table: the chapter on screen, as it
   // scrolls. Scrolling is reading, never a pick, so it leaves playback alone —
   // a paused Play all resumes where it was, and the timeline stays on its
@@ -18432,7 +18460,7 @@ export function ProjectWorkspace() {
                     onScrubStart={handleTimelineScrubStart}
                     onScrubEnd={handleTimelineScrubEnd}
                     tracks={timelineTracks}
-                    textTrackCells={timelineText.cellsByFile}
+                    textTrackCells={timelineTextTracks}
                     textTrackErrors={timelineText.errors}
                     onRetryTextTrack={timelineText.refresh}
                     onRetimeTextTrack={handleRetimeTextTrack}
@@ -19126,7 +19154,7 @@ export function ProjectWorkspace() {
             if (showAudioToolbar && project) {
               return (
                 <VoicePlaybackBar
-                  cells={legacyCells}
+                  cells={mediaPlainCells}
                   projectId={project.id}
                   session={frontierSession ?? null}
                   // AQU-2037/2038: the lane's voices, cast and default — the
@@ -19248,7 +19276,9 @@ export function ProjectWorkspace() {
           // Stage 4: with an audio VTT imported, the recorder walks the CUES —
           // the units the picture wants recorded — and Next/Prev, the count-in
           // and the take's window all follow the cue's own timing.
-          cells={audioCueCells ?? legacyCells}
+          // AQU-2503: every line, hidden ones too — its own filter keeps the
+          // line it was opened on (a lead can open it on a revealed row).
+          cells={audioCueCellsAll ?? legacyCells}
           activeCellId={recordingCellId}
           // Where the take lands. "recording" for the default dub row, so its
           // behaviour is byte-for-byte unchanged; an added track's own id when
@@ -19479,7 +19509,8 @@ export function ProjectWorkspace() {
           // active file's OWN merged cells rather than `legacyCells`, because a
           // file with no cue sibling at all — an audio-first import, say —
           // carries its takes directly and would otherwise be unexportable.
-          audioCells={audioCueCells ?? audioMergedCells}
+          // AQU-2503: every line; the export decides what a hidden one ships.
+          audioCells={audioCueCellsAll ?? audioMergedAllCells}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their
@@ -19947,7 +19978,7 @@ export function ProjectWorkspace() {
           mediaName={activeFile.name} clipUrl={alignmentClipUrl}
           language={activeSourceLanguage}
           durationMs={captionMediaDurationMs} canEditTracks={canEditTracks}
-          cells={audioMergedCells} getToken={getTokenForFile}
+          cells={audioMergedAllCells} getToken={getTokenForFile}
           tracks={serverTimelineTracks.filter(track =>
             track.kind === "source-subtitles" || track.kind === "target-subtitles",
           ).map(track => ({ id: track.id, name: track.name, contentFileId: track.contentFileId,

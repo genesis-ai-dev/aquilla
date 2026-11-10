@@ -82,10 +82,12 @@ describe("a line with too little room, in its own rows (AQU-2432, Nov 9)", () =>
     expect(onSeek).toHaveBeenCalledWith("b")
   })
 
-  it("a hidden line stays as it was drawn: faded, and no marker", () => {
+  // AQU-2503 (Sam, Nov 9): a hidden line is gone from the timeline: no card,
+  // and no room marker (the lead's own marker is a separate list).
+  it("a hidden line is not drawn: no card, and no room marker", () => {
     renderLane(book({ roomMs: 0, hidden: true }))
     expect(screen.queryByTestId("tl-line-marker-b")).toBeNull()
-    expect(screen.getByTestId("tl-card-b")).toHaveAttribute("data-hidden-line")
+    expect(screen.queryByTestId("tl-card-b")).toBeNull()
   })
 
   it("following the source there is no room and no marker", () => {

@@ -79,7 +79,6 @@ import type { ProgrammeSlot } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { takeBadgeState } from "@/components/cell/audio-validation-state"
-import { isHiddenCell } from "@/lib/cells/hidden"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
 
@@ -1022,17 +1021,16 @@ function TargetAudioChip({
   const fitsBadges = chipH >= MIN_CHIP_META_H_PX
   // AQU-646 stage 5. Withheld while a state glyph holds the corner — see the
   // button's own comment — and needing the same room the record mic does.
-  // Sam's decision: a hidden line's takes are drawn faded, and neither play
-  // nor take a new recording from here.
-  const hiddenLine = isHiddenCell(cell)
-  const canPlayHere = !hiddenLine && Boolean(preview) && leftGlyph == null && fitsBadges
+  // (AQU-2503: a hidden line never reaches the timeline, so there is no
+  // hidden case here.)
+  const canPlayHere = Boolean(preview) && leftGlyph == null && fitsBadges
   // AQU-1758 (Sam, decision 4): the take's menu from a ⋯ in its top-right
   // corner, on hover — the same menu a right-click opens. Like the other
   // corner buttons it is one fixed size whatever the take's width, so a
   // narrow take gets the same button; only a row too short for badges hides it.
   const showMoreButton = hasMenu && fitsBadges
   // AQU-2235: where it fits is the name bar's call now (`barRecord` below).
-  const canRecordHere = !hiddenLine && editable && Boolean(onOpenRecording) && fitsBadges
+  const canRecordHere = editable && Boolean(onOpenRecording) && fitsBadges
 
   // ── AQU-2235 (Sam, Oct 28, board 54): THE NAME BAR ─────────────────────────
   // "We go with medium. We go with the bar name from the take. Double clicking
@@ -1295,7 +1293,6 @@ function TargetAudioChip({
       {...(syncFailed ? { "data-sync-failed": "true" } : {})}
       {...(missing ? { "data-missing": "true" } : {})}
       {...(loading ? { "data-loading": "true" } : {})}
-      {...(hiddenLine ? { "data-hidden-line": "" } : {})}
       // AQU-646 stage 6F: the flag the LANE lifts itself by, so the drag
       // readout above this chip is not painted over by a neighbouring row. Set
       // here rather than reported upward because the drag already lives in this
@@ -1430,8 +1427,6 @@ function TargetAudioChip({
         "hover:brightness-105",
         selected === "take" && "ring-2 ring-sky-500",
         selected === "line" && "ring-1 ring-sky-500/50",
-        // Sam's decision: faded like the table's revealed hidden row.
-        hiddenLine && "opacity-60",
       )}
     >
       {drag && (
@@ -1942,7 +1937,7 @@ function TargetAudioChip({
             {t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")}
           </ContextMenuItem>
         )}
-        {takeMenu?.reRecord && !hiddenLine && (
+        {takeMenu?.reRecord && (
           <ContextMenuItem data-testid="tl-take-menu-rerecord" onClick={() => takeMenu.reRecord?.(cell.id)}>
             <Mic className="h-3.5 w-3.5" />
             {t("editor.timeline.takeMenuReRecord")}
@@ -1976,7 +1971,7 @@ function TargetAudioChip({
         {/* AQU-1758 put "Make a character from this voice" here; AQU-2291
             made cloning mean training: a person's take opens New voice on the
             Train voice tab with this take as the first recording. */}
-        {takeMenu?.trainFromTake && !hiddenLine && isHumanTake && (
+        {takeMenu?.trainFromTake && isHumanTake && (
           <ContextMenuItem
             data-testid="tl-take-menu-train-voice"
             onClick={() => takeMenu.trainFromTake?.(cell.id, audioId)}
@@ -2211,8 +2206,6 @@ export function TargetAudioLane({
   const emptySlots =
     editable && onOpenRecording
       ? (emptyCells ?? []).flatMap((cell) => {
-          // A hidden line is not recorded onto from the timeline.
-          if (isHiddenCell(cell)) return []
           // Its marker stands for it: selecting it there is how it is recorded.
           if (markedCellIds.has(cell.id)) return []
           // SUB-53: an un-dubbed verse's slot is just its original's length,

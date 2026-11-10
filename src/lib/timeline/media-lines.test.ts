@@ -1,0 +1,53 @@
+// AQU-2503 (Sam, Nov 9): a hidden line is gone from the media side, for
+// everyone. These are the pieces of the workspace's one filter.
+import { describe, expect, it } from "vitest"
+import type { CellData } from "@/hooks/useCells"
+import { textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
+
+const line = (id: string, hidden = false): CellData =>
+  ({ id, fileId: "f1", original: id, translated: "", ...(hidden ? { hidden: true } : {}) }) as unknown as CellData
+
+describe("withoutHiddenLines", () => {
+  it("leaves every hidden line out", () => {
+    expect(withoutHiddenLines([line("a"), line("b", true), line("c")]).map((c) => c.id)).toEqual(["a", "c"])
+  })
+
+  it("is the same array when nothing is hidden, so the memos after it keep their identity", () => {
+    const cells = [line("a"), line("b")]
+    expect(withoutHiddenLines(cells)).toBe(cells)
+  })
+
+  it("asks nothing about who is looking: the same lines for a contributor and a lead", () => {
+    // It takes the lines and nothing else; there is no role or preference to pass.
+    expect(withoutHiddenLines.length).toBe(1)
+  })
+})
+
+describe("textTracksWithoutHidden — caption tracks read from other files", () => {
+  it("leaves those files' hidden cells out", () => {
+    const tracks = { f2: [line("x"), line("y", true)], f3: [line("z")] }
+    const out = textTracksWithoutHidden(tracks)
+    expect(out.f2.map((c) => c.id)).toEqual(["x"])
+    expect(out.f3).toBe(tracks.f3)
+  })
+
+  it("is the same object when nothing is hidden", () => {
+    const tracks = { f2: [line("x")] }
+    expect(textTracksWithoutHidden(tracks)).toBe(tracks)
+  })
+})
+
+describe("timelineBarLines — the bottom strip's lines", () => {
+  it("is the plain lines without the hidden ones when the timeline shows the whole file", () => {
+    const all = [line("a"), line("b", true), line("c")]
+    const plain = withoutHiddenLines(all)
+    const merged = plain.map((c) => ({ ...c }))
+    expect(timelineBarLines({ timelineCells: merged, mergedLines: merged, plainLines: plain }).map((c) => c.id)).toEqual(["a", "c"])
+  })
+
+  it("is the timeline's own lines, by id, on a book's chapter", () => {
+    const plain = [line("a"), line("c"), line("d")]
+    const chapter = [{ ...line("c") }]
+    expect(timelineBarLines({ timelineCells: chapter, mergedLines: plain, plainLines: plain }).map((c) => c.id)).toEqual(["c"])
+  })
+})

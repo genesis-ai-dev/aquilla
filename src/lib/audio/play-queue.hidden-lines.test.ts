@@ -1,6 +1,8 @@
-// Sam's decision (hidden lines on the timeline): a hidden line's takes never
-// sound — under the built-in clock or a film, in Free timing, in Play all from
-// the bottom bar — while an imported recording under it plays on.
+// Hidden lines and playback. AQU-2503 (Sam, Nov 9): a hidden line is gone from
+// the media side, as a removed one is — the workspace hands the queue and the
+// film's driver no hidden line, and a line hidden mid-play leaves at once.
+// The queue's own checks stay as a safety net: a hidden row a lead plays from
+// the Text table never sounds its take, while a recording under it plays on.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./upload", async (importOriginal) => ({
@@ -29,9 +31,12 @@ import {
   stopExternalDubs,
   stopQueue,
   tickExternalDubs,
+  updateExternalDubCells,
+  updateQueueCells,
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withoutHiddenLines } from "@/lib/timeline/media-lines"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 
 class FakeAudio {
@@ -146,17 +151,19 @@ describe("under an imported recording (Original's timing)", () => {
   })
 })
 
-// AQU-2251 (Sam, Oct 29): following the source, on a file with a film or a
-// source recording, a hidden line is passed through, not jumped — skipping it
-// would cut real time out of the show. The recording plays on across it, the
-// playhead runs over it, and only its own take stays silent. "Skip lines with
-// nothing to play" changes none of this.
+// AQU-2503 (Sam, Nov 9): following the source, on a file with a film or a
+// source recording, a hidden line is gone, as a removed one is — the workspace
+// hands the queue the file's lines without it (lib/timeline/media-lines). Its
+// time is a gap: the recording plays on through it with no seek, the gap
+// reports the next line as playing, Next and Previous step past it, and a
+// seek into it lands on the next line. "Skip lines with nothing to play"
+// changes none of this.
 describe.each([
   ["on", true],
   ["off", false],
-])("following the source, a hidden section of an imported recording is passed through (the setting %s)", (_label, on) => {
+])("following the source, a hidden section of an imported recording is a gap the recording plays through (the setting %s)", (_label, on) => {
   // s1 [0,5), s2 [5,10) hidden, s3 [10,15): one recording under all three.
-  const sections = () => [line("s1", 0, 5, { source: true }), hidden(line("s2", 5, 10, { source: true })), line("s3", 10, 15, { source: true })]
+  const sections = () => withoutHiddenLines([line("s1", 0, 5, { source: true }), hidden(line("s2", 5, 10, { source: true })), line("s3", 10, 15, { source: true })])
   const master = () => FakeAudio.instances.find((a) => a.src === CLIP)!
 
   beforeEach(() => {
@@ -169,13 +176,17 @@ describe.each([
     resetSkipSilentLinesPrefCacheForTests()
   })
 
-  it("Play all runs the recording across it: the playhead is on it, the take is silent, the next line follows", async () => {
+  it("is handed without the hidden line", () => {
+    expect(sections().map((c) => c.id)).toEqual(["s1", "s3"])
+  })
+
+  it("Play all runs the recording across the gap: the next line is the one playing, the hidden take never sounds", async () => {
     startQueue(ctxFor(sections()), 0)
     await settle()
     const clip = master()
     clip.tick(5.01)
     await settle()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s3" })
     // The same recording, not moved: nothing jumped.
     expect(master()).toBe(clip)
     expect(clip.currentTime).toBe(5.01)
@@ -183,7 +194,7 @@ describe.each([
     expect(players("take-s2")).toHaveLength(0)
     clip.tick(7.5)
     await settle()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s3" })
     expect(clip.currentTime).toBe(7.5)
     clip.tick(10.01)
     await settle()
@@ -191,29 +202,25 @@ describe.each([
     expect(players("take-s3")[0]?.paused).toBe(false)
   })
 
-  it("next line lands on it, and previous line lands on it", async () => {
+  it("next line steps past it, and previous line steps back past it", async () => {
     startQueue(ctxFor(sections()), 0)
     await settle()
     skipForward()
     await settle()
-    expect(getQueueState()).toMatchObject({ cellId: "s2" })
-    expect(master().currentTime).toBe(5)
-    expect(players("take-s2")).toHaveLength(0)
-    skipForward()
-    await settle()
     expect(getQueueState()).toMatchObject({ cellId: "s3" })
+    expect(master().currentTime).toBe(10)
     skipBack()
     await settle()
-    expect(getQueueState()).toMatchObject({ cellId: "s2" })
-    expect(master().currentTime).toBe(5)
+    expect(getQueueState()).toMatchObject({ cellId: "s1" })
+    expect(master().currentTime).toBe(0)
   })
 
-  it("a seek into it stays there", async () => {
+  it("a seek into its time lands on the next line, where the recording is", async () => {
     startQueue(ctxFor(sections()), 0)
     await settle()
     seekQueueToTime(7)
     await settle()
-    expect(getQueueState()).toMatchObject({ cellId: "s2" })
+    expect(getQueueState()).toMatchObject({ cellId: "s3" })
     expect(master().currentTime).toBe(7)
     expect(getQueueProgress().currentTime).toBe(7)
     expect(players("take-s2")).toHaveLength(0)
@@ -255,5 +262,81 @@ describe("Play all from the bottom bar", () => {
 
   it("has nothing to play when only hidden lines are voiced", () => {
     expect(hasAnyPlayableAudio([hidden(line("a", 0, 0))])).toBe(false)
+  })
+})
+
+// AQU-2503 (Sam, Nov 9): a hidden line is gone from the media side, so the
+// workspace hands the queue and the film's driver no hidden line — and when
+// someone else hides a line while it plays, it leaves the list mid-play.
+describe("someone else hides a line while it plays (AQU-2503)", () => {
+  /** Where the take players of `name` stand: none sounding once it stopped. */
+  const sounding = (name: string) => players(name).filter((a) => !a.paused && a.src !== "")
+
+  it("following the source with a recording: the queue re-anchors on the line the recording is in by time, and the recording plays on", async () => {
+    const s1 = line("s1", 0, 5, { source: true }), s2 = line("s2", 5, 10, { source: true }), s3 = line("s3", 10, 15, { source: true })
+    startQueue(ctxFor([s1, s2, s3]), 0)
+    await settle()
+    const clip = FakeAudio.instances.find((a) => a.src === CLIP)!
+    clip.tick(5.01)
+    await settle()
+    clip.tick(6)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
+    // s2 is hidden by someone else: its time is a gap now, which reports the
+    // next line as playing (as after a Remove) while the recording plays on.
+    updateQueueCells([s1, s3])
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s3" })
+    expect(FakeAudio.instances.find((a) => a.src === CLIP)).toBe(clip)
+    expect(clip.paused).toBe(false)
+    expect(clip.currentTime).toBe(6)
+    clip.tick(10.01)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s3" })
+    expect(sounding("take-s3")).toHaveLength(1)
+  })
+
+  it("following the source with a recording: a take already sounding stops when its line is hidden", async () => {
+    const s1 = line("s1", 0, 5, { source: true }), s2 = line("s2", 5, 10, { source: true }), s3 = line("s3", 10, 15, { source: true })
+    startQueue(ctxFor([s1, s2, s3]), 0)
+    await settle()
+    const clip = FakeAudio.instances.find((a) => a.src === CLIP)!
+    clip.tick(5.01)
+    await settle()
+    expect(sounding("take-s2")).toHaveLength(1)
+    updateQueueCells([s1, s3])
+    await settle()
+    expect(sounding("take-s2")).toHaveLength(0)
+    expect(clip.paused).toBe(false)
+  })
+
+  it("under a film: a take already sounding stops when its line is hidden, and the film plays on", async () => {
+    const a = line("a", 2, 6), b = line("b", 7, 11)
+    startExternalDubs(ctxFor([a, b]))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(1)
+    tickExternalDubs(2.05)
+    await settle()
+    expect(sounding("take-a")).toHaveLength(1)
+    updateExternalDubCells([b])
+    tickExternalDubs(2.3)
+    await settle()
+    expect(sounding("take-a")).toHaveLength(0)
+    tickExternalDubs(7.02)
+    await settle()
+    expect(sounding("take-b")).toHaveLength(1)
+  })
+
+  it("following the recordings: playback moves on to the next line, and the hidden line's take stops", async () => {
+    setQueueTimingMode("audioFirst")
+    const v1 = line("v1", 0, 4, { medium: "media" }), v2 = line("v2", 4, 8, { medium: "media" }), v3 = line("v3", 8, 12, { medium: "media" })
+    startQueue(ctxFor([v1, v2, v3]), 1)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+    expect(sounding("take-v2")).toHaveLength(1)
+    updateQueueCells([v1, v3])
+    await settle()
+    expect(getQueueState()).toMatchObject({ cellId: "v3" })
+    expect(sounding("take-v2")).toHaveLength(0)
   })
 })

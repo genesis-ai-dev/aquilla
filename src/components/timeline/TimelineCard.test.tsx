@@ -574,19 +574,14 @@ describe("TimelineCard — the hover rung", () => {
   })
 })
 
-// Sam's decision (hidden lines on the timeline): a hidden line's text cards are
-// drawn where they sit, faded; the source-audio card under it is not, because
-// the recording there still plays.
-describe("TimelineCard — a hidden line", () => {
-  it("fades its text card", () => {
+// AQU-2503 (Sam, Nov 9): a hidden line is gone from the timeline — the
+// workspace hands it no hidden line (ProjectWorkspace.hiddenLines.test.ts) —
+// so a card has no faded "hidden" state any more.
+describe("TimelineCard — no hidden state (AQU-2503)", () => {
+  it("draws no card faded as hidden", () => {
     render(<TimelineCard cell={cell({ hidden: true } as Partial<CellData>)} {...base} variant="subtitle" onSelect={() => {}} onRetime={() => {}} />)
     const card = screen.getByTestId("tl-card-c1")
-    expect(card).toHaveAttribute("data-hidden-line")
-    expect(card.className).toContain("opacity-60")
-  })
-
-  it("leaves the source-audio card under it as it is", () => {
-    render(<TimelineCard cell={cell({ hidden: true } as Partial<CellData>)} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} />)
-    expect(screen.getByTestId("tl-card-c1")).not.toHaveAttribute("data-hidden-line")
+    expect(card).not.toHaveAttribute("data-hidden-line")
+    expect(card.className).not.toContain("opacity-60")
   })
 })

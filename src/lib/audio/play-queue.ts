@@ -6321,7 +6321,10 @@ export function updateQueueCells(cells: CellData[]): void {
     // FORTIFY: a single-cell snapshot (a line's own play button) must NOT be
     // clobbered with the full file list — that made "play this line" march on
     // through the rest of the file and mislabel the now-playing line.
-    if (!activeContext.snapshot) activeContext.cells = cells
+    if (!activeContext.snapshot) {
+      activeContext.cells = cells
+      stopTakesOfLinesGone(cells)
+    }
   }
   // A missing-clip badge lives only as long as its cell still points at the
   // same dead clip — a new take/generation/deletion clears it here.
@@ -6403,6 +6406,8 @@ export function updateQueueCells(cells: CellData[]): void {
     if (idx >= 0) {
       currentIndex = idx
       currentTrim = masterWindowForCell(cells[idx])
+    } else if (state.kind !== "loading") {
+      reanchorByTime(cells)
     }
   }
   // Round 6/7: an armed dub's due time is a snapshot — refresh it (trim-aware)
@@ -6426,6 +6431,35 @@ export function updateQueueCells(cells: CellData[]): void {
     const running = currentAudio != null && (state.kind === "playing" || state.kind === "paused")
     replanUpcomingDubs(running ? currentAudio!.currentTime : null)
   }
+}
+
+/**
+ * AQU-2503 (Sam, Nov 9): a take whose line has left the list — hidden, or
+ * removed, by someone else while it sounds — stops now, rather than playing
+ * on to its end over whatever comes next. Under the queue and under a film
+ * alike (`updateExternalDubCells`).
+ */
+function stopTakesOfLinesGone(cells: readonly CellData[]): void {
+  if (overlayPool.length === 0) return
+  const ids = new Set(cells.map((c) => c.id))
+  for (const entry of [...overlayPool]) if (!ids.has(entry.cellId)) removeOverlayEntry(entry)
+}
+
+/**
+ * AQU-2503 (Sam, Nov 9): following the source with a recording, the line
+ * playing has left the list (hidden or removed by someone else). Its time is
+ * a gap now, as after a Remove: the recording plays on through it, and the
+ * line the recording is in by time (`findCellAtTime`: in a gap, the line
+ * after it) becomes the line playing. Before, the queue kept its old index
+ * into the new list, and named a line that was gone.
+ */
+function reanchorByTime(cells: CellData[]): void {
+  const audio = currentAudio
+  if (!audio) return
+  const at = findCellAtTime(cells, audio.currentTime)
+  if (at < 0) return // it was the last: the recording runs out, and the run ends
+  if (masterAudioForCell(cells[at])?.url === currentAttachmentUrl) adoptCell(at, undefined, "advance", audio.currentTime)
+  else void playAt(at)
 }
 
 /** Whether any cell in the list has playable audio. Drives the bar's
@@ -6486,6 +6520,7 @@ export function stopExternalDubs(): void {
 export function updateExternalDubCells(cells: CellData[]): void {
   if (!externalDubs || !activeContext) return
   activeContext = { ...activeContext, cells }
+  stopTakesOfLinesGone(cells) // AQU-2503: a hidden line's take stops now
   externalDubs.restock = true
   // AQU-2471 (review, Nov 9): the clips waiting in memory for their start are
   // planned again now — the timer that hands one to the mixer can come round

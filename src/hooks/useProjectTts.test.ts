@@ -166,6 +166,17 @@ describe("useProjectTts casting by character (AQU-2125)", () => {
     expect(result.current.castStats.get("v-j")?.assigned).toBe(1)
   })
 
+  // AQU-2503 (Sam, Nov 9): hiding is a more reversible removal, so the
+  // Voices panel's line counts leave a hidden line out — for everyone. Its
+  // character's voice still reaches it, for when it is shown again.
+  it("counts no hidden line in the Voices panel's numbers, but keeps its character's voice", () => {
+    const server: ProjectTtsSettings = { voices, castAssignments: { "character:JESUS": "v-j" } }
+    const hidden = { ...(line("b", "JESUS") as object), hidden: true } as never
+    const { result } = renderHook(() => useProjectTts(PROJECT, server, [line("a", "JESUS"), hidden], vi.fn()))
+    expect(result.current.castStats.get("v-j")?.assigned).toBe(1)
+    expect(result.current.laneSettings?.castAssignments?.b).toBe("v-j")
+  })
+
   it("folds the lines in view on a save by someone who may rewrite the project cast", async () => {
     const server: ProjectTtsSettings = { voices, castAssignments: { a: "v-j", b: "v-j", c: "v-n" } }
     const cells = [line("a", "JESUS"), line("b", "JESUS"), line("c", "JESUS")]

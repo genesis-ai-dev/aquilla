@@ -5208,6 +5208,7 @@ function progCueTarget(
   target: { audioId: string; url: string },
   into: number,
   gate: ProgGate | null,
+  mayWaitForMemory = true,
 ): void {
   const ctx = activeContext
   const win = slot.targetWindow
@@ -5258,6 +5259,15 @@ function progCueTarget(
     stash.quality === getAudioQualityPref()
       ? stash
       : null
+  // AQU-2501 (Sam, Nov 9): playback STARTING here (Play, a seek, a skip — never
+  // a line change, which never waits) on a take that can play from memory and
+  // whose bytes are on the device, only not decoded yet: the gate waits for
+  // it, a moment at most, so it starts on its sample with the takes on the
+  // other tracks beside it, not a player's start later.
+  if (mayWaitForMemory && gate && !progClock && !adopt && memoryClipFor(progOwnPlan(slot, target, win.start + into), cell)) {
+    progWaitForMemory(slot, cell, target, into, gate)
+    return
+  }
   makeRoomForLineTake(adopt != null)
   const entry: OverlayEntry = {
     cellId: slot.cellId,
@@ -5315,6 +5325,69 @@ function progCueTarget(
     }
     wireWhenAwake(entry, { resolved }, () => startAtClipSec, cueOpts)
   })()
+}
+
+/** AQU-2501: how long a start waits for its take's decode before it takes a player. */
+const PROG_MEMORY_WAIT_MS = 250
+
+/** The gate's take side waits for its decode (see progCueTarget); with no
+ *  bytes on the device, a failure, or the wait over, it is cued on a player. */
+function progWaitForMemory(
+  slot: ProgrammeSlot,
+  cell: CellData,
+  target: { audioId: string; url: string },
+  into: number,
+  gate: ProgGate,
+): void {
+  const ctx = activeContext
+  const win = slot.targetWindow
+  if (!ctx || !win) return
+  const plan = progOwnPlan(slot, target, win.start + into)
+  // Its seat in the pool, with no player, as while a clip resolves.
+  const entry: OverlayEntry = {
+    cellId: slot.cellId, slot: RECORDING_SLOT, audioId: target.audioId, element: null, url: null, stopAtClipSec: win.end,
+  }
+  overlayPool.push(entry)
+  let settled = false
+  const stillMine = () => overlayPool.includes(entry) && progGate === gate
+  const onPlayer = (): void => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    if (!stillMine()) return
+    removeOverlayEntry(entry)
+    progCueTarget(slot, cell, target, into, gate, false)
+  }
+  const timer = setTimeout(onPlayer, PROG_MEMORY_WAIT_MS)
+  // …and the takes on the other tracks due at the same moment, so they start
+  // with it from memory too (each that is not on the device takes a player).
+  const atSec = slot.startSec + into
+  const layers = layersDueAt(progLayers, atSec, LAYER_EARLY_SEC).filter((l) => !l.tail)
+  void Promise.all([
+    progDecodeIfOnDevice(plan, cell, ctx),
+    ...layers.map((l) => progDecodeIfOnDevice(layerFire(l, Math.max(0, atSec - l.startSec)), l.cell, ctx).catch(() => null)),
+  ]).then(([decoded]) => {
+    if (settled) return
+    const buffer = decoded && stillMine() ? memoryBufferFor(plan, cell) : null
+    if (!buffer || !progOwnMemoryVoice(entry, plan, buffer, win.start + into, null, slot.startSec + (slot.targetLeadSec ?? 0))) {
+      onPlayer()
+      return
+    }
+    settled = true
+    clearTimeout(timer)
+    progGateSideReady(gate, "target")
+  }, onPlayer)
+}
+
+/** AQU-2501: decode a clip into memory now — only if its bytes are on the
+ *  device (from the network a player streams it sooner). */
+async function progDecodeIfOnDevice(plan: MemoryPlan, cell: CellData, ctx: PlayContext): Promise<AudioBuffer | null> {
+  const clip = memoryClipFor(plan, cell)
+  const parsed = parseFrontierAudioUrl(plan.url)
+  if (!clip || !parsed || !ctx.session.jwt || (progress.rate || 1) !== 1 || !memoryPlaybackReady()) return null
+  const { frontier } = await playbackFrontier(parsed, ctx.projectId, cell.fileId, ctx.session, cell)
+  if (!(await audioCacheGet(frontier.audioId, frontier.ext))) return null
+  return decodeClipAhead(clip.key, () => loadMemoryBytes(plan.url, cell, ctx), { durationSec: clip.durationSec })
 }
 
 /**

@@ -32,6 +32,7 @@ import {
 import { __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
+import { audioCacheGet } from "./bytes-cache"
 import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { playedProgramme } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
@@ -304,6 +305,7 @@ afterEach(() => {
   setQueueTargetSlots(["recording"])
   setQueueLayerTrackSlots([])
   setSkipSilentLinesPref(true)
+  vi.mocked(audioCacheGet).mockImplementation(async () => null)
   vi.useRealTimers()
   vi.unstubAllGlobals()
   __resetMemoryClipsForTests()
@@ -687,5 +689,27 @@ describe("takes that must stay on a player keep time too, and the clock survives
     // The queue caught up with the sound, and the line after keeps time.
     expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 6, 6), offset: 0 })
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m4" })
+  })
+})
+
+describe("Play on a line whose take is on the device (AQU-2501)", () => {
+  it("waits a moment for its decode, then starts it from memory on the same sample as the take on another track beside it", async () => {
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
+    startQueue(ctxFor([bookLine("m1", 2, { layerAtMs: 0, layerSec: 1 }), bookLine("m2", 2)]), 0)
+    await settle()
+    await run(0.05)
+    expect(FakeAudio.starts.filter((x) => x.line === "m1")).toEqual([])
+    const own = memStart("m1")!
+    const layer = memStart("m1x")!
+    expect(own.offset).toBe(0)
+    expect(layer).toEqual({ when: expect.closeTo(own.when, 6), offset: 0 })
+    await run(2.1)
+    expect(memStart("m2")).toEqual({ when: expect.closeTo(own.when + 2, 6), offset: 0 })
+  })
+
+  it("…and never waits for one that is not on the device: a player streams it at once", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 2)]), 0)
+    await settle()
+    expect(FakeAudio.starts.filter((x) => x.line === "m1").map((x) => x.calledAt)).toEqual([100])
   })
 })

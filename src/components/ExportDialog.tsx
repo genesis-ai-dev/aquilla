@@ -517,15 +517,17 @@ const WRAPPING_DOWNLOAD_LABEL = "min-w-0 whitespace-normal wrap-anywhere"
  */
 function audioFormatRefusal(e: unknown, t: ReturnType<typeof useT>, locale: string): string | null {
   if (!e || typeof e !== "object") return null
-  const err = e as { name?: string; code?: string; seconds?: number; maxSeconds?: number; formatName?: string }
+  const err = e as { name?: string; code?: string; seconds?: number; maxSeconds?: number; formatName?: string; shortName?: string }
   const hours = (s: number) => formatNumber(s / 3600, locale, { maximumFractionDigits: 1 })
   if (err.name === "ExportTooLongError" && err.seconds != null && err.maxSeconds != null) {
     return t("importExport.status.audioTooLong", { hours: hours(err.seconds), maxHours: hours(err.maxSeconds), format: err.formatName ?? "" })
   }
   if (err.name !== "AudioFormatError") return null
   switch (err.code) {
+    // AQU-2488 / AQU-2489 (second review, Nov 9): the format's own short
+    // name (`audioFileType`), never "M4A" for whatever could not be written.
     case "cannot-write":
-      return t("importExport.status.audioCannotWrite", { format: err.formatName ?? "M4A" })
+      return t("importExport.status.audioCannotWrite", { format: err.shortName ?? err.formatName ?? "" })
     case "write-failed":
       return t("importExport.status.audioWriteFailed")
     case "encode-failed":

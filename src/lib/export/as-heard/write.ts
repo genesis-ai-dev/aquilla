@@ -28,7 +28,7 @@ import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
 import { safeNamePart } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
-import { encodeAudioFile, exportFormatOf, extensionOf, type ExportFormat } from "./encode"
+import { audioFileType, encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
@@ -465,7 +465,7 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   const tick = progressOf(ctx, list.clips.length)
   // AQU-2488 (review, Nov 9): safe to unpack, and unique among the export's
   // files (a split Mix's parts share one claim).
-  const name = (ctx.claim ?? uniqueEntryNames())(`${ctx.name}.${extensionOf(format)}`)
+  const name = (ctx.claim ?? uniqueEntryNames())(`${ctx.name}.${audioFileType(format).extension}`)
   let data: Blob | null = null
   const limitedFrom = new Map<string, number>()
   // Nothing to write when every recording is withheld for want of approval.
@@ -575,7 +575,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const limitedFrom = new Map<string, number>()
   for (const stem of stemsOf(list, ctx, ctx.by)) {
     throwIfAborted(ctx.io.signal)
-    const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${extensionOf(format)}`)
+    const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${audioFileType(format).extension}`)
     const mine = new Set(stem.clips)
     // A stem whose every recording is withheld for want of approval is not
     // written at all (it would be a file of silence).
@@ -708,7 +708,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       timelineStartSeconds: Math.max(0, placeSec),
     }
     let data: Blob | null = null
-    let ext: string = extensionOf(format)
+    let ext: string = audioFileType(format).extension
     /** What the file is, for `files`: its rate and channels, how long, and
      *  whether it carries a stamp. */
     let shape: { sampleRate: number | null; channels: number | null; lengthSec: number; copied: boolean; stamped: boolean } | null = null

@@ -2759,7 +2759,7 @@ export const importExport = defineNamespace({
       },
       "importExport.status.audioCannotWrite": {
         description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",
-        placeholders: { format: "The audio file format's plain name, e.g. \"M4A (AAC), 48 kHz, mono\"." },
+        placeholders: { format: "The audio file format's short name, e.g. \"M4A\" or \"MP3\" (not translated)." },
       },
       "importExport.status.audioNonePlaced": {
         description:

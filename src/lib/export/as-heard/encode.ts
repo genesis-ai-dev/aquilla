@@ -46,25 +46,36 @@ export function exportFormatOf(format: ExportFormat | undefined): AudioFileForma
   return resolveAudioFormat(format ?? DEFAULT_EXPORT_FORMAT)
 }
 
+/** What a format's file is called and typed: the return shape of the format
+ *  module's `audioFileType` on sam/export-formats, field for field. */
+export interface ExportFileType {
+  /** Without the dot. */
+  extension: AudioFormatInfo["extension"]
+  mimeType: AudioFormatInfo["mimeType"]
+  /** The format's short name for messages: "WAV", "M4A" (and "MP3"). */
+  shortName: string
+  /** Whether the file can carry a title (an MP3's ID3 tag). */
+  canWriteTitle: boolean
+}
+
 /**
- * AQU-2488 / AQU-2489 (second review, Nov 9): the format module's own
- * description of a format's kind of file. Every non-WAV file used to be named
- * `.m4a` and typed as MP4 here, so an MP3 format would have been written as
- * an "M4A"; a format the module describes is now named and typed as it says.
+ * AQU-2488 / AQU-2489 (second review, Nov 9): WHAT A FORMAT'S FILE IS CALLED
+ * AND TYPED, in one place: every writer names and types its files from this,
+ * and every message names the format from it. Every non-WAV file used to be
+ * named `.m4a` and typed as MP4 here, so an MP3 would have been written as an
+ * "M4A". Read off the format module's own description of the format.
+ *
+ * MERGE NOTE: replaced by the format module's `audioFileType` when
+ * sam/export-formats is merged (same name, same arguments, same return
+ * shape): delete this function and `ExportFileType`, and import
+ * `audioFileType` from "@/lib/export/audio-format" instead. Its MP3 entry can
+ * carry a title; nothing here can, so `canWriteTitle` is false until then.
  */
-function describedAs(format: AudioFileFormat): AudioFormatInfo {
-  const info = AUDIO_FORMATS.find((f) => f.format.container === format.container)
-  if (!info) throw new Error(`audio-format: no format describes "${String(format.container)}" files`)
-  return info
-}
-
-/** The file extension, without the dot. */
-export function extensionOf(format: AudioFileFormat): AudioFormatInfo["extension"] {
-  return describedAs(format).extension
-}
-
-export function mimeOf(format: AudioFileFormat): AudioFormatInfo["mimeType"] {
-  return describedAs(format).mimeType
+export function audioFileType(format: ExportFormat): ExportFileType {
+  const f = exportFormatOf(format)
+  const info = AUDIO_FORMATS.find((entry) => entry.format.container === f.container)
+  if (!info) throw new Error(`audio-format: no format describes "${String(f.container)}" files`)
+  return { extension: info.extension, mimeType: info.mimeType, shortName: String(f.container).toUpperCase(), canWriteTitle: false }
 }
 
 /**
@@ -96,22 +107,32 @@ export class ExportTooLongError extends Error {
 }
 
 /**
- * Refuse plainly, before starting, an export the format cannot hold or this
- * browser cannot write. `longestSec` is the longest file the export will
- * write; `stamped` says whether its WAVs carry a time stamp (a little room).
+ * AQU-2488 / AQU-2489 (second review, Nov 9): CAN THIS FORMAT BE WRITTEN, here
+ * and now? Asked once per export, before any recording is read
+ * (`exportAsHeard`), and refused plainly: the error carries the format's
+ * short name for the Export window's message.
+ *
+ * MERGE NOTE: when sam/export-formats is merged, this asks the format
+ * module's `prepareAudioFormat` instead of `audioFormatSupport` (it also loads
+ * the MP3 encoder, and refuses with the new reasons "encoder-unavailable" and
+ * "webassembly-blocked"); this is the one place that call goes.
  */
-export async function checkExportFormat(
-  format: AudioFileFormat,
-  longestSec: number,
-  opts: { stamped?: boolean; codecs?: AudioCodecs | null } = {},
-): Promise<void> {
+export async function prepareExportFormat(format: AudioFileFormat, opts: { codecs?: AudioCodecs | null } = {}): Promise<void> {
   const support = await audioFormatSupport(format, opts.codecs)
   if (!support.canWrite) {
     throw Object.assign(
       new AudioFormatError("cannot-write", `audio-format: this browser cannot write ${audioFormatName(format)} (${support.reason})`),
-      { formatName: audioFormatName(format) },
+      { formatName: audioFormatName(format), shortName: audioFileType(format).shortName, reason: support.reason },
     )
   }
+}
+
+/**
+ * Refuse plainly, before writing, an export the format cannot hold.
+ * `longestSec` is the longest file the export will write; `stamped` says
+ * whether its WAVs carry a time stamp (a little room).
+ */
+export function checkExportLength(format: AudioFileFormat, longestSec: number, opts: { stamped?: boolean } = {}): void {
   const max = maxAudioSeconds(format, { broadcastStamp: Boolean(opts.stamped) && format.container === "wav" })
   if (longestSec > max) throw new ExportTooLongError(longestSec, max, format)
 }
@@ -181,5 +202,5 @@ export async function encodeAudioFile(
   } finally {
     signal?.removeEventListener("abort", onAbort)
   }
-  return sink.toBlob(mimeOf(format))
+  return sink.toBlob(audioFileType(format).mimeType)
 }

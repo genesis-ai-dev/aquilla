@@ -15,7 +15,7 @@ import { guardedLevel } from "./peak-guard"
 import { exportAsHeard } from "./run"
 import { buildAsHeardList } from "./list"
 import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withCutTake, withTake } from "./test-lines"
-import { writeClips, writeMix } from "./write"
+import { timecode, writeClips, writeMix } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 const RATE = 48_000
@@ -256,5 +256,122 @@ describe("finding 9: an export too long for its format is refused before anythin
     const job = { cells, timing: "source" as const, tracks: [MAIN], clockLengthSec: 13 * 3600, io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode } }
     await expect(exportAsHeard(job, { shape: "mix", name: "ep" })).rejects.toThrow(ExportTooLongError)
     expect(audio.fetched).toEqual([])
+  })
+})
+
+describe("finding 2: By line with 'Convert every recording to WAV' ticked gives the vendor's scripts what dev gave them", () => {
+  // A LOTE-like file that follows its recordings, so where a take plays as
+  // heard is not where its cue is. c2 is hidden; c4 and c5 are voiced
+  // together (one recording over both).
+  const SETTINGS = { voices: [{ id: "v-mary", name: "Mary" }], castAssignments: { c1: "v-mary" } }
+  const together = "frontier-audio://audio-c4-1700000000-together.wav"
+  const project = () => [
+    withTake(timedLine("c1", 0.5, 2.25), { ms: 1500, offsetMs: 250, trimStartMs: 125 }),
+    withTake(timedLine("c2", 2.5, 3, { hidden: true }), { ms: 500 }),
+    withTake(timedLine("c3", 3.5, 5), { ms: 1000 }),
+    withTake(timedLine("c4", 5.5, 6), { ms: 1500, url: together }),
+    withTake(timedLine("c5", 6, 7), { ms: 1500, url: together }),
+  ]
+  const recordings = {
+    [rec("c1")]: { sec: 1.5, level: 0.1 }, [rec("c2")]: { sec: 0.5, level: 0.1 }, [rec("c3")]: { sec: 1, level: 0.1 },
+    "audio-c4-1700000000-together.wav": { sec: 1.5, level: 0.1 },
+  }
+  const run = async (format: "wav" | "original") => {
+    const audio = fakeAudio(recordings)
+    const result = await exportAudioPerLine({
+      cells: project(), settings: SETTINGS, projectId: "p1", langCode: "en", fileBase: "ep", timing: "recordings", tracks: [MAIN], format,
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const csv = async (name: string) => {
+      const text = await zip.file(name)?.async("string")
+      if (text == null) return null
+      const [header, ...rows] = text.trim().split("\n")
+      return { header: header.split(","), rows: rows.map((r) => r.split(",")) }
+    }
+    return { zip, result, manifest: (await csv("manifest.csv"))!, shared: await csv("shared-lines.csv") }
+  }
+  /** The `bext` chunk of a WAV: its description and its TimeReference; null when it has none. */
+  const stampOf = async (bytes: Uint8Array) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let at = 12
+    while (at + 8 <= bytes.byteLength) {
+      const id = String.fromCharCode(...bytes.subarray(at, at + 4))
+      const size = view.getUint32(at + 4, true)
+      if (id === "bext") {
+        const p = at + 8
+        const description = String.fromCharCode(...bytes.subarray(p, p + 256)).replace(/\0+$/, "")
+        const ref = String.fromCharCode(...bytes.subarray(p + 288, p + 320)).replace(/\0+$/, "")
+        return { description, ref, timeReference: view.getUint32(p + 338, true) + view.getUint32(p + 342, true) * 0x1_0000_0000 }
+      }
+      at += 8 + size + (size % 2)
+    }
+    return null
+  }
+
+  // What dev's By line wrote for this file (48cf9166a, audio-per-line.ts),
+  // worked out by hand from its code: lines numbered in time order with the
+  // hidden one not counted; an uncast line's character "(no character
+  // assigned)"; start and end the line's own cue, seconds as stored; each
+  // WAV stamped where the take sits following the source (line start, plus
+  // the take's own offset, plus its head trim), at 48,000 samples a second.
+  const DEV_HEADER = ["file", "line", "character", "start", "end", "start_seconds", "end_seconds", "cell_id"]
+  const DEV_ROWS = [
+    ["ep_en_L0001_Mary.wav", "1", "Mary", "00:00:00.500", "00:00:02.250", "0.5", "2.25", "c1"],
+    ["ep_en_L0002_NO_CHARACTER.wav", "2", "(no character assigned)", "00:00:03.500", "00:00:05.000", "3.5", "5", "c3"],
+    ["ep_en_L0003_NO_CHARACTER.wav", "3", "(no character assigned)", "00:00:05.500", "00:00:06.000", "5.5", "6", "c4"],
+    // Dev wrote line 4 a copy of the same recording; it is now listed in
+    // shared-lines.csv against line 3's file.
+  ]
+  const DEV_STAMPS: Record<string, { description: string; ref: string; timeReference: number }> = {
+    "ep_en_L0001_Mary.wav": { description: "Mary - line 1", ref: "c1", timeReference: 0.875 * 48000 },
+    "ep_en_L0002_NO_CHARACTER.wav": { description: "(no character assigned) - line 2", ref: "c3", timeReference: 3.5 * 48000 },
+    "ep_en_L0003_NO_CHARACTER.wav": { description: "(no character assigned) - line 3", ref: "c4", timeReference: 5.5 * 48000 },
+  }
+
+  it("every column dev had, in dev's order and with dev's values, and the stamp inside each WAV", async () => {
+    const { zip, manifest } = await run("wav")
+    expect(manifest.header.slice(0, 8)).toEqual(DEV_HEADER)
+    expect(manifest.rows.map((r) => r.slice(0, 8))).toEqual(DEV_ROWS)
+    for (const [name, stamp] of Object.entries(DEV_STAMPS)) {
+      expect(await stampOf(await zip.file(name)!.async("uint8array"))).toEqual(stamp)
+    }
+    // Exactly the files listed, and no second row naming any of them.
+    expect(Object.keys(zip.files).filter((n) => n.endsWith(".wav")).sort()).toEqual(DEV_ROWS.map((r) => r[0]).sort())
+    expect(new Set(manifest.rows.map((r) => r[0])).size).toBe(manifest.rows.length)
+  })
+
+  it("where it plays as heard is in new columns after cell_id; the lines voiced together are in also_lines and shared-lines.csv", async () => {
+    const { manifest, shared } = await run("wav")
+    expect(manifest.header).toEqual([
+      ...DEV_HEADER, "heard_start", "heard_end", "heard_start_seconds", "heard_end_seconds", "reference", "piece", "take", "approved", "note", "also_lines",
+    ])
+    const col = (row: string[], name: string) => row[manifest.header.indexOf(name)]
+    // Where each take plays as heard: the list's own answer.
+    const heard = buildAsHeardList({ cells: project(), timing: "recordings", tracks: [MAIN] }).clips
+    const heardOf = (id: string) => heard.find((c) => c.cellId === id)!
+    expect(manifest.rows.map((r) => col(r, "heard_start"))).toEqual(["c1", "c3", "c4"].map((id) => timecode(heardOf(id).startSec)))
+    expect(col(manifest.rows[1], "heard_start_seconds")).toBe(String(heardOf("c3").startSec))
+    expect(col(manifest.rows[1], "heard_start_seconds")).not.toBe("3.5")
+    expect(manifest.rows.map((r) => col(r, "also_lines"))).toEqual(["", "", "4"])
+    expect(shared).toEqual({
+      header: ["line", "cell_id", "file", "note"],
+      rows: [["4", "c5", "ep_en_L0003_NO_CHARACTER.wav", "recorded together with line 3: its sound is in this file"]],
+    })
+  })
+
+  it("without the box, as heard stays the meaning: start is where it plays, every line counted, one row per file still", async () => {
+    const { manifest, shared } = await run("original")
+    expect(manifest.header.slice(0, 8)).toEqual(DEV_HEADER)
+    const col = (row: string[], name: string) => row[manifest.header.indexOf(name)]
+    // (c3's take plays whole, so it is copied as it was saved.)
+    expect(manifest.rows.map((r) => r[0])).toEqual(["ep_en_L0001_Mary.wav", "ep_en_L0003_NO_CHARACTER.webm", "ep_en_L0004_NO_CHARACTER.wav"])
+    const heard = buildAsHeardList({ cells: project(), timing: "recordings", tracks: [MAIN] }).clips
+    expect(col(manifest.rows[0], "start")).toBe(timecode(heard.find((c) => c.cellId === "c1")!.startSec))
+    expect(col(manifest.rows[0], "start")).not.toBe("00:00:00.500")
+    expect(col(manifest.rows[0], "source_start")).toBe("00:00:00.500")
+    expect(col(manifest.rows[1], "character")).toBe("NO_CHARACTER")
+    expect(new Set(manifest.rows.map((r) => r[0])).size).toBe(manifest.rows.length)
+    expect(shared?.rows).toEqual([["5", "c5", "ep_en_L0004_NO_CHARACTER.wav", "recorded together with line 4: its sound is in this file"]])
   })
 })

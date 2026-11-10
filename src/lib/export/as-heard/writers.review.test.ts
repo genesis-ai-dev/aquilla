@@ -361,10 +361,12 @@ describe("findings 6 and 7: By line's lists keep what the vendor's scripts read,
     const left = (await zip.table("not-exported.csv"))!
     expect(left.header).toBe("line,character,reason,track,reference,take,cell_id")
     // In line order, and with no comma in a reason, so a script that splits
-    // on commas reads it whole.
+    // on commas reads it whole. AQU-2488 (second review, Nov 9): with the
+    // vendor's box ticked lines are numbered as By line always numbered them,
+    // the hidden one not counted, so it has no number and comes last.
     expect(left.rows.map((r) => [r.line, r.cell_id, r.reason])).toEqual([
-      ["2", "c", "the line is hidden"],
-      ["3", "b", "the line has no time and this file follows its source"],
+      ["2", "b", "the line has no time and this file follows its source"],
+      ["", "c", "the line is hidden"],
     ])
   })
 
@@ -393,13 +395,13 @@ describe("the Clips writer says what each file is, for a studio's session file",
     expect(out.files).toEqual([
       {
         path: "Target_audio/L0001_JHN_6_5_JESUS.wav", trackId: "target-audio", trackName: "Target audio",
-        startSec: 10.25, timelineStartSec: 10.25, lengthSec: 1.5, sampleRate: 44100, channels: 2,
-        lineNumber: 1, lineId: "a", reference: "JHN 6:5", piece: null, character: "JESUS", take: "Take 3", copied: false,
+        startSec: 10.25, timelineStartSec: 10.25, stampSec: 10.25, lengthSec: 1.5, sampleRate: 44100, channels: 2,
+        lineNumber: 1, listLineNumber: 1, lineId: "a", reference: "JHN 6:5", piece: null, character: "JESUS", take: "Take 3", copied: false,
       },
       {
         path: "Voices_2/L0002_PETER.wav", trackId: "trk-v2", trackName: "Voices 2",
-        startSec: 20, timelineStartSec: 20, lengthSec: 1, sampleRate: 44100, channels: 2,
-        lineNumber: 2, lineId: "b", reference: null, piece: null, character: "PETER", take: rec("b", "trk-v2"), copied: false,
+        startSec: 20, timelineStartSec: 20, stampSec: 20, lengthSec: 1, sampleRate: 44100, channels: 2,
+        lineNumber: 2, listLineNumber: 2, lineId: "b", reference: null, piece: null, character: "PETER", take: rec("b", "trk-v2"), copied: false,
       },
     ])
     expect(out.entries.map((e) => e.name)).toEqual(out.files!.map((f) => f.path))

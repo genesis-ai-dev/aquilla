@@ -5,10 +5,12 @@
 // the name the editor's gutter and the selection bar already use; a subtitle
 // cue's stored timing is not a name. Any other line is "L" and its place in
 // the file, counted the way the by-line export numbers its files (time order,
-// every line counted, 1-based), so the pill "L3" and the file "…_L0003_…" in
-// the zip are the same line.
+// every line counted, 1-based; with "Convert every recording to WAV" ticked,
+// the hidden lines not counted: `lineNumbersOf`), so the pill "L3" and the
+// file "…_L0003_…" in the zip are the same line.
 
 import { namedCellRef } from "@/lib/cell-named-ref"
+import { isHiddenCell } from "@/lib/cells/hidden"
 
 interface LabelledLine {
   id: string
@@ -36,14 +38,41 @@ function lineName(cell: LabelledLine): string | undefined {
   })
 }
 
+export interface LineNumbering {
+  /** AQU-2488 (second review, Nov 9): count only the lines that are not
+   *  hidden, as By line always numbered its files before AQU-2488 — what a
+   *  vendor's scripts read (By line with "Convert every recording to WAV"
+   *  ticked). A hidden line then has no number. Absent: every line counts. */
+  shownOnly?: boolean
+}
+
+/**
+ * Every line's number as the by-line export names its files ("…_L0047_…"):
+ * its place among `cells` in time order, lines with no time after the timed
+ * ones in their file order (a stable sort), 1-based. One rule for the files'
+ * names, their list and the Export window's pills.
+ */
+export function lineNumbersOf(
+  cells: readonly (Pick<LabelledLine, "id" | "startTime"> & { hidden?: boolean })[],
+  opts: LineNumbering = {},
+): Map<string, number> {
+  const counted = opts.shownOnly ? cells.filter((c) => !isHiddenCell(c)) : cells
+  const ordered = [...counted].sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
+  return new Map(ordered.map((cell, i) => [cell.id, i + 1]))
+}
+
 /** Every line's label, by id. */
-export function audioLineLabels(cells: readonly LabelledLine[]): Map<string, string> {
-  // Stable sort: lines with no time keep their file order after the timed ones,
-  // as `collectPerLineClips` orders them.
-  const ordered = [...cells].sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
+export function audioLineLabels(cells: readonly (LabelledLine & { hidden?: boolean })[], opts: LineNumbering = {}): Map<string, string> {
+  const numbers = lineNumbersOf(cells, opts)
+  const byId = new Map(cells.map((c) => [c.id, c]))
   const labels = new Map<string, string>()
-  ordered.forEach((cell, i) => {
-    labels.set(cell.id, lineName(cell) ?? `L${i + 1}`)
-  })
+  // In number order; a line with no number (hidden, counting shown lines
+  // only) is called by its reference when it has one.
+  for (const [id, n] of numbers) labels.set(id, lineName(byId.get(id)!) ?? `L${n}`)
+  for (const cell of cells) {
+    if (numbers.has(cell.id)) continue
+    const name = lineName(cell)
+    if (name) labels.set(cell.id, name)
+  }
   return labels
 }

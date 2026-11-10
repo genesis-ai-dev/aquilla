@@ -225,10 +225,16 @@ export function previewAudioByCharacter(
 export function asHeardCharacterOf(
   settings: ProjectTtsSettings | undefined,
   resolveName?: ResolveCharacterName,
+  /** AQU-2488 (second review, Nov 9): the vendor's list (By line with
+   *  "Convert every recording to WAV" ticked) calls a line nobody cast
+   *  "(no character assigned)", as By line always did; its files still say
+   *  NO_CHARACTER, as they always did. */
+  opts: { vendorList?: boolean } = {},
 ): (cell: CellData) => AsHeardCharacter {
   return (cell) => {
     const identity = characterIdentity(cell, settings, resolveName)
-    return identity.name === UNNAMED_CHARACTER_LABEL ? { key: identity.key, name: NO_CHARACTER.name } : { key: identity.key, name: identity.name }
+    if (identity.name !== UNNAMED_CHARACTER_LABEL) return { key: identity.key, name: identity.name }
+    return { key: identity.key, name: NO_CHARACTER.name, ...(opts.vendorList ? { listName: UNNAMED_CHARACTER_LABEL } : {}) }
   }
 }
 

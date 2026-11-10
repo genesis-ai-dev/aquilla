@@ -86,9 +86,11 @@ const base = {
 // AQU-2488 (review, Nov 9): By line's columns are the ones its vendor's
 // scripts read, first, in their old order and names; what is new comes after.
 // `track` is there only when more than one track is in the export.
+// AQU-2488 (second review, Nov 9): one row per file, the lines voiced
+// together with a file's line in its `also_lines` (and shared-lines.csv).
 const MANIFEST_HEADER =
   "file,line,character,start,end,start_seconds,end_seconds,cell_id," +
-  "reference,piece,take,approved,note,source_start,source_end,source_start_seconds,source_end_seconds"
+  "reference,piece,take,approved,note,source_start,source_end,source_start_seconds,source_end_seconds,also_lines"
 const MANIFEST_HEADER_TRACKS = MANIFEST_HEADER.replace("file,line,", "file,track,line,")
 
 async function unzip(blob: Blob) {
@@ -110,6 +112,7 @@ async function unzip(blob: Blob) {
     manifest: () => table("manifest.csv"),
     /** The recorded lines with no file, and why. */
     notExported: () => table("not-exported.csv"),
+    table,
   }
 }
 
@@ -226,7 +229,7 @@ describe("the manifest", () => {
     const { header, rows } = await (await unzip(result.blob)).manifest()
     expect(header).toBe(MANIFEST_HEADER)
     expect(rows).toEqual([
-      "episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,00:01:01.500,00:01:02.500,61.5,62.5",
+      "episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,00:01:01.500,00:01:02.500,61.5,62.5,",
     ])
   })
 
@@ -411,11 +414,15 @@ describe("the exported folder", () => {
     expect(result.files).toBe(1)
     const zip = await unzip(result.blob)
     expect(zip.audio).toEqual(["episode_es_L0001_CROWD.wav"])
-    // AQU-2488 (review, Nov 9): …and every line it covers has its own row,
-    // naming the file its sound is in.
-    expect((await zip.manifest()).named.map((r) => [r.line, r.file, r.note])).toEqual([
-      ["1", "episode_es_L0001_CROWD.wav", ""],
-      ["2", "episode_es_L0001_CROWD.wav", "recorded together with line 1: its sound is in this file"],
+    // AQU-2488 (review, Nov 9): …and every line it covers is listed, naming
+    // the file its sound is in. AQU-2488 (second review, Nov 9): in
+    // shared-lines.csv and the file's own row, so no second row of
+    // manifest.csv names the same file.
+    expect((await zip.manifest()).named.map((r) => [r.line, r.file, r.note, r.also_lines])).toEqual([
+      ["1", "episode_es_L0001_CROWD.wav", "", "2"],
+    ])
+    expect((await zip.table("shared-lines.csv")).named).toEqual([
+      { line: "2", cell_id: "c2", file: "episode_es_L0001_CROWD.wav", note: "recorded together with line 1: its sound is in this file" },
     ])
   })
 

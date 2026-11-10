@@ -700,7 +700,12 @@ export function useMediaDock(input: UseMediaDockInput) {
         else k.fold(region)
         return
       }
-      if (e.key === "Escape" && !mod && !e.altKey && k.canRestore && !isTyping(e.target) && !somethingModalOpen() && !panelOwnsEscape(e.target)) {
+      // AQU-2497 (review, Nov 9): Esc restores only while one region has the
+      // whole view. The note outlives full screen (the Panels menu's Restore
+      // is the way back after it), and an Esc taken on it at any other time
+      // also unfolded panels when it was meant for blade mode, a selection, a
+      // toast or Record now, which stand down on a key already taken.
+      if (e.key === "Escape" && !mod && !e.altKey && k.fullRegion !== null && k.canRestore && !isTyping(e.target) && !somethingModalOpen() && !panelOwnsEscape(e.target)) {
         e.preventDefault()
         k.restore()
         return

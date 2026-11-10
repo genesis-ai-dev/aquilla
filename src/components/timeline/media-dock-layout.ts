@@ -13,7 +13,9 @@
 // mode: it is folding every other region (and the left panel) and keeping a
 // note of exactly what was folded, so "Restore the other panels" can unfold
 // just those. Opening one of them by hand takes only that one off the note
-// (AQU-2497); the note goes once everything on it is open again.
+// (AQU-2497); the note goes once everything on it is open again. Esc restores
+// only while one region has the whole view; after that the Panels menu's
+// Restore does. A fresh full screen starts a fresh note.
 
 // The Station (AQU-2327) is a tab beside Lines (the text): Sam, Oct 28.
 export type DockPanel = "film" | "text" | "station"
@@ -204,12 +206,13 @@ export function fullScreenRegion(view: DockView, leftFolded: boolean): DockRegio
 }
 
 /**
- * Something full screen folded is still folded, so Restore and Esc have
- * something to bring back. AQU-2497 (review, Nov 9): not only while one
+ * Something full screen folded is still folded, so the Panels menu's Restore
+ * has something to bring back. AQU-2497 (review, Nov 9): not only while one
  * region has the whole view. After ⌥1 the timeline and the text show and the
  * film is still folded; after a reload the left panel is open and the film
  * and the text are still folded. `leftFolded`: the left panel sits folded on
  * its rail (a narrow window's sheet is never folded by full screen).
+ * Esc is narrower: it also needs `fullScreenRegion` (useMediaDock).
  */
 export function canRestore(view: DockView, leftFolded: boolean): boolean {
   return view.layout.fullUndo.some((u) =>
@@ -219,9 +222,14 @@ export function canRestore(view: DockView, leftFolded: boolean): boolean {
 
 /**
  * Give a region the whole view: fold every other open region and, when it is
- * open, the left panel (`leftTab`: the tab it shows). Keeps the note of what
- * it folded on top of any note already there, so pressing full screen on a
- * second region from full screen still restores the original arrangement.
+ * open, the left panel (`leftTab`: the tab it shows; null while it is folded
+ * or a narrow window's sheet). Pressing full screen on a second region FROM
+ * full screen keeps the note already there, so Restore still goes back to the
+ * original arrangement.
+ *
+ * AQU-2497 (review, Nov 9): a full screen begun from any other layout starts
+ * a fresh note. The note outlives full screen now, and an old one was added
+ * to, so Esc then reopened what the person had kept folded since.
  */
 export function enterFullScreen(
   layout: DockLayout,
@@ -232,7 +240,8 @@ export function enterFullScreen(
   const v = dockView(layout, presence)
   if (!v.exists(region)) return { layout, foldLeft: false }
   const next = clone(layout)
-  const undo: UndoEntry[] = [...next.fullUndo].filter((u) => u !== region)
+  const fromFullScreen = fullScreenRegion(v, leftTab === null) !== null
+  const undo: UndoEntry[] = fromFullScreen ? next.fullUndo.filter((u) => u !== region) : []
   next.folded[region] = false
   for (const r of DOCK_REGIONS) {
     if (r === region || !v.isOpen(r)) continue

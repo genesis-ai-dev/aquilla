@@ -137,12 +137,14 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
         {/* AQU-2497 (review, Nov 9): shown while anything full screen folded is
             still folded, not only while one region has the whole view: after
             ⌥1, or a reload that opened the left panel, Restore still brings
-            back the rest. "Full screen is on" would be wrong with two open. */}
+            back the rest. "Full screen is on" would be wrong with two open, and
+            so would its Esc: Esc restores only while one region has the whole
+            view. */}
         {dock.canRestore && (
           <FullScreenNote
             line={full ? t("editor.dock.fullOn") : t("editor.dock.stillFolded")}
             folded={t("editor.dock.fullNote", { folded: foldedNames.join(", ") })}
-            restoreKeys={keys.restore}
+            restoreKeys={full ? keys.restore : null}
             onRestore={() => {
               dock.restore()
               dock.setPanelsOpen(false)
@@ -180,7 +182,8 @@ function FullScreenNote({
 }: {
   line: string
   folded: string
-  restoreKeys: string
+  /** The key beside Restore, or null when no key restores right now. */
+  restoreKeys: string | null
   onRestore: () => void
 }) {
   const t = useT()
@@ -208,7 +211,7 @@ function FullScreenNote({
         >
           <Shrink />
           {t("editor.dock.restoreShort")}
-          <span className="font-normal text-muted-foreground">{restoreKeys}</span>
+          {restoreKeys && <span className="font-normal text-muted-foreground">{restoreKeys}</span>}
         </Button>
       </div>
       <InfoReveal open={infoOpen} id="panels-full-info" testId="panels-full-info" className="leading-snug">

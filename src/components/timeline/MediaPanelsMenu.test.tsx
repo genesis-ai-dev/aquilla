@@ -144,7 +144,9 @@ describe("MediaPanelsMenu", () => {
     }
     const dock = fakeDock(layout, { film: true }, { fullRegion: null, canRestore: true })
     draw(dock)
-    expect(screen.getByTestId("panels-full-note")).toHaveTextContent(/^Some still foldedRestore\s*Esc$/)
+    // AQU-2497 (review, Nov 9): no Esc beside it: Esc restores only while one
+    // region has the whole view.
+    expect(screen.getByTestId("panels-full-note")).toHaveTextContent(/^Some still foldedRestore$/)
     expect(screen.getByTestId("panels-full-info")).toHaveTextContent(
       "Full screen folded the bottom left, the left panel. Restoring unfolds just those.",
     )

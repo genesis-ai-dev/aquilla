@@ -225,7 +225,9 @@ export function YouTubeImportPanel({ ctx, onImported }: {
             </tr></thead>
             <tbody>{shown.strings.map((cue, index) => <tr key={index}>
               <td className="whitespace-nowrap p-2 tabular-nums">
-                {cue.start!.toFixed(3)}–{cue.end!.toFixed(3)}
+                {/* AQU-2498 (review, Nov 9): left to right in every language;
+                    in a right-to-left cell the end came first. */}
+                <span dir="ltr">{cue.start!.toFixed(3)}–{cue.end!.toFixed(3)}</span>
               </td>
               <td className="whitespace-pre-wrap p-2">{cue.original}</td>
             </tr>)}</tbody>

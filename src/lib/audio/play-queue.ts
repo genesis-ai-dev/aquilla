@@ -1416,7 +1416,53 @@ function progAdvance(): void {
     return
   }
   progClockHandOver(programme!.slots[next]) // AQU-2501
+  // AQU-2501 (review, Nov 9), finding 7: the line change was noticed long
+  // after the clock reached it — the page was frozen (a long task, timers
+  // held back in a background tab) while the audio clock ran on. The run
+  // carries on from where the clock is now: the line sounding there, from
+  // that point in its take; the lines that went by meanwhile are not played.
+  const now = progClockSec()
+  if (now != null && now - programme!.slots[next].startSec > PROG_WOKE_LATE_SEC) {
+    progLandAtClock(now)
+    return
+  }
   void progPlaySlot(next, null, true, false, /* seamless */ true)
+}
+
+/** A line change noticed this long after the clock reached it is a page that
+ *  was frozen, not a late beat (those are tens of ms). */
+const PROG_WOKE_LATE_SEC = 0.3
+
+/** Finding 7: carry the run on from programme second `sec`, where the clock
+ *  is, keeping the clock (it is the truth: the takes handed to the mixer
+ *  meanwhile played on it). */
+function progLandAtClock(sec: number): void {
+  const prog = programme
+  if (!prog) return
+  const slot = slotAtProgrammeSec(prog, sec)
+  if (!slot) {
+    if (progEnterTail(sec, true, false)) return
+    const ctx = activeContext
+    progFinish()
+    notifyRanOut(ctx)
+    return
+  }
+  const index = prog.slots.indexOf(slot)
+  if (progIsStop(slot)) {
+    void progPlaySlot(index, sec, true, false)
+    return
+  }
+  // A line with nothing to play there: on to the next one that has, from its start.
+  const next = progNextPlayable(index + 1)
+  if (next < 0) {
+    if (progEnterTail(sec, true, false)) return
+    const ctx = activeContext
+    progFinish()
+    notifyRanOut(ctx)
+    return
+  }
+  progReanchorClock(prog.slots[next].startSec)
+  void progPlaySlot(next, null, true, false)
 }
 
 // ── AQU-2252: layers — the other tracks' takes, following the recordings ────
@@ -2440,7 +2486,7 @@ function progStartSides(gate: ProgGate): void {
   const dubEntry = gate.dueTarget ? progMainEntry(gate.cellId) : null
   const dubEl = dubEntry?.element ?? null
   // AQU-2501: or the take from memory, which has no player.
-  const dubMem = dubEntry?.memory ? dubEntry : null
+  let dubMem = dubEntry?.memory ? dubEntry : null
   // A DEAD source counts as no source. Normally progCueSource is watching and
   // strikes the side off via progGateSideFailed, but a seamless advance
   // deliberately never cues (the element is already in position), so nothing
@@ -2457,13 +2503,19 @@ function progStartSides(gate: ProgGate): void {
     progLayersSync(slot.startSec + into)
     return
   }
+  // AQU-2501: playback starting here anchors the programme's clock here; a
+  // line that came in on time carries on the clock of the line before.
+  if (dubEl || dubMem || srcEl) progEnsureClock(slot.startSec + into)
+  // (Review, Nov 9, finding 7): a take from memory whose whole line has gone
+  // by on the clock is not played at all.
+  if (dubMem?.memory?.voice.paused && progOwnMemoryStart(dubMem, slot) === "over") {
+    removeOverlayEntry(dubMem)
+    dubMem = null
+  }
   if (!dubEl && !dubMem && !srcEl) {
     progAdvance()
     return
   }
-  // AQU-2501: playback starting here anchors the programme's clock here; a
-  // line that came in on time carries on the clock of the line before.
-  progEnsureClock(slot.startSec + into)
   if (srcEl) void srcEl.play().catch(() => { /* user-driven, ignore */ })
   if (dubEl) void dubEl.play().catch(() => { /* user-driven, ignore */ })
   if (dubMem) progStartOwnFromMemory(dubMem, slot)
@@ -2726,33 +2778,46 @@ function progOwnMemoryVoice(
 }
 
 /**
- * Start a line's own take, cued from memory, on the programme's clock: on the
- * very sample its line gives it, or — its moment already a few ms gone, the
- * line having opened just after it — joined where the programme is, so the
- * lines after it inherit nothing.
+ * Where and when a line's own take, cued from memory, starts on the
+ * programme's clock: on the very sample its line gives it, or — its moment
+ * already a few ms gone, the line having opened just after it — joined where
+ * the programme is, so the lines after it inherit nothing. "over": its whole
+ * window has gone by on the clock (the page was frozen meanwhile); null: no
+ * clock or context to time it on (it is started as it is).
  */
-function progStartOwnFromMemory(entry: OverlayEntry, slot: ProgrammeSlot): void {
+function progOwnMemoryStart(entry: OverlayEntry, slot: ProgrammeSlot): { clipSec: number; when: number; buffer: AudioBuffer } | "over" | null {
   const memory = entry.memory
   const win = slot.targetWindow
   const out = peekOutputContext()
-  if (!memory || !win || !memory.voice.paused) return
+  if (!memory || !win) return null
   const cell = activeContext?.cells.find((c) => c.id === entry.cellId)
   const buffer = cell ? memoryBufferFor(memory.plan, cell) : null
   const leadSec = slot.startSec + (slot.targetLeadSec ?? 0)
   let clipSec = memory.voice.positionSec()
   let when = progAudioAt(leadSec + (clipSec - win.start))
-  if (!out || !buffer || when == null) {
-    memory.voice.play()
-    return
-  }
+  if (!out || !buffer || when == null) return null
   const soonest = out.currentTime + SCHEDULE_AHEAD_SEC
   if (when < soonest) {
     clipSec += (soonest - when) * (progress.rate || 1)
     when = soonest
   }
-  if (clipSec >= win.end - DUB_ENDSTOP_EPS_SEC || !progOwnMemoryVoice(entry, memory.plan, buffer, clipSec, when, leadSec)) {
-    memory.voice.play()
-  }
+  if (clipSec >= win.end - DUB_ENDSTOP_EPS_SEC) return "over"
+  return { clipSec, when, buffer }
+}
+
+/** Start a line's own take, cued from memory, on the programme's clock
+ *  (`progOwnMemoryStart`). False when it was not started: nothing of it is
+ *  left to play on the clock (the caller ends its line). */
+function progStartOwnFromMemory(entry: OverlayEntry, slot: ProgrammeSlot): boolean {
+  const memory = entry.memory
+  if (!memory || !memory.voice.paused) return true
+  const start = progOwnMemoryStart(entry, slot)
+  // AQU-2501 (review, Nov 9), finding 7: a take whose line went by while the
+  // page was frozen is NOT played from its start, late, over the next one.
+  if (start === "over") return false
+  const leadSec = slot.startSec + (slot.targetLeadSec ?? 0)
+  if (!start || !progOwnMemoryVoice(entry, memory.plan, start.buffer, start.clipSec, start.when, leadSec)) memory.voice.play()
+  return true
 }
 
 /** Is `e` this line's own take, handed to the mixer ahead for exactly the

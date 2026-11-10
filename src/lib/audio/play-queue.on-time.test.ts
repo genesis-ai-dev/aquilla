@@ -772,3 +772,53 @@ describe("review finding 1: an edit that ends the playing line early never cuts 
     expect(m3[0].started!.offset).toBe(0)
   })
 })
+
+/** Where on the audio clock each heard buffer of these lines' own takes sounded. */
+function heardSpans(ids: string[]): { line: string; from: number; to: number; offset: number }[] {
+  return ids.flatMap((id) => heardSourcesOf(id).map((s) => ({
+    line: id,
+    from: Math.max(s.started!.when, 0),
+    to: Math.min(s.stoppedAt ?? Infinity, Math.max(s.started!.when, 0) + s.started!.duration),
+    offset: s.started!.offset,
+  })))
+}
+/** The longest two of them sound together, in ms. */
+function worstOverlapMs(spans: { from: number; to: number }[]): number {
+  let worst = 0
+  for (let i = 0; i < spans.length; i++) {
+    for (let j = i + 1; j < spans.length; j++) {
+      worst = Math.max(worst, Math.min(spans[i].to, spans[j].to) - Math.max(spans[i].from, spans[j].from))
+    }
+  }
+  return Math.round(worst * 1000)
+}
+
+describe("review finding 7: after the page freezes, the run carries on from where the clock is (AQU-2501)", () => {
+  it("a 6 s freeze: no take is played whole, late, over the next; the lines that went by are not played, and the one due is joined where it is", async () => {
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(2.5) // line 2 from memory; line 3 handed to the mixer for 4.0
+    const zero = zeroAt()
+    // The main thread is blocked for 6 s: the audio clock runs on, no timer fires.
+    ctx.currentTime += 6
+    for (const s of [...StubSource.all]) s.pump(ctx.currentTime)
+    await run(1)
+    const spans = heardSpans(ids)
+    expect(worstOverlapMs(spans)).toBeLessThanOrEqual(5)
+    // Line 3 had been handed over: it played on its sample, from its start.
+    expect(spans.filter((s) => s.line === "m3")).toEqual([{ line: "m3", from: expect.closeTo(zero + 4, 6), to: expect.closeTo(zero + 6, 6), offset: 0 }])
+    // Line 4 (6–8 s) went by while the page was frozen: it is not played.
+    expect(spans.filter((s) => s.line === "m4")).toEqual([])
+    // Line 5 (8–10 s) is the line at the clock (8.5 s): joined half a second in.
+    const m5 = spans.filter((s) => s.line === "m5")
+    expect(m5).toHaveLength(1)
+    expect(m5[0].offset).toBeGreaterThan(0.49)
+    expect(m5[0].offset).toBeLessThan(0.53)
+    expect(m5[0].from - m5[0].offset).toBeCloseTo(zero + 8, 2)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m5" })
+    // …and the line after it is on its sample.
+    await run(1.6)
+    expect(memStart("m6")).toEqual({ when: expect.closeTo(zero + 10, 6), offset: 0 })
+  })
+})

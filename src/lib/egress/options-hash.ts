@@ -14,8 +14,12 @@ import type { EgressOptions } from "./types"
  * plays the file (its own Timing, every track, every piece, new names and a
  * manifest.csv). A zip cached before that must never be handed out again,
  * even for a project nobody has edited since.
+ * v4 — AQU-2488 (second review, Nov 9): stems are their recordings unless
+ * they would pass full scale, a file loud from its first sample is no longer
+ * clipped, a Clips list has one row per file (also_lines, shared-lines.csv),
+ * and two files that share a name get a folder each.
  */
-export const EGRESS_ENGINE_VERSION = 3
+export const EGRESS_ENGINE_VERSION = 4
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource)

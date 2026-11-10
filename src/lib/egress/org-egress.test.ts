@@ -91,6 +91,13 @@ const makeDeps = (over: Partial<RunOrgEgressDeps> = {}): RunOrgEgressDeps => ({
   fetchFiles: async (projectId) => [fileSummary("f1", { projectId })],
   fetchSettings: settingsNone,
   fetchAudioAttachments: async () => ({ cells: {} }),
+  // AQU-2488 (second review, Nov 9): the cells read, for the cache key's
+  // digest of what the export is built from (one line per file).
+  loadCellFiles: async ({ projectFiles }) =>
+    projectFiles.map((f) => ({
+      fileId: f.id, fileName: f.name,
+      cells: [{ id: "c1", fileId: f.id, original: "Hello", translated: "Bonjour", context: "", group: "", type: "verse", status: "unvalidated", validationStatus: "none", activeValidators: [], validationHistory: [], history: [], threads: [] }],
+    })),
   buildExport: makeBuildExport(),
   now: () => new Date(2026, 7, 13),
   ...over,

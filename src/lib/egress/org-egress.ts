@@ -37,6 +37,8 @@ import {
   audioListingKey,
   buildProjectExport,
   egressSlug,
+  projectInputsDigest,
+  type BuildProjectExportDeps,
   type EgressZipEntry,
 } from "./build-project-export"
 import {
@@ -51,6 +53,10 @@ export interface RunOrgEgressDeps {
   fetchSettings?: typeof fetchProjectSettings
   fetchAudioAttachments?: typeof fetchFileAudioAttachments
   buildExport?: typeof buildProjectExport
+  /** AQU-2488 (second review, Nov 9): the cells read, for the cache key's
+   *  digest of what the export is built from and for the build itself. */
+  loadCellFiles?: BuildProjectExportDeps["loadCellFiles"]
+  inputsDigest?: typeof projectInputsDigest
   readCache?: typeof readEgressCache
   writeCache?: typeof writeEgressCache
   now?: () => Date
@@ -106,6 +112,7 @@ async function runWithPacker(
   const fetchSettings = deps.fetchSettings ?? fetchProjectSettings
   const fetchAudioAttachments = deps.fetchAudioAttachments ?? fetchFileAudioAttachments
   const buildExport = deps.buildExport ?? buildProjectExport
+  const inputsDigest = deps.inputsDigest ?? projectInputsDigest
   const readCache = deps.readCache ?? readEgressCache
   const writeCache = deps.writeCache ?? writeEgressCache
   const now = deps.now ?? (() => new Date())
@@ -254,17 +261,45 @@ async function runWithPacker(
         }
       }
 
-      const freshnessKey = await combineFreshness([
+      const keyParts = [
         await computeProjectFreshness(files),
         settingsDigest,
         ...(audioListings ? [await computeAudioFreshness(audioListings)] : []),
-      ])
+      ]
       const optionsHash = await computeOptionsHash(
         args.options,
         selection.files.map((f) => f.id),
       )
 
+      const buildDeps: BuildProjectExportDeps = {
+        jwt: args.jwt,
+        getToken,
+        freshnessKey: "",
+        ttsSettings: settings?.settings.ttsSettings,
+        // AQU-2488 (review, Nov 9): what the workspace reads to decide how a
+        // file that never chose its Timing plays.
+        projectAudioTimingMode: settings?.settings.audioTimingMode ?? null,
+        filesWithAudioCues: new Set(
+          files.filter((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId).map((f) => f.anchorFileId as string),
+        ),
+        audioListings: audioListings ?? undefined,
+        ...(deps.loadCellFiles ? { loadCellFiles: deps.loadCellFiles } : {}),
+        signal: args.signal,
+        onProgress: (phase, done, total) =>
+          progress({ phase, projectName: selection.projectName, projectIndex: i, done, total }),
+      }
+
+      // AQU-2488 (second review, Nov 9): THE KEY COVERS EVERYTHING THE EXPORT
+      // IS BUILT FROM. Beside the files listing, the settings and the takes'
+      // listings, it is a digest of each file's lines and takes as the build
+      // will read them (`projectInputsDigest`): a line moved on the timeline,
+      // given a character, retimed in one language, given room, hidden or
+      // moved to another chapter moves no files-listing field, and used to
+      // replay the zip from before. Asked only when a cached zip could be
+      // replayed.
+      let freshnessKey = ""
       if (args.options.useCache && !cacheBypassed) {
+        freshnessKey = await combineFreshness([...keyParts, await inputsDigest({ ...selection, files: exportable }, args.options, buildDeps)])
         const cached = await readCache(selection.projectId)
         if (
           cached &&
@@ -292,26 +327,17 @@ async function runWithPacker(
         }
       }
 
-      const { entries, report, hadTransientFailures } = await buildExport(
+      const { entries, report, hadTransientFailures, inputsDigest: built } = await buildExport(
         { ...selection, files: exportable },
         args.options,
-        {
-          jwt: args.jwt,
-          getToken,
-          freshnessKey,
-          ttsSettings: settings?.settings.ttsSettings,
-          // AQU-2488 (review, Nov 9): what the workspace reads to decide how a
-          // file that never chose its Timing plays.
-          projectAudioTimingMode: settings?.settings.audioTimingMode ?? null,
-          filesWithAudioCues: new Set(
-            files.filter((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId).map((f) => f.anchorFileId as string),
-          ),
-          audioListings: audioListings ?? undefined,
-          signal: args.signal,
-          onProgress: (phase, done, total) =>
-            progress({ phase, projectName: selection.projectName, projectIndex: i, done, total }),
-        },
+        { ...buildDeps, freshnessKey },
       )
+      // Stored under the digest of what THIS build read, so an edit made
+      // between the probe and the build is never stored under the older key.
+      if (built != null) {
+        freshnessKey = await combineFreshness([...keyParts, built])
+        report.freshnessKey = freshnessKey
+      }
       for (const m of missing) {
         report.files.push({
           fileId: m.id,

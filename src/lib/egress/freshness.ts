@@ -93,6 +93,11 @@ export async function computeSettingsFreshness(payload: unknown): Promise<string
   return sha256Hex(new TextEncoder().encode(canonicalJson(payload)))
 }
 
+/** AQU-2488 (second review, Nov 9): sha256 hex of any value's canonical JSON. */
+export async function digestOf(value: unknown): Promise<string> {
+  return sha256Hex(new TextEncoder().encode(canonicalJson(value)))
+}
+
 /** Fold component digests into the one freshnessKey stored in cache+manifest. */
 export async function combineFreshness(parts: readonly string[]): Promise<string> {
   return sha256Hex(new TextEncoder().encode(parts.join("\n")))

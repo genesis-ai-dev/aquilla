@@ -5,15 +5,27 @@
 
 export type AudioFormatErrorCode =
   /** This browser has no encoder for the format (M4A in Firefox, on desktop
-   *  Linux or ChromeOS, on a Windows "N" edition, or in Safari before 26).
-   *  Nothing was written. */
+   *  Linux or ChromeOS, on a Windows "N" edition, or in Safari before 26;
+   *  MP3 only where WebAssembly is switched off, or a security policy forbids
+   *  compiling it). The message is the plain sentence `cannotWriteMessage`
+   *  gives for the reason. Nothing was written. */
   | "cannot-write"
-  /** The file would pass the format's size limit (4 GB for both containers).
+  /** The file would pass the format's size limit (4 GB for all three).
    *  AQU-2489 (review, Nov 9): the file cannot be finished after this and is
    *  to be discarded; `maxAudioSeconds` is the check to make before starting. */
   | "too-large"
-  /** The browser's encoder failed part-way. */
+  /** The encoder failed part-way: the browser's AAC encoder, or LAME for an
+   *  MP3. */
   | "encode-failed"
+  /** AQU-2489 (review finding 4, Nov 9): MP3 only. The app's own encoder
+   *  file could not be loaded: offline before it was ever loaded in this
+   *  page, or a new release replaced it since the page was opened. The
+   *  message is the plain sentence for "encoder-unavailable" ("MP3 needs a
+   *  file this app couldn't load. Check your connection and try again."),
+   *  the load error is the `cause`, and nothing was written. Trying again
+   *  really tries again. Exporters avoid reaching this by asking
+   *  prepareAudioFormat() before they read any recording. */
+  | "cannot-load"
   /** The caller broke the contract: wrong channel count, write after close. */
   | "bad-input"
   /** AQU-2489 (review, Nov 9): the file itself could not be written: the disk

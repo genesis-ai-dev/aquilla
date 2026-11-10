@@ -2,6 +2,7 @@
 
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { platform, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ByteSink, SinkBytes } from "../sink"
@@ -468,4 +469,292 @@ export function fakeAudioCodecs(
     },
     log,
   }
+}
+
+// ---------------------------------------------------------------------------
+// AQU-2489 (Sam, Nov 9): MP3.
+// ---------------------------------------------------------------------------
+
+/** The MP3 encoder's WebAssembly as the app ships it, from the installed
+ *  package. In a browser the app fetches this file from its own server. */
+export const LAME_WASM_PATH = createRequire(import.meta.url).resolve("wasm-media-encoders/wasm/mp3")
+
+/**
+ * A stand-in for the browser's `fetch` that serves the encoder from disk (a
+ * test has no server to fetch it from). It serves that one file and refuses
+ * anything else, so a test sees every fetch the MP3 path makes. `fail` makes
+ * the next fetches fail the way a browser does offline.
+ */
+export function lameFromDisk(): { fetch: typeof fetch; fetched: string[]; fail: boolean } {
+  const state = {
+    fetched: [] as string[],
+    fail: false,
+    fetch: (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      state.fetched.push(url)
+      if (state.fail) throw new TypeError("Failed to fetch")
+      if (!url.endsWith("/wasm-media-encoders/wasm/mp3.wasm")) throw new Error(`test fetch: nothing to serve at ${url}`)
+      return new Response(new Uint8Array(readFileSync(LAME_WASM_PATH)))
+    }) as typeof fetch,
+  }
+  return state
+}
+
+/** CRC-16 with polynomial 0xA001 (reflected 0x8005), from 0, worked bit by
+ *  bit: written apart from the module's table-driven one so each checks the
+ *  other. Check value: "123456789" gives 0xBB3D. */
+export function crc16Reference(bytes: Uint8Array): number {
+  let crc = 0
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1
+  }
+  return crc
+}
+
+export interface Mp3Frame {
+  offset: number
+  size: number
+  kbps: number
+  sampleRate: number
+  /** 0 stereo, 1 joint stereo, 2 dual channel, 3 mono. */
+  mode: number
+  bytes: Uint8Array
+}
+
+/** What a file's Info frame says, read the way ffmpeg's mp3dec.c and
+ *  Firefox's MP3FrameParser.cpp read it. */
+export interface Mp3InfoTag {
+  tag: "Info" | "Xing"
+  flags: number
+  frames?: number
+  bytes?: number
+  toc?: number[]
+  quality?: number
+  /** The LAME part, when the flags let a reader reach it. */
+  lame?: {
+    encoder: string
+    method: number
+    kbps: number
+    delay: number
+    padding: number
+    misc: number
+    musicLength: number
+    musicCrc: number
+    tagCrc: number
+    /** The CRC of everything in the frame before the tag CRC. */
+    tagCrcOfBytes: number
+  }
+}
+
+export interface ParsedMp3 {
+  /** The ID3v2 tag in front, if any: its size and its title. */
+  id3: { size: number; version: number; title: string | null } | null
+  /** The first frame, when it is an Info (or Xing) frame. */
+  infoFrame: Mp3Frame | null
+  info: Mp3InfoTag | null
+  /** The audio frames, after the Info frame. */
+  audio: Mp3Frame[]
+}
+
+const MPEG1_KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+const MPEG1_RATES = [44100, 48000, 32000]
+
+/** Walk a whole MP3 file: tag, Info frame, every frame to the last byte.
+ *  Throws if anything is out of place, which is how a wrong size shows up. */
+export function parseMp3(bytes: Uint8Array): ParsedMp3 {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let at = 0
+  let id3: ParsedMp3["id3"] = null
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    const size = ((bytes[6]! & 0x7f) << 21) | ((bytes[7]! & 0x7f) << 14) | ((bytes[8]! & 0x7f) << 7) | (bytes[9]! & 0x7f)
+    let title: string | null = null
+    let p = 10
+    while (p + 10 <= 10 + size) {
+      const id = String.fromCharCode(...bytes.subarray(p, p + 4))
+      const frameSize = view.getUint32(p + 4)
+      if (id === "\0\0\0\0" || frameSize === 0) break
+      if (id === "TIT2") {
+        const body = bytes.subarray(p + 10, p + 10 + frameSize)
+        if (body[0] !== 1 || body[1] !== 0xff || body[2] !== 0xfe) throw new Error("id3: TIT2 is not little-endian UTF-16 with a mark")
+        const units: number[] = []
+        for (let i = 3; i + 1 < body.length; i += 2) units.push(body[i]! | (body[i + 1]! << 8))
+        title = String.fromCharCode(...units)
+      }
+      p += 10 + frameSize
+    }
+    id3 = { size: 10 + size, version: bytes[3]!, title }
+    at = 10 + size
+  }
+  const frames: Mp3Frame[] = []
+  while (at < bytes.length) {
+    if (at + 4 > bytes.length) throw new Error(`mp3: ${bytes.length - at} stray bytes at ${at}`)
+    if (bytes[at] !== 0xff || (bytes[at + 1]! & 0xfe) !== 0xfa) throw new Error(`mp3: no MPEG-1 Layer III frame at ${at}`)
+    const kbps = MPEG1_KBPS[bytes[at + 2]! >> 4]!
+    const sampleRate = MPEG1_RATES[(bytes[at + 2]! >> 2) & 3]!
+    const size = Math.floor((144_000 * kbps) / sampleRate) + ((bytes[at + 2]! >> 1) & 1)
+    if (!kbps || !sampleRate || at + size > bytes.length) throw new Error(`mp3: impossible frame at ${at}`)
+    frames.push({ offset: at, size, kbps, sampleRate, mode: bytes[at + 3]! >> 6, bytes: bytes.subarray(at, at + size) })
+    at += size
+  }
+  const first = frames[0]
+  let info: Mp3InfoTag | null = null
+  if (first) {
+    const fv = new DataView(first.bytes.buffer, first.bytes.byteOffset, first.bytes.byteLength)
+    let p = 4 + (first.mode === 3 ? 17 : 32)
+    const tag = String.fromCharCode(...first.bytes.subarray(p, p + 4))
+    if (tag === "Info" || tag === "Xing") {
+      const flags = fv.getUint32(p + 4)
+      info = { tag, flags }
+      p += 8
+      if (flags & 1) (info.frames = fv.getUint32(p)), (p += 4)
+      if (flags & 2) (info.bytes = fv.getUint32(p)), (p += 4)
+      if (flags & 4) (info.toc = [...first.bytes.subarray(p, p + 100)]), (p += 100)
+      if (flags & 8) {
+        info.quality = fv.getUint32(p)
+        p += 4
+        const encoder = String.fromCharCode(...first.bytes.subarray(p, p + 9))
+        if (encoder.startsWith("LAME")) {
+          const l = p
+          const delayBytes = first.bytes.subarray(l + 21, l + 24)
+          info.lame = {
+            encoder,
+            method: first.bytes[l + 9]! & 0x0f,
+            kbps: first.bytes[l + 20]!,
+            delay: (delayBytes[0]! << 4) | (delayBytes[1]! >> 4),
+            padding: ((delayBytes[1]! & 0x0f) << 8) | delayBytes[2]!,
+            misc: first.bytes[l + 24]!,
+            musicLength: fv.getUint32(l + 28),
+            musicCrc: fv.getUint16(l + 32),
+            tagCrc: fv.getUint16(l + 34),
+            tagCrcOfBytes: crc16Reference(first.bytes.subarray(0, l + 34)),
+          }
+        }
+      }
+    }
+  }
+  return { id3, infoFrame: info ? first! : null, info, audio: info ? frames.slice(1) : frames }
+}
+
+// ---------------------------------------------------------------------------
+// AQU-2489 (review finding 2, Nov 9): reading an MP3 from part-way in, the way
+// an app on an iPhone or a Mac does when someone drags the slider: Apple's
+// AVFoundation, in its default (fast, not "precise") mode. A small Swift
+// program, compiled once per test run, decodes from a seek point and hands
+// back the samples and the time it says they start at. Numbers only: nothing
+// is ever played.
+// ---------------------------------------------------------------------------
+
+export const HAS_SWIFT = HAS_CORE_AUDIO && existsSync("/usr/bin/swiftc")
+
+const APPLE_SEEK_SWIFT = String.raw`
+import AVFoundation
+import Foundation
+
+// seek-read <file> <start seconds> <seconds> <out.f32>: prints "<presentation seconds> <rate> <channels>"
+let args = CommandLine.arguments
+let asset = AVURLAsset(url: URL(fileURLWithPath: args[1]))
+guard let track = asset.tracks(withMediaType: .audio).first else { exit(2) }
+let reader = try AVAssetReader(asset: asset)
+let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+  AVFormatIDKey: kAudioFormatLinearPCM,
+  AVLinearPCMBitDepthKey: 32,
+  AVLinearPCMIsFloatKey: true,
+  AVLinearPCMIsNonInterleaved: false,
+  AVLinearPCMIsBigEndianKey: false,
+])
+reader.add(output)
+reader.timeRange = CMTimeRange(
+  start: CMTime(seconds: Double(args[2])!, preferredTimescale: 1_000_000),
+  duration: CMTime(seconds: Double(args[3])!, preferredTimescale: 1_000_000))
+guard reader.startReading() else { exit(3) }
+var data = Data()
+var first = -1.0
+var rate = 0.0
+var channels = 0
+while let buffer = output.copyNextSampleBuffer() {
+  if first < 0 {
+    first = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+    if let format = CMSampleBufferGetFormatDescription(buffer),
+       let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
+      rate = asbd.mSampleRate
+      channels = Int(asbd.mChannelsPerFrame)
+    }
+  }
+  if let block = CMSampleBufferGetDataBuffer(buffer) {
+    let length = CMBlockBufferGetDataLength(block)
+    var bytes = [UInt8](repeating: 0, count: length)
+    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &bytes)
+    data.append(contentsOf: bytes)
+  }
+}
+try data.write(to: URL(fileURLWithPath: args[4]))
+print("\(first) \(rate) \(channels)")
+`
+
+let appleSeekBinary: string | null = null
+
+/** Compile the reader once (a few seconds); later calls reuse it. */
+export function compileAppleSeekReader(): string {
+  if (appleSeekBinary && existsSync(appleSeekBinary)) return appleSeekBinary
+  const dir = mkdtempSync(join(tmpdir(), "aqu2489-seek-"))
+  const source = join(dir, "seek-read.swift")
+  writeFileSync(source, APPLE_SEEK_SWIFT)
+  const binary = join(dir, "seek-read")
+  execFileSync("/usr/bin/swiftc", ["-O", "-swift-version", "5", "-suppress-warnings", source, "-o", binary], { stdio: "pipe" })
+  appleSeekBinary = binary
+  return binary
+}
+
+export interface SeekRead {
+  /** The time AVFoundation says the first sample it returned plays at. */
+  presentationSeconds: number
+  sampleRate: number
+  /** The first channel, from that point on. */
+  samples: Float32Array
+}
+
+/** Decode `seconds` of `file` from `startSeconds` with AVFoundation's default
+ *  seeking. */
+export function appleSeekRead(file: Uint8Array, extension: string, startSeconds: number, seconds: number): SeekRead {
+  const binary = compileAppleSeekReader()
+  return inTempDir((dir) => {
+    const input = join(dir, `in.${extension}`)
+    const output = join(dir, "out.f32")
+    writeFileSync(input, file)
+    const said = execFileSync(binary, [input, String(startSeconds), String(seconds), output], { stdio: "pipe" }).toString().trim().split(/\s+/)
+    const raw = readFileSync(output)
+    const channels = Number(said[2])
+    const all = new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4))
+    const samples = new Float32Array(Math.floor(all.length / channels))
+    for (let i = 0; i < samples.length; i += 1) samples[i] = all[i * channels]!
+    return { presentationSeconds: Number(said[0]), sampleRate: Number(said[1]), samples }
+  })
+}
+
+/**
+ * Where in `whole` the samples `part[from, from + length)` really are: the
+ * position whose samples match them most closely (the same decoder made both,
+ * so a true match is near-exact), searched within `window` samples of
+ * `around`. Returns the position of `part[0]` in `whole`.
+ */
+export function locate(whole: Float32Array, part: Float32Array, around: number, window: number, from = 4096, length = 2048): number {
+  let best = -1
+  let bestError = Infinity
+  const lo = Math.max(0, around - window)
+  const hi = Math.min(whole.length - length - from, around + window)
+  const first = part[from]!
+  for (let at = lo; at <= hi; at += 1) {
+    if (Math.abs(whole[at + from]! - first) > 0.02) continue
+    let error = 0
+    for (let i = 0; i < length && error < bestError; i += 1) {
+      const d = whole[at + from + i]! - part[from + i]!
+      error += d * d
+    }
+    if (error < bestError) {
+      bestError = error
+      best = at
+    }
+  }
+  return best
 }

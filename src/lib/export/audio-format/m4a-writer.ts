@@ -1,22 +1,22 @@
 // AQU-2489 (Sam, Nov 9): an M4A written with the browser's own AAC encoder.
 //
-// WHY M4A AND NOT MP3. No browser can write MP3: WebCodecs has no MP3 encoder
-// anywhere (MDN's codec table lists 0%). The only way to make one is to ship
-// LAME, and LAME is LGPL; every package that goes into the app's bundle today
-// is MIT/Apache/BSD-style, so that would be a first, for a format with no
-// advantage on a phone. AAC, on the other hand, is already inside Chrome and
-// Edge (on Windows, macOS and Android) and Safari 26 (Mac, iPhone, iPad): the
-// encoder is the operating system's, so it costs the bundle nothing, is fast,
-// and is licensed by whoever shipped the browser.
+// WHY M4A AS WELL AS MP3. No browser can write MP3: WebCodecs has no MP3
+// encoder anywhere (MDN's codec table lists 0%). The only way to make one is
+// to ship LAME, which was first ruled out over its licence (LGPL). AQU-2489
+// (Sam, Nov 9): it now ships (mp3-writer.ts), so MP3 can be written in every
+// browser; M4A stays for where it costs nothing. AAC is already inside
+// Chrome and Edge (on Windows, macOS and Android) and Safari 26 (Mac, iPhone,
+// iPad): the encoder is the operating system's, so it costs the bundle
+// nothing, is fast, and is licensed by whoever shipped the browser.
 //
 // WHERE IT CANNOT BE WRITTEN. Firefox has no AAC encoder on any system (and
 // Firefox for Android no audio encoder at all), no browser has one on desktop
 // Linux or ChromeOS, Windows "N" editions ship without the system's media
 // codecs so Chrome and Edge have none there, and Safari before 26 has no
-// audio encoder at all. There is no fallback for those on purpose (a bundled
-// AAC encoder is the same licence question as LAME, plus AAC's patents). The
-// check below asks the browser itself, and a browser that cannot is told so
-// before a byte is written.
+// audio encoder at all. No AAC encoder is shipped for those on purpose (the
+// same licence question as LAME, plus AAC's patents): MP3 is the small format
+// there. The check below asks the browser itself, and a browser that cannot
+// is told so before a byte is written.
 //
 // AQU-2489 (review, Nov 9): the table above was checked against the browsers'
 // own source and corrected (Chrome on Android can; Windows "N" cannot). Two
@@ -31,6 +31,7 @@ import { AudioFormatError } from "./errors"
 import type { M4aFileFormat } from "./formats"
 import { AAC_FRAME_SAMPLES, M4A_SIZE_LIMIT, openM4aMuxer, type M4aAudioTiming } from "./m4a-muxer"
 import type { ByteSink } from "./sink"
+import type { WriteSupport } from "./support-reasons"
 
 /** The two WebCodecs classes this uses. Passed in by tests; the browser's own
  *  otherwise. */
@@ -47,15 +48,6 @@ export function browserAudioCodecs(): AudioCodecs | null {
     ? { AudioEncoder: g.AudioEncoder, AudioData: g.AudioData }
     : null
 }
-
-export type CannotWriteReason =
-  /** The browser has no audio encoder at all. */
-  | "no-audio-encoder"
-  /** It has one, but not for AAC (Firefox; any browser on desktop Linux or
-   *  ChromeOS; Chrome and Edge on a Windows "N" edition). */
-  | "no-aac-encoder"
-
-export type WriteSupport = { canWrite: true } | { canWrite: false; reason: CannotWriteReason }
 
 /** "mp4a.40.2" is AAC-LC, the plain kind every player has. */
 function encoderConfig(format: M4aFileFormat): AudioEncoderConfig {

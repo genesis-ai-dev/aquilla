@@ -62,7 +62,7 @@ describe("openAudioEncoder: WAV", () => {
     const audio = noise(48_000 * 2 + 17, 12)
     const { bytes, result } = await encode("wav-16-48k-mono", inChunks(audio, [4800, 1, 999]).map((c) => [c]))
     expect(bytes).toEqual(new Uint8Array(await encodeWavPcm16(audio, 48000).arrayBuffer()))
-    expect(result).toEqual({ frames: audio.length, durationSeconds: audio.length / 48000, byteLength: bytes.length })
+    expect(result).toEqual({ frames: audio.length, durationSeconds: audio.length / 48000, byteLength: bytes.length, silencedSamples: 0 })
   })
 
   it.each(WAVS.map((f) => [f.name, f.id] as const))(
@@ -160,7 +160,7 @@ describe("openAudioEncoder: WAV", () => {
 
   it("an empty file is a valid file", async () => {
     const { bytes, result } = await encode("wav-24-44k-stereo", [])
-    expect(result).toEqual({ frames: 0, durationSeconds: 0, byteLength: 44 })
+    expect(result).toEqual({ frames: 0, durationSeconds: 0, byteLength: 44, silencedSamples: 0 })
     expect(readWavFormat(bytes)?.sampleRate).toBe(44100)
   })
 
@@ -334,7 +334,7 @@ describe("openAudioEncoder: M4A", () => {
       codecs: fake.codecs,
     })
     expect(mp4Boxes(bytes).map((b) => b.type)).toEqual(["ftyp", "mdat", "moov"])
-    expect(result).toEqual({ frames: 144_000, durationSeconds: 3, byteLength: bytes.length })
+    expect(result).toEqual({ frames: 144_000, durationSeconds: 3, byteLength: bytes.length, silencedSamples: 0 })
     expect(fake.log.configured[0]).toMatchObject({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 })
     expect(fake.log.frames.length).toBe(Math.ceil(144_000 / 1024))
     // The app's mono went to both sides.

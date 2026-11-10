@@ -7,9 +7,9 @@
 // The caller hands over the audio the app already has (mono, 48 kHz, in pieces
 // of any size) and this does whatever the chosen format needs on the way to
 // the sink: the mono signal onto both channels of a stereo file, 48 kHz down
-// to 44.1, floats to 16 or 24-bit, or into the browser's AAC encoder. Nothing
-// here ever holds more than the piece in hand, so the length of the mix does
-// not matter.
+// to 44.1, floats to 16 or 24-bit, into the browser's AAC encoder, or into
+// LAME for an MP3. Nothing here ever holds more than the piece in hand, so the
+// length of the mix does not matter.
 
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import { buildBextPayload } from "@/lib/export/audio-bwf"
@@ -17,6 +17,7 @@ import { AudioFormatError } from "./errors"
 import { resolveAudioFormat, type AudioFileFormat } from "./formats"
 import { AAC_FRAME_SAMPLES, M4A_SIZE_LIMIT } from "./m4a-muxer"
 import { openM4aWriter, type AudioCodecs } from "./m4a-writer"
+import { mp3MaxSeconds, openMp3Writer } from "./mp3-writer"
 import { createResampler, resampledLength, type StreamResampler } from "./resample"
 import type { ByteSink } from "./sink"
 import { openWavWriter, wavMaxFrames, type WavDither } from "./wav-writer"
@@ -40,6 +41,10 @@ export interface AudioEncoderOptions {
   broadcastStamp?: BroadcastStamp
   /** WAV 16-bit only. Off unless asked for, so today's files do not change. */
   dither?: WavDither
+  /** MP3 only: the title written into the file's ID3 tag, the export's name.
+   *  Left out, the file has no tag. (A WAV has the broadcast stamp's
+   *  description for text; an M4A is written with no tags.) */
+  title?: string
   /** For tests: stand-ins for the browser's encoder, and a lower size limit. */
   codecs?: AudioCodecs | null
   sizeLimit?: number
@@ -51,6 +56,37 @@ export interface AudioFileResult {
   durationSeconds: number
   /** The file's size. */
   byteLength: number
+  /**
+   * AQU-2489 (review finding 8, Nov 9): samples that were not numbers (NaN,
+   * or infinite) and were written as silence, each on its own, counted per
+   * channel. 0 for a clean mix; more is worth telling a person about (a
+   * broken effect or a damaged recording upstream).
+   */
+  silencedSamples: number
+}
+
+/**
+ * AQU-2489 (review finding 8, Nov 9): a sample that is not a number becomes
+ * silence for that one sample, before any rate change or encoder, for every
+ * format. The WAV writer already did this at 48 kHz, but at 44.1 the rate
+ * converter spread one NaN over its whole filter (some 160 samples), and
+ * LAME turned one into about 40 ms of dropout. The caller's array is never
+ * changed: a block with a bad sample is copied first. Returns the block to
+ * use and how many were silenced.
+ */
+function silenceNonFinite(block: Float32Array): { block: Float32Array; silenced: number } {
+  let silenced = 0
+  let out = block
+  for (let i = 0; i < block.length; i += 1) {
+    const v = block[i]!
+    // NaN and the infinities are the only values for which v - v is not 0.
+    if (v - v !== 0) {
+      if (out === block) out = block.slice()
+      out[i] = 0
+      silenced += 1
+    }
+  }
+  return { block: out, silenced }
 }
 
 export interface AudioFileEncoder {
@@ -69,7 +105,8 @@ export interface AudioFileEncoder {
   /** Finish the file. Nothing is valid on the sink until this resolves. */
   close(): Promise<AudioFileResult>
   /**
-   * Give up after an error or a cancel. Releases the browser's encoder; the
+   * Give up after an error or a cancel. Releases the encoder (the browser's
+   * AAC encoder, or LAME's memory for an MP3); the
    * bytes already on the sink are an unfinished file to throw away.
    *
    * AQU-2489 (review, Nov 9): a cancel sticks. Nothing more is sent to the
@@ -166,7 +203,9 @@ function reportingSink(sink: ByteSink, cancelled: () => boolean): ByteSink {
  * its length can refuse before it starts instead of an hour in. Exact for WAV
  * (the 4 GB limit of its size fields). For M4A it is the lower of 4 GB at the
  * stated bit rate and the roughly 24 hours its index can count; the encoder
- * decides the real size, so treat that one as approximate.
+ * decides the real size, so treat that one as approximate. For MP3 it is
+ * exact: 4 GB at its constant bit rate (50 hours and more for everything on
+ * offer).
  *
  * AQU-2489 (review, Nov 9): ASK THIS BEFORE STARTING. It is the only way to
  * keep a too-long export from being lost: a file that runs into the limit
@@ -182,6 +221,8 @@ export function maxAudioSeconds(format: AudioFileFormat | string, options: { bro
   if (f.container === "wav") {
     return wavMaxFrames(f, options.broadcastStamp ? { bextBytes: 602 } : {}) / f.sampleRate
   }
+  // AQU-2489 (Sam, Nov 9): MP3 is a constant bit rate, so this is exact.
+  if (f.container === "mp3") return mp3MaxSeconds(f)
   const byIndex = (Math.floor(M4A_SIZE_LIMIT / AAC_FRAME_SAMPLES) * AAC_FRAME_SAMPLES) / f.sampleRate
   const bySize = (M4A_SIZE_LIMIT * 8) / f.bitrate
   return Math.min(byIndex, bySize)
@@ -191,7 +232,8 @@ export function maxAudioSeconds(format: AudioFileFormat | string, options: { bro
  * Start writing an audio file to `sink`.
  *
  * Rejects with an `AudioFormatError` whose code is "cannot-write" when this
- * browser has no encoder for the format; nothing has been written then. From
+ * browser has no encoder for the format, or (MP3) "encode-failed" when the
+ * app's encoder could not be loaded; nothing has been written then. From
  * here on, a sink that fails rejects with the code "write-failed".
  */
 export async function openAudioEncoder(
@@ -228,6 +270,8 @@ export async function openAudioEncoder(
           })
         : undefined,
     })
+  } else if (fileFormat.container === "mp3") {
+    writer = await openMp3Writer(fileFormat, sink, { title: options.title, sizeLimit: options.sizeLimit })
   } else {
     writer = await openM4aWriter(fileFormat, sink, { codecs: options.codecs, sizeLimit: options.sizeLimit })
   }
@@ -237,6 +281,7 @@ export async function openAudioEncoder(
   let inputChannels = 0
   let resamplers: StreamResampler[] = []
   let inputFrames = 0
+  let silencedSamples = 0
   let lastYield = now()
 
   const begin = (channels: number): void => {
@@ -339,7 +384,13 @@ export async function openAudioEncoder(
           // ended, so a cancelled file went on to be finished.)
           if (stateNow() !== "busy") throw interrupted()
           const to = Math.min(count, from + BLOCK_FRAMES)
-          const streams = toStreams(channels.map((c) => c.subarray(from, to)))
+          const streams = toStreams(
+            channels.map((c) => {
+              const { block, silenced } = silenceNonFinite(c.subarray(from, to))
+              silencedSamples += silenced
+              return block
+            }),
+          )
           const out = inputRate === outputRate ? streams : streams.map((s, i) => resamplers[i]!.process(s))
           if (out[0]!.length > 0) await writer.write(out)
           if (now() - lastYield >= YIELD_EVERY_MS) {
@@ -377,7 +428,7 @@ export async function openAudioEncoder(
         if (stateNow() !== "busy") throw interrupted()
         state = "closed"
         const frames = resampledLength(inputFrames, inputRate, outputRate)
-        return { frames, durationSeconds: frames / outputRate, byteLength }
+        return { frames, durationSeconds: frames / outputRate, byteLength, silencedSamples }
       } catch (error) {
         throw failWith(error)
       }

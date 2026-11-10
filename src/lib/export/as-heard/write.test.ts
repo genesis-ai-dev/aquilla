@@ -133,7 +133,7 @@ describe("the mixer", () => {
     const { list, ctx } = setup(cells, { [rec("v1")]: { sec: 2, level: [0.1, 0.5] } })
     const store = new ClipStore(list.clips, ctx.io)
     const got: number[] = []
-    await mixInto([{ index: 0, at: -samplesOf(1.5), samples: samplesOf(2) }], samplesOf(1), store, async (chunk) => {
+    await mixInto([{ index: 0, at: -samplesOf(1.5) }], samplesOf(1), store, async (chunk) => {
       got.push(...chunk)
     })
     expect(got).toHaveLength(48000)
@@ -318,7 +318,7 @@ describe("the format module (AQU-2489)", () => {
     const { list, ctx } = setup(sermon(), sermonAudio, { keepSilentLines: true })
     const store = new ClipStore(list.clips, ctx.io)
     const written: number[] = []
-    await mixInto(list.clips.map((c, index) => ({ index, at: samplesOf(c.startSec), samples: samplesOf(c.endSec) - samplesOf(c.startSec) })), samplesOf(list.totalSec), store, async (chunk) => {
+    await mixInto(list.clips.map((c, index) => ({ index, at: samplesOf(c.startSec) })), samplesOf(list.totalSec), store, async (chunk) => {
       written.push(chunk.length)
     })
     // 9.5 s, never more than a few seconds at a time.

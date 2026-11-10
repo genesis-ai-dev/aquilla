@@ -471,7 +471,6 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
       // Each clip after the one before it, in the order they are heard.
       let at = 0
       for (const [k, i] of stem.clips.entries()) {
-        const clip = list.clips[i]
         const ready = await store.get(i, upcomingOf(stem.clips, k + 1))
         if (ready) {
           // All of it, as far as it was cut (AQU-2488, review, Nov 9).

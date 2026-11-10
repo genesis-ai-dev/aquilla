@@ -178,29 +178,29 @@ export class ClipStore {
     const rec = this.recordingOf[index]
     if (!rec) return null
     if (!rec.bytes) {
-      // eslint-disable-next-line prefer-const -- read inside its own body
-      let fetching: Promise<{ bytes: Uint8Array; ext: string }>
-      fetching = (async () => {
-        let got: { bytes: Uint8Array; ext: string } | null = null
+      const fetching = (async () => {
         if (rec.preferWav) {
           const wav = await this.io
             .fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: "wav" })
             .catch(() => null)
-          if (wav && wav.length > 0) got = { bytes: wav, ext: "wav" }
+          if (wav && wav.length > 0) return { bytes: wav, ext: "wav" }
         }
-        got ??= { bytes: await this.io.fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: rec.ext }), ext: rec.ext }
-        // Counted only while this fetch is still the one the recording holds.
-        if (rec.bytes === fetching) {
+        return { bytes: await this.io.fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: rec.ext }), ext: rec.ext }
+      })()
+      rec.bytes = fetching
+      fetching.then(
+        (got) => {
+          // Counted only while this fetch is still the one the recording
+          // holds (it is let go once decoded).
+          if (rec.bytes !== fetching) return
           rec.heldBytes = got.bytes.byteLength
           this.liveStoredBytes += rec.heldBytes
           if (this.liveStoredBytes > this.peakStoredBytes) this.peakStoredBytes = this.liveStoredBytes
-        }
-        return got
-      })()
-      rec.bytes = fetching
-      // Awaited where it is used; this only keeps a failure that is still
-      // queued from being reported as unhandled.
-      fetching.catch(() => {})
+        },
+        // Awaited where it is used; this only keeps a failure that is still
+        // queued from being reported as unhandled.
+        () => {},
+      )
     }
     return rec.bytes
   }

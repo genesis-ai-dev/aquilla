@@ -847,6 +847,11 @@ export const importExport = defineNamespace({
     // WAV either way (an export contains what you hear).
     "importExport.dialog.lineAudioWavHint":
       "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
+    // AQU-2502 (Sam, Nov 9): session files for studios, a proof of concept to
+    // show partners. One short line; the rest opens under its (i).
+    "importExport.dialog.lineSessionFiles": "Add session files for studio programs",
+    "importExport.dialog.lineSessionFilesInfo":
+      "Adds a session folder to the zip: a REAPER project, an XML file that Premiere Pro and DaVinci Resolve open, and Audacity labels, one file for each track. Each one puts every recording on its track at the time it plays here, so a studio does not have to place the files by hand. They find the recordings in the zip's other folders, so keep the folders as they were unzipped. Audio only: the film is not included.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -3168,6 +3173,19 @@ export const importExport = defineNamespace({
           "which can mean a compressed file or a lower sample rate, unless the recording is changed " +
           "in the export anyway (trimmed, cut, its own volume or fades, turned down so it does not " +
           "pass full volume, or damaged samples silenced).",
+      },
+      "importExport.dialog.lineSessionFiles": {
+        description:
+          "Checkbox on the Audio by line export, off until ticked. On, the downloaded zip also holds " +
+          "'session files': project files a recording studio opens in its own audio or video editing " +
+          "program, with every recording already placed. 'Studio programs' means such editing software. " +
+          "The choice is remembered with the rest of the export dialog.",
+      },
+      "importExport.dialog.lineSessionFilesInfo": {
+        description:
+          "Longer explanation that opens under the session-files checkbox when its (i) is clicked. " +
+          "REAPER, Premiere Pro, DaVinci Resolve and Audacity are product names: keep them as they are. " +
+          "'XML' and 'zip' are file kinds: keep them. 'Labels' are Audacity's markers, one per recording.",
       },
       "importExport.dialog.chapterStitchPreview": {
         description:

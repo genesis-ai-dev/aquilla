@@ -22,7 +22,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 // all camera angles.
 
 import { ExtensionExports } from "@/components/tools/ExtensionExports"
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ComponentType } from "react"
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId, type ComponentType } from "react"
 import { flushSync } from "react-dom"
 import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   Select,
@@ -856,6 +857,11 @@ export function ExportDialog({
     if (!open) setEpisodePreviewUrl(null)
   }, [open])
 
+  /** AQU-2502, Audio by line only: add session files for studios (a REAPER
+   *  project, the XML Premiere and Resolve open, Audacity labels). */
+  const [lineSessionFiles, setLineSessionFiles] = useState(false)
+  const [sessionInfoOpen, toggleSessionInfo] = useInfoOpen()
+  const sessionInfoId = useId()
   /** Which audio deliverable the Audio card will produce. Mix tracks, a review
    *  folder, and a chapter stitch share a card and a button rather than
    *  competing as separate entries in the format list. */
@@ -907,6 +913,7 @@ export function ExportDialog({
       setLineAudioFormat(remembered.lineAudioFormat)
       setMonoLoudness(remembered.monoLoudness)
       setEpisodeLayout(remembered.episodeLayout)
+      setLineSessionFiles(remembered.lineSessionFiles)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
@@ -1160,6 +1167,7 @@ export function ExportDialog({
       lineAudioFormat,
       monoLoudness,
       episodeLayout,
+      lineSessionFiles,
     })
   }, [
     open,
@@ -1176,6 +1184,7 @@ export function ExportDialog({
     lineAudioFormat,
     monoLoudness,
     episodeLayout,
+    lineSessionFiles,
   ])
 
   /**
@@ -2244,6 +2253,8 @@ export function ExportDialog({
             fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
               fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
             format: lineAudioFormat,
+            // AQU-2502: a session folder for a studio's program, when ticked.
+            sessionFiles: lineSessionFiles,
             decode,
             signal: abort.signal,
           },
@@ -2982,17 +2993,51 @@ export function ExportDialog({
    *  as the WAV a broadcast studio asks for. Same checkbox shape as the
    *  chapter stitch's heading option, and remembered with it. */
   const renderLineFormatOption = () => (
-    <label className="flex items-start gap-2 text-xs text-muted-foreground">
-      <Checkbox
-        data-testid="export-line-audio-wav"
-        checked={lineAudioFormat === "wav"}
-        onCheckedChange={(c) => setLineAudioFormat(c === true ? "wav" : "original")}
-      />
-      <span className="flex flex-col gap-0.5">
-        <span className="text-foreground">{t("importExport.dialog.lineAudioWav")}</span>
-        <span>{t("importExport.dialog.lineAudioWavHint")}</span>
-      </span>
-    </label>
+    <>
+      <label className="flex items-start gap-2 text-xs text-muted-foreground">
+        <Checkbox
+          data-testid="export-line-audio-wav"
+          checked={lineAudioFormat === "wav"}
+          onCheckedChange={(c) => setLineAudioFormat(c === true ? "wav" : "original")}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="text-foreground">{t("importExport.dialog.lineAudioWav")}</span>
+          <span>{t("importExport.dialog.lineAudioWavHint")}</span>
+        </span>
+      </label>
+      {/* AQU-2502 (Sam, Nov 9): session files for studios, beside the WAV
+          box and in its shape. One short line; the rest opens under it on a
+          click of its (i), never a hover (AQU-2260). The (i) sits outside
+          the label, as on the settings pages, so a click on it only opens
+          its text. */}
+      <div className="flex items-start gap-2 text-xs text-muted-foreground">
+        <Checkbox
+          id={`${sessionInfoId}-box`}
+          data-testid="export-line-session-files"
+          checked={lineSessionFiles}
+          onCheckedChange={(c) => setLineSessionFiles(c === true)}
+        />
+        <span className="flex min-w-0 flex-col">
+          <span className="flex items-center gap-1.5">
+            <label htmlFor={`${sessionInfoId}-box`} className="text-foreground">{t("importExport.dialog.lineSessionFiles")}</label>
+            <InfoToggle
+              open={sessionInfoOpen}
+              onToggle={toggleSessionInfo}
+              label={t("common.aboutAria", { name: t("importExport.dialog.lineSessionFiles") })}
+              controls={sessionInfoId}
+              testId="export-line-session-files-info"
+            />
+          </span>
+          <InfoReveal
+            open={sessionInfoOpen}
+            id={sessionInfoId}
+            testId="export-line-session-files-info-text"
+          >
+            {t("importExport.dialog.lineSessionFilesInfo")}
+          </InfoReveal>
+        </span>
+      </div>
+    </>
   )
 
   /** How many verses will be stitched, and into how many chapter files. */

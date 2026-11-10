@@ -111,6 +111,18 @@ describe("a stored value that cannot be trusted", () => {
     expect(readExportMemory("levi", "p1").lineAudioFormat).toBe("original")
   })
 
+  // AQU-2502: a studio's delivery is asked for the same way every time, so
+  // the session-files tick is remembered like the WAV box. Off until ticked.
+  it("remembers whether Audio by line adds session files", () => {
+    expect(DEFAULT_EXPORT_MEMORY.lineSessionFiles).toBe(false)
+    expect(normalizeExportMemory({}).lineSessionFiles).toBe(false)
+    expect(normalizeExportMemory({ lineSessionFiles: true }).lineSessionFiles).toBe(true)
+    expect(normalizeExportMemory({ lineSessionFiles: "yes" }).lineSessionFiles).toBe(false)
+    writeExportMemory("sam", "p1", { ...DEFAULT_EXPORT_MEMORY, lineSessionFiles: true })
+    expect(readExportMemory("sam", "p1").lineSessionFiles).toBe(true)
+    expect(readExportMemory("levi", "p1").lineSessionFiles).toBe(false)
+  })
+
   it("refuses a subtitle target it does not recognise", () => {
     expect(normalizeExportMemory({ subtitleTarget: "video" }).subtitleTarget).toBe("subtitle")
   })

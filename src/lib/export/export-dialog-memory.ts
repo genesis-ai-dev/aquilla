@@ -51,6 +51,9 @@ export interface ExportDialogMemory {
   /** AQU-2811: the full episode keeps lines from overlapping (a long take
    *  pushes the next line later) or keeps every line at its own time. */
   episodeLayout: EpisodeLayout
+  /** AQU-2502: Audio by line adds session files for studios (a REAPER
+   *  project, the XML Premiere and Resolve open, Audacity labels). */
+  lineSessionFiles: boolean
 }
 
 export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
@@ -69,6 +72,7 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   // second late after a run of long takes (Wendi, 2026-12-04: a line cued at
   // 1:03.05 exported at 1:04.22). A voice-only dub opts into "no-overlap".
   episodeLayout: "timed",
+  lineSessionFiles: false,
 }
 
 interface Entry {
@@ -125,6 +129,7 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     lineAudioFormat: oneOf(v.lineAudioFormat, LINE_AUDIO_FORMATS, DEFAULT_EXPORT_MEMORY.lineAudioFormat),
     monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
     episodeLayout: oneOf(v.episodeLayout, EPISODE_LAYOUTS, DEFAULT_EXPORT_MEMORY.episodeLayout),
+    lineSessionFiles: bool(v.lineSessionFiles, false),
   }
 }
 

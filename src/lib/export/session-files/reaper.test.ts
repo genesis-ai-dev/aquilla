@@ -183,6 +183,11 @@ describe("what a studio sees in REAPER", () => {
     expect(rpp).not.toContain("\\")
   })
 
+  it("takes every file's path and type from its own path, never rebuilt", () => {
+    const rpp = reaperProject(input([clip({ path: "Some Track/odd name.v2.MP3", startSec: 0, lengthSec: 1 })]))
+    expect(rpp).toContain('      <SOURCE MP3\n        FILE "../Some Track/odd name.v2.MP3"\n')
+  })
+
   it("places a take ten hours in to the microsecond", () => {
     const rpp = reaperProject(input([clip({ path: "a.wav", startSec: 36_000.000_25, lengthSec: 1 / 3 })]))
     expect(rpp).toContain("      POSITION 36000.00025\n      LENGTH 0.333333\n")

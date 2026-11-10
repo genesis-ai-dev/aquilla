@@ -43,7 +43,7 @@
 // No audio level or fade is written: the files already hold them (./input).
 
 import {
-  clipExt, micros, projectSampleRate, relativeFrom, sessionTracks, singleLine,
+  micros, projectSampleRate, relativeFrom, sessionTracks, singleLine,
   type SessionClip, type SessionInput,
 } from "./input"
 
@@ -69,6 +69,17 @@ function framesOf(us: number, rate: Rate, mode: "nearest" | "down"): number {
   const den = 1001n * 1_000_000n
   const n = BigInt(us) * num
   return Number(mode === "down" ? n / den : (n * 2n + den) / (2n * den))
+}
+
+/**
+ * The frame a file's broadcast stamp points at, counted as a program reading
+ * the stamp does: from the stamp in the file's own samples (the writer rounds
+ * the seconds to a whole sample), down to the frame it falls in.
+ */
+function stampFrame(stampSec: number, sampleRate: number | null, rate: Rate): number {
+  const fileRate = sampleRate != null && sampleRate > 0 ? sampleRate : 48_000
+  const samples = BigInt(Math.max(0, Math.round(stampSec * fileRate)))
+  return Number((samples * BigInt(rate.timebase) * (rate.ntsc ? 1000n : 1001n)) / (BigInt(fileRate) * 1001n))
 }
 
 export interface XmemlPlaced {
@@ -219,8 +230,10 @@ export function xmemlSequence(input: SessionInput, opts: XmemlOptions = {}): str
       el(7, "pathurl", xmlText(xmemlPathUrl(input.folder, clip.path)))
       rateEl(7)
       el(7, "duration", placed.frames)
-      // Only a WAV carries Aquilla's broadcast stamp (its own timecode).
-      if (clipExt(clip.path) === "wav") timecodeEl(7, framesOf(micros(clip.timelineStartSec), rate, "down"))
+      // The timecode the file's own stamp gives, from the very place the
+      // writer stamped (`timelineStartSec`, finding 2); none when it carries
+      // no stamp.
+      if (clip.stamped) timecodeEl(7, stampFrame(clip.timelineStartSec, clip.sampleRate, rate))
       line(7, "<media>")
       line(8, "<audio>")
       // A record that does not state its rate or channels (not a WAV the

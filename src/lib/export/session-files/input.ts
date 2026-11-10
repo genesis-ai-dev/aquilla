@@ -30,23 +30,16 @@
 // at its own volume and fades (lib/export/clip-level). So no session adds a
 // volume or a fade: each would be applied twice.
 
-import type { ClipFileRecord } from "@/lib/export/as-heard/write"
+import type { ClipFileLine, ClipFileRecord } from "@/lib/export/as-heard/write"
 
 /** A line whose sound is in a clip's file. */
-export interface SessionLine {
-  lineNumber: number
-  character: string
-  reference: string | null
-  piece: number | null
-}
+export type SessionLine = ClipFileLine
 
-/** One audio file of the Clips export. */
-export interface SessionClip extends ClipFileRecord {
-  /** Every line whose sound is in this file, its own first: more than one
-   *  when lines were voiced together on one recording. Absent: its own line
-   *  only. */
-  lines?: readonly SessionLine[]
-}
+/** One audio file of the Clips export, as its writer recorded it: its path,
+ *  its place, its stamp and every line whose sound is in it. AQU-2502
+ *  (review finding 2, Nov 9): the sessions read the records and nothing
+ *  else — never the manifest's rows, whose layout is the vendor's. */
+export type SessionClip = ClipFileRecord
 
 export interface SessionInput {
   /** What the export is of (the file and its language), as the session's

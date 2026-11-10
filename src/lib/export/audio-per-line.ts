@@ -43,7 +43,7 @@ import { fileTitlePart, withoutPathParts, type AsHeardEntry, type ClipFileRecord
 import { uniqueEntryNames } from "./as-heard/zip-store"
 import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
 import { blobZipSink, ZipStreamWriter, type ZipSink } from "./zip-stream"
-import { sessionFiles, type SessionLine } from "./session-files"
+import { sessionFiles } from "./session-files"
 
 /**
  * AQU-1575: what each take becomes in the zip. "original" copies a recording
@@ -460,27 +460,15 @@ export async function exportAudioPerLineInParts(
 /**
  * AQU-2502: the session folder's entries for a Clips export, named among
  * everything already in the zip (`taken`: the audio and the lists), through
- * the export's own `uniqueEntryNames`. Each file's lines come from the list:
- * its own, and any voiced together with it on one recording (whose rows name
- * its file).
+ * the export's own `uniqueEntryNames`. AQU-2502 (review finding 2, Nov 9):
+ * made from the writer's records alone (`ClipFileRecord`: path, place, stamp,
+ * and every line whose sound is in the file), never from the manifest's rows.
  */
 function sessionEntries(exported: AsHeardExport, tracks: readonly AsHeardTrack[], name: string, prefix: string, taken: readonly string[]): AsHeardEntry[] {
-  const files = exported.files ?? []
-  if (files.length === 0) return []
-  const linesOf = new Map<string, SessionLine[]>()
-  for (const row of exported.rows) {
-    if (!row.file) continue
-    const lines = linesOf.get(row.file) ?? []
-    lines.push({ lineNumber: row.line, character: row.character, reference: row.reference, piece: row.piece })
-    linesOf.set(row.file, lines)
-  }
+  const clips = exported.files ?? []
+  if (clips.length === 0) return []
   const claim = uniqueEntryNames()
   for (const entryName of taken) claim(entryName)
-  const clips = files.map((file) => ({
-    ...file,
-    // The original's row names no character; its file says ORIGINAL.
-    lines: linesOf.get(file.path)?.map((line) => ({ ...line, character: line.character || file.character })),
-  }))
   return sessionFiles({ name, prefix, clips, tracks, totalSec: exported.totalSec }, claim).map((file) => ({
     name: file.name,
     data: new Blob([file.text], { type: file.name.endsWith(".xml") ? "application/xml" : "text/plain;charset=utf-8" }),

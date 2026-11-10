@@ -20,10 +20,7 @@ function lineLabel(line: SessionLine): string {
 /** A clip's label: its line's number, character and reference; every line
  *  of a recording voiced together, joined with " + ". */
 export function audacityLabel(clip: SessionClip): string {
-  const lines = clip.lines?.length
-    ? clip.lines
-    : [{ lineNumber: clip.lineNumber, character: clip.character, reference: clip.reference, piece: clip.piece }]
-  return lines.map(lineLabel).join(" + ")
+  return clip.lines.map(lineLabel).join(" + ")
 }
 
 /** One label track's file: a label a clip, soonest first. */

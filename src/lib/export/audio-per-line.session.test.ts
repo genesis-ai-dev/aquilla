@@ -58,6 +58,16 @@ afterEach(() => vi.useRealTimers())
 
 describe("with the session tick off, the zip is what it always was", () => {
   // Taken at 04bfd7274 (before AQU-2502), with this fixture and this clock.
+  //
+  // AQU-2502 (review finding 2, Nov 9): RETAKE THESE FROM THE BASE, NEVER FROM
+  // THIS BRANCH. When the base this branch sits on changes the By line zip
+  // (sam/exports-writers-fixes, the vendor's list: one manifest row per file,
+  // shared-lines.csv, last week's names and stamps), this pin fails for a
+  // correct reason. Retake both hashes by running this file against the
+  // merged base's own code, WITHOUT the AQU-2502 commits (check the base out
+  // in a scratch worktree, add only this test, run it, copy what it prints),
+  // then replay the session commits on top. Pasting what this branch's code
+  // produces would make the pin prove nothing.
   const BEFORE = {
     original: "ed645b0019369dd328b535fea37b28dc079fd50279aeaf1cd8331028118b9fe2",
     wav: "0e77dd0877cd0de5ec1c3b99d987bc83243f90384e808c8339019a353edf7ebb",
@@ -175,6 +185,41 @@ describe("with the session tick on", () => {
       ["MAT_ar_L0005_CROWD.wav", "15", "2"],
       ["MAT_ar_L0004_PETER_ROCK.wav", "12", "1.5"],
     ])
+  })
+
+  // AQU-2502 (review finding 2, Nov 9): ONE SOURCE FOR THE STAMP. The XML
+  // states, for each WAV, the timecode the writer stamped into that WAV, read
+  // from the same place (`ClipFileRecord.timelineStartSec`), so a change of stamp
+  // scheme cannot make the two disagree ("timecode extents do not match").
+  it("states for every WAV the timecode its own broadcast stamp carries", async () => {
+    for (const timing of ["source", "recordings"] as const) {
+      const result = await exportAudioPerLine({ ...base, ...episode(), timing, sessionFiles: true })
+      const zip = await unzip(result.blob)
+      const xml = await zip.text("session/MAT_ar_session.xml")
+      for (const file of result.clipFiles) {
+        const wav = wavInfo(await zip.bytes(file.path))!
+        // Found by its path: the path is what the XML points the program at.
+        const url = `<pathurl>../${file.path.split("/").map(encodeURIComponent).join("/")}</pathurl>`
+        expect(xml).toContain(url)
+        const element = xml.slice(xml.indexOf(url), xml.indexOf("</file>", xml.indexOf(url)))
+        const frame = Number(element.match(/<frame>(\d+)<\/frame>/)![1])
+        expect(wav.timeReference).not.toBeNull()
+        expect(frame).toBe(Math.floor((wav.timeReference! * 60) / wav.sampleRate))
+        expect(file.stamped).toBe(true)
+      }
+    }
+  })
+
+  it("carries in each clip's record the lines whose sound is in its file, for every session to read", async () => {
+    const result = await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })
+    const together = result.clipFiles.find((f) => f.path.endsWith("L0005_CROWD.wav"))!
+    expect(together.lines).toEqual([
+      { lineNumber: 5, character: "CROWD", reference: null, piece: null },
+      { lineNumber: 6, character: "CROWD", reference: null, piece: null },
+    ])
+    const piece = result.clipFiles.find((f) => f.path.endsWith("L0002p2_JESUS.wav"))!
+    expect(piece.lines).toEqual([{ lineNumber: 2, character: "JESUS", reference: null, piece: 2 }])
+    expect(result.clipFiles.find((f) => f.path.includes("L0001"))!.lines).toEqual([{ lineNumber: 1, character: "موسى", reference: "JHN 6:5", piece: null }])
   })
 
   it("names the lines voiced together on one recording in its label", async () => {

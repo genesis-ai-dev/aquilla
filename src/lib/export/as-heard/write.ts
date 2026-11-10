@@ -402,7 +402,8 @@ export interface ClipFileRecord {
   /** AQU-2488 (second review, Nov 9): it carries a broadcast-wave stamp,
    *  which places it at `timelineStartSec` (0:00 when that is before the
    *  film's start); false for an M4A, or a recording copied as a compressed
-   *  file. */
+   *  file. AQU-2502: a session states the file's timecode from that same
+   *  place, so the two never part. */
   stamped: boolean
   /** How long it is, in seconds. */
   lengthSec: number
@@ -423,6 +424,19 @@ export interface ClipFileRecord {
   take: string
   /** Copied as it was saved, rather than written by the export. */
   copied: boolean
+  /** AQU-2502 (review finding 2, Nov 9): every line whose sound is in this
+   *  file, its own first (more than one when lines were voiced together on
+   *  one recording), as the session files name them. */
+  lines: ClipFileLine[]
+}
+
+/** A line whose sound is in a Clips file: the number its file is named by,
+ *  who speaks it as typed, its own reference, and the piece of a cut take. */
+export interface ClipFileLine {
+  lineNumber: number
+  character: string
+  reference: string | null
+  piece: number | null
 }
 
 export interface AsHeardEntry {
@@ -899,6 +913,7 @@ export async function writeClips(
   // AQU-2488 (sixth review, Nov 11): takes nobody had measured that this
   // browser cannot decode, copied as saved (the WAV box off).
   const unreadToCopy = ctx.as === "original" ? (ctx.unreadToCopy ?? []) : []
+  const lineOf = new Map(list.lines.map((l) => [l.cellId, l]))
   // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when more than one track
   // has something in the export.
   const contributing = ctx.folderTrackIds
@@ -1061,6 +1076,24 @@ export async function writeClips(
           character: clip.original ? "ORIGINAL" : clip.character.name,
           take: clip.original ? "" : (clip.label ?? clip.audioId),
           copied: shape?.copied ?? false,
+          // AQU-2502: its own line, then the others voiced together on its
+          // recording, as a session names them: by the number the list and the
+          // file's name give it, the character as the list calls it (as typed),
+          // and the reference.
+          lines: [
+            {
+              lineNumber: clip.lineNumber,
+              character: clip.original ? "ORIGINAL" : clip.character.name,
+              reference: referenceOf.get(clip.cellId) ?? null,
+              piece: clip.piece ?? null,
+            },
+            ...(clip.coversCellIds ?? [])
+              .filter((id) => id !== clip.cellId)
+              .flatMap((id) => {
+                const line = lineOf.get(id)
+                return line ? [{ lineNumber: line.lineNumber, character: line.character.name, reference: line.reference, piece: null }] : []
+              }),
+          ],
         })
       }
       tick(i)

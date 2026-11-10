@@ -236,10 +236,30 @@ describe("names and paths in the XML", () => {
     expect(xmemlSequence(GOLDEN)).not.toMatch(/<filter|<effect/)
   })
 
-  it("stamp a WAV's own time (where Aquilla's broadcast stamp puts it) as its timecode, so a program reading the stamp finds the same", () => {
+  it("state a file's timecode from the stamp the writer put in it, so a program reading the stamp finds the same", () => {
+    // On the file's clock, 62.5 s: where the export's 0:00 sits on the film, moved.
     const xml = xmemlSequence(input([clip({ path: "a.wav", startSec: 2, timelineStartSec: 62.5, lengthSec: 1 })]))
     expect(xml).toContain("<string>00:01:02:30</string>")
     expect(xml).toContain("<frame>3750</frame>")
+  })
+
+  it("state no timecode for a file the writer stamped nothing into, whatever its name says", () => {
+    expect(xmemlSequence(input([clip({ path: "a.wav", startSec: 2, stamped: false, lengthSec: 1 })]))).not.toContain("<frame>120</frame>")
+    expect(xmemlSequence(input([clip({ path: "a.wav", startSec: 2, stamped: false, lengthSec: 1 })])).match(/<timecode>/g)).toHaveLength(1)
+  })
+
+  it("count a stamp's frame from the stamp in the file's own samples, as a program reading it does", () => {
+    // 1.999999 s is 95,999.952 samples at 48 kHz: the stamp holds 96,000, frame 120.
+    const xml = xmemlSequence(input([clip({ path: "a.wav", startSec: 2, timelineStartSec: 1.999999, lengthSec: 1, sampleRate: 48000 })]))
+    expect(xml).toContain("<frame>120</frame>")
+    // …and at 44.1 kHz, 2.01 s is 88,641 samples: frame 120 (120.6 frames in).
+    expect(xmemlSequence(input([clip({ path: "b.wav", startSec: 2, timelineStartSec: 2.01, lengthSec: 1, sampleRate: 44100 })]))).toContain("<frame>120</frame>")
+  })
+
+  it("take every file's name and extension from its own path, never rebuilt", () => {
+    const xml = xmemlSequence(input([clip({ path: "Some Track/odd name.v2.WAV", startSec: 0, lengthSec: 1 })]))
+    expect(xml).toContain("<name>odd name.v2.WAV</name>")
+    expect(xml).toContain("<pathurl>../Some%20Track/odd%20name.v2.WAV</pathurl>")
   })
 
   it("follow the app's track order", () => {

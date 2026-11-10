@@ -133,6 +133,25 @@ describe("MediaPanelsMenu", () => {
     expect(dock.restore).toHaveBeenCalled()
   })
 
+  // AQU-2497 (review, Nov 9): after ⌥1 (or a reload that opened the left
+  // panel) full screen has ended, but the film and the left panel are still
+  // folded: the way back stays, in words that are true with two panels open.
+  it("once full screen has ended with some of what it folded still folded: Restore stays, and says so", () => {
+    const layout: DockLayout = {
+      ...startDockLayout(),
+      folded: { tl: false, ll: true, lr: false },
+      fullUndo: ["ll", "left:files"],
+    }
+    const dock = fakeDock(layout, { film: true }, { fullRegion: null, canRestore: true })
+    draw(dock)
+    expect(screen.getByTestId("panels-full-note")).toHaveTextContent(/^Some still foldedRestore\s*Esc$/)
+    expect(screen.getByTestId("panels-full-info")).toHaveTextContent(
+      "Full screen folded the bottom left, the left panel. Restoring unfolds just those.",
+    )
+    fireEvent.click(screen.getByTestId("panels-restore"))
+    expect(dock.restore).toHaveBeenCalled()
+  })
+
   it("leaves the film out on a file without one, and says why when the file follows its recordings", async () => {
     const { rerender } = draw(fakeDock(startDockLayout(), { film: false }), { kind: "scripture", fileName: "Ruth" })
     expect(screen.queryByTestId("panels-row-film")).toBeNull()

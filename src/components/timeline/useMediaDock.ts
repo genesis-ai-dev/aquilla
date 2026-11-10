@@ -43,6 +43,7 @@ import {
   enterFullScreen,
   foldRegion,
   fullScreenRegion,
+  leftPanelOpened,
   movePanel,
   readStoredDock,
   reopenWhenBlank,
@@ -176,15 +177,18 @@ export function useMediaDock(input: UseMediaDockInput) {
   const view: DockView = useMemo(() => dockView(layout, presence), [layout, presence])
   const leftFolded = !left.isRail || left.tab === null
   const fullRegion = timelineStacked ? fullScreenRegion(view, leftFolded) : null
-  const canRestore = timelineStacked && canRestoreFrom(view, leftFolded)
+  const canRestore = timelineStacked && canRestoreFrom(view, left.isRail && left.tab === null)
 
-  // Opening the left panel by hand ends full screen: the note goes, and every
-  // control reads Full screen again.
+  // Opening the left panel by hand ends full screen, and every control reads
+  // Full screen again. AQU-2497 (review, Nov 9): it takes only the left panel
+  // off the note. The left panel opens on every load, and this dropped the
+  // whole note, so a reload lost the way back to the film and the text.
+  // (enterFull folds the left panel in the same commit as it writes the note,
+  // or this would take the left panel off a note just written.)
+  const leftOnNote = layout.fullUndo.some((u) => u.startsWith("left:"))
   useEffect(() => {
-    if (left.isRail && left.tab !== null && layout.fullUndo.length > 0) {
-      setLayout((l) => (l.fullUndo.length ? { ...l, fullUndo: [] } : l))
-    }
-  }, [left.isRail, left.tab, layout.fullUndo.length])
+    if (left.isRail && left.tab !== null && leftOnNote) setLayout(leftPanelOpened)
+  }, [left.isRail, left.tab, leftOnNote])
 
   // AQU-2497 (review, Nov 9): never blank. The film removed while it had the
   // whole view (cleared, its link undone, a teammate clearing it) left no

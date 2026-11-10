@@ -134,8 +134,13 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
         />
       </AppTooltip>
       <PopoverContent align="end" className="w-64 gap-1.5 p-2" data-testid="panels-menu">
-        {full && dock.canRestore && (
+        {/* AQU-2497 (review, Nov 9): shown while anything full screen folded is
+            still folded, not only while one region has the whole view: after
+            ⌥1, or a reload that opened the left panel, Restore still brings
+            back the rest. "Full screen is on" would be wrong with two open. */}
+        {dock.canRestore && (
           <FullScreenNote
+            line={full ? t("editor.dock.fullOn") : t("editor.dock.stillFolded")}
             folded={t("editor.dock.fullNote", { folded: foldedNames.join(", ") })}
             restoreKeys={keys.restore}
             onRestore={() => {
@@ -163,17 +168,28 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
   )
 }
 
-/** The one short line while full screen is on, with Restore. Its (i) opens what
+/** The one short line while full screen is on, or some of what it folded still
+ *  is (AQU-2497), with Restore. Its (i) opens what
  *  full screen folded beneath it, the same way Reset layout's (i) does: an (i)
  *  is a click, never a hover (Sam, Oct 28). */
-function FullScreenNote({ folded, restoreKeys, onRestore }: { folded: string; restoreKeys: string; onRestore: () => void }) {
+function FullScreenNote({
+  line,
+  folded,
+  restoreKeys,
+  onRestore,
+}: {
+  line: string
+  folded: string
+  restoreKeys: string
+  onRestore: () => void
+}) {
   const t = useT()
   const [infoOpen, toggleInfo] = useInfoOpen()
   return (
     <div className="flex flex-col rounded-md bg-sky-50 px-2 py-1 text-xs text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
       <div data-testid="panels-full-note" className="flex items-center gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-1">
-          <span className="min-w-0 truncate">{t("editor.dock.fullOn")}</span>
+          <span className="min-w-0 truncate">{line}</span>
           <InfoToggle
             open={infoOpen}
             onToggle={toggleInfo}

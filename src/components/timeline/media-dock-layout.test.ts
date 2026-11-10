@@ -5,6 +5,7 @@ import {
   enterFullScreen,
   foldRegion,
   fullScreenRegion,
+  leftPanelOpened,
   movePanel,
   readStoredDock,
   reopenWhenBlank,
@@ -76,11 +77,38 @@ describe("the docking model", () => {
       expect(fullScreenRegion(dockView(layout, FILM), true)).toBe("lr")
     })
 
-    it("showing or unfolding anything else ends it and drops the note", () => {
+    // AQU-2497 (review, Nov 9): it used to drop the whole note, so the rest
+    // could no longer be restored.
+    it("showing or unfolding something else ends full screen and takes only that off the note", () => {
       const { layout } = enterFullScreen(startDockLayout(), FILM, "tl", "files")
-      expect(showPanel(layout, "film").fullUndo).toEqual([])
-      expect(unfoldRegion(layout, "lr").fullUndo).toEqual([])
-      expect(movePanel(layout, "text", "ll").fullUndo).toEqual([])
+      expect(showPanel(layout, "film").fullUndo).toEqual(["lr", "left:files"])
+      expect(unfoldRegion(layout, "lr").fullUndo).toEqual(["ll", "left:files"])
+      // The text moved onto the film's folded area: that area opens, and the
+      // text's own area is gone with nothing in it.
+      expect(movePanel(layout, "text", "ll").fullUndo).toEqual(["lr", "left:files"])
+      expect(leftPanelOpened(layout).fullUndo).toEqual(["ll", "lr"])
+      expect(leftPanelOpened(startDockLayout())).toEqual(startDockLayout())
+    })
+
+    it("can be restored while anything on the note is still folded, not only while one region has the whole view", () => {
+      const { layout } = enterFullScreen(startDockLayout(), FILM, "tl", "files")
+      // The text shown again: two regions open, the film and the left panel still folded.
+      const text = showPanel(layout, "text")
+      expect(fullScreenRegion(dockView(text, FILM), true)).toBeNull()
+      expect(canRestore(dockView(text, FILM), true)).toBe(true)
+      // The left panel open again (a reload): the film is still folded.
+      expect(canRestore(dockView(leftPanelOpened(text), FILM), false)).toBe(true)
+      // Only the left panel left on the note: restorable while it is folded.
+      const film = showPanel(text, "film")
+      expect(film.fullUndo).toEqual(["left:files"])
+      expect(canRestore(dockView(film, FILM), true)).toBe(true)
+      expect(canRestore(dockView(film, FILM), false)).toBe(false)
+      // Everything open again by hand: the note is empty, nothing to restore.
+      expect(leftPanelOpened(film).fullUndo).toEqual([])
+      // A region on the note that this file no longer has brings nothing back.
+      const filmOnly = showPanel(leftPanelOpened(layout), "text")
+      expect(filmOnly.fullUndo).toEqual(["ll"])
+      expect(canRestore(dockView(filmOnly, NO_FILM), false)).toBe(false)
     })
 
     // Review, Oct 29: Alt+1 on a full-screen timeline dropped the note, so

@@ -23,7 +23,7 @@ import { buildBextPayload, readWavFormat, trimWav, withBwfTimestamp, type BextIn
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
-import { ClipStore, mixParts, samplesOf, throwIfAborted, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
+import { ClipStore, mixParts, samplesOf, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
 
 // ── The file format (the seam for AQU-2489) ─────────────────────────────────
@@ -208,6 +208,9 @@ export interface AsHeardWritten {
   totalSec: number
   /** The most decoded audio the run held at once, in bytes. */
   peakPcmBytes: number
+  /** AQU-2488 (review, Nov 9): the most stored (not yet decoded) recordings'
+   *  bytes the run held at once. */
+  peakStoredBytes: number
 }
 
 interface WriteContext {
@@ -272,13 +275,14 @@ function toMixClips(list: AsHeardList, pick: (index: number) => boolean = () => 
   return out
 }
 
-function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "skipped" | "withheld" | "written" | "peakPcmBytes"> {
+function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "skipped" | "withheld" | "written" | "peakPcmBytes" | "peakStoredBytes"> {
   const withheld = list.clips.filter((c) => c.withheld).length
   return {
     skipped: store.skipped,
     withheld,
     written: list.clips.length - withheld - store.skipped.length,
     peakPcmBytes: store.peakPcmBytes,
+    peakStoredBytes: store.peakStoredBytes,
   }
 }
 
@@ -359,9 +363,9 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
       // Each clip after the one before it, in the order they are heard.
       parts = []
       let at = 0
-      for (const i of stem.clips) {
+      for (const [k, i] of stem.clips.entries()) {
         const clip = list.clips[i]
-        const ready = await store.get(i)
+        const ready = await store.get(i, upcomingOf(stem.clips, k + 1))
         const samples = samplesOf(clip.endSec) - samplesOf(clip.startSec)
         if (ready) {
           const have = Math.min(samples, ready.samples)
@@ -434,6 +438,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     }
   }
 
+  const clipOrder = list.clips.map((_c, i) => i)
   for (const [i, clip] of list.clips.entries()) {
     throwIfAborted(ctx.io.signal)
     if (clip.withheld) {
@@ -453,7 +458,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     let ext = format.ext
     try {
       const whole = clip.window.start <= 0 && clip.openEnd
-      store.fetchAhead(i)
+      store.fetchAhead(upcomingOf(clipOrder, i))
       // Copied as stored only when that can be what plays: the whole
       // recording, or a WAV (which is cut by byte range). A piece whose
       // recording was already decoded for the piece before it is not fetched

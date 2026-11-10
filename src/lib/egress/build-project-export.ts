@@ -483,7 +483,8 @@ export async function buildProjectExport(
         // (window.startMemSampler()), carrying what the assembler retained —
         // the number the "peak memory stays bounded" check records.
         memMark(
-          `egress audio ${fileBase}/${laneSlug} peak pcm ${(result.peakPcmBytes / 1048576).toFixed(1)}MB`,
+          `egress audio ${fileBase}/${laneSlug} peak pcm ${(result.peakPcmBytes / 1048576).toFixed(1)}MB` +
+            ` stored ${((result.peakStoredBytes ?? 0) / 1048576).toFixed(1)}MB`,
         )
         for (const e of result.entries) {
           outcome.audioEntries.push({ path: `audio/${laneSlug}/${fileBase}/${e.name}`, data: e.data })

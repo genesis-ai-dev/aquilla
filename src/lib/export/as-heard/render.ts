@@ -86,6 +86,8 @@ interface Recording {
   /** The clips (by index) that play it and have not been read yet. */
   uses: number[]
   bytes?: Promise<{ bytes: Uint8Array; ext: string }>
+  /** How many stored bytes are held for it now (0 once let go). */
+  heldBytes: number
   cut?: Promise<void>
 }
 
@@ -96,14 +98,17 @@ interface Recording {
 export class ClipStore {
   readonly skipped: SkippedClip[] = []
   peakPcmBytes = 0
+  /** AQU-2488 (review, Nov 9): the most STORED bytes (recordings as fetched,
+   *  before decoding) the run held at once. Counted apart from the decoded
+   *  audio, which is what hid finding 3 from every memory test. */
+  peakStoredBytes = 0
   private livePcmBytes = 0
+  private liveStoredBytes = 0
   private readonly recordings = new Map<string, Recording>()
   private readonly recordingOf: (Recording | null)[] = []
   private readonly ready = new Map<number, ReadyClip | null>()
   private unread = new Set<string>()
   private unreadCount = 0
-  private readonly order: Recording[] = []
-  private readonly orderOf = new Map<Recording, number>()
 
   private readonly clips: readonly AsHeardClip[]
   private readonly io: AsHeardIo
@@ -127,10 +132,11 @@ export class ClipStore {
       const key = `${clip.fileId}\u0000${parsed.audioId}.${parsed.ext}`
       let rec = this.recordings.get(key)
       if (!rec) {
-        rec = { key, fileId: clip.fileId, audioId: parsed.audioId, ext: parsed.ext, preferWav: clip.generated && parsed.ext === "webm", uses: [] }
+        rec = {
+          key, fileId: clip.fileId, audioId: parsed.audioId, ext: parsed.ext,
+          preferWav: clip.generated && parsed.ext === "webm", uses: [], heldBytes: 0,
+        }
         this.recordings.set(key, rec)
-        this.orderOf.set(rec, this.order.length)
-        this.order.push(rec)
       }
       rec.uses.push(i)
       this.recordingOf.push(rec)
@@ -146,24 +152,41 @@ export class ClipStore {
     this.livePcmBytes -= bytes
   }
 
+  /** Let go of a recording's stored bytes (decoded, or no clip needs them). */
+  private letGo(rec: Recording): void {
+    rec.bytes = undefined
+    this.liveStoredBytes -= rec.heldBytes
+    rec.heldBytes = 0
+  }
+
   /** The stored bytes of a clip's recording, as they were saved (the lossless
    *  copy of a generated voice where there is one). */
   storedBytes(index: number): Promise<{ bytes: Uint8Array; ext: string }> | null {
     const rec = this.recordingOf[index]
     if (!rec) return null
-    rec.bytes ??= (async () => {
-      if (rec.preferWav) {
-        const wav = await this.io
-          .fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: "wav" })
-          .catch(() => null)
-        if (wav && wav.length > 0) return { bytes: wav, ext: "wav" }
-      }
-      const bytes = await this.io.fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: rec.ext })
-      return { bytes, ext: rec.ext }
-    })()
-    // Awaited where it is used; this only keeps a failure that is still
-    // queued from being reported as unhandled.
-    rec.bytes.catch(() => {})
+    if (!rec.bytes) {
+      const fetching = (async () => {
+        let got: { bytes: Uint8Array; ext: string } | null = null
+        if (rec.preferWav) {
+          const wav = await this.io
+            .fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: "wav" })
+            .catch(() => null)
+          if (wav && wav.length > 0) got = { bytes: wav, ext: "wav" }
+        }
+        got ??= { bytes: await this.io.fetchBytes({ projectId: this.io.projectId, fileId: rec.fileId, audioId: rec.audioId, ext: rec.ext }), ext: rec.ext }
+        // Counted only while this fetch is still the one the recording holds.
+        if (rec.bytes === fetching) {
+          rec.heldBytes = got.bytes.byteLength
+          this.liveStoredBytes += rec.heldBytes
+          if (this.liveStoredBytes > this.peakStoredBytes) this.peakStoredBytes = this.liveStoredBytes
+        }
+        return got
+      })()
+      rec.bytes = fetching
+      // Awaited where it is used; this only keeps a failure that is still
+      // queued from being reported as unhandled.
+      fetching.catch(() => {})
+    }
     return rec.bytes
   }
 
@@ -180,14 +203,25 @@ export class ClipStore {
     return rec ? (rec.preferWav ? "wav" : rec.ext) : null
   }
 
-  /** Start fetching the recordings the clips after `index` will need, so a
-   *  long export is not one network round-trip after another. */
-  fetchAhead(index: number): void {
-    const rec = this.recordingOf[index]
-    const at = rec ? (this.orderOf.get(rec) ?? -1) : -1
-    for (let k = at + 1; k <= at + FETCH_AHEAD && k < this.order.length; k++) {
-      const next = this.order[k]
-      if (!next.cut && next.uses.length > 0) void this.storedBytes(next.uses[0])
+  /**
+   * Start fetching the recordings the next clips of THIS PASS will need, so a
+   * long export is not one network round-trip after another.
+   *
+   * AQU-2488 (review, Nov 9): `upcoming` is the clips the writer is about to
+   * read, in the order it will read them (one stem's clips, a mix's, the
+   * clips in list order). It used to be the whole list's order, so while the
+   * narrator's stem was written every other character's recordings were
+   * fetched four at a time and held, undecoded, until their own stem's turn:
+   * a book's worth of stored WAV on the heap before the second stem started.
+   */
+  fetchAhead(upcoming: Iterable<number>): void {
+    const seen = new Set<Recording>()
+    for (const i of upcoming) {
+      if (seen.size >= FETCH_AHEAD) break
+      const rec = this.recordingOf[i]
+      if (!rec || seen.has(rec)) continue
+      seen.add(rec)
+      if (!rec.cut && rec.uses.length > 0 && !this.ready.has(i)) void this.storedBytes(rec.uses[0])
     }
   }
 
@@ -205,10 +239,10 @@ export class ClipStore {
       try {
         const stored = await this.storedBytes(rec.uses[0])!
         // The compressed bytes are not needed again once decoded.
-        rec.bytes = undefined
+        this.letGo(rec)
         pcm = stored.bytes.length > 0 ? await this.io.decode(stored.bytes) : null
       } catch (err) {
-        rec.bytes = undefined
+        this.letGo(rec)
         this.fail(rec, `audio failed: ${err instanceof Error ? err.message : String(err)}`)
         return
       }
@@ -237,12 +271,12 @@ export class ClipStore {
 
   /** A clip's sound; null when it could not be read (and `skipped` says why)
    *  or was withheld. */
-  async get(index: number): Promise<ReadyClip | null> {
+  async get(index: number, upcoming?: Iterable<number>): Promise<ReadyClip | null> {
     throwIfAborted(this.io.signal)
     if (this.ready.has(index)) return this.ready.get(index) ?? null
     const rec = this.recordingOf[index]
     if (!rec) return null
-    this.fetchAhead(index)
+    if (upcoming) this.fetchAhead(upcoming)
     await this.cut(rec)
     return this.ready.get(index) ?? null
   }
@@ -255,7 +289,7 @@ export class ClipStore {
     // Kept as "read" (null) so a second ask never decodes again.
     this.ready.set(index, null)
     rec.uses = rec.uses.filter((i) => i !== index)
-    if (rec.uses.length === 0) rec.bytes = undefined
+    if (rec.uses.length === 0) this.letGo(rec)
   }
 
   /** Was this clip read? False for one withheld, or one that failed. */
@@ -278,6 +312,14 @@ export interface MixClip {
   at: number
   /** How long the list says it sounds, in samples. */
   samples: number
+}
+
+/** The clips a pass reads after position `from`, soonest first. */
+export function* upcomingOf(order: readonly { index: number }[] | readonly number[], from: number): Generator<number> {
+  for (let k = from; k < order.length; k++) {
+    const item = order[k]
+    yield typeof item === "number" ? item : item.index
+  }
 }
 
 async function readPcm16(blob: Blob, from: number, count: number): Promise<Int16Array> {
@@ -322,7 +364,8 @@ export async function mixParts(
 
     const sounding: { clip: (typeof spans)[number]; ready: ReadyClip }[] = []
     for (const c of active) {
-      const ready = await store.get(c.index)
+      // AQU-2488 (review, Nov 9): fetching ahead follows THIS file's clips.
+      const ready = await store.get(c.index, upcomingOf(spans, next))
       if (ready) sounding.push({ clip: c, ready })
     }
     if (sounding.length === 0) {

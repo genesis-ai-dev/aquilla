@@ -130,7 +130,7 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
   }
 
   const out: AsHeardExport = {
-    entries: [], rows: [], skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, lists, clips,
+    entries: [], rows: [], skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, lists, clips,
   }
   const add = (written: AsHeardWritten): void => {
     out.entries.push(...written.entries)
@@ -140,6 +140,7 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
     out.written += written.written
     out.totalSec += written.totalSec
     out.peakPcmBytes = Math.max(out.peakPcmBytes, written.peakPcmBytes)
+    out.peakStoredBytes = Math.max(out.peakStoredBytes, written.peakStoredBytes)
   }
   if (shape.shape === "mix") {
     for (const [i, list] of lists.entries()) {

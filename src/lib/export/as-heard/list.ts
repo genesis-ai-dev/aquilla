@@ -189,7 +189,9 @@ export interface AsHeardList {
   lines: AsHeardLine[]
   totalSec: number
   /** Following the source: where the export's 0:00 sits on the file's clock
-   *  (0 for a whole file). Always 0 following the recordings. */
+   *  (0 for a whole file). Following the recordings 0, except for a part cut
+   *  from a whole list (`splitAsHeardList`): where the part's 0:00 sits on
+   *  the whole one's clock. */
   originSec: number
   /** Takes whose length nobody has measured. They cannot be placed honestly;
    *  the caller measures them (lib/export/as-heard/measure) and asks again. */
@@ -679,7 +681,22 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
     return shift == null || !s.asked(r.cell.id) ? t : Math.max(t, r.startSec - shift + (r.window.end - r.window.start))
   }, 0)
   const totalSec = clips.reduce((t, c) => Math.max(t, c.endSec), Math.max(endSec, reachSec))
-  return { timing: "recordings", clips, lines: [...lines, ...notPlaced()], totalSec, originSec: 0, unmeasured: s.unmeasured }
+  // AQU-2488 (review finding 4, Nov 9): some lines whose first one has a
+  // lead-in (music placed before its line) start with the lead-in, as a part
+  // following the source does, rather than cutting it off at 0:00. The whole
+  // file never has one: Play sounds nothing before its start.
+  const leadInSec = Math.max(0, -clips.reduce((m, c) => Math.min(m, c.startSec), 0))
+  if (leadInSec > EPS_SEC) {
+    for (const c of clips) {
+      c.startSec += leadInSec
+      c.endSec += leadInSec
+    }
+    for (const l of lines) {
+      if (l.startSec != null) l.startSec += leadInSec
+      if (l.endSec != null) l.endSec += leadInSec
+    }
+  }
+  return { timing: "recordings", clips, lines: [...lines, ...notPlaced()], totalSec: totalSec + leadInSec, originSec: 0, unmeasured: s.unmeasured }
 }
 
 // ── Following the source ────────────────────────────────────────────────────
@@ -857,6 +874,54 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
   const reachSec = heardSpans.reduce((t, sp) => Math.max(t, sp.end - origin), 0)
   const totalSec = Math.max(endSec, clockEnd, reachSec)
   return { timing: "source", clips, lines, totalSec, originSec: origin, unmeasured: s.unmeasured }
+}
+
+/**
+ * AQU-2488 (review finding 4, Nov 9): ONE MIX, SPLIT. A Mix split at chapters
+ * is one continuous mix of the whole file cut where each chapter starts — not
+ * one export per chapter — so music, a voice or a take that runs across a
+ * boundary goes on in the next chapter's file, and the files end to end are
+ * what Play played. This cuts a whole list: one list per part (`parts`, each
+ * its lines, in any order), each starting at 0:00 where its first line starts
+ * on the whole one's clock (the first part at the whole one's 0:00, so
+ * nothing before its first line is lost), and lasting to where the next part
+ * starts (the last, to the whole one's end).
+ *
+ * A clip that crosses a cut is in both parts, whole, at its place on each
+ * part's clock: it starts before 0:00 in the later one, or ends after its end
+ * in the earlier one. The writers cut it there (a Mix is laid on
+ * [0, totalSec) and every clip is clamped to it), so each keeps its own
+ * volume and fades, measured from its own start and end — the cut is not a
+ * fade. A part none of whose lines is in the export holds nothing.
+ */
+export function splitAsHeardList(whole: AsHeardList, parts: readonly ReadonlySet<string>[]): AsHeardList[] {
+  // Where each part starts on the whole one's clock: its first line in the
+  // export (a line whose sound is another's clip, `shared`, sits where that
+  // clip does, so it does not say where its chapter starts).
+  const starts = parts.map((ids) =>
+    whole.lines.reduce((m, l) => (ids.has(l.cellId) && l.startSec != null && l.state !== "shared" ? Math.min(m, l.startSec) : m), Infinity),
+  )
+  const order = parts.map((_, i) => i).filter((i) => Number.isFinite(starts[i])).sort((a, b) => starts[a] - starts[b])
+  const cuts = new Map<number, { from: number; to: number }>()
+  order.forEach((i, n) => {
+    const from = n === 0 ? 0 : starts[i]
+    const next = order[n + 1]
+    cuts.set(i, { from, to: next != null ? starts[next] : whole.totalSec })
+  })
+  const notInPart = ({ sharedWith: _shared, hidden: _hidden, ...l }: AsHeardLine): AsHeardLine => ({ ...l, state: "not-asked", startSec: null, endSec: null })
+  return parts.map((ids, i) => {
+    const cut = cuts.get(i)
+    if (!cut) return { ...whole, clips: [], lines: whole.lines.map(notInPart), totalSec: 0 }
+    const clips = whole.clips
+      .filter((c) => c.endSec > cut.from + EPS_SEC && c.startSec < cut.to - EPS_SEC)
+      .map((c) => ({ ...c, startSec: c.startSec - cut.from, endSec: c.endSec - cut.from }))
+    const lines = whole.lines.map((l): AsHeardLine =>
+      ids.has(l.cellId)
+        ? { ...l, startSec: l.startSec != null ? l.startSec - cut.from : null, endSec: l.endSec != null ? l.endSec - cut.from : null }
+        : notInPart(l),
+    )
+    return { ...whole, clips, lines, totalSec: cut.to - cut.from, originSec: whole.originSec + cut.from }
+  })
 }
 
 /** The lines of a list that would export a recording nobody has approved, on

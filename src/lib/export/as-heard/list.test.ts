@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
-import { asHeardTracks, asHeardTracksFromCells, buildAsHeardList, exportTimingOf, unapprovedLineIds } from "./list"
+import { asHeardTracks, asHeardTracksFromCells, buildAsHeardList, exportTimingOf, splitAsHeardList, unapprovedLineIds } from "./list"
 import { playedProgramme } from "@/lib/timeline/programme"
 import { MAIN, MUSIC, VOICE2, bookLine, timedLine, withCutTake, withTake } from "./test-lines"
 
@@ -202,5 +202,67 @@ describe("a recording shared by several lines", () => {
     const v4 = list.lines.find((l) => l.cellId === "v4")!
     const inPlay = playedProgramme(cells, {})!.programme.byCellId.get("v4")!
     expect(v4.endSec! - v4.startSec!).toBeCloseTo(inPlay.slotLenSec, 6)
+  })
+})
+
+// AQU-2488 (review finding 4, Nov 9): a Mix split at chapters is ONE mix, cut
+// at the chapters: what runs across a boundary goes on in the next file.
+describe("one mix, split at its chapters", () => {
+  /** What sounds at `sec` of a list, as recording@position. */
+  const soundingAt = (list: ReturnType<typeof buildAsHeardList>, sec: number) =>
+    list.clips
+      .filter((c) => c.startSec <= sec && sec < c.endSec)
+      .map((c) => `${c.cellId}/${c.slot}@${(c.window.start + (sec - c.startSec)).toFixed(3)}`)
+      .sort()
+  /** The parts end to end are the whole: every moment of the whole sounds the
+   *  same in the part it falls in. */
+  const expectPartsAreTheWhole = (whole: ReturnType<typeof buildAsHeardList>, parts: ReturnType<typeof buildAsHeardList>[]) => {
+    expect(parts.reduce((t, p) => t + p.totalSec, 0)).toBeCloseTo(whole.totalSec, 6)
+    let from = 0
+    for (const part of parts) {
+      for (let at = 0.05; at < part.totalSec; at += 0.1) expect(soundingAt(part, at)).toEqual(soundingAt(whole, from + at))
+      from += part.totalSec
+    }
+  }
+
+  it("following the recordings: music from chapter 1 runs on into chapter 2's file", () => {
+    const cells = [
+      withTake(withTake(bookLine("v1", { context: "GEN 1:1" }), { ms: 2000 }), { ms: 10000, slot: MUSIC.slot }),
+      withTake(bookLine("v2", { context: "GEN 1:2" }), { ms: 2000 }),
+      withTake(bookLine("v3", { context: "GEN 2:1" }), { ms: 2000 }),
+      withTake(bookLine("v4", { context: "GEN 2:2" }), { ms: 2000 }),
+    ]
+    const whole = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN, MUSIC] })
+    const [ch1, ch2] = splitAsHeardList(whole, [new Set(["v1", "v2"]), new Set(["v3", "v4"])])
+    expect(ch1.totalSec).toBe(4)
+    expect(ch2.totalSec).toBe(6)
+    expect(ch2.clips.map((c) => [c.cellId, c.slot, c.startSec, c.endSec])).toEqual([
+      ["v1", MUSIC.slot, -4, 6], ["v3", MAIN.slot, 0, 2], ["v4", MAIN.slot, 2, 4],
+    ])
+    expect(ch2.lines.filter((l) => l.startSec != null).map((l) => [l.cellId, l.startSec])).toEqual([["v3", 0], ["v4", 2]])
+    expectPartsAreTheWhole(whole, [ch1, ch2])
+  })
+
+  it("following the source: a take ringing on past chapter 1's last line sounds in chapter 2's file", () => {
+    const cells = [
+      withTake(timedLine("a", 0, 2), { ms: 4000 }),
+      withTake(timedLine("b", 3, 5), { ms: 1000 }),
+      withTake(timedLine("c", 5, 7), { ms: 1000, slot: VOICE2.slot, offsetMs: -500 }),
+    ]
+    const whole = buildAsHeardList({ cells, timing: "source", tracks: [MAIN, VOICE2] })
+    const parts = splitAsHeardList(whole, [new Set(["a"]), new Set(["b", "c"])])
+    expect(parts.map((p) => [p.originSec, p.totalSec])).toEqual([[0, 3], [3, 4]])
+    expect(parts[1].clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", -3], ["b", 0], ["c", 1.5]])
+    expectPartsAreTheWhole(whole, parts)
+  })
+
+  it("some lines following the recordings keep a lead-in their first line has: it is not cut off", () => {
+    const cells = [
+      withTake(bookLine("v1"), { ms: 2000 }),
+      withTake(withTake(bookLine("v2"), { ms: 2000 }), { ms: 3000, slot: MUSIC.slot, offsetMs: -1000 }),
+    ]
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN, MUSIC], lineIds: new Set(["v2"]) })
+    expect(list.clips.map((c) => [c.cellId, c.slot, c.startSec])).toEqual([["v2", MUSIC.slot, 0], ["v2", MAIN.slot, 1]])
+    expect(list.totalSec).toBe(3)
   })
 })

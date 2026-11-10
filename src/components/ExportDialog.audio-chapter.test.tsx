@@ -110,7 +110,7 @@ beforeEach(() => {
   })
   mockByLine.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    files: 2, clips: 2, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0,
+    files: 2, clips: 2, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
   })
 })
 

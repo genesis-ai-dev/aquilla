@@ -33,7 +33,7 @@ import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { asHeardCharacterOf } from "@/lib/export/audio-by-character"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "@/lib/export/as-heard/list"
-import { exportAsHeard, manifestEntry, type AsHeardShape } from "@/lib/export/as-heard/run"
+import { exportAsHeard, listEntries, type AsHeardShape } from "@/lib/export/as-heard/run"
 import { fileNamePart } from "@/lib/export/as-heard/write"
 import type { ExportFormat } from "@/lib/export/as-heard/encode"
 
@@ -112,6 +112,6 @@ export async function assembleAudioEntries(args: AudioAssemblyArgs): Promise<Aud
     else if (placed.get(cell.id) === "no-place") skipped.push({ cellId: cell.id, reason: "no time on this file's clock" })
   }
   for (const s of exported.skipped) skipped.push({ cellId: s.cellId, reason: s.reason })
-  const entries = exported.entries.length > 0 ? [...exported.entries, manifestEntry(exported)] : []
+  const entries = exported.entries.length > 0 ? [...exported.entries, ...listEntries(exported)] : []
   return { entries, skipped, peakPcmBytes: exported.peakPcmBytes, peakStoredBytes: exported.peakStoredBytes }
 }

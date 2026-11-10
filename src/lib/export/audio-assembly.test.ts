@@ -89,7 +89,7 @@ function baseArgs(over: Partial<AudioAssemblyArgs>): AudioAssemblyArgs {
 }
 
 /** The audio entries: everything but the list beside them. */
-const audioOf = (result: { entries: { name: string; data: Blob }[] }) => result.entries.filter((e) => e.name !== "manifest.csv")
+const audioOf = (result: { entries: { name: string; data: Blob }[] }) => result.entries.filter((e) => !e.name.endsWith(".csv"))
 const namesOf = (result: { entries: { name: string; data: Blob }[] }) => audioOf(result).map((e) => e.name)
 
 /** A written WAV: its format and its samples, found by walking its chunks (a
@@ -121,10 +121,13 @@ async function readWav(blob: Blob) {
 const wavSamples = async (blob: Blob): Promise<Int16Array> => (await readWav(blob)).samples
 const wavSampleCount = async (blob: Blob): Promise<number> => (await wavSamples(blob)).length
 
-async function manifestRows(result: { entries: { name: string; data: Blob }[] }): Promise<string[][]> {
-  const text = (await result.entries.find((e) => e.name === "manifest.csv")!.data.text()).replace(/^﻿/, "")
-  return text.trim().split("\n").slice(1).map((r) => r.split(","))
+/** A list beside the audio, each row by column name. */
+async function csvRows(result: { entries: { name: string; data: Blob }[] }, name = "manifest.csv"): Promise<Record<string, string>[]> {
+  const [header, ...rows] = (await result.entries.find((e) => e.name === name)!.data.text()).trim().split("\n")
+  const cols = header.split(",")
+  return rows.map((r) => Object.fromEntries(r.split(",").map((v, i) => [cols[i], v])))
 }
+const manifestRows = (result: { entries: { name: string; data: Blob }[] }) => csvRows(result)
 
 describe("assembleAudioEntries — separate-clips", () => {
   // CHANGED BY DESIGN (AQU-2488): entries are named by the line's number among
@@ -152,10 +155,9 @@ describe("assembleAudioEntries — separate-clips", () => {
       fetchBytes,
     }))
     expect(result.entries.map((e) => e.name)).toEqual(["L0001_Mary.mp3", "L0002_John.mp3", "manifest.csv"])
-    // file, line, character, track, start_seconds, end_seconds, take, line_id
-    expect((await manifestRows(result)).map((r) => [r[0], r[1], r[3], r[4], r[8], r[9], r[10], r[13]])).toEqual([
-      ["L0001_Mary.mp3", "1", "Mary", "Target audio", "0", "0.1", "a1", "c1"],
-      ["L0002_John.mp3", "2", "John", "Target audio", "0.1", "0.25", "a2", "c2"],
+    expect((await manifestRows(result)).map((r) => [r.file, r.line, r.character, r.start_seconds, r.end_seconds, r.take, r.cell_id])).toEqual([
+      ["L0001_Mary.mp3", "1", "Mary", "0", "0.1", "a1", "c1"],
+      ["L0002_John.mp3", "2", "John", "0.1", "0.25", "a2", "c2"],
     ])
   })
 
@@ -272,7 +274,9 @@ describe("assembleAudioEntries — separate-clips", () => {
       fetchBytes,
     }))
     expect(namesOf(result)).toEqual(["L0001_Mary.mp3"])
-    expect((await manifestRows(result)).map((r) => [r[8], r[9]])).toEqual([["0", "0.1"]])
+    expect((await manifestRows(result)).map((r) => [r.start_seconds, r.end_seconds])).toEqual([["0", "0.1"]])
+    // AQU-2488 (review, Nov 9): the take that could not be read is named.
+    expect((await csvRows(result, "not-exported.csv")).map((r) => [r.cell_id, r.reason])).toEqual([["c2", "the recording could not be read"]])
     expect(result.skipped).toEqual([{ cellId: "c2", reason: expect.stringContaining("404") }])
   })
 
@@ -382,7 +386,7 @@ describe("assembleAudioEntries — voice-clips", () => {
     expect(await wavSampleCount(result.entries[0].data)).toBe(65 * MS) // 5 + 60
     expect(await wavSampleCount(result.entries[1].data)).toBe(150 * MS)
     // The list says where each recording sits in the file it is in.
-    expect((await manifestRows(result)).map((r) => [r[13], r[0], r[8], r[9]])).toEqual([
+    expect((await manifestRows(result)).map((r) => [r.cell_id, r.file, r.start_seconds, r.end_seconds])).toEqual([
       ["c1", "Mary.wav", "0", "0.005"],
       ["c2", "John.wav", "0", "0.15"],
       ["c3", "Mary.wav", "0.005", "0.065"],

@@ -82,7 +82,7 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useProjectCells>)
   mockByLine.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    files: 1, clips: 1, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0,
+    files: 1, clips: 1, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
   })
 })
 

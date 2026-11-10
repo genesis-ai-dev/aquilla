@@ -73,54 +73,153 @@ export function timecode(sec: number | null): string {
 
 export interface ManifestRow {
   /** The file the recording is in; empty when it is in none. */
+  /** The file its sound is in; empty when it is in none (those rows go to
+   *  not-exported.csv, never to manifest.csv). */
   file: string
   line: number
   reference: string | null
   character: string
   track: string
   piece: number | null
-  /** On the export's clock (the file it is in starts at 0:00). */
-  startSec: number
-  endSec: number
+  /** On the export's clock (the file it is in starts at 0:00); null for a
+   *  line with no place on it. */
+  startSec: number | null
+  endSec: number | null
   take: string
   /** Null for the original. */
   approved: boolean | null
-  /** Why it is in no file, when it is not. */
-  note: "" | "not approved" | "could not be read"
+  /** In manifest.csv, a note on the row (a line whose sound is in a file
+   *  shared with other lines); in not-exported.csv, why it is in no file. */
+  note: string
   lineId: string
+  /** The line's own times in its source (its cue), when it has them. */
+  sourceStartSec?: number | null
+  sourceEndSec?: number | null
 }
 
 export const MANIFEST_NAME = "manifest.csv"
+export const NOT_EXPORTED_NAME = "not-exported.csv"
+
+/** Why a recorded line has no file, in plain words. */
+export const NOT_EXPORTED = {
+  notApproved: "not approved",
+  unreadable: "the recording could not be read",
+  noPlace: "the line has no time and this file follows its source",
+  hidden: "the line is hidden",
+} as const
+
+/** The note on a line whose sound is inside another line's file. */
+export function sharedNote(lineNumber: number): string {
+  return `recorded together with line ${lineNumber}: its sound is in this file`
+}
+
+const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFinite(sec) ? null : Math.round(Math.max(0, sec) * 1000) / 1000)
 
 /**
  * ONE LIST IN EVERY ZIP: each recording, the file it is in, its line,
  * character and track, where it starts and ends on the export's clock, which
  * take it is and whether it is approved. Real names, whatever the file names
  * had to become.
+ *
+ * AQU-2488 (review, Nov 9): A VENDOR READS THIS WITH SCRIPTS (LOTE's, By line
+ * zips). So its first columns are exactly the ones By line always wrote, in
+ * the same order, with the same names, and no byte-order mark:
+ *
+ *   file, [track — only when more than one track is in the export,] line,
+ *   character, start, end, start_seconds, end_seconds, cell_id
+ *
+ * and what is new comes after them: the line's reference, the piece of a cut
+ * take, the take, whether it is approved, a note, and the line's own times in
+ * its source (`source_start` …), which is what `start`/`end` used to carry
+ * before they became where the take plays as heard. Every row names a file;
+ * a recorded line that has none is in not-exported.csv instead.
  */
 export function manifestCsv(rows: readonly ManifestRow[]): string {
-  const header = "file,line,reference,character,track,piece,start,end,start_seconds,end_seconds,take,approved,note,line_id"
-  const body = rows.map((r) =>
+  const inFiles = rows.filter((r) => r.file !== "")
+  const severalTracks = new Set(inFiles.map((r) => r.track)).size > 1
+  const header = [
+    "file", ...(severalTracks ? ["track"] : []), "line", "character", "start", "end", "start_seconds", "end_seconds", "cell_id",
+    "reference", "piece", "take", "approved", "note", "source_start", "source_end", "source_start_seconds", "source_end_seconds",
+  ].join(",")
+  const body = inFiles.map((r) =>
     [
       csvCell(r.file),
+      ...(severalTracks ? [csvCell(r.track)] : []),
       csvCell(r.line),
-      csvCell(r.reference),
       csvCell(r.character),
-      csvCell(r.track),
-      csvCell(r.piece),
       csvCell(timecode(r.startSec)),
       csvCell(timecode(r.endSec)),
-      csvCell(Math.round(Math.max(0, r.startSec) * 1000) / 1000),
-      csvCell(Math.round(Math.max(0, r.endSec) * 1000) / 1000),
+      csvCell(seconds(r.startSec)),
+      csvCell(seconds(r.endSec)),
+      csvCell(r.lineId),
+      csvCell(r.reference),
+      csvCell(r.piece),
       csvCell(r.take),
       csvCell(r.approved == null ? "" : r.approved ? "yes" : "no"),
       csvCell(r.note),
-      csvCell(r.lineId),
+      csvCell(timecode(r.sourceStartSec ?? null)),
+      csvCell(timecode(r.sourceEndSec ?? null)),
+      csvCell(seconds(r.sourceStartSec)),
+      csvCell(seconds(r.sourceEndSec)),
     ].join(","),
   )
-  // A byte-order mark, so a spreadsheet opens names in Arabic or Hindi as
-  // themselves.
-  return "﻿" + [header, ...body].join("\n") + "\n"
+  return [header, ...body].join("\n") + "\n"
+}
+
+/** Does the export hold a recorded line with no file? */
+export function hasNotExported(rows: readonly ManifestRow[]): boolean {
+  return rows.some((r) => r.file === "")
+}
+
+/**
+ * AQU-2488 (review, Nov 9): EVERY RECORDED LINE HAS A ROW. One whose
+ * recording is in no file of the export (not approved, unreadable, with no
+ * time in a file that follows its source, hidden) is listed here, with the
+ * reason in plain words, rather than as a row with an empty file name.
+ */
+export function notExportedCsv(rows: readonly ManifestRow[]): string {
+  const header = "line,character,reason,track,reference,take,cell_id"
+  const body = rows
+    .filter((r) => r.file === "")
+    .sort((a, b) => a.line - b.line)
+    .map((r) => [csvCell(r.line), csvCell(r.character), csvCell(r.note), csvCell(r.track), csvCell(r.reference), csvCell(r.take), csvCell(r.lineId)].join(","))
+  return [header, ...body].join("\n") + "\n"
+}
+
+/**
+ * AQU-2488 (Sam, Nov 9): ONE AUDIO FILE OF A CLIPS EXPORT, for whatever is
+ * built beside the clips next (a studio's session file: Reaper, the XML
+ * Premiere and DaVinci Resolve open, Audacity labels). Plain data, one per
+ * file written, in `AsHeardWritten.files`.
+ */
+export interface ClipFileRecord {
+  /** Its path inside the zip, folders included. */
+  path: string
+  /** The track it is on: its timeline id and its real name. */
+  trackId: string
+  trackName: string
+  /** Where it starts on the export's clock, in seconds. */
+  startSec: number
+  /** …and on the file's own clock (the place its broadcast stamp gives). */
+  timelineStartSec: number
+  /** How long it is, in seconds. */
+  lengthSec: number
+  /** Its sample rate and channel count; null for a recording copied as it
+   *  was saved in a compressed format (webm, mp3), which nothing here reads. */
+  sampleRate: number | null
+  channels: number | null
+  /** The line: its number among every line of the file, its id, its own
+   *  reference ("JHN 6:5"), and the piece of a cut take. */
+  lineNumber: number
+  lineId: string
+  reference: string | null
+  piece: number | null
+  /** Who speaks it ("NO_CHARACTER" for a line nobody cast; "ORIGINAL"). */
+  character: string
+  /** The take's name, or its id. */
+  take: string
+  /** Copied as it was saved, rather than written by the export. */
+  copied: boolean
 }
 
 export interface AsHeardEntry {
@@ -145,6 +244,8 @@ export interface AsHeardWritten {
   /** AQU-2488 (review, Nov 9): the most stored (not yet decoded) recordings'
    *  bytes the run held at once. */
   peakStoredBytes: number
+  /** Clips only: every audio file written, as plain data (`ClipFileRecord`). */
+  files?: ClipFileRecord[]
 }
 
 interface WriteContext {
@@ -206,7 +307,7 @@ function rowsFor(
       endSec: at.endSec,
       take: clip.original ? "" : (clip.label ?? clip.audioId),
       approved: clip.approved,
-      note: clip.withheld ? "not approved" : failed ? "could not be read" : "",
+      note: clip.withheld ? NOT_EXPORTED.notApproved : failed ? NOT_EXPORTED.unreadable : "",
       lineId: clip.cellId,
     }
   })
@@ -411,8 +512,9 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   // has something in the export.
   const contributing = [...new Set(list.clips.filter((c) => !c.withheld).map((c) => c.trackId))]
   const folders = new Map<string, string>()
+  const trackName = trackNameOf(ctx)
+  const files: ClipFileRecord[] = []
   if (contributing.length > 1) {
-    const trackName = trackNameOf(ctx)
     const claimFolder = uniqueEntryNames()
     for (const trackId of contributing) {
       const sample = list.clips.find((c) => c.trackId === trackId)!
@@ -439,6 +541,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     }
     let data: Blob | null = null
     let ext: string = extensionOf(format)
+    /** What the file is, for `files`: its rate and channels, and how long. */
+    let shape: { sampleRate: number | null; channels: number | null; lengthSec: number; copied: boolean } | null = null
     const whole = clip.window.start <= 0 && clip.openEnd
     store.fetchAhead(upcomingOf(clipOrder, i))
     // Copied as stored only when that can be what plays: the whole
@@ -462,11 +566,13 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
         if (whole || cut !== stored.bytes) {
           // The stamp counts THIS file's samples, so it is written at the
           // file's own rate (a stored WAV is not always 48 kHz).
-          const rate = readWavFormat(cut)?.sampleRate ?? TARGET_RATE
+          const wav = readWavFormat(cut)
+          const rate = wav?.sampleRate ?? TARGET_RATE
           const bext: BextInfo = { ...stamp, timeReferenceSamples: placeSec * rate }
           const stamped = withBwfTimestamp(cut, bext)
           data = new Blob([stamped as BlobPart], { type: audioMimeForExt(stored.ext) })
           ext = stored.ext
+          shape = { sampleRate: wav?.sampleRate ?? null, channels: wav?.channels ?? null, lengthSec: clip.endSec - clip.startSec, copied: true }
         }
       }
     }
@@ -482,6 +588,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
         data = await encodeAudioFile({ format, stamp, limit, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
           streamClip(ready, write, ctx.io.signal),
         )
+        shape = { sampleRate: format.sampleRate, channels: format.channels, lengthSec: ready.samples / TARGET_RATE, copied: false }
       }
     }
     store.drop(i)
@@ -489,6 +596,23 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
       fileOfClip.set(i, name)
       entries.push({ name, data })
+      files.push({
+        path: name,
+        trackId: clip.trackId,
+        trackName: trackName(clip),
+        startSec: clip.startSec,
+        timelineStartSec: clip.startSec + list.originSec,
+        lengthSec: shape?.lengthSec ?? clip.endSec - clip.startSec,
+        sampleRate: shape?.sampleRate ?? null,
+        channels: shape?.channels ?? null,
+        lineNumber: clip.lineNumber,
+        lineId: clip.cellId,
+        reference: referenceOf.get(clip.cellId) ?? null,
+        piece: clip.piece ?? null,
+        character: clip.original ? "ORIGINAL" : clip.character.name,
+        take: clip.original ? "" : (clip.label ?? clip.audioId),
+        copied: shape?.copied ?? false,
+      })
     } else if (store.wasRead(i)) {
       store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: "empty audio clip" })
     }
@@ -496,6 +620,6 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   }
   // A clip's file is the whole of what was cut: never stopped by the end of the list.
   const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))
-  return { entries, rows, totalSec: list.totalSec, ...summary(list, store) }
+  return { entries, rows, files, totalSec: list.totalSec, ...summary(list, store) }
 }
 

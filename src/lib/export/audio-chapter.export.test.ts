@@ -105,8 +105,9 @@ describe("exportAudioByChapter", () => {
     // AQU-2488: one list in every zip.
     expect(Object.keys(zip.files).sort()).toEqual(["MAT_1.wav", "MAT_2.wav", "manifest.csv"])
     const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1).map((r) => r.split(","))
-    // Each chapter's file starts at 0:00 of its own clock.
-    expect(rows.map((r) => [r[0], r[8], r[9]])).toEqual([["MAT_1.wav", "0", "0.01"], ["MAT_2.wav", "0", "0.01"]])
+    // Each chapter's file starts at 0:00 of its own clock (file, …,
+    // start_seconds, end_seconds).
+    expect(rows.map((r) => [r[0], r[5], r[6]])).toEqual([["MAT_1.wav", "0", "0.01"], ["MAT_2.wav", "0", "0.01"]])
   })
 
   it("AQU-2488: names a chapter's file in the book's own script", async () => {

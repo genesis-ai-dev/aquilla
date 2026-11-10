@@ -90,7 +90,7 @@ describe("Mix", () => {
     const wav = await wavSamples(out.entries[0].data)
     expect([0.5, 1.5].map((s) => Number(wav.at(s).toFixed(2)))).toEqual([0, 0.3])
     expect(out.skipped).toEqual([{ cellId: "v1", audioId: rec("v1"), reason: "audio failed: Unable to decode audio data" }])
-    expect(out.rows[0]).toMatchObject({ file: "", note: "could not be read" })
+    expect(out.rows[0]).toMatchObject({ file: "", note: "the recording could not be read" })
   })
 
   it("never holds a long export: a recording is decoded once, cut, and let go before the next", async () => {
@@ -235,9 +235,14 @@ describe("Clips", () => {
       [2, null, "Voices 2", 2, 3, rec("b", VOICE2.slot)],
       [2, 2, "Target audio", 4.4, 6.4, rec("b", undefined, "p2")],
     ])
+    // AQU-2488 (review, Nov 9): By line's own columns first, the track second
+    // when there are several; then what is new. No byte-order mark.
     const csv = manifestCsv(out.rows)
-    expect(csv.split("\n")[0]).toBe("﻿file,line,reference,character,track,piece,start,end,start_seconds,end_seconds,take,approved,note,line_id")
-    expect(csv.split("\n")[1]).toBe("Target_audio/ep1_hi_L0001_JHN_6_5_यीशु.wav,1,JHN 6:5,यीशु,Target audio,,00:00:00.000,00:00:01.500,0,1.5,Take 3,no,,a")
+    expect(csv.split("\n")[0]).toBe(
+      "file,track,line,character,start,end,start_seconds,end_seconds,cell_id," +
+        "reference,piece,take,approved,note,source_start,source_end,source_start_seconds,source_end_seconds",
+    )
+    expect(csv.split("\n")[1]).toBe("Target_audio/ep1_hi_L0001_JHN_6_5_यीशु.wav,Target audio,1,यीशु,00:00:00.000,00:00:01.500,0,1.5,a,JHN 6:5,,Take 3,no,,,,,")
   })
 
   it("copies a recording as it was saved only when that is what plays; a trimmed MP3 is decoded and trimmed", async () => {

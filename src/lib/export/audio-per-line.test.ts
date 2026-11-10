@@ -83,23 +83,33 @@ const base = {
   fetchBytes: async () => makeWav(),
 } satisfies Partial<ExportPerLineArgs>
 
+// AQU-2488 (review, Nov 9): By line's columns are the ones its vendor's
+// scripts read, first, in their old order and names; what is new comes after.
+// `track` is there only when more than one track is in the export.
 const MANIFEST_HEADER =
-  "file,line,reference,character,track,piece,start,end,start_seconds,end_seconds,take,approved,note,line_id"
+  "file,line,character,start,end,start_seconds,end_seconds,cell_id," +
+  "reference,piece,take,approved,note,source_start,source_end,source_start_seconds,source_end_seconds"
+const MANIFEST_HEADER_TRACKS = MANIFEST_HEADER.replace("file,line,", "file,track,line,")
 
 async function unzip(blob: Blob) {
   const zip = await JSZip.loadAsync(await blob.arrayBuffer())
   const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir)
+  const table = async (name: string) => {
+    const text = await zip.file(name)!.async("string")
+    const [header, ...rows] = text.trim().split("\n")
+    const cols = header.split(",")
+    const cells = rows.map((r) => r.split(","))
+    return { header, rows, cells, named: cells.map((c) => Object.fromEntries(cols.map((col, i) => [col, c[i]]))) }
+  }
   return {
     zip,
     names,
-    audio: names.filter((n) => n !== "manifest.csv"),
+    audio: names.filter((n) => !n.endsWith(".csv")),
     bytes: (name: string) => zip.file(name)!.async("uint8array"),
-    /** The list beside the audio: its header and its rows (the BOM dropped). */
-    manifest: async () => {
-      const text = (await zip.file("manifest.csv")!.async("string")).replace(/^﻿/, "")
-      const [header, ...rows] = text.trim().split("\n")
-      return { header, rows, cells: rows.map((r) => r.split(",")) }
-    },
+    /** The list beside the audio: its header, its rows, and each row by column. */
+    manifest: () => table("manifest.csv"),
+    /** The recorded lines with no file, and why. */
+    notExported: () => table("not-exported.csv"),
   }
 }
 
@@ -142,9 +152,8 @@ describe("numbering the lines", () => {
 
   it("numbers in the order the lines are heard, not the order they arrive", async () => {
     const result = await exportAudioPerLine({ ...base, cells: [withTake("late", 90), withTake("early", 5)] })
-    const { cells } = await (await unzip(result.blob)).manifest()
-    // line, line_id
-    expect(cells.map((r) => [r[1], r[13]])).toEqual([["1", "early"], ["2", "late"]])
+    const { named } = await (await unzip(result.blob)).manifest()
+    expect(named.map((r) => [r.line, r.cell_id])).toEqual([["1", "early"], ["2", "late"]])
   })
 
   // AQU-2488: "a file's number does not change when another line is hidden".
@@ -175,7 +184,7 @@ describe("numbering the lines", () => {
     const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 10)], resolveName: () => "NICODEMUS" })
     const { audio, manifest } = await unzip(result.blob)
     expect(audio).toEqual(["es_L0001_NICODEMUS.wav"])
-    expect((await manifest()).cells[0][3]).toBe("NICODEMUS")
+    expect((await manifest()).named[0].character).toBe("NICODEMUS")
   })
 })
 
@@ -202,14 +211,14 @@ describe("naming the files", () => {
     })
     const { audio, manifest } = await unzip(result.blob)
     expect(audio).toEqual(["es_L0001_JHN_6_5_JESUS.wav"])
-    expect((await manifest()).cells[0][2]).toBe("JHN 6:5")
+    expect((await manifest()).named[0].reference).toBe("JHN 6:5")
   })
 })
 
 describe("the manifest", () => {
-  // CHANGED BY DESIGN (AQU-2488): one list in every zip, one set of columns
-  // (reference, track, piece, take, approved and a note are new; the times
-  // are the take's on the export's clock).
+  // AQU-2488 (review, Nov 9): the columns By line always wrote, first, in
+  // their order and with their names; the new ones after. The times are now
+  // where the take plays as heard, and the line's own source times follow.
   it("gives every file a row with both timecode and raw seconds", async () => {
     const result = await exportAudioPerLine({
       ...base, fileBase: "episode", cells: [withTake("c1", 61.5)], resolveName: () => "JESUS",
@@ -217,14 +226,16 @@ describe("the manifest", () => {
     const { header, rows } = await (await unzip(result.blob)).manifest()
     expect(header).toBe(MANIFEST_HEADER)
     expect(rows).toEqual([
-      "episode_es_L0001_JESUS.wav,1,,JESUS,Target audio,,00:01:01.500,00:01:02.500,61.5,62.5,a-c1,no,,c1",
+      "episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,00:01:01.500,00:01:02.500,61.5,62.5",
     ])
   })
 
-  it("starts with a byte-order mark, so a spreadsheet opens names in any script as themselves", async () => {
+  // AQU-2488 (review, Nov 9): no byte-order mark, as before: a script that
+  // opens the file as plain UTF-8 reads its first column as "file".
+  it("starts with the first column's name, with no byte-order mark", async () => {
     const result = await exportAudioPerLine({ ...base, cells: [withTake("c1", 1)] })
     const raw = await (await unzip(result.blob)).bytes("manifest.csv")
-    expect(Array.from(raw.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf])
+    expect(new TextDecoder().decode(raw.subarray(0, 5))).toBe("file,")
   })
 
   it("quotes a character whose name contains a comma", async () => {
@@ -377,12 +388,11 @@ describe("the exported folder", () => {
     expect(result.skipped).toBe(1)
     expect(result.skippedClips).toEqual([{ cellId: "c1", audioId: "a-c1", reason: "audio failed: gone" }])
     expect(result.files).toBe(1)
-    // The list says which recording is in no file, and why.
-    const { cells } = await (await unzip(result.blob)).manifest()
-    expect(cells.map((r) => [r[13], r[0], r[12]])).toEqual([
-      ["c1", "", "could not be read"],
-      ["c2", "episode_es_L0002_NO_CHARACTER.wav", ""],
-    ])
+    // AQU-2488 (review, Nov 9): every row of the manifest names a file; the
+    // recording in none is in not-exported.csv, with why.
+    const zip = await unzip(result.blob)
+    expect((await zip.manifest()).named.map((r) => [r.cell_id, r.file])).toEqual([["c2", "episode_es_L0002_NO_CHARACTER.wav"]])
+    expect((await zip.notExported()).named.map((r) => [r.cell_id, r.reason])).toEqual([["c1", "the recording could not be read"]])
   })
 
   // CHANGED BY DESIGN (AQU-2488): one recording over several lines is written
@@ -399,7 +409,14 @@ describe("the exported folder", () => {
       resolveName: () => "CROWD",
     })
     expect(result.files).toBe(1)
-    expect((await unzip(result.blob)).audio).toEqual(["episode_es_L0001_CROWD.wav"])
+    const zip = await unzip(result.blob)
+    expect(zip.audio).toEqual(["episode_es_L0001_CROWD.wav"])
+    // AQU-2488 (review, Nov 9): …and every line it covers has its own row,
+    // naming the file its sound is in.
+    expect((await zip.manifest()).named.map((r) => [r.line, r.file, r.note])).toEqual([
+      ["1", "episode_es_L0001_CROWD.wav", ""],
+      ["2", "episode_es_L0001_CROWD.wav", "recorded together with line 1: its sound is in this file"],
+    ])
   })
 
   it("writes no audio when nothing is recorded", async () => {
@@ -483,10 +500,9 @@ const twoTrackLine = () =>
   } as Partial<CellData>)
 
 describe("the single-track export stays flat", () => {
-  // CHANGED BY DESIGN (AQU-2488): the manifest's columns are the same in
-  // every export now (they used to widen by a "track" column only when the
-  // zip had folders). What still holds: no folders unless more than one track
-  // has a recording in the export.
+  // AQU-2488 (review, Nov 9): as By line always did, the manifest names a
+  // track only when more than one has a recording in the export, and the zip
+  // has folders only then.
   it("writes flat entries with no tracks given", async () => {
     const result = await exportAudioPerLine({ ...base, cells: [withTake("a", 1), withTake("b", 5)] })
     const { names, manifest } = await unzip(result.blob)
@@ -504,7 +520,7 @@ describe("the single-track export stays flat", () => {
     })
     const { names, manifest } = await unzip(result.blob)
     expect(names.every((n) => !n.includes("/"))).toBe(true)
-    expect((await manifest()).cells[0][4]).toBe("Target audio")
+    expect((await manifest()).header).toBe(MANIFEST_HEADER)
   })
 
   it("folders once a second track contributes", async () => {
@@ -513,7 +529,7 @@ describe("the single-track export stays flat", () => {
     })
     const { audio, manifest } = await unzip(result.blob)
     expect(audio.every((n) => n.includes("/"))).toBe(true)
-    expect((await manifest()).header).toBe(MANIFEST_HEADER)
+    expect((await manifest()).header).toBe(MANIFEST_HEADER_TRACKS)
   })
 })
 
@@ -621,11 +637,12 @@ describe("the multi-track zip", () => {
     const result = await exportAudioPerLine({ ...base, cells: cells(), tracks: twoTracks })
     const { names, manifest } = await unzip(result.blob)
     expect(names.filter((n) => n.endsWith("manifest.csv"))).toEqual(["manifest.csv"])
-    const { header, cells: rows } = await manifest()
-    expect(header).toBe(MANIFEST_HEADER)
+    const { header, named } = await manifest()
+    // As By line always wrote it: the track second, when there are several.
+    expect(header).toBe(MANIFEST_HEADER_TRACKS)
     // The REAL name, not the sanitised folder — the sidecar is where a name a
     // filesystem could not hold survives.
-    expect(rows.map((r) => r[4]).sort()).toEqual(["Spanish", "Target audio", "Target audio"])
+    expect(named.map((r) => r.track).sort()).toEqual(["Spanish", "Target audio", "Target audio"])
   })
 })
 
@@ -755,8 +772,10 @@ describe("where a take is placed in the export", () => {
   // export's clock, the same place the stamp carries.
   it("puts the take's own place in the manifest, the place the stamp carries", async () => {
     const result = await exportAudioPerLine({ ...base, cells: [take({ targetOffsetMs: 2500 })] })
-    const { cells } = await (await unzip(result.blob)).manifest()
-    expect(cells[0].slice(6, 10)).toEqual(["00:00:12.500", "00:00:13.500", "12.5", "13.5"])
+    const { named } = await (await unzip(result.blob)).manifest()
+    expect([named[0].start, named[0].end, named[0].start_seconds, named[0].end_seconds]).toEqual(["00:00:12.500", "00:00:13.500", "12.5", "13.5"])
+    // …and the line's own times in its source, which start and end used to be.
+    expect([named[0].source_start_seconds, named[0].source_end_seconds]).toEqual(["10", "14"])
     expect(await placedSeconds(result.blob)).toBeCloseTo(12.5, 3)
   })
 
@@ -765,9 +784,9 @@ describe("where a take is placed in the export", () => {
   it("follows the file's Timing choice", async () => {
     const lines = [withTake("c1", 10, "wav", { durationMs: 3000 }), withTake("c2", 11)]
     const result = await exportAudioPerLine({ ...base, timing: "recordings", cells: lines })
-    const { cells } = await (await unzip(result.blob)).manifest()
+    const { named } = await (await unzip(result.blob)).manifest()
     // Laid end to end: the first take's three seconds, then the second.
-    expect(cells.map((r) => [r[8], r[9]])).toEqual([["0", "3"], ["3", "4"]])
+    expect(named.map((r) => [r.start_seconds, r.end_seconds])).toEqual([["0", "3"], ["3", "4"]])
     expect(await placedSeconds(result.blob, "es_L0002_NO_CHARACTER.wav")).toBeCloseTo(3, 3)
   })
 })
@@ -915,7 +934,8 @@ describe("the WAV format", () => {
       fetchBytes: async ({ ext }) => (ext === "wav" ? makeWav() : WEBM),
     })
     expect(result.skipped).toBe(1)
-    expect((await unzip(result.blob)).names.sort()).toEqual(["es_L0002_NO_CHARACTER.wav", "manifest.csv"])
+    // AQU-2488 (review, Nov 9): the one with no file is named in not-exported.csv.
+    expect((await unzip(result.blob)).names.sort()).toEqual(["es_L0002_NO_CHARACTER.wav", "manifest.csv", "not-exported.csv"])
   })
 
   it("leaves the stored files alone when the format is the original", async () => {

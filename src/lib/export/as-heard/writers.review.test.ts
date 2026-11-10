@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest"
 import JSZip from "jszip"
 import type { CellData } from "@/hooks/useCells"
 import { exportAudioByChapter } from "@/lib/export/audio-chapter"
+import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
 import { fakeAudioCodecs } from "@/lib/export/audio-format/__test__/helpers"
 import { encodeAudioFile, exportFormatOf } from "./encode"
@@ -326,6 +327,81 @@ describe("By chapter is one mix, cut at the chapters", () => {
     // The music has a row in each file, each inside its file.
     expect(music.map((r) => r[0])).toEqual(["GEN_1.wav", "GEN_2.wav"])
     for (const r of rows) for (const v of r.slice(0, 12)) if (/^-/.test(v)) throw new Error(`a time below 0:00 in ${r.join(",")}`)
+  })
+})
+
+describe("findings 6 and 7: By line's lists keep what the vendor's scripts read, and every recorded line has a row", () => {
+  const unzipped = async (blob: Blob) => {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const table = async (name: string) => {
+      const file = zip.file(name)
+      if (!file) return null
+      const [header, ...rows] = (await file.async("string")).trim().split("\n")
+      const cols = header.split(",")
+      return { header, rows: rows.map((r) => Object.fromEntries(r.split(",").map((v, i) => [cols[i], v]))) }
+    }
+    return { names: Object.keys(zip.files), table }
+  }
+
+  it("a line with no time in a file that follows its source, and a hidden line, are named in not-exported.csv", async () => {
+    const { startTime: _s, endTime: _e, ...noTimes } = withTake(timedLine("b", 0, 0), { ms: 1000 })
+    const cells = [
+      withTake(timedLine("a", 1, 2), { ms: 1000 }),
+      noTimes as CellData,
+      { ...withTake(timedLine("c", 3, 4), { ms: 1000 }), hidden: true } as CellData,
+    ]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("b")]: { sec: 1, level: 0.1 }, [rec("c")]: { sec: 1, level: 0.1 } })
+    const result = await exportAudioPerLine({
+      cells, settings: undefined, projectId: "p1", langCode: "ar", timing: "source", tracks: [MAIN], format: "wav",
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await unzipped(result.blob)
+    expect((await zip.table("manifest.csv"))!.rows.map((r) => r.cell_id)).toEqual(["a"])
+    const left = (await zip.table("not-exported.csv"))!
+    expect(left.header).toBe("line,character,reason,track,reference,take,cell_id")
+    // In line order, and with no comma in a reason, so a script that splits
+    // on commas reads it whole.
+    expect(left.rows.map((r) => [r.line, r.cell_id, r.reason])).toEqual([
+      ["2", "c", "the line is hidden"],
+      ["3", "b", "the line has no time and this file follows its source"],
+    ])
+  })
+
+  it("a decoded WAV has its format chunk first, as By line's always did", async () => {
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 } })
+    const result = await exportAudioPerLine({
+      cells: [withTake(timedLine("a", 1, 2), { ms: 1000 })], settings: undefined, projectId: "p1", langCode: "ar", timing: "source",
+      tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const wav = await readWav(new Blob([(await zip.file("ar_L0001_NO_CHARACTER.wav")!.async("uint8array")) as BlobPart]))
+    expect(wav.chunks).toEqual(["fmt ", "bext", "data"])
+  })
+})
+
+describe("the Clips writer says what each file is, for a studio's session file", () => {
+  it("path, track, place, length, rate and channels, line and character, one record per file", async () => {
+    const tracks = [MAIN, { id: "trk-v2", slot: "trk-v2", name: "Voices 2", layer: false }]
+    const cells = [
+      withTake(timedLine("a", 10, 12, { context: "JHN 6:5" }), { ms: 1500, offsetMs: 250, label: "Take 3" }),
+      withTake(timedLine("b", 20, 22), { ms: 1000, slot: "trk-v2" }),
+    ]
+    const list = buildAsHeardList({ cells, timing: "source", tracks, characterOf: (c) => ({ key: c.id, name: c.id === "a" ? "JESUS" : "PETER" }) })
+    const audio = fakeAudio({ [rec("a")]: { sec: 1.5, level: 0.1 }, [rec("b", "trk-v2")]: { sec: 1, level: 0.2 } })
+    const out = await writeClips(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks, as: "encoded", format: "wav-24-44k-stereo" })
+    expect(out.files).toEqual([
+      {
+        path: "Target_audio/L0001_JHN_6_5_JESUS.wav", trackId: "target-audio", trackName: "Target audio",
+        startSec: 10.25, timelineStartSec: 10.25, lengthSec: 1.5, sampleRate: 44100, channels: 2,
+        lineNumber: 1, lineId: "a", reference: "JHN 6:5", piece: null, character: "JESUS", take: "Take 3", copied: false,
+      },
+      {
+        path: "Voices_2/L0002_PETER.wav", trackId: "trk-v2", trackName: "Voices 2",
+        startSec: 20, timelineStartSec: 20, lengthSec: 1, sampleRate: 44100, channels: 2,
+        lineNumber: 2, lineId: "b", reference: null, piece: null, character: "PETER", take: rec("b", "trk-v2"), copied: false,
+      },
+    ])
+    expect(out.entries.map((e) => e.name)).toEqual(out.files!.map((f) => f.path))
   })
 })
 

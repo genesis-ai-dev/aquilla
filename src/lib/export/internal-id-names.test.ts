@@ -52,7 +52,7 @@ const io = {
 
 /** The audio entries of a zip (the list beside them, manifest.csv, apart). */
 const audioNames = async (blob: Blob): Promise<string[]> =>
-  Object.keys((await JSZip.loadAsync(await blob.arrayBuffer())).files).filter((n) => n !== "manifest.csv" && !n.endsWith("/"))
+  Object.keys((await JSZip.loadAsync(await blob.arrayBuffer())).files).filter((n) => !n.endsWith(".csv") && !n.endsWith("/"))
 
 describe("stripInternalIds", () => {
   it("leaves a name with no id in it byte-identical", () => {
@@ -122,7 +122,7 @@ describe("the character segment (AQU-1461 candidate 2)", () => {
     // …nor in the list beside them, where the character is the same one word.
     const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
     const manifest = await zip.file("manifest.csv")!.async("string")
-    expect(manifest.split("\n")[1].split(",").slice(0, 4)).toEqual([`swh_${UNNAMED_CHARACTER_KEY}.wav`, "1", "", UNNAMED_CHARACTER_KEY])
+    expect(manifest.split("\n")[1].split(",").slice(0, 3)).toEqual([`swh_${UNNAMED_CHARACTER_KEY}.wav`, "1", UNNAMED_CHARACTER_KEY])
   })
 })
 

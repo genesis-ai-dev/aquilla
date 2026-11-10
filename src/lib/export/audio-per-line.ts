@@ -23,7 +23,7 @@ import { stripInternalIds } from "./internal-id-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
-import { fileNamePart } from "./as-heard/write"
+import { fileNamePart, type ClipFileRecord } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
 /**
@@ -79,6 +79,10 @@ export interface ExportPerLineResult {
   /** Takes with no file for want of approval. */
   silenced: number
   peakPcmBytes: number
+  /** AQU-2488: every audio file in the zip, as plain data (its path, track,
+   *  place, length, rate and channels, line and character), for whatever is
+   *  written beside the clips (a studio's session file). */
+  clipFiles: ClipFileRecord[]
 }
 
 export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<ExportPerLineResult> {
@@ -108,5 +112,6 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     untimed,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
+    clipFiles: exported.files ?? [],
   }
 }

@@ -67,7 +67,8 @@ describe("exportAudioByCharacter", () => {
     expect(Object.keys(zip.files).sort()).toEqual([MANIFEST_NAME, "swh_Mary.wav", "swh_John.wav"].sort())
     const rows = (await zip.file(MANIFEST_NAME)!.async("string")).trim().split("\n")
     expect(rows).toHaveLength(3)
-    expect(rows[1].split(",").slice(0, 4)).toEqual(["swh_Mary.wav", "1", "", "Mary"])
+    // file, line, character: the columns By line has always started with.
+    expect(rows[1].split(",").slice(0, 3)).toEqual(["swh_Mary.wav", "1", "Mary"])
   })
 
   it("prefers the lossless WAV sibling for generated webm clips, with fallback", async () => {

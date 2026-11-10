@@ -140,7 +140,7 @@ const io = {
 }
 
 const audioNames = async (blob: Blob): Promise<string[]> =>
-  Object.keys((await JSZip.loadAsync(await blob.arrayBuffer())).files).filter((n) => n !== "manifest.csv")
+  Object.keys((await JSZip.loadAsync(await blob.arrayBuffer())).files).filter((n) => !n.endsWith(".csv"))
 
 describe("every audio deliverable ships the take that is still there", () => {
   it.each(["absent", "flagged"] as const)(

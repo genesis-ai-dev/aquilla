@@ -112,13 +112,14 @@ describe("by line — a withheld take writes no file", () => {
     // the files that remain keep the names they would have had.
     expect(await wavNames(result.blob)).toEqual(["ep1_swh_L0001_Mary.wav"])
     expect(result).toMatchObject({ files: 1, silenced: 1 })
-    // The list beside the files says what was left out, and why.
+    // The lists beside the files: every row of manifest.csv names a file, and
+    // what was left out is in not-exported.csv, with why (AQU-2488, review).
     const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
-    const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1).map((r) => r.split(","))
-    expect(rows.map((r) => [r[0], r[11], r[12], r[13]])).toEqual([
-      ["ep1_swh_L0001_Mary.wav", "yes", "", "v1"],
-      ["", "no", "not approved", "v2"],
-    ])
+    const table = async (name: string) => (await zip.file(name)!.async("string")).trim().split("\n").slice(1).map((r) => r.split(","))
+    // file, …, cell_id, …, approved
+    expect((await table("manifest.csv")).map((r) => [r[0], r[7], r[11]])).toEqual([["ep1_swh_L0001_Mary.wav", "v1", "yes"]])
+    // line, character, reason, …, cell_id
+    expect((await table("not-exported.csv")).map((r) => [r[0], r[2], r[6]])).toEqual([["2", "not approved", "v2"]])
   })
 
   it("exports both lines in the default mode, validated or not", async () => {

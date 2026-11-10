@@ -13,11 +13,14 @@ import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { checkExportFormat, exportFormatOf, type ExportFormat } from "./encode"
-import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardList } from "./list"
+import { resolveTargetPieces } from "@/lib/audio/track-audio"
+import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
+import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
-  MANIFEST_NAME, longestClosedUpStemSec, manifestCsv, writeClips, writeMix, writeStems,
-  type AsHeardEntry, type AsHeardWritten, type ClipOptions, type StemOptions,
+  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, hasNotExported, longestClosedUpStemSec, manifestCsv, notExportedCsv, sharedNote,
+  writeClips, writeMix, writeStems,
+  type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestRow, type StemOptions,
 } from "./write"
 import { zipStore } from "./zip-store"
 
@@ -203,9 +206,87 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
   } else if (shape.shape === "stems") {
     add(await writeStems(lists[0], { ...ctx, ...shape, onProgress: progressFor(lists[0]) }))
   } else {
-    add(await writeClips(lists[0], { ...ctx, ...shape, onProgress: progressFor(lists[0]) }))
+    const written = await writeClips(lists[0], { ...ctx, ...shape, onProgress: progressFor(lists[0]) })
+    add(written)
+    out.files = written.files
   }
+  out.rows = everyRecordedLine(out.rows, whole, args, measured.unreadable)
   return out
+}
+
+/**
+ * AQU-2488 (review, Nov 9): EVERY RECORDED LINE HAS A ROW, and every row its
+ * line's own times in its source.
+ *
+ *   - A line whose sound is inside another line's clip (lines voiced
+ *     together, a chapter recorded as one file: the list's "shared") gets a
+ *     row of its own naming the file its sound is in, with a note saying so,
+ *     right after that line's row.
+ *   - A line whose recording is in no file (no time in a file that follows
+ *     its source, hidden, unreadable) gets a row with no file and a plain
+ *     reason; those rows are not-exported.csv, never manifest.csv.
+ */
+function everyRecordedLine(rows: readonly ManifestRow[], whole: AsHeardList, args: AsHeardArgs, unreadable: readonly SkippedClip[]): ManifestRow[] {
+  const cellById = new Map(args.cells.map((c) => [c.id, c]))
+  const exported = args.tracks.filter((tr) => !args.exportSlots || args.exportSlots.has(tr.slot))
+  const lineOf = new Map(whole.lines.map((l) => [l.cellId, l]))
+  const takeName = (cellId: string, audioId: string) => cellById.get(cellId)?.attachments?.[audioId]?.label ?? audioId
+  const base = (line: AsHeardLine, track: string, take: string, note: string): ManifestRow => ({
+    file: "", line: line.lineNumber, reference: line.reference, character: line.character.name, track, piece: null,
+    startSec: null, endSec: null, take, approved: null, note, lineId: line.cellId,
+  })
+
+  // Lines whose sound is another line's clip, by the line whose file holds it.
+  const sharedBy = new Map<string, AsHeardLine[]>()
+  for (const line of whole.lines) {
+    if (line.state !== "shared" || !line.sharedWith) continue
+    sharedBy.set(line.sharedWith, [...(sharedBy.get(line.sharedWith) ?? []), line])
+  }
+  const out: ManifestRow[] = []
+  for (const row of rows) {
+    out.push(row)
+    for (const line of sharedBy.get(row.lineId) ?? []) {
+      const carrier = whole.clips.find((c) => c.cellId === row.lineId && !c.original && (c.coversCellIds?.includes(line.cellId) ?? true))
+      if (!carrier) continue
+      const approved = carrier.approved == null ? null : !(carrier.unapprovedCellIds ?? []).includes(line.cellId)
+      out.push({
+        ...row,
+        line: line.lineNumber, reference: line.reference, character: line.character.name, lineId: line.cellId, approved,
+        note: row.file ? sharedNote(lineOf.get(row.lineId)?.lineNumber ?? row.line) : row.note,
+      })
+    }
+  }
+
+  // Recorded lines with no place in the export at all.
+  const has = new Set(out.map((r) => r.lineId))
+  for (const line of whole.lines) {
+    if (has.has(line.cellId)) continue
+    const hidden = line.state === "hidden" || line.hidden === true
+    if (!hidden && line.state !== "no-place") continue
+    const cell = cellById.get(line.cellId)
+    if (!cell) continue
+    for (const track of exported) {
+      const pieces = resolveTargetPieces({ ...cell, hidden: false } as CellData, isDefaultTrackSlot(track.slot) ? undefined : track.slot)
+      for (const piece of pieces) {
+        if (!piece.url) continue
+        out.push(base(line, track.name, takeName(cell.id, piece.audioId), hidden ? NOT_EXPORTED.hidden : NOT_EXPORTED.noPlace))
+      }
+    }
+  }
+  // Takes that could not even be measured.
+  for (const u of unreadable) {
+    const line = lineOf.get(u.cellId)
+    if (!line || out.some((r) => r.lineId === u.cellId && r.take === takeName(u.cellId, u.audioId))) continue
+    const slot = cellById.get(u.cellId)?.attachments?.[u.audioId]?.slot
+    const track = args.tracks.find((tr) => tr.slot === slot) ?? args.tracks[0]
+    out.push(base(line, track?.name ?? "", takeName(u.cellId, u.audioId), NOT_EXPORTED.unreadable))
+  }
+
+  // The line's own times in its source, beside where it plays as heard.
+  return out.map((r) => {
+    const cell = cellById.get(r.lineId)
+    return { ...r, sourceStartSec: cell?.startTime ?? null, sourceEndSec: cell?.endTime ?? null }
+  })
 }
 
 /** The list as an entry of its own, beside the audio. */
@@ -213,10 +294,21 @@ export function manifestEntry(exported: Pick<AsHeardExport, "rows">): AsHeardEnt
   return { name: MANIFEST_NAME, data: new Blob([manifestCsv(exported.rows)], { type: "text/csv" }) }
 }
 
-/** The export's files and its list, as one stored zip. */
+/** AQU-2488 (review, Nov 9): the lists beside the audio — manifest.csv, and
+ *  not-exported.csv when a recorded line has no file. */
+export function listEntries(exported: Pick<AsHeardExport, "rows">): AsHeardEntry[] {
+  return [
+    manifestEntry(exported),
+    ...(hasNotExported(exported.rows)
+      ? [{ name: NOT_EXPORTED_NAME, data: new Blob([notExportedCsv(exported.rows)], { type: "text/csv" }) }]
+      : []),
+  ]
+}
+
+/** The export's files and its lists, as one stored zip. */
 export function bundleAsHeard(
   exported: Pick<AsHeardExport, "entries" | "rows">,
   opts?: { signal?: AbortSignal; onProgress?: (doneBytes: number, totalBytes: number) => void },
 ): Promise<Blob> {
-  return zipStore([...exported.entries, manifestEntry(exported)], opts)
+  return zipStore([...exported.entries, ...listEntries(exported)], opts)
 }

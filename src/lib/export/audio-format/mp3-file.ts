@@ -8,7 +8,7 @@
 // itself, in one silent frame in front of the audio, and this writes it:
 //
 //   ID3v2 tag    the export's name as the title (only when there is one)
-//   Xing frame   how many frames follow and how many bytes they take, a table
+//   Info frame   how many frames follow and how many bytes they take, a table
 //                for seeking, and (its LAME part) how many samples at the
 //                start are lead-in and how many at the end are padding
 //   frames       LAME's, as they come
@@ -20,16 +20,17 @@
 // mix's first sample and its stated length is the mix's. One that does not
 // decodes it as a frame of silence.
 //
-// AQU-2489 (Sam, Nov 9): it is named "Xing", not "Info". LAME names it
-// "Info" in a constant-bit-rate file, and Apple's reader (every iPhone, Mac,
-// QuickTime, Music) then ignores its frame count and works the count out
-// from the bytes; at 44.1 kHz, where the frames are not all one size, that
-// comes out one frame long for some lengths (measured: 96 kbit/s mono at
-// 0.5, 0.625, 1 and 2 s): the file shows 26 ms longer than the mix and plays
-// that much silence at the end. Named "Xing", Apple takes the count as written.
-// ffmpeg and Firefox read both names the same way; the only difference is
-// that ffmpeg reports the bit rate from the byte count, a hair over the
-// nominal one. The LAME part still says "constant bit rate".
+// It is named "Info", as LAME names it in every constant-bit-rate file:
+// players take "Info" to mean a constant rate and seek in it by arithmetic,
+// which is exact. AQU-2489 (review finding 2, Nov 9): for a while it was
+// named "Xing", which players take to mean a variable rate; they then seek
+// by the 100-point table, which is only as fine as 1/256 of the file, and
+// after a jump the sound was seconds away from the clock (measured with
+// Apple's AVFoundation: 2 s in a ten-minute file, 3.9 s at 1,000 s into a
+// half-hour one; worked out from ffmpeg's source for Chrome: up to 0.37% of
+// the length). The price of "Info", on Apple's players only, is in
+// formats.ts beside the MP3 formats: some 44.1 kHz files show one frame
+// (26 ms) long there and end on 13 to 39 ms of the encoder's padding.
 //
 // No package for this on purpose: the layout is small and fixed
 // (http://gabriel.mp3-tech.org/mp3infotag.html, and the readers in ffmpeg's
@@ -80,7 +81,7 @@ function sideInfoBytes(channels: AudioChannelCount): number {
   return channels === 1 ? 17 : 32
 }
 
-// "Xing" + flags + frames + bytes + 100-entry table + quality, then the
+// "Info" + flags + frames + bytes + 100-entry table + quality, then the
 // LAME part: 36 bytes.
 const XING_BYTES = 4 + 4 + 4 + 4 + 100 + 4
 const LAME_BYTES = 36
@@ -100,7 +101,7 @@ function infoFrameKbps(stream: Mp3Stream): number {
   throw new Error("audio-format: no MP3 frame is large enough for the Info tag")
 }
 
-/** The Xing frame's length, the same before and after close() fills it in. */
+/** The Info frame's length, the same before and after close() fills it in. */
 export function mp3InfoFrameBytes(stream: Mp3Stream): number {
   return mp3FrameBytes(infoFrameKbps(stream), stream.sampleRate)
 }
@@ -128,8 +129,7 @@ export function crc16(bytes: Uint8Array, crc = 0): number {
 }
 
 // ---------------------------------------------------------------------------
-// The Xing frame (called "the Info frame" in LAME's terms, and in the names
-// here, for what it holds rather than for the tag it carries).
+// The Info frame (LAME's name for a constant-rate file's Xing header).
 // ---------------------------------------------------------------------------
 
 /** What close() knows by the end, for the Info frame. */
@@ -160,7 +160,7 @@ function expectedModeByte(channels: AudioChannelCount): number {
 
 /**
  * The Info frame. Without `counts` it is the stand-in written at open: a
- * valid silent frame that says "Xing" and nothing else, so an export cut off
+ * valid silent frame that says "Info" and nothing else, so an export cut off
  * half-way is still a plain MP3 that opens and plays. With them it is the
  * real thing, the same length, for close() to patch over the stand-in.
  */
@@ -183,7 +183,7 @@ export function mp3InfoFrame(stream: Mp3Stream, counts: Mp3Counts | null): SinkB
     for (let i = 0; i < value.length; i += 1) frame[at + i] = value.charCodeAt(i)
     at += value.length
   }
-  text("Xing")
+  text("Info")
   if (!counts) return frame
 
   // Frames, bytes, the seek table and a quality figure, all present. The
@@ -197,7 +197,8 @@ export function mp3InfoFrame(stream: Mp3Stream, counts: Mp3Counts | null): SinkB
   // audio it starts, in 256ths. At a constant bit rate i% of the time is i%
   // of the bytes, so it is a straight line from 0: the table LAME itself
   // writes for such a file (it counts from the audio, not from this frame).
-  // ffmpeg does not need it for a constant rate and seeks by the byte count.
+  // Players seek in an "Info" file by the byte count, not by this; it is
+  // here because readers find the LAME part by stepping over it.
   for (let i = 0; i < 100; i += 1) frame[at + i] = Math.floor((i * 256) / 100)
   at += 100
   // What LAME itself writes here for its default settings (100 − 10 × its

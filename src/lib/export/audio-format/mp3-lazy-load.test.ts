@@ -67,7 +67,7 @@ describe("the MP3 encoder is loaded only when an MP3 is exported", () => {
     const file = await openAudioEncoder("mp3-128-44k-stereo", first)
     await file.write([noise(9600)])
     await file.close()
-    expect(parseMp3(first.bytes()).info).toMatchObject({ tag: "Xing", flags: 15 })
+    expect(parseMp3(first.bytes()).info).toMatchObject({ tag: "Info", flags: 15 })
     expect(wasmFetches()).toBe(2)
 
     const second = await openAudioEncoder("mp3-64-48k-mono", memorySink())

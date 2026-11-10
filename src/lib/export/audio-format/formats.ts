@@ -25,9 +25,28 @@ export interface M4aFileFormat {
   bitrate: number
 }
 
-/** MPEG-1 Layer III at a constant bit rate: the format every player, phone,
- *  car stereo and editing program opens. AQU-2489 (Sam, Nov 9): written by
- *  LAME, which ships with the app, so every browser can write it. */
+/**
+ * MPEG-1 Layer III at a constant bit rate: the format every player, phone,
+ * car stereo and editing program opens. AQU-2489 (Sam, Nov 9): written by
+ * LAME, which ships with the app, so every browser can write it.
+ *
+ * AQU-2489 (review finding 2, Nov 9): one quirk, on Apple's players only
+ * (iPhone, iPad, Mac: Music, QuickTime, Safari). They work an MP3's length
+ * out from its bytes, and at 44.1 kHz, where frames differ by a byte, that
+ * can come out one frame long. Then the file shows 26 ms (1,152 samples)
+ * longer than the mix, and at the end it plays the encoder's padding instead
+ * of dropping it: 13 to 39 ms of silence (576 to 1,727 samples). The start
+ * is exact, and nothing of the mix is cut. Which files, worked out for every length up to
+ * ten minutes by the rule Apple's reader follows (audio bytes divided by
+ * the average frame, rounded up; mp3-writer.test.ts checks the rule against
+ * Apple's reader):
+ *   - 96 kbit/s, 44.1 kHz, mono: about half of all lengths;
+ *   - 192 kbit/s, 44.1 kHz, stereo: about 1 length in 25;
+ *   - 128 kbit/s, 44.1 kHz, stereo: about 1 length in 50;
+ *   - 64 kbit/s, 44.1 kHz, mono, and every 48 kHz MP3: never.
+ * Other players (ffmpeg's, so Chrome, VLC and most Android players) read
+ * the exact length from the file.
+ */
 export interface Mp3FileFormat {
   container: "mp3"
   sampleRate: AudioSampleRate

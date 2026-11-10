@@ -635,3 +635,126 @@ export function parseMp3(bytes: Uint8Array): ParsedMp3 {
   }
   return { id3, infoFrame: info ? first! : null, info, audio: info ? frames.slice(1) : frames }
 }
+
+// ---------------------------------------------------------------------------
+// AQU-2489 (review finding 2, Nov 9): reading an MP3 from part-way in, the way
+// an app on an iPhone or a Mac does when someone drags the slider: Apple's
+// AVFoundation, in its default (fast, not "precise") mode. A small Swift
+// program, compiled once per test run, decodes from a seek point and hands
+// back the samples and the time it says they start at. Numbers only: nothing
+// is ever played.
+// ---------------------------------------------------------------------------
+
+export const HAS_SWIFT = HAS_CORE_AUDIO && existsSync("/usr/bin/swiftc")
+
+const APPLE_SEEK_SWIFT = String.raw`
+import AVFoundation
+import Foundation
+
+// seek-read <file> <start seconds> <seconds> <out.f32>: prints "<presentation seconds> <rate> <channels>"
+let args = CommandLine.arguments
+let asset = AVURLAsset(url: URL(fileURLWithPath: args[1]))
+guard let track = asset.tracks(withMediaType: .audio).first else { exit(2) }
+let reader = try AVAssetReader(asset: asset)
+let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+  AVFormatIDKey: kAudioFormatLinearPCM,
+  AVLinearPCMBitDepthKey: 32,
+  AVLinearPCMIsFloatKey: true,
+  AVLinearPCMIsNonInterleaved: false,
+  AVLinearPCMIsBigEndianKey: false,
+])
+reader.add(output)
+reader.timeRange = CMTimeRange(
+  start: CMTime(seconds: Double(args[2])!, preferredTimescale: 1_000_000),
+  duration: CMTime(seconds: Double(args[3])!, preferredTimescale: 1_000_000))
+guard reader.startReading() else { exit(3) }
+var data = Data()
+var first = -1.0
+var rate = 0.0
+var channels = 0
+while let buffer = output.copyNextSampleBuffer() {
+  if first < 0 {
+    first = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+    if let format = CMSampleBufferGetFormatDescription(buffer),
+       let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
+      rate = asbd.mSampleRate
+      channels = Int(asbd.mChannelsPerFrame)
+    }
+  }
+  if let block = CMSampleBufferGetDataBuffer(buffer) {
+    let length = CMBlockBufferGetDataLength(block)
+    var bytes = [UInt8](repeating: 0, count: length)
+    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &bytes)
+    data.append(contentsOf: bytes)
+  }
+}
+try data.write(to: URL(fileURLWithPath: args[4]))
+print("\(first) \(rate) \(channels)")
+`
+
+let appleSeekBinary: string | null = null
+
+/** Compile the reader once (a few seconds); later calls reuse it. */
+export function compileAppleSeekReader(): string {
+  if (appleSeekBinary && existsSync(appleSeekBinary)) return appleSeekBinary
+  const dir = mkdtempSync(join(tmpdir(), "aqu2489-seek-"))
+  const source = join(dir, "seek-read.swift")
+  writeFileSync(source, APPLE_SEEK_SWIFT)
+  const binary = join(dir, "seek-read")
+  execFileSync("/usr/bin/swiftc", ["-O", "-swift-version", "5", "-suppress-warnings", source, "-o", binary], { stdio: "pipe" })
+  appleSeekBinary = binary
+  return binary
+}
+
+export interface SeekRead {
+  /** The time AVFoundation says the first sample it returned plays at. */
+  presentationSeconds: number
+  sampleRate: number
+  /** The first channel, from that point on. */
+  samples: Float32Array
+}
+
+/** Decode `seconds` of `file` from `startSeconds` with AVFoundation's default
+ *  seeking. */
+export function appleSeekRead(file: Uint8Array, extension: string, startSeconds: number, seconds: number): SeekRead {
+  const binary = compileAppleSeekReader()
+  return inTempDir((dir) => {
+    const input = join(dir, `in.${extension}`)
+    const output = join(dir, "out.f32")
+    writeFileSync(input, file)
+    const said = execFileSync(binary, [input, String(startSeconds), String(seconds), output], { stdio: "pipe" }).toString().trim().split(/\s+/)
+    const raw = readFileSync(output)
+    const channels = Number(said[2])
+    const all = new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4))
+    const samples = new Float32Array(Math.floor(all.length / channels))
+    for (let i = 0; i < samples.length; i += 1) samples[i] = all[i * channels]!
+    return { presentationSeconds: Number(said[0]), sampleRate: Number(said[1]), samples }
+  })
+}
+
+/**
+ * Where in `whole` the samples `part[from, from + length)` really are: the
+ * position whose samples match them most closely (the same decoder made both,
+ * so a true match is near-exact), searched within `window` samples of
+ * `around`. Returns the position of `part[0]` in `whole`.
+ */
+export function locate(whole: Float32Array, part: Float32Array, around: number, window: number, from = 4096, length = 2048): number {
+  let best = -1
+  let bestError = Infinity
+  const lo = Math.max(0, around - window)
+  const hi = Math.min(whole.length - length - from, around + window)
+  const first = part[from]!
+  for (let at = lo; at <= hi; at += 1) {
+    if (Math.abs(whole[at + from]! - first) > 0.02) continue
+    let error = 0
+    for (let i = 0; i < length && error < bestError; i += 1) {
+      const d = whole[at + from + i]! - part[from + i]!
+      error += d * d
+    }
+    if (error < bestError) {
+      bestError = error
+      best = at
+    }
+  }
+  return best
+}

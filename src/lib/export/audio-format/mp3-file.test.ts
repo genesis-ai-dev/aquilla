@@ -87,8 +87,8 @@ describe("the Info frame", () => {
     expect([...frame.subarray(0, 4)]).toEqual([0xff, 0xfb, 0x54, 0xc4])
     // The side information (17 bytes for mono) is silence.
     expect(frame.subarray(4, 21).every((b) => b === 0)).toBe(true)
-    // "Xing" where ffmpeg looks for it in a mono MPEG-1 frame: 4 + 17.
-    expect(String.fromCharCode(...frame.subarray(21, 25))).toBe("Xing")
+    // "Info" where ffmpeg looks for it in a mono MPEG-1 frame: 4 + 17.
+    expect(String.fromCharCode(...frame.subarray(21, 25))).toBe("Info")
     const view = new DataView(frame.buffer)
     expect([view.getUint32(25), view.getUint32(29), view.getUint32(33)]).toEqual([0x0f, 2501, 480_384])
     // Table 37..136, quality 137..140, then the LAME part from 141.
@@ -115,7 +115,7 @@ describe("the Info frame", () => {
     expect(real.length).toBe(mp3FrameBytes(stream.kbps, stream.sampleRate))
     const parsed = parseMp3(real)
     expect(parsed.infoFrame).toMatchObject({ kbps: stream.kbps, sampleRate: stream.sampleRate, mode: stream.channels === 1 ? 3 : 1 })
-    expect(parsed.info).toMatchObject({ tag: "Xing", flags: 15, frames: 99, bytes: 12_345, quality: 57 })
+    expect(parsed.info).toMatchObject({ tag: "Info", flags: 15, frames: 99, bytes: 12_345, quality: 57 })
     expect(parsed.info!.lame).toMatchObject({
       encoder: "LAME3.100",
       method: 1,
@@ -134,11 +134,11 @@ describe("the Info frame", () => {
     expect(parsed.info!.toc).toEqual(Array.from({ length: 100 }, (_, i) => Math.floor((i * 256) / 100)))
   })
 
-  it("the stand-in written at open is a silent frame that says Xing and nothing more", () => {
+  it("the stand-in written at open is a silent frame that says Info and nothing more", () => {
     for (const [, format] of MP3S) {
       const frame = mp3InfoFrame(streamOf(format), null)
       const parsed = parseMp3(frame)
-      expect(parsed.info).toEqual({ tag: "Xing", flags: 0 })
+      expect(parsed.info).toEqual({ tag: "Info", flags: 0 })
       const tagAt = format.channels === 1 ? 21 : 36
       expect(frame.subarray(4, tagAt).every((b) => b === 0)).toBe(true)
       expect(frame.subarray(tagAt + 4).every((b) => b === 0)).toBe(true)

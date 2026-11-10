@@ -7,7 +7,7 @@
 // decoded by macOS's own MP3 decoder, which reads the LAME tag the way
 // players do. Nothing is ever played.
 
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vitest"
 import { readFileSync } from "node:fs"
 // Tests only: the package's own wrapper, to hold the module's calls to it.
 import { createEncoder } from "wasm-media-encoders"
@@ -19,13 +19,17 @@ import { resampledLength } from "./resample"
 import type { SinkBytes } from "./sink"
 import {
   HAS_CORE_AUDIO,
+  HAS_SWIFT,
   LAME_WASM_PATH,
+  appleSeekRead,
+  compileAppleSeekReader,
   coreAudioDecode,
   coreAudioInfo,
   crc16Reference,
   db,
   inChunks,
   lameFromDisk,
+  locate,
   memorySink,
   noise,
   parseMp3,
@@ -59,6 +63,21 @@ function zeroCrossings(samples: ArrayLike<number>, from: number, to: number): nu
   return count
 }
 
+/**
+ * AQU-2489 (review finding 2, Nov 9): how long Apple's decoder makes this
+ * file. Apple works the frame count out from the bytes (rounded up); when
+ * that comes out one frame long (only at 44.1 kHz, some lengths) it plays
+ * the encoder's padding at the end instead of dropping it. Otherwise the
+ * mix's own length. See formats.ts.
+ */
+function appleLength(bytes: Uint8Array, format: Mp3FileFormat, samples: number): { length: number; extra: number } {
+  const file = parseMp3(bytes)
+  const audioBytes = file.audio.reduce((n, f) => n + f.size, 0)
+  const counted = Math.ceil(audioBytes / (((format.bitrate / 8) * 1152) / format.sampleRate) - 1e-9)
+  const extra = counted - file.audio.length
+  return { length: extra === 0 ? samples : file.audio.length * 1152 - 576, extra }
+}
+
 function peakAt(samples: Float32Array): number {
   let at = 0
   for (let i = 1; i < samples.length; i += 1) if (Math.abs(samples[i]!) > Math.abs(samples[at]!)) at = i
@@ -80,7 +99,7 @@ describe("an MP3 is the frames LAME made, with an Info frame in front that tells
     }
     // The counts: every audio frame, and every byte from the Info frame on.
     const audioBytes = file.audio.reduce((n, f) => n + f.size, 0)
-    expect(file.info).toMatchObject({ tag: "Xing", flags: 15, frames: file.audio.length, bytes: file.infoFrame!.size + audioBytes })
+    expect(file.info).toMatchObject({ tag: "Info", flags: 15, frames: file.audio.length, bytes: file.infoFrame!.size + audioBytes })
     expect(file.infoFrame!.size + audioBytes).toBe(bytes.length)
     // The lead-in and padding add up to the frames exactly: what a player
     // takes off to land on the mix's first and last samples.
@@ -247,7 +266,7 @@ describe("MP3: the rules of use, as for WAV and M4A", () => {
     // whole. (Stereo: the tag is 36 bytes in; its flags still say nothing.)
     expect(sink.patches).toEqual([])
     const head = sink.bytes()
-    expect(String.fromCharCode(...head.subarray(36, 40))).toBe("Xing")
+    expect(String.fromCharCode(...head.subarray(36, 40))).toBe("Info")
     expect(new DataView(head.buffer).getUint32(40)).toBe(0)
   })
 
@@ -382,6 +401,30 @@ describe("MP3: when the file cannot be written", () => {
   })
 })
 
+// AQU-2489 (review finding 2, Nov 9): named "Xing", the frame made Apple's
+// players (and Chrome's) seek by the 100-point table, 1/256 of the file at
+// best: after a jump the sound was seconds away from the clock. Named "Info"
+// they seek by arithmetic, which a constant bit rate makes exact.
+describe.skipIf(!HAS_SWIFT)("MP3: jumping part-way in, as Apple's players do (Mac only)", () => {
+  beforeAll(() => {
+    compileAppleSeekReader()
+  }, 120_000)
+
+  it.each([
+    ["mp3-64-48k-mono", 97],
+    ["mp3-128-44k-stereo", 151],
+  ] as const)("%s, three minutes: decoded from %i s, the sound there is the sound the clock says, within one frame", async (id, at) => {
+    const { bytes } = await encode(id, [[noise(48_000 * 180, 11, 0.3)]])
+    const whole = coreAudioDecode(bytes, "mp3").channels[0]!
+    const read = appleSeekRead(bytes, "mp3", at, 2)
+    const clock = Math.round(read.presentationSeconds * read.sampleRate)
+    expect(Math.abs(read.presentationSeconds - at)).toBeLessThan(0.05)
+    const found = locate(whole, read.samples, clock, read.sampleRate * 5)
+    expect(found).toBeGreaterThanOrEqual(0)
+    expect(Math.abs(found - clock)).toBeLessThanOrEqual(1152)
+  })
+})
+
 describe.skipIf(!HAS_CORE_AUDIO)("MP3 through macOS's own decoder (Mac only)", () => {
   // The level is the mix's times LAME's own scale (lameLevelScale: 0.45 dB
   // down up to 160 kbit/s, 0.26 dB at 192), and nothing else.
@@ -393,8 +436,9 @@ describe.skipIf(!HAS_CORE_AUDIO)("MP3 through macOS's own decoder (Mac only)", (
     expect(decoded.channels.length).toBe(format.channels)
     const rate = format.sampleRate
     for (const channel of decoded.channels) {
-      // The mix's length exactly: the lead-in and padding are taken off.
-      expect(channel.length).toBe(rate * 2)
+      // The mix's length exactly: the lead-in and padding are taken off
+      // (save Apple's one-frame quirk at some 44.1 kHz lengths, formats.ts).
+      expect(channel.length).toBe(appleLength(bytes, format, rate * 2).length)
       expect(Math.abs(zeroCrossings(channel, rate / 2, rate * 1.5) - 1000)).toBeLessThanOrEqual(1)
       const level = (0.5 / Math.SQRT2) * lameLevelScale(format.bitrate / 1000)
       expect(Math.abs(db(rms(channel, rate / 2, rate * 1.5) / level))).toBeLessThan(0.05)
@@ -434,20 +478,34 @@ describe.skipIf(!HAS_CORE_AUDIO)("MP3 through macOS's own decoder (Mac only)", (
     expect(Math.abs(db(rms(mono.channels[0]!, 12_000, 36_000) / ((0.4 / Math.SQRT2) * lameLevelScale(64))))).toBeLessThan(0.05)
   })
 
-  // AQU-2489 (Sam, Nov 9): the lengths at which a frame named "Info" made
-  // Apple's reader count one frame too many (see mp3-file.ts).
-  it.each([24_000, 30_000, 48_000, 96_000])(
-    "96 kbit/s mono at 44.1 kHz, from %i samples at 48 kHz: Apple's reader takes the frame count as written",
-    async (input) => {
-      const samples = resampledLength(input, 48000, 44100)
-      const { bytes, result } = await encode("mp3-96-44k-mono", [[noise(input, 3, 0.3)]])
-      expect(result.frames).toBe(samples)
+  // AQU-2489 (review finding 2, Nov 9): with the frame named "Info", as LAME
+  // names it in a constant-rate file, Apple's reader works the frame count
+  // out from the bytes (audio bytes / the average frame, rounded up) instead
+  // of reading it. At 44.1 kHz, where frames differ by a byte, that comes out
+  // one frame long at some lengths. Recorded here, so the doc in formats.ts
+  // stays true: at most one frame long, never short, the start exact, and
+  // never at 48 kHz or at 64 kbit/s.
+  it.each(MP3S)("%s: Apple counts ceil(audio bytes / average frame): at most one frame long, never short", async (_id, format) => {
+    let long = 0
+    for (let k = 0; k < 20; k += 1) {
+      const { bytes, result } = await encode(format, [[noise(10_000 + k * 1254, k + 1, 0.3)]])
+      const file = parseMp3(bytes)
+      const { length, extra } = appleLength(bytes, format, result.frames)
+      expect(extra === 0 || extra === 1).toBe(true)
       const info = coreAudioInfo(bytes, "mp3")
-      expect(info).toContain(`audio packets: ${parseMp3(bytes).audio.length}`)
-      expect(info).toContain(`audio ${samples} valid frames + 576 priming`)
-      expect(coreAudioDecode(bytes, "mp3").channels[0]!.length).toBe(samples)
-    },
-  )
+      expect(info).toContain(`audio packets: ${file.audio.length + extra}`)
+      // The length it states: one frame (26 ms) over when it miscounts...
+      expect(info).toContain(`audio ${result.frames + extra * 1152} valid frames + 576 priming`)
+      // ...and what it plays: the mix, plus the encoder's padding (576 to
+      // 1,727 samples) when it miscounts. The start is exact either way.
+      const decoded = coreAudioDecode(bytes, "mp3").channels[0]!
+      expect(decoded.length).toBe(length)
+      if (extra) expect(decoded.length - result.frames).toBe(file.info!.lame!.padding)
+      long += extra
+    }
+    if (format.sampleRate === 48000 || format.bitrate === 64_000) expect(long).toBe(0)
+    if (format.sampleRate === 44100 && format.bitrate === 96_000) expect(long).toBeGreaterThan(0)
+  })
 
   it("an empty MP3 opens, and says it holds nothing", async () => {
     const { bytes } = await encode("mp3-128-44k-stereo", [])

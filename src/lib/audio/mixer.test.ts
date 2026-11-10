@@ -68,15 +68,23 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
       guard: null as null | { attack: ReturnType<typeof param> },
       sources: [] as { buffer: { data: Float32Array; duration: number } | null; startedAt: number | null }[],
       shapers: [] as { curve: Float32Array | null; oversample: string }[],
+      gains: [] as { name: string; gain: ReturnType<typeof param> }[],
     }
-    const node = (name: string) => ({ name, gain: param(1), connect: (to: { name?: string }) => made.connections.push(`${name}→${to.name ?? "?"}`) })
+    const node = (name: string) => {
+      const n = { name, gain: param(1), connect: (to: { name?: string }) => made.connections.push(`${n.name}→${to.name ?? "?"}`) }
+      return n
+    }
     const ctx = {
       state: "running",
       currentTime,
       sampleRate: 48000,
       destination: { name: "out" },
       resume: () => Promise.resolve(),
-      createGain: () => node("gain"),
+      createGain: () => {
+        const g = node(`gain${made.gains.length + 1}`)
+        made.gains.push(g)
+        return g
+      },
       createWaveShaper: () => {
         const s = { ...node("shaper"), curve: null as Float32Array | null, oversample: "none" }
         made.shapers.push(s)
@@ -118,11 +126,39 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
     mixerInput()
     const attack = made.guard!.attack.scheduled
     expect(attack[0]).toEqual({ value: 1, time: 5 })
-    expect(attack[1].value).toBe(0.003)
+    expect(attack[1].value).toBe(0.001)
     expect(attack[1].time).toBeGreaterThan(5.05)
     expect(attack[1].time).toBeLessThanOrEqual(5.5)
     // …and the silence lasts until then.
     expect(5 + made.sources[0].buffer!.duration).toBeGreaterThanOrEqual(attack[1].time)
+  })
+
+  // AQU-2471 (browser pass 2, Nov 9): ten voices at 0.2 each (1.67 summed)
+  // never passed 1.000 — the hard limit held — but 0.6–1.5% of the samples sat
+  // ON it, about every 100 ms: audible distortion. The guard was letting the
+  // sum through, for two reasons the Web Audio spec gives. Its attack (3 ms)
+  // is slow against the engine's 6 ms look-ahead, so a peak that rises from a
+  // released guard (the beats of ten tones, the 100 ms release) is not pulled
+  // down in time; and a compressor applies an automatic make-up gain, (1/g)^0.6
+  // where g is what it does to a full-scale sound — +0.57 dB with this
+  // threshold and ratio — which lifts what it has held at −0.73 dB to −0.16 dB,
+  // and every sound under the threshold with it. So: the fastest attack the
+  // engine takes, and the make-up undone right after the guard (unity under
+  // the threshold, as an export is; a held sum at −0.73 dB).
+  it("holds a loud sum under the hard limit: the fastest attack, and its automatic make-up gain undone after it", () => {
+    const made = fakeContext(5)
+    mixerInput()
+    expect(made.guard!.attack.scheduled.at(-1)!.value).toBe(0.001)
+    // Right after the guard, a gain, and it feeds the hard limit.
+    const after = made.connections.filter((c) => c.startsWith("guard→")).map((c) => c.split("→")[1])
+    expect(after).toHaveLength(1)
+    const makeup = made.gains.find((g) => g.name === after[0])!
+    expect(makeup).toBeTruthy()
+    expect(made.connections).toContain(`${makeup.name}→shaper`)
+    // The spec's make-up for threshold −1 dB, ratio 20, no knee, undone.
+    const fullRangeDb = -1 * (1 - 1 / 20)
+    expect(makeup.gain.value).toBeCloseTo(Math.pow(10, (0.6 * fullRangeDb) / 20), 6)
+    expect(20 * Math.log10(makeup.gain.value)).toBeCloseTo(-0.57, 2)
   })
 
   it("is made, and settling, once: asking again adds nothing", () => {
@@ -139,8 +175,10 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
   it("its last stage is a plain hard limit at full scale, after the guard: nothing leaves above it", () => {
     const made = fakeContext(5)
     mixerInput()
-    // The guard feeds the limit, and only the limit feeds the output.
-    expect(made.connections).toContain("guard→shaper")
+    // The guard feeds the limit (through its make-up's undoing, below), and
+    // only the limit feeds the output.
+    const afterGuard = made.connections.find((c) => c.startsWith("guard→"))!.split("→")[1]
+    expect(made.connections).toContain(`${afterGuard}→shaper`)
     expect(made.connections.filter((c) => c.endsWith("→out"))).toEqual(["shaper→out"])
     const [limit] = made.shapers
     expect(limit.oversample).toBe("none")

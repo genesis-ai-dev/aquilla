@@ -1629,7 +1629,7 @@ function progClockHandOver(next: ProgrammeSlot): void {
  * whose end moved is given its new end; a take handed over ahead for a later
  * line is let go and handed over again at its new moment.
  */
-function progReflowClock(slot: ProgrammeSlot, intoSec: number): void {
+function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
   for (const e of [...overlayPool]) {
     if (!e.layer && !e.ringOut && e.memory?.when != null && e.memory.voice.pending() && e.cellId !== slot.cellId) removeOverlayEntry(e)
   }
@@ -1647,7 +1647,17 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): void {
     if (buffer && atClip < win.end - DUB_ENDSTOP_EPS_SEC) progOwnMemoryVoice(entry, plan, buffer, atClip, when, slot.startSec + (slot.targetLeadSec ?? 0))
   }
   const take = entry ? progEntryLineSec(slot, entry) : null
-  progReanchorClock(take ?? slot.startSec + intoSec)
+  // AQU-2501 (review, Nov 9), finding 1: never past the line's new end — a
+  // trim that ends the take before the playhead, or a shorter take picked,
+  // ends the line NOW. The clock is put just short of that end, so the next
+  // line's take is handed to the mixer for its very first sample and plays
+  // from its own start; read off the take, the clock went past the end and
+  // the next take was joined that far in, its first words never heard.
+  const lastSec = slot.startSec + slot.slotLenSec - 2 * SCHEDULE_AHEAD_SEC * (progClock?.rate ?? 1)
+  const sec = take ?? slot.startSec + intoSec
+  const endsNow = sec > lastSec
+  progReanchorClock(endsNow ? Math.max(slot.startSec, lastSec) : sec)
+  return endsNow
 }
 
 /** Where on the programme a line's own take is while it SOUNDS; null while it
@@ -1679,8 +1689,13 @@ function progClockRead(slot: ProgrammeSlot, clock: number): number {
     return at
   }
   const entry = progMainEntry(slot.cellId)
-  const take = entry ? progEntryLineSec(slot, entry) : null
-  if (take == null) return clock
+  const read = entry ? progEntryLineSec(slot, entry) : null
+  // (Review, Nov 9, finding 1): a take past its own trim end has nothing more
+  // to say (a trim has just ended it, and it is stopped at once), and one
+  // ringing on past its LINE's end takes the clock no further than that end.
+  const clip = entry ? progSoundingClipSec(entry) : null
+  if (read == null || (slot.targetWindow && clip != null && clip >= slot.targetWindow.end)) return clock
+  const take = Math.min(read, slot.startSec + slot.slotLenSec)
   if (entry!.element && take < clock - PROG_STALL_SEC) progFollowsTakeOf = slot.cellId
   const behindSec = progFollowsTakeOf === slot.cellId ? PROG_FOLLOW_SEC : Infinity
   if (take > clock + PROG_FOLLOW_SEC || take < clock - behindSec) {
@@ -6261,9 +6276,11 @@ export function updateQueueCells(cells: CellData[]): void {
     progRebuild()
     const slots = programme?.slots ?? []
     const i = onCellId ? slots.findIndex((s) => s.cellId === onCellId) : -1
+    // AQU-2501 (review, Nov 9), finding 1: the edit ended the line playing.
+    let endsNow = false
     if (i >= 0) {
       progIndex = i
-      if (clockSec != null && wasSlot) progReflowClock(slots[i], clockSec - wasSlot.startSec)
+      if (clockSec != null && wasSlot) endsNow = progReflowClock(slots[i], clockSec - wasSlot.startSec)
       // FORTIFY: reconcile the SOUNDING dub against the re-flowed truth. A
       // deleted or replaced take otherwise kept its old element ringing
       // (ghost audio) — and once nothing else could sound, the transport sat
@@ -6309,6 +6326,10 @@ export function updateQueueCells(cells: CellData[]): void {
     if (progIndex >= 0) progLayersSync(progLiveSec())
     // AQU-2501: …and the next take handed to the mixer ahead, at its new moment.
     if (progIndex >= 0) progScheduleNextTake()
+    // (Review, Nov 9, finding 1): …and a line the edit ended is ended now —
+    // its take stopped at its new end, the next one in on its first sample —
+    // not at the next beat, while the old take sounds on past its trim.
+    if (endsNow && progIndex >= 0 && state.kind === "playing") progCheckBoundary()
     return
   }
   // FORTIFY (dubbing): the transport's identity is a raw index into a swapped

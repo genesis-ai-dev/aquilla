@@ -713,3 +713,62 @@ describe("Play on a line whose take is on the device (AQU-2501)", () => {
     expect(FakeAudio.starts.filter((x) => x.line === "m1").map((x) => x.calledAt)).toEqual([100])
   })
 })
+
+// ── The review of Nov 9 (on-time-findings.md), each finding pinned ─────────
+
+/** The buffer sources made for a line's clips that were heard (not let go before their start). */
+const heardSourcesOf = (line: string) => sourcesOf(line).filter((s) => s.stoppedAt == null || s.stoppedAt > s.started!.when)
+
+/** Line `id` with its main take's attachment changed. */
+function withTake(cells: CellData[], id: string, patch: Record<string, unknown>): CellData[] {
+  return cells.map((c) => {
+    if (c.id !== id) return c
+    const key = `audio-${id}-1700000000-main.wav`
+    const atts = c.attachments as Record<string, Record<string, unknown>>
+    return { ...c, attachments: { ...atts, [key]: { ...atts[key], ...patch } } } as unknown as CellData
+  })
+}
+
+describe("review finding 1: an edit that ends the playing line early never cuts the start of the next take (AQU-2501)", () => {
+  it("line 2's take trimmed to end before the playhead: line 3's take plays from its own start", async () => {
+    const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3.2) // line 2 from memory, 1.2 s in
+    expect(pool().find((e) => e.cellId === "m2")?.memory).toBe(true)
+    const cutAt = ctx.currentTime
+    updateQueueCells(withTake(cells, "m2", { trimEndMs: 500 }))
+    await settle()
+    // Line 2's take stops at once, past its new end…
+    expect(sourcesOf("m2").every((s) => s.stoppedAt != null && s.stoppedAt <= cutAt + 0.001)).toBe(true)
+    await run(0.3)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+    const m3 = heardSourcesOf("m3")
+    expect(m3).toHaveLength(1)
+    expect(m3[0].started!.offset).toBe(0)
+  })
+
+  it("a shorter take picked for line 2 while it plays: line 3's take plays from its own start", async () => {
+    const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3.2)
+    lengths.set("m2", 0.5)
+    const shorter = withTake(cells, "m2", { durationMs: 500 }).map((c) => {
+      if (c.id !== "m2") return c
+      const atts = c.attachments as Record<string, Record<string, unknown>>
+      const short = "audio-m2-1700000001-short.wav"
+      return {
+        ...c, selectedAudioId: short,
+        attachments: { ...atts, [short]: { type: "audio", url: `frontier-audio://${short}`, slot: "recording", durationMs: 500 } },
+      } as unknown as CellData
+    })
+    updateQueueCells(shorter)
+    await settle()
+    await run(0.3)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+    const m3 = heardSourcesOf("m3")
+    expect(m3).toHaveLength(1)
+    expect(m3[0].started!.offset).toBe(0)
+  })
+})

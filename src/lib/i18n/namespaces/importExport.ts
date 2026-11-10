@@ -746,6 +746,12 @@ export const importExport = defineNamespace({
       "The audio file could not be saved. The disk or the browser's storage may be full.",
     "importExport.status.audioEncodeFailed":
       "The browser's audio encoder stopped part-way, so the file could not be finished. Try again.",
+    // AQU-2488 (review, Nov 9): recordings that could not be read, by name.
+    // Nothing is put in their place.
+    "importExport.status.audioUnreadable": plural({
+      one: "{count} recording could not be read ({lines}), so its line is silent or has no file",
+      other: "{count} recordings could not be read ({lines}), so their lines are silent or have no file",
+    }),
     // AQU-2488: "Validated translations only" left no recording to write.
     "importExport.status.audioNothingApproved": plural({
       one: "The {count} recording in this export isn't approved yet, so there is nothing to export.",
@@ -2719,6 +2725,14 @@ export const importExport = defineNamespace({
       "importExport.status.audioCannotWrite": {
         description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",
         placeholders: { format: "The audio file format's plain name, e.g. \"M4A (AAC), 48 kHz, mono\"." },
+      },
+      "importExport.status.audioUnreadable": {
+        description:
+          "Part of the status message after an audio export, naming the lines whose recordings could not be read. Nothing was put in their place: each such line is silent in the mixed files, or has no file of its own.",
+        placeholders: {
+          count: "Number of recordings that could not be read.",
+          lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
+        },
       },
       "importExport.status.audioNothingApproved": {
         description:

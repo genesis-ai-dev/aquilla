@@ -1294,6 +1294,15 @@ export function ExportDialog({
     return unvalidatedAudioLines.map((id) => ({ id, label: labels.get(id) ?? id }))
   }, [audioLineCells, unvalidatedAudioLines])
   const [showAllUnvalidatedLines, setShowAllUnvalidatedLines] = useState(false)
+  /** AQU-2488 (review, Nov 9): recordings that could not be read, BY NAME:
+   *  each line as its file and the pills name it ("JHN 6:5", "L3"). Nothing
+   *  stands in for them, so the person knows which lines are silent. */
+  const unreadableNote = (skipped: readonly { cellId: string }[]): string => {
+    const labels = audioLineLabels(audioLineCells)
+    const named = [...new Set(skipped.map((s) => labels.get(s.cellId) ?? s.cellId))]
+    const lines = named.length > 8 ? `${named.slice(0, 8).join(", ")}, …` : named.join(", ")
+    return t("importExport.status.audioUnreadable", { count: skipped.length, lines })
+  }
 
   // AQU-2488: "Validated translations only" is the engine's "only approved
   // recordings": a take short of approval is silence in the mix and the stems
@@ -1666,7 +1675,7 @@ export function ExportDialog({
         // fix is in the file rather than in the export.
         const notes: string[] = []
         if (result.skipped > 0) {
-          notes.push(`${result.skipped} recording${result.skipped === 1 ? "" : "s"} could not be read`)
+          notes.push(unreadableNote(result.skippedClips))
         }
         if (result.untimed > 0) {
           notes.push(
@@ -1741,7 +1750,7 @@ export function ExportDialog({
         downloadBlob(result.blob, `${safeLine}_audio-by-line.zip`)
         const lineNotes: string[] = []
         if (result.skipped > 0) {
-          lineNotes.push(`${result.skipped} recording${result.skipped === 1 ? "" : "s"} could not be read`)
+          lineNotes.push(unreadableNote(result.skippedClips))
         }
         if (result.untimed > 0) {
           lineNotes.push(
@@ -1791,7 +1800,7 @@ export function ExportDialog({
         downloadBlob(result.blob, `${safeChapter}${result.downloadSuffix}`)
         const notes: string[] = []
         if (result.skipped > 0) {
-          notes.push(`${result.skipped} recording${result.skipped === 1 ? "" : "s"} could not be read`)
+          notes.push(unreadableNote(result.skippedClips))
         }
         setStatus({
           kind: "ok",

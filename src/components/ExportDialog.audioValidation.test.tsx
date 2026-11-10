@@ -212,6 +212,20 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     expect(args.cells).toHaveLength(3)
   })
 
+  // AQU-2488 (review, Nov 9): nothing stands in for a recording that could
+  // not be read, so the person is told which lines are silent.
+  it("names the lines whose recordings could not be read", async () => {
+    mockByLine.mockResolvedValueOnce({
+      blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
+      files: 2, clips: 3, skipped: 1, skippedClips: [{ cellId: "c2", audioId: "take-c2", reason: "audio failed: 404" }],
+      untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
+    })
+    render(<ExportDialog {...BASE} />)
+    await chooseByLine()
+    fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
+    await waitFor(() => expect(screen.getByText(/1 recording could not be read \(L2\), so its line is silent or has no file/)).toBeTruthy())
+  })
+
   it("withdraws the unvalidated takes once 'Validated only' is chosen", async () => {
     render(<ExportDialog {...BASE} />)
     await chooseByLine()

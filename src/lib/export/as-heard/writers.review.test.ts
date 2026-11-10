@@ -13,7 +13,7 @@ import { fakeAudioCodecs } from "@/lib/export/audio-format/__test__/helpers"
 import { encodeAudioFile, exportFormatOf } from "./encode"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
 import { exportAsHeard } from "./run"
-import { MAIN, bookLine, fakeAudio, takeId, timedLine, withTake, type FakeRecording } from "./test-lines"
+import { MAIN, bookLine, fakeAudio, takeId, timedLine, withGeneratedVoice, withTake, type FakeRecording } from "./test-lines"
 import { writeClips, writeMix, writeStems } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
@@ -402,6 +402,28 @@ describe("the Clips writer says what each file is, for a studio's session file",
       },
     ])
     expect(out.entries.map((e) => e.name)).toEqual(out.files!.map((f) => f.path))
+  })
+})
+
+describe("finding 8: a take that fails to load is never replaced by another recording", () => {
+  it("a recorded take with no stored length whose fetch fails leaves its line silent, not the generated voice", async () => {
+    // The line's recorded take (length never stored) and an older generated voice.
+    const line = withGeneratedVoice(withTake(timedLine("a", 0, 2), { ms: 2000, unmeasured: true }), 2000)
+    const cells = [line, withTake(timedLine("b", 2, 3), { ms: 1000 })]
+    const genId = Object.keys(line.attachments!).find((id) => id.endsWith("-gen.wav"))!
+    const audio = fakeAudio({ [`${genId}`]: { sec: 2, level: 0.5 }, [rec("b")]: { sec: 1, level: 0.2 } })
+    const exported = await exportAsHeard(
+      { cells, timing: "source", tracks: [MAIN], io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode } },
+      { shape: "mix", name: "m" },
+    )
+    const wav = await readWav(exported.entries[0].data)
+    // Silence where the recorded take was; the next line as recorded.
+    expect([wav.samples[0][48000], wav.samples[0][Math.round(2.5 * 48000)] / 32767]).toEqual([0, expect.closeTo(0.2, 3)])
+    // The generated voice was never fetched to stand in for it.
+    expect(audio.fetched).not.toContain(genId)
+    expect(exported.skipped).toEqual([{ cellId: "a", audioId: rec("a"), reason: expect.stringContaining("no such recording") }])
+    // …and the list names it, with no other take written in its place.
+    expect(exported.rows.filter((r) => r.lineId === "a").map((r) => [r.file, r.take, r.note])).toEqual([["", rec("a"), "the recording could not be read"]])
   })
 })
 

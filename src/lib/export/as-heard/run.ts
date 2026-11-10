@@ -14,7 +14,7 @@ import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { checkExportFormat, exportFormatOf, type ExportFormat } from "./encode"
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
-import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
+import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
@@ -94,6 +94,7 @@ export async function measureTakes(
   }
   const unreadable: SkippedClip[] = []
   const cells: CellData[] = []
+  const slotOf = new Map(unmeasured.map((u) => [`${u.cellId}\u0000${u.audioId}`, u.slot]))
   for (const cell of args.cells) {
     const ids = byCell.get(cell.id)
     if (!ids) {
@@ -102,6 +103,7 @@ export async function measureTakes(
     }
     throwIfAborted(io.signal)
     const attachments = { ...cell.attachments }
+    const failedSlots = new Set<string>()
     for (const audioId of ids) {
       const att = attachments[audioId]
       if (!att) continue
@@ -109,12 +111,42 @@ export async function measureTakes(
       if (typeof measured === "number") attachments[audioId] = { ...att, durationMs: measured }
       else {
         attachments[audioId] = { ...att, isDeleted: true }
+        failedSlots.add(slotOf.get(`${cell.id}\u0000${audioId}`) ?? RECORDING_SLOT)
         unreadable.push({ cellId: cell.id, audioId, reason: measured })
       }
     }
-    cells.push({ ...cell, attachments })
+    cells.push(withoutFailedTakes({ ...cell, attachments }, failedSlots))
   }
   return { cells, unreadable }
+}
+
+/**
+ * AQU-2488 (review, Nov 9): A TAKE THAT FAILED TO LOAD IS NEVER REPLACED BY
+ * ANOTHER RECORDING. Marking it deleted alone let the line's next pick sound
+ * in its place: on the main track the generated voice is what plays when the
+ * recorded take is gone, so a migrated take whose fetch failed went out as the
+ * line's older generated voice, under the take's name in the list. The track
+ * the take was on is emptied instead (on the main track both of its pointers),
+ * so the line is silent there, or has no file, and the take is reported by
+ * name.
+ */
+function withoutFailedTakes(cell: CellData, slots: ReadonlySet<string>): CellData {
+  if (slots.size === 0) return cell
+  let out = cell
+  for (const slot of slots) {
+    if (isDefaultTrackSlot(slot)) {
+      const { selectedAudioId: _a, selectedGeneratedVoiceAudioId: _g, ...rest } = out
+      const bySlot = { ...rest.selectedBySlot }
+      delete bySlot[RECORDING_SLOT]
+      delete bySlot[GENERATED_VOICE_SLOT]
+      out = { ...rest, ...(rest.selectedBySlot ? { selectedBySlot: bySlot } : {}) } as CellData
+    } else if (out.selectedBySlot?.[slot]) {
+      const bySlot = { ...out.selectedBySlot }
+      delete bySlot[slot]
+      out = { ...out, selectedBySlot: bySlot }
+    }
+  }
+  return out
 }
 
 /** One recording's clip, the same in the whole list and in every part. */

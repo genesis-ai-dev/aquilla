@@ -16,6 +16,7 @@ import { assembleAudioEntries, type AudioAssemblyMode } from "@/lib/export/audio
 import { MAIN, MUSIC, VOICE2, bookLine, fakeAudio, takeId, timedLine, withCutTake, withTake } from "./test-lines"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
+const MAIN_NAMED = { ...MAIN, name: "Español (M)" }
 
 async function sha(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource)
@@ -116,6 +117,70 @@ describe("WAV exports are byte for byte what they were before MP3 was merged", (
   it("every file of every shape, in three WAV formats", async () => {
     const got = await everyWav()
     expect(got).toEqual(PINNED)
+  })
+})
+
+// AQU-2488 (third review, Nov 10): WITH THE WAV BOX TICKED, BY LINE'S NAMES
+// ARE DEV'S. One project run through dev's own `exportAudioPerLine` (48cf9166a,
+// unpacked beside this tree, the same fixture, the same fake recordings) and
+// through this branch's: names in three scripts, a run of "_", a dot at a
+// name's end, an id in a name, a line nobody cast, and three tracks (one named
+// in Arabic). Every entry's name, every WAV's bytes and manifest.csv's first
+// nine columns are what dev wrote.
+const NAMES_CAST = ["José", "موسى", "Peter_ (the rock)", "Peter Jr.", null, "MARY-a89dec11-d60e-48c1-9f6e-0123456789ab"]
+const NAMES_TRACKS = [MAIN_NAMED, { ...VOICE2, id: "trk-v2", slot: "trk-v2" }, { ...VOICE2, id: "trk-ar", slot: "trk-ar", name: "مسار" }]
+function namesCells(): CellData[] {
+  return NAMES_CAST.map((_, i) => {
+    let cell = withTake(timedLine(`n${i + 1}`, i * 2, i * 2 + 1.5), { ms: 1000 })
+    if (i === 0) cell = withTake(cell, { ms: 800, slot: "trk-v2" })
+    if (i === 1) cell = withTake(cell, { ms: 600, slot: "trk-ar" })
+    return cell
+  })
+}
+const namesAudio = () =>
+  fakeAudio({
+    ...Object.fromEntries(NAMES_CAST.map((_, i) => [rec(`n${i + 1}`), { sec: 1, level: 0.1 * (i + 1) }])),
+    [rec("n1", "trk-v2")]: { sec: 0.8, level: -0.2 },
+    [rec("n2", "trk-ar")]: { sec: 0.6, level: 0.3 },
+  })
+
+/** What dev's `exportAudioPerLine` wrote for that project, WAV box ticked. */
+const DEV_NAMED: Record<string, string> = {
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0001_Jos.wav": "10bcc433c0040ebf",
+  "Voices_2/Serm_n_d_t_Ep._3._ar_L0001_Jos.wav": "7526a12372a4f6f4",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0002_unnamed.wav": "5851f63f2a0340df",
+  "unnamed/Serm_n_d_t_Ep._3._ar_L0002_unnamed.wav": "d584680a52db501e",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0003_Peter__the_rock.wav": "9d51a9105f6b497f",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0004_Peter_Jr..wav": "da43384f8f9f9a42",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0005_NO_CHARACTER.wav": "df3a00cad4064a85",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0006_MARY.wav": "d0f7bece15d1201c",
+}
+const DEV_NAMED_MANIFEST = [
+  "file,track,line,character,start,end,start_seconds,end_seconds,cell_id",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0001_Jos.wav,Español (M),1,José,00:00:00.000,00:00:01.500,0,1.5,n1",
+  "Voices_2/Serm_n_d_t_Ep._3._ar_L0001_Jos.wav,Voices 2,1,José,00:00:00.000,00:00:01.500,0,1.5,n1",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0002_unnamed.wav,Español (M),2,موسى,00:00:02.000,00:00:03.500,2,3.5,n2",
+  "unnamed/Serm_n_d_t_Ep._3._ar_L0002_unnamed.wav,مسار,2,موسى,00:00:02.000,00:00:03.500,2,3.5,n2",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0003_Peter__the_rock.wav,Español (M),3,Peter_ (the rock),00:00:04.000,00:00:05.500,4,5.5,n3",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0004_Peter_Jr..wav,Español (M),4,Peter Jr.,00:00:06.000,00:00:07.500,6,7.5,n4",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0005_NO_CHARACTER.wav,Español (M),5,(no character assigned),00:00:08.000,00:00:09.500,8,9.5,n5",
+  "Espa_ol_M/Serm_n_d_t_Ep._3._ar_L0006_MARY.wav,Español (M),6,MARY-a89dec11-d60e-48c1-9f6e-0123456789ab,00:00:10.000,00:00:11.500,10,11.5,n6",
+]
+
+describe("with the WAV box ticked, By line's names are dev's (AQU-2488, third review)", () => {
+  it("every file's and folder's name, every WAV's bytes, and the list's first nine columns", async () => {
+    const audio = namesAudio()
+    const result = await exportAudioPerLine({
+      cells: namesCells(), settings: undefined, resolveName: (cell) => NAMES_CAST[Number(cell.id.slice(1)) - 1], projectId: "p1",
+      langCode: "ar", fileBase: "Sermón d'été: Ep. 3.", timing: "source", tracks: NAMES_TRACKS, format: "wav",
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const hashes = await zipHashes(result.blob)
+    const { "manifest.csv": _manifest, ...wavs } = hashes
+    expect(wavs).toEqual(DEV_NAMED)
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const manifest = (await zip.file("manifest.csv")!.async("string")).trim().split("\n")
+    expect(manifest.map((row) => row.split(",").slice(0, 9).join(","))).toEqual(DEV_NAMED_MANIFEST)
   })
 })
 

@@ -26,13 +26,13 @@ import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
-import { MAX_ENTRY_PART_BYTES, cutMiddle, safeNamePart, utf8Bytes } from "@/lib/export/safe-names"
+import { MAX_ENTRY_PART_BYTES, cutMiddle, safeNamePart, utf8Bytes, vendorNamePart } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 // AQU-2488 / AQU-2489 (Nov 9): what each file is called, typed and titled,
 // from the format module's own description of its format.
 import { audioFileType } from "@/lib/export/audio-format"
 import { encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
-import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
+import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack, type ExportTiming } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
 
@@ -179,12 +179,35 @@ export const NOT_EXPORTED = {
   notApproved: "not approved",
   unreadable: "the recording could not be read",
   noPlace: "the line has no time and this file follows its source",
+  /** AQU-2488 (third review, Nov 10): the same, in a file that follows its
+   *  recordings: those are laid end to end from the lines that have times
+   *  (a line with none has no place among them). */
+  noPlaceFollowingRecordings: "the line has no time and following its recordings this file plays only the lines that have times",
   hidden: "the line is hidden",
 } as const
+
+/** AQU-2488 (third review, Nov 10): why a line with no time has no file, by
+ *  the timing the file is exported in. */
+export function noPlaceReason(timing: ExportTiming): string {
+  return timing === "recordings" ? NOT_EXPORTED.noPlaceFollowingRecordings : NOT_EXPORTED.noPlace
+}
+
+/** Is this the reason a line with no time has no file, in either timing? */
+export function isNoPlaceReason(note: string): boolean {
+  return note === NOT_EXPORTED.noPlace || note === NOT_EXPORTED.noPlaceFollowingRecordings
+}
 
 /** The note on a line whose sound is inside another line's file. */
 export function sharedNote(lineNumber: number): string {
   return `recorded together with line ${lineNumber}: its sound is in this file`
+}
+
+/** AQU-2488 (third review, Nov 10): …and in shared-lines.csv, where each
+ *  row names the file its line's sound is in: that line has no file of its
+ *  own, though By line used to write a copy for each such line. (No comma,
+ *  so a script that splits on commas reads it whole.) */
+export function sharedLineNote(lineNumber: number): string {
+  return `${sharedNote(lineNumber)} and it has no file of its own`
 }
 
 /** AQU-2488 (second review, Nov 9): the note on every row of a stem, a
@@ -746,26 +769,73 @@ export function clipFileStem(clip: AsHeardClip, reference: string | null, prefix
   return `${prefix}L${line}${piece}${ref}_${who}`
 }
 
+// ── The vendor's names ──────────────────────────────────────────────────────
+//
+// AQU-2488 (third review, Nov 10): WITH THE WAV BOX TICKED, BY LINE NAMES ITS
+// FILES AND FOLDERS AS IT ALWAYS DID (dev at 48cf9166a: `perLineFileName`,
+// `characterFileKey`, `trackFolderNames`), because the vendor's scripts may
+// match them against earlier deliveries. Every name part by the old rule
+// (`vendorNamePart`): plain Latin letters, digits, "_", "." and "-", the rest
+// "_" ("Sermón" → `Serm_n`, "موسى" → `unnamed`), a run of "_" kept, a dot at
+// the end kept. What still differs, only where dev's name could not be
+// unpacked on Windows: a folder named like a device ("Aux" → `_Aux`), and a
+// folder ending in a dot, which loses it.
+
+/** dev's `characterFileKey`: a line nobody cast, or a name that is only an
+ *  id, is NO_CHARACTER. */
+export function vendorCharacterPart(name: string): string {
+  const readable = stripInternalIds(name)
+  return readable.trim() === "" ? NO_CHARACTER.name : vendorNamePart(readable)
+}
+
+/** `<file>_<lang>_L0047p2_JESUS`, as dev's `perLineFileName` named it: no
+ *  reference, the character by the old rule. */
+export function vendorClipFileStem(clip: AsHeardClip, prefix = ""): string {
+  const line = String(clip.lineNumber).padStart(4, "0")
+  const piece = clip.piece != null ? `p${clip.piece}` : ""
+  return `${prefix}L${line}${piece}_${clip.original ? "ORIGINAL" : vendorCharacterPart(clip.character.name)}`
+}
+
+/** dev's `trackFolderNames`: each track's folder in the tracks' order, an
+ *  all-id name "track", told apart blind to case with `_2`, `_3`. */
+function vendorTrackFolders(trackIds: readonly string[], nameOf: (trackId: string) => string): Map<string, string> {
+  const out = new Map<string, string>()
+  const used = new Set<string>()
+  for (const id of trackIds) {
+    const readable = stripInternalIds(nameOf(id))
+    const base = readable.trim() ? vendorNamePart(readable) : "track"
+    let name = base
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}_${n}`
+    used.add(name.toLowerCase())
+    out.set(id, name)
+  }
+  return out
+}
+
 export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOptions): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io)
   const tick = progressOf(ctx, list.clips.length)
-  const claim = uniqueEntryNames()
+  // AQU-2488 (third review, Nov 10): the vendor's names keep a dot before
+  // their extension, as By line always wrote them (`Peter_Jr..wav`).
+  const claim = uniqueEntryNames({ keepStemEnds: ctx.vendorList === true })
   const entries: AsHeardEntry[] = []
   const fileOfClip = new Map<number, string>()
   const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
   // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when more than one track
   // has something in the export.
   const contributing = [...new Set(list.clips.filter((c) => !c.withheld).map((c) => c.trackId))]
-  const folders = new Map<string, string>()
+  let folders = new Map<string, string>()
   const trackName = trackNameOf(ctx)
   const files: ClipFileRecord[] = []
-  if (contributing.length > 1) {
+  const trackNameById = (trackId: string) => trackName(list.clips.find((c) => c.trackId === trackId)!)
+  if (contributing.length > 1 && ctx.vendorList) {
+    // In the tracks' own order, as dev named them.
+    const order = ctx.tracks.map((tr) => tr.id).filter((id) => contributing.includes(id))
+    folders = vendorTrackFolders([...order, ...contributing.filter((id) => !order.includes(id))], trackNameById)
+  } else if (contributing.length > 1) {
     const claimFolder = uniqueEntryNames()
-    for (const trackId of contributing) {
-      const sample = list.clips.find((c) => c.trackId === trackId)!
-      folders.set(trackId, claimFolder(fileNamePart(trackName(sample), "track")))
-    }
+    for (const trackId of contributing) folders.set(trackId, claimFolder(fileNamePart(trackNameById(trackId), "track")))
   }
 
   const clipOrder = list.clips.map((_c, i) => i)
@@ -778,7 +848,10 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       tick()
       continue
     }
-    const stem = fittedStem(clipFileStem(clip, ctx.vendorList ? null : (referenceOf.get(clip.cellId) ?? null), ctx.prefix), ctx.title)
+    const stem = fittedStem(
+      ctx.vendorList ? vendorClipFileStem(clip, ctx.prefix) : clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix),
+      ctx.title,
+    )
     const folder = folders.get(clip.trackId)
     // Where its stamp places it: on the export's clock moved to the file's;
     // in the vendor's list, where its take sits following the source, as By

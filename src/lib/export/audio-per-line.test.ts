@@ -422,7 +422,7 @@ describe("the exported folder", () => {
       ["1", "episode_es_L0001_CROWD.wav", "", "2"],
     ])
     expect((await zip.table("shared-lines.csv")).named).toEqual([
-      { line: "2", cell_id: "c2", file: "episode_es_L0001_CROWD.wav", note: "recorded together with line 1: its sound is in this file" },
+      { line: "2", cell_id: "c2", file: "episode_es_L0001_CROWD.wav", note: "recorded together with line 1: its sound is in this file and it has no file of its own" },
     ])
   })
 

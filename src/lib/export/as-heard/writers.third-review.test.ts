@@ -79,6 +79,15 @@ describe("finding 1: two episodes whose names share their first 60 bytes keep na
     for (const n of lines) expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
   })
 
+  it("with the WAV box ticked, a name too long for a disk is cut the same way, in dev's characters", async () => {
+    const series = `${"Sermón series that goes on and on ".repeat(7)}Part 2`
+    const lines = await byLine(series, "wav")
+    for (const n of lines) {
+      expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
+      expect(n).toMatch(/^Serm_n_series_[\w.-]+_Part_2_ar_L000[12]_NO_CHARACTER\.wav$/)
+    }
+  })
+
   it("the cut is on letter boundaries in any script", () => {
     const hindi = "यीशु मसीह ने कहा कि ".repeat(10).trim()
     const cut = cutMiddle(hindi, 80)
@@ -88,5 +97,70 @@ describe("finding 1: two episodes whose names share their first 60 bytes keep na
     const [start, end] = cut.split("_")
     expect(letters(start)).toEqual(whole.slice(0, letters(start).length))
     expect(letters(end)).toEqual(whole.slice(whole.length - letters(end).length))
+  })
+})
+
+describe("finding 6: with the WAV box ticked, the vendor's names are dev's, and every reason is true", () => {
+  const unzipped = async (blob: Blob) => {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const table = async (name: string) => {
+      const file = zip.file(name)
+      if (!file) return null
+      const [header, ...rows] = (await file.async("string")).trim().split("\n")
+      const cols = header.split(",")
+      return rows.map((r) => Object.fromEntries(r.split(",").map((v, i) => [cols[i], v])))
+    }
+    return { names: Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort(), table }
+  }
+
+  it("(c) a line with no time in a file that follows its recordings is not blamed on the source", async () => {
+    const { startTime: _s, endTime: _e, ...noTimes } = withTake(timedLine("b", 0, 0), { ms: 1000 })
+    const cells = [withTake(timedLine("a", 1, 2), { ms: 1000 }), noTimes as CellData]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("b")]: { sec: 1, level: 0.1 } })
+    for (const [timing, reason] of [
+      ["recordings", "the line has no time and following its recordings this file plays only the lines that have times"],
+      ["source", "the line has no time and this file follows its source"],
+    ] as const) {
+      const result = await exportAudioPerLine({
+        cells, settings: undefined, projectId: "p1", langCode: "ar", timing, tracks: [MAIN], format: "wav",
+        fetchBytes: audio.fetchBytes, decode: audio.decode,
+      })
+      expect(result.untimed).toBe(1)
+      const left = await (await unzipped(result.blob)).table("not-exported.csv")
+      expect(left!.map((r) => [r.cell_id, r.reason])).toEqual([["b", reason]])
+    }
+  })
+
+  it("only where dev's folder could not be unpacked on Windows does it differ: a device name, a dot at its end", async () => {
+    const tracks = [{ ...MAIN, name: "Aux" }, { id: "trk-v2", slot: "trk-v2", name: "Voices. 2.", layer: false }]
+    const cells = [withTake(withTake(timedLine("a", 1, 2), { ms: 1000 }), { ms: 1000, slot: "trk-v2" })]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("a", "trk-v2")]: { sec: 1, level: 0.2 } })
+    const result = await exportAudioPerLine({
+      cells, settings: undefined, projectId: "p1", langCode: "ar", fileBase: "Ep. 3.", timing: "source", tracks, format: "wav",
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    // dev: `Aux/Ep._3._ar_L0001_NO_CHARACTER.wav` and `Voices._2./…`.
+    expect((await unzipped(result.blob)).names.filter((n) => n.endsWith(".wav"))).toEqual([
+      "Voices._2/Ep._3._ar_L0001_NO_CHARACTER.wav",
+      "_Aux/Ep._3._ar_L0001_NO_CHARACTER.wav",
+    ])
+  })
+
+  it("(d) a line voiced together with another says in shared-lines.csv that it has no file of its own", async () => {
+    const shared = { type: "audio", url: "frontier-audio://shared-take.webm", slot: "recording", role: "dub", durationMs: 2000 }
+    const cells = [
+      { ...timedLine("a", 1, 2), selectedAudioId: "shared-take", attachments: { "shared-take": shared } },
+      { ...timedLine("b", 2, 3), selectedAudioId: "shared-take", attachments: { "shared-take": shared } },
+    ] as unknown as CellData[]
+    const audio = fakeAudio({ "shared-take.webm": { sec: 2, level: 0.1 } })
+    const result = await exportAudioPerLine({
+      cells, settings: undefined, projectId: "p1", langCode: "ar", timing: "source", tracks: [MAIN], format: "wav",
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await unzipped(result.blob)
+    expect(zip.names).toEqual(["ar_L0001_NO_CHARACTER.wav", "manifest.csv", "shared-lines.csv"])
+    expect((await zip.table("shared-lines.csv"))!.map((r) => r.note)).toEqual([
+      "recorded together with line 1: its sound is in this file and it has no file of its own",
+    ])
   })
 })

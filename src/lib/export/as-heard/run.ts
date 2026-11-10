@@ -18,8 +18,8 @@ import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
-  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, SHARED_LINES_NAME, hasNotExported, joinNotes, longestClosedUpStemSec, manifestCsv,
-  notExportedCsv, sharedLinesCsv, sharedNote, writeClips, writeMix, writeStems,
+  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, SHARED_LINES_NAME, hasNotExported, isNoPlaceReason, joinNotes, longestClosedUpStemSec,
+  manifestCsv, noPlaceReason, notExportedCsv, sharedLineNote, sharedLinesCsv, sharedNote, writeClips, writeMix, writeStems,
   type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestLayout, type ManifestRow, type SharedLineRow, type StemOptions,
 } from "./write"
 import { uniqueEntryNames, zipStore } from "./zip-store"
@@ -322,7 +322,8 @@ function everyRecordedLine(
     for (const line of sharedBy.get(row.lineId) ?? []) {
       const carrier = whole.clips.find((c) => c.cellId === row.lineId && !c.original && (c.coversCellIds?.includes(line.cellId) ?? true))
       if (!carrier) continue
-      const note = sharedNote(lineOf.get(row.lineId)?.lineNumber || row.line || 0)
+      const carrierNumber = lineOf.get(row.lineId)?.lineNumber || row.line || 0
+      const note = sharedNote(carrierNumber)
       // AQU-2488 (second review, Nov 9): one row per file among Clips. The
       // other lines a file holds are in its row's `also_lines`, and each has
       // its row in shared-lines.csv, so no second row of manifest.csv names
@@ -330,7 +331,7 @@ function everyRecordedLine(
       // per line, on top of itself).
       if (opts.onePerFile && row.file) {
         if (line.lineNumber) row.alsoLines = [...(row.alsoLines ?? []), line.lineNumber]
-        shared.push({ line: line.lineNumber || null, lineId: line.cellId, file: row.file, note })
+        shared.push({ line: line.lineNumber || null, lineId: line.cellId, file: row.file, note: sharedLineNote(carrierNumber) })
         continue
       }
       const approved = carrier.approved == null ? null : !(carrier.unapprovedCellIds ?? []).includes(line.cellId)
@@ -355,7 +356,7 @@ function everyRecordedLine(
       const pieces = resolveTargetPieces({ ...cell, hidden: false } as CellData, isDefaultTrackSlot(track.slot) ? undefined : track.slot)
       for (const piece of pieces) {
         if (!piece.url) continue
-        out.push(base(line, track.name, takeName(cell.id, piece.audioId), hidden ? NOT_EXPORTED.hidden : NOT_EXPORTED.noPlace))
+        out.push(base(line, track.name, takeName(cell.id, piece.audioId), hidden ? NOT_EXPORTED.hidden : noPlaceReason(whole.timing)))
       }
     }
   }
@@ -380,7 +381,7 @@ function everyRecordedLine(
  *  export's clock (no time, in a file that follows its source), on every
  *  exported track: in no file, and named in not-exported.csv. */
 export function unplacedRecordings(exported: Pick<AsHeardExport, "rows">): number {
-  return exported.rows.filter((r) => r.file === "" && r.note === NOT_EXPORTED.noPlace).length
+  return exported.rows.filter((r) => r.file === "" && isNoPlaceReason(r.note)).length
 }
 
 /** The lists of an export, as the writers handed them back. */

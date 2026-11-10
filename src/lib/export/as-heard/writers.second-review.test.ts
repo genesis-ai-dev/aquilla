@@ -356,7 +356,7 @@ describe("finding 2: By line with 'Convert every recording to WAV' ticked gives 
     expect(manifest.rows.map((r) => col(r, "also_lines"))).toEqual(["", "", "4"])
     expect(shared).toEqual({
       header: ["line", "cell_id", "file", "note"],
-      rows: [["4", "c5", "ep_en_L0003_NO_CHARACTER.wav", "recorded together with line 3: its sound is in this file"]],
+      rows: [["4", "c5", "ep_en_L0003_NO_CHARACTER.wav", "recorded together with line 3: its sound is in this file and it has no file of its own"]],
     })
   })
 
@@ -372,6 +372,6 @@ describe("finding 2: By line with 'Convert every recording to WAV' ticked gives 
     expect(col(manifest.rows[0], "source_start")).toBe("00:00:00.500")
     expect(col(manifest.rows[1], "character")).toBe("NO_CHARACTER")
     expect(new Set(manifest.rows.map((r) => r[0])).size).toBe(manifest.rows.length)
-    expect(shared?.rows).toEqual([["5", "c5", "ep_en_L0004_NO_CHARACTER.wav", "recorded together with line 4: its sound is in this file"]])
+    expect(shared?.rows).toEqual([["5", "c5", "ep_en_L0004_NO_CHARACTER.wav", "recorded together with line 4: its sound is in this file and it has no file of its own"]])
   })
 })

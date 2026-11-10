@@ -175,6 +175,58 @@ describe("marking done", () => {
     expect(screen.queryByTestId("plan-done-nudge")).toBeNull()
   })
 
+  // AQU-2498 (review, Nov 9): the pause counted text alone. In an Audio
+  // language a book with every recording approved showed "nothing left" and
+  // then, on Mark done, "Validated is at 0%"; in a Text and audio language a
+  // book with its text validated and no recording approved went straight
+  // through. It pauses on what the language delivers, and names that figure.
+  it("in an Audio language, marks a book with every recording approved done without a detour", async () => {
+    const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 40 })
+    const onPatch = vi.fn().mockResolvedValue(true)
+    render(
+      <TooltipProvider delay={0}>
+        <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
+          audioFiles={new Set(["f1"])} textFiles={new Set()}
+          onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId("plan-nothing-left")).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId("plan-mark-done"))
+    await waitFor(() => expect(onPatch).toHaveBeenCalledWith({ fileId: "f1", sectionKey: "", done: true }))
+    expect(screen.queryByTestId("plan-done-nudge")).toBeNull()
+  })
+
+  it("in an Audio language, pauses on recordings still to approve and names their share", () => {
+    const book = unit({ totalCount: 40, filledCount: 0, validatedCount: 0, audioCount: 40, audioValidatedCount: 10 })
+    const onPatch = vi.fn().mockResolvedValue(true)
+    render(
+      <TooltipProvider delay={0}>
+        <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
+          audioFiles={new Set(["f1"])} textFiles={new Set()}
+          onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
+      </TooltipProvider>,
+    )
+    fireEvent.click(screen.getByTestId("plan-mark-done"))
+    expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent("Validated is at 25%")
+    expect(onPatch).not.toHaveBeenCalled()
+  })
+
+  it("in a Text and audio language, pauses on a book whose text is validated and whose recordings are not", () => {
+    const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 0 })
+    const onPatch = vi.fn().mockResolvedValue(true)
+    render(
+      <TooltipProvider delay={0}>
+        <PlanInspector unit={book} now={NOW} canPlan showAudio projectId="p1" getToken={null} lane="" languageLabel="Tok Pisin"
+          audioFiles={new Set(["f1"])} textFiles={new Set(["f1"])}
+          onPatch={onPatch} onClose={vi.fn()} onStep={vi.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.queryByTestId("plan-nothing-left")).toBeNull()
+    fireEvent.click(screen.getByTestId("plan-mark-done"))
+    expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent("Validated is at 0%")
+    expect(onPatch).not.toHaveBeenCalled()
+  })
+
   it("lets the nudge be cancelled", () => {
     const { onPatch } = renderInspector(unit())
     fireEvent.click(screen.getByTestId("plan-mark-done"))

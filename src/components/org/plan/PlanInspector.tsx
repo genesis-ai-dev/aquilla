@@ -141,10 +141,6 @@ export function PlanInspector({
   // `usePlanStatusNote` is a hook and cannot be called conditionally.
   const noteKind = planUnitNote(unit, now, audioFiles, textFiles)?.kind ?? null
   const validatedPct = planPct(unit.validatedCount, unit.totalCount)
-  // AQU-1493: whether Mark done should pause to say the unit is short, judged
-  // on the COUNTS. A rounded percentage once read 100 on a book six cells short
-  // and let it through without a word. An empty unit still pauses, as it did.
-  const validatedShort = unit.totalCount === 0 || unit.validatedCount < unit.totalCount
   const readoutTips = usePlanReadoutTips()
   const { sections } = usePlanUnitSections({ projectId, unit, getToken, lane, version: dataVersion })
 
@@ -160,6 +156,21 @@ export function PlanInspector({
   // consult.
   const hasAudio = audioFiles ? audioFiles.has(unit.fileId) : planUnitExpectsAudio(unit)
   const shortfall = planUnitShortfall(unit, hasAudio, hasText)
+  // AQU-1493: whether Mark done should pause to say the unit is short, judged
+  // on the COUNTS. A rounded percentage once read 100 on a book six cells short
+  // and let it through without a word. An empty unit still pauses, as it did.
+  // AQU-2498 (review, Nov 9): on what the language delivers, as the "nothing
+  // left" note above the button is. Judged on the text alone, an Audio
+  // language's book with every recording approved said "Validated is at 0%",
+  // and a Text and audio language's book with no recording approved went
+  // straight through. The figure is the lowest validated share it delivers,
+  // as the bars draw them.
+  const doneShort = unit.totalCount === 0 || shortfall.worst > 0
+  const deliveredPcts = [
+    ...(hasText ? [validatedPct] : []),
+    ...(hasAudio ? [planPct(unit.audioValidatedCount, planAudioTotal(unit))] : []),
+  ]
+  const doneShortPct = deliveredPcts.length > 0 ? Math.min(...deliveredPcts) : validatedPct
   // AQU-1278: the cue sheet's cell count on a dubbing project, the unit's own
   // everywhere else. See `planAudioTotal`. The bars here are the only place it
   // is needed — the "Assigned to" block is handed its own audio gate by
@@ -658,7 +669,7 @@ export function PlanInspector({
                     cannot make, so this acknowledges the mismatch and moves on. */}
                 <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[13px] leading-relaxed"
                    data-testid="plan-done-nudge">
-                  {t("org.projectOverview.plan.doneBelowFullNudge", { validated: validatedPct })}
+                  {t("org.projectOverview.plan.doneBelowFullNudge", { validated: doneShortPct })}
                 </p>
                 <div className="flex items-center gap-2">
                   <Button size="sm" disabled={busy} data-testid="plan-mark-done-anyway" onClick={markDone}>
@@ -692,7 +703,7 @@ export function PlanInspector({
                   rowClassName="gap-2"
                 >
                   <Button size="sm" disabled={busy} data-testid="plan-mark-done"
-                    onClick={() => (validatedShort ? setConfirmingDone(true) : markDone())}>
+                    onClick={() => (doneShort ? setConfirmingDone(true) : markDone())}>
                     {t("org.projectOverview.plan.markDone")}
                   </Button>
                 </InfoLabel>

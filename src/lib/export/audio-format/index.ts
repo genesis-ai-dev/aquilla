@@ -9,7 +9,17 @@
 //                                          hits the limit cannot be finished
 //   AudioFormatError                       every refusal, with a code
 //
-// Everything else in this folder is how those are made.
+// Which browsers can write what:
+//   WAV  everywhere.
+//   MP3  everywhere. The encoder (LAME) ships with the app and is loaded the
+//        first time someone exports an MP3; the only browsers that cannot
+//        are ones with WebAssembly switched off.
+//   M4A  only where the browser has an AAC encoder of its own: Chrome and
+//        Edge on Windows, macOS and Android, and Safari 26 and later. Not in
+//        Firefox, not on Linux or ChromeOS, not in older Safari.
+//
+// Everything else in this folder is how those are made. THIRD-PARTY-NOTICES
+// says what ships with the MP3 encoder and under what licence.
 
 export {
   AUDIO_FORMATS,
@@ -21,10 +31,16 @@ export {
   type AudioFormatInfo,
   type AudioSampleRate,
   type M4aFileFormat,
+  type Mp3FileFormat,
   type WavFileFormat,
 } from "./formats"
-export { audioFormatSupport, describeAudioFormats, type DescribedAudioFormat } from "./support"
-export type { CannotWriteReason, WriteSupport } from "./m4a-writer"
+export {
+  audioFormatSupport,
+  describeAudioFormats,
+  type CannotWriteReason,
+  type DescribedAudioFormat,
+  type WriteSupport,
+} from "./support"
 export {
   maxAudioSeconds,
   openAudioEncoder,

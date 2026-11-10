@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest"
 import { AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT_ID, audioFormatById, audioFormatName, resolveAudioFormat } from "./formats"
 
 describe("AUDIO_FORMATS", () => {
-  it("lists the eight WAVs and the small format, each with a plain name, an extension and a type", () => {
+  it("lists the eight WAVs and the small formats, each with a plain name, an extension and a type", () => {
     expect(AUDIO_FORMATS.map((f) => [f.id, f.name, f.extension, f.mimeType])).toEqual([
       ["wav-16-48k-mono", "WAV, 16-bit, 48 kHz, mono", "wav", "audio/wav"],
       ["wav-16-48k-stereo", "WAV, 16-bit, 48 kHz, stereo", "wav", "audio/wav"],
@@ -16,6 +16,15 @@ describe("AUDIO_FORMATS", () => {
       ["wav-24-44k-stereo", "WAV, 24-bit, 44.1 kHz, stereo", "wav", "audio/wav"],
       ["m4a-48k-mono", "M4A (AAC), 48 kHz, mono", "m4a", "audio/mp4"],
       ["m4a-48k-stereo", "M4A (AAC), 48 kHz, stereo", "m4a", "audio/mp4"],
+      // AQU-2489 (Sam, Nov 9): MP3, which every browser can write.
+      ["mp3-64-48k-mono", "MP3, 64 kbit/s, 48 kHz, mono", "mp3", "audio/mpeg"],
+      ["mp3-96-48k-mono", "MP3, 96 kbit/s, 48 kHz, mono", "mp3", "audio/mpeg"],
+      ["mp3-128-48k-stereo", "MP3, 128 kbit/s, 48 kHz, stereo", "mp3", "audio/mpeg"],
+      ["mp3-192-48k-stereo", "MP3, 192 kbit/s, 48 kHz, stereo", "mp3", "audio/mpeg"],
+      ["mp3-64-44k-mono", "MP3, 64 kbit/s, 44.1 kHz, mono", "mp3", "audio/mpeg"],
+      ["mp3-96-44k-mono", "MP3, 96 kbit/s, 44.1 kHz, mono", "mp3", "audio/mpeg"],
+      ["mp3-128-44k-stereo", "MP3, 128 kbit/s, 44.1 kHz, stereo", "mp3", "audio/mpeg"],
+      ["mp3-192-44k-stereo", "MP3, 192 kbit/s, 44.1 kHz, stereo", "mp3", "audio/mpeg"],
     ])
   })
 
@@ -41,6 +50,12 @@ describe("AUDIO_FORMATS", () => {
       bitDepth: 24,
       sampleRate: 44100,
       channels: 2,
+    })
+    expect(resolveAudioFormat("mp3-128-44k-stereo")).toEqual({
+      container: "mp3",
+      sampleRate: 44100,
+      channels: 2,
+      bitrate: 128_000,
     })
     const own = { container: "wav", bitDepth: 16, sampleRate: 48000, channels: 2 } as const
     expect(resolveAudioFormat(own)).toBe(own)

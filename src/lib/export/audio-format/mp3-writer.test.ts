@@ -1,0 +1,394 @@
+// AQU-2489 (Sam, Nov 9): MP3 files, written with the real encoder.
+//
+// Everything here runs LAME itself (the WebAssembly the app ships, served
+// from the installed package in place of the app's server), so the bytes are
+// the ones a browser would make. Each file is read back by a reader written
+// apart from the writer (`parseMp3` in the helpers); on a Mac it is also
+// decoded by macOS's own MP3 decoder, which reads the LAME tag the way
+// players do. Nothing is ever played.
+
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
+import { WasmMediaEncoder } from "wasm-media-encoders"
+import { AUDIO_FORMATS, type Mp3FileFormat } from "./formats"
+import { maxAudioSeconds, openAudioEncoder, type AudioEncoderOptions } from "./encoder"
+import { lameLevelScale } from "./mp3-lame"
+import { mp3MaxSeconds } from "./mp3-writer"
+import { resampledLength } from "./resample"
+import type { SinkBytes } from "./sink"
+import {
+  HAS_CORE_AUDIO,
+  coreAudioDecode,
+  coreAudioInfo,
+  crc16Reference,
+  db,
+  inChunks,
+  lameFromDisk,
+  memorySink,
+  noise,
+  parseMp3,
+  rms,
+  sine,
+} from "./__test__/helpers"
+
+const lame = lameFromDisk()
+beforeEach(() => {
+  lame.fail = false
+  vi.stubGlobal("fetch", lame.fetch)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const MP3S = AUDIO_FORMATS.filter((f) => f.format.container === "mp3").map((f) => [f.id, f.format as Mp3FileFormat] as const)
+
+async function encode(id: string | Mp3FileFormat, chunks: readonly (readonly Float32Array[])[], options?: AudioEncoderOptions) {
+  const sink = memorySink()
+  const file = await openAudioEncoder(id, sink, options)
+  for (const chunk of chunks) await file.write(chunk)
+  const result = await file.close()
+  return { bytes: sink.bytes(), result, sink }
+}
+
+function zeroCrossings(samples: ArrayLike<number>, from: number, to: number): number {
+  let count = 0
+  for (let i = from + 1; i < to; i += 1) if (samples[i - 1]! < 0 && samples[i]! >= 0) count += 1
+  return count
+}
+
+function peakAt(samples: Float32Array): number {
+  let at = 0
+  for (let i = 1; i < samples.length; i += 1) if (Math.abs(samples[i]!) > Math.abs(samples[at]!)) at = i
+  return at
+}
+
+describe("an MP3 is the frames LAME made, with an Info frame in front that tells the truth about them", () => {
+  it.each(MP3S)("%s", async (_id, format) => {
+    const input = 48_000 + 12_345
+    const { bytes, result } = await encode(format, inChunks(noise(input, 4, 0.5), [4800, 777]).map((c) => [c]))
+    const samples = resampledLength(input, 48000, format.sampleRate)
+    expect(result).toEqual({ frames: samples, durationSeconds: samples / format.sampleRate, byteLength: bytes.length })
+
+    const file = parseMp3(bytes)
+    expect(file.id3).toBeNull()
+    const kbps = format.bitrate / 1000
+    for (const frame of [file.infoFrame!, ...file.audio]) {
+      expect([frame.kbps, frame.sampleRate, frame.mode === 3]).toEqual([kbps, format.sampleRate, format.channels === 1])
+    }
+    // The counts: every audio frame, and every byte from the Info frame on.
+    const audioBytes = file.audio.reduce((n, f) => n + f.size, 0)
+    expect(file.info).toMatchObject({ tag: "Xing", flags: 15, frames: file.audio.length, bytes: file.infoFrame!.size + audioBytes })
+    expect(file.infoFrame!.size + audioBytes).toBe(bytes.length)
+    // The lead-in and padding add up to the frames exactly: what a player
+    // takes off to land on the mix's first and last samples.
+    const tag = file.info!.lame!
+    expect(tag).toMatchObject({ encoder: "LAME3.100", method: 1, kbps, delay: 576, musicLength: bytes.length })
+    expect(576 + samples + tag.padding).toBe(file.audio.length * 1152)
+    // At least LAME's own end-of-stream run-out, so the last sample decodes.
+    expect(tag.padding).toBeGreaterThanOrEqual(529)
+    expect(tag.musicCrc).toBe(crc16Reference(bytes.subarray(file.infoFrame!.size)))
+    expect(tag.tagCrc).toBe(tag.tagCrcOfBytes)
+  })
+})
+
+describe("MP3: chunks in, chunks out", () => {
+  it.each(MP3S)("%s: uneven pieces, and one piece bigger than the working block, make the same file as one write", async (id) => {
+    const audio = noise(50_021, 6, 0.6)
+    const whole = await encode(id, [[audio]])
+    const pieces = await encode(id, inChunks(audio, [1, 7, 480, 20_000, 333]).map((c) => [c]))
+    expect(pieces.bytes).toEqual(whole.bytes)
+    expect(pieces.result).toEqual(whole.result)
+  })
+
+  it("an empty file is a valid file: one frame of LAME's, all of it lead-in and padding", async () => {
+    const { bytes, result } = await encode("mp3-64-48k-mono", [])
+    expect(result).toEqual({ frames: 0, durationSeconds: 0, byteLength: bytes.length })
+    const file = parseMp3(bytes)
+    expect(file.info).toMatchObject({ frames: 1, bytes: bytes.length })
+    expect(file.info!.lame).toMatchObject({ delay: 576, padding: 576 })
+  })
+
+  it("the title goes in an ID3v2.3 tag in front, and the Info frame and its counts follow it", async () => {
+    const { bytes } = await encode("mp3-128-44k-stereo", [[noise(9600)]], { title: "Episode 3 — Ishmael's story" })
+    const file = parseMp3(bytes)
+    expect(file.id3).toEqual({ size: expect.any(Number), version: 3, title: "Episode 3 — Ishmael's story" })
+    expect(file.infoFrame!.offset).toBe(file.id3!.size)
+    // The stream's byte count starts at the Info frame, without the tag.
+    expect(file.info!.bytes).toBe(bytes.length - file.id3!.size)
+    // An empty title is no tag.
+    expect(parseMp3((await encode("mp3-128-44k-stereo", [[noise(9600)]], { title: " " })).bytes).id3).toBeNull()
+  })
+
+  it("LAME is never handed more than a third of a second at a time, its memory never grows, and the sink sees a few large writes", async () => {
+    // Ten minutes of mono in ONE array, the hardest case: the working block
+    // is the only thing that keeps LAME's buffers small.
+    const seen = { largest: 0, memory: new Set<number>(), calls: 0 }
+    const real = WasmMediaEncoder.prototype.encode
+    vi.spyOn(WasmMediaEncoder.prototype, "encode").mockImplementation(function (this: WasmMediaEncoder<"audio/mpeg">, samples) {
+      seen.calls += 1
+      seen.largest = Math.max(seen.largest, samples[0]!.length)
+      const out = real.call(this, samples)
+      seen.memory.add((this as unknown as { module: { memory: WebAssembly.Memory } }).module.memory.buffer.byteLength)
+      return out
+    })
+    const writes: number[] = []
+    const sink = {
+      write(bytes: SinkBytes) {
+        writes.push(bytes.byteLength)
+      },
+      patch() {},
+    }
+    const minutes = 10
+    const file = await openAudioEncoder("mp3-64-48k-mono", sink)
+    await file.write([sine(440, 48000, 48_000 * 60 * minutes, 0.3)])
+    const { byteLength } = await file.close()
+    expect(seen.largest).toBe(16_384)
+    expect(seen.calls).toBe(Math.ceil((48_000 * 60 * minutes) / 16_384))
+    // One size of memory, from the first block to the last.
+    expect(seen.memory.size).toBe(1)
+    // About 4.8 MB in batches of a quarter of a megabyte, not thousands of
+    // small writes.
+    expect(writes.reduce((n, w) => n + w, 0)).toBe(byteLength)
+    expect(writes.length).toBeLessThan(25)
+    expect(Math.max(...writes)).toBeLessThan(256 * 1024 + 8 * 1024)
+  })
+})
+
+describe("MP3: the rules of use, as for WAV and M4A", () => {
+  const ABORTED = { name: "AudioFormatError", code: "aborted" }
+
+  function slowSink(msPerWrite: number) {
+    const inner = memorySink()
+    const sink = {
+      started: 0,
+      onWriteStart: null as ((n: number) => void) | null,
+      async write(bytes: SinkBytes) {
+        sink.started += 1
+        sink.onWriteStart?.(sink.started)
+        await new Promise((resolve) => setTimeout(resolve, msPerWrite))
+        inner.write(bytes)
+      },
+      async patch(position: number, bytes: SinkBytes) {
+        inner.patch(position, bytes)
+      },
+      bytes: inner.bytes,
+      patches: inner.patches,
+    }
+    return sink
+  }
+
+  it("three writes fired without waiting never pass as a finished file", async () => {
+    const file = await openAudioEncoder("mp3-64-48k-mono", memorySink())
+    const results = await Promise.allSettled([file.write([noise(1000, 1)]), file.write([noise(1000, 2)]), file.write([noise(1000, 3)])])
+    for (const r of results) expect(r).toMatchObject({ status: "rejected", reason: { name: "AudioFormatError", code: "bad-input" } })
+    const closed = await file.close().catch((e: unknown) => e)
+    expect(closed).toMatchObject({ code: "bad-input" })
+    expect((closed as Error).message).toMatch(/discard/)
+  })
+
+  it("abort during a long write stops it: nothing more reaches the file, and it is never finished", async () => {
+    // 192 kbit/s stereo: a batch to the sink every 11 s or so of audio.
+    const sink = slowSink(5)
+    const file = await openAudioEncoder("mp3-192-48k-stereo", sink)
+    // Writes: 1 is the Info frame, 2 the first batch of audio. Cancel then.
+    sink.onWriteStart = (n) => {
+      if (n === 2) file.abort()
+    }
+    await expect(file.write([noise(48_000 * 40, 3)])).rejects.toMatchObject(ABORTED)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(sink.started).toBe(2)
+    await expect(file.write([noise(100)])).rejects.toMatchObject(ABORTED)
+    await expect(file.close()).rejects.toMatchObject(ABORTED)
+    expect(sink.started).toBe(2)
+    // The Info frame was never filled in: nothing on the sink claims to be
+    // whole. (Stereo: the tag is 36 bytes in; its flags still say nothing.)
+    expect(sink.patches).toEqual([])
+    const head = sink.bytes()
+    expect(String.fromCharCode(...head.subarray(36, 40))).toBe("Xing")
+    expect(new DataView(head.buffer).getUint32(40)).toBe(0)
+  })
+
+  it("abort between writes: the next write and close are refused as cancelled, and nothing is sent", async () => {
+    const sink = memorySink()
+    const file = await openAudioEncoder("mp3-128-44k-stereo", sink)
+    await file.write([noise(4800)])
+    const before = sink.bytes().length
+    file.abort()
+    await expect(file.write([noise(4800)])).rejects.toMatchObject(ABORTED)
+    await expect(file.close()).rejects.toMatchObject(ABORTED)
+    expect(sink.bytes().length).toBe(before)
+    expect(sink.patches).toEqual([])
+  })
+
+  it("one very large chunk into a sink that never waits can still be cancelled part-way", async () => {
+    const sink = memorySink()
+    const file = await openAudioEncoder("mp3-64-48k-mono", sink)
+    const chunk = noise(48_000 * 180, 5)
+    setTimeout(() => file.abort(), 0)
+    await expect(file.write([chunk])).rejects.toMatchObject(ABORTED)
+    // Three minutes at 64 kbit/s would be 1.44 MB; it stopped long before.
+    expect(sink.bytes().length).toBeLessThan(720_000)
+  })
+
+  it("past the size limit, write says too large, the file cannot be finished, and the message says so", async () => {
+    const file = await openAudioEncoder("mp3-64-48k-mono", memorySink(), { sizeLimit: 4000 })
+    const refused = await (async () => {
+      for (let i = 0; i < 10; i += 1) await file.write([noise(4800, i)])
+      return file.close()
+    })().catch((e: unknown) => e)
+    expect(refused).toMatchObject({ name: "AudioFormatError", code: "too-large" })
+    expect((refused as Error).message).toMatch(/cannot be finished: discard it/)
+    await expect(file.close()).rejects.toMatchObject({ code: "bad-input" })
+  })
+
+  it("maxAudioSeconds is exact enough to trust: a file of that length fits, and a little more does not", async () => {
+    const format = MP3S.find(([id]) => id === "mp3-128-44k-stereo")![1]
+    const limit = 300_000
+    const seconds = mp3MaxSeconds(format, limit)
+    const fits = await openAudioEncoder(format, memorySink(), { sizeLimit: limit, title: "A title" })
+    await fits.write([noise(Math.floor(seconds * 48000), 2)])
+    expect((await fits.close()).byteLength).toBeLessThanOrEqual(limit)
+    // A few frames past what the bytes can hold.
+    const over = await openAudioEncoder(format, memorySink(), { sizeLimit: limit })
+    const tooLong = Math.ceil(((limit / 417 + 3) * 1152 * 48000) / 44100)
+    await expect(
+      (async () => {
+        await over.write([noise(tooLong, 2)])
+        return over.close()
+      })(),
+    ).rejects.toMatchObject({ code: "too-large" })
+    // The real limits: tens of hours for everything on offer.
+    expect(maxAudioSeconds("mp3-192-48k-stereo") / 3600).toBeGreaterThan(49)
+    expect(maxAudioSeconds("mp3-64-44k-mono") / 3600).toBeGreaterThan(149)
+  })
+
+  it("a format the encoder does not take is refused before anything is written", async () => {
+    for (const format of [
+      { container: "mp3", sampleRate: 48000, channels: 1, bitrate: 32_000 },
+      { container: "mp3", sampleRate: 48000, channels: 2, bitrate: 100_000 },
+      { container: "mp3", sampleRate: 32000, channels: 1, bitrate: 64_000 },
+    ] as const) {
+      const sink = memorySink()
+      await expect(openAudioEncoder(format as unknown as Mp3FileFormat, sink)).rejects.toMatchObject({ code: "bad-input" })
+      expect(sink.bytes().length).toBe(0)
+    }
+  })
+
+  it("where WebAssembly is switched off, the answer is 'cannot-write' and the sink is untouched", async () => {
+    vi.stubGlobal("WebAssembly", undefined)
+    const sink = memorySink()
+    await expect(openAudioEncoder("mp3-64-48k-mono", sink)).rejects.toMatchObject({ name: "AudioFormatError", code: "cannot-write" })
+    expect(sink.bytes().length).toBe(0)
+  })
+})
+
+describe("MP3: when the file cannot be written", () => {
+  function fullDiskSink(failOn: { write?: number; patch?: number }) {
+    const inner = memorySink()
+    const quota = new DOMException("The quota has been exceeded.", "QuotaExceededError")
+    let writes = 0
+    let patches = 0
+    return {
+      quota,
+      async write(bytes: SinkBytes) {
+        writes += 1
+        if (writes === failOn.write) throw quota
+        inner.write(bytes)
+      },
+      async patch(position: number, bytes: SinkBytes) {
+        patches += 1
+        if (patches === failOn.patch) throw quota
+        inner.patch(position, bytes)
+      },
+    }
+  }
+
+  it("at the first bytes, part-way, and when filling in the Info frame: 'write-failed', with the browser's error as the cause", async () => {
+    const atOpen = fullDiskSink({ write: 1 })
+    await expect(openAudioEncoder("mp3-64-48k-mono", atOpen)).rejects.toMatchObject({ code: "write-failed", cause: atOpen.quota })
+
+    // Write 2 is the first quarter-megabyte of audio: 33 s at 64 kbit/s.
+    const partWay = fullDiskSink({ write: 2 })
+    const file = await openAudioEncoder("mp3-64-48k-mono", partWay)
+    await expect(file.write([noise(48_000 * 40)])).rejects.toMatchObject({ code: "write-failed", cause: partWay.quota })
+    await expect(file.close()).rejects.toMatchObject({ code: "bad-input" })
+
+    const atClose = fullDiskSink({ patch: 1 })
+    const last = await openAudioEncoder("mp3-64-48k-mono", atClose)
+    await last.write([noise(4800)])
+    await expect(last.close()).rejects.toMatchObject({ code: "write-failed", cause: atClose.quota })
+  })
+})
+
+describe.skipIf(!HAS_CORE_AUDIO)("MP3 through macOS's own decoder (Mac only)", () => {
+  // The level is the mix's times LAME's own scale (lameLevelScale: 0.45 dB
+  // down up to 160 kbit/s, 0.26 dB at 192), and nothing else.
+  it.each(MP3S)("%s: the rate, the channels, the length to the sample, the pitch and the level", async (_id, format) => {
+    const tone = sine(1000, 48000, 48_000 * 2, 0.5)
+    const { bytes } = await encode(format, inChunks(tone, [4800, 333]).map((c) => [c]))
+    const decoded = coreAudioDecode(bytes, "mp3")
+    expect(decoded.sampleRate).toBe(format.sampleRate)
+    expect(decoded.channels.length).toBe(format.channels)
+    const rate = format.sampleRate
+    for (const channel of decoded.channels) {
+      // The mix's length exactly: the lead-in and padding are taken off.
+      expect(channel.length).toBe(rate * 2)
+      expect(Math.abs(zeroCrossings(channel, rate / 2, rate * 1.5) - 1000)).toBeLessThanOrEqual(1)
+      const level = (0.5 / Math.SQRT2) * lameLevelScale(format.bitrate / 1000)
+      expect(Math.abs(db(rms(channel, rate / 2, rate * 1.5) / level))).toBeLessThan(0.05)
+    }
+  })
+
+  it.each(MP3S)("%s: the file starts on the mix's first sample: a click lands where it was", async (_id, format) => {
+    const audio = new Float32Array(48_000)
+    audio[4800] = 0.9
+    const { bytes } = await encode(format, [[audio]])
+    const decoded = coreAudioDecode(bytes, "mp3")
+    // 4,800 at 48 kHz is 4,410 at 44.1.
+    const expected = format.sampleRate === 48000 ? 4800 : 4410
+    for (const channel of decoded.channels) expect(Math.abs(peakAt(channel) - expected)).toBeLessThanOrEqual(1)
+  })
+
+  it("the decoder reads the counts and the LAME tag: the mix's frames, 576 of lead-in, the rest padding", async () => {
+    const { bytes } = await encode("mp3-64-48k-mono", [[noise(48_000 * 3 + 7, 1, 0.4)]], { title: "Probe" })
+    const info = coreAudioInfo(bytes, "mp3")
+    const file = parseMp3(bytes)
+    expect(info).toContain(`audio ${48_000 * 3 + 7} valid frames + 576 priming + ${file.info!.lame!.padding} remainder = ${file.audio.length * 1152}`)
+    expect(info).toMatch(/1 ch,\s+48000 Hz, \.mp3/)
+    expect(info).toContain("bit rate: 64000 bits per second")
+  })
+
+  it("real two-channel input stays left and right; two channels into a mono file are averaged", async () => {
+    const low = sine(500, 48000, 48_000, 0.5)
+    const high = sine(2000, 48000, 48_000, 0.5)
+    const stereo = coreAudioDecode((await encode("mp3-128-48k-stereo", [[low, high]])).bytes, "mp3")
+    expect(Math.abs(zeroCrossings(stereo.channels[0]!, 0, 48_000) - 500)).toBeLessThanOrEqual(1)
+    expect(Math.abs(zeroCrossings(stereo.channels[1]!, 0, 48_000) - 2000)).toBeLessThanOrEqual(1)
+
+    const loud = sine(1000, 48000, 48_000, 0.6)
+    const quiet = sine(1000, 48000, 48_000, 0.2)
+    const mono = coreAudioDecode((await encode("mp3-64-48k-mono", [[loud, quiet]])).bytes, "mp3")
+    expect(mono.channels.length).toBe(1)
+    expect(Math.abs(db(rms(mono.channels[0]!, 12_000, 36_000) / ((0.4 / Math.SQRT2) * lameLevelScale(64))))).toBeLessThan(0.05)
+  })
+
+  // AQU-2489 (Sam, Nov 9): the lengths at which a frame named "Info" made
+  // Apple's reader count one frame too many (see mp3-file.ts).
+  it.each([24_000, 30_000, 48_000, 96_000])(
+    "96 kbit/s mono at 44.1 kHz, from %i samples at 48 kHz: Apple's reader takes the frame count as written",
+    async (input) => {
+      const samples = resampledLength(input, 48000, 44100)
+      const { bytes, result } = await encode("mp3-96-44k-mono", [[noise(input, 3, 0.3)]])
+      expect(result.frames).toBe(samples)
+      const info = coreAudioInfo(bytes, "mp3")
+      expect(info).toContain(`audio packets: ${parseMp3(bytes).audio.length}`)
+      expect(info).toContain(`audio ${samples} valid frames + 576 priming`)
+      expect(coreAudioDecode(bytes, "mp3").channels[0]!.length).toBe(samples)
+    },
+  )
+
+  it("an empty MP3 opens, and says it holds nothing", async () => {
+    const { bytes } = await encode("mp3-128-44k-stereo", [])
+    expect(coreAudioInfo(bytes, "mp3")).toContain("audio 0 valid frames + 576 priming + 576 remainder = 1152")
+  })
+})

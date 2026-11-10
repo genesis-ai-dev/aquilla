@@ -25,7 +25,18 @@ export interface M4aFileFormat {
   bitrate: number
 }
 
-export type AudioFileFormat = WavFileFormat | M4aFileFormat
+/** MPEG-1 Layer III at a constant bit rate: the format every player, phone,
+ *  car stereo and editing program opens. AQU-2489 (Sam, Nov 9): written by
+ *  LAME, which ships with the app, so every browser can write it. */
+export interface Mp3FileFormat {
+  container: "mp3"
+  sampleRate: AudioSampleRate
+  channels: AudioChannelCount
+  /** Bits a second, for the whole file (not per channel). Constant. */
+  bitrate: number
+}
+
+export type AudioFileFormat = WavFileFormat | M4aFileFormat | Mp3FileFormat
 
 export interface AudioFormatInfo {
   /** Stable, safe to store in a person's export preferences. */
@@ -35,8 +46,8 @@ export interface AudioFormatInfo {
    *  carry the same facts for a caller that words it through i18n instead. */
   name: string
   /** Without the dot. */
-  extension: "wav" | "m4a"
-  mimeType: "audio/wav" | "audio/mp4"
+  extension: "wav" | "m4a" | "mp3"
+  mimeType: "audio/wav" | "audio/mp4" | "audio/mpeg"
 }
 
 // AQU-2489 (Sam, Nov 9): one small format, sized for speech. 96 kbit/s mono is
@@ -48,6 +59,24 @@ export interface AudioFormatInfo {
 // other makes M4A read as "cannot write" on Windows.
 const M4A_MONO_BITRATE = 96_000
 const M4A_STEREO_BITRATE = 128_000
+
+// AQU-2489 (Sam, Nov 9): the MP3 bit rates on offer, two for each channel
+// count, the first of each pair the one to suggest:
+//   64 kbit/s mono    a voice: the usual podcast rate for speech, about
+//                     0.5 MB a minute (a 30-minute mix is ~14 MB).
+//   96 kbit/s mono    speech with music under it, kept mono (~0.7 MB a minute).
+//   128 kbit/s stereo speech with music in stereo: the usual podcast rate for
+//                     a mix, and what LAME needs to keep music clean in
+//                     joint stereo (~1 MB a minute).
+//   192 kbit/s stereo a music-led mix, for listening (~1.4 MB a minute).
+// Constant, not variable: every player counts a constant-rate MP3's length
+// and seeks in it exactly, and its size is known before it is written, so
+// maxAudioSeconds is exact. More rates than these can be written (any of 64
+// to 320 kbit/s, handed over as a format), they are just not listed.
+const MP3_BITRATES: Record<AudioChannelCount, readonly number[]> = {
+  1: [64_000, 96_000],
+  2: [128_000, 192_000],
+}
 
 function rateLabel(sampleRate: AudioSampleRate): string {
   return sampleRate === 44100 ? "44.1 kHz" : "48 kHz"
@@ -65,6 +94,9 @@ function channelLabel(channels: AudioChannelCount): string {
 export function audioFormatName(format: AudioFileFormat): string {
   if (format.container === "wav") {
     return `WAV, ${format.bitDepth}-bit, ${rateLabel(format.sampleRate)}, ${channelLabel(format.channels)}`
+  }
+  if (format.container === "mp3") {
+    return `MP3, ${format.bitrate / 1000} kbit/s, ${rateLabel(format.sampleRate)}, ${channelLabel(format.channels)}`
   }
   return `M4A (AAC), ${rateLabel(format.sampleRate)}, ${channelLabel(format.channels)}`
 }
@@ -98,11 +130,32 @@ function m4aInfo(channels: AudioChannelCount): AudioFormatInfo {
   }
 }
 
+function mp3Info(bitrate: number, sampleRate: AudioSampleRate, channels: AudioChannelCount): AudioFormatInfo {
+  const format: Mp3FileFormat = { container: "mp3", sampleRate, channels, bitrate }
+  return {
+    id: `mp3-${bitrate / 1000}-${rateId(sampleRate)}-${channelLabel(channels)}`,
+    format,
+    name: audioFormatName(format),
+    extension: "mp3",
+    mimeType: "audio/mpeg",
+  }
+}
+
+/** The MP3s, 48 kHz first like the WAVs: mono, then stereo, each with its
+ *  suggested rate first. */
+function mp3Infos(): AudioFormatInfo[] {
+  const rates: AudioSampleRate[] = [48000, 44100]
+  const channelCounts: AudioChannelCount[] = [1, 2]
+  return rates.flatMap((rate) =>
+    channelCounts.flatMap((channels) => MP3_BITRATES[channels].map((bitrate) => mp3Info(bitrate, rate, channels))),
+  )
+}
+
 /** What every joined export has been until now. First in the list. */
 export const DEFAULT_AUDIO_FORMAT_ID = "wav-16-48k-mono"
 
 /** Every format on offer, today's first, then the rest of the WAVs, then the
- *  small one. */
+ *  small ones: M4A, then MP3. */
 export const AUDIO_FORMATS: readonly AudioFormatInfo[] = [
   wavInfo(16, 48000, 1),
   wavInfo(16, 48000, 2),
@@ -114,6 +167,7 @@ export const AUDIO_FORMATS: readonly AudioFormatInfo[] = [
   wavInfo(24, 44100, 2),
   m4aInfo(1),
   m4aInfo(2),
+  ...mp3Infos(),
 ]
 
 export function audioFormatById(id: string): AudioFormatInfo | undefined {

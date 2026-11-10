@@ -22,6 +22,13 @@
 // rounded to 16-bit as they were cut, so a 24-bit file would have held 16-bit
 // audio, and an overlap was the sum of two roundings.)
 //
+// AQU-2488 (second review, Nov 9): so where two takes overlap, a 16-bit
+// sample can differ from what the old export wrote by up to 2 steps, not 1:
+// each of the two old roundings could be off by half a step, and the 16-bit
+// writer scales a negative value by 32768 and a positive one by 32767, so a
+// loud take and a loud take of the other sign, rounded apart, can land 2
+// steps from their sum rounded once. Where nothing overlaps nothing differs.
+//
 // `peakPcmBytes` and `peakStoredBytes` report what a run really held, so the
 // bound is a number the tests assert and a browser check can record.
 

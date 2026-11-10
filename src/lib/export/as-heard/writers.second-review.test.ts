@@ -10,7 +10,9 @@ import { exportAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
 import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { encodeWavPcm16, quantisePcm16 } from "@/lib/audio/wav-encode"
+import { ExportTooLongError } from "./encode"
 import { guardedLevel } from "./peak-guard"
+import { exportAsHeard } from "./run"
 import { buildAsHeardList } from "./list"
 import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withCutTake, withTake } from "./test-lines"
 import { writeClips, writeMix } from "./write"
@@ -230,5 +232,29 @@ describe("finding 8: By line, a cut take one of whose pieces fails — the zip, 
     expect(got.notExported).toHaveLength(1)
     expect(got.notExported[0]).toMatch(/the recording could not be read/)
     expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 1, skipped: 1 })
+  })
+})
+
+describe("finding 9: what the comments claim is what the export does", () => {
+  it("where two takes overlap, a sample can differ from the old two-roundings sum by 2 steps (the comment in render.ts)", async () => {
+    const [a, b] = [Math.fround(0.5704654455184937), Math.fround(-0.985214352607727)]
+    const cells = [withTake(timedLine("a", 0, 1), { ms: 1000 }), withTake(timedLine("b", 0, 1), { ms: 1000 })]
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: a }, [rec("b")]: { sec: 1, level: b } })
+    const out = await writeMix(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], name: "m" })
+    const now = (await pcm16(out.entries[0].data))[RATE / 2]
+    const before = quantisePcm16(a) + quantisePcm16(b)
+    expect(now).toBe(quantisePcm16(Math.fround(a + b)))
+    expect(Math.abs(now - before)).toBe(2)
+  })
+})
+
+describe("finding 9: an export too long for its format is refused before anything is fetched, when the stored lengths already say so", () => {
+  it("a film's 13-hour clock and a take nobody has measured: refused, and the take is never fetched to measure it", async () => {
+    const cells = [withTake(timedLine("a", 10, 12), { ms: 1000 }), withTake(timedLine("b", 20, 22), { ms: 1000, unmeasured: true })]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("b")]: { sec: 1, level: 0.1 } })
+    const job = { cells, timing: "source" as const, tracks: [MAIN], clockLengthSec: 13 * 3600, io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode } }
+    await expect(exportAsHeard(job, { shape: "mix", name: "ep" })).rejects.toThrow(ExportTooLongError)
+    expect(audio.fetched).toEqual([])
   })
 })

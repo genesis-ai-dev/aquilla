@@ -69,8 +69,14 @@ export function mimeOf(format: AudioFileFormat): AudioFormatInfo["mimeType"] {
 
 /**
  * A file this export would write is longer than its format can hold. Raised
- * BEFORE anything is fetched or written, so a person is told at once rather
- * than an hour in (`maxAudioSeconds` is the format module's own figure).
+ * before anything is written, so a person is told at once rather than an hour
+ * in (`maxAudioSeconds` is the format module's own figure).
+ *
+ * AQU-2488 (second review, Nov 9): and before anything is fetched whenever
+ * the lengths already stored are enough to say so. The one case that fetches
+ * first is a take nobody has measured: it is fetched and decoded to learn
+ * its length, and the export is checked again before a byte is written
+ * (lib/export/as-heard/run, `exportAsHeard`).
  */
 export class ExportTooLongError extends Error {
   readonly seconds: number

@@ -178,9 +178,6 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
   // A browser that cannot write the format is told so before anything is
   // fetched.
   await checkExportFormat(format, 0, { codecs })
-  const measured = await measureTakes(listArgs, io)
-  const args: AsHeardArgs = { ...listArgs, cells: measured.cells }
-  const ctx = { io, format, codecs, tracks: job.tracks, originalName }
 
   // AQU-2488 (review, Nov 9): a Mix split at chapters is ONE mix of the whole
   // file, cut where each chapter starts (`splitAsHeardList`), so music or a
@@ -188,12 +185,29 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
   // be one export per chapter, each blind to the others.
   // Lines in no part (chapter headings left out) are not in the mix at all.
   const inParts = shape.shape === "mix" && shape.parts ? new Set(shape.parts.flatMap((p) => [...p.lineIds])) : null
-  const scoped = inParts && args.cells.some((c) => !inParts.has(c.id)) && !args.lineIds ? { ...args, lineIds: inParts } : args
-  const whole = buildAsHeardList(scoped)
-  const lists: AsHeardList[] =
-    shape.shape === "mix" && shape.parts ? splitAsHeardList(whole, shape.parts.map((part) => part.lineIds)) : [whole]
-  // …and an export too long for its format before any of it is written.
-  await checkExportFormat(format, longestFileSec(lists, shape, job.tracks), { stamped: shape.shape === "clips", codecs })
+  const listsOf = (args: AsHeardArgs): { whole: AsHeardList; lists: AsHeardList[] } => {
+    const scoped = inParts && args.cells.some((c) => !inParts.has(c.id)) && !args.lineIds ? { ...args, lineIds: inParts } : args
+    const whole = buildAsHeardList(scoped)
+    return { whole, lists: shape.shape === "mix" && shape.parts ? splitAsHeardList(whole, shape.parts.map((part) => part.lineIds)) : [whole] }
+  }
+  const stamped = shape.shape === "clips"
+  // AQU-2488 (second review, Nov 9): AN EXPORT TOO LONG FOR ITS FORMAT IS
+  // REFUSED TWICE, so that nothing is fetched when the lengths already stored
+  // say so. First on those lengths, before anything is fetched: a take nobody
+  // has measured is left out of this list, so it can only be shorter than the
+  // real one, and an export it already finds too long (a film's clock, a long
+  // book) is refused with nothing fetched.
+  await checkExportFormat(format, longestFileSec(listsOf(listArgs).lists, shape, job.tracks), { stamped, codecs })
+  // A take nobody has measured is then fetched and decoded to learn its
+  // length — the one fetch that comes before the final check. It is safe:
+  // nothing is written until that check passes, and a refused export writes
+  // nothing at all.
+  const measured = await measureTakes(listArgs, io)
+  const args: AsHeardArgs = { ...listArgs, cells: measured.cells }
+  const ctx = { io, format, codecs, tracks: job.tracks, originalName }
+  const { whole, lists } = listsOf(args)
+  // …and again on the measured lengths, before any of it is written.
+  await checkExportFormat(format, longestFileSec(lists, shape, job.tracks), { stamped, codecs })
   // Every recording once: a clip that crosses a cut is in both parts, whole,
   // and is one recording to count.
   const listed = whole.clips.length

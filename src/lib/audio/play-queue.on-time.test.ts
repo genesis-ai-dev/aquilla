@@ -772,7 +772,7 @@ function withTake(cells: CellData[], id: string, patch: Record<string, unknown>)
   return cells.map((c) => {
     if (c.id !== id) return c
     const key = `audio-${id}-1700000000-main.wav`
-    const atts = c.attachments as Record<string, Record<string, unknown>>
+    const atts = c.attachments as unknown as Record<string, Record<string, unknown>>
     return { ...c, attachments: { ...atts, [key]: { ...atts[key], ...patch } } } as unknown as CellData
   })
 }
@@ -804,7 +804,7 @@ describe("review finding 1: an edit that ends the playing line early never cuts 
     lengths.set("m2", 0.5)
     const shorter = withTake(cells, "m2", { durationMs: 500 }).map((c) => {
       if (c.id !== "m2") return c
-      const atts = c.attachments as Record<string, Record<string, unknown>>
+      const atts = c.attachments as unknown as Record<string, Record<string, unknown>>
       const short = "audio-m2-1700000001-short.wav"
       return {
         ...c, selectedAudioId: short,
@@ -1106,7 +1106,7 @@ describe("review finding 6: under an original, each line's take starts with its 
 
   it("a pause left before a line's take, its original cued again at the line: the take comes in that long after its original, not after the clock", async () => {
     const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.5, 5, 2), recLine("r3", 5.5, 7.5, 2)]
-    ;(cells[1].attachments as Record<string, Record<string, unknown>>)["audio-r2-1700000000-main.wav"].recordingsOffsetMs = 500
+    ;(cells[1].attachments as unknown as Record<string, Record<string, unknown>>)["audio-r2-1700000000-main.wav"].recordingsOffsetMs = 500
     startQueue(ctxFor(cells), 0)
     await settle()
     await run(5.5)

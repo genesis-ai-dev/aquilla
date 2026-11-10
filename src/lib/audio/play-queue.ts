@@ -949,7 +949,7 @@ function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url
  * new one, like one made while the context sleeps, plays straight to the
  * output and goes into the mixer at its next pause once the context runs.
  */
-function masterInSleepingMixer(el: HTMLAudioElement | null): el is HTMLAudioElement {
+function masterInSleepingMixer(el: HTMLAudioElement | null): boolean {
   if (!el || !isMixed(el)) return false
   const ctx = peekOutputContext()
   return Boolean(ctx && ctx.state !== "running")

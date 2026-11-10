@@ -57,16 +57,41 @@ export interface Mp3FileFormat {
 
 export type AudioFileFormat = WavFileFormat | M4aFileFormat | Mp3FileFormat
 
-export interface AudioFormatInfo {
+/**
+ * AQU-2489 (review finding 3, Nov 9): what a format's file is called and
+ * typed, in one place. The exporters name, type and title files from this
+ * (for an MP3 they had used M4A's, because they took "not WAV" to mean M4A).
+ */
+export interface AudioFileType {
+  /** Without the dot. */
+  extension: "wav" | "m4a" | "mp3"
+  mimeType: "audio/wav" | "audio/mp4" | "audio/mpeg"
+  /** The format's short name for messages: "WAV", "M4A", "MP3". */
+  shortName: "WAV" | "M4A" | "MP3"
+  /** Whether the file can carry a title (the `title` option of
+   *  openAudioEncoder): an MP3's ID3 tag. */
+  canWriteTitle: boolean
+}
+
+const FILE_TYPES: Record<AudioFileFormat["container"], AudioFileType> = {
+  wav: { extension: "wav", mimeType: "audio/wav", shortName: "WAV", canWriteTitle: false },
+  m4a: { extension: "m4a", mimeType: "audio/mp4", shortName: "M4A", canWriteTitle: false },
+  mp3: { extension: "mp3", mimeType: "audio/mpeg", shortName: "MP3", canWriteTitle: true },
+}
+
+/** What a format's file is called and typed: by id, or the format itself
+ *  (one from the list or not). */
+export function audioFileType(format: AudioFileFormat | string): AudioFileType {
+  return FILE_TYPES[resolveAudioFormat(format).container]
+}
+
+export interface AudioFormatInfo extends AudioFileType {
   /** Stable, safe to store in a person's export preferences. */
   id: string
   format: AudioFileFormat
   /** Plain English, e.g. "WAV, 24-bit, 48 kHz, stereo". The fields in `format`
    *  carry the same facts for a caller that words it through i18n instead. */
   name: string
-  /** Without the dot. */
-  extension: "wav" | "m4a" | "mp3"
-  mimeType: "audio/wav" | "audio/mp4" | "audio/mpeg"
 }
 
 // AQU-2489 (Sam, Nov 9): one small format, sized for speech. 96 kbit/s mono is
@@ -126,8 +151,7 @@ function wavInfo(bitDepth: 16 | 24, sampleRate: AudioSampleRate, channels: Audio
     id: `wav-${bitDepth}-${rateId(sampleRate)}-${channelLabel(channels)}`,
     format,
     name: audioFormatName(format),
-    extension: "wav",
-    mimeType: "audio/wav",
+    ...FILE_TYPES.wav,
   }
 }
 
@@ -144,8 +168,7 @@ function m4aInfo(channels: AudioChannelCount): AudioFormatInfo {
     id: `m4a-${rateId(format.sampleRate)}-${channelLabel(channels)}`,
     format,
     name: audioFormatName(format),
-    extension: "m4a",
-    mimeType: "audio/mp4",
+    ...FILE_TYPES.m4a,
   }
 }
 
@@ -155,8 +178,7 @@ function mp3Info(bitrate: number, sampleRate: AudioSampleRate, channels: AudioCh
     id: `mp3-${bitrate / 1000}-${rateId(sampleRate)}-${channelLabel(channels)}`,
     format,
     name: audioFormatName(format),
-    extension: "mp3",
-    mimeType: "audio/mpeg",
+    ...FILE_TYPES.mp3,
   }
 }
 

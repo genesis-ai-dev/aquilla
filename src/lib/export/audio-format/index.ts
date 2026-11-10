@@ -24,10 +24,12 @@
 export {
   AUDIO_FORMATS,
   DEFAULT_AUDIO_FORMAT_ID,
+  audioFileType,
   audioFormatById,
   audioFormatName,
   type AudioChannelCount,
   type AudioFileFormat,
+  type AudioFileType,
   type AudioFormatInfo,
   type AudioSampleRate,
   type M4aFileFormat,

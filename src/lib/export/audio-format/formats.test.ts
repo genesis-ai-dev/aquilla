@@ -1,7 +1,7 @@
 // AQU-2489 (Sam, Nov 9): the list of formats the Export window can offer.
 
 import { describe, it, expect } from "vitest"
-import { AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT_ID, audioFormatById, audioFormatName, resolveAudioFormat } from "./formats"
+import { AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT_ID, audioFileType, audioFormatById, audioFormatName, resolveAudioFormat } from "./formats"
 
 describe("AUDIO_FORMATS", () => {
   it("lists the eight WAVs and the small formats, each with a plain name, an extension and a type", () => {
@@ -61,5 +61,31 @@ describe("AUDIO_FORMATS", () => {
     expect(resolveAudioFormat(own)).toBe(own)
     expect(audioFormatById("mp3")).toBeUndefined()
     expect(() => resolveAudioFormat("mp3")).toThrow(/no format/)
+  })
+})
+
+// AQU-2489 (review finding 3, Nov 9): the exporters took "not WAV" to mean
+// M4A, so an MP3 was saved as ".m4a", typed "audio/mp4" and called "M4A" in
+// errors. What a file is called and typed comes from here, for every format.
+describe("audioFileType: what a format's file is called and typed", () => {
+  it("every format on offer has all four: extension, MIME type, short name, whether a title can be written", () => {
+    for (const info of AUDIO_FORMATS) {
+      const type = audioFileType(info.format)
+      expect(type.extension).toMatch(/^[a-z0-9]+$/)
+      expect(type.mimeType).toMatch(/^audio\/[a-z0-9.+-]+$/)
+      expect(type.shortName).toMatch(/^[A-Z0-9]+$/)
+      expect(typeof type.canWriteTitle).toBe("boolean")
+      // The list's own entry says the same, and so does asking by id.
+      expect(info).toMatchObject(type)
+      expect(audioFileType(info.id)).toEqual(type)
+    }
+  })
+
+  it("WAV, M4A and MP3 each come out as themselves; only MP3 carries a title", () => {
+    expect(audioFileType("wav-24-44k-stereo")).toEqual({ extension: "wav", mimeType: "audio/wav", shortName: "WAV", canWriteTitle: false })
+    expect(audioFileType("m4a-48k-mono")).toEqual({ extension: "m4a", mimeType: "audio/mp4", shortName: "M4A", canWriteTitle: false })
+    expect(audioFileType("mp3-128-48k-stereo")).toEqual({ extension: "mp3", mimeType: "audio/mpeg", shortName: "MP3", canWriteTitle: true })
+    // A format handed over as itself, not from the list, too.
+    expect(audioFileType({ container: "mp3", sampleRate: 44100, channels: 1, bitrate: 80_000 }).extension).toBe("mp3")
   })
 })

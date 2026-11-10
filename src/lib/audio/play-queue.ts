@@ -25,7 +25,7 @@ import { audioMimeForExt } from "./mime"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
-import { clipLevelOf, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
+import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
 import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
@@ -936,6 +936,31 @@ function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url
   const level = clipLevelOf(att)
   if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), level, { unlessAsleep: true })) audio.volume = 1
   else playUnmixed(audio, level, progress.volume)
+}
+
+/**
+ * AQU-2471 (browser pass 2, Nov 9), check 7c: is this master wired into a
+ * mixer whose context is not running (an iPad after a phone call, Safari
+ * outside a tap)? Played, it plays into a context that plays nothing: silent,
+ * stuck at its place in Chromium, and with it the playhead and every take
+ * timed off it. A player once connected to a context can never be taken out
+ * of it again, so such a master is MADE AGAIN, where it was — as a line's own
+ * player is while the microphone is held (AQU-2494, useCellAudio) — and the
+ * new one, like one made while the context sleeps, plays straight to the
+ * output and goes into the mixer at its next pause once the context runs.
+ */
+function masterInSleepingMixer(el: HTMLAudioElement | null): el is HTMLAudioElement {
+  if (!el || !isMixed(el)) return false
+  const ctx = peekOutputContext()
+  return Boolean(ctx && ctx.state !== "running")
+}
+
+/** Give a context that is waking its moment before a master in it is made
+ *  again (mixer.ts, `mixerWakeWait`). True: still asleep, make it again. */
+async function masterStillAsleep(el: HTMLAudioElement): Promise<boolean> {
+  const wait = mixerWakeWait(el.currentSrc || el.src)
+  if (wait) await wait
+  return currentAudio === el && masterInSleepingMixer(el)
 }
 
 // ── Per-cell audio resolution ───────────────────────────────────────────────
@@ -3363,7 +3388,9 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   }
   // Every verse is a window into the SAME imported file, so after the first
   // one this is just a seek — no element churn at a verse boundary.
-  if (currentAudio && currentAttachmentUrl === src.url) {
+  // AQU-2471 (browser pass 2, Nov 9), 7c: …unless it is wired into a mixer
+  // whose context has gone to sleep since: then it is made again, below.
+  if (currentAudio && currentAttachmentUrl === src.url && !masterInSleepingMixer(currentAudio)) {
     const el = currentAudio
     el.currentTime = atClipSec
     if (!el.paused) progQuiet(el)
@@ -5949,7 +5976,9 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   // AQU-646 seamless fast path: the target cell shares the clip the element
   // already has open (imported media file) — adopt it in place instead of
   // disposing + recreating. No boundary hiccup; cross-cell scrubs are instant.
-  if (currentAudio && currentAttachmentUrl === playable.url) {
+  // AQU-2471 (browser pass 2, Nov 9), 7c: …not to PLAY a master wired into a
+  // mixer whose context has gone to sleep since: it is made again, below.
+  if (currentAudio && currentAttachmentUrl === playable.url && !(autoplay && masterInSleepingMixer(currentAudio))) {
     // The element seek happens AFTER adoption — hand the overlay the intended
     // position so it doesn't plan off the pre-seek clock.
     adoptCell(index, undefined, "seek", opts.atSeconds ?? masterWindowForCell(cell)?.start)
@@ -6384,6 +6413,11 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
 function syncPlayState(wantPlay: boolean): void {
   const audio = currentAudio
   if (!audio) return
+  // AQU-2471 (browser pass 2, Nov 9), 7c: made again where it was.
+  if (wantPlay && audio.paused && masterInSleepingMixer(audio)) {
+    void playAt(currentIndex, { atSeconds: audio.currentTime, autoplay: true, explicit: true })
+    return
+  }
   if (wantPlay && audio.paused) void audio.play().catch(() => { /* user-driven */ })
   else if (!wantPlay && !audio.paused) audio.pause()
 }
@@ -6554,6 +6588,18 @@ export async function resumeQueue(): Promise<void> {
         return
       }
     }
+    // AQU-2471 (browser pass 2, Nov 9), 7c: the original wired into a mixer
+    // whose context has gone to sleep since is made again where it was (the
+    // line re-entered there, so its sides still start together).
+    const original = currentAudio
+    if (slot.sourceWindow && original && original.currentTime < slot.sourceWindow.end && masterInSleepingMixer(original)) {
+      if (await masterStillAsleep(original)) {
+        disposeCurrentSourceOnly()
+        void progPlaySlot(progIndex, progress.currentTime, true, progCuedExplicit)
+        return
+      }
+      if (currentAudio !== original || progIndex < 0) return
+    }
     // Only the sides that still have audio left in this verse come back. Ask
     // the ELEMENTS, not the clock — an element's own position is the truth,
     // and a dub that has finished is already out of the pool.
@@ -6593,6 +6639,14 @@ export async function resumeQueue(): Promise<void> {
     return
   }
   if (!currentAudio) return
+  // AQU-2471 (browser pass 2, Nov 9), 7c: a master wired into a mixer whose
+  // context has gone to sleep since is made again where it was, and heard.
+  const master = currentAudio
+  if (masterInSleepingMixer(master) && (await masterStillAsleep(master))) {
+    void playAt(currentIndex, { atSeconds: master.currentTime, autoplay: true, explicit: true })
+    return
+  }
+  if (currentAudio !== master) return
   try { await currentAudio.play() } catch { /* user-driven, ignore */ }
 }
 

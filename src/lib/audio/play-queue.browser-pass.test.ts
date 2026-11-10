@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   __resetPlayerCeilingForTests,
   getDubDebugSnapshot,
+  getQueueProgress,
   getQueueState,
   pauseQueue,
   resumeQueue,
@@ -22,6 +23,7 @@ import {
   setQueueVolume,
   startExternalDubs,
   startQueue,
+  startQueueAtTime,
   stopExternalDubs,
   stopQueue,
   tickExternalDubs,
@@ -487,6 +489,55 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     expect(master().volume).toBe(1)
     await resumeQueue()
     expect(master().paused).toBe(false)
+  })
+
+  // AQU-2471 (browser pass 2, Nov 9), check 7c: a master ALREADY wired into
+  // the mixer — a click on the timeline made it while the context ran — and
+  // the context then goes to sleep (an iPad after a phone call). Play reused
+  // the same player, still in the sleeping mixer: in Chromium it sat at 0.05 s
+  // and the playhead never moved; in WebKit it ran, into a context that plays
+  // nothing.
+  for (const mode of ["dubbing", "audioFirst"] as const) {
+    it(`${mode === "dubbing" ? "following the source" : "following the recordings"}: a master already in the mixer when the context falls asleep is made again where it was, straight to the output, and heard`, async () => {
+      if (mode === "audioFirst") setQueueTimingMode("audioFirst")
+      ctx.state = "running"
+      startQueueAtTime(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 1, { play: false })
+      await waitOut()
+      const was = master()
+      expect(ctx.routed).toContain(was)
+      expect(was.paused).toBe(true)
+      ctx.state = "suspended" // a phone call: it will not wake
+      void resumeQueue()
+      await waitOut()
+      expect(was.src).toBe("") // let go: a player once in the mixer cannot leave it
+      // Made again where it was (its line's take, 1 s in, plays beside it),
+      // and nothing that plays is in the sleeping mixer.
+      const now = FakeAudio.instances.filter((a) => a.src.startsWith("blob:") && !a.paused)
+      expect(now.length).toBeGreaterThan(0)
+      expect(now.some((a) => Math.abs(a.currentTime - 1) < 0.001)).toBe(true)
+      for (const a of now) expect(ctx.routed).not.toContain(a)
+      expect(getQueueState()).toMatchObject({ kind: "playing" })
+      setQueueTimingMode("dubbing")
+    })
+  }
+
+  it("following the source, the master made again keeps the clock: the playhead runs with it, and the next take fires off it", async () => {
+    ctx.state = "running"
+    startQueueAtTime(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 4, { play: false })
+    await waitOut()
+    const was = master()
+    ctx.state = "suspended"
+    void resumeQueue()
+    await waitOut()
+    const fresh = FakeAudio.instances.find((a) => a.src.startsWith("blob:") && !a.paused && a !== was)!
+    fresh.tick(4.5)
+    await settle()
+    expect(getQueueProgress().currentTime).toBeCloseTo(4.5, 2)
+    fresh.tick(5.01)
+    await settle()
+    await waitOut()
+    // s2's take, on a player (nothing plays from memory while the context sleeps).
+    expect(pool().filter((e) => e.cellId === "s2").map((e) => e.memory)).toEqual([false])
   })
 
   it("following the recordings, a line's original plays straight to the output, and the line ends", async () => {

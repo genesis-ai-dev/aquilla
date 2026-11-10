@@ -508,6 +508,45 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     expect((await readEgressCache("p1"))?.cachedAt).toBe(t1.getTime())
   })
 
+  // AQU-2488 (review, Nov 9): a file is exported the way it plays, so its
+  // Timing choice, its film, its track list and the project's own timing
+  // setting all change its audio, and none of them moves the files projection.
+  it("rebuilds when the file's Timing, film or tracks change, or the project's timing setting", async () => {
+    const buildExport = makeBuildExport()
+    const run = (file: Partial<EgressProjectSelection["files"][number]>, audioTimingMode?: "audioFirst" | "dubbing") =>
+      runOrgEgress(
+        args({
+          options: audioOptions,
+          selections: [{ ...sel("p1", "Project One", ["f1"]), files: [{ id: "f1", name: "f1.SFM", type: "usfm", ...file }] }],
+        }),
+        makeDeps({
+          buildExport,
+          fetchAudioAttachments: async () => listing("a1"),
+          fetchSettings: async () => ({
+            version: 1, updatedAt: "2026-08-13T00:00:00Z", updatedBy: null,
+            settings: audioTimingMode ? { audioTimingMode } : {},
+          }),
+        }),
+      )
+    const fromCache = async (file: Partial<EgressProjectSelection["files"][number]>, mode?: "audioFirst" | "dubbing") =>
+      (await run(file, mode)).manifest.projects[0].fromCache
+    expect(await fromCache({})).toBe(false)
+    expect(await fromCache({})).toBe(true)
+    expect(await fromCache({ timingMode: "audioFirst" }), "the file's Timing choice").toBe(false)
+    expect(await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8" }), "its film").toBe(false)
+    expect(
+      await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8", trackOverrides: { "trk-music": { name: "Music" } } as never }),
+      "its tracks",
+    ).toBe(false)
+    expect(
+      await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8", trackOverrides: { "trk-music": { name: "Music" } } as never }, "audioFirst"),
+      "the project's timing setting",
+    ).toBe(false)
+    expect(
+      await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8", trackOverrides: { "trk-music": { name: "Music" } } as never }, "audioFirst"),
+    ).toBe(true)
+  })
+
   it("rebuilds when ttsSettings change — voice names shape audio entry names, not the files projection", async () => {
     const buildExport = makeBuildExport()
     const settingsWith = (voiceName: string): typeof fetchProjectSettings =>

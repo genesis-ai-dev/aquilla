@@ -10,8 +10,12 @@ import type { EgressOptions } from "./types"
  * per-project zip at once. Bump when an engine fix changes the bytes produced
  * for identical inputs — v2: the zero-audio fix (pre-v2 zips were assembled
  * from cells that never carried attachments, so audio modes cached empty).
+ * v3 — AQU-2488 (review, Nov 9): every audio shape is now written as Play
+ * plays the file (its own Timing, every track, every piece, new names and a
+ * manifest.csv). A zip cached before that must never be handed out again,
+ * even for a project nobody has edited since.
  */
-export const EGRESS_ENGINE_VERSION = 2
+export const EGRESS_ENGINE_VERSION = 3
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource)

@@ -8,7 +8,7 @@
 // (computeSettingsFreshness) — into the final key via combineFreshness.
 
 import type { FileSummary } from "@/lib/sync/cells-read-types"
-import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
+import { slotSelections, type AudioAttachmentOut, type FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import { canonicalJson } from "./options-hash"
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -31,10 +31,40 @@ export async function computeProjectFreshness(files: FileSummary[]): Promise<str
 }
 
 /**
- * Stable digest of the per-file audio-attachments listings. Per cell: the
- * sorted attachment set (audioId + trim window + voiceId) and both selected
- * slots — every mutation that changes exported audio (new take, take select,
- * trim, voice reassign, delete) moves it, while files-projection fields don't.
+ * AQU-2488 (review, Nov 9): every field of a take that changes the audio an
+ * export writes, now that Data egress writes each file as Play plays it: which
+ * recording, what part of it, where it sits in both timings, how loud, how it
+ * fades, which take it was cut from, which track it is on, and what the list
+ * beside the audio says about it (its name, its approvals, original or dub).
+ * The old digest held only the id, the trims and the voice, so dragging a take,
+ * raising its volume or choosing another take on an added track replayed the
+ * old mix.
+ */
+function takeDigest(a: AudioAttachmentOut): unknown {
+  return {
+    url: a.url,
+    slot: a.slot,
+    voiceId: a.voiceId ?? null,
+    durationMs: a.durationMs ?? null,
+    trimStartMs: a.trimStartMs ?? null,
+    trimEndMs: a.trimEndMs ?? null,
+    targetOffsetMs: a.targetOffsetMs ?? null,
+    recordingsOffsetMs: a.recordingsOffsetMs ?? null,
+    gainDb: a.gainDb ?? null,
+    fadeInMs: a.fadeInMs ?? null,
+    fadeOutMs: a.fadeOutMs ?? null,
+    pieceOf: a.pieceOf ?? null,
+    role: a.role ?? null,
+    label: a.label ?? null,
+    validatorCount: a.validatorCount ?? null,
+  }
+}
+
+/**
+ * Stable digest of the per-file audio-attachments listings. Per cell: every
+ * take with everything about it that shapes the export (`takeDigest`), and the
+ * chosen take on EVERY track (not only the two main pointers) — every mutation
+ * that changes exported audio moves it, while files-projection fields don't.
  */
 export async function computeAudioFreshness(
   listings: ReadonlyMap<string, FileAudioAttachmentsResponse>,
@@ -43,14 +73,12 @@ export async function computeAudioFreshness(
   for (const [fileId, listing] of listings) {
     for (const [cellId, cell] of Object.entries(listing.cells)) {
       const attachments = Object.entries(cell.attachments)
-        .map(
-          ([audioId, a]) =>
-            `${audioId},${a.trimStartMs ?? ""},${a.trimEndMs ?? ""},${a.voiceId ?? ""}`,
-        )
+        .map(([audioId, a]) => `${JSON.stringify(audioId)}=${canonicalJson(takeDigest(a))}`)
         .sort()
         .join(";")
+      const chosen = canonicalJson(slotSelections(cell))
       lines.push(
-        `${fileId}/${cellId}:${cell.selectedAudioId ?? ""}:${cell.selectedGeneratedVoiceAudioId ?? ""}:${attachments}`,
+        `${fileId}/${cellId}:${cell.selectedAudioId ?? ""}:${cell.selectedGeneratedVoiceAudioId ?? ""}:${chosen}:${attachments}`,
       )
     }
   }

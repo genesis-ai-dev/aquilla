@@ -110,6 +110,43 @@ describe("computeAudioFreshness", () => {
     expect(await computeAudioFreshness(new Map([["f1", revoiced]]))).not.toBe(base)
   })
 
+  // AQU-2488 (review, Nov 9): Data egress now writes each file as Play plays
+  // it, so everything that moves a take or changes how it sounds changes the
+  // export, and must refresh a cached one.
+  it("moves on everything that changes the audio as heard", async () => {
+    const base = await computeAudioFreshness(new Map([["f1", listing()]]))
+    const withAtt = (over: Partial<FileAudioAttachmentsResponse["cells"][string]["attachments"][string]>) => {
+      const l = listing()
+      l.cells.c1.attachments.a1 = { ...l.cells.c1.attachments.a1, ...over }
+      return computeAudioFreshness(new Map([["f1", l]]))
+    }
+    const changes: Record<string, Promise<string>> = {
+      "its id's recording (url)": withAtt({ url: "frontier-audio://a1-new.wav" }),
+      "its tail trim": withAtt({ trimEndMs: 800 }),
+      "its stored length": withAtt({ durationMs: 1200 }),
+      "its place following the source": withAtt({ targetOffsetMs: 250 }),
+      "its place following the recordings": withAtt({ recordingsOffsetMs: -300 }),
+      "its volume": withAtt({ gainDb: 3 }),
+      "its fade in": withAtt({ fadeInMs: 200 }),
+      "its fade out": withAtt({ fadeOutMs: 200 }),
+      "the take it was cut from": withAtt({ pieceOf: "a0" }),
+      "its track": withAtt({ slot: "trk-voice2" }),
+      "its name": withAtt({ label: "Take 3" }),
+      "its approvals": withAtt({ validatorCount: 1 }),
+      "being the original or a dub": withAtt({ role: "source" }),
+      "the take chosen on an added track": computeAudioFreshness(
+        new Map([["f1", listing({ selectedBySlot: { recording: "a1", "trk-voice2": "a1" } })]]),
+      ),
+    }
+    for (const [what, key] of Object.entries(changes)) {
+      expect(await key, what).not.toBe(base)
+    }
+    // A second piece of the same take is a change too.
+    const cut = listing()
+    cut.cells.c1.attachments.a2 = { ...cut.cells.c1.attachments.a1, audioId: "a2", pieceOf: "a1", trimStartMs: 500 }
+    expect(await computeAudioFreshness(new Map([["f1", cut]]))).not.toBe(base)
+  })
+
   it("is stable across file/cell iteration order", async () => {
     const a = new Map([
       ["f1", listing()],

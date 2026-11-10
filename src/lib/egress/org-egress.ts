@@ -192,6 +192,19 @@ async function runWithPacker(
         targetLanes: settings?.settings.targetLanes ?? null,
         sourceLanguage: selection.sourceLanguage,
         targetLanguage: selection.targetLanguage,
+        // AQU-2488 (review, Nov 9): how each file plays decides its audio —
+        // its own Timing choice, its film, its track list — and so does the
+        // project's old project-wide timing for a file that never chose. None
+        // of them moves the files projection.
+        audioTimingMode: settings?.settings.audioTimingMode ?? null,
+        files: [...selection.files]
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .map((f) => ({
+            id: f.id,
+            timingMode: f.timingMode ?? null,
+            coreMediaUrl: f.coreMediaUrl ?? null,
+            trackOverrides: f.trackOverrides ?? null,
+          })),
       })
 
       // Audio-attachments listings BEFORE the cache probe: audio mutations

@@ -76,6 +76,23 @@ describe("computeOptionsHash", () => {
     expect(EGRESS_ENGINE_VERSION).toBeGreaterThanOrEqual(2)
   })
 
+  // AQU-2488 (review, Nov 9): every audio shape changed with the export that
+  // is what Play plays (names, manifest.csv, the file as heard). A zip cached
+  // by the engine before it must never be replayed, whether or not its
+  // project changed since.
+  it("never replays a zip cached before the as-heard exports (engine v2)", async () => {
+    const { useCache: _useCache, audioFormat: _audioFormat, ...rest } = baseOptions
+    const v2Hash = await sha256Hex(
+      canonicalJson({
+        engineVersion: 2,
+        options: { ...rest, lanes: [...rest.lanes].sort() },
+        fileIds: [...fileIds].sort(),
+      }),
+    )
+    expect(await computeOptionsHash(baseOptions, fileIds)).not.toBe(v2Hash)
+    expect(EGRESS_ENGINE_VERSION).toBeGreaterThanOrEqual(3)
+  })
+
   // AQU-1575: WAV changes the bytes only for separate clips — every other
   // mode already writes WAV. Options saved before the field existed, an
   // explicit "original", and WAV on those modes must all keep their keys.

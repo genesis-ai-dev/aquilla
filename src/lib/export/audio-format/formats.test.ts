@@ -1,6 +1,9 @@
 // AQU-2489 (Sam, Nov 9): the list of formats the Export window can offer.
 
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, it, expect } from "vitest"
+import { lameLevelScale } from "./mp3-lame"
 import { AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT_ID, audioFileType, audioFormatById, audioFormatName, resolveAudioFormat } from "./formats"
 
 describe("AUDIO_FORMATS", () => {
@@ -87,5 +90,34 @@ describe("audioFileType: what a format's file is called and typed", () => {
     expect(audioFileType("mp3-128-48k-stereo")).toEqual({ extension: "mp3", mimeType: "audio/mpeg", shortName: "MP3", canWriteTitle: true })
     // A format handed over as itself, not from the list, too.
     expect(audioFileType({ container: "mp3", sampleRate: 44100, channels: 1, bitrate: 80_000 }).extension).toBe("mp3")
+  })
+})
+
+// AQU-2489 (review finding 6, Nov 9): an MP3 is a little quieter than the WAV
+// of the same mix (LAME's own headroom, kept on purpose). The Export window
+// says so in the MP3 rows' (i), from here.
+describe("what the Export window's (i) says about a format", () => {
+  const LEVEL = "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player."
+  const dbDown = (kbps: number) => Math.round(-20 * Math.log10(lameLevelScale(kbps)) * 100) / 100
+
+  it("every MP3 row says it is slightly quieter, and gives the exact figure LAME's scale makes", () => {
+    for (const info of AUDIO_FORMATS.filter((f) => f.format.container === "mp3")) {
+      expect(info.notes).toContain(LEVEL)
+      const kbps = (info.format.container === "mp3" ? info.format.bitrate : 0) / 1000
+      expect(info.levelDb).toBe(-dbDown(kbps))
+    }
+  })
+
+  it("the doc comment beside the formats states the same figures", () => {
+    const source = readFileSync(join(__dirname, "formats.ts"), "utf8")
+    expect(source).toContain(`${dbDown(128).toFixed(2)} dB`)
+    expect(source).toContain(`${dbDown(192).toFixed(2)} dB`)
+  })
+
+  it("WAV says nothing of the kind, and carries no level figure", () => {
+    for (const info of AUDIO_FORMATS.filter((f) => f.format.container === "wav")) {
+      expect(info.notes).toEqual([])
+      expect(info.levelDb).toBeUndefined()
+    }
   })
 })

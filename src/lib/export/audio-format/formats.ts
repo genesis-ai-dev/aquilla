@@ -4,6 +4,8 @@
 // is the list of what it can be instead, as plain data, so the Export window
 // can offer a choice without knowing how any of it is written.
 
+import { lameLevelScale } from "./mp3-lame"
+
 /** The app decodes everything at 48 kHz (`TARGET_RATE` in decode-mono.ts);
  *  44.1 kHz is made from it by the resampler. */
 export type AudioSampleRate = 44100 | 48000
@@ -92,6 +94,13 @@ export interface AudioFormatInfo extends AudioFileType {
   /** Plain English, e.g. "WAV, 24-bit, 48 kHz, stereo". The fields in `format`
    *  carry the same facts for a caller that words it through i18n instead. */
   name: string
+  /** Short plain sentences for the Export window's (i) on this row, to show
+   *  as they are (or as English keys to word through i18n). Empty when there
+   *  is nothing a person needs to know. */
+  notes: readonly string[]
+  /** MP3 only: how much quieter than the WAV of the same mix the file comes
+   *  out, in dB (negative). LAME's own headroom; see MP3_LEVEL_NOTE. */
+  levelDb?: number
 }
 
 // AQU-2489 (Sam, Nov 9): one small format, sized for speech. 96 kbit/s mono is
@@ -145,6 +154,24 @@ export function audioFormatName(format: AudioFileFormat): string {
   return `M4A (AAC), ${rateLabel(format.sampleRate)}, ${channelLabel(format.channels)}`
 }
 
+/**
+ * AQU-2489 (review finding 6, Nov 9; kept as LAME makes it, the
+ * coordinator's call): an MP3 comes out a little quieter than the WAV of the
+ * same mix, 0.45 dB up to 160 kbit/s (so at 64, 96 and 128) and 0.26 dB at
+ * 192. LAME scales a constant-bit-rate file down by that much so that
+ * decoding cannot overshoot into clipping (lameLevelScale in mp3-lame.ts;
+ * every program that uses LAME does the same). Taking it away would make a
+ * mix that peaks near full scale clip in players. Anyone checking loudness
+ * should know: a mix that measures -16 LUFS as WAV measures about -16.45 as
+ * a 128 kbit/s MP3. The sentence for the MP3 rows' (i):
+ */
+export const MP3_LEVEL_NOTE = "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player."
+
+/** `levelDb` for an MP3 at this bit rate: LAME's scale, in dB to 0.01. */
+function mp3LevelDb(bitrate: number): number {
+  return Math.round(20 * Math.log10(lameLevelScale(bitrate / 1000)) * 100) / 100
+}
+
 function wavInfo(bitDepth: 16 | 24, sampleRate: AudioSampleRate, channels: AudioChannelCount): AudioFormatInfo {
   const format: WavFileFormat = { container: "wav", bitDepth, sampleRate, channels }
   return {
@@ -152,6 +179,7 @@ function wavInfo(bitDepth: 16 | 24, sampleRate: AudioSampleRate, channels: Audio
     format,
     name: audioFormatName(format),
     ...FILE_TYPES.wav,
+    notes: [],
   }
 }
 
@@ -169,6 +197,7 @@ function m4aInfo(channels: AudioChannelCount): AudioFormatInfo {
     format,
     name: audioFormatName(format),
     ...FILE_TYPES.m4a,
+    notes: [],
   }
 }
 
@@ -179,6 +208,8 @@ function mp3Info(bitrate: number, sampleRate: AudioSampleRate, channels: AudioCh
     format,
     name: audioFormatName(format),
     ...FILE_TYPES.mp3,
+    notes: [MP3_LEVEL_NOTE],
+    levelDb: mp3LevelDb(bitrate),
   }
 }
 

@@ -38,10 +38,12 @@ import { scriptureLines, scriptureNaming } from "./scripture-line-names"
 import { lineNumbersOf } from "./audio-line-labels"
 import { asHeardTracksFromCells, buildAsHeardList, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import { throwIfAborted, type SkippedClip } from "./as-heard/render"
-import { exportAsHeard, inPlainWords, listEntries, measureJob, partCarrierOf, reportOf, type AsHeardJob, type AsHeardReport, type MeasuredTakes } from "./as-heard/run"
-import { fileTitlePart, withoutPathParts, type ClipFileRecord } from "./as-heard/write"
+import { exportAsHeard, inPlainWords, listEntries, measureJob, partCarrierOf, reportOf, type AsHeardExport, type AsHeardJob, type AsHeardReport, type MeasuredTakes } from "./as-heard/run"
+import { fileTitlePart, withoutPathParts, type AsHeardEntry, type ClipFileRecord } from "./as-heard/write"
+import { uniqueEntryNames } from "./as-heard/zip-store"
 import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
 import { blobZipSink, ZipStreamWriter, type ZipSink } from "./zip-stream"
+import { sessionFiles, type SessionLine } from "./session-files"
 
 /**
  * AQU-1575: what each take becomes in the zip. "original" copies a recording
@@ -86,6 +88,11 @@ export interface ExportPerLineArgs {
   approvalsNeeded?: number
   /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
   audioFormat?: ExportFormat
+  /** AQU-2502 (Sam, Nov 9): session files for studios, in a `session/`
+   *  folder beside the clips: a REAPER project, the XML Premiere Pro and
+   *  DaVinci Resolve open, and Audacity labels (lib/export/session-files).
+   *  Absent or off: the zip is exactly what it was before they existed. */
+  sessionFiles?: boolean
   signal?: AbortSignal
   /**
    * AQU-2838: export only these lines (one part of a split export). Lines
@@ -165,12 +172,18 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: Expo
     // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
     // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
     // time stamp are the same; only how each take is written differs.
+    // AQU-2502: every name already in the zip, so the session folder's are
+    // named among them.
+    const written: string[] = []
     const exported = await exportAsHeard(
       jobOf(args),
       {
         shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture,
         onlyLineIds: args.onlyCells,
-        onEntry: (entry) => zip.add(entry.name, entry.data),
+        onEntry: (entry) => {
+          written.push(entry.name)
+          return zip.add(entry.name, entry.data)
+        },
       },
     )
     const files = exported.entries.length + (exported.streamed ?? 0)
@@ -182,7 +195,16 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: Expo
       await zip.abort()
     } else {
       // The lists beside the audio, last: they describe every file above.
-      for (const entry of listEntries(exported)) await zip.add(entry.name, entry.data)
+      const lists = listEntries(exported)
+      for (const entry of lists) await zip.add(entry.name, entry.data)
+      // AQU-2502: the session folder goes after everything else in the zip,
+      // and only when asked for and there is a clip to place; otherwise the
+      // zip is made exactly as it always was.
+      if (args.sessionFiles) {
+        const taken = [...written, ...exported.entries.map((e) => e.name), ...lists.map((e) => e.name)]
+        const name = `${fileStem || "Aquilla export"} (${args.langCode})`
+        for (const entry of sessionEntries(exported, args.tracks ?? asHeardTracksFromCells(args.cells), name, prefix, taken)) await zip.add(entry.name, entry.data)
+      }
       blob = await zip.finish()
     }
     // On every exported track (AQU-2488, review, Nov 9).
@@ -415,4 +437,34 @@ export async function exportAudioPerLineInParts(
     told.push(await onePart(i, part))
   }
   return { ...mergePerLineResults(told), delivered }
+}
+
+/**
+ * AQU-2502: the session folder's entries for a Clips export, named among
+ * everything already in the zip (`taken`: the audio and the lists), through
+ * the export's own `uniqueEntryNames`. Each file's lines come from the list:
+ * its own, and any voiced together with it on one recording (whose rows name
+ * its file).
+ */
+function sessionEntries(exported: AsHeardExport, tracks: readonly AsHeardTrack[], name: string, prefix: string, taken: readonly string[]): AsHeardEntry[] {
+  const files = exported.files ?? []
+  if (files.length === 0) return []
+  const linesOf = new Map<string, SessionLine[]>()
+  for (const row of exported.rows) {
+    if (!row.file) continue
+    const lines = linesOf.get(row.file) ?? []
+    lines.push({ lineNumber: row.line, character: row.character, reference: row.reference, piece: row.piece })
+    linesOf.set(row.file, lines)
+  }
+  const claim = uniqueEntryNames()
+  for (const entryName of taken) claim(entryName)
+  const clips = files.map((file) => ({
+    ...file,
+    // The original's row names no character; its file says ORIGINAL.
+    lines: linesOf.get(file.path)?.map((line) => ({ ...line, character: line.character || file.character })),
+  }))
+  return sessionFiles({ name, prefix, clips, tracks, totalSec: exported.totalSec }, claim).map((file) => ({
+    name: file.name,
+    data: new Blob([file.text], { type: file.name.endsWith(".xml") ? "application/xml" : "text/plain;charset=utf-8" }),
+  }))
 }

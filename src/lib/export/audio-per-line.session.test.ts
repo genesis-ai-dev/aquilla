@@ -87,4 +87,119 @@ describe("with the session tick off, the zip is what it always was", () => {
     const result = await exportAudioPerLine({ ...base, ...episode(), format: "wav" })
     expect(await sha256(result.blob)).toBe(BEFORE.wav)
   })
+
+  it("and the tick passed as off is the same as no tick", async () => {
+    const result = await exportAudioPerLine({ ...base, ...episode(), sessionFiles: false })
+    expect(await sha256(result.blob)).toBe(BEFORE.original)
+  })
+})
+
+async function unzip(blob: Blob) {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir)
+  return { zip, names, text: (name: string) => zip.file(name)!.async("string"), bytes: (name: string) => zip.file(name)!.async("uint8array") }
+}
+
+/** Resolve `rel` from the zip folder `from`, as a program does from the
+ *  session file's own folder. */
+function resolveFrom(from: string, rel: string): string {
+  const parts = from.split("/").filter(Boolean)
+  for (const p of rel.split("/")) {
+    if (p === "..") parts.pop()
+    else if (p !== ".") parts.push(p)
+  }
+  return parts.join("/")
+}
+
+describe("with the session tick on", () => {
+  it("adds a session folder, and leaves every other file in the zip exactly as it was", async () => {
+    const off = await unzip((await exportAudioPerLine({ ...base, ...episode() })).blob)
+    const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
+    expect(on.names.filter((n) => n.startsWith("session/"))).toEqual([
+      "session/README.txt",
+      "session/MAT_ar_session.rpp",
+      "session/MAT_ar_session.xml",
+      "session/MAT_ar_Target_audio_labels.txt",
+      "session/MAT_ar_Voices_2_labels.txt",
+    ])
+    expect(on.names.filter((n) => !n.startsWith("session/"))).toEqual(off.names)
+    for (const name of off.names) expect(await on.bytes(name)).toEqual(await off.bytes(name))
+  })
+
+  it("points every REAPER item and every XML clip at a file that is in the zip, from the session folder", async () => {
+    const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
+    const audio = on.names.filter((n) => !n.startsWith("session/") && !n.endsWith(".csv"))
+    const rpp = await on.text("session/MAT_ar_session.rpp")
+    const files = [...rpp.matchAll(/FILE "([^"]+)"/g)].map((m) => resolveFrom("session", m[1]))
+    expect([...files].sort()).toEqual([...audio].sort())
+    const xml = await on.text("session/MAT_ar_session.xml")
+    const urls = [...xml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => resolveFrom("session", decodeURIComponent(m[1])))
+    expect([...urls].sort()).toEqual([...audio].sort())
+  })
+
+  it("places each clip at its time on the export's clock", async () => {
+    const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
+    const rpp = await on.text("session/MAT_ar_session.rpp")
+    const placed = [...rpp.matchAll(/POSITION (\S+)\n\s+LENGTH (\S+)[\s\S]*?FILE "([^"]+)"/g)].map((m) => [m[3].replace(/^.*\//, ""), m[1], m[2]])
+    expect(placed).toEqual([
+      ["MAT_ar_L0001_JHN_6_5_موسى.webm", "1", "2"],
+      ["MAT_ar_L0002p1_JESUS.wav", "4", "1.5"],
+      ["MAT_ar_L0002p2_JESUS.wav", "8", "2"],
+      ["MAT_ar_L0003_JESUS.wav", "9", "2"],
+      ["MAT_ar_L0004_PETER_ROCK.wav", "12.5", "1.5"],
+      ["MAT_ar_L0005_CROWD.webm", "15", "2"],
+      ["MAT_ar_L0004_PETER_ROCK.webm", "12", "1.5"],
+    ])
+  })
+
+  it("names the lines voiced together on one recording in its label", async () => {
+    const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
+    expect(await on.text("session/MAT_ar_Target_audio_labels.txt")).toContain("15.000000\t17.000000\tL0005 - CROWD + L0006 - CROWD\n")
+  })
+
+  it("keeps the real names, quotes and all, where the file names had to change them", async () => {
+    const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
+    const labels = await on.text("session/MAT_ar_Target_audio_labels.txt")
+    expect(labels).toContain("1.000000\t3.000000\tL0001 - موسى - JHN 6:5\n")
+    expect(labels).toContain('\tL0004 - PETER & "ROCK"\n')
+  })
+
+  it("adds no volume or fades for a take that has them: its file was written with them", async () => {
+    const result = await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })
+    // The take with +3 dB and fades is not copied: it is written at its level.
+    expect(result.clipFiles.find((f) => f.path.endsWith("L0003_JESUS.wav"))!.copied).toBe(false)
+    const rpp = await (await unzip(result.blob)).text("session/MAT_ar_session.rpp")
+    const item = rpp.slice(rpp.indexOf("POSITION 9\n"), rpp.indexOf("L0003_JESUS.wav"))
+    expect(item).toContain("VOLPAN 1 0 1 -1")
+    expect(item).toContain("FADEIN 1 0 0 1 0 0 0")
+  })
+
+  it("leaves a compressed recording copied as saved to the program to read", async () => {
+    const result = await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })
+    const webm = result.clipFiles.find((f) => f.path.endsWith("L0001_JHN_6_5_موسى.webm"))!
+    expect([webm.copied, webm.sampleRate, webm.channels]).toEqual([true, null, null])
+    const zip = await unzip(result.blob)
+    const rpp = await zip.text("session/MAT_ar_session.rpp")
+    expect(rpp).toMatch(/<SOURCE VIDEO\n\s+FILE "\.\.\/Target_audio\/MAT_ar_L0001_JHN_6_5_موسى\.webm"/)
+    const xml = await zip.text("session/MAT_ar_session.xml")
+    const clipitem = xml.slice(xml.indexOf("<name>MAT_ar_L0001_JHN_6_5_موسى</name>"), xml.indexOf("</clipitem>"))
+    expect(clipitem).not.toContain("<channelcount>")
+    expect(clipitem).not.toContain("<samplerate>")
+  })
+
+  it("writes no session folder when the export has no clips", async () => {
+    const result = await exportAudioPerLine({ ...base, cells: [timedLine("c1", 1, 2)], tracks: [MAIN], sessionFiles: true, fetchBytes: async () => new Uint8Array(), decode: async () => new Float32Array() })
+    expect(result.files).toBe(0)
+    const zip = await unzip(result.blob)
+    expect(zip.names.some((n) => n.startsWith("session/"))).toBe(false)
+  })
+
+  it("writes the folder flat beside a flat export: one track, no track folders", async () => {
+    const cells = [withTake(timedLine("c1", 1, 3), { ms: 2000 })]
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.1 } })
+    const result = await exportAudioPerLine({ ...base, cells, tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode, sessionFiles: true })
+    const zip = await unzip(result.blob)
+    expect(zip.names).toEqual(["MAT_ar_L0001_NO_CHARACTER.webm", "manifest.csv", "session/README.txt", "session/MAT_ar_session.rpp", "session/MAT_ar_session.xml", "session/MAT_ar_Target_audio_labels.txt"])
+    expect(await zip.text("session/MAT_ar_session.rpp")).toContain('FILE "../MAT_ar_L0001_NO_CHARACTER.webm"')
+  })
 })

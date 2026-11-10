@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { asHeardCharacterOf, characterFileKey, previewAudioByCharacter, type ResolveCharacterName } from "./audio-by-character"
+import { asHeardCharacterOf, previewAudioByCharacter, type ResolveCharacterName } from "./audio-by-character"
 import { buildAsHeardList, type AsHeardClip } from "./as-heard/list"
 import { MAIN } from "./as-heard/test-lines"
 import type { CellData } from "@/hooks/useCells"
@@ -311,13 +311,6 @@ describe("lines nobody has cast", () => {
     // (the preview above keeps its sentence, which is for reading on screen).
     expect(groups[0].name).toBe("NO_CHARACTER")
     expect(groups[0].clips).toHaveLength(2)
-  })
-
-  it("names the delivered track NO_CHARACTER, not the sanitised sentence", () => {
-    // `characterKey("(no character assigned)")` would give
-    // `no_character_assigned` — a mouthful in a folder of forty tracks.
-    expect(characterFileKey("(no character assigned)")).toBe("NO_CHARACTER")
-    expect(characterFileKey("NICODEMUS")).toBe("NICODEMUS")
   })
 })
 

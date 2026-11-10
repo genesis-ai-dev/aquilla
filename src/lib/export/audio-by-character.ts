@@ -24,7 +24,7 @@ import { isInternalIdName, stripInternalIds } from "./internal-id-names"
 import { defaultTrackTakeId } from "./audio-validation-scope"
 import { NO_CHARACTER, asHeardTracksFromCells, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
-import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
+import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
 import { fileNamePart } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
@@ -217,28 +217,6 @@ export function previewAudioByCharacter(
   })
 }
 
-/** Filesystem-safe character key (mirrors codex-editor's sanitization). */
-export function characterKey(name: string): string {
-  return name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "unnamed"
-}
-
-/**
- * The file-name segment for a character, given the name shown on screen.
- *
- * Only differs from `characterKey` for the uncast lines, whose display label
- * would otherwise sanitise into `_no_character_assigned_` → a long, ugly
- * mouthful in a folder of forty tracks. `NO_CHARACTER` reads beside `JESUS`.
- */
-export function characterFileKey(name: string): string {
-  if (name === UNNAMED_CHARACTER_LABEL) return UNNAMED_CHARACTER_KEY
-  // AQU-1461: an id that rode in on part of a name loses the id and keeps the
-  // rest; a name that is nothing BUT an id has no readable part, so it lands on
-  // the same key as an uncast line rather than on `characterKey`'s "unnamed",
-  // which would read as a deliberate cast member called "unnamed".
-  const readable = stripInternalIds(name)
-  return readable.trim() === "" ? UNNAMED_CHARACTER_KEY : characterKey(readable)
-}
-
 /**
  * AQU-2488: a line's character as the list of what plays when carries it. A
  * line nobody cast is ONE word everywhere — in every file name and in every
@@ -324,10 +302,9 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
     },
     { shape: "stems", by: "character", prefix },
   )
-  const list = exported.lists[0]
-  // A line with no place on the clock that holds a take: said, not swallowed.
-  const byId = new Map(args.cells.map((c) => [c.id, c]))
-  const untimed = list.lines.filter((l) => l.state === "no-place" && defaultTrackTakeId(byId.get(l.cellId) ?? {}) != null).length
+  // A line with no place on the clock that holds a take: said, not swallowed
+  // (on every exported track: AQU-2488, review, Nov 9).
+  const untimed = unplacedRecordings(exported)
   return {
     blob: await bundleAsHeard(exported, { signal: args.signal }),
     characters: exported.entries.length,

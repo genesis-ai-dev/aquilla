@@ -4531,7 +4531,6 @@ export const hi: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} रिकॉर्डिंग का समय नहीं और वह रखी नहीं जा सकती।","other":"{count} रिकॉर्डिंग का समय नहीं और वे रखी नहीं जा सकतीं।"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "ऑडियो",
   "importExport.dialog.audioShapeGroupAriaLabel": "ऑडियो निर्यात आकार",
-  "importExport.dialog.audioAddedTracksNote": "केवल मुख्य Target ऑडियो ट्रैक शामिल है। जो ट्रैक आपने जोड़े उन्हें पाने के लिए पंक्ति के अनुसार निर्यात करें।",
   "importExport.dialog.exportAudio": "ऑडियो निर्यात करें",
   "importExport.dialog.srtExportSectionTitle": "SRT निर्यात",
   "importExport.dialog.vttExportSectionTitle": "VTT निर्यात",

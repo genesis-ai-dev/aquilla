@@ -152,7 +152,8 @@ describe("a file whose recordings are ONLY on an added track", () => {
   })
 
   // The preview says who is recorded, and a line recorded on an added voice
-  // track is recorded: its take is in that character's stem.
+  // track is recorded: its take is in a stem of its own, named for the
+  // character and the track (AQU-2488, review, Nov 9).
   it("counts the line as recorded in the by-character preview", () => {
     render(<ExportDialog {...props} />)
     openAudioCard()

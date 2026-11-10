@@ -4640,7 +4640,6 @@ export const am: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} ቀረጻ ጊዜ የለውም እና ሊቀመጥ አይችልም።","other":"{count} ቀረጻዎች ጊዜ የላቸውም እና ሊቀመጡ አይችሉም።"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "ድምጽ",
   "importExport.dialog.audioShapeGroupAriaLabel": "የድምጽ ወጪ ቅርጽ",
-  "importExport.dialog.audioAddedTracksNote": "ዋናው Target audio ትራክ ብቻ ተካትቷል። የጨመሯቸውን ትራኮች ለማግኘት በመስመር ያውጡ።",
   "importExport.dialog.exportAudio": "ድምጽ ያውጡ",
   "importExport.dialog.srtExportSectionTitle": "የSRT ወጪ",
   "importExport.dialog.vttExportSectionTitle": "የVTT ወጪ",

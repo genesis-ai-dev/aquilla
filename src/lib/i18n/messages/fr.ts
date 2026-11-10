@@ -3950,7 +3950,6 @@ export const fr: Catalog = {
   "importExport.dialog.unrecordedCharacterCount": {"forms":{"one":"{count} personnage sans rien d'enregistré pour l'instant","many":"{count} personnages sans rien d'enregistré pour l'instant","other":"{count} personnages sans rien d'enregistré pour l'instant"},"countVar":"count"},
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} enregistrement n'a pas de synchronisation et ne peut pas être placé.","many":"{count} enregistrements n'ont pas de synchronisation et ne peuvent pas être placés.","other":"{count} enregistrements n'ont pas de synchronisation et ne peuvent pas être placés."},"countVar":"count"},
   "importExport.dialog.audioShapeGroupAriaLabel": "Forme de l'exportation audio",
-  "importExport.dialog.audioAddedTracksNote": "Seule la piste audio Cible principale est incluse. Exportez par réplique pour obtenir les pistes que vous avez ajoutées.",
   "importExport.dialog.exportAudio": "Exporter l'audio",
   "importExport.dialog.srtExportSectionTitle": "Exportation SRT",
   "importExport.dialog.vttExportSectionTitle": "Exportation VTT",

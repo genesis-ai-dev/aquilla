@@ -31,8 +31,8 @@ export interface BlobSink extends ByteSink {
  * A sink that keeps the file as Blob parts.
  *
  * Each write becomes its own Blob straight away, which is what moves the bytes
- * out of the JS heap in a browser (the same trick `encodeWavPcm16Blobs` relies
- * on, AQU-1862): the tab holds one chunk at a time however long the file is.
+ * out of the JS heap in a browser (the egress exports' trick, AQU-1862): the
+ * tab holds one chunk at a time however long the file is.
  * A patch swaps the affected part for one stitched from its untouched slices
  * and the new bytes, so no audio is ever read back in.
  */

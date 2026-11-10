@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { __resetMixerForTests, clipLevelOf, levelAt, mixElement, mixerInput, isMixed } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
-import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
+import { applyClipLevelPcm, hasClipLevel } from "@/lib/export/clip-level"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -55,11 +55,5 @@ describe("a take's level in an export", () => {
     expect(out[50]).toBeCloseTo(0.5 * Math.pow(10, -6 / 20), 5)
     expect(out[99]).toBeLessThan(0.05)
     expect(hasClipLevel({ gainDb: 0 })).toBe(false)
-  })
-
-  it("guards a summed peak below full scale instead of clipping it", () => {
-    expect(guardPeak(0.5)).toBe(0.5)
-    expect(guardPeak(1.8)).toBeLessThan(1)
-    expect(guardPeak(-1.8)).toBeGreaterThan(-1)
   })
 })

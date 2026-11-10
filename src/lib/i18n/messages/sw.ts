@@ -4633,7 +4633,6 @@ export const sw: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"Rekodi {count} haina muda na haiwezi kuwekwa mahali.","other":"Rekodi {count} hazina muda na haziwezi kuwekwa mahali."},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "Sauti",
   "importExport.dialog.audioShapeGroupAriaLabel": "Umbo la uhamishaji wa sauti",
-  "importExport.dialog.audioAddedTracksNote": "Njia kuu ya Target audio pekee ndiyo inayojumuishwa. Hamisha kwa mstari ili upate njia ulizoongeza.",
   "importExport.dialog.exportAudio": "Hamisha sauti",
   "importExport.dialog.srtExportSectionTitle": "Uhamishaji wa SRT",
   "importExport.dialog.vttExportSectionTitle": "Uhamishaji wa VTT",

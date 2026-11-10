@@ -4014,7 +4014,6 @@ export const ru: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"У {count} записи нет тайминга, и её нельзя разместить.","few":"У {count} записей нет тайминга, и их нельзя разместить.","many":"У {count} записей нет тайминга, и их нельзя разместить.","other":"У {count} записей нет тайминга, и их нельзя разместить."},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "Аудио",
   "importExport.dialog.audioShapeGroupAriaLabel": "Вид экспорта аудио",
-  "importExport.dialog.audioAddedTracksNote": "Включается только основная дорожка аудио перевода. Экспортируйте по строкам, чтобы получить добавленные вами дорожки.",
   "importExport.dialog.exportAudio": "Экспортировать аудио",
   "importExport.dialog.srtExportSectionTitle": "Экспорт SRT",
   "importExport.dialog.vttExportSectionTitle": "Экспорт VTT",

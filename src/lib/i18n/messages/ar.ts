@@ -3976,7 +3976,6 @@ export const ar: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"zero":"{count} تسجيلات بلا توقيت ولا يمكن وضعها.","one":"{count} تسجيل بلا توقيت ولا يمكن وضعه.","two":"{count} تسجيلان بلا توقيت ولا يمكن وضعهما.","few":"{count} تسجيلات بلا توقيت ولا يمكن وضعها.","many":"{count} تسجيلًا بلا توقيت ولا يمكن وضعه.","other":"{count} تسجيل بلا توقيت ولا يمكن وضعه."},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "صوتيات",
   "importExport.dialog.audioShapeGroupAriaLabel": "شكل تصدير الصوتيات",
-  "importExport.dialog.audioAddedTracksNote": "يُدرَج مسار صوت الهدف الرئيسي فقط. صدِّر حسب السطر للحصول على المسارات التي أضفتها.",
   "importExport.dialog.exportAudio": "تصدير الصوتيات",
   "importExport.dialog.srtExportSectionTitle": "تصدير SRT",
   "importExport.dialog.vttExportSectionTitle": "تصدير VTT",

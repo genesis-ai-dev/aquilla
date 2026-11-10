@@ -3982,7 +3982,6 @@ export const zh_Hans: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"other":"有 {count} 段录音没有时间信息，因此无法定位。"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "音频",
   "importExport.dialog.audioShapeGroupAriaLabel": "音频导出方式",
-  "importExport.dialog.audioAddedTracksNote": "仅包含主目标音频轨道。请按行导出以获取您添加的轨道。",
   "importExport.dialog.exportAudio": "导出音频",
   "importExport.dialog.srtExportSectionTitle": "SRT 导出",
   "importExport.dialog.vttExportSectionTitle": "VTT 导出",

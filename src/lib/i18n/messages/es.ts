@@ -4505,7 +4505,6 @@ export const es: Catalog = {
   "importExport.dialog.audioUnvalidatedOmittedNote": {"forms":{"one":"{count} línea no tiene una grabación validada y quedará en silencio.","many":"{count} líneas no tienen una grabación validada y quedarán en silencio.","other":"{count} líneas no tienen una grabación validada y quedarán en silencio."},"countVar":"count"},
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} grabación no tiene tiempo y no se puede colocar.","many":"{count} grabaciones no tienen tiempo y no se pueden colocar.","other":"{count} grabaciones no tienen tiempo y no se pueden colocar."},"countVar":"count"},
   "importExport.dialog.audioShapeGroupAriaLabel": "Forma de la exportación de audio",
-  "importExport.dialog.audioAddedTracksNote": "Solo se incluye la pista principal de audio de destino. Exporta el audio por línea para obtener las pistas que agregaste.",
   "importExport.dialog.exportAudio": "Exportar audio",
   "importExport.dialog.srtExportSectionTitle": "Exportación SRT",
   "importExport.dialog.vttExportSectionTitle": "Exportación VTT",

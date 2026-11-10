@@ -14,11 +14,6 @@ export function hasClipLevel(att: ClipLevelFields | null | undefined): boolean {
   return Boolean(att && ((att.gainDb ?? 0) !== 0 || (att.fadeInMs ?? 0) > 0 || (att.fadeOutMs ?? 0) > 0))
 }
 
-/** Just the level fields, for carrying on an export's own clip records. */
-export function levelFields(att: ClipLevelFields | null | undefined): ClipLevelFields {
-  return hasClipLevel(att) ? { gainDb: att!.gainDb ?? null, fadeInMs: att!.fadeInMs ?? null, fadeOutMs: att!.fadeOutMs ?? null } : {}
-}
-
 /** The kept part with its volume and fades applied (a copy); untouched when flat. */
 export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLevelFields | null | undefined): Float32Array {
   if (!hasClipLevel(att)) return kept
@@ -34,17 +29,4 @@ export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLev
     out[i] = kept[i] * f
   }
   return out
-}
-
-/**
- * Where clips SUM (the by-character stems), a peak guard instead of a hard
- * clip: unchanged up to -1 dBFS, then a smooth knee that never passes full
- * scale. Raised takes overlap more often than recorded ones clipped.
- */
-export function guardPeak(x: number): number {
-  const T = 0.891 // -1 dBFS
-  const a = Math.abs(x)
-  if (a <= T) return x
-  const over = (a - T) / (1 - T)
-  return Math.sign(x) * (T + (1 - T) * Math.tanh(over))
 }

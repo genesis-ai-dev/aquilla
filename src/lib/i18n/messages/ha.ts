@@ -4638,7 +4638,6 @@ export const ha: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"Naɗa {count} ba shi da lokaci kuma ba za a iya sanya shi ba.","other":"Naɗaɗɗen {count} ba su da lokaci kuma ba za a iya sanya su ba."},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "Sauti",
   "importExport.dialog.audioShapeGroupAriaLabel": "Sifar fitarwar sauti",
-  "importExport.dialog.audioAddedTracksNote": "Babban waƙar Target audio kawai aka haɗa. Ku fitar ta layi don samun waƙoƙin da kuka ƙara.",
   "importExport.dialog.exportAudio": "Ku fitar da sauti",
   "importExport.dialog.srtExportSectionTitle": "Fitarwar SRT",
   "importExport.dialog.vttExportSectionTitle": "Fitarwar VTT",

@@ -4630,7 +4630,6 @@ export const ur: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} ریکارڈنگ کا وقت نہیں اور رکھی نہیں جا سکتی۔","other":"{count} ریکارڈنگز کا وقت نہیں اور رکھی نہیں جا سکتیں۔"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "آڈیو",
   "importExport.dialog.audioShapeGroupAriaLabel": "آڈیو برآمد کی شکل",
-  "importExport.dialog.audioAddedTracksNote": "صرف مرکزی Target audio ٹریک شامل ہے۔ جو ٹریک آپ نے شامل کیے وہ سطر کے لحاظ سے برآمد سے ملتے ہیں۔",
   "importExport.dialog.exportAudio": "آڈیو برآمد کریں",
   "importExport.dialog.srtExportSectionTitle": "SRT برآمد",
   "importExport.dialog.vttExportSectionTitle": "VTT برآمد",

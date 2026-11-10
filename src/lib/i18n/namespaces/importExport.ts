@@ -705,30 +705,50 @@ export const importExport = defineNamespace({
     // AQU-646: rewritten from "clips concatenated" — the export no longer
     // butts takes end to end. Each one is placed at its own second on a track
     // of silence, so the files drop onto a DAW already aligned.
+    // AQU-2488 (review, Nov 9): lined up with the film only when the file
+    // follows its source; a second voice and each music or effects track are
+    // files of their own.
     "importExport.format.audioByCharacter.description":
-      "One WAV per character, with every take at its own place on the timeline and silence in " +
-      "between. All files start at 0:00, so they drop onto a DAW already aligned with each other " +
-      "and with the film.",
+      "One WAV per character, with every take where it plays and silence in between. All files " +
+      "start at 0:00 and are the same length, so they drop onto a DAW already lined up with each " +
+      "other, and with the film when the file follows its source. A second voice on an added " +
+      "track, and each music or effects track, is a file of its own.",
     "importExport.format.audioByLine.label": "Audio by line",
     "importExport.format.audioByLine.description":
       "One file per recording, numbered in playing order and named by character. Each WAV carries " +
       "a broadcast timestamp a DAW can place from, and a manifest.csv lists every file with its " +
       "timecode. For reviewing and re-recording individual lines.",
     "importExport.format.audioChapter.label": "Chapter audio",
+    // AQU-2488 (review, Nov 9): the chapter as Play plays it, no longer the
+    // verses joined end to end.
     "importExport.format.audioChapter.description":
-      "One continuous WAV per chapter, with the verse recordings joined end to end in verse " +
-      "order. For community check — play the chapter straight through outside the editor.",
+      "One continuous WAV per chapter, as Play plays it: every track, in the order it plays, " +
+      "with its pauses and overlaps. For community check — play the chapter straight through " +
+      "outside the editor.",
     "importExport.dialog.audioChapterModeLabel": "By chapter",
     "importExport.dialog.audioChapterModeHint":
-      "One file per chapter, verses joined end to end in order. For community check — play the " +
-      "chapter straight through.",
+      "One file per chapter, as Play plays it: every track, in the order it plays, with its " +
+      "pauses. For community check — play the chapter straight through.",
+    // AQU-2488 (review, Nov 9): the By character and By line hints, through
+    // the catalogue (they were written into the dialog), and true again.
+    "importExport.dialog.audioCharacterModeHint":
+      "One track per character, every take where it plays. All the tracks start at 0:00 and are " +
+      "the same length, so they drop onto a DAW already lined up with each other, and with the " +
+      "film when the file follows its source. A second voice, and each music or effects track, " +
+      "is a track of its own. For mixing.",
+    "importExport.dialog.audioLineModeHint":
+      "One file per recording, numbered in playing order, each WAV carrying a timestamp a DAW can " +
+      "place it from — plus a list of where each sits, and of any line with no file. For " +
+      "reviewing and re-recording individual lines.",
     "importExport.dialog.includeChapterHeadings": "Include chapter headings",
     "importExport.dialog.includeChapterHeadingsHint":
       "Adds each heading's recording to its chapter file, in reading order. Off keeps the file to verses only.",
     // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
     "importExport.dialog.lineAudioWav": "Convert every recording to WAV (16-bit, 48 kHz, mono)",
+    // AQU-2488 (review, Nov 9): a trimmed, cut or levelled take is written as
+    // WAV either way (an export contains what you hear).
     "importExport.dialog.lineAudioWavHint":
-      "For broadcast delivery. Off copies each recording as it was saved, which may be compressed or at a lower sample rate.",
+      "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, or has its own volume or fades is written as WAV either way.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -746,6 +766,21 @@ export const importExport = defineNamespace({
       "The audio file could not be saved. The disk or the browser's storage may be full.",
     "importExport.status.audioEncodeFailed":
       "The browser's audio encoder stopped part-way, so the file could not be finished. Try again.",
+    // AQU-2488 (review, Nov 9): why an audio export has nothing to write, the
+    // true reason each time.
+    "importExport.status.audioNoneFound": "No recordings found in this file, so there is nothing to export.",
+    "importExport.status.audioNonePlaced": plural({
+      one: "The {count} recording here is on a line with no time, and this file follows its source, so there is nothing to export.",
+      other: "All {count} recordings here are on lines with no time, and this file follows its source, so there is nothing to export.",
+    }),
+    "importExport.status.audioNoneReadable": plural({
+      one: "The {count} recording could not be read, so the export would be empty.",
+      other: "None of the {count} recordings could be read, so the export would be empty.",
+    }),
+    "importExport.status.audioNoneExportable": plural({
+      one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. On a line with no time: {unplaced}.",
+      other: "None of the {count} recordings can be exported. Not approved: {withheld}. Could not be read: {unreadable}. On a line with no time: {unplaced}.",
+    }),
     // AQU-2488 (review, Nov 9): recordings that could not be read, by name.
     // Nothing is put in their place.
     "importExport.status.audioUnreadable": plural({
@@ -898,9 +933,17 @@ export const importExport = defineNamespace({
     "importExport.dialog.stillToRecordCount": "{count} still to record",
     "importExport.dialog.untimedClipCount": "{count} untimed",
     "importExport.dialog.nothingRecordedYet": "Nothing is recorded yet, so there is nothing to export.",
+    // AQU-2488 (review, Nov 9): recorded lines this file cannot place.
+    "importExport.dialog.nothingPlaced": plural({
+      one: "{count} recording is on a line with no time, and this file follows its source, so it has no place in the export.",
+      other: "{count} recordings are on lines with no time, and this file follows its source, so they have no place in the export.",
+    }),
+    // AQU-2488 (review, Nov 9): every export now carries the added voice
+    // tracks, so this shows only when the takes are on a music or effects
+    // track, or on a track no longer on the timeline. Say which is which.
     "importExport.dialog.nothingOnMainTrack": plural({
-      one: "Nothing is recorded on the main Target audio track — {count} take is on an added track. Export by line to include it.",
-      other: "Nothing is recorded on the main Target audio track — {count} takes are on added tracks. Export by line to include them.",
+      one: "No line is recorded on a voice track yet. {count} take is on a music or effects track, which By character and By chapter include, or on a track no longer on the timeline, which no export includes.",
+      other: "No line is recorded on a voice track yet. {count} takes are on a music or effects track, which By character and By chapter include, or on a track no longer on the timeline, which no export includes.",
     }),
     "importExport.dialog.unrecordedCharacterCount": plural({
       one: "{count} character with nothing recorded yet",
@@ -927,8 +970,6 @@ export const importExport = defineNamespace({
     // — Export dialog: the per-section cards a dubbing file gets —
     "importExport.dialog.audioSectionTitle": "Audio",
     "importExport.dialog.audioShapeGroupAriaLabel": "Audio export shape",
-    "importExport.dialog.audioAddedTracksNote":
-      "Only the main Target audio track is included. Export by line to get the tracks you have added.",
     "importExport.dialog.exportAudio": "Export audio",
     "importExport.dialog.srtExportSectionTitle": "SRT export",
     "importExport.dialog.vttExportSectionTitle": "VTT export",
@@ -2570,24 +2611,18 @@ export const importExport = defineNamespace({
         description:
           "Accessible name for the radio group choosing the shape of an audio export — one track per character, one file per recorded line, or one continuous file per chapter.",
       },
+      "importExport.dialog.nothingPlaced": {
+        description:
+          "Shown in the audio export preview when the file's only recordings are on lines with no time, in a file that follows its source (subtitle times), so none of them can be placed in an export.",
+        placeholders: { count: "Number of such recordings." },
+      },
       "importExport.dialog.nothingOnMainTrack": {
         description:
-          "Shown in the by-character preview when the default Target audio row " +
-          "holds no recordings but added tracks do. The preview describes the " +
-          "by-character deliverable, which reads the default row only, so the " +
-          "plain 'nothing is recorded yet' was false on exactly these files — " +
-          "and sat beside an Export button that refused for the same reason. " +
-          "Names the count and where to find them.",
-        placeholders: { count: "How many takes are on added tracks. Always 1 or more." },
-      },
-      "importExport.dialog.audioAddedTracksNote": {
-        description:
-          "Shown under the by-character audio export option when the file has " +
-          "audio tracks beyond the four it starts with. That export writes one " +
-          "track per CHARACTER off the main dub row only, so takes recorded " +
-          "onto tracks the user added are not in it — this says so before they " +
-          "export, and points at the by-line shape, which does carry them. A " +
-          "notice, not a restriction: by character remains selectable.",
+          "Shown in the audio export preview when no line is recorded on a voice track " +
+          "but takes are on a music or effects track (which By character and By chapter " +
+          "include) or on a track no longer on the timeline (which no export includes), " +
+          "so the plain 'nothing is recorded yet' would be false.",
+        placeholders: { count: "How many takes are on music or effects tracks, or on tracks no longer on the timeline. Always 1 or more." },
       },
       "importExport.dialog.subtitleTargetGroupAriaLabel": {
         description:
@@ -2725,6 +2760,25 @@ export const importExport = defineNamespace({
       "importExport.status.audioCannotWrite": {
         description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",
         placeholders: { format: "The audio file format's plain name, e.g. \"M4A (AAC), 48 kHz, mono\"." },
+      },
+      "importExport.status.audioNonePlaced": {
+        description:
+          "Error-status message when an audio export has nothing to write because every recording is on a line with no time, in a file that follows its source (subtitle times), so none has a place.",
+        placeholders: { count: "Number of recordings, all on lines with no time." },
+      },
+      "importExport.status.audioNoneReadable": {
+        description: "Error-status message when none of a file's recordings could be read, so an audio export would be empty.",
+        placeholders: { count: "Number of recordings, none of which could be read." },
+      },
+      "importExport.status.audioNoneExportable": {
+        description:
+          "Error-status message when an audio export has nothing to write for more than one reason: some recordings are not approved, some could not be read, some are on lines with no time.",
+        placeholders: {
+          count: "Number of recordings in the file.",
+          withheld: "How many are not approved (with Validated translations only chosen).",
+          unreadable: "How many could not be read.",
+          unplaced: "How many are on lines with no time, in a file that follows its source.",
+        },
       },
       "importExport.status.audioUnreadable": {
         description:

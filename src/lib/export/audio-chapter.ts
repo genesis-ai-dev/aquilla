@@ -22,7 +22,7 @@ import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { isUserAddedLine } from "@/lib/timeline/user-line-origin"
 import { asHeardTracksFromCells, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
-import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
+import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
 import { fileNamePart } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 import { chapterLabelForCell } from "./chapter-scope"
@@ -254,6 +254,8 @@ export interface ExportChapterResult {
   skippedClips: SkippedClip[]
   /** AQU-965: takes withheld for want of approval, written as silence. */
   silenced: number
+  /** Recordings on lines with no place on the file's clock. */
+  untimed: number
   /** The most decoded audio held at once, in bytes (review finding 14). */
   peakPcmBytes: number
 }
@@ -276,9 +278,13 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
       ? { shape: "mix", name: chapterFileStem(parts[0]) }
       : { shape: "mix", name: "stitched", parts: parts.map((p) => ({ name: chapterFileStem(p), lineIds: new Set(p.cellIds) })) },
   )
+  // AQU-2488 (review, Nov 9): a recording on a line with no time, in a file
+  // that follows its source, is a recording the file holds, with no place.
+  const untimed = unplacedRecordings(exported)
   const counts = {
     chapters: exported.entries.length,
-    clips: exported.clips,
+    clips: exported.clips + untimed,
+    untimed,
     skipped: exported.skipped.length,
     skippedClips: exported.skipped,
     silenced: exported.withheld,

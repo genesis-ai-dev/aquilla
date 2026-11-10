@@ -322,6 +322,13 @@ function everyRecordedLine(rows: readonly ManifestRow[], whole: AsHeardList, arg
   })
 }
 
+/** AQU-2488 (review, Nov 9): recordings on a line with no place on the
+ *  export's clock (no time, in a file that follows its source), on every
+ *  exported track: in no file, and named in not-exported.csv. */
+export function unplacedRecordings(exported: Pick<AsHeardExport, "rows">): number {
+  return exported.rows.filter((r) => r.file === "" && r.note === NOT_EXPORTED.noPlace).length
+}
+
 /** The list as an entry of its own, beside the audio. */
 export function manifestEntry(exported: Pick<AsHeardExport, "rows">): AsHeardEntry {
   return { name: MANIFEST_NAME, data: new Blob([manifestCsv(exported.rows)], { type: "text/csv" }) }

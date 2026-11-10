@@ -4631,7 +4631,6 @@ export const pa: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} ਰਿਕਾਰਡਿੰਗ ਦਾ ਕੋਈ ਸਮਾਂ ਨਹੀਂ ਅਤੇ ਇਸਨੂੰ ਰੱਖਿਆ ਨਹੀਂ ਜਾ ਸਕਦਾ.","other":"{count} ਰਿਕਾਰਡਿੰਗਾਂ ਦਾ ਕੋਈ ਸਮਾਂ ਨਹੀਂ ਅਤੇ ਉਨ੍ਹਾਂ ਨੂੰ ਰੱਖਿਆ ਨਹੀਂ ਜਾ ਸਕਦਾ."},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "ਆਡੀਓ",
   "importExport.dialog.audioShapeGroupAriaLabel": "ਆਡੀਓ ਐਕਸਪੋਰਟ ਦਾ ਰੂਪ",
-  "importExport.dialog.audioAddedTracksNote": "ਸਿਰਫ਼ ਮੁੱਖ Target audio ਟ੍ਰੈਕ ਸ਼ਾਮਲ ਹੈ. ਜੋੜੇ ਟ੍ਰੈਕ ਲੈਣ ਲਈ ਕਤਾਰ ਅਨੁਸਾਰ ਐਕਸਪੋਰਟ ਕਰੋ.",
   "importExport.dialog.exportAudio": "ਆਡੀਓ ਐਕਸਪੋਰਟ ਕਰੋ",
   "importExport.dialog.srtExportSectionTitle": "SRT ਐਕਸਪੋਰਟ",
   "importExport.dialog.vttExportSectionTitle": "VTT ਐਕਸਪੋਰਟ",

@@ -9,7 +9,6 @@ import JSZip from "jszip"
 
 import { isInternalIdName, stripInternalIds } from "./internal-id-names"
 import {
-  characterFileKey,
   characterIdentity,
   exportAudioByCharacter,
   UNNAMED_CHARACTER_KEY,
@@ -108,10 +107,11 @@ describe("the character segment (AQU-1461 candidate 2)", () => {
     expect(characterIdentity(cell({ id: "c1" }), named).name).toBe("Mary")
   })
 
-  it("keys an all-id character name to NO_CHARACTER and strips a partial one", () => {
-    expect(characterFileKey(REPORTED_ID)).toBe(UNNAMED_CHARACTER_KEY)
-    expect(characterFileKey(`MARY-${REPORTED_ID}`)).toBe("MARY")
-    expect(characterFileKey("JESUS")).toBe("JESUS")
+  // AQU-2488 (review, Nov 9): file names come from `fileNamePart` now (the
+  // old character key is gone), which strips an id the same way.
+  it("strips an id that rode in on part of a name", () => {
+    expect(fileNamePart(`MARY-${REPORTED_ID}`)).toBe("MARY")
+    expect(fileNamePart("JESUS")).toBe("JESUS")
   })
 
   it("ships no UUID in the character export's entry names", async () => {

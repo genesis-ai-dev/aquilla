@@ -102,6 +102,7 @@ beforeEach(() => {
     skipped: 0,
     skippedClips: [],
     silenced: 0,
+    untimed: 0,
     peakPcmBytes: 0,
   })
   mockByCharacter.mockResolvedValue({
@@ -192,6 +193,22 @@ describe("chapter audio export (AQU-1201)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
     await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(2))
     expect(mockByCharacter.mock.calls[1][0].clockLengthSec ?? null).toBeNull()
+  })
+
+  // AQU-2488 (review, Nov 9): recordings on lines with no time are fine and
+  // have no place; the window says so, not "could not be read".
+  it("says why there is nothing to export when every recording is on a line with no time", async () => {
+    mockByCharacter.mockResolvedValueOnce({
+      blob: new Blob([], { type: "application/zip" }),
+      skipped: 0, skippedClips: [], clips: 2, characters: 0, untimed: 2, silenced: 0, peakPcmBytes: 0,
+    })
+    render(<ExportDialog {...BASE} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by character"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() =>
+      expect(screen.getAllByText(/All 2 recordings here are on lines with no time, and this file follows its source/).length).toBeGreaterThan(0),
+    )
   })
 
   it("still exports by-line without going through the stitcher", async () => {

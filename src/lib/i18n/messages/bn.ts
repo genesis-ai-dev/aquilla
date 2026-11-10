@@ -4647,7 +4647,6 @@ export const bn: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count}টি রেকর্ডিংয়ের কোনো সময় নেই এবং বসানো যায় না।","other":"{count}টি রেকর্ডিংয়ের কোনো সময় নেই এবং বসানো যায় না।"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "অডিও",
   "importExport.dialog.audioShapeGroupAriaLabel": "অডিও রপ্তানির আকৃতি",
-  "importExport.dialog.audioAddedTracksNote": "শুধু মূল Target audio ট্র্যাক অন্তর্ভুক্ত। আপনি যে ট্র্যাক যোগ করেছেন সেগুলো পেতে লাইন ধরে রপ্তানি করুন।",
   "importExport.dialog.exportAudio": "অডিও রপ্তানি করুন",
   "importExport.dialog.srtExportSectionTitle": "SRT রপ্তানি",
   "importExport.dialog.vttExportSectionTitle": "VTT রপ্তানি",

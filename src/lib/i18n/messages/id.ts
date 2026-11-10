@@ -3979,7 +3979,6 @@ export const id: Catalog = {
   "importExport.dialog.unrecordedCharacterCount": {"forms":{"other":"{count} karakter belum punya rekaman apa pun"},"countVar":"count"},
   "importExport.dialog.untimedRecordingsNote": {"forms":{"other":"{count} rekaman tidak punya pewaktuan dan tidak dapat ditempatkan."},"countVar":"count"},
   "importExport.dialog.audioShapeGroupAriaLabel": "Bentuk ekspor audio",
-  "importExport.dialog.audioAddedTracksNote": "Hanya trek audio Target utama yang disertakan. Ekspor per baris untuk memperoleh trek yang Anda tambahkan.",
   "importExport.dialog.exportAudio": "Ekspor audio",
   "importExport.dialog.srtExportSectionTitle": "Ekspor SRT",
   "importExport.dialog.vttExportSectionTitle": "Ekspor VTT",

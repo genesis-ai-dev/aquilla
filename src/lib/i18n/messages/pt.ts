@@ -4510,7 +4510,6 @@ export const pt: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"one":"{count} gravação não tem tempo e não pode ser colocada.","many":"{count} gravações não têm tempo e não podem ser colocadas.","other":"{count} gravações não têm tempo e não podem ser colocadas."},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "Áudio",
   "importExport.dialog.audioShapeGroupAriaLabel": "Forma da exportação de áudio",
-  "importExport.dialog.audioAddedTracksNote": "Só a faixa principal de áudio de destino é incluída. Exporte o áudio por linha para obter as faixas que você adicionou.",
   "importExport.dialog.exportAudio": "Exportar áudio",
   "importExport.dialog.srtExportSectionTitle": "Exportação SRT",
   "importExport.dialog.vttExportSectionTitle": "Exportação VTT",

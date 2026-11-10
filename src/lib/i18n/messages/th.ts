@@ -3967,7 +3967,6 @@ export const th: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"other":"ไฟล์บันทึกเสียง {count} รายการไม่มีจังหวะเวลา จึงวางตำแหน่งไม่ได้"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "เสียง",
   "importExport.dialog.audioShapeGroupAriaLabel": "รูปแบบการส่งออกเสียง",
-  "importExport.dialog.audioAddedTracksNote": "รวมเฉพาะแทร็กเสียงฉบับแปลหลัก ส่งออกตามบรรทัดเพื่อได้แทร็กที่คุณเพิ่มไว้",
   "importExport.dialog.exportAudio": "ส่งออกเสียง",
   "importExport.dialog.srtExportSectionTitle": "การส่งออก SRT",
   "importExport.dialog.vttExportSectionTitle": "การส่งออก VTT",

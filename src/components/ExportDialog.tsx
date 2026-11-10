@@ -924,29 +924,28 @@ export function ExportDialog({
     [audioSourceCells, includeChapterHeadings, exportTracks],
   )
   /**
-   * AQU-646 stage 4: takes living on ADDED tracks, which the preview above
-   * cannot see.
+   * AQU-646 stage 4: takes the preview above cannot see.
    *
-   * `previewAudioByCharacter` describes the by-character deliverable, and that
-   * deliverable is deliberately default-track-only (Sam, 2026-08-26) — so the
-   * preview stays exactly as it is. But the export BUTTON is shared by both
-   * shapes, and gating it on the preview alone would leave it dead on a file
-   * whose only recordings are on an added track, with a per-line export sitting
-   * right there that would have written them.
+   * AQU-2488 (review, Nov 9): the preview counts the main track and every
+   * added VOICE track, as every export now carries them. What it cannot see
+   * are takes on a music or effects track (By character and By chapter carry
+   * those too) and takes on a track no longer on the timeline (no export
+   * does). The export button stays live for them, and the note says which.
    */
-  const addedTrackTakes = useMemo(
-    () =>
-      audioSourceCells.reduce(
-        (n, c) =>
-          n +
-          Object.entries(c.selectedBySlot ?? {}).filter(
-            ([slot, audioId]) =>
-              !isDefaultTrackSlot(slot) && Boolean(c.attachments?.[audioId]?.url),
-          ).length,
-        0,
-      ),
-    [audioSourceCells],
-  )
+  const addedTrackTakes = useMemo(() => {
+    const voiceSlots = new Set(exportTracks.filter((tr) => !tr.layer).map((tr) => tr.slot))
+    return audioSourceCells.reduce(
+      (n, c) =>
+        n +
+        Object.entries(c.selectedBySlot ?? {}).filter(
+          ([slot, audioId]) =>
+            !isDefaultTrackSlot(slot) && !voiceSlots.has(slot) && Boolean(c.attachments?.[audioId]?.url),
+        ).length,
+      0,
+    )
+  }, [audioSourceCells, exportTracks])
+  /** Recorded lines with no place: no time, in a file that follows its source. */
+  const untimedTakes = useMemo(() => audioPreview.reduce((n, c) => n + c.untimedCount, 0), [audioPreview])
   /**
    * Remember the selection, per project and per user.
    *
@@ -1303,6 +1302,23 @@ export function ExportDialog({
     return unvalidatedAudioLines.map((id) => ({ id, label: labels.get(id) ?? id }))
   }, [audioLineCells, unvalidatedAudioLines])
   const [showAllUnvalidatedLines, setShowAllUnvalidatedLines] = useState(false)
+  /**
+   * AQU-2488 (review, Nov 9): WHY AN AUDIO EXPORT HAS NOTHING TO WRITE, the
+   * true reason. Recordings on lines with no time (in a file that follows its
+   * source) are fine and have no place: they used to be told as "could not be
+   * read" or "No recordings found". And when some were not approved and others
+   * failed, the message blamed only the failures.
+   */
+  const emptyAudioMessage = (r: { clips: number; silenced: number; skipped: number; untimed: number }): string => {
+    if (r.clips === 0) return t("importExport.status.audioNoneFound")
+    const only = (n: number) => n > 0 && n === r.untimed + r.silenced + r.skipped && [r.untimed, r.silenced, r.skipped].filter((x) => x > 0).length === 1
+    if (only(r.untimed)) return t("importExport.status.audioNonePlaced", { count: r.untimed })
+    if (only(r.silenced)) return t("importExport.status.audioNothingApproved", { count: r.silenced })
+    if (only(r.skipped)) return t("importExport.status.audioNoneReadable", { count: r.skipped })
+    return t("importExport.status.audioNoneExportable", {
+      count: r.clips, withheld: r.silenced, unreadable: r.skipped, unplaced: r.untimed,
+    })
+  }
   /** AQU-2488 (review, Nov 9): recordings that could not be read, BY NAME:
    *  each line as its file and the pills name it ("JHN 6:5", "L3"). Nothing
    *  stands in for them, so the person knows which lines are silent. */
@@ -1662,13 +1678,7 @@ export function ExportDialog({
         // REFUSE RATHER THAN DOWNLOAD NOTHING. A zip with no entries is still
         // a valid archive, and handing one over reads as success.
         if (result.characters === 0) {
-          const msg =
-            result.clips === 0
-              ? "No recordings found in this file, so there is nothing to export."
-              : result.silenced > 0 && result.skipped === 0
-                ? // AQU-2488: "only approved" left nothing to write. Say that, not "could not be read".
-                  t("importExport.status.audioNothingApproved", { count: result.silenced })
-                : `None of the ${result.clips} recordings could be read, so the export would be empty.`
+          const msg = emptyAudioMessage(result)
           setStatus({ kind: "error", msg })
           if (exportToastRef.current != null) {
             toast.update(exportToastRef.current, { type: "error", title: msg })
@@ -1746,13 +1756,7 @@ export function ExportDialog({
         if (result.files === 0) {
           setStatus({
             kind: "error",
-            msg:
-              result.clips === 0
-                ? "No recordings found in this file, so there is nothing to export."
-                : result.silenced > 0 && result.skipped === 0
-                ? // AQU-2488: "only approved" left nothing to write. Say that, not "could not be read".
-                  t("importExport.status.audioNothingApproved", { count: result.silenced })
-                : `None of the ${result.clips} recordings could be read, so the export would be empty.`,
+            msg: emptyAudioMessage(result),
           })
           return
         }
@@ -1797,13 +1801,7 @@ export function ExportDialog({
             setStatus({ kind: "busy", msg: t("importExport.status.decodingCount", { done: d, total: tot }) }),
         })
         if (result.chapters === 0) {
-          const msg =
-            result.clips === 0
-              ? "No recordings found in this file, so there is nothing to export."
-              : result.silenced > 0 && result.skipped === 0
-                ? // AQU-2488: "only approved" left nothing to write. Say that, not "could not be read".
-                  t("importExport.status.audioNothingApproved", { count: result.silenced })
-                : `None of the ${result.clips} recordings could be read, so the export would be empty.`
+          const msg = emptyAudioMessage(result)
           setStatus({ kind: "error", msg })
           return
         }
@@ -2326,14 +2324,14 @@ export function ExportDialog({
                     </span>
                   </div>
                 ))}
-                {/* This preview describes the BY-CHARACTER deliverable, which
-                    reads the default row only — so on a file whose takes live
-                    on added tracks "nothing is recorded" is false, and sat one
-                    line away from a button that had just refused for the same
-                    reason (2026-08-27). Say what is actually true. */}
+                {/* "Nothing is recorded" is false on a file whose takes are on
+                    a music or effects track, or on lines with no time (2026-08-27;
+                    AQU-2488, review, Nov 9). Say what is actually true. */}
                 {recorded.length === 0 && (
                   <p className="text-muted-foreground">
-                    {addedTrackTakes > 0
+                    {untimedTakes > 0
+                      ? t("importExport.dialog.nothingPlaced", { count: untimedTakes })
+                      : addedTrackTakes > 0
                       ? t("importExport.dialog.nothingOnMainTrack", { count: addedTrackTakes })
                       : t("importExport.dialog.nothingRecordedYet")}
                   </p>
@@ -2529,12 +2527,12 @@ export function ExportDialog({
                   {
                     id: "audio-by-character" as const,
                     label: "By character",
-                    hint: "One track per character, every take at its own place on the timeline. All the tracks start at 0:00, so they drop onto a DAW already lined up with each other and with the film. For mixing.",
+                    hint: t("importExport.dialog.audioCharacterModeHint"),
                   },
                   {
                     id: "audio-by-line" as const,
                     label: "By line",
-                    hint: "One file per recording, numbered in playing order, each carrying a timestamp a DAW can place it from — plus a manifest listing them all. For reviewing and re-recording individual lines.",
+                    hint: t("importExport.dialog.audioLineModeHint"),
                   },
                   {
                     id: "audio-chapter" as const,

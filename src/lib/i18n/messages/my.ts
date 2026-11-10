@@ -3966,7 +3966,6 @@ export const my: Catalog = {
   "importExport.dialog.untimedRecordingsNote": {"forms":{"other":"အသံသွင်းချက် {count} ခုတွင် အချိန်မရှိ၍ နေရာချ၍မရပါ။"},"countVar":"count"},
   "importExport.dialog.audioSectionTitle": "အသံ",
   "importExport.dialog.audioShapeGroupAriaLabel": "အသံ ထုတ်ယူပုံစံ",
-  "importExport.dialog.audioAddedTracksNote": "အဓိက ဘာသာပြန်အသံ လမ်းကြောင်းသာ ပါဝင်သည်။ သင်ထည့်ထားသော လမ်းကြောင်းများကို ရရန် စာကြောင်းအလိုက် ထုတ်ယူပါ။",
   "importExport.dialog.exportAudio": "အသံ ထုတ်ယူရန်",
   "importExport.dialog.srtExportSectionTitle": "SRT ထုတ်ယူမှု",
   "importExport.dialog.vttExportSectionTitle": "VTT ထုတ်ယူမှု",

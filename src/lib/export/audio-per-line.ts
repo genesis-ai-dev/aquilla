@@ -18,11 +18,10 @@
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { asHeardCharacterOf, type ResolveCharacterName } from "./audio-by-character"
-import { defaultTrackTakeId } from "./audio-validation-scope"
 import { stripInternalIds } from "./internal-id-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
-import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
+import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
 import { fileNamePart, type ClipFileRecord } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
@@ -101,8 +100,8 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     },
     { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix },
   )
-  const byId = new Map(args.cells.map((c) => [c.id, c]))
-  const untimed = exported.lists[0].lines.filter((l) => l.state === "no-place" && defaultTrackTakeId(byId.get(l.cellId) ?? {}) != null).length
+  // On every exported track (AQU-2488, review, Nov 9).
+  const untimed = unplacedRecordings(exported)
   return {
     blob: await bundleAsHeard(exported, { signal: args.signal }),
     files: exported.entries.length,

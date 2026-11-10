@@ -9,6 +9,7 @@ import {
   __decodedClipKeysForTests,
   __resetMemoryClipsForTests,
   bufferBytes,
+  createMemoryVoice,
   decodeClipAhead,
   decodedClip,
   memoryBudgetBytes,
@@ -17,7 +18,7 @@ import {
   MEMORY_CLIP_MAX_SEC,
   MEMORY_UNMEASURED_MAX_BYTES,
 } from "./memory-clips"
-import { resetOutputContextForTests } from "./output-context"
+import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { __resetMixerForTests } from "./mixer"
 
 const MB = 1024 * 1024
@@ -169,5 +170,128 @@ describe("the mixer is made when the first clip is decoded, ahead of its start (
     expect(guards).toBe(1)
     await pending
     expect(guards).toBe(1)
+  })
+})
+
+// AQU-2471 (review, Nov 9), finding 8: the two tests above restate the wiring.
+// These drive the real decode-ahead and memory-voice path against a MODEL of
+// the engine's peak guard, built from what the offline render of the real
+// mixer measured (headless Chromium, no device):
+//   - a guard that has not been fed for ~80 ms opens ON the first sound that
+//     reaches it, which then fades in (0.29–0.31 of its level in its first
+//     10 ms) — unless its attack is held slow at that moment (the settle
+//     window), which lets a sound that starts with the guard through whole;
+//   - once fed that long it stays open (a clip 30 s later is clean);
+//   - while its attack is held slow it does not hold a loud sound down.
+// So these fail if the guard stops being fed from the moment it is made, if
+// the mixer stops being made when the first clip is decoded, or if the settle
+// window goes.
+describe("the first clip from memory finds the peak guard open and guarding (review finding 8)", () => {
+  type Scheduled = { value: number; time: number }
+  class Param {
+    scheduled: Scheduled[] = []
+    value: number
+    constructor(value: number) { this.value = value }
+    setValueAtTime(value: number, time: number) { this.scheduled.push({ value, time }); this.value = value }
+    linearRampToValueAtTime() {}
+    cancelScheduledValues() {}
+    /** The value in force at context time `t`. */
+    at(t: number): number {
+      let v = this.scheduled.length > 0 ? this.scheduled[0].value : this.value
+      for (const s of this.scheduled) if (s.time <= t) v = s.value
+      return v
+    }
+  }
+  class ModelNode {
+    out: ModelNode[] = []
+    connect(to: ModelNode) { this.out.push(to); return to }
+    disconnect() { this.out = [] }
+  }
+  class ModelGain extends ModelNode { gain = new Param(1) }
+  class ModelGuard extends ModelNode {
+    threshold = new Param(0); knee = new Param(0); ratio = new Param(0); attack = new Param(0.003); release = new Param(0)
+    fedSince: number | null = null
+    /** How the first real sound came out: its level, and whether the guard was holding loud sound down then. */
+    firstSound: { level: number; guarding: boolean } | null = null
+    reached(when: number, silent: boolean) {
+      if (!silent && this.firstSound == null) {
+        const fedFor = this.fedSince == null ? 0 : when - this.fedSince
+        const slow = this.attack.at(when) >= 0.5
+        this.firstSound = { level: fedFor >= 0.08 || slow ? 1 : 0.31, guarding: !slow }
+      }
+      if (this.fedSince == null) this.fedSince = when
+    }
+  }
+  class ModelSource extends ModelNode {
+    buffer: { silent?: boolean } | null = null
+    onended: (() => void) | null = null
+    private ctx: ModelCtx
+    constructor(ctx: ModelCtx) { super(); this.ctx = ctx }
+    start(when = 0) { this.ctx.started(this, when) }
+    stop() {}
+  }
+  class ModelCtx {
+    state = "running"
+    currentTime = 100
+    sampleRate = 48000
+    destination = new ModelNode()
+    guards: ModelGuard[] = []
+    resume() { return Promise.resolve() }
+    createGain() { return new ModelGain() }
+    createWaveShaper() { return Object.assign(new ModelNode(), { curve: null, oversample: "none" }) }
+    createDynamicsCompressor() { const g = new ModelGuard(); this.guards.push(g); return g }
+    createBuffer() { return { silent: true } }
+    createBufferSource() { return new ModelSource(this) }
+    decodeAudioData(): Promise<AudioBuffer> {
+      return Promise.resolve({ length: 48000 * 2, numberOfChannels: 1, duration: 2, sampleRate: 48000 } as AudioBuffer)
+    }
+    /** A source starts at `when`: every guard it reaches hears it from then. */
+    started(src: ModelSource, when: number) {
+      const seen = new Set<ModelNode>()
+      const walk = (n: ModelNode) => {
+        if (seen.has(n)) return
+        seen.add(n)
+        if (n instanceof ModelGuard) n.reached(Math.max(when, this.currentTime), src.buffer?.silent === true)
+        for (const o of n.out) walk(o)
+      }
+      walk(src)
+    }
+  }
+  let model: ModelCtx
+  beforeEach(() => {
+    vi.stubGlobal("AudioContext", function AC(this: unknown) {
+      model = new ModelCtx()
+      return model
+    } as unknown as typeof AudioContext)
+  })
+
+  /** The queue's path: decode ahead now, play it `laterSec` from now. */
+  async function decodeThenPlay(laterSec: number): Promise<ModelGuard> {
+    const buffer = await decodeClipAhead("a", clip(0), { durationSec: 2 })
+    expect(buffer).not.toBeNull()
+    model.currentTime += laterSec
+    const voice = createMemoryVoice({ buffer: buffer!, trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false })
+    voice!.play()
+    expect(model.guards).toHaveLength(1)
+    return model.guards[0]
+  }
+
+  it("decoded seconds ahead (Play pressed well before the first short take): full level from its first sample", async () => {
+    const guard = await decodeThenPlay(3)
+    expect(guard.firstSound).toEqual({ level: 1, guarding: true })
+  })
+
+  it("decoded a moment ahead (200 ms): full level, and the guard holds a loud one down", async () => {
+    expect((await decodeThenPlay(0.2)).firstSound).toEqual({ level: 1, guarding: true })
+  })
+
+  it("a clip that starts with the mixer itself (nothing decoded before it) is at full level too", () => {
+    const buffer = { length: 48000, numberOfChannels: 1, duration: 1, sampleRate: 48000 } as AudioBuffer
+    getOutputContext()
+    const voice = createMemoryVoice({ buffer, trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false })
+    voice!.play()
+    // Only the settle window carries this one; a loud sound in it is caught by
+    // the mixer's hard limit instead (mixer.test.ts).
+    expect(model.guards[0].firstSound?.level).toBe(1)
   })
 })

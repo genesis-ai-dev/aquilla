@@ -332,10 +332,8 @@ export interface MixClip {
   /** Its place in the store. */
   index: number
   /** Where it starts on the file being written, in samples (may be < 0: its
-   *  head is cut at 0:00). */
+   *  head is cut at 0:00). How long it sounds is how long it was cut. */
   at: number
-  /** How long the list says it sounds, in samples. */
-  samples: number
 }
 
 /** The clips a pass reads after position `from`, soonest first. */
@@ -381,9 +379,12 @@ export async function mixInto(
     while (next < order.length && order[next].at <= t) {
       const clip = order[next++]
       const ready = await store.get(clip.index, upcomingOf(order, next))
-      // How far it sounds: the list's length, or less where the recording
-      // turned out shorter than its stored length.
-      const end = ready ? Math.min(totalSamples, clip.at + Math.min(clip.samples, ready.samples)) : t
+      // AQU-2488 (review, Nov 9): how far it sounds is how far it was cut —
+      // to its tail trim, or, with none, to the recording's own end, as Play
+      // plays it — whatever length was stored for it. (It used to be cut at
+      // its decoded end and sized by its stored length, so Mix and Stems lost
+      // or padded what Clips kept.) Only the end of the file stops it.
+      const end = ready ? Math.min(totalSamples, clip.at + ready.samples) : t
       if (ready && end > t) active.push({ clip, ready, end })
       else finished(clip)
     }
@@ -416,8 +417,8 @@ export async function mixInto(
 }
 
 /** A ready clip's samples, to `write`, a few seconds at a time. */
-export async function streamClip(ready: ReadyClip, samples: number, write: (chunk: Float32Array) => Promise<void>, signal?: AbortSignal): Promise<void> {
-  const total = Math.min(samples, ready.samples)
+export async function streamClip(ready: ReadyClip, write: (chunk: Float32Array) => Promise<void>, signal?: AbortSignal): Promise<void> {
+  const total = ready.samples
   for (let at = 0; at < total; at += CHUNK_SAMPLES) {
     throwIfAborted(signal)
     await write(await readFloats(ready.blob, at, Math.min(CHUNK_SAMPLES, total - at)))

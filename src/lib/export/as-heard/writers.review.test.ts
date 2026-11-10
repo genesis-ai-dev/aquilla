@@ -270,6 +270,29 @@ describe("finding 5: loud passages are limited the way Play limits them, not har
   })
 })
 
+describe("a take with no tail trim: cut and sized by the same end", () => {
+  // Stored as 1 s long; the recording itself turns out to be 1.2 s.
+  const cells = () => [withTake(timedLine("a", 0, 1), { ms: 1000 }), timedLine("b", 4, 5)]
+  const io = () => {
+    const audio = fakeAudio({ [rec("a")]: { sec: 1.2, level: 0.3 } })
+    return { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
+  }
+
+  it("Mix, Stems and Clips all sound it to the recording's own end, and the list says so", async () => {
+    const list = buildAsHeardList({ cells: cells(), timing: "source", tracks: [MAIN] })
+    const mix = await writeMix(list, { io: io(), tracks: [MAIN], name: "m" })
+    const stems = await writeStems(list, { io: io(), tracks: [MAIN], by: "character" })
+    const clips = await writeClips(list, { io: io(), tracks: [MAIN], as: "encoded" })
+    const mixWav = await readWav(mix.entries[0].data)
+    const stemWav = await readWav(stems.entries[0].data)
+    const clipWav = await readWav(clips.entries[0].data)
+    const q = Math.round(Math.fround(0.3) * 32767)
+    expect([mixWav.samples[0][Math.round(1.1 * 48000)], stemWav.samples[0][Math.round(1.1 * 48000)]]).toEqual([q, q])
+    expect(clipWav.samples[0].length).toBe(1.2 * 48000)
+    for (const out of [mix, stems, clips]) expect(out.rows[0]).toMatchObject({ startSec: 0, endSec: 1.2 })
+  })
+})
+
 describe("finding 3: Stems per character hold only the recordings about to be decoded", () => {
   it("40 lines alternating between two characters: the first stem never piles up the second's recordings", async () => {
     const cells: CellData[] = Array.from({ length: 40 }, (_, i) => withTake(timedLine(`l${i}`, i * 2, i * 2 + 2), { ms: 1000 }))

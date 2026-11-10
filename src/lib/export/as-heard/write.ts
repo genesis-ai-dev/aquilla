@@ -166,12 +166,26 @@ function trackNameOf(ctx: WriteContext): (clip: AsHeardClip) => string {
   return (clip) => (clip.trackId === ORIGINAL_TRACK_ID ? (ctx.originalName ?? "Original") : (byId.get(clip.trackId) ?? clip.trackId))
 }
 
+/**
+ * AQU-2488 (review, Nov 9): where a clip sounds, by how long it was cut (to
+ * its tail trim, or to its recording's own end), not by the length stored for
+ * it; up to `until` (the end of the file it is mixed into), when given.
+ */
+function heardPlace(store: ClipStore, until?: number): (clip: AsHeardClip, index: number) => { startSec: number; endSec: number } {
+  return (clip, index) => {
+    const samples = store.soundSamples(index)
+    if (samples == null) return { startSec: clip.startSec, endSec: clip.endSec }
+    const end = clip.startSec + samples / TARGET_RATE
+    return { startSec: clip.startSec, endSec: until != null ? Math.min(until, end) : end }
+  }
+}
+
 function rowsFor(
   list: AsHeardList,
   ctx: WriteContext,
   fileOf: (clip: AsHeardClip, index: number) => string,
   store: ClipStore,
-  place: (clip: AsHeardClip, index: number) => { startSec: number; endSec: number } = (c) => c,
+  place: (clip: AsHeardClip, index: number) => { startSec: number; endSec: number } = heardPlace(store, list.totalSec),
 ): ManifestRow[] {
   const trackName = trackNameOf(ctx)
   const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
@@ -207,7 +221,7 @@ function toMixClips(list: AsHeardList, pick: (index: number) => boolean = () => 
   const out: MixClip[] = []
   list.clips.forEach((clip, index) => {
     if (!pick(index)) return
-    out.push({ index, at: samplesOf(clip.startSec), samples: samplesOf(clip.endSec) - samplesOf(clip.startSec) })
+    out.push({ index, at: samplesOf(clip.startSec) })
   })
   return out
 }
@@ -333,10 +347,10 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
       for (const [k, i] of stem.clips.entries()) {
         const clip = list.clips[i]
         const ready = await store.get(i, upcomingOf(stem.clips, k + 1))
-        const samples = samplesOf(clip.endSec) - samplesOf(clip.startSec)
         if (ready) {
-          const have = Math.min(samples, ready.samples)
-          await streamClip(ready, have, write, ctx.io.signal)
+          // All of it, as far as it was cut (AQU-2488, review, Nov 9).
+          const have = ready.samples
+          await streamClip(ready, write, ctx.io.signal)
           // Where it sits in this file, for the list.
           placeOfClip.set(i, { startSec: at / TARGET_RATE, endSec: (at + have) / TARGET_RATE })
           at += have
@@ -355,7 +369,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
     list, ctx,
     (_clip, i) => fileOfClip.get(i) ?? "",
     store,
-    (clip, i) => (ctx.closeUpSilence ? (placeOfClip.get(i) ?? { startSec: 0, endSec: 0 }) : clip),
+    ctx.closeUpSilence ? (_clip, i) => placeOfClip.get(i) ?? { startSec: 0, endSec: 0 } : heardPlace(store, list.totalSec),
   )
   return { entries, rows, totalSec: list.totalSec, ...summary(list, store) }
 }
@@ -463,7 +477,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
         // down) cannot pass full scale and is written as recorded.
         const limit = (clip.gainDb ?? 0) > 0
         data = await encodeAudioFile({ format, stamp, limit, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
-          streamClip(ready, ready.samples, write, ctx.io.signal),
+          streamClip(ready, write, ctx.io.signal),
         )
       }
     }
@@ -477,7 +491,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     }
     tick()
   }
-  const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store)
+  // A clip's file is the whole of what was cut: never stopped by the end of the list.
+  const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))
   return { entries, rows, totalSec: list.totalSec, ...summary(list, store) }
 }
 

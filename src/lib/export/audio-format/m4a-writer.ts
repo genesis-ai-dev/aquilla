@@ -31,7 +31,7 @@ import { AudioFormatError } from "./errors"
 import type { M4aFileFormat } from "./formats"
 import { AAC_FRAME_SAMPLES, M4A_SIZE_LIMIT, openM4aMuxer, type M4aAudioTiming } from "./m4a-muxer"
 import type { ByteSink } from "./sink"
-import type { WriteSupport } from "./support"
+import type { WriteSupport } from "./support-reasons"
 
 /** The two WebCodecs classes this uses. Passed in by tests; the browser's own
  *  otherwise. */

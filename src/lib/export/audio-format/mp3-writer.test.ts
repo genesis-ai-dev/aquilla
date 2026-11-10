@@ -323,6 +323,25 @@ describe("MP3: the rules of use, as for WAV and M4A", () => {
     await expect(openAudioEncoder("mp3-64-48k-mono", sink)).rejects.toMatchObject({ name: "AudioFormatError", code: "cannot-write" })
     expect(sink.bytes().length).toBe(0)
   })
+
+  // AQU-2489 (review finding 1, Nov 9): the desktop app's own policy blocked
+  // the encoder, and the refusal blamed the browser.
+  it("where a security policy blocks it, 'cannot-write' says the app does not let it run, not that the browser cannot", async () => {
+    const { CompileError } = WebAssembly
+    vi.stubGlobal("WebAssembly", {
+      Module: class {
+        constructor() {
+          throw new CompileError("Refused to compile or instantiate WebAssembly module because 'wasm-unsafe-eval' is not allowed")
+        }
+      },
+    })
+    const sink = memorySink()
+    const refused = await openAudioEncoder("mp3-64-48k-mono", sink).catch((e: unknown) => e)
+    expect(refused).toMatchObject({ name: "AudioFormatError", code: "cannot-write" })
+    expect((refused as Error).message).toMatch(/doesn't let the MP3 encoder run/)
+    expect((refused as Error).message).not.toMatch(/browser/i)
+    expect(sink.bytes().length).toBe(0)
+  })
 })
 
 describe("MP3: when the file cannot be written", () => {

@@ -6,7 +6,9 @@
 export type AudioFormatErrorCode =
   /** This browser has no encoder for the format (M4A in Firefox, on desktop
    *  Linux or ChromeOS, on a Windows "N" edition, or in Safari before 26;
-   *  MP3 only where WebAssembly is switched off). Nothing was written. */
+   *  MP3 only where WebAssembly is switched off, or a security policy forbids
+   *  compiling it). The message is the plain sentence `cannotWriteMessage`
+   *  gives for the reason. Nothing was written. */
   | "cannot-write"
   /** The file would pass the format's size limit (4 GB for all three).
    *  AQU-2489 (review, Nov 9): the file cannot be finished after this and is

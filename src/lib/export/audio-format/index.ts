@@ -36,6 +36,7 @@ export {
 } from "./formats"
 export {
   audioFormatSupport,
+  cannotWriteMessage,
   describeAudioFormats,
   type CannotWriteReason,
   type DescribedAudioFormat,

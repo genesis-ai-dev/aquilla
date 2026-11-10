@@ -10,20 +10,9 @@
 import { AUDIO_FORMATS, resolveAudioFormat, type AudioFileFormat, type AudioFormatInfo } from "./formats"
 import { browserAudioCodecs, m4aWriteSupport, type AudioCodecs } from "./m4a-writer"
 import { mp3WriteSupport } from "./mp3-writer"
+import type { CannotWriteReason, WriteSupport } from "./support-reasons"
 
-export type CannotWriteReason =
-  /** M4A: the browser has no audio encoder at all (Safari before 26, Firefox
-   *  for Android). */
-  | "no-audio-encoder"
-  /** M4A: it has one, but not for AAC (Firefox; any browser on desktop Linux
-   *  or ChromeOS; Chrome and Edge on a Windows "N" edition). */
-  | "no-aac-encoder"
-  /** MP3: the browser cannot run WebAssembly, which the app's MP3 encoder
-   *  is. Only where it has been switched off (Apple's Lockdown Mode, some
-   *  locked-down company setups) or the page's security policy forbids it. */
-  | "no-webassembly"
-
-export type WriteSupport = { canWrite: true } | { canWrite: false; reason: CannotWriteReason }
+export { cannotWriteMessage, type CannotWriteReason, type WriteSupport } from "./support-reasons"
 
 export async function audioFormatSupport(
   format: AudioFileFormat | string,

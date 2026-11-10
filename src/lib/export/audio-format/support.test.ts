@@ -2,7 +2,7 @@
 // whether this browser can write each one.
 
 import { afterEach, describe, it, expect, vi } from "vitest"
-import { audioFormatSupport, describeAudioFormats } from "./support"
+import { audioFormatSupport, cannotWriteMessage, describeAudioFormats } from "./support"
 import { fakeAudioCodecs } from "./__test__/helpers"
 
 const MP3_IDS = [
@@ -61,7 +61,10 @@ describe("describeAudioFormats", () => {
     expect(list.filter((f) => f.canWrite).length).toBe(10)
   })
 
-  it("and when the page will not let WebAssembly compile (a security policy), the same", async () => {
+  // AQU-2489 (review finding 1, Nov 9): a policy that forbids compiling is
+  // not a browser without WebAssembly. In the desktop app it was the app's own
+  // policy, and "your browser can't" would have been wrong.
+  it("when WebAssembly is there but a security policy will not let it compile, the reason says so, not 'no WebAssembly'", async () => {
     const { CompileError } = WebAssembly
     vi.stubGlobal("WebAssembly", {
       Module: class {
@@ -70,7 +73,16 @@ describe("describeAudioFormats", () => {
         }
       },
     })
-    expect(await audioFormatSupport("mp3-64-48k-mono")).toEqual({ canWrite: false, reason: "no-webassembly" })
+    expect(await audioFormatSupport("mp3-64-48k-mono")).toEqual({ canWrite: false, reason: "webassembly-blocked" })
+    const list = await describeAudioFormats(null)
+    expect(list.filter((f) => f.extension === "mp3").every((f) => f.cannotWriteReason === "webassembly-blocked")).toBe(true)
+  })
+
+  it("every reason has a plain sentence, and the ones about the app's own settings never blame the browser", () => {
+    const reasons = ["no-audio-encoder", "no-aac-encoder", "no-webassembly", "webassembly-blocked"] as const
+    for (const reason of reasons) expect(cannotWriteMessage(reason)).toMatch(/^[A-Z].+\.$/)
+    expect(cannotWriteMessage("webassembly-blocked")).not.toMatch(/browser/i)
+    expect(cannotWriteMessage("webassembly-blocked")).toMatch(/WAV/)
   })
 
   it("one format can be asked about on its own, by id", async () => {

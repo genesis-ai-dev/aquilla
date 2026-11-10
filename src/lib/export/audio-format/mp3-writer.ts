@@ -36,7 +36,7 @@ import {
 } from "./mp3-file"
 import { LAME_ENCODER_DELAY, openLameEncoder, type LameEncoder } from "./mp3-lame"
 import type { ByteSink, SinkBytes } from "./sink"
-import type { WriteSupport } from "./support"
+import { cannotWriteMessage, type WriteSupport } from "./support-reasons"
 
 /** The constant bit rates an MP3 can be written at, kbit/s: MPEG-1's, from
  *  64 up. Lower ones are left out because their frames are too small for the
@@ -67,18 +67,22 @@ const EMPTY_WASM_MODULE = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x
 /**
  * Can this browser write MP3? It can wherever it can run WebAssembly, so the
  * question asked is exactly that: is WebAssembly there, and will the page let
- * it compile something (a security policy that forbids it fails here too,
- * not half-way into an export). The answer is no only where it has been
- * switched off, as Apple's Lockdown Mode does. Never throws.
+ * it compile something. The answer is no where it has been switched off, as
+ * Apple's Lockdown Mode does ("no-webassembly"), or where it is there but a
+ * security policy forbids compiling it ("webassembly-blocked": the page's or
+ * the app's own policy, not the browser; AQU-2489 review finding 1, the
+ * desktop app's policy did exactly this). Never throws.
  */
 export function mp3WriteSupport(): WriteSupport {
+  const wasm = (globalThis as { WebAssembly?: typeof WebAssembly }).WebAssembly
+  if (typeof wasm !== "object" || wasm === null || typeof wasm.Module !== "function") {
+    return { canWrite: false, reason: "no-webassembly" }
+  }
   try {
-    const wasm = (globalThis as { WebAssembly?: typeof WebAssembly }).WebAssembly
-    if (typeof wasm !== "object" || typeof wasm.Module !== "function") return { canWrite: false, reason: "no-webassembly" }
     new wasm.Module(EMPTY_WASM_MODULE)
     return { canWrite: true }
   } catch {
-    return { canWrite: false, reason: "no-webassembly" }
+    return { canWrite: false, reason: "webassembly-blocked" }
   }
 }
 
@@ -114,9 +118,7 @@ export interface Mp3Writer {
 
 export async function openMp3Writer(format: Mp3FileFormat, sink: ByteSink, options: Mp3WriterOptions = {}): Promise<Mp3Writer> {
   const support = mp3WriteSupport()
-  if (!support.canWrite) {
-    throw new AudioFormatError("cannot-write", "audio-format: this browser cannot run WebAssembly, so it cannot write MP3 files")
-  }
+  if (!support.canWrite) throw new AudioFormatError("cannot-write", cannotWriteMessage(support.reason))
   const stream = mp3Stream(format)
   if (!(MP3_KBPS as readonly number[]).includes(stream.kbps) || (format.sampleRate !== 44100 && format.sampleRate !== 48000)) {
     throw new AudioFormatError(

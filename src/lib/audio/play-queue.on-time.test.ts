@@ -822,3 +822,22 @@ describe("review finding 7: after the page freezes, the run carries on from wher
     expect(memStart("m6")).toEqual({ when: expect.closeTo(zero + 10, 6), offset: 0 })
   })
 })
+
+describe("review finding 8: a take on an added track keeps with its line's take when the line before ends short (AQU-2501)", () => {
+  it("line 2's recording is 50 ms shorter than measured: line 3's take and the effect at its start still start on the same sample", async () => {
+    decodedLengths.set("m2", 1.95)
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2, { layerAtMs: 0, layerSec: 1 })]), 0)
+    await settle()
+    await run(4.5)
+    const own = memStart("m3")!
+    const layer = memStart("m3x")!
+    expect(own.offset).toBe(0)
+    // Line 3 came in right after line 2's sound ended, 50 ms early…
+    const shortEnd = memStart("m2")!.when + 1.95
+    expect(own.when - shortEnd).toBeGreaterThanOrEqual(0)
+    expect(own.when - shortEnd).toBeLessThan(0.012)
+    // …and its effect with it, not at the old moment.
+    expect(layer).toEqual({ when: expect.closeTo(own.when, 6), offset: 0 })
+    expect(heardSourcesOf("m3x")).toHaveLength(1)
+  })
+})

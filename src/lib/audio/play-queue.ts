@@ -1607,9 +1607,22 @@ function progAnchorClock(sec: number, aheadSec = 0): void {
   }
   const base = ctx.state === "running" ? "audio" : "perf"
   const now = base === "audio" ? ctx.currentTime : performance.now() / 1000
+  const was = progClock
   progClock = { sec, at: now + aheadSec, rate: progress.rate || 1, base }
   progClockShownAtMs = -Infinity
   progFollowsTakeOf = null
+  // AQU-2501 (review, Nov 9), finding 8: the clips handed to the mixer ahead
+  // were timed on the clock as it was — a take on an added track at the start
+  // of the line that now comes in early (the take before ended short) above
+  // all. They go, as on any re-anchor, and are handed over again on this one.
+  if (was && (was.base !== base || Math.abs(progAudioAtOn(was, sec) - (now + aheadSec)) > 0.002)) {
+    for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
+  }
+}
+
+/** When `clock` reaches programme second `sec`, on its own base. */
+function progAudioAtOn(clock: ProgClock, sec: number): number {
+  return clock.at + (sec - clock.sec) / clock.rate
 }
 
 /** The clock now reads `sec`: a side it follows, or a new speed. */

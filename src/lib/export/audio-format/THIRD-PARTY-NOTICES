@@ -43,10 +43,32 @@ Replacing it The encoder is reached only through the functions the WebAssembly
 
 LAME's own   "Link to LAME as separate library", "fully acknowledge that you are
 guidance     using LAME, and give a link to our web site", and release any
-(LICENSE)    changes to LAME under the LGPL. This file is the acknowledgement in
-             the source; the app itself should also say "MP3 export uses LAME"
-             with a link to https://lame.sourceforge.io/ and to LAME-COPYING.txt
-             wherever it lists the software it is built with.
+(LICENSE)    changes to LAME under the LGPL.
+
+What the product must show (LGPL-2.0 section 6; review finding 5, Nov 9)
+             A prominent notice that MP3 export uses LAME and that LAME is under
+             the LGPL; a way to read the licence; LAME's copyright beside the
+             app's own wherever the app shows one; the source. The words and
+             links are MP3_ENCODER_NOTICE in mp3-lame.ts: `line` ("MP3 export
+             uses LAME") is the one visible line, `text`, `licenceUrl` (the
+             copy shipped beside the encoder), `sourceUrl` and `homepageUrl` go
+             behind a click.
+  Desktop    Done: the About window (src-tauri/src/about.html) shows the line
+             in its footer beside the copyright, and behind it the notice, the
+             links and the licence's full text. It reaches people with the next
+             signed desktop release.
+  Web app    NOT YET: the web app has no About or licences place, and MP3 is
+             not offered anywhere until the new Export window offers it. When
+             that window is built, it must show MP3_ENCODER_NOTICE beside the
+             MP3 choice: the line visible (or in the MP3 rows' (i)), the text
+             and links to licenceUrl and sourceUrl behind the click. Without
+             it, offering MP3 in the web app does not meet the licence.
+  Source     The pointers above are in the product (About window, and the
+             notice's sourceUrl). The licence's safest reading of "the same
+             place" (6c) is to also serve the exact source archive (LAME 3.100
+             plus the one change) from the app's own release, or to give a
+             written offer for it (6d). Not done: it needs a decision on where
+             the archive is hosted.
 
 
 wasm-media-encoders 0.7.0, the JavaScript around LAME

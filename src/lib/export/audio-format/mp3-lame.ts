@@ -43,6 +43,27 @@ export const LAME_WASM_URL: string = lameWasmUrl
 /** Where LAME's licence text (the GNU LGPL, version 2) is served from. */
 export const LAME_LICENCE_URL: string = lameLicenceUrl
 
+/**
+ * AQU-2489 (review finding 5, Nov 9): the notice LAME's licence (LGPL-2.0,
+ * section 6) asks the product to show: that MP3 export uses LAME, that LAME
+ * is under the LGPL, the licence's text, and where the source is. `line` is
+ * the one short visible line; `text` and the links go behind a click. The
+ * desktop About window shows exactly this (src-tauri/src/about.html; a test
+ * holds the two together). The web app has no such place yet: the new
+ * Export window shows it beside the MP3 choice (THIRD-PARTY-NOTICES).
+ */
+export const MP3_ENCODER_NOTICE = {
+  line: "MP3 export uses LAME",
+  text:
+    "MP3 files are made with LAME 3.100, © the LAME developers, which is free software under the GNU Library " +
+    "General Public License, version 2 or (at your option) any later version.",
+  /** The licence's full text, shipped with the app beside the encoder. */
+  licenceUrl: LAME_LICENCE_URL,
+  /** The exact source of the encoder the app ships. */
+  sourceUrl: "https://github.com/arseneyr/lame/tree/98db548e8e851defbba3184125ce10725355c332",
+  homepageUrl: "https://lame.sourceforge.io/",
+} as const
+
 /** The encoder, as the MP3 writer uses it. `encode` and `finalize` return a
  *  view into the encoder's own memory, valid only until its next call: copy
  *  it before anything else is asked of the encoder. */

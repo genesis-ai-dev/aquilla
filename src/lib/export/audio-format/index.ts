@@ -58,4 +58,5 @@ export {
 } from "./encoder"
 export { createBlobSink, fileStreamSink, type BlobSink, type ByteSink, type PositionedWriter, type SinkBytes } from "./sink"
 export { AudioFormatError, type AudioFormatErrorCode } from "./errors"
+export { MP3_ENCODER_NOTICE } from "./mp3-lame"
 export type { WavDither } from "./wav-writer"

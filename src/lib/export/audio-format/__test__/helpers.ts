@@ -1,0 +1,471 @@
+// AQU-2489 (Sam, Nov 9): shared pieces for the audio-format tests.
+
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { platform, tmpdir } from "node:os"
+import { join } from "node:path"
+import type { ByteSink, SinkBytes } from "../sink"
+
+/** A sink that is simply the file in memory, with a log of what was asked of
+ *  it. Deliberately not the Blob sink: the writers are checked against the
+ *  plainest thing that could be right. */
+export function memorySink(): ByteSink & { bytes(): Uint8Array; writes: number; patches: { position: number; length: number }[] } {
+  let data = new Uint8Array(1024)
+  let length = 0
+  const sink = {
+    writes: 0,
+    patches: [] as { position: number; length: number }[],
+    write(bytes: SinkBytes) {
+      if (length + bytes.byteLength > data.length) {
+        const grown = new Uint8Array(Math.max(data.length * 2, length + bytes.byteLength))
+        grown.set(data.subarray(0, length))
+        data = grown
+      }
+      data.set(bytes, length)
+      length += bytes.byteLength
+      sink.writes += 1
+    },
+    patch(position: number, bytes: SinkBytes) {
+      if (position < 0 || position + bytes.byteLength > length) throw new RangeError("patch outside the file")
+      data.set(bytes, position)
+      sink.patches.push({ position, length: bytes.byteLength })
+    },
+    bytes: () => data.slice(0, length),
+  }
+  return sink
+}
+
+export function sine(frequency: number, sampleRate: number, frames: number, amplitude = 0.5, phase = 0): Float32Array {
+  const out = new Float32Array(frames)
+  for (let i = 0; i < frames; i += 1) out[i] = amplitude * Math.sin((2 * Math.PI * frequency * i) / sampleRate + phase)
+  return out
+}
+
+/** Repeatable "any audio": noise from a fixed seed, so a failure reproduces. */
+export function noise(frames: number, seed = 1, amplitude = 0.8): Float32Array {
+  const out = new Float32Array(frames)
+  let s = seed >>> 0
+  for (let i = 0; i < frames; i += 1) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    out[i] = (s / 0x8000_0000 - 1) * amplitude
+  }
+  return out
+}
+
+/** Cut `samples` into pieces of the given sizes, cycling through them. */
+export function inChunks(samples: Float32Array, sizes: readonly number[]): Float32Array[] {
+  const out: Float32Array[] = []
+  let at = 0
+  let i = 0
+  while (at < samples.length) {
+    const size = Math.max(1, sizes[i % sizes.length]!)
+    out.push(samples.subarray(at, Math.min(samples.length, at + size)))
+    at += size
+    i += 1
+  }
+  return out
+}
+
+export function rms(samples: ArrayLike<number>, from = 0, to = samples.length): number {
+  let sum = 0
+  for (let i = from; i < to; i += 1) sum += samples[i]! * samples[i]!
+  return Math.sqrt(sum / Math.max(1, to - from))
+}
+
+export function db(ratio: number): number {
+  return 20 * Math.log10(ratio)
+}
+
+/** The chunks of a RIFF file, by id, as views onto `bytes`. */
+export function riffChunks(bytes: Uint8Array): { id: string; start: number; size: number; body: Uint8Array }[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tag = (o: number) => String.fromCharCode(bytes[o]!, bytes[o + 1]!, bytes[o + 2]!, bytes[o + 3]!)
+  const out: { id: string; start: number; size: number; body: Uint8Array }[] = []
+  let at = 12
+  while (at + 8 <= bytes.byteLength) {
+    const size = view.getUint32(at + 4, true)
+    out.push({ id: tag(at), start: at + 8, size, body: bytes.subarray(at + 8, at + 8 + size) })
+    at += 8 + size + (size % 2)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// A reference decoder that is not ours: macOS's own (Core Audio), through the
+// `afconvert` tool every Mac has. It reads what a phone or a DAW on a Mac
+// would read. Tests that use it run on a Mac and are skipped elsewhere (CI is
+// Linux), so they are a developer-machine check, and say so in their names.
+// ---------------------------------------------------------------------------
+
+// `os.platform()`, not `process.platform`: the app's test environment swaps
+// `process` for a browser stand-in that has no platform.
+export const HAS_CORE_AUDIO = platform() === "darwin" && existsSync("/usr/bin/afconvert")
+
+export interface Decoded {
+  sampleRate: number
+  /** One array per channel. */
+  channels: Float32Array[]
+}
+
+function inTempDir<T>(run: (dir: string) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), "aqu2489-"))
+  try {
+    return run(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function readFloatWav(bytes: Uint8Array): Decoded {
+  const chunks = riffChunks(bytes)
+  const fmt = chunks.find((c) => c.id === "fmt ")!
+  const data = chunks.find((c) => c.id === "data")!
+  const fv = new DataView(fmt.body.buffer, fmt.body.byteOffset, fmt.body.byteLength)
+  const channelCount = fv.getUint16(2, true)
+  const sampleRate = fv.getUint32(4, true)
+  const dv = new DataView(data.body.buffer, data.body.byteOffset, data.body.byteLength)
+  const frames = Math.floor(data.size / (4 * channelCount))
+  const channels = Array.from({ length: channelCount }, () => new Float32Array(frames))
+  for (let f = 0; f < frames; f += 1) {
+    for (let c = 0; c < channelCount; c += 1) channels[c]![f] = dv.getFloat32((f * channelCount + c) * 4, true)
+  }
+  return { sampleRate, channels }
+}
+
+/** Decode any audio file with Core Audio, to float samples at its own rate. */
+export function coreAudioDecode(file: Uint8Array, extension: string): Decoded {
+  return inTempDir((dir) => {
+    const input = join(dir, `in.${extension}`)
+    const output = join(dir, "out.wav")
+    writeFileSync(input, file)
+    execFileSync("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEF32", input, output], { stdio: "pipe" })
+    return readFloatWav(readFileSync(output))
+  })
+}
+
+/** What macOS's `afinfo` says about a file, as text. It throws when Core
+ *  Audio cannot open the file at all, which is the failure a phone shows as
+ *  "cannot play". Only reads the file's description; nothing is played. */
+export function coreAudioInfo(file: Uint8Array, extension: string): string {
+  return inTempDir((dir) => {
+    const input = join(dir, `in.${extension}`)
+    writeFileSync(input, file)
+    return execFileSync("/usr/bin/afinfo", [input], { stdio: "pipe" }).toString()
+  })
+}
+
+/**
+ * AQU-2489 (review, Nov 9): what Safari's AAC encoder hands back as its
+ * "description" for 48 kHz mono, byte for byte from WebKit bug 302253
+ * (https://bugs.webkit.org/show_bug.cgi?id=302253). It should be the two
+ * bytes 0x11 0x88; Safari gives the whole 39-byte stream descriptor that has
+ * those two bytes inside it (third line from the end).
+ */
+export const SAFARI_AAC_DESCRIPTION_48K_MONO = new Uint8Array([
+  3, 128, 128, 128, 34, // the stream: 34 bytes follow
+  0, 0, 0,
+  4, 128, 128, 128, 20, // how to decode it: 20 bytes follow
+  64, 20, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  5, 128, 128, 128, 2, // the decoder's own config: 2 bytes follow
+  17, 136, // AAC-LC, 48 kHz, 1 channel
+  6, 128, 128, 128, 1, 2,
+])
+
+/** Encode a WAV to raw AAC frames with Core Audio's encoder (the one Safari
+ *  and Chrome on a Mac use), so the M4A writer can be fed real AAC in Node.
+ *  `adtsFrames` are the same frames with their ADTS headers left on. */
+export function coreAudioAacFrames(
+  wav: Uint8Array,
+  bitrate: number,
+): { frames: Uint8Array[]; adtsFrames: Uint8Array[]; sampleRateIndex: number; channels: number } {
+  return inTempDir((dir) => {
+    const input = join(dir, "in.wav")
+    const output = join(dir, "out.aac")
+    writeFileSync(input, wav)
+    execFileSync("/usr/bin/afconvert", ["-f", "adts", "-d", "aac", "-b", String(bitrate), input, output], { stdio: "pipe" })
+    const adts = new Uint8Array(readFileSync(output))
+    // ADTS: each frame has a 7-byte header (9 with a checksum) that carries
+    // its own length. Strip the headers and what is left is what an MP4 holds.
+    const frames: Uint8Array[] = []
+    const adtsFrames: Uint8Array[] = []
+    let at = 0
+    let sampleRateIndex = 0
+    let channels = 0
+    while (at + 7 <= adts.length) {
+      if (adts[at] !== 0xff || (adts[at + 1]! & 0xf0) !== 0xf0) throw new Error("not an ADTS frame")
+      const hasChecksum = (adts[at + 1]! & 0x01) === 0
+      sampleRateIndex = (adts[at + 2]! >> 2) & 0x0f
+      channels = ((adts[at + 2]! & 0x01) << 2) | (adts[at + 3]! >> 6)
+      const length = ((adts[at + 3]! & 0x03) << 11) | (adts[at + 4]! << 3) | (adts[at + 5]! >> 5)
+      frames.push(adts.slice(at + (hasChecksum ? 9 : 7), at + length))
+      adtsFrames.push(adts.slice(at, at + length))
+      at += length
+    }
+    return { frames, adtsFrames, sampleRateIndex, channels }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// MP4 boxes, read back.
+// ---------------------------------------------------------------------------
+
+export interface Mp4Box {
+  type: string
+  /** Offset of the box's first byte (its size field) in the file. */
+  offset: number
+  size: number
+  /** Everything after the 8-byte head. */
+  body: Uint8Array
+}
+
+/** The boxes laid end to end in `bytes[from, to)`. Throws if they do not fill
+ *  it exactly, which is how a wrong size anywhere shows up. */
+export function mp4Boxes(bytes: Uint8Array, from = 0, to = bytes.byteLength): Mp4Box[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const out: Mp4Box[] = []
+  let at = from
+  while (at < to) {
+    if (at + 8 > to) throw new Error(`mp4: ${to - at} stray bytes at ${at}`)
+    const size = view.getUint32(at)
+    const type = String.fromCharCode(bytes[at + 4]!, bytes[at + 5]!, bytes[at + 6]!, bytes[at + 7]!)
+    if (size < 8 || at + size > to) throw new Error(`mp4: box ${type} at ${at} has the impossible size ${size}`)
+    out.push({ type, offset: at, size, body: bytes.subarray(at + 8, at + size) })
+    at += size
+  }
+  return out
+}
+
+/** Follow a path of box types down from the top of the file, e.g.
+ *  "moov/trak/mdia/mdhd". */
+export function mp4Find(bytes: Uint8Array, path: string): Mp4Box {
+  let boxes = mp4Boxes(bytes)
+  let found: Mp4Box | undefined
+  for (const type of path.split("/")) {
+    found = boxes.find((b) => b.type === type)
+    if (!found) throw new Error(`mp4: no ${type} box on the way to ${path}`)
+    const start = found.offset + 8
+    boxes = ["moov", "trak", "edts", "mdia", "minf", "stbl", "dinf", "udta"].includes(type)
+      ? mp4Boxes(bytes, start, found.offset + found.size)
+      : []
+  }
+  return found!
+}
+
+export function be32(bytes: Uint8Array, at: number): number {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at)
+}
+
+/** What an M4A says about where its real audio starts and how long it is. */
+export interface M4aTiming {
+  /** The edit list: play from `mediaTime`, for `duration` samples. Null when
+   *  the file has none. */
+  edit: { duration: number; mediaTime: number; rate: number } | null
+  /** The length stated for the film and for the track, in samples. */
+  movieDuration: number
+  trackDuration: number
+  /** The length of everything the frames decode to, lead-in and padding included. */
+  mediaDuration: number
+  /** The text of the `iTunSMPB` note, or null when the file has none. */
+  iTunSMPB: string | null
+}
+
+export function m4aTiming(bytes: Uint8Array): M4aTiming {
+  const trak = mp4Find(bytes, "moov/trak")
+  const hasEdit = mp4Boxes(bytes, trak.offset + 8, trak.offset + trak.size).some((b) => b.type === "edts")
+  let edit: M4aTiming["edit"] = null
+  if (hasEdit) {
+    const elst = mp4Find(bytes, "moov/trak/edts/elst").body
+    if (be32(elst, 0) !== 0 || be32(elst, 4) !== 1) throw new Error("mp4: expected a version 0 edit list with one entry")
+    edit = { duration: be32(elst, 8), mediaTime: be32(elst, 12), rate: be32(elst, 16) / 0x1_0000 }
+  }
+  let iTunSMPB: string | null = null
+  const moov = mp4Find(bytes, "moov")
+  if (mp4Boxes(bytes, moov.offset + 8, moov.offset + moov.size).some((b) => b.type === "udta")) {
+    const meta = mp4Find(bytes, "moov/udta/meta")
+    // `meta` has a version and flags before its boxes; `----` is a free-form
+    // tag: who defined it, its name, its value.
+    const ilst = mp4Boxes(bytes, meta.offset + 12, meta.offset + meta.size).find((b) => b.type === "ilst")!
+    for (const item of mp4Boxes(bytes, ilst.offset + 8, ilst.offset + ilst.size)) {
+      const parts = mp4Boxes(bytes, item.offset + 8, item.offset + item.size)
+      const text = (type: string, skip: number) =>
+        String.fromCharCode(...parts.find((b) => b.type === type)!.body.subarray(skip))
+      if (item.type === "----" && text("mean", 4) === "com.apple.iTunes" && text("name", 4) === "iTunSMPB") {
+        iTunSMPB = text("data", 8)
+      }
+    }
+  }
+  return {
+    edit,
+    movieDuration: be32(mp4Find(bytes, "moov/mvhd").body, 16),
+    trackDuration: be32(mp4Find(bytes, "moov/trak/tkhd").body, 20),
+    mediaDuration: be32(mp4Find(bytes, "moov/trak/mdia/mdhd").body, 16),
+    iTunSMPB,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stand-ins for the browser's AudioEncoder and AudioData, which Node lacks.
+//
+// The fake "encodes" by cutting the audio into 1024-sample frames, as AAC
+// does, and writing a few bytes that depend on the samples and on the frame's
+// number. It is not AAC, so nothing about SOUND is proved with it; what it
+// proves is everything around the codec: what the writer feeds the encoder,
+// that every frame it hands back lands in the file and its index, and what
+// happens when the encoder refuses or fails.
+// ---------------------------------------------------------------------------
+
+export interface FakeCodecLog {
+  /** Configs `isConfigSupported` was asked about. */
+  asked: AudioEncoderConfig[]
+  configured: AudioEncoderConfig[]
+  /** One entry per AudioData the writer made. */
+  fed: { format: string; sampleRate: number; frames: number; channels: number; timestamp: number; planes: Float32Array[]; closed: boolean }[]
+  /** The frames the fake handed back, in order. */
+  frames: Uint8Array[]
+  encoderState: () => string
+  /** The most pieces the encoder ever had waiting. */
+  maxQueued: number
+}
+
+export function fakeAudioCodecs(
+  options: {
+    supported?: boolean
+    /** Make `isConfigSupported` itself throw. */
+    supportThrows?: boolean
+    /** The decoder description sent with the first frame; null sends none. */
+    description?: Uint8Array | null
+    /** Report an encoder error once this many frames have been handed back. */
+    failAfterFrames?: number
+    /** Take this long over each piece, like a slow machine. */
+    slowMs?: number
+    /** Pad every frame out to this many bytes, so a few of them fill one of
+     *  the muxer's 256 KB batches and the sink sees writes mid-file. */
+    frameBytes?: number
+    /** Hand back THESE frames (real AAC, say) in place of made-up ones: one
+     *  for every 1024 samples fed, and whatever is left when flushed, as a
+     *  real encoder's lead-in makes it return more frames than it was fed. */
+    realFrames?: readonly Uint8Array[]
+    /** Stamp the frames with times, the first one at this many microseconds
+     *  (negative for an encoder that reports its lead-in that way). Left out,
+     *  the frames carry no time at all. */
+    firstTimestamp?: number
+  } = {},
+): { codecs: { AudioEncoder: typeof AudioEncoder; AudioData: typeof AudioData }; log: FakeCodecLog } {
+  const description = options.description === undefined ? new Uint8Array([0x11, 0x88]) : options.description
+  let state = "unconfigured"
+  const log: FakeCodecLog = { asked: [], configured: [], fed: [], frames: [], encoderState: () => state, maxQueued: 0 }
+
+  class FakeAudioData {
+    readonly entry: FakeCodecLog["fed"][number]
+    constructor(init: { format: string; sampleRate: number; numberOfFrames: number; numberOfChannels: number; timestamp: number; data: Float32Array }) {
+      const planes = Array.from({ length: init.numberOfChannels }, (_, c) =>
+        init.data.slice(c * init.numberOfFrames, (c + 1) * init.numberOfFrames),
+      )
+      this.entry = {
+        format: init.format,
+        sampleRate: init.sampleRate,
+        frames: init.numberOfFrames,
+        channels: init.numberOfChannels,
+        timestamp: init.timestamp,
+        planes,
+        closed: false,
+      }
+      log.fed.push(this.entry)
+    }
+    close() {
+      this.entry.closed = true
+    }
+  }
+
+  class FakeAudioEncoder extends EventTarget {
+    static async isConfigSupported(config: AudioEncoderConfig) {
+      log.asked.push(config)
+      if (options.supportThrows) throw new TypeError("bad config")
+      return { supported: options.supported ?? true, config }
+    }
+    encodeQueueSize = 0
+    private readonly init: { output: (chunk: unknown, meta?: unknown) => void; error: (e: Error) => void }
+    private channels = 1
+    private pending: number[][] = []
+    private work: Promise<void> = Promise.resolve()
+
+    constructor(init: { output: (chunk: unknown, meta?: unknown) => void; error: (e: Error) => void }) {
+      super()
+      this.init = init
+    }
+    get state() {
+      return state
+    }
+    configure(config: AudioEncoderConfig) {
+      log.configured.push(config)
+      this.channels = config.numberOfChannels
+      this.pending = Array.from({ length: this.channels }, () => [])
+      state = "configured"
+    }
+    private emit(final: boolean) {
+      const real = options.realFrames
+      const more = () =>
+        this.pending[0]!.length >= 1024 ||
+        (final && (this.pending[0]!.length > 0 || (real != null && log.frames.length < real.length)))
+      while (state === "configured" && more()) {
+        const index = log.frames.length
+        if (options.failAfterFrames != null && index >= options.failAfterFrames) {
+          state = "closed"
+          this.init.error(new Error("fake encoder gave up"))
+          return
+        }
+        const bytes: number[] = [index & 0xff, this.channels]
+        for (const plane of this.pending) {
+          const frame = plane.splice(0, 1024)
+          while (frame.length < 1024) frame.push(0)
+          for (const at of [0, 256, 512, 768]) bytes.push(Math.round((frame[at]! + 1) * 127.5) & 0xff)
+        }
+        for (let i = 0; i < index % 7; i += 1) bytes.push(0xa0 + i)
+        if (real && index >= real.length) return
+        const frameBytes = real ? real[index]!.slice() : new Uint8Array(Math.max(bytes.length, options.frameBytes ?? 0))
+        if (!real) frameBytes.set(bytes)
+        log.frames.push(frameBytes)
+        const chunk = {
+          byteLength: frameBytes.byteLength,
+          copyTo: (dest: Uint8Array) => dest.set(frameBytes),
+          ...(options.firstTimestamp == null
+            ? {}
+            : { timestamp: options.firstTimestamp + Math.round((index * 1024 * 1_000_000) / log.configured[0]!.sampleRate) }),
+        }
+        const meta = index === 0 && description ? { decoderConfig: { description } } : index === 0 ? {} : undefined
+        this.init.output(chunk, meta)
+      }
+    }
+    encode(data: FakeAudioData) {
+      if (state !== "configured") throw new DOMException("closed", "InvalidStateError")
+      data.entry.planes.forEach((plane, c) => {
+        for (const v of plane) this.pending[c]!.push(v)
+      })
+      this.encodeQueueSize += 1
+      log.maxQueued = Math.max(log.maxQueued, this.encodeQueueSize)
+      // Like the real one, the work happens later, off the caller's stack.
+      this.work = this.work.then(async () => {
+        if (options.slowMs) await new Promise((resolve) => setTimeout(resolve, options.slowMs))
+        this.encodeQueueSize -= 1
+        this.emit(false)
+        this.dispatchEvent(new Event("dequeue"))
+      })
+    }
+    async flush() {
+      await this.work
+      this.emit(true)
+      if (state === "closed") throw new DOMException("closed", "InvalidStateError")
+    }
+    close() {
+      state = "closed"
+    }
+  }
+
+  return {
+    codecs: {
+      AudioEncoder: FakeAudioEncoder as unknown as typeof AudioEncoder,
+      AudioData: FakeAudioData as unknown as typeof AudioData,
+    },
+    log,
+  }
+}

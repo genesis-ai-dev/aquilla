@@ -89,7 +89,7 @@ describe("an MP3 is the frames LAME made, with an Info frame in front that tells
     const input = 48_000 + 12_345
     const { bytes, result } = await encode(format, inChunks(noise(input, 4, 0.5), [4800, 777]).map((c) => [c]))
     const samples = resampledLength(input, 48000, format.sampleRate)
-    expect(result).toEqual({ frames: samples, durationSeconds: samples / format.sampleRate, byteLength: bytes.length })
+    expect(result).toEqual({ frames: samples, durationSeconds: samples / format.sampleRate, byteLength: bytes.length, silencedSamples: 0 })
 
     const file = parseMp3(bytes)
     expect(file.id3).toBeNull()
@@ -124,7 +124,7 @@ describe("MP3: chunks in, chunks out", () => {
 
   it("an empty file is a valid file: one frame of LAME's, all of it lead-in and padding", async () => {
     const { bytes, result } = await encode("mp3-64-48k-mono", [])
-    expect(result).toEqual({ frames: 0, durationSeconds: 0, byteLength: bytes.length })
+    expect(result).toEqual({ frames: 0, durationSeconds: 0, byteLength: bytes.length, silencedSamples: 0 })
     const file = parseMp3(bytes)
     expect(file.info).toMatchObject({ frames: 1, bytes: bytes.length })
     expect(file.info!.lame).toMatchObject({ delay: 576, padding: 576 })
@@ -213,6 +213,50 @@ describe("MP3: chunks in, chunks out", () => {
     lame.release()
     expect(() => lame.encode([noise(10)])).toThrow(/let go/)
     expect(() => lame.finalize()).toThrow(/let go/)
+  })
+})
+
+// AQU-2489 (review finding 8, Nov 9): one bad sample (not a number, or
+// infinite) used to go to LAME as it was, and wiped out about 40 ms around
+// it. Now it is silence for that one sample, as in a WAV, and counted.
+describe("a sample that is not a number", () => {
+  const withBad = (audio: Float32Array, at: number[], value: number) => {
+    const bad = audio.slice()
+    for (const i of at) bad[i] = value
+    return bad
+  }
+
+  it.each([
+    ["one NaN", [24_000], Number.NaN],
+    ["one infinity", [24_000], Number.POSITIVE_INFINITY],
+    ["a hundred NaNs in a row", Array.from({ length: 100 }, (_, i) => 30_000 + i), Number.NaN],
+  ] as const)("%s costs exactly those samples: the file is the one made with silence there", async (_name, at, value) => {
+    const tone = sine(1000, 48000, 48_000, 0.5)
+    const bad = withBad(tone, [...at], value)
+    for (const id of ["mp3-128-48k-stereo", "mp3-64-44k-mono"]) {
+      const made = await encode(id, inChunks(bad, [4800]).map((c) => [c]))
+      const clean = await encode(id, inChunks(withBad(tone, [...at], 0), [4800]).map((c) => [c]))
+      expect(made.bytes).toEqual(clean.bytes)
+      expect(made.result.silencedSamples).toBe(at.length)
+      expect(clean.result.silencedSamples).toBe(0)
+    }
+    // The caller's audio is left as it was.
+    expect(Number.isFinite(bad[at[0]!]!)).toBe(false)
+  })
+
+  it("the same for a WAV at 44.1 kHz, where the rate converter used to spread one NaN over a hundred and more samples", async () => {
+    const tone = sine(1000, 48000, 48_000, 0.5)
+    const made = await encode("wav-16-44k-mono", [[withBad(tone, [24_000], Number.NaN)]])
+    const clean = await encode("wav-16-44k-mono", [[withBad(tone, [24_000], 0)]])
+    expect(made.bytes).toEqual(clean.bytes)
+    expect(made.result.silencedSamples).toBe(1)
+  })
+
+  it("two channels are counted sample by sample, and a clean mix counts none", async () => {
+    const left = withBad(noise(9600, 1), [10, 20], Number.NaN)
+    const right = withBad(noise(9600, 2), [10], Number.NEGATIVE_INFINITY)
+    expect((await encode("mp3-128-48k-stereo", [[left, right]])).result.silencedSamples).toBe(3)
+    expect((await encode("mp3-128-48k-stereo", [[noise(9600, 1), noise(9600, 2)]])).result.silencedSamples).toBe(0)
   })
 })
 

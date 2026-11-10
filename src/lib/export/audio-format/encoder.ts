@@ -56,6 +56,37 @@ export interface AudioFileResult {
   durationSeconds: number
   /** The file's size. */
   byteLength: number
+  /**
+   * AQU-2489 (review finding 8, Nov 9): samples that were not numbers (NaN,
+   * or infinite) and were written as silence, each on its own, counted per
+   * channel. 0 for a clean mix; more is worth telling a person about (a
+   * broken effect or a damaged recording upstream).
+   */
+  silencedSamples: number
+}
+
+/**
+ * AQU-2489 (review finding 8, Nov 9): a sample that is not a number becomes
+ * silence for that one sample, before any rate change or encoder, for every
+ * format. The WAV writer already did this at 48 kHz, but at 44.1 the rate
+ * converter spread one NaN over its whole filter (some 160 samples), and
+ * LAME turned one into about 40 ms of dropout. The caller's array is never
+ * changed: a block with a bad sample is copied first. Returns the block to
+ * use and how many were silenced.
+ */
+function silenceNonFinite(block: Float32Array): { block: Float32Array; silenced: number } {
+  let silenced = 0
+  let out = block
+  for (let i = 0; i < block.length; i += 1) {
+    const v = block[i]!
+    // NaN and the infinities are the only values for which v - v is not 0.
+    if (v - v !== 0) {
+      if (out === block) out = block.slice()
+      out[i] = 0
+      silenced += 1
+    }
+  }
+  return { block: out, silenced }
 }
 
 export interface AudioFileEncoder {
@@ -250,6 +281,7 @@ export async function openAudioEncoder(
   let inputChannels = 0
   let resamplers: StreamResampler[] = []
   let inputFrames = 0
+  let silencedSamples = 0
   let lastYield = now()
 
   const begin = (channels: number): void => {
@@ -352,7 +384,13 @@ export async function openAudioEncoder(
           // ended, so a cancelled file went on to be finished.)
           if (stateNow() !== "busy") throw interrupted()
           const to = Math.min(count, from + BLOCK_FRAMES)
-          const streams = toStreams(channels.map((c) => c.subarray(from, to)))
+          const streams = toStreams(
+            channels.map((c) => {
+              const { block, silenced } = silenceNonFinite(c.subarray(from, to))
+              silencedSamples += silenced
+              return block
+            }),
+          )
           const out = inputRate === outputRate ? streams : streams.map((s, i) => resamplers[i]!.process(s))
           if (out[0]!.length > 0) await writer.write(out)
           if (now() - lastYield >= YIELD_EVERY_MS) {
@@ -390,7 +428,7 @@ export async function openAudioEncoder(
         if (stateNow() !== "busy") throw interrupted()
         state = "closed"
         const frames = resampledLength(inputFrames, inputRate, outputRate)
-        return { frames, durationSeconds: frames / outputRate, byteLength }
+        return { frames, durationSeconds: frames / outputRate, byteLength, silencedSamples }
       } catch (error) {
         throw failWith(error)
       }

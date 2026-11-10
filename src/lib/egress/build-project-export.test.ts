@@ -679,8 +679,10 @@ describe("buildProjectExport — the file's own Timing choice and tracks", () =>
     // The file's own choice still wins over the project's.
     expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "ep1.vtt", type: "vtt", timingMode: "dubbing" })).toBe("source")
     // A file with an audio cue file is timed to the film, which outranks the
-    // project's old setting (the workspace's order).
-    expect(await assembled({ projectAudioTimingMode: "audioFirst", filesWithAudioCues: new Set(["f1"]) })).toBe("source")
+    // project's old setting (the workspace's order). AQU-2488 (second review,
+    // Nov 9): the file says so itself, read off the projects list as the
+    // workspace reads it (second-review.test.ts runs it from what the server sends).
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "sermon.vtt", type: "vtt", hasAudioCues: true })).toBe("source")
   })
 
   it("a book, with no times and no source recording, can only follow its recordings", async () => {

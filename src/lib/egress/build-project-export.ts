@@ -81,9 +81,6 @@ export interface BuildProjectExportDeps {
    *  (Project Settings, before files had their own choice). A file that never
    *  chose plays by it in the workspace, so it is exported by it too. */
   projectAudioTimingMode?: AudioTimingMode | null
-  /** AQU-2488 (review, Nov 9): the files that carry an audio cue file (its
-   *  cues transcribe the film), which the workspace times to the film. */
-  filesWithAudioCues?: ReadonlySet<string>
   /** Audio-attachments listings the orchestrator pre-fetched for its
    *  freshness digest, keyed by {@link audioListingKey} — entries absent here
    *  are fetched via fetchAudioAttachments so standalone callers still work. */
@@ -190,7 +187,7 @@ function laneOf(selection: EgressProjectSelection, lane: string): { laneSlug: st
 export function audioUnitInputs(args: {
   selection: EgressProjectSelection
   options: EgressOptions
-  deps: Pick<BuildProjectExportDeps, "ttsSettings" | "projectAudioTimingMode" | "filesWithAudioCues">
+  deps: Pick<BuildProjectExportDeps, "ttsSettings" | "projectAudioTimingMode">
   file: EgressFileRef
   lane: string
   cells: CellData[]
@@ -212,7 +209,9 @@ export function audioUnitInputs(args: {
     resolveFileTimingMode(
       { timingMode: file.timingMode ?? undefined, coreMediaUrl: file.coreMediaUrl ?? undefined } as Parameters<typeof resolveFileTimingMode>[0],
       { audioTimingMode: deps.projectAudioTimingMode ?? undefined },
-      { nothingToFollow: hasNothingToFollow(cells), hasAudioCues: deps.filesWithAudioCues?.has(file.id) ?? false },
+      // AQU-2488 (second review, Nov 9): known from the projects list, as the
+      // workspace knows it (`EgressFileRef.hasAudioCues`).
+      { nothingToFollow: hasNothingToFollow(cells), hasAudioCues: file.hasAudioCues === true },
     ),
   )
   return {

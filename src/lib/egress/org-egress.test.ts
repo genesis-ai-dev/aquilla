@@ -554,20 +554,19 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     ).toBe(true)
   })
 
-  // AQU-2488 (review, Nov 9): the project's old project-wide timing, and which
-  // files carry an audio cue file, are what the workspace reads to decide how
-  // a file that never chose plays. Both are already fetched here.
-  it("hands the builder the project's timing setting and the files that carry an audio cue file", async () => {
+  // AQU-2488 (review, Nov 9): the project's old project-wide timing is what
+  // the workspace reads to decide how a file that never chose plays. It is
+  // already fetched here. AQU-2488 (second review, Nov 9): whether a file
+  // carries an audio cue file comes with the file, from the projects list
+  // (second-review.test.ts, from what the server sends): this test used to
+  // fake a files listing with a cue file in it, which the server never sends.
+  it("hands the builder the project's timing setting", async () => {
     const buildExport = makeBuildExport()
     await runOrgEgress(
       args({ options: audioOptions }),
       makeDeps({
         buildExport,
         fetchAudioAttachments: async () => listing("a1"),
-        fetchFiles: async (projectId) => [
-          fileSummary("f1", { projectId }),
-          fileSummary("cues-f1", { projectId, role: "audio-cues", anchorFileId: "f1" }),
-        ],
         fetchSettings: async () => ({
           version: 1, updatedAt: "2026-08-13T00:00:00Z", updatedBy: null, settings: { audioTimingMode: "audioFirst" },
         }),
@@ -575,7 +574,6 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     )
     const deps = buildExport.mock.calls[0][2]
     expect(deps.projectAudioTimingMode).toBe("audioFirst")
-    expect([...(deps.filesWithAudioCues ?? [])]).toEqual(["f1"])
   })
 
   it("rebuilds when ttsSettings change — voice names shape audio entry names, not the files projection", async () => {

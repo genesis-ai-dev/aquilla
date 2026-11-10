@@ -6,6 +6,8 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { loadProjectCellFiles } from "@/hooks/useProjectCells"
+import { egressRowsOf, egressSelections } from "@/hooks/useOrgEgressData"
+import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type { CellRow, FileSummary } from "@/lib/sync/cells-read-types"
 import { buildProjectExport, type BuildProjectExportDeps } from "./build-project-export"
@@ -207,4 +209,50 @@ describe("finding 1: Data egress's cache key covers everything its export is bui
       expect(await egressOnce(edit(baseState()), options ?? opts())).toEqual({ fromCache: false, built: 1 })
     })
   }
+})
+
+// ── Finding 7: a file with an audio cue file is timed to its film ──────────
+
+describe("finding 7: Data egress learns that a file has an audio cue file where the workspace does", () => {
+  it("from the projects list the server sends (its files listing never lists cue files)", async () => {
+    // GET /api/v2/projects, as auth-worker's projects route builds it: the
+    // hidden cue file comes with its role and the file it times.
+    const projects: CloudProjectSummary[] = [{
+      id: "p1", name: "Project One", gitlabProjectId: null,
+      files: [
+        { id: "f1", name: "Sermon 12.vtt", type: "vtt", cellCount: 2 },
+        { id: "cues-f1", name: "Sermon 12 audio.vtt", type: "vtt", cellCount: 500, role: "audio-cues", anchorFileId: "f1" },
+      ],
+    } as CloudProjectSummary]
+    const rows = egressRowsOf(projects, new Map())
+    // The cue file is not a row of its own…
+    expect(rows.map((r) => r.fileId)).toEqual(["f1"])
+    const selections = egressSelections(rows, new Set(["f1"]), new Map())
+
+    const timings: string[] = []
+    let filesListing: FileSummary[] = []
+    await runOrgEgress(
+      { org: { id: 7, name: "Acme" }, jwt: "jwt", options: opts({ useCache: false }), selections },
+      {
+        fetchToken: async () => ({ token: "tok", expiresIn: 900, role: { level: 600, name: "maintainer", source: "org" } }),
+        // …and the files listing (files-read-route) leaves it out.
+        fetchFiles: async () => (filesListing = [fileSummary("f1")]),
+        // The project chose Free timing, before files had their own choice.
+        fetchSettings: async () => ({ version: 1, updatedAt: "2026-11-09T00:00:00Z", updatedBy: null, settings: { audioTimingMode: "audioFirst" } }) as never,
+        fetchAudioAttachments: async () => listingWith("c-f1", "a-f1"),
+        buildExport: (selection, options, d) =>
+          buildProjectExport(selection, options, {
+            ...deps(), ...d, loadCellFiles: deps().loadCellFiles,
+            assembleAudio: async (args) => {
+              timings.push(args.timing)
+              return { entries: [], skipped: [], peakPcmBytes: 0 }
+            },
+          }),
+        now: () => new Date(2026, 10, 9),
+      },
+    )
+    expect(filesListing.some((f) => f.role === "audio-cues")).toBe(false)
+    // Timed to its film, as the workspace plays it, not by the project's old setting.
+    expect(timings).toEqual(["source"])
+  })
 })

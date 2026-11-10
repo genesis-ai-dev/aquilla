@@ -38,7 +38,11 @@ vi.mock("@/hooks/useOrgSettings", () => ({
 }))
 
 const useOrgEgressData = vi.fn()
-vi.mock("@/hooks/useOrgEgressData", () => ({
+// AQU-2488 (second review, Nov 9): the hook is faked; turning ticked rows into
+// the export's selection (`egressSelections`, which moved there from the
+// page) is the real one.
+vi.mock("@/hooks/useOrgEgressData", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useOrgEgressData")>()),
   useOrgEgressData: (...a: unknown[]) => useOrgEgressData(...a),
 }))
 
@@ -243,9 +247,10 @@ describe("OrgDataEgress selection + export", () => {
     // One selection per project, each carrying its own files.
     expect(args.selections.map((s) => s.projectId).sort()).toEqual(["p1", "p2"])
     // AQU-2488: …and how each file plays (its Timing choice, its film, its
-    // tracks), which its audio is exported by. None stored on this one.
+    // tracks, and — second review, Nov 9 — whether it carries an audio cue
+    // file), which its audio is exported by. None stored on this one.
     expect(args.selections.find((s) => s.projectId === "p1")?.files).toEqual([
-      { id: "a", name: "a.usfm", type: "usfm", timingMode: null, coreMediaUrl: null, trackOverrides: null },
+      { id: "a", name: "a.usfm", type: "usfm", timingMode: null, coreMediaUrl: null, trackOverrides: null, hasAudioCues: false },
     ])
   })
 

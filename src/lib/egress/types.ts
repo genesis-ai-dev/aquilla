@@ -78,6 +78,10 @@ export interface EgressFileRef {
   timingMode?: "dubbing" | "audioFirst" | null
   coreMediaUrl?: string | null
   trackOverrides?: PersistedTrackOverrides | null
+  /** AQU-2488 (second review, Nov 9): the file carries an audio cue file, so
+   *  it is timed to its film as the workspace times it (`hasAudioCueFile`,
+   *  read off the projects list: the files listing never sends cue files). */
+  hasAudioCues?: boolean
 }
 
 /** One project's slice of the user's selection. */

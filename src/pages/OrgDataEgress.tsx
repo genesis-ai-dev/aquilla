@@ -11,12 +11,12 @@ import { OrgBreadcrumb } from "@/components/org/OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
-import { useOrgEgressData, type EgressFileRow, type EgressProjectMeta } from "@/hooks/useOrgEgressData"
+import { egressSelections, useOrgEgressData } from "@/hooks/useOrgEgressData"
 import { EgressFileTable } from "@/components/org/egress/EgressFileTable"
 import { EgressOptionsPanel, egressProducesNothing } from "@/components/org/egress/EgressOptionsPanel"
 import { EgressResultsPanel, type EgressRunState } from "@/components/org/egress/EgressResultsPanel"
 import { runOrgEgress } from "@/lib/egress/org-egress"
-import type { EgressOptions, EgressProjectSelection } from "@/lib/egress/types"
+import type { EgressOptions } from "@/lib/egress/types"
 import { DEFAULT_EGRESS_OPTIONS, getEgressPrefs, setEgressPrefs } from "@/lib/store/egress-prefs"
 import { downloadBlob } from "@/lib/export/export-service"
 import { Button } from "@/components/ui/button"
@@ -24,36 +24,6 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { EmptyState, Page, PageHeader } from "@/components/ui/page"
 import { AlertTriangle, Building2, Lock } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
-
-function buildSelections(
-  rows: EgressFileRow[],
-  selected: Set<string>,
-  projectMeta: Map<string, EgressProjectMeta>,
-): EgressProjectSelection[] {
-  const byProject = new Map<string, EgressProjectSelection>()
-  for (const row of rows) {
-    if (!selected.has(row.fileId)) continue
-    let sel = byProject.get(row.projectId)
-    if (!sel) {
-      const meta = projectMeta.get(row.projectId)
-      sel = {
-        projectId: row.projectId,
-        projectName: meta?.projectName ?? row.projectName,
-        sourceLanguage: meta?.sourceLanguage ?? "",
-        targetLanguage: meta?.targetLanguage ?? "",
-        files: [],
-      }
-      byProject.set(row.projectId, sel)
-    }
-    sel.files.push({
-      id: row.fileId, name: row.fileName, type: row.fileType,
-      // AQU-2488: an export is what Play plays, so each file's audio is
-      // written in its own Timing choice, with its own tracks.
-      timingMode: row.timingMode ?? null, coreMediaUrl: row.coreMediaUrl ?? null, trackOverrides: row.trackOverrides ?? null,
-    })
-  }
-  return [...byProject.values()]
-}
 
 export function OrgDataEgress() {
   const t = useT()
@@ -197,7 +167,7 @@ function EgressBody({
 
   const handleExport = useCallback(async () => {
     if (!jwt || running) return
-    const selections = buildSelections(data.rows, selected, data.projectMeta)
+    const selections = egressSelections(data.rows, selected, data.projectMeta)
     if (selections.length === 0) return
     const controller = new AbortController()
     abortRef.current = controller

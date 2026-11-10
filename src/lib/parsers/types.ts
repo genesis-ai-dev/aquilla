@@ -1137,6 +1137,20 @@ export function isAudioCueFile(file: Pick<FileReference, "role"> | null | undefi
   return file?.role === AUDIO_CUES_ROLE
 }
 
+/**
+ * AQU-2488 (second review, Nov 9): does the file `fileId` carry an audio cue
+ * file? Read off the project's own file list — the projects read
+ * (`/api/v2/projects`), which alone sends the hidden cue files, with their
+ * role and the file they time — the way the workspace learns it, and the way
+ * Data egress now learns it too. (The files listing leaves cue files out.)
+ */
+export function hasAudioCueFile(
+  files: readonly { role?: string | null; anchorFileId?: string | null }[] | null | undefined,
+  fileId: string | null | undefined,
+): boolean {
+  return Boolean(fileId) && (files ?? []).some((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId === fileId)
+}
+
 /** Internal cue files appear as tracks in their parent media timeline. */
 export function isHiddenTimelineFile(file: Pick<FileReference, "role"> | null | undefined): boolean {
   return isAudioCueFile(file) || file?.role === TIMELINE_CONTENT_ROLE || isExtensionDataFile(file)

@@ -13,7 +13,7 @@ import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { checkExportFormat, exportFormatOf, type ExportFormat } from "./encode"
-import { buildAsHeardList, type AsHeardArgs, type AsHeardList } from "./list"
+import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
   MANIFEST_NAME, longestClosedUpStemSec, manifestCsv, writeClips, writeMix, writeStems,
@@ -49,6 +49,8 @@ export type AsHeardShape =
 export interface AsHeardExport extends AsHeardWritten {
   /** The list (or one per part of a split Mix) the files were written from. */
   lists: AsHeardList[]
+  /** The whole list, before any split: every line of the export once. */
+  whole: AsHeardList
   /** Recordings the lists held, written or not. */
   clips: number
 }
@@ -112,7 +114,11 @@ export async function measureTakes(
   return { cells, unreadable }
 }
 
-/** Run one export. The files come back as entries; `bundleAsHeard` zips them. */
+/** One recording's clip, the same in the whole list and in every part. */
+function clipKey(c: AsHeardList["clips"][number]): string {
+  return `${c.cellId}\u0000${c.trackId}\u0000${c.audioId}\u0000${c.piece ?? ""}\u0000${c.window.start}`
+}
+
 /**
  * AQU-2488 / AQU-2489 (review, Nov 9): the longest file this export writes,
  * in seconds, so a format that cannot hold it is refused before anything is
@@ -126,6 +132,7 @@ function longestFileSec(lists: readonly AsHeardList[], shape: AsHeardShape, trac
   return lists.reduce((m, l) => Math.max(m, l.totalSec), 0)
 }
 
+/** Run one export. The files come back as entries; `bundleAsHeard` zips them. */
 export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardExport> {
   const { io, format: asked, codecs, onProgress, originalName, ...listArgs } = job
   const format = exportFormatOf(asked)
@@ -136,25 +143,36 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
   const args: AsHeardArgs = { ...listArgs, cells: measured.cells }
   const ctx = { io, format, codecs, tracks: job.tracks, originalName }
 
+  // AQU-2488 (review, Nov 9): a Mix split at chapters is ONE mix of the whole
+  // file, cut where each chapter starts (`splitAsHeardList`), so music or a
+  // voice running across a chapter's end goes on in the next file. It used to
+  // be one export per chapter, each blind to the others.
+  // Lines in no part (chapter headings left out) are not in the mix at all.
+  const inParts = shape.shape === "mix" && shape.parts ? new Set(shape.parts.flatMap((p) => [...p.lineIds])) : null
+  const scoped = inParts && args.cells.some((c) => !inParts.has(c.id)) && !args.lineIds ? { ...args, lineIds: inParts } : args
+  const whole = buildAsHeardList(scoped)
   const lists: AsHeardList[] =
-    shape.shape === "mix" && shape.parts
-      ? shape.parts.map((part) => buildAsHeardList({ ...args, lineIds: part.lineIds }))
-      : [buildAsHeardList(args)]
+    shape.shape === "mix" && shape.parts ? splitAsHeardList(whole, shape.parts.map((part) => part.lineIds)) : [whole]
   // …and an export too long for its format before any of it is written.
   await checkExportFormat(format, longestFileSec(lists, shape, job.tracks), { stamped: shape.shape === "clips", codecs })
-  const listed = lists.reduce((n, l) => n + l.clips.length, 0)
+  // Every recording once: a clip that crosses a cut is in both parts, whole,
+  // and is one recording to count.
+  const listed = whole.clips.length
   // A take that could not even be measured is still a recording the file
   // holds: counted, so "none could be read" is never told as "none found".
   const clips = listed + measured.unreadable.length
+  const counted = new Set<string>()
   let doneBefore = 0
   const progressFor = (list: AsHeardList) => {
     const base = doneBefore
-    doneBefore += list.clips.length
-    return (done: number) => onProgress?.(base + done, listed)
+    const fresh = list.clips.filter((c) => !counted.has(clipKey(c)))
+    for (const c of fresh) counted.add(clipKey(c))
+    doneBefore += fresh.length
+    return (done: number) => onProgress?.(base + Math.min(done, fresh.length), listed)
   }
 
   const out: AsHeardExport = {
-    entries: [], rows: [], skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, lists, clips,
+    entries: [], rows: [], skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, lists, whole, clips,
   }
   const add = (written: AsHeardWritten): void => {
     out.entries.push(...written.entries)
@@ -172,6 +190,15 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
       // A part nothing is recorded in is not written as a file of silence.
       if (list.clips.length === 0) continue
       add(await writeMix(list, { ...ctx, name: shape.parts ? shape.parts[i].name : shape.name, onProgress: progressFor(list) }))
+    }
+    if (lists.length > 1) {
+      // Counted once each, as the recordings they are, however many files a
+      // crossing clip sounds in.
+      const unread = new Map(out.skipped.map((s) => [`${s.cellId}\u0000${s.audioId}\u0000${s.reason}`, s]))
+      out.skipped = [...unread.values()]
+      out.withheld = whole.clips.filter((c) => c.withheld).length
+      out.written = Math.max(0, whole.clips.length - out.withheld - (out.skipped.length - measured.unreadable.length))
+      out.totalSec = whole.totalSec
     }
   } else if (shape.shape === "stems") {
     add(await writeStems(lists[0], { ...ctx, ...shape, onProgress: progressFor(lists[0]) }))

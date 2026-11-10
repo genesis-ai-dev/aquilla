@@ -174,9 +174,12 @@ function trackNameOf(ctx: WriteContext): (clip: AsHeardClip) => string {
 function heardPlace(store: ClipStore, until?: number): (clip: AsHeardClip, index: number) => { startSec: number; endSec: number } {
   return (clip, index) => {
     const samples = store.soundSamples(index)
-    if (samples == null) return { startSec: clip.startSec, endSec: clip.endSec }
-    const end = clip.startSec + samples / TARGET_RATE
-    return { startSec: clip.startSec, endSec: until != null ? Math.min(until, end) : end }
+    const end = samples == null ? clip.endSec : clip.startSec + samples / TARGET_RATE
+    if (until == null) return { startSec: clip.startSec, endSec: end }
+    // In a file it is mixed into, where it sounds IN THAT FILE: a clip that
+    // crosses a chapter's cut (in both parts, whole) starts at 0:00 of the
+    // later file and stops at the end of the earlier one.
+    return { startSec: Math.min(until, Math.max(0, clip.startSec)), endSec: Math.max(0, Math.min(until, end)) }
   }
 }
 

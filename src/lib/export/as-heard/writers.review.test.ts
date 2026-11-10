@@ -4,7 +4,9 @@
 // at a known level.
 
 import { describe, expect, it, vi } from "vitest"
+import JSZip from "jszip"
 import type { CellData } from "@/hooks/useCells"
+import { exportAudioByChapter } from "@/lib/export/audio-chapter"
 import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
 import { fakeAudioCodecs } from "@/lib/export/audio-format/__test__/helpers"
 import { encodeAudioFile, exportFormatOf } from "./encode"
@@ -290,6 +292,40 @@ describe("a take with no tail trim: cut and sized by the same end", () => {
     expect([mixWav.samples[0][Math.round(1.1 * 48000)], stemWav.samples[0][Math.round(1.1 * 48000)]]).toEqual([q, q])
     expect(clipWav.samples[0].length).toBe(1.2 * 48000)
     for (const out of [mix, stems, clips]) expect(out.rows[0]).toMatchObject({ startSec: 0, endSec: 1.2 })
+  })
+})
+
+describe("By chapter is one mix, cut at the chapters", () => {
+  it("music running across a chapter's end goes on in the next file, counted once, its rows inside each file", async () => {
+    const MUSIC_TRACK = { id: "trk-music", slot: "trk-music", name: "Music", layer: true }
+    const cells = [
+      withTake(withTake(bookLine("v1", { context: "GEN 1:1", group: "GEN 1:1" }), { ms: 2000 }), { ms: 6000, slot: MUSIC_TRACK.slot }),
+      withTake(bookLine("v2", { context: "GEN 2:1", group: "GEN 2:1" }), { ms: 2000 }),
+    ]
+    const audio = fakeAudio({ [rec("v1")]: { sec: 2, level: 0.1 }, [rec("v1", MUSIC_TRACK.slot)]: { sec: 6, level: 0.05 }, [rec("v2")]: { sec: 2, level: 0.3 } })
+    const progress: [number, number][] = []
+    const result = await exportAudioByChapter({
+      cells, timing: "recordings", tracks: [MAIN, MUSIC_TRACK], projectId: "p1",
+      fetchBytes: audio.fetchBytes, decode: audio.decode, onProgress: (d, t) => progress.push([d, t]),
+    })
+    expect(result.extension).toBe("zip")
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const file = async (name: string) => readWav(new Blob([(await zip.file(name)!.async("uint8array")) as BlobPart]))
+    const one = await file("GEN_1.wav")
+    const two = await file("GEN_2.wav")
+    const at = (wav: Awaited<ReturnType<typeof readWav>>, sec: number) => Number((wav.samples[0][Math.round(sec * 48000)] / 32767).toFixed(2))
+    // Chapter 1: its verse over the music, 2 s. Chapter 2: its verse over the
+    // rest of the same music, which runs on 2 s past it.
+    expect([one.samples[0].length, two.samples[0].length]).toEqual([2 * 48000, 4 * 48000])
+    expect([at(one, 1), at(two, 1), at(two, 3)]).toEqual([0.15, 0.35, 0.05])
+    // Three recordings, counted once each.
+    expect(progress.at(-1)).toEqual([3, 3])
+    expect(result.clips).toBe(3)
+    const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1).map((r) => r.split(","))
+    const music = rows.filter((r) => r.includes("Music"))
+    // The music has a row in each file, each inside its file.
+    expect(music.map((r) => r[0])).toEqual(["GEN_1.wav", "GEN_2.wav"])
+    for (const r of rows) for (const v of r.slice(0, 12)) if (/^-/.test(v)) throw new Error(`a time below 0:00 in ${r.join(",")}`)
   })
 })
 

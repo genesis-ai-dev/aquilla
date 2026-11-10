@@ -830,3 +830,100 @@ describe("following the recordings, a layer waiting for a player gets the first 
     expect(el("b3")!.paused).toBe(true)
   })
 })
+
+// ── Check 6c (second pass, Nov 9) ───────────────────────────────────────────
+// Chromium told it is an iPad (16 players). Line 1's 6 s take and line 2's
+// take (pulled back to 3 s) still ring when line 3 opens at 5 s, and 14 layers
+// fill the other seats, so no player could be made ready for line 3's take.
+// It pushed out the oldest layer, as it should, and was loaded cold; but the
+// line waited for it with everything stopped: every layer and both earlier
+// takes paused at 5.16 s, the queue said "loading", the mix was silent for
+// about 100 ms, and it all came back 0.2 s later.
+
+describe("following the recordings, a line that opens with no seat stops nothing while its take loads (browser pass 2, check 6c)", () => {
+  const TRACKS = Array.from({ length: 18 }, (_, i) => `trk-${i + 1}`)
+  /** A line with a take of `takeSec` on the main track, pulled `pullBackMs` back
+   *  over the take before; with `layers`, eighteen 12 s layers 0.1 s apart from 0.1 s. */
+  function bookLine(id: string, takeSec: number, pullBackMs = 0, layers = false): CellData {
+    const mainId = `audio-${id}-1700000000-main.webm`
+    const attachments: Record<string, unknown> = {
+      [mainId]: {
+        type: "audio", url: `http://audio.test/${id}.webm`, slot: "recording", durationMs: takeSec * 1000,
+        ...(pullBackMs ? { recordingsOffsetMs: -pullBackMs } : {}),
+      },
+    }
+    const selectedBySlot: Record<string, string> = {}
+    if (layers) {
+      TRACKS.forEach((track, i) => {
+        const layerId = `audio-${id}-1700000500-${track}.webm`
+        selectedBySlot[track] = layerId
+        attachments[layerId] = { type: "audio", url: `http://audio.test/${id}-${track}.webm`, slot: track, durationMs: 12000, recordingsOffsetMs: (i + 1) * 100 }
+      })
+    }
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+      selectedAudioId: mainId, ...(layers ? { selectedBySlot } : {}), attachments,
+    } as unknown as CellData
+  }
+  const el = (name: string) => [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${name}.webm`)
+  const beat = async () => { await new Promise((r) => setTimeout(r, 150)); await settle() }
+  const layersSounding = () => pool().filter((e) => e.slot !== "recording").map((e) => e.slot)
+
+  beforeEach(() => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15" })
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    __resetPlayerCeilingForTests()
+    setQueueTargetSlots(["recording", ...TRACKS])
+    setQueueLayerTrackSlots(TRACKS)
+    setQueueTimingMode("audioFirst")
+  })
+  afterEach(() => {
+    stopQueue()
+    setQueueTimingMode("dubbing")
+    setQueueTargetSlots(["recording"])
+    setQueueLayerTrackSlots([])
+    for (const key of ["userAgent", "maxTouchPoints"]) delete (navigator as unknown as Record<string, unknown>)[key]
+    __resetPlayerCeilingForTests()
+  })
+
+  it("only the oldest layer gives up its seat; nothing else pauses, and the queue never says loading", async () => {
+    // b1 0–3 s (its take rings on to 6 s), b2 3–5 s (to 6 s), b3 from 5 s.
+    startQueue(ctxFor([bookLine("b1", 6, 0, true), bookLine("b2", 3, 3000), bookLine("b3", 3, 1000)]), 0)
+    await settle()
+    for (const t of [0.05, 0.5, 1, 1.5, 2, 2.5, 2.9]) {
+      el("b1")!.tick(t)
+      await beat()
+    }
+    el("b1")!.tick(3) // line 2 opens over line 1's take
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    el("b2")!.tick(0.05) // its player sounds
+    await beat()
+    for (const t of [0.5, 1, 1.5, 1.9]) {
+      el("b1")!.tick(3 + t)
+      el("b2")!.tick(t)
+      await beat()
+    }
+    expect(layersSounding()).toEqual(TRACKS.slice(0, 14))
+    const oldest = el("b1-trk-1")!
+    const others = [el("b1")!, el("b2")!, ...TRACKS.slice(1, 14).map((t) => el(`b1-${t}`)!)]
+    const pausesBefore = others.map((p) => p.pauses)
+    const states: string[] = []
+    const watch = setInterval(() => states.push(getQueueState().kind), 1)
+    // Line 2 ends at 5 s: line 3 opens with both takes ringing on and no seat.
+    el("b1")!.tick(5)
+    el("b2")!.tick(2)
+    await settle()
+    await beat()
+    clearInterval(watch)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(el("b3")!.paused).toBe(false)
+    // The oldest layer gave up its seat…
+    expect(oldest.src).toBe("")
+    expect(layersSounding()).toEqual(TRACKS.slice(1, 14))
+    // …and nothing else paused, even for a moment, nor did the queue say "loading".
+    expect(others.map((p) => p.pauses)).toEqual(pausesBefore)
+    expect(others.every((p) => !p.paused)).toBe(true)
+    expect(states).not.toContain("loading")
+  })
+})

@@ -648,6 +648,27 @@ describe("buildProjectExport — the file's own Timing choice and tracks", () =>
     expect(args.timing).toBe("recordings")
   })
 
+  // AQU-2488 (review, Nov 9): a project that chose Free timing in Project
+  // Settings before files had their own choice (LOTE's sermons). The workspace
+  // plays such a file following its recordings; so must its export.
+  it("a file that never chose reads the project's old Free timing setting, as the workspace does", async () => {
+    const assembled = async (deps: Partial<BuildProjectExportDeps>, file: EgressFileRef = { id: "f1", name: "sermon.vtt", type: "vtt" }) => {
+      const assembleAudio = vi.fn<NonNullable<BuildProjectExportDeps["assembleAudio"]>>(async () => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+      await buildProjectExport(
+        sel([file]),
+        opts({ textMode: "none", audioMode: "file-clip" }),
+        makeDeps({ ...deps, assembleAudio, loadCellFiles: async () => [{ fileId: file.id, fileName: file.name, cells: [timed("c1")] }] }),
+      )
+      return assembleAudio.mock.calls[0][0].timing
+    }
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" })).toBe("recordings")
+    // The file's own choice still wins over the project's.
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "ep1.vtt", type: "vtt", timingMode: "dubbing" })).toBe("source")
+    // A file with an audio cue file is timed to the film, which outranks the
+    // project's old setting (the workspace's order).
+    expect(await assembled({ projectAudioTimingMode: "audioFirst", filesWithAudioCues: new Set(["f1"]) })).toBe("source")
+  })
+
   it("a book, with no times and no source recording, can only follow its recordings", async () => {
     const args = await assembledWith({ id: "f1", name: "GEN.SFM", type: "usfm", timingMode: "dubbing" }, [untimed("c1")])
     expect(args.timing).toBe("recordings")

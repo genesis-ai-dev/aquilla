@@ -14,7 +14,7 @@ import { loadProjectCellFiles } from "@/hooks/useProjectCells"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
-import { resolveFileTimingMode, type ProjectTtsSettings } from "@/lib/parsers/types"
+import { resolveFileTimingMode, type AudioTimingMode, type ProjectTtsSettings } from "@/lib/parsers/types"
 import { asHeardTracks, exportTimingOf } from "@/lib/export/as-heard/list"
 import { hasNothingToFollow } from "@/lib/timeline/stand-in"
 import { deriveTracksForFile } from "@/lib/timeline/tracks"
@@ -71,6 +71,13 @@ export interface BuildProjectExportDeps {
   /** TTS cast settings the orchestrator fetched (voice names for audio entry
    *  naming). Undefined degrades to preset voices — never fatal. */
   ttsSettings?: ProjectTtsSettings
+  /** AQU-2488 (review, Nov 9): the project's old project-wide timing setting
+   *  (Project Settings, before files had their own choice). A file that never
+   *  chose plays by it in the workspace, so it is exported by it too. */
+  projectAudioTimingMode?: AudioTimingMode | null
+  /** AQU-2488 (review, Nov 9): the files that carry an audio cue file (its
+   *  cues transcribe the film), which the workspace times to the film. */
+  filesWithAudioCues?: ReadonlySet<string>
   /** Audio-attachments listings the orchestrator pre-fetched for its
    *  freshness digest, keyed by {@link audioListingKey} — entries absent here
    *  are fetched via fetchAudioAttachments so standalone callers still work. */
@@ -445,14 +452,17 @@ export async function buildProjectExport(
         const cells = mergeCellsWithAudio(bareCells, new Map(Object.entries(listing.cells)))
         // AQU-2488 (Sam, Nov 9): an export is what Play plays. The file's own
         // Timing choice (a file with nothing to follow follows its
-        // recordings), and its own tracks, as the workspace reads them. The
-        // project's old project-wide timing setting is not in this listing;
-        // a file that never chose reads as Follows source, the default.
+        // recordings), and its own tracks, as the workspace reads them.
+        // AQU-2488 (review, Nov 9): through the workspace's own resolver with
+        // everything the workspace hands it: the project's old project-wide
+        // setting, which a file that never chose plays by, and whether the
+        // file carries an audio cue file (timed to the film, which outranks
+        // that setting).
         const timing = exportTimingOf(
           resolveFileTimingMode(
             { timingMode: file.timingMode ?? undefined, coreMediaUrl: file.coreMediaUrl ?? undefined } as Parameters<typeof resolveFileTimingMode>[0],
-            undefined,
-            { nothingToFollow: hasNothingToFollow(cells) },
+            { audioTimingMode: deps.projectAudioTimingMode ?? undefined },
+            { nothingToFollow: hasNothingToFollow(cells), hasAudioCues: deps.filesWithAudioCues?.has(file.id) ?? false },
           ),
         )
         const result = await assembleAudio({

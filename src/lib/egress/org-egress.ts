@@ -15,6 +15,7 @@ import { fetchSyncToken, SyncTokenError } from "@/lib/sync/sync-token"
 import { fetchProjectFiles } from "@/lib/sync/cells-read"
 import { fetchProjectSettings } from "@/lib/sync/project-settings"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
+import { isAudioCueFile } from "@/lib/parsers/types"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type {
   EgressManifest,
@@ -295,6 +296,12 @@ async function runWithPacker(
           getToken,
           freshnessKey,
           ttsSettings: settings?.settings.ttsSettings,
+          // AQU-2488 (review, Nov 9): what the workspace reads to decide how a
+          // file that never chose its Timing plays.
+          projectAudioTimingMode: settings?.settings.audioTimingMode ?? null,
+          filesWithAudioCues: new Set(
+            files.filter((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId).map((f) => f.anchorFileId as string),
+          ),
           audioListings: audioListings ?? undefined,
           signal: args.signal,
           onProgress: (phase, done, total) =>

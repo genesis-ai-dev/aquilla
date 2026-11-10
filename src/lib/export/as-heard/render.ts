@@ -64,14 +64,27 @@ export function samplesOf(sec: number): number {
   return Math.round(sec * TARGET_RATE)
 }
 
-/** Append `samples` of silence to `parts`. */
+/**
+ * AQU-2488 (review, Nov 9): ONE block of zeros for every stretch of silence,
+ * in every stem of every export. A `Blob` built from an array copies it, so
+ * each stretch used to be new data: ten stems of a long file cost ten times
+ * the file's length in storage (in memory, on Safari and Firefox), for a few
+ * minutes of speech. A slice of a blob shares its storage.
+ */
+let sharedZeros: Blob | null = null
+export function silenceBlock(): Blob {
+  sharedZeros ??= new Blob([new Uint8Array(SILENCE_CHUNK_SAMPLES * 2)])
+  return sharedZeros
+}
+
+/** Append `samples` of silence to `parts`, as slices of the shared block. */
 export function pushSilence(parts: Blob[], samples: number): void {
   if (samples <= 0) return
-  const zeros = new Int16Array(Math.min(samples, SILENCE_CHUNK_SAMPLES))
+  const zeros = silenceBlock()
   let left = samples
   while (left > 0) {
-    const n = Math.min(left, zeros.length)
-    parts.push(new Blob([n === zeros.length ? zeros : zeros.subarray(0, n)]))
+    const n = Math.min(left, SILENCE_CHUNK_SAMPLES)
+    parts.push(n === SILENCE_CHUNK_SAMPLES ? zeros : zeros.slice(0, n * 2))
     left -= n
   }
 }

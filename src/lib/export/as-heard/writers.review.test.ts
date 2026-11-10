@@ -3,7 +3,7 @@
 // gave. Audio is faked as in write.test.ts: each recording is a known length
 // at a known level.
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
 import { MAIN, fakeAudio, takeId, timedLine, withTake, type FakeRecording } from "./test-lines"
@@ -37,6 +37,50 @@ function storedAudio(recordings: Record<string, FakeRecording>, storedBytes: num
     },
   }
 }
+
+/**
+ * Every byte handed to `new Blob(...)` as an array (not as another Blob or a
+ * slice of one): the new storage a run creates.
+ */
+async function countingNewBlobBytes<T>(run: () => Promise<T>): Promise<{ result: T; bytes: number }> {
+  const Original = globalThis.Blob
+  let bytes = 0
+  class CountingBlob extends Original {
+    constructor(parts?: BlobPart[], options?: BlobPropertyBag) {
+      super(parts, options)
+      for (const p of parts ?? []) {
+        if (p instanceof Original) continue
+        bytes += typeof p === "string" ? new TextEncoder().encode(p).byteLength : (p as ArrayBufferView | ArrayBuffer).byteLength
+      }
+    }
+  }
+  vi.stubGlobal("Blob", CountingBlob)
+  try {
+    return { result: await run(), bytes }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}
+
+describe("finding 4: the silence in every stem is one shared block, not new data", () => {
+  it("ten characters with one line each over 109 s cost about their speech, not ten files' length", async () => {
+    const cells: CellData[] = Array.from({ length: 10 }, (_, i) => withTake(timedLine(`l${i}`, i * 12, i * 12 + 1), { ms: 1000 }))
+    const recordings = Object.fromEntries(cells.map((c) => [rec(c.id), { sec: 1, level: 0.1 }]))
+    const characterOf = (cell: CellData) => ({ key: cell.id, name: `C${cell.id}` })
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN], characterOf, clockLengthSec: 109 })
+    const audio = fakeAudio(recordings)
+    const io = { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
+    const { result: out, bytes } = await countingNewBlobBytes(() => writeStems(list, { io, tracks: [MAIN], by: "character" }))
+    expect(out.entries).toHaveLength(10)
+    // Ten stems of 109 s: 104.6 MB of WAV between them.
+    const filesBytes = out.entries.reduce((n, e) => n + e.data.size, 0)
+    expect(filesBytes).toBeGreaterThan(100_000_000)
+    // Ten seconds of speech is 0.96 MB as 16-bit (1.92 MB as floats). The new
+    // storage is that, a few times over at most, and one shared block of
+    // zeros — never the stems' length.
+    expect(bytes).toBeLessThan(12_000_000)
+  })
+})
 
 describe("finding 3: Stems per character hold only the recordings about to be decoded", () => {
   it("40 lines alternating between two characters: the first stem never piles up the second's recordings", async () => {

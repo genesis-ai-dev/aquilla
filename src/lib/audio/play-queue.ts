@@ -880,8 +880,11 @@ function aimTakeEdge(): void {
 
 /** Set playback speed for the queue (applies live + to subsequent tracks). */
 export function setQueueRate(rate: number): void {
-  // AQU-2501: the programme's clock runs on at the new speed from where it is.
-  if (progClock) {
+  // AQU-2501: the programme's clock runs on at the new speed from where it is
+  // — (review, Nov 9, finding 4) or, held for a player still to sound, stays
+  // held there.
+  if (progClock?.held) progClock = { ...progClock, rate: rate || 1 }
+  else if (progClock) {
     const sec = progClockSec()
     if (sec != null) progReanchorClock(sec, rate || 1)
   }
@@ -1805,7 +1808,20 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
     entry.stopAtClipSec = win.end
     if (buffer && atClip < win.end - DUB_ENDSTOP_EPS_SEC) progOwnMemoryVoice(entry, plan, buffer, atClip, when, slot.startSec + (slot.targetLeadSec ?? 0))
   }
+  // AQU-2501 (review, Nov 9), finding 4: the clock KEEPS its place in its
+  // line across a re-flow — a text edit, a trim on another line, a
+  // collaborator's change, the playback bar sending the lines again. It goes
+  // to the line's own take only where the line moved under the take (its
+  // start, its pause or its take's head changed): following a late player's
+  // reading at every re-flow put that player's lateness back into every line
+  // after it, and one told to play a moment ago gave the clock back its start.
+  const kept = slot.startSec + intoSec
   const take = entry ? progEntryLineSec(slot, entry) : null
+  const held = progClock?.held
+  const heldTake = held?.el && entry?.element === held.el && win
+    ? slot.startSec + (slot.targetLeadSec ?? 0) + (held.clipSec - win.start)
+    : null
+  let sec = heldTake ?? (take != null && Math.abs(take - kept) > PROG_TOLERANCE_SEC ? take : kept)
   // AQU-2501 (review, Nov 9), finding 1: never past the line's new end — a
   // trim that ends the take before the playhead, or a shorter take picked,
   // ends the line NOW. The clock is put just short of that end, so the next
@@ -1813,9 +1829,11 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
   // from its own start; read off the take, the clock went past the end and
   // the next take was joined that far in, its first words never heard.
   const lastSec = slot.startSec + slot.slotLenSec - 2 * SCHEDULE_AHEAD_SEC * (progClock?.rate ?? 1)
-  const sec = take ?? slot.startSec + intoSec
   const endsNow = sec > lastSec
-  progReanchorClock(endsNow ? Math.max(slot.startSec, lastSec) : sec)
+  if (endsNow) sec = Math.max(slot.startSec, lastSec)
+  // Held for a player still to sound: held still, at its place in the line.
+  if (held && progClock && !endsNow) progClock = { ...progClock, sec }
+  else progReanchorClock(sec)
   return endsNow
 }
 

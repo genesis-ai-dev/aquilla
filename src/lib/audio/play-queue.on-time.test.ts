@@ -940,3 +940,53 @@ describe("review finding 2: a take on a player that starts late is never overlap
     expect(memStart("m3")!.when - p2.to).toBeLessThanOrEqual(0.02)
   })
 })
+
+describe("review finding 4: a change to the lines while a take plays on a player puts no lateness into the lines after it (AQU-2501)", () => {
+  it("the lines sent again mid-take, and again just as a player is told to play (the playback bar does both): the takes come in exactly as without", async () => {
+    const cells = ["p1", "p2", "p3", "p4", "p5"].map((id) => bookLine(id, 2, { player: true }))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3)
+    updateQueueCells(cells.map((c) => ({ ...c })))
+    await settle()
+    // Just as line 3's player is told to play (playing → loading → playing).
+    while (!FakeAudio.starts.some((x) => x.line === "p3")) await run(0.001)
+    updateQueueCells(cells.map((c) => ({ ...c })))
+    await settle()
+    await run(6 - (ctx.currentTime - FakeAudio.starts[0].calledAt))
+    updateQueueCells(cells.map((c) => ({ ...c })))
+    await settle()
+    await run(5)
+    const first = heardAt("p1")!
+    const errorsMs = cells.map((c, i) => Math.round((heardAt(c.id)! - first - i * 2) * 1000))
+    // The same as with no change at all (finding 2's measure).
+    expect(errorsMs).toEqual([0, 88, 176, 264, 352])
+  })
+
+  it("the lines sent again just as a line's take is told to play: the take on its track waits for it all the same, and starts with it", async () => {
+    const cells = [bookLine("m1", 2), bookLine("p2", 2, { player: true, layerAtMs: 0, layerSec: 1 }), bookLine("m3", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!FakeAudio.starts.some((x) => x.line === "p2")) await run(0.001)
+    updateQueueCells(cells.map((c) => ({ ...c })))
+    await settle()
+    await run(0.5)
+    const p2 = FakeAudio.starts.find((x) => x.line === "p2")!
+    const layer = memStart("p2x")!
+    // Joined at most a few ms in (the moment it takes to see the player move,
+    // and to hand a clip to the mixer), on the take's own clock.
+    expect(layer.offset).toBeLessThan(0.012)
+    expect(Math.abs(layer.when - layer.offset - p2.heardAt)).toBeLessThanOrEqual(0.002)
+  })
+
+  it("a text edit on another line while a take plays from memory after a player: the next take keeps its sample", async () => {
+    const cells = [bookLine("p1", 2, { player: true }), bookLine("m2", 2), bookLine("m3", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.5)
+    updateQueueCells(cells.map((c) => (c.id === "m3" ? { ...c, original: "m3 other words" } : c)) as CellData[])
+    await settle()
+    await run(2)
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(memStart("m2")!.when + 2, 6), offset: 0 })
+  })
+})

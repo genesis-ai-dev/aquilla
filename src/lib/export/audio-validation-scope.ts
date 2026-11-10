@@ -1,33 +1,20 @@
 // AQU-965: WHAT AN AUDIO EXPORT IS ALLOWED TO SHIP.
 //
-// `validation-scope.ts` decides this for text and has since AQU-1148. Audio
-// never asked: the four audio deliverables read `selectedAudioId ??
-// selectedGeneratedVoiceAudioId` off each cell and wrote whatever was there,
-// so a dubbing export went to the studio with every line unvalidated and
-// nobody was told (Come and See, 2026-08-19). This module is the audio half of
-// that same decision, and it answers two questions:
-//
-//   - `unvalidatedAudioLineIds` — WHICH LINES WOULD SHIP AN UNVALIDATED TAKE.
-//     The Export dialog shows the count before the export runs, which is the
-//     half of the fix that applies in every mode: the failure above was not
-//     that the export ran, it was that it ran silently.
-//
 // AQU-2488 (Sam, Nov 9): WHAT "ONLY APPROVED" DOES is no longer decided here,
 // export by export. The list every audio export is written from marks a take
 // short of approval as withheld (lib/export/as-heard/list), and it means one
 // thing everywhere: silence in a Mix or a Stem, so the timing holds, and no
 // file among Clips.
 //
-// "Validated" is read through `isTakeValidated` against the project's AUDIO
-// threshold (`readValidationCountAudio`), and the take set through
-// `selectedDubTakes` — the same two the line's audio control draws from, so
-// the dialog's count and the gutter's ticks cannot disagree. In particular
-// only SELECTED takes count (the one that plays is the one that exports) and
-// only DUB takes: a media file's imported programme audio is selected on every
-// cell, carries no votes and is not somebody's unvalidated recording.
+// AQU-2488 (review, Nov 9): WHICH LINES THE EXPORT WINDOW WARNS ABOUT is no
+// longer decided here either. The warning is counted from that same list
+// (`unapprovedLineIds`), with the export's own arguments, so the warning and
+// what "Validated translations only" leaves silent are one rule; the per-line
+// count that lived here (every selected take in every slot) is gone.
+//
+// What is left is which take the default track ships.
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
-import { audioEntryFromCell } from "@/lib/audio/audio-validation-permissions"
-import { isTakeValidated, selectedDubTakes, selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
+import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 
 /** The cell fields this module reads. `CellData` satisfies it; so does the
  *  attachment-merged audio-cue row, which is what a dubbing file exports. */
@@ -37,64 +24,6 @@ export interface AudioScopableCell {
   selectedAudioId?: string
   selectedGeneratedVoiceAudioId?: string
   selectedBySlot?: Record<string, string>
-}
-
-/** One take that would reach the deliverable, and its votes. */
-export interface ShippingTake {
-  audioId: string
-  attachment: CodexCellAttachment
-}
-
-/**
- * The takes this line would actually ship, one per track.
- *
- * `selectedDubTakes` resolves the selection exactly as the line's audio check
- * does — the default track's two slots collapsed to the one that sounds, one
- * take per added track, programme audio excluded. A selected take with no url
- * is then dropped: every exporter requires one, so counting it would warn
- * about audio no export was going to write.
- */
-export function shippingDubTakes(cell: AudioScopableCell): ShippingTake[] {
-  const entry = audioEntryFromCell(cell)
-  if (!entry) return []
-  const takes: ShippingTake[] = []
-  for (const take of selectedDubTakes(entry)) {
-    const attachment = cell.attachments?.[take.audioId]
-    if (!attachment?.url) continue
-    takes.push({ audioId: take.audioId, attachment })
-  }
-  return takes
-}
-
-/**
- * The lines that would ship a take short of the project's audio threshold.
- *
- * A line counts when ANY of its shipping takes is short, which is the rule the
- * gutter already draws (`cellAudioVotes` takes the weakest): two tracks sound
- * together, so a line whose second track nobody signed off is not a validated
- * line however thoroughly the first was.
- *
- * A line with NOTHING recorded is not in here. It ships no audio, so it has no
- * unvalidated take to warn about, and the dialog already counts it separately
- * as still to record — reporting it twice would make the validation number
- * read as worse than it is.
- *
- * ON A DUBBING FILE THESE ARE THE HEARD LINES, not the subtitle rows: the
- * export is handed the audio-cue sibling's cells, which is where the takes
- * live (the same reason `lineValidationTakes` reaches for them). So a subtitle
- * line performed by cues is never reported take-less.
- */
-export function unvalidatedAudioLineIds(
-  cells: readonly AudioScopableCell[],
-  requirement: number,
-): string[] {
-  const ids: string[] = []
-  for (const cell of cells) {
-    const takes = shippingDubTakes(cell)
-    if (takes.length === 0) continue
-    if (takes.some((take) => !isTakeValidated(take.attachment, requirement))) ids.push(cell.id)
-  }
-  return ids
 }
 
 /**

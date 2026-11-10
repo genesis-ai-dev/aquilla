@@ -119,6 +119,31 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     expect(note()).toBeNull()
   })
 
+  // AQU-2488 (review, Nov 9): the warning and "Validated translations only"
+  // count by ONE rule, the export's own list. A take on a track no longer on
+  // the timeline, or on a line with no place on the file's clock, is never
+  // exported, so it is never counted.
+  it("counts only what the export would ship, by the export's own list", () => {
+    const goneTrack = {
+      ...heardLine("c4", 0, 3), selectedAudioId: undefined, selectedBySlot: { "trk-gone": "take-c4" },
+      attachments: { "take-c4": { url: "frontier-audio://take-c4.wav", type: "audio/wav", slot: "trk-gone", validatorCount: 0, durationMs: 500 } },
+    } as CellData
+    const { startTime: _s, endTime: _e, ...untimed } = heardLine("c5", 0, 4)
+    render(<ExportDialog {...BASE} audioCells={[...CUES, goneTrack, untimed as CellData]} />)
+    expect(note()).toHaveTextContent("2 lines will export recordings nobody has validated")
+  })
+
+  it("a recording shared by several lines is approved only when every one of them is", () => {
+    // One chapter recording on three verses, approved on the second only.
+    const url = "frontier-audio://chapter.mp3"
+    const verse = (id: string, votes: number, at: number) => {
+      const line = heardLine(id, votes, at)
+      return { ...line, attachments: { [`take-${id}`]: { ...line.attachments![`take-${id}`], url, durationMs: 3000 } } } as CellData
+    }
+    render(<ExportDialog {...BASE} audioCells={[verse("v1", 0, 0), verse("v2", 1, 1), verse("v3", 0, 2)]} />)
+    expect(note()).toHaveTextContent("2 lines will export recordings nobody has validated")
+  })
+
   it("does not count a line with nothing recorded — it ships no audio", () => {
     const silent = { ...heardLine("c9", 0, 9), selectedAudioId: undefined, attachments: {} } as CellData
     render(<ExportDialog {...BASE} audioCells={[heardLine("c1", 1, 0), silent]} />)

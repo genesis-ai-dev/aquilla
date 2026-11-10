@@ -64,9 +64,7 @@ import {
   validatedOnly as isValidatedOnlyMode,
   type ExportContentMode,
 } from "@/lib/export/validation-scope"
-import {
-  unvalidatedAudioLineIds,
-} from "@/lib/export/audio-validation-scope"
+import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { audioLineLabels } from "@/lib/export/audio-line-labels"
 import { downloadSourceFile, downloadProjectZip, fetchSourceSidecar, fetchRemovedCells } from "@/lib/sync/source-export"
 import { exportPlainTextStructured } from "@/lib/export/exporters/plaintext"
@@ -107,7 +105,7 @@ import type {
 import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import type { TimelineTrack } from "@/lib/timeline/tracks"
 import type { AudioTimingMode } from "@/lib/parsers/types"
-import { asHeardTracks, exportTimingOf } from "@/lib/export/as-heard/list"
+import { asHeardTracks, buildAsHeardList, exportTimingOf, unapprovedLineIds } from "@/lib/export/as-heard/list"
 import { asHeardCharacterOf } from "@/lib/export/audio-by-character"
 import { isSubtitleImportFile } from "@/lib/parsers/types"
 import type { CharacterResolution, ProjectTtsSettings } from "@/lib/parsers/types"
@@ -1259,15 +1257,33 @@ export function ExportDialog({
   /**
    * AQU-965: THE LINES THAT WOULD SHIP A TAKE NOBODY HAS SIGNED OFF.
    *
-   * Read off the unscoped `audioSourceCells` on purpose — this describes the
-   * FILE, not this download, so the number is the same in both content modes:
+   * Read off every line of the file on purpose (a hidden one's takes never
+   * sound, as in Play) — this describes the FILE, not this download, so the
+   * number is the same in both content modes:
    * under "current" it is the warning the Come and See export never gave, and
    * under "validated only" it is how many lines are about to fall silent.
    */
-  const unvalidatedAudioLines = useMemo(
-    () => unvalidatedAudioLineIds(audioSourceCells, audioValidationRequirement),
-    [audioSourceCells, audioValidationRequirement],
-  )
+  // AQU-2488 (review, Nov 9): counted by the export's own list, built with the
+  // export's own arguments, so the warning and what "Validated translations
+  // only" leaves silent are one rule: a take on a track no longer on the
+  // timeline, or on a line with no place on the file's clock, is never
+  // exported and never counted; a recording several lines share is approved
+  // only when every one of them is. A take nobody has measured is placed only
+  // once the export measures it, so its line is counted by its own approval.
+  const unvalidatedAudioLines = useMemo(() => {
+    const list = buildAsHeardList({ cells: audioLineCells, timing: exportTiming, tracks: exportTracks, approvalsNeeded: audioValidationRequirement })
+    const ids = new Set(unapprovedLineIds(list))
+    const stateOf = new Map(list.lines.map((l) => [l.cellId, l]))
+    const byId = new Map(audioLineCells.map((c) => [c.id, c]))
+    for (const u of list.unmeasured) {
+      const line = stateOf.get(u.cellId)
+      if (!line || line.hidden || line.state === "hidden" || line.state === "not-asked") continue
+      if (line.state === "no-place" && exportTiming === "source") continue
+      const att = byId.get(u.cellId)?.attachments?.[u.audioId]
+      if (att && !isTakeValidated(att, audioValidationRequirement)) ids.add(u.cellId)
+    }
+    return [...ids]
+  }, [audioLineCells, exportTiming, exportTracks, audioValidationRequirement])
   /** AQU-2073: those lines named for the note's pills — a line's reference
    *  ("JHN 6:5"), or "L3" the way the by-line export numbers its files. */
   const unvalidatedAudioPills = useMemo(() => {

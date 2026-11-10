@@ -16,6 +16,7 @@ import { fetchProjectFiles } from "@/lib/sync/cells-read"
 import { fetchProjectSettings } from "@/lib/sync/project-settings"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
 import { entryKey } from "@/lib/export/safe-names"
+import { audioValidationRequirementOf } from "@/lib/progress/read-validation-count"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type {
   EgressManifest,
@@ -279,6 +280,9 @@ async function runWithPacker(
         // AQU-2488 (review, Nov 9): what the workspace reads to decide how a
         // file that never chose its Timing plays.
         projectAudioTimingMode: settings?.settings.audioTimingMode ?? null,
+        // AQU-2488 (second review, Nov 9): the project's own requirement for
+        // an approved take, read as the app reads it.
+        approvalsNeeded: audioValidationRequirementOf(settings?.settings, settings?.orgValidationCountAudio),
         audioListings: audioListings ?? undefined,
         ...(deps.loadCellFiles ? { loadCellFiles: deps.loadCellFiles } : {}),
         signal: args.signal,

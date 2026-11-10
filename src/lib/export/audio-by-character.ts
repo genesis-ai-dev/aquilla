@@ -76,10 +76,12 @@ function addedTrackTakeId(cell: CellData, tracks: readonly AsHeardTrack[] | unde
  * and Sam flagged it on the first real report: there is no Narrator in this
  * episode.
  *
- * The label and the file-name key are separate on purpose. `characterKey()`
- * would turn the display label into `no_character_assigned`, which is a
- * mouthful in a folder of forty tracks; `NO_CHARACTER` sorts and reads better
- * beside `JESUS` and `NICODEMUS`.
+ * The label and the file-name key are separate on purpose. Made into a file
+ * name (`fileNamePart`, lib/export/as-heard/write) the display label would
+ * become `no_character_assigned`, which is a mouthful in a folder of forty
+ * tracks; `NO_CHARACTER` sorts and reads better beside `JESUS` and
+ * `NICODEMUS`. (AQU-2488, second review, Nov 9: this used to name
+ * `characterKey`, which is gone.)
  */
 export const UNNAMED_CHARACTER_LABEL = "(no character assigned)"
 export const UNNAMED_CHARACTER_KEY = "NO_CHARACTER"
@@ -182,9 +184,13 @@ export function previewAudioByCharacter(
       countedClips.set(key, new Set())
     }
 
-    const audioId = bestAudioId(cell) ?? addedTrackTakeId(cell, tracks)
+    const audioId = bestAudioId(cell)
     const attachment = audioId ? cell.attachments?.[audioId] : undefined
     if (!audioId || !attachment?.url) {
+      // AQU-2488 (second review, Nov 9): recorded only on an added voice
+      // track. Not missing, and not in this character's file: its file is
+      // that track's stem ("<character> (<track>)", `previewExtraStems`).
+      if (addedTrackTakeId(cell, tracks)) continue
       row.missingCount += 1
       continue
     }
@@ -215,6 +221,52 @@ export function previewAudioByCharacter(
     const row = byKey.get(k)!
     return { ...row, totalDurationMs: durationsKnown.get(k) ? row.totalDurationMs : null }
   })
+}
+
+/**
+ * AQU-2488 (second review, Nov 9): THE OTHER FILES BY CHARACTER WRITES, beside
+ * one per character: a second voice's own stem ("NARRATOR (Voices 2)", a take
+ * on an added voice track) and each music or effects track's stem ("Music"),
+ * named as the zip names them (lib/export/as-heard/write, `stemsOf`), each
+ * with how many recordings it holds. Only those with something recorded.
+ */
+export function previewExtraStems(
+  cells: CellData[],
+  settings: ProjectTtsSettings | undefined,
+  resolveName: ResolveCharacterName | undefined,
+  timing: ExportTiming,
+  tracks: readonly AsHeardTrack[] | undefined,
+): CharacterPreview[] {
+  const rows = new Map<string, CharacterPreview & { seen: Set<string>; known: boolean }>()
+  for (const track of tracks ?? []) {
+    if (track.slot === "recording") continue
+    for (const cell of cells) {
+      const audioId = cell.selectedBySlot?.[track.slot]
+      const att = audioId ? cell.attachments?.[audioId] : undefined
+      if (!audioId || !att?.url || att.isDeleted === true) continue
+      const identity = track.layer ? null : characterIdentity(cell, settings, resolveName)
+      const key = identity ? `character\u0000${identity.key}\u0000track\u0000${track.id}` : `track\u0000${track.id}`
+      let row = rows.get(key)
+      if (!row) {
+        row = {
+          key, name: identity ? `${identity.name} (${track.name})` : track.name,
+          ...(identity?.color ? { color: identity.color } : {}),
+          clipCount: 0, missingCount: 0, untimedCount: 0, totalDurationMs: 0, seen: new Set(), known: true,
+        }
+        rows.set(key, row)
+      }
+      if (row.seen.has(att.url)) continue
+      row.seen.add(att.url)
+      if (timing === "source" && cell.startTime == null) {
+        row.untimedCount += 1
+        continue
+      }
+      row.clipCount += 1
+      if (att.durationMs == null) row.known = false
+      else row.totalDurationMs = (row.totalDurationMs ?? 0) + att.durationMs
+    }
+  }
+  return [...rows.values()].map(({ seen: _seen, known, ...row }) => ({ ...row, totalDurationMs: known ? row.totalDurationMs : null }))
 }
 
 /**

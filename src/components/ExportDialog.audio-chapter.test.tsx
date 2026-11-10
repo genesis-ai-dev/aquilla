@@ -269,6 +269,33 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     expect(screen.getByRole("radio", { name: /^By chapter/ })).toBeInTheDocument()
   })
 
+  // AQU-2488 (second review, Nov 9): By character writes a stem for a second
+  // voice and one for each music track; the preview names them too.
+  it("the By character preview lists the second voice's and the music track's files", () => {
+    const withExtra = {
+      ...dubbing,
+      timelineTracks: [
+        ...dubbing.timelineTracks,
+        { ...track("trk-v2", "Voices 2", "audio") },
+        { ...track("trk-music", "Music", "audio"), setsLineLengths: false } as unknown as TimelineTrack,
+      ],
+      cells: dubbing.cells.map((c, i) => ({
+        ...c,
+        selectedBySlot: i === 0 ? { "trk-v2": "v2-s1" } : { "trk-music": "music-s2" },
+        attachments: {
+          ...c.attachments,
+          ...(i === 0
+            ? { "v2-s1": { url: "frontier-audio://v2-s1.wav", type: "audio", slot: "trk-v2" } }
+            : { "music-s2": { url: "frontier-audio://music-s2.wav", type: "audio", slot: "trk-music" } }),
+        },
+      })) as unknown as CellData[],
+    }
+    render(<ExportDialog {...withExtra} />)
+    const preview = screen.getByTestId("export-character-preview").textContent ?? ""
+    expect(preview).toContain("(no character assigned) (Voices 2)")
+    expect(preview).toContain("Music")
+  })
+
   it("exports the stitched file from the audio card", async () => {
     render(<ExportDialog {...dubbing} />)
     const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement

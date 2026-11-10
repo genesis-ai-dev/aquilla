@@ -82,6 +82,10 @@ export interface BuildProjectExportDeps {
    *  (Project Settings, before files had their own choice). A file that never
    *  chose plays by it in the workspace, so it is exported by it too. */
   projectAudioTimingMode?: AudioTimingMode | null
+  /** AQU-2488 (second review, Nov 9): how many approvals a take needs, as the
+   *  project's settings say (`audioValidationRequirementOf`): what the list's
+   *  `approved` column means, as it does in the app. */
+  approvalsNeeded?: number
   /** Audio-attachments listings the orchestrator pre-fetched for its
    *  freshness digest, keyed by {@link audioListingKey} — entries absent here
    *  are fetched via fetchAudioAttachments so standalone callers still work. */
@@ -188,7 +192,7 @@ function laneOf(selection: EgressProjectSelection, lane: string): { laneSlug: st
 export function audioUnitInputs(args: {
   selection: EgressProjectSelection
   options: EgressOptions
-  deps: Pick<BuildProjectExportDeps, "ttsSettings" | "projectAudioTimingMode">
+  deps: Pick<BuildProjectExportDeps, "ttsSettings" | "projectAudioTimingMode" | "approvalsNeeded">
   file: EgressFileRef
   lane: string
   cells: CellData[]
@@ -225,6 +229,7 @@ export function audioUnitInputs(args: {
     timing,
     tracks: asHeardTracks(deriveTracksForFile(file)),
     audioFormat: options.audioFormat,
+    approvalsNeeded: deps.approvalsNeeded ?? 1,
     // AQU-2488 (second review, Nov 9): the film's length as its file stores
     // it, read as the Export window reads it (none for a film linked from
     // the web: then the Mix and the stems end at the last line, there too).

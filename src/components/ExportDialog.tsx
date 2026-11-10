@@ -82,7 +82,7 @@ import { buildHtmlProjectZip } from "@/lib/export/exporters/html-project"
 import type { TextExportFormat } from "@/lib/export/project-zip-export"
 import { toast } from "@/components/ui/toast"
 
-import { previewAudioByCharacter } from "@/lib/export/audio-by-character"
+import { previewAudioByCharacter, previewExtraStems } from "@/lib/export/audio-by-character"
 import { previewAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportMetadataCsv } from "@/lib/export/exporters/metadata-csv"
 import { injectSdbhXml } from "@/lib/parsers/sdbh"
@@ -928,9 +928,16 @@ export function ExportDialog({
     () => previewAudioByCharacter(audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks),
     [audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks],
   )
+  // AQU-2488 (second review, Nov 9): the second voices' and the music
+  // tracks' own files, which By character writes too; listed in the preview
+  // after the characters, and counted with them.
+  const extraStemsPreview = useMemo(
+    () => previewExtraStems(audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks),
+    [audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks],
+  )
   const recordedLines = useMemo(
-    () => audioPreview.reduce((n, c) => n + c.clipCount, 0),
-    [audioPreview],
+    () => [...audioPreview, ...extraStemsPreview].reduce((n, c) => n + c.clipCount, 0),
+    [audioPreview, extraStemsPreview],
   )
   const chapterPreview = useMemo(
     () => previewAudioByChapter(audioSourceCells, { includeChapterHeadings, tracks: exportTracks }),
@@ -958,7 +965,10 @@ export function ExportDialog({
     )
   }, [audioSourceCells, exportTracks])
   /** Recorded lines with no place: no time, in a file that follows its source. */
-  const untimedTakes = useMemo(() => audioPreview.reduce((n, c) => n + c.untimedCount, 0), [audioPreview])
+  const untimedTakes = useMemo(
+    () => [...audioPreview, ...extraStemsPreview].reduce((n, c) => n + c.untimedCount, 0),
+    [audioPreview, extraStemsPreview],
+  )
   /**
    * Remember the selection, per project and per user.
    *
@@ -2308,8 +2318,10 @@ export function ExportDialog({
           // 2026-08-18). The list used to describe only what would be written,
           // so a character with nothing recorded simply was not in it — you
           // found out by opening the zip and noticing an absence.
-          const recorded = preview.filter((p) => p.clipCount > 0)
-          const unrecorded = preview.filter((p) => p.clipCount === 0)
+          const recorded = [...preview, ...extraStemsPreview].filter((p) => p.clipCount > 0)
+          // (A character whose every recorded line is on an added voice track
+          // has no file of its own and nothing missing: its file is listed above.)
+          const unrecorded = preview.filter((p) => p.clipCount === 0 && (p.missingCount > 0 || p.untimedCount > 0))
           const untimedTotal = preview.reduce((n, p) => n + p.untimedCount, 0)
           return (
           <div className="flex flex-col gap-1 text-xs" data-testid="export-character-preview">

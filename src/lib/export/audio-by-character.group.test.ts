@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { asHeardCharacterOf, previewAudioByCharacter, type ResolveCharacterName } from "./audio-by-character"
+import { asHeardCharacterOf, previewAudioByCharacter, previewExtraStems, type ResolveCharacterName } from "./audio-by-character"
 import { buildAsHeardList, type AsHeardClip } from "./as-heard/list"
 import { MAIN } from "./as-heard/test-lines"
 import type { CellData } from "@/hooks/useCells"
@@ -214,8 +214,14 @@ describe("the preview names characters with nothing recorded", () => {
     })
     const mainOnly = previewAudioByCharacter([onAddedTrack], SETTINGS, () => "JESUS")
     expect(mainOnly[0]).toMatchObject({ clipCount: 0, missingCount: 1 })
+    // AQU-2488 (second review, Nov 9): recorded, so not missing; and its file
+    // is the track's own stem, "JESUS (Voices 2)", which the preview lists
+    // beside the characters (`previewExtraStems`), not JESUS's own.
     const everyTrack = previewAudioByCharacter([onAddedTrack], SETTINGS, () => "JESUS", "source", [MAIN, voice2])
-    expect(everyTrack[0]).toMatchObject({ clipCount: 1, missingCount: 0 })
+    expect(everyTrack[0]).toMatchObject({ clipCount: 0, missingCount: 0 })
+    expect(previewExtraStems([onAddedTrack], SETTINGS, () => "JESUS", "source", [MAIN, voice2])).toEqual([
+      expect.objectContaining({ name: "JESUS (Voices 2)", clipCount: 1, missingCount: 0, totalDurationMs: 1000 }),
+    ])
   })
 
   it("counts a take shared by several lines ONCE", () => {

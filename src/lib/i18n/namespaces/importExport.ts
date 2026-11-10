@@ -945,9 +945,11 @@ export const importExport = defineNamespace({
     // AQU-2488 (review, Nov 9): every export now carries the added voice
     // tracks, so this shows only when the takes are on a music or effects
     // track, or on a track no longer on the timeline. Say which is which.
+    // AQU-2488 (second review, Nov 9): By line writes music and effects takes
+    // too, in their track's folder.
     "importExport.dialog.nothingOnMainTrack": plural({
-      one: "No line is recorded on a voice track yet. {count} take is on a music or effects track, which By character and By chapter include, or on a track no longer on the timeline, which no export includes.",
-      other: "No line is recorded on a voice track yet. {count} takes are on a music or effects track, which By character and By chapter include, or on a track no longer on the timeline, which no export includes.",
+      one: "No line is recorded on a voice track yet. {count} take is on a music or effects track, which By character, By line and By chapter include, or on a track no longer on the timeline, which no export includes.",
+      other: "No line is recorded on a voice track yet. {count} takes are on a music or effects track, which By character, By line and By chapter include, or on a track no longer on the timeline, which no export includes.",
     }),
     "importExport.dialog.unrecordedCharacterCount": plural({
       one: "{count} character with nothing recorded yet",

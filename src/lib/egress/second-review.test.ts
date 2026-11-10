@@ -305,3 +305,39 @@ describe("finding 6: Data egress reads a film's length from what its file stores
     expect(seconds).toBe(30)
   })
 })
+
+// ── Finding 10: Data egress's `approved` uses the project's own requirement ──
+
+describe("finding 10: Data egress calls a take approved by the project's own requirement, as the app does", () => {
+  const approvedColumn = async (settingsResponse: Record<string, unknown>): Promise<string> => {
+    let manifest = ""
+    await runOrgEgress(
+      { org: { id: 7, name: "Acme" }, jwt: "jwt", options: opts({ useCache: false }), selections: [sel([{ id: "f1", name: "f1.vtt", type: "vtt" }])] },
+      {
+        fetchToken: async () => ({ token: "tok", expiresIn: 900, role: { level: 600, name: "maintainer", source: "org" } }),
+        fetchFiles: async () => [fileSummary("f1")],
+        fetchSettings: async () => ({ version: 1, updatedAt: "2026-11-09T00:00:00Z", updatedBy: null, ...settingsResponse }) as never,
+        // One take with one approval.
+        fetchAudioAttachments: async () => listingWith("c-f1", "a-f1", { validatorCount: 1 }),
+        buildExport: async (selection, options, d) => {
+          const built = await buildProjectExport(selection, options, { ...deps(), ...d, loadCellFiles: deps().loadCellFiles })
+          manifest = await (built.entries.find((e) => e.path.endsWith("manifest.csv"))!.data as Blob).text()
+          return built
+        },
+        now: () => new Date(2026, 10, 9),
+      },
+    )
+    const [header, row] = manifest.trim().split("\n").map((l) => l.split(","))
+    return row[header.indexOf("approved")]
+  }
+
+  it("one approval is not enough where the project asks for two", async () => {
+    expect(await approvedColumn({ settings: { validationCountAudio: 2 } })).toBe("no")
+    expect(await approvedColumn({ settings: { validationCountAudio: 1 } })).toBe("yes")
+  })
+
+  it("…or where the project sets none and its organization's default asks for two", async () => {
+    expect(await approvedColumn({ settings: {}, orgValidationCountAudio: 2 })).toBe("no")
+    expect(await approvedColumn({ settings: {} })).toBe("yes")
+  })
+})

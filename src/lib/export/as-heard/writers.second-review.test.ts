@@ -8,10 +8,11 @@ import { describe, expect, it } from "vitest"
 import JSZip from "jszip"
 import { exportAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
+import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { encodeWavPcm16, quantisePcm16 } from "@/lib/audio/wav-encode"
 import { guardedLevel } from "./peak-guard"
 import { buildAsHeardList } from "./list"
-import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
+import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withCutTake, withTake } from "./test-lines"
 import { writeClips, writeMix } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
@@ -167,5 +168,67 @@ describe("finding 5: a stem, a one-voice chapter file and a raised Clip are the 
     const out = await writeClips(list, { io: io({ [rec("a")]: { sec: 1, level: 0.8 } }), tracks: [MAIN], as: "encoded" })
     const samples = await pcm16(out.entries[0].data)
     expect([...new Set(samples)]).toEqual([atLevel(Math.fround(0.8) * 10 ** (1.5 / 20))])
+  })
+})
+
+describe("finding 8: By line, a cut take one of whose pieces fails — the zip, the lists and the window agree", () => {
+  // A WAV take cut in two; piece 1 has a fade, so it is decoded; piece 2 is
+  // copied by byte range. "Convert every recording to WAV" is off.
+  const ROOT = "audio-a-1700000000-main-p1"
+  const cutWav = () => {
+    const cell = withCutTake(timedLine("a", 0, 4), 4000, [{ trimStartMs: 0, trimEndMs: 1500 }, { trimStartMs: 2000, trimEndMs: 4000 }])
+    const attachments = Object.fromEntries(
+      Object.entries(cell.attachments ?? {}).map(([id, att], i) => [id, { ...att, url: `frontier-audio://${ROOT}.wav`, ...(i === 0 ? { fadeInMs: 100 } : {}) }]),
+    )
+    return { ...cell, attachments } as typeof cell
+  }
+  const stored = async () => new Uint8Array(await encodeWavPcm16(new Float32Array(4 * RATE).fill(0.25), RATE).arrayBuffer())
+  const lists = async (blob: Blob) => {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const rows = async (name: string) => ((await zip.file(name)?.async("string")) ?? "").trim().split("\n").slice(1).filter((r) => r !== "")
+    return { audio: Object.keys(zip.files).filter((n) => n.endsWith(".wav")), manifest: await rows("manifest.csv"), notExported: await rows("not-exported.csv") }
+  }
+
+  it("the recording's one fetch fails: no piece is in the zip, both are listed as unreadable, and it is fetched once", async () => {
+    let fetches = 0
+    const result = await exportAudioPerLine({
+      cells: [cutWav()], settings: undefined, projectId: "p1", langCode: "en", timing: "source", tracks: [MAIN], format: "original",
+      fetchBytes: async () => {
+        fetches += 1
+        if (fetches === 1) throw new Error("network blip")
+        return stored()
+      },
+      decode: async () => new Float32Array(4 * RATE).fill(0.25),
+    })
+    const got = await lists(result.blob)
+    expect(fetches).toBe(1)
+    expect(got.audio).toEqual([])
+    expect(got.manifest).toEqual([])
+    expect(got.notExported).toHaveLength(2)
+    for (const row of got.notExported) expect(row).toMatch(/the recording could not be read/)
+    // What the Export window is told.
+    expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 0, skipped: 2 })
+  })
+
+  it("the recording is fetched but piece 1 cannot be decoded: piece 2 is shipped and listed, piece 1 is listed as unreadable", async () => {
+    let fetches = 0
+    const result = await exportAudioPerLine({
+      cells: [cutWav()], settings: undefined, projectId: "p1", langCode: "en", timing: "source", tracks: [MAIN], format: "original",
+      fetchBytes: async () => {
+        fetches += 1
+        return stored()
+      },
+      decode: async () => {
+        throw new Error("Unable to decode audio data")
+      },
+    })
+    const got = await lists(result.blob)
+    expect(fetches).toBe(1)
+    expect(got.audio).toEqual(["en_L0001p2_NO_CHARACTER.wav"])
+    expect(got.manifest).toHaveLength(1)
+    expect(got.manifest[0]).toMatch(/^en_L0001p2_NO_CHARACTER\.wav,/)
+    expect(got.notExported).toHaveLength(1)
+    expect(got.notExported[0]).toMatch(/the recording could not be read/)
+    expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 1, skipped: 1 })
   })
 })

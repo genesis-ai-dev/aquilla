@@ -626,7 +626,10 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     // recording was already decoded for the piece before it is not fetched
     // a second time.
     const copyable = whole || store.storedExt(i) === "wav"
-    if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i)) {
+    // AQU-2488 (second review, Nov 9): …and never for a piece whose recording
+    // has already failed (its one fetch did): it is listed as unreadable, as
+    // the pieces before it were, and nothing of it is in the zip.
+    if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i) && store.wasRead(i)) {
       let stored: { bytes: Uint8Array; ext: string } | null = null
       try {
         stored = await store.storedBytes(i)

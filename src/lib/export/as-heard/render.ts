@@ -100,6 +100,10 @@ interface Recording {
   /** How many stored bytes are held for it now (0 once let go). */
   heldBytes: number
   cut?: Promise<void>
+  /** AQU-2488 (second review, Nov 9): its one fetch failed; why. */
+  fetchFailed?: string
+  /** …or it was fetched and could not be decoded; why. */
+  decodeFailed?: string
 }
 
 /**
@@ -172,11 +176,21 @@ export class ClipStore {
     rec.heldBytes = 0
   }
 
-  /** The stored bytes of a clip's recording, as they were saved (the lossless
-   *  copy of a generated voice where there is one). */
+  /**
+   * The stored bytes of a clip's recording, as they were saved (the lossless
+   * copy of a generated voice where there is one).
+   *
+   * AQU-2488 (second review, Nov 9): A RECORDING IS FETCHED ONCE. A fetch
+   * that failed is not tried again for the next piece of the same take: the
+   * second piece of a cut take used to be fetched again after the first
+   * failed, and was put in the zip while the lists and the Export window said
+   * it could not be read. Every piece of a recording whose fetch failed fails
+   * with it.
+   */
   storedBytes(index: number): Promise<{ bytes: Uint8Array; ext: string }> | null {
     const rec = this.recordingOf[index]
     if (!rec) return null
+    if (rec.fetchFailed != null) return Promise.reject(new Error(rec.fetchFailed))
     if (!rec.bytes) {
       const fetching = (async () => {
         if (rec.preferWav) {
@@ -197,9 +211,11 @@ export class ClipStore {
           this.liveStoredBytes += rec.heldBytes
           if (this.liveStoredBytes > this.peakStoredBytes) this.peakStoredBytes = this.liveStoredBytes
         },
-        // Awaited where it is used; this only keeps a failure that is still
-        // queued from being reported as unhandled.
-        () => {},
+        // Awaited where it is used, which says why; this keeps a failure that
+        // is still queued from being reported as unhandled, and remembers it.
+        (err: unknown) => {
+          rec.fetchFailed ??= `audio failed: ${err instanceof Error ? err.message : String(err)}`
+        },
       )
     }
     return rec.bytes
@@ -242,7 +258,7 @@ export class ClipStore {
       const rec = this.recordingOf[i]
       if (!rec || seen.has(rec)) continue
       seen.add(rec)
-      if (!rec.cut && rec.uses.length > 0 && !this.ready.has(i)) void this.storedBytes(rec.uses[0])
+      if (!rec.cut && rec.fetchFailed == null && rec.uses.length > 0 && !this.ready.has(i)) void this.storedBytes(rec.uses[0])
     }
   }
 
@@ -257,14 +273,26 @@ export class ClipStore {
   private cut(rec: Recording): Promise<void> {
     rec.cut ??= (async () => {
       let pcm: Float32Array | null = null
+      let stored: { bytes: Uint8Array; ext: string }
       try {
-        const stored = await this.storedBytes(rec.uses[0])!
+        stored = await this.storedBytes(rec.uses[0])!
+      } catch (err) {
+        // Its one fetch failed: every clip of it fails with it.
+        rec.fetchFailed ??= `audio failed: ${err instanceof Error ? err.message : String(err)}`
+        this.fail(rec, rec.fetchFailed)
+        return
+      }
+      try {
+        pcm = stored.bytes.length > 0 ? await this.io.decode(stored.bytes) : null
         // The compressed bytes are not needed again once decoded.
         this.letGo(rec)
-        pcm = stored.bytes.length > 0 ? await this.io.decode(stored.bytes) : null
       } catch (err) {
-        this.letGo(rec)
-        this.fail(rec, `audio failed: ${err instanceof Error ? err.message : String(err)}`)
+        // AQU-2488 (second review, Nov 9): fetched, but not decodable. Only
+        // the clips that need decoding fail, each when it is asked for (and
+        // said then); a piece that can be copied as it was saved (a WAV cut
+        // by byte range) still is, from the bytes already fetched, which are
+        // kept until no clip needs them.
+        rec.decodeFailed = `audio failed: ${err instanceof Error ? err.message : String(err)}`
         return
       }
       if (!pcm || pcm.length === 0) {
@@ -302,6 +330,10 @@ export class ClipStore {
     if (!rec) return null
     if (upcoming) this.fetchAhead(upcoming)
     await this.cut(rec)
+    if (!this.ready.has(index) && rec.decodeFailed != null) {
+      this.ready.set(index, null)
+      this.skipped.push({ cellId: this.clips[index].cellId, audioId: this.clips[index].audioId, reason: rec.decodeFailed })
+    }
     return this.ready.get(index) ?? null
   }
 

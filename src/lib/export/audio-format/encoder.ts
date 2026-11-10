@@ -42,8 +42,8 @@ export interface AudioEncoderOptions {
   /** WAV 16-bit only. Off unless asked for, so today's files do not change. */
   dither?: WavDither
   /** MP3 only: the title written into the file's ID3 tag, the export's name.
-   *  Left out, the file has no tag. (A WAV carries its name in the broadcast
-   *  stamp's description; an M4A carries none.) */
+   *  Left out, the file has no tag. (A WAV has the broadcast stamp's
+   *  description for text; an M4A is written with no tags.) */
   title?: string
   /** For tests: stand-ins for the browser's encoder, and a lower size limit. */
   codecs?: AudioCodecs | null

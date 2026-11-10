@@ -600,7 +600,7 @@ describe("following the recordings, a layer waiting for a player gets the first 
    * with a 12 s clip due 0.1 s apart from 0.1 s into the line — except the
    * first, which is 3.2 s long (0.1 s to 3.3 s).
    */
-  function bookLine(id: string, pullBackMs = 0, layers = false): CellData {
+  function bookLine(id: string, pullBackMs = 0, layers = false, firstShort = true): CellData {
     const mainId = `audio-${id}-1700000000-main.webm`
     const attachments: Record<string, unknown> = {
       [mainId]: {
@@ -615,7 +615,7 @@ describe("following the recordings, a layer waiting for a player gets the first 
         selectedBySlot[track] = layerId
         attachments[layerId] = {
           type: "audio", url: `http://audio.test/${id}-${track}.webm`, slot: track,
-          durationMs: i === 0 ? 3200 : 12000, recordingsOffsetMs: (i + 1) * 100,
+          durationMs: i === 0 && firstShort ? 3200 : 12000, recordingsOffsetMs: (i + 1) * 100,
         }
       })
     }
@@ -762,6 +762,59 @@ describe("following the recordings, a layer waiting for a player gets the first 
     expect(layersSounding()).toEqual(tracks(2, 16))
     expect(el("b1-trk-16")!.currentTime).toBeCloseTo(5.05 - 1.6, 1)
     expect(el("b1-trk-17")).toBeUndefined()
+    expect(players()).toHaveLength(16)
+  })
+
+  // AQU-2471 (review, Nov 9), finding 4: fix 3 made a line whose take
+  // overlaps the one before push out the oldest layer at the ceiling — a hole
+  // of a second in the music bed at every overlapped line change.
+  it("at the ceiling, a line whose take overlaps the one before stops no layer: the kept seat is its own", async () => {
+    await toFirstFreePlayer()
+    el("b1-trk-1")!.tick(3.2)
+    el("b2")!.tick(1.35)
+    await beat()
+    const layersBefore = layersSounding()
+    const players = new Map(layersBefore.map((t) => [t, el(`b1-${t}`)!]))
+    el("b2")!.tick(2) // line 2 ends at 4 s; its take rings on under line 3's
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(layersSounding()).toEqual(layersBefore)
+    for (const [, p] of players) expect(p.pauses).toBe(0)
+  })
+
+  // What remains of the push-out rule: a line's own take never waits. With no
+  // seat at all — the line opens while the takes of the two lines before it
+  // still ring on, so no player could be made ready for it — it pushes out the
+  // oldest layer on another track, never an earlier line's take.
+  it("with no seat at all, a line's take pushes out the oldest layer, not an earlier take; that layer, which was being heard, gets the first seat back", async () => {
+    // b1 0–2 s (its take rings to 3 s); b2 2–2.5 s, its take pulled 2.5 s
+    // under line 3's (to 5 s); b3 from 2.5 s. Every layer 12 s long.
+    startQueue(ctxFor([bookLine("b1", 0, true, false), bookLine("b2", 1000), bookLine("b3", 2500)]), 0)
+    await settle()
+    el("b1")!.tick(1.9)
+    await beat()
+    el("b1")!.tick(2)
+    await beat()
+    expect(layersSounding()).toEqual(tracks(1, 14))
+    const bed = el("b1-trk-1")!
+    el("b1")!.tick(2.5)
+    el("b2")!.tick(0.5) // line 2 ends at 2.5 s: line 3 opens with both takes ringing on
+    await beat()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(el("b3")!.paused).toBe(false)
+    // The two earlier lines' takes ring on; the oldest layer gave up its seat.
+    expect(el("b1")!.paused).toBe(false)
+    expect(el("b2")!.paused).toBe(false)
+    expect(layersSounding()).toEqual(tracks(2, 14))
+    expect(bed.src).toBe("")
+    expect(players()).toHaveLength(16)
+    // 3.05 s: line 1's take has ended. The layer pushed out while it was being
+    // heard comes back first, at its place, ahead of layers never heard.
+    el("b3")!.tick(0.55)
+    await beat()
+    expect(layersSounding()).toContain("trk-1")
+    expect(el("b1-trk-1")!.currentTime).toBeCloseTo(3.05 - 0.1, 1)
+    expect(el("b1-trk-15")).toBeUndefined()
     expect(players()).toHaveLength(16)
   })
 

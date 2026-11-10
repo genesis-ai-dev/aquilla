@@ -767,11 +767,17 @@ function makeRoomForLineTake(adopting: boolean): void {
   }
   // One made ready for some other take (the lines re-flowed since) is no use now.
   if (!adopting) disposeProgPrefetch()
+  // (Review, Nov 9): with a seat always kept for the next line's take
+  // (seatKeptForNextTake) an ordinary line change never gets here, even one
+  // that overlaps the line before. What is left is a line opening with no
+  // player made ready for it — the takes of the lines before still ringing on
+  // when it was due one, a re-flow, a failed load — and the rule holds there.
   while (full()) {
     const oldest =
       overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
       overlayPool.find((e) => !e.memory && e.layer)
     if (!oldest) return
+    if (oldest.element && !oldest.element.paused) progLayersHeardOut.add(layerKey(oldest))
     removeOverlayEntry(oldest)
   }
 }
@@ -1341,6 +1347,7 @@ function progFinish(): void {
   progClearLead()
   progClearLayerTimer()
   progLayerFailed.clear()
+  progLayersHeardOut.clear()
   progStopEndStop()
   disposeProgPrefetch()
   progQuiet(currentAudio)
@@ -1395,6 +1402,15 @@ function progAdvance(): void {
 let progLayers: LayerSchedule = NO_LAYERS
 /** Layers whose clip failed to load — not fired again until the next jump. */
 const progLayerFailed = new Set<string>()
+/**
+ * AQU-2471 (review, Nov 9): layers a line's own take pushed out at the ceiling
+ * WHILE THEY WERE SOUNDING (makeRoomForLineTake). Each is the one the person
+ * was hearing, so when a seat frees it goes back in first, at its place,
+ * ahead of the layers that have never sounded. Only if it was sounding: one
+ * pushed out before it had made a sound earns nothing by it, and waits its
+ * turn with the others, soonest due first.
+ */
+const progLayersHeardOut = new Set<string>()
 let progLayerTimer: ReturnType<typeof setTimeout> | null = null
 /** A timer this close to a layer's start fires it (DUE_EARLY_SEC's twin). */
 const LAYER_EARLY_SEC = 0.012
@@ -1450,6 +1466,7 @@ function progClearLayerTimer(): void {
 function progLayersPurge(): void {
   progClearLayerTimer()
   progLayerFailed.clear()
+  progLayersHeardOut.clear()
   for (const e of [...overlayPool]) if (e.layer) removeOverlayEntry(e)
 }
 
@@ -1463,6 +1480,8 @@ function progLayersSync(atSec: number): void {
   const playing = progLayersMayPlay()
   const due = new Map<string, ProgLayerRef>()
   for (const l of layersDueAt(progLayers, atSec, LAYER_EARLY_SEC)) due.set(layerKey(l), l)
+  // (Review, Nov 9): one pushed out while heard and since over, or moved, is forgotten.
+  for (const key of [...progLayersHeardOut]) if (!due.has(key)) progLayersHeardOut.delete(key)
   for (const entry of [...overlayPool]) {
     if (!entry.layer) continue
     const key = layerKey(entry)
@@ -1518,7 +1537,10 @@ function progLayersSync(atSec: number): void {
     // (Review, Nov 9): …and never into the seat kept for the next line's own
     // take (seatKeptForNextTake), which is not theirs to take.
     let room = playerCeiling() - (playerCount() - dubStash.size) - seatKeptForNextTake()
-    for (const l of due.values()) {
+    // (Review, Nov 9): a layer pushed out while it was being heard goes first
+    // (progLayersHeardOut); the rest keep their order, soonest due first.
+    const waiting = [...due.values()].sort((a, b) => Number(progLayersHeardOut.has(layerKey(b))) - Number(progLayersHeardOut.has(layerKey(a))))
+    for (const l of waiting) {
       if (progLayerFailed.has(layerKey(l))) continue
       // AQU-2432: a line's own take is never fired as its own tail while it
       // is still its line's — it rings on from its line's end (`progRingOn`).
@@ -1534,6 +1556,7 @@ function progLayersSync(atSec: number): void {
         // ahead of the line it belongs to; it comes in as that line opens.
         continue
       }
+      progLayersHeardOut.delete(layerKey(l))
       executeFire(plan)
     }
     // AQU-2471 (browser pass, Nov 9): the next line's take was not made ready
@@ -5417,6 +5440,7 @@ export function stopQueue(): void {
   progClearLead()
   progClearLayerTimer()
   progLayerFailed.clear()
+  progLayersHeardOut.clear()
   progStopEndStop()
   disposeProgPrefetch()
   disposeCurrent()

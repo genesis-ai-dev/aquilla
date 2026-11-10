@@ -81,6 +81,9 @@ export interface AudioAssemblyResult {
   /** AQU-2488 (review, Nov 9): peak stored (not yet decoded) recordings'
    *  bytes held at once. */
   peakStoredBytes?: number
+  /** AQU-2488 / AQU-2489 (Nov 9): damaged samples (not numbers) written as
+   *  silence, in every file; manifest.csv says how many in each file's rows. */
+  silencedSamples?: number
 }
 
 function shapeFor(args: AudioAssemblyArgs): AsHeardShape {
@@ -122,5 +125,5 @@ export async function assembleAudioEntries(args: AudioAssemblyArgs): Promise<Aud
   }
   for (const s of exported.skipped) skipped.push({ cellId: s.cellId, reason: s.reason })
   const entries = exported.entries.length > 0 ? [...exported.entries, ...listEntries(exported)] : []
-  return { entries, skipped, peakPcmBytes: exported.peakPcmBytes, peakStoredBytes: exported.peakStoredBytes }
+  return { entries, skipped, peakPcmBytes: exported.peakPcmBytes, peakStoredBytes: exported.peakStoredBytes, silencedSamples: exported.silencedSamples }
 }

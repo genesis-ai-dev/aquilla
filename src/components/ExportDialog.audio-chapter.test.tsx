@@ -229,6 +229,25 @@ describe("chapter audio export (AQU-1201)", () => {
     expect(screen.queryByTestId("export-film-length-unknown")).toBeNull()
   })
 
+  // AQU-2488 / AQU-2489 (Nov 9, sam/export-formats merged): the MP3
+  // encoder's refusals are said in the format module's own plain sentences.
+  it("says why an MP3 could not be made: its encoder could not be loaded, or may not run here", async () => {
+    const refused = (code: string, reason: string) =>
+      Object.assign(new Error(`audio-format: ${reason}`), { name: "AudioFormatError", code, reason, shortName: "MP3" })
+    for (const [code, reason, said] of [
+      ["cannot-load", "encoder-unavailable", "MP3 needs a file this app couldn't load. Check your connection and try again."],
+      ["cannot-write", "webassembly-blocked", "This copy of the app doesn't let the MP3 encoder run, so MP3 can't be made here. Choose WAV, or update the app."],
+    ] as const) {
+      mockByCharacter.mockRejectedValueOnce(refused(code, reason))
+      const { unmount } = render(<ExportDialog {...BASE} />)
+      fireEvent.click(screen.getByText("Export to another format"))
+      fireEvent.click(screen.getByText("Audio by character"))
+      fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+      expect((await screen.findAllByText(said)).length).toBeGreaterThan(0)
+      unmount()
+    }
+  })
+
   it("still exports by-line without going through the stitcher", async () => {
     render(<ExportDialog {...BASE} />)
     fireEvent.click(screen.getByText("Export to another format"))

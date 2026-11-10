@@ -342,6 +342,10 @@ export interface ExportAudioResult {
   /** Takes withheld for want of approval, left silent in place. */
   silenced: number
   peakPcmBytes: number
+  /** AQU-2488 / AQU-2489 (Nov 9): damaged samples (not numbers) written as
+   *  silence, in every file; manifest.csv says how many in each file's rows.
+   *  (Optional only so a stand-in result may leave it out: always set.) */
+  silencedSamples?: number
 }
 
 export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<ExportAudioResult> {
@@ -372,5 +376,6 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
     untimed,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
+    silencedSamples: exported.silencedSamples,
   }
 }

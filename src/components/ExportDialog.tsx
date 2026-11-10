@@ -82,6 +82,10 @@ import { buildHtmlProjectZip } from "@/lib/export/exporters/html-project"
 import type { TextExportFormat } from "@/lib/export/project-zip-export"
 import { toast } from "@/components/ui/toast"
 
+// AQU-2488 / AQU-2489 (Nov 9): the format module's plain sentences for a
+// format it cannot write. Its own small file, so the module itself stays out
+// of this window's bundle until an export runs.
+import { cannotWriteMessage, type CannotWriteReason } from "@/lib/export/audio-format/support-reasons"
 import { previewAudioByCharacter, previewExtraStems } from "@/lib/export/audio-by-character"
 import { previewAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportMetadataCsv } from "@/lib/export/exporters/metadata-csv"
@@ -521,18 +525,34 @@ const WRAPPING_DOWNLOAD_LABEL = "min-w-0 whitespace-normal wrap-anywhere"
  * format, in plain words. Matched by name and code rather than by class, so
  * the format module stays out of this dialog's bundle until an export runs.
  */
+/** A reason the format module gives for a format it cannot write. */
+function isCannotWriteReason(reason: string | undefined): reason is CannotWriteReason {
+  return reason === "no-audio-encoder" || reason === "no-aac-encoder" || reason === "no-webassembly"
+    || reason === "webassembly-blocked" || reason === "encoder-unavailable"
+}
+
 function audioFormatRefusal(e: unknown, t: ReturnType<typeof useT>, locale: string): string | null {
   if (!e || typeof e !== "object") return null
-  const err = e as { name?: string; code?: string; seconds?: number; maxSeconds?: number; formatName?: string; shortName?: string }
+  const err = e as { name?: string; code?: string; seconds?: number; maxSeconds?: number; formatName?: string; shortName?: string; reason?: string }
   const hours = (s: number) => formatNumber(s / 3600, locale, { maximumFractionDigits: 1 })
   if (err.name === "ExportTooLongError" && err.seconds != null && err.maxSeconds != null) {
     return t("importExport.status.audioTooLong", { hours: hours(err.seconds), maxHours: hours(err.maxSeconds), format: err.formatName ?? "" })
   }
   if (err.name !== "AudioFormatError") return null
   switch (err.code) {
+    // AQU-2488 / AQU-2489 (Nov 9, sam/export-formats merged): the MP3
+    // encoder's own refusals — its file could not be loaded (offline), or a
+    // policy forbids it to run — in the format module's plain sentence for
+    // the reason (`cannotWriteMessage`); its window has no wording of its own
+    // for them yet.
+    case "cannot-load":
+      return cannotWriteMessage(isCannotWriteReason(err.reason) ? err.reason : "encoder-unavailable")
     // AQU-2488 / AQU-2489 (second review, Nov 9): the format's own short
     // name (`audioFileType`), never "M4A" for whatever could not be written.
     case "cannot-write":
+      if (err.reason === "encoder-unavailable" || err.reason === "webassembly-blocked" || err.reason === "no-webassembly") {
+        return cannotWriteMessage(err.reason)
+      }
       return t("importExport.status.audioCannotWrite", { format: err.shortName ?? err.formatName ?? "" })
     case "write-failed":
       return t("importExport.status.audioWriteFailed")

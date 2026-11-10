@@ -78,6 +78,10 @@ export interface ExportPerLineResult {
   /** Takes with no file for want of approval. */
   silenced: number
   peakPcmBytes: number
+  /** AQU-2488 / AQU-2489 (Nov 9): damaged samples (not numbers) written as
+   *  silence, in every file; manifest.csv says how many in each file's rows.
+   *  (Optional only so a stand-in result may leave it out: always set.) */
+  silencedSamples?: number
   /** AQU-2488: every audio file in the zip, as plain data (its path, track,
    *  place, length, rate and channels, line and character), for whatever is
    *  written beside the clips (a studio's session file). */
@@ -122,6 +126,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     untimed,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
+    silencedSamples: exported.silencedSamples,
     clipFiles: exported.files ?? [],
   }
 }

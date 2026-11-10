@@ -16,19 +16,23 @@
 //     mono (decode-mono), and the encoder copies one channel across.
 //   - A cancel reaches the encoder at any moment: its abort() is called the
 //     instant the export's signal fires, and what was written is dropped.
+//   - AQU-2488 / AQU-2489 (Nov 9, with sam/export-formats merged): an MP3 is
+//     written the same way, fed in the same blocks (LAME never sees more than
+//     the piece in hand), titled with the file's own name, and its encoder is
+//     loaded before any recording is read (`prepareExportFormat`).
 
 import {
-  AUDIO_FORMATS,
   AudioFormatError,
   DEFAULT_AUDIO_FORMAT_ID,
+  audioFileType,
   audioFormatName,
-  audioFormatSupport,
   maxAudioSeconds,
   openAudioEncoder,
+  prepareAudioFormat,
   type AudioFileFormat,
-  type AudioFormatInfo,
   type BroadcastStamp,
 } from "@/lib/export/audio-format"
+import { cannotWriteMessage } from "@/lib/export/audio-format/support-reasons"
 import { resolveAudioFormat } from "@/lib/export/audio-format/formats"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
@@ -44,38 +48,6 @@ export const DEFAULT_EXPORT_FORMAT: ExportFormat = DEFAULT_AUDIO_FORMAT_ID
 
 export function exportFormatOf(format: ExportFormat | undefined): AudioFileFormat {
   return resolveAudioFormat(format ?? DEFAULT_EXPORT_FORMAT)
-}
-
-/** What a format's file is called and typed: the return shape of the format
- *  module's `audioFileType` on sam/export-formats, field for field. */
-export interface ExportFileType {
-  /** Without the dot. */
-  extension: AudioFormatInfo["extension"]
-  mimeType: AudioFormatInfo["mimeType"]
-  /** The format's short name for messages: "WAV", "M4A" (and "MP3"). */
-  shortName: string
-  /** Whether the file can carry a title (an MP3's ID3 tag). */
-  canWriteTitle: boolean
-}
-
-/**
- * AQU-2488 / AQU-2489 (second review, Nov 9): WHAT A FORMAT'S FILE IS CALLED
- * AND TYPED, in one place: every writer names and types its files from this,
- * and every message names the format from it. Every non-WAV file used to be
- * named `.m4a` and typed as MP4 here, so an MP3 would have been written as an
- * "M4A". Read off the format module's own description of the format.
- *
- * MERGE NOTE: replaced by the format module's `audioFileType` when
- * sam/export-formats is merged (same name, same arguments, same return
- * shape): delete this function and `ExportFileType`, and import
- * `audioFileType` from "@/lib/export/audio-format" instead. Its MP3 entry can
- * carry a title; nothing here can, so `canWriteTitle` is false until then.
- */
-export function audioFileType(format: ExportFormat): ExportFileType {
-  const f = exportFormatOf(format)
-  const info = AUDIO_FORMATS.find((entry) => entry.format.container === f.container)
-  if (!info) throw new Error(`audio-format: no format describes "${String(f.container)}" files`)
-  return { extension: info.extension, mimeType: info.mimeType, shortName: String(f.container).toUpperCase(), canWriteTitle: false }
 }
 
 /**
@@ -109,19 +81,19 @@ export class ExportTooLongError extends Error {
 /**
  * AQU-2488 / AQU-2489 (second review, Nov 9): CAN THIS FORMAT BE WRITTEN, here
  * and now? Asked once per export, before any recording is read
- * (`exportAsHeard`), and refused plainly: the error carries the format's
- * short name for the Export window's message.
- *
- * MERGE NOTE: when sam/export-formats is merged, this asks the format
- * module's `prepareAudioFormat` instead of `audioFormatSupport` (it also loads
- * the MP3 encoder, and refuses with the new reasons "encoder-unavailable" and
- * "webassembly-blocked"); this is the one place that call goes.
+ * (`exportAsHeard`), through the format module's `prepareAudioFormat`: for an
+ * MP3 that also loads the encoder, so an MP3 export made offline (the encoder
+ * never loaded in this page) is refused at once, with nothing read. Refused
+ * plainly: the error's code is "cannot-load" when the encoder's file could
+ * not be loaded and "cannot-write" otherwise, its message is the module's
+ * plain sentence for the reason (`cannotWriteMessage`), and it carries the
+ * reason and the format's short name for the Export window.
  */
 export async function prepareExportFormat(format: AudioFileFormat, opts: { codecs?: AudioCodecs | null } = {}): Promise<void> {
-  const support = await audioFormatSupport(format, opts.codecs)
+  const support = await prepareAudioFormat(format, opts.codecs)
   if (!support.canWrite) {
     throw Object.assign(
-      new AudioFormatError("cannot-write", `audio-format: this browser cannot write ${audioFormatName(format)} (${support.reason})`),
+      new AudioFormatError(support.reason === "encoder-unavailable" ? "cannot-load" : "cannot-write", cannotWriteMessage(support.reason)),
       { formatName: audioFormatName(format), shortName: audioFileType(format).shortName, reason: support.reason },
     )
   }
@@ -157,6 +129,12 @@ export interface EncodeArgs {
   /** Told where the guard first turned the file down, in seconds from its
    *  start, when it did. */
   onLimited?: (fromSec: number) => void
+  /** AQU-2488 / AQU-2489 (Nov 9): the file's own name, as the person sees
+   *  it, for a format that can carry a title (an MP3's ID3 tag). */
+  title?: string
+  /** Told how many samples were not numbers (a damaged recording) and were
+   *  written as silence, when there were any. */
+  onSilenced?: (samples: number) => void
   signal?: AbortSignal
   /** For tests: stand-ins for the browser's AAC encoder. */
   codecs?: AudioCodecs | null
@@ -176,6 +154,7 @@ export async function encodeAudioFile(
   const sink = silenceSharingSink()
   const encoder = await openAudioEncoder(format, sink, {
     ...(format.container === "wav" && args.stamp ? { broadcastStamp: args.stamp } : {}),
+    ...(args.title && audioFileType(format).canWriteTitle ? { title: args.title } : {}),
     ...(args.codecs !== undefined ? { codecs: args.codecs } : {}),
   })
   // The export's Cancel reaches the encoder the moment it is pressed, even in
@@ -192,8 +171,9 @@ export async function encodeAudioFile(
     if (signal?.aborted) throw abortReason(signal)
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
-    await encoder.close()
+    const result = await encoder.close()
     if (guard?.firstLowered != null) args.onLimited?.(guard.firstLowered / TARGET_RATE)
+    if (result.silencedSamples > 0) args.onSilenced?.(result.silencedSamples)
   } catch (err) {
     encoder.abort()
     // A cancel is a cancel, whatever the encoder was doing when it came.

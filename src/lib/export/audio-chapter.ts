@@ -258,6 +258,10 @@ export interface ExportChapterResult {
   untimed: number
   /** The most decoded audio held at once, in bytes (review finding 14). */
   peakPcmBytes: number
+  /** AQU-2488 / AQU-2489 (Nov 9): damaged samples (not numbers) written as
+   *  silence, in every file; manifest.csv says how many in each file's rows.
+   *  (Optional only so a stand-in result may leave it out: always set.) */
+  silencedSamples?: number
 }
 
 export async function exportAudioByChapter(args: ExportChapterArgs): Promise<ExportChapterResult> {
@@ -292,6 +296,7 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
     skippedClips: exported.skipped,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
+    silencedSamples: exported.silencedSamples,
   }
   if (exported.entries.length <= 1) {
     const only = exported.entries[0]

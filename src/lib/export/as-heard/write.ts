@@ -28,7 +28,10 @@ import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
 import { safeNamePart } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
-import { audioFileType, encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
+// AQU-2488 / AQU-2489 (Nov 9): what each file is called, typed and titled,
+// from the format module's own description of its format.
+import { audioFileType } from "@/lib/export/audio-format"
+import { encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
@@ -164,13 +167,47 @@ export function joinNotes(...notes: readonly string[]): string {
   return notes.filter((n) => n !== "").join("; ")
 }
 
-/** Each row in a file the guard turned down says so. */
-function withLimitNotes(rows: ManifestRow[], limitedFrom: ReadonlyMap<string, number>): ManifestRow[] {
-  if (limitedFrom.size === 0) return rows
-  return rows.map((r) => {
-    const from = r.file ? limitedFrom.get(r.file) : undefined
-    return from == null ? r : { ...r, note: joinNotes(r.note, limitedNote(from)) }
-  })
+/** AQU-2488 / AQU-2489 (Nov 9): the note on every row of a file in which
+ *  samples that were not numbers (a damaged recording) were written as
+ *  silence, one sample each, by the format module. */
+export function silencedNote(samples: number): string {
+  return `${samples} damaged sample${samples === 1 ? " was" : "s were"} written as silence`
+}
+
+/** What the list's rows say about the files they are in: where the guard
+ *  turned a file down, and how many damaged samples a file had silenced. */
+class FileNotes {
+  private readonly limited = new Map<string, number>()
+  private readonly silenced = new Map<string, number>()
+  /** Damaged samples written as silence, in every file. */
+  silencedSamples = 0
+
+  limitedFrom(file: string, fromSec: number): void {
+    this.limited.set(file, fromSec)
+  }
+
+  silencedIn(file: string, samples: number): void {
+    this.silenced.set(file, (this.silenced.get(file) ?? 0) + samples)
+    this.silencedSamples += samples
+  }
+
+  /** Each row in such a file says so. */
+  apply(rows: ManifestRow[]): ManifestRow[] {
+    if (this.limited.size === 0 && this.silenced.size === 0) return rows
+    return rows.map((r) => {
+      if (!r.file) return r
+      const from = this.limited.get(r.file)
+      const silenced = this.silenced.get(r.file)
+      if (from == null && silenced == null) return r
+      return { ...r, note: joinNotes(r.note, from != null ? limitedNote(from) : "", silenced != null ? silencedNote(silenced) : "") }
+    })
+  }
+}
+
+/** A file's name as the person sees it, for an MP3's title: without its
+ *  folder or its extension. */
+function titleOf(entry: string): string {
+  return entry.slice(entry.lastIndexOf("/") + 1).replace(/\.[^./]+$/, "")
 }
 
 const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFinite(sec) ? null : Math.round(Math.max(0, sec) * 1000) / 1000)
@@ -348,6 +385,10 @@ export interface AsHeardWritten {
   /** AQU-2488 (review, Nov 9): the most stored (not yet decoded) recordings'
    *  bytes the run held at once. */
   peakStoredBytes: number
+  /** AQU-2488 / AQU-2489 (Nov 9): samples that were not numbers (a damaged
+   *  recording) and were written as silence, in every file; each file that
+   *  had any says how many in its rows' note. */
+  silencedSamples: number
   /** Clips only: every audio file written, as plain data (`ClipFileRecord`). */
   files?: ClipFileRecord[]
   /** Clips only: the files are in a folder per track. */
@@ -467,7 +508,7 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   // files (a split Mix's parts share one claim).
   const name = (ctx.claim ?? uniqueEntryNames())(`${ctx.name}.${audioFileType(format).extension}`)
   let data: Blob | null = null
-  const limitedFrom = new Map<string, number>()
+  const notes = new FileNotes()
   // Nothing to write when every recording is withheld for want of approval.
   if (list.clips.some((c) => !c.withheld)) {
     // AQU-2488 (review, Nov 9): through Play's peak guard, as Play's own mix
@@ -479,7 +520,8 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
     data = await encodeAudioFile(
       {
         format, limit: asRecorded ? "over-full-scale" : true, signal: ctx.io.signal, codecs: ctx.codecs,
-        ...(asRecorded ? { onLimited: (from: number) => limitedFrom.set(name, from) } : {}),
+        title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
+        ...(asRecorded ? { onLimited: (from: number) => notes.limitedFrom(name, from) } : {}),
       },
       (write) => mixInto(toMixClips(list), total, store, write, { onClip: tick, signal: ctx.io.signal }),
     )
@@ -490,7 +532,7 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   // …or when none of them could be read.
   const entries = data && done.written > 0 ? [{ name, data }] : []
   const rows = rowsFor(list, ctx, () => (entries.length > 0 ? name : ""), store)
-  return { entries, rows: withLimitNotes(rows, limitedFrom), totalSec: list.totalSec, ...done }
+  return { entries, rows: notes.apply(rows), totalSec: list.totalSec, silencedSamples: notes.silencedSamples, ...done }
 }
 
 // ── Stems ───────────────────────────────────────────────────────────────────
@@ -572,7 +614,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const entries: AsHeardEntry[] = []
   const fileOfClip = new Map<number, string>()
   const placeOfClip = new Map<number, { startSec: number; endSec: number }>()
-  const limitedFrom = new Map<string, number>()
+  const notes = new FileNotes()
   for (const stem of stemsOf(list, ctx, ctx.by)) {
     throwIfAborted(ctx.io.signal)
     const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${audioFileType(format).extension}`)
@@ -593,7 +635,8 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
     // and every row of the stem says so. (Decided as the stem is written, in
     // one pass: nothing is mixed twice or held whole.)
     const data = await encodeAudioFile({
-      format, limit: "over-full-scale", onLimited: (from) => limitedFrom.set(name, from), signal: ctx.io.signal, codecs: ctx.codecs,
+      format, limit: "over-full-scale", onLimited: (from) => notes.limitedFrom(name, from), signal: ctx.io.signal, codecs: ctx.codecs,
+      title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
     }, async (write) => {
       if (!ctx.closeUpSilence) {
         await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
@@ -627,7 +670,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
     store,
     ctx.closeUpSilence ? (_clip, i) => placeOfClip.get(i) ?? { startSec: 0, endSec: 0 } : heardPlace(store, list.totalSec),
   )
-  return { entries, rows: withLimitNotes(rows, limitedFrom), totalSec: list.totalSec, ...summary(list, store) }
+  return { entries, rows: notes.apply(rows), totalSec: list.totalSec, silencedSamples: notes.silencedSamples, ...summary(list, store) }
 }
 
 // ── Clips ───────────────────────────────────────────────────────────────────
@@ -687,7 +730,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
 
   const clipOrder = list.clips.map((_c, i) => i)
   const limitedClip = new Map<number, number>()
-  const limitedFrom = new Map<string, number>()
+  const silencedClip = new Map<number, number>()
+  const notes = new FileNotes()
   for (const [i, clip] of list.clips.entries()) {
     throwIfAborted(ctx.io.signal)
     if (clip.withheld) {
@@ -765,6 +809,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           {
             format, stamp, limit: (clip.gainDb ?? 0) > 0 ? "over-full-scale" : false,
             onLimited: (from) => limitedClip.set(i, from), signal: ctx.io.signal, codecs: ctx.codecs,
+            title: stem, onSilenced: (n) => silencedClip.set(i, n),
           },
           (write) => streamClip(ready, write, ctx.io.signal),
         )
@@ -779,7 +824,9 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
       fileOfClip.set(i, name)
       const limitedAt = limitedClip.get(i)
-      if (limitedAt != null) limitedFrom.set(name, limitedAt)
+      if (limitedAt != null) notes.limitedFrom(name, limitedAt)
+      const silenced = silencedClip.get(i)
+      if (silenced != null) notes.silencedIn(name, silenced)
       entries.push({ name, data })
       files.push({
         path: name,
@@ -807,6 +854,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   }
   // A clip's file is the whole of what was cut: never stopped by the end of the list.
   const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))
-  return { entries, rows: withLimitNotes(rows, limitedFrom), files, foldered: folders.size > 0, totalSec: list.totalSec, ...summary(list, store) }
+  return {
+    entries, rows: notes.apply(rows), files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, ...summary(list, store),
+  }
 }
 

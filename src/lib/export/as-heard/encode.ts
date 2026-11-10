@@ -18,6 +18,7 @@
 //     instant the export's signal fires, and what was written is dropped.
 
 import {
+  AUDIO_FORMATS,
   AudioFormatError,
   DEFAULT_AUDIO_FORMAT_ID,
   audioFormatName,
@@ -25,6 +26,7 @@ import {
   maxAudioSeconds,
   openAudioEncoder,
   type AudioFileFormat,
+  type AudioFormatInfo,
   type BroadcastStamp,
 } from "@/lib/export/audio-format"
 import { resolveAudioFormat } from "@/lib/export/audio-format/formats"
@@ -44,13 +46,25 @@ export function exportFormatOf(format: ExportFormat | undefined): AudioFileForma
   return resolveAudioFormat(format ?? DEFAULT_EXPORT_FORMAT)
 }
 
-/** The file extension, without the dot. */
-export function extensionOf(format: AudioFileFormat): "wav" | "m4a" {
-  return format.container === "wav" ? "wav" : "m4a"
+/**
+ * AQU-2488 / AQU-2489 (second review, Nov 9): the format module's own
+ * description of a format's kind of file. Every non-WAV file used to be named
+ * `.m4a` and typed as MP4 here, so an MP3 format would have been written as
+ * an "M4A"; a format the module describes is now named and typed as it says.
+ */
+function describedAs(format: AudioFileFormat): AudioFormatInfo {
+  const info = AUDIO_FORMATS.find((f) => f.format.container === format.container)
+  if (!info) throw new Error(`audio-format: no format describes "${String(format.container)}" files`)
+  return info
 }
 
-export function mimeOf(format: AudioFileFormat): string {
-  return format.container === "wav" ? "audio/wav" : "audio/mp4"
+/** The file extension, without the dot. */
+export function extensionOf(format: AudioFileFormat): AudioFormatInfo["extension"] {
+  return describedAs(format).extension
+}
+
+export function mimeOf(format: AudioFileFormat): AudioFormatInfo["mimeType"] {
+  return describedAs(format).mimeType
 }
 
 /**

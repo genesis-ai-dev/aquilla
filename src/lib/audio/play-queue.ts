@@ -25,7 +25,7 @@ import { audioMimeForExt } from "./mime"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
-import { clipLevelOf, elementVolume, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, wakeMixer } from "./mixer"
+import { clipLevelOf, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
 import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { peekOutputContext } from "./output-context"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
@@ -327,7 +327,9 @@ export function setQueueAudibility(next: TrackAudibility): void {
     target: Boolean(next.target),
     ...(next.bySlot ? { bySlot: { ...next.bySlot } } : {}),
   }
-  if (currentAudio) currentAudio.muted = !audibility.source
+  // AQU-2471 (review, Nov 9): through setPlayerMuted, which keeps a player
+  // straight to the output muted while the main volume is 0 as well.
+  if (currentAudio) setPlayerMuted(currentAudio, !audibility.source)
   // PER ENTRY now, not one blanket flag. Adding `slot` to `OverlayEntry` is
   // what gave this sweep something to discriminate on — before it, every
   // overlay in the pool followed the single `target` boolean and there was no
@@ -675,7 +677,7 @@ function entryPause(e: OverlayEntry): void {
 }
 
 function entrySetMuted(e: OverlayEntry, muted: boolean): void {
-  if (e.element) e.element.muted = muted
+  if (e.element) setPlayerMuted(e.element, muted)
   else e.memory?.voice.setMuted(muted)
 }
 
@@ -854,11 +856,11 @@ export function setQueueRate(rate: number): void {
 export function setQueueVolume(vol: number): void {
   const v = Math.max(0, Math.min(1, vol))
   setMixerVolume(v)
-  // AQU-2471 (review, Nov 9): …and so does a master playing straight to the output.
-  if (currentAudio) currentAudio.volume = elementVolume(currentAudio, v)
   // AQU-2471 (browser pass, Nov 9): a player straight to the output carries
-  // its take's own level on its volume too (wireOverlayElement).
-  for (const e of overlayPool) if (e.element) e.element.volume = elementVolume(e.element, v)
+  // its take's own level on its volume too (wireOverlayElement), and (review,
+  // Nov 9) so does a master; at 0 it is muted, which iPhone and iPad honour.
+  if (currentAudio) setPlayerVolume(currentAudio, v)
+  for (const e of overlayPool) if (e.element) setPlayerVolume(e.element, v)
   setProgress({ volume: v })
 }
 
@@ -2375,7 +2377,7 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   currentAttachmentUrl = src.url
   audio.playbackRate = progress.rate
   audio.volume = progress.volume
-  audio.muted = !audibility.source
+  setPlayerMuted(audio, !audibility.source)
   mixLineElement(audio, cell, currentAttachmentUrl)
   pendingStartSeconds = atClipSec
 
@@ -4222,7 +4224,7 @@ function wireOverlayElement(
   // the pool, so rate/volume/audibility sweeps that ran meanwhile missed it.
   audio.playbackRate = progress.rate
   audio.volume = progress.volume
-  audio.muted = !slotAudible(audibility, entry.slot)
+  setPlayerMuted(audio, !slotAudible(audibility, entry.slot))
   // AQU-2327: the take's volume and fades, through the app's one mixer.
   // AQU-2471 (browser pass, Nov 9): …only while the mixer's audio context is
   // RUNNING. With it asleep (Safari outside a tap, an iPad after a phone call)
@@ -4817,7 +4819,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   openingSeek = null
   audio.playbackRate = progress.rate
   audio.volume = progress.volume
-  audio.muted = !audibility.source
+  setPlayerMuted(audio, !audibility.source)
   mixLineElement(audio, cell, currentAttachmentUrl)
   setProgress({ currentTime: pendingStartSeconds ?? currentTrim?.start ?? 0, duration: 0 })
 

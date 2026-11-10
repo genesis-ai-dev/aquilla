@@ -321,6 +321,7 @@ export function mixElement(
   const r: Route = { source, clip, level }
   routes.set(el, r)
   el.volume = 1
+  applyMuted(el) // AQU-2471 (review, Nov 9): through the mixer, its track's mute only
   const resched = () => {
     if (g.ctx.state === "suspended") void g.ctx.resume().catch(() => {})
     schedule(el, r, g.ctx)
@@ -483,6 +484,8 @@ function stopStepping(u: Unmixed): void {
 export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainVolume: number): void {
   if (routes.has(el)) return
   const main = Math.max(0, Math.min(1, mainVolume))
+  directMain.set(el, main)
+  applyMuted(el)
   if (!level) {
     const had = unmixed.get(el)
     if (had) stopStepping(had)
@@ -558,18 +561,59 @@ export function mixIfAwake(el: HTMLMediaElement): boolean {
   const u = unmixed.get(el)
   if (u) stopStepping(u)
   unmixed.delete(el)
-  return mixElement(el, later.trackKey, later.level)
+  const moved = mixElement(el, later.trackKey, later.level)
+  applyMuted(el)
+  return moved
 }
 
-/** The `volume` an element takes for a main volume of `mainVolume`: 1 through
- *  the mixer (the mixer's main volume is its volume), and otherwise the main
- *  volume, with its take's level when it carries one (`playUnmixed`). */
-export function elementVolume(el: HTMLMediaElement, mainVolume: number): number {
-  if (routes.has(el)) return 1
+/**
+ * A queue player takes a main volume of `mainVolume`: 1 through the mixer (the
+ * mixer's main volume is its volume), and otherwise the main volume, with its
+ * take's level when it carries one (`playUnmixed`) — and (review, Nov 9) muted
+ * while that is 0 (`setPlayerMuted`).
+ */
+export function setPlayerVolume(el: HTMLMediaElement, mainVolume: number): void {
+  if (routes.has(el)) {
+    el.volume = 1
+    applyMuted(el)
+    return
+  }
+  const main = Math.max(0, Math.min(1, mainVolume))
+  directMain.set(el, main)
   const u = unmixed.get(el)
-  if (!u) return mainVolume
-  u.main = Math.max(0, Math.min(1, mainVolume))
-  return unmixedVolumeNow(el, u)
+  if (u) u.main = main
+  el.volume = u ? unmixedVolumeNow(el, u) : main
+  applyMuted(el)
+}
+
+// ── AQU-2471 (review, Nov 9): mute, for a player straight to the output ─────
+// The playback bar's speaker button is the main volume at 0. Through the mixer
+// that is the mixer's own volume and silences every device. A player straight
+// to the output had only its `volume`, and iPhone and iPad ignore a player's
+// volume: there it played on at full level. They do honour `muted`. So such a
+// player is MUTED whenever the level it should be at is zero — the main volume
+// at 0, or its track muted — on every platform, and un-muted when it is not.
+// A turned-down level that is not zero (the main volume at a half, a take
+// turned down) cannot be honoured by a direct player on iOS: there it plays at
+// full level until it goes through the mixer.
+
+/** Each queue player's own track mute (mute, solo), as the queue last set it. */
+const trackMuted = new WeakMap<HTMLMediaElement, boolean>()
+/** The main volume a player straight to the output was last given. */
+const directMain = new WeakMap<HTMLMediaElement, number>()
+
+function applyMuted(el: HTMLMediaElement): void {
+  const track = trackMuted.get(el)
+  // Not a queue player (the Station's, a chip's): its mute is its owner's.
+  if (track == null) return
+  el.muted = track || (!routes.has(el) && (directMain.get(el) ?? masterVolume) <= 0)
+}
+
+/** Mute or un-mute a queue player for its track (mute, solo). A player
+ *  straight to the output stays muted while the main volume is 0 as well. */
+export function setPlayerMuted(el: HTMLMediaElement, muted: boolean): void {
+  trackMuted.set(el, muted)
+  applyMuted(el)
 }
 
 /** The main volume, 0–1: the transport's volume control. */

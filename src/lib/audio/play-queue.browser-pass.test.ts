@@ -498,6 +498,86 @@ describe("with the context asleep and unable to wake, the master is heard too (r
   })
 })
 
+// ── Review finding 6 ────────────────────────────────────────────────────────
+// The playback bar's speaker button is the main volume at 0. Through the mixer
+// that silences everything on every device; a player straight to the output
+// got it only on its own `volume`, which iPhone and iPad ignore: on an iPad
+// with the context asleep (or a streamed take) it played on at full level.
+
+describe("the main volume at 0 mutes a player straight to the output, so an iPad hears nothing either (review finding 6)", () => {
+  const waitOut = async (): Promise<void> => {
+    await settle()
+    await new Promise((r) => setTimeout(r, MIXER_WAKE_WAIT_MS + 20))
+    await settle()
+  }
+  /** Under a film, with the context asleep and unable to wake (or awake). */
+  async function film(cells: CellData[], awake = false): Promise<void> {
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
+    startExternalDubs(ctxFor(cells))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(5)
+    await settle()
+    if (!awake) ctx.state = "suspended"
+  }
+
+  it("a direct player is muted at 0 and heard again above it, and its own track's mute is kept through both", async () => {
+    await film([line("a", 10, 14, 4)])
+    tickExternalDubs(10.05)
+    await waitOut()
+    const player = playersSounding()[0]
+    expect(ctx.routed).not.toContain(player)
+    setQueueVolume(0)
+    expect(player.muted).toBe(true)
+    setQueueVolume(0.6)
+    expect(player.muted).toBe(false)
+    expect(player.volume).toBeCloseTo(0.6, 6)
+    // The track muted, then the main volume to 0 and the track back on: still silent.
+    setQueueAudibility({ source: true, target: false })
+    expect(player.muted).toBe(true)
+    setQueueVolume(0)
+    setQueueAudibility({ source: true, target: true })
+    expect(player.muted).toBe(true)
+    setQueueVolume(1)
+    expect(player.muted).toBe(false)
+  })
+
+  it("a player made while the main volume is at 0 starts muted; a streamed take, always direct, too", async () => {
+    setQueueVolume(0)
+    await film([line("a", 10, 14, 4)])
+    vi.mocked(audioCacheGet).mockImplementation(async () => null) // streamed: never through the mixer
+    tickExternalDubs(10.05)
+    await waitOut()
+    const player = playersSounding()[0]
+    expect(player.src.startsWith("http://stream.test/")).toBe(true)
+    expect(player.muted).toBe(true)
+  })
+
+  it("through the mixer the main volume is the mixer's, so the player itself is never muted for it", async () => {
+    await film([line("bed", 10, 110, 90)], true) // long: on a player, not from memory
+    tickExternalDubs(10.05)
+    await settle()
+    const player = playersSounding()[0]
+    expect(ctx.routed).toContain(player)
+    setQueueVolume(0)
+    expect(player.muted).toBe(false)
+    expect(player.volume).toBe(1)
+  })
+
+  it("the master straight to the output is muted at 0 too", async () => {
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
+    getOutputContext()
+    ctx.state = "suspended"
+    startQueue(ctxFor([line("a", 0, 2, 2)]), 0)
+    await waitOut()
+    const master = FakeAudio.instances[0]
+    expect(ctx.routed).not.toContain(master)
+    setQueueVolume(0)
+    expect(master.muted).toBe(true)
+    setQueueVolume(0.5)
+    expect(master.muted).toBe(false)
+  })
+})
+
 // ── Check 6b ────────────────────────────────────────────────────────────────
 // Eighteen long layers and a ceiling of 16 players. A player came free at 3 s
 // (the first line's take ended), but the layer that had waited longest, due at

@@ -48,18 +48,18 @@ vi.mock("react-resizable-panels", async (importOriginal) => {
 
 const START = { timelineHeight: 304, videoWidth: 288 }
 
-type Props = { fileId: string }
+type Props = { fileId: string; filmPresent?: boolean }
 
 /** The dock beside a left panel that really folds and reopens, open on Files. */
-function useDockBesideLeftPanel({ fileId }: Props) {
+function useDockBesideLeftPanel({ fileId, filmPresent = true }: Props) {
   const [tab, setTab] = useState<string | null>("files")
   const left = useMemo(() => ({ tab, isRail: true, setTab }), [tab])
-  const dock = useMediaDock({ fileId, timelineStacked: true, filmPresent: true, start: START, left })
+  const dock = useMediaDock({ fileId, timelineStacked: true, filmPresent, start: START, left })
   return { dock, leftTab: tab }
 }
 
-const setup = (fileId = "f1") =>
-  renderHook((p: Props) => useDockBesideLeftPanel(p), { initialProps: { fileId } })
+const setup = (fileId = "f1", filmPresent = true) =>
+  renderHook((p: Props) => useDockBesideLeftPanel(p), { initialProps: { fileId, filmPresent } as Props })
 
 /** A key pressed with the focus outside every region. */
 const press = (init: KeyboardEventInit) =>
@@ -136,6 +136,49 @@ describe("useMediaDock", () => {
       press(ESC)
       expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
       expect(result.current.leftTab).toBe("files")
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): the film in full screen, then the film removed
+  // (Change video › Clear, Undo of "Link film", a teammate clearing it): the
+  // film's area stopped existing with the timeline and the text still folded,
+  // so nothing was open, Esc did nothing, and the blank view was saved.
+  describe("the media view is never blank (AQU-2497)", () => {
+    const stored = () => JSON.parse(localStorage.getItem("aquilla:mediaDock:f1") ?? "null")
+
+    it("the film removed while it has the whole view: what full screen folded comes back", () => {
+      const { result, rerender } = setup()
+      act(() => result.current.dock.toggleFull("ll"))
+      expect(result.current.dock.fullRegion).toBe("ll")
+      expect(result.current.leftTab).toBeNull()
+
+      rerender({ fileId: "f1", filmPresent: false })
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+      expect(result.current.dock.view.isShowing("text")).toBe(true)
+      expect(result.current.leftTab).toBe("files")
+      expect(result.current.dock.layout.fullUndo).toEqual([])
+      // …and what is saved is that, not the blank view.
+      expect(stored().folded).toEqual({ tl: false, ll: false, lr: false })
+
+      // The film linked again (Redo): it shows beside the others.
+      rerender({ fileId: "f1", filmPresent: true })
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
+    })
+
+    it("the film removed while the others were folded by hand: everything there is opens", () => {
+      const { result, rerender } = setup()
+      act(() => result.current.dock.fold("tl"))
+      act(() => result.current.dock.fold("lr"))
+      expect(result.current.dock.view.openRegions).toEqual(["ll"])
+      rerender({ fileId: "f1", filmPresent: false })
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+    })
+
+    it("a file saved blank before this fix opens with its timeline and text", () => {
+      writeStoredDock("f1", { ...startDockLayout(), folded: { tl: true, ll: false, lr: true }, fullUndo: ["tl", "lr", "left:files"] })
+      const { result } = setup("f1", false)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+      expect(result.current.dock.layout.fullUndo).toEqual([])
     })
   })
 

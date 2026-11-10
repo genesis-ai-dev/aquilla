@@ -7,6 +7,7 @@ import {
   fullScreenRegion,
   movePanel,
   readStoredDock,
+  reopenWhenBlank,
   restoreFromFullScreen,
   showPanel,
   startDockLayout,
@@ -94,6 +95,38 @@ describe("the docking model", () => {
       const tabs = movePanel(startDockLayout(), "text", "ll")
       const { layout } = enterFullScreen(tabs, FILM_TEXT, "ll", null)
       expect(showPanel(layout, "film").fullUndo).toEqual(["tl"])
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): the film removed while it had the whole view.
+  describe("never blank", () => {
+    it("with nothing open, what full screen folded comes back, and the left panel's tab", () => {
+      const { layout } = enterFullScreen(startDockLayout(), FILM, "ll", "files")
+      expect(dockView(layout, FILM).openRegions).toEqual(["ll"])
+      // The film goes: its area no longer exists, and nothing is open.
+      expect(dockView(layout, NO_FILM).openRegions).toEqual([])
+      const mended = reopenWhenBlank(layout, NO_FILM)
+      expect(dockView(mended.layout, NO_FILM).openRegions).toEqual(["tl", "lr"])
+      expect(mended.leftTab).toBe("files")
+      expect(mended.layout.fullUndo).toEqual([])
+    })
+
+    it("keeps a fold full screen did not make", () => {
+      // The timeline folded by hand, then the film in full screen.
+      const start = foldRegion(startDockLayout(), FILM, "tl")
+      const { layout } = enterFullScreen(start, FILM, "ll", null)
+      const mended = reopenWhenBlank(layout, NO_FILM)
+      expect(dockView(mended.layout, NO_FILM).openRegions).toEqual(["lr"])
+    })
+
+    it("with no note to go by, opens everything there is", () => {
+      const byHand = foldRegion(foldRegion(startDockLayout(), FILM, "tl"), FILM, "lr")
+      expect(dockView(reopenWhenBlank(byHand, NO_FILM).layout, NO_FILM).openRegions).toEqual(["tl", "lr"])
+    })
+
+    it("changes nothing while something is open", () => {
+      const { layout } = enterFullScreen(startDockLayout(), FILM, "ll", "files")
+      expect(reopenWhenBlank(layout, FILM)).toEqual({ layout, leftTab: null })
     })
   })
 

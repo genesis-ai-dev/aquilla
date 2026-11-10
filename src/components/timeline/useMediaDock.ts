@@ -45,6 +45,7 @@ import {
   fullScreenRegion,
   movePanel,
   readStoredDock,
+  reopenWhenBlank,
   restoreFromFullScreen,
   showPanel,
   startDockLayout,
@@ -184,6 +185,19 @@ export function useMediaDock(input: UseMediaDockInput) {
       setLayout((l) => (l.fullUndo.length ? { ...l, fullUndo: [] } : l))
     }
   }, [left.isRail, left.tab, layout.fullUndo.length])
+
+  // AQU-2497 (review, Nov 9): never blank. The film removed while it had the
+  // whole view (cleared, its link undone, a teammate clearing it) left no
+  // region open; what full screen folded comes back, the left panel with it.
+  // Also mends a file that was saved blank. The sizes follow on the next
+  // frame, from the effect that sizes an open region left at zero.
+  useEffect(() => {
+    if (!timelineStacked || view.openRegions.length > 0) return
+    const mended = reopenWhenBlank(layout, presence)
+    if (mended.layout === layout) return
+    setLayout(mended.layout)
+    if (mended.leftTab && left.isRail && left.tab === null) left.setTab(mended.leftTab)
+  }, [layout, left, presence, timelineStacked, view])
 
   const tlRef = usePanelRef()
   const bodyRef = usePanelRef()

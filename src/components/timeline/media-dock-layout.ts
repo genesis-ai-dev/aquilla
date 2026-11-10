@@ -230,6 +230,25 @@ export function restoreFromFullScreen(layout: DockLayout): { layout: DockLayout;
   return { layout: next, leftTab }
 }
 
+/**
+ * AQU-2497 (review, Nov 9): the media view is never blank. A region stops
+ * existing when its last panel goes (the film removed while it sat alone in
+ * its area), and if everything else was folded, nothing was left open: no
+ * panel to press Restore on, and Esc had nothing to act on. With nothing
+ * open, what full screen folded comes back (its note says what, the left
+ * panel's tab too); with no note, or one that opens nothing, everything there
+ * is opens. The same layout comes back when something is open.
+ */
+export function reopenWhenBlank(layout: DockLayout, presence: DockPresence): { layout: DockLayout; leftTab: string | null } {
+  if (dockView(layout, presence).openRegions.length > 0) return { layout, leftTab: null }
+  const restored = restoreFromFullScreen(layout)
+  if (dockView(restored.layout, presence).openRegions.length > 0) return restored
+  const next = clone(layout)
+  next.folded = { tl: false, ll: false, lr: false }
+  next.fullUndo = []
+  return { layout: next, leftTab: restored.leftTab }
+}
+
 /** Names for the Panels menu's note: what full screen folded. */
 export function undoTargets(layout: DockLayout): Array<DockRegion | "left"> {
   return layout.fullUndo.map((u) => (u.startsWith("left:") ? "left" : (u as DockRegion)))

@@ -302,10 +302,11 @@ describe("exportAudioByChapter — a verse dragged over the end of the one befor
 
   it("starts it 60 ms before the verse before it ends, and mixes the two", async () => {
     const samples = await pcmFromWav((await runVerses([verse("v1", "RUT 1:1"), verse("v2", "RUT 1:2", -60)])).blob)
-    // The two takes' 16-bit samples, summed where both sound.
+    // The two takes summed where both sound. AQU-2488 (review, Nov 9): summed
+    // as floats and rounded once, not as two 16-bit roundings added.
     expect(runs(samples)).toEqual([
       [quantisePcm16(0.5), 40],
-      [quantisePcm16(0.5) + quantisePcm16(0.25), 60],
+      [quantisePcm16(0.5 + 0.25), 60],
       [quantisePcm16(0.25), 40],
     ])
   })

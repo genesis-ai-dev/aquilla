@@ -1,27 +1,32 @@
 // AQU-2488 (Sam, Nov 9): turning the list's clips into sound, WITHOUT ever
 // holding a long export in memory.
 //
-// An hour of audio is about 690 MB as decoded 48 kHz floats and 345 MB as the
-// 16-bit samples that get written, so a 3.5-hour book cannot sit on the heap,
-// as one array or as a cache of its decoded takes. The rules (AQU-1862's, from
-// the organization's export, now for every export):
+// An hour of audio is about 690 MB as decoded 48 kHz floats, so a 3.5-hour
+// book cannot sit on the heap, as one array or as a cache of its decoded
+// takes. The rules (AQU-1862's, from the organization's export, now for every
+// export):
 //
 //   1. A recording is decoded ONCE, when the first clip that plays it is
 //      needed. Every clip of the list that plays it is cut from it there and
-//      then — its window, at its volume and fades — quantised to 16-bit and
-//      handed to blob storage, which the browser keeps on disk. The decoded
-//      floats are dropped before anything else is decoded.
-//   2. A file is assembled as a list of blob parts: silence in reusable
-//      chunks, a clip that sounds alone as a slice of its own blob (never
-//      read), and only the stretches where clips sound over one another read
-//      back, a few seconds at a time, summed and held at full scale.
+//      then — its window, at its volume and fades — and handed to blob
+//      storage. The decoded floats are dropped before anything else is
+//      decoded.
+//   2. A file is written as it is mixed: a few seconds at a time, each clip
+//      read back from blob storage and summed where several sound at once,
+//      straight into the file's encoder (./encode). Silence is a block of
+//      zeros that is never stored.
 //
-// `peakPcmBytes` reports what a run really held, so the bound is a number the
-// tests assert and a browser check can record.
+// AQU-2488 / AQU-2489 (review, Nov 9): EVERYTHING STAYS IN FLOATING POINT
+// UNTIL THE ENCODER. A clip is kept as 32-bit floats, and overlaps are summed
+// as floats; nothing is rounded to 16-bit before mixing. (Clips used to be
+// rounded to 16-bit as they were cut, so a 24-bit file would have held 16-bit
+// audio, and an overlap was the sum of two roundings.)
+//
+// `peakPcmBytes` and `peakStoredBytes` report what a run really held, so the
+// bound is a number the tests assert and a browser check can record.
 
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
-import { toPcm16 } from "@/lib/audio/wav-encode"
 import { applyClipLevelPcm } from "@/lib/export/clip-level"
 import type { AsHeardClip } from "./list"
 
@@ -42,15 +47,15 @@ export interface SkippedClip {
   reason: string
 }
 
-/** A clip's sound, ready to write: 16-bit samples in blob storage. */
+/** A clip's sound, ready to mix: 32-bit float samples (48 kHz, mono) in blob
+ *  storage. */
 export interface ReadyClip {
   blob: Blob
   samples: number
 }
 
-/** Silence is written in chunks of this many samples (about 5.5 s) cut from
- *  one reusable buffer; a stem is mostly silence. */
-export const SILENCE_CHUNK_SAMPLES = 1 << 18
+/** Samples mixed and handed to the encoder at a time (about 2.7 s). */
+export const CHUNK_SAMPLES = 1 << 17
 
 /** How many recordings ahead of the one being written are fetched. Bytes
  *  only: decoding ahead would hold several recordings' floats at once. */
@@ -65,28 +70,21 @@ export function samplesOf(sec: number): number {
 }
 
 /**
- * AQU-2488 (review, Nov 9): ONE block of zeros for every stretch of silence,
- * in every stem of every export. A `Blob` built from an array copies it, so
- * each stretch used to be new data: ten stems of a long file cost ten times
- * the file's length in storage (in memory, on Safari and Firefox), for a few
- * minutes of speech. A slice of a blob shares its storage.
+ * AQU-2488 (review, Nov 9): silence, as ONE block of zero samples that is
+ * handed to the encoder again and again and never stored (the sink keeps the
+ * encoder's zeros as slices of one shared block: ./silence-sink). Read only.
  */
-let sharedZeros: Blob | null = null
-export function silenceBlock(): Blob {
-  sharedZeros ??= new Blob([new Uint8Array(SILENCE_CHUNK_SAMPLES * 2)])
-  return sharedZeros
+let zeros: Float32Array | null = null
+export function silence(samples: number): Float32Array {
+  zeros ??= new Float32Array(CHUNK_SAMPLES)
+  return zeros.subarray(0, Math.min(samples, CHUNK_SAMPLES))
 }
 
-/** Append `samples` of silence to `parts`, as slices of the shared block. */
-export function pushSilence(parts: Blob[], samples: number): void {
-  if (samples <= 0) return
-  const zeros = silenceBlock()
-  let left = samples
-  while (left > 0) {
-    const n = Math.min(left, SILENCE_CHUNK_SAMPLES)
-    parts.push(n === SILENCE_CHUNK_SAMPLES ? zeros : zeros.slice(0, n * 2))
-    left -= n
-  }
+/** `count` float samples of a ready clip, from sample `from`. */
+export async function readFloats(blob: Blob, from: number, count: number): Promise<Float32Array> {
+  if (count <= 0) return new Float32Array(0)
+  const buf = await blob.slice(from * 4, (from + count) * 4).arrayBuffer()
+  return new Float32Array(buf, 0, Math.floor(buf.byteLength / 4))
 }
 
 interface Recording {
@@ -120,6 +118,8 @@ export class ClipStore {
   private readonly recordings = new Map<string, Recording>()
   private readonly recordingOf: (Recording | null)[] = []
   private readonly ready = new Map<number, ReadyClip | null>()
+  /** How long each clip that was cut sounds, in samples. */
+  private readonly cutSamples = new Map<number, number>()
   private unread = new Set<string>()
   private unreadCount = 0
 
@@ -178,7 +178,9 @@ export class ClipStore {
     const rec = this.recordingOf[index]
     if (!rec) return null
     if (!rec.bytes) {
-      const fetching = (async () => {
+      // eslint-disable-next-line prefer-const -- read inside its own body
+      let fetching: Promise<{ bytes: Uint8Array; ext: string }>
+      fetching = (async () => {
         let got: { bytes: Uint8Array; ext: string } | null = null
         if (rec.preferWav) {
           const wav = await this.io
@@ -207,6 +209,12 @@ export class ClipStore {
    *  for an earlier clip)? */
   isReady(index: number): boolean {
     return this.ready.get(index) != null
+  }
+
+  /** How long the clip sounds, in samples, once it has been cut; null before
+   *  (or when it could not be read). */
+  soundSamples(index: number): number | null {
+    return this.cutSamples.get(index) ?? null
   }
 
   /** What the clip's recording is stored as ("wav" where a generated voice
@@ -270,12 +278,15 @@ export class ClipStore {
         // A take with no tail trim sounds to the recording's own end; the list
         // only knows that end from the length somebody stored.
         const end = clip.openEnd ? pcm.length : Math.min(pcm.length, Math.max(start, samplesOf(clip.window.end)))
+        const window = pcm.subarray(start, end)
         // The kept part at its volume and fades, as the timeline plays it.
-        const kept = applyClipLevelPcm(pcm.subarray(start, end), TARGET_RATE, clip)
-        const quantised = toPcm16(kept)
-        this.retain(quantised.byteLength)
-        this.ready.set(i, { blob: new Blob([quantised]), samples: quantised.length })
-        this.release(quantised.byteLength)
+        // Kept as floats: nothing is rounded before it is mixed.
+        const kept = applyClipLevelPcm(window, TARGET_RATE, clip)
+        const copied = kept !== window ? kept.byteLength : 0
+        this.retain(copied)
+        this.ready.set(i, { blob: new Blob([kept as Float32Array<ArrayBuffer>]), samples: kept.length })
+        this.cutSamples.set(i, kept.length)
+        this.release(copied)
       }
       this.release(pcm.length * 4)
     })()
@@ -283,7 +294,7 @@ export class ClipStore {
   }
 
   /** A clip's sound; null when it could not be read (and `skipped` says why)
-   *  or was withheld. */
+   *  or was withheld. `upcoming`: the clips this pass reads next. */
   async get(index: number, upcoming?: Iterable<number>): Promise<ReadyClip | null> {
     throwIfAborted(this.io.signal)
     if (this.ready.has(index)) return this.ready.get(index) ?? null
@@ -335,106 +346,80 @@ export function* upcomingOf(order: readonly { index: number }[] | readonly numbe
   }
 }
 
-async function readPcm16(blob: Blob, from: number, count: number): Promise<Int16Array> {
-  if (count <= 0) return new Int16Array(0)
-  const buf = await blob.slice(from * 2, (from + count) * 2).arrayBuffer()
-  return new Int16Array(buf, 0, Math.floor(buf.byteLength / 2))
+interface Sounding {
+  clip: MixClip
+  ready: ReadyClip
+  /** Where it stops on the file, in samples. */
+  end: number
 }
 
 /**
- * The clips laid on `totalSamples` of silence, each at its place, as 16-bit
- * blob parts to join. Where several sound at once they are summed and held at
- * full scale, as a mixer does: no ducking, no cutting off (AQU-2432, rule 7).
+ * The clips laid on `totalSamples` of silence, each at its place, handed to
+ * `write` a few seconds at a time as 48 kHz mono floats. Where several sound
+ * at once they are summed, as a mixer does: no ducking, no cutting off
+ * (AQU-2432, rule 7). Each clip is decoded when the file reaches it, and let
+ * go once it has been written.
  */
-export async function mixParts(
+export async function mixInto(
   clips: readonly MixClip[],
   totalSamples: number,
   store: ClipStore,
+  write: (chunk: Float32Array) => Promise<void>,
   opts: { onClip?: () => void; signal?: AbortSignal; keep?: boolean } = {},
-): Promise<Blob[]> {
-  const parts: Blob[] = []
-  // Each clip's span on the file, clamped to it.
-  const spans = clips
-    .map((c) => ({ ...c, from: Math.max(0, c.at), to: Math.min(totalSamples, c.at + c.samples) }))
-    .filter((c) => c.to > c.from)
-    .sort((a, b) => a.from - b.from)
-  const edges = [...new Set([0, totalSamples, ...spans.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b)
-  let next = 0
-  let active: typeof spans = []
-  for (let e = 0; e + 1 < edges.length; e++) {
-    throwIfAborted(opts.signal)
-    const from = edges[e]
-    const to = edges[e + 1]
-    // Clips that ended are finished with; clips that start here come in.
-    for (const c of active) {
-      if (c.to <= from) {
-        if (!opts.keep) store.drop(c.index)
-        opts.onClip?.()
-      }
-    }
-    active = active.filter((c) => c.to > from)
-    while (next < spans.length && spans[next].from <= from) active.push(spans[next++])
-
-    const sounding: { clip: (typeof spans)[number]; ready: ReadyClip }[] = []
-    for (const c of active) {
-      // AQU-2488 (review, Nov 9): fetching ahead follows THIS file's clips.
-      const ready = await store.get(c.index, upcomingOf(spans, next))
-      if (ready) sounding.push({ clip: c, ready })
-    }
-    if (sounding.length === 0) {
-      pushSilence(parts, to - from)
-      continue
-    }
-    if (sounding.length === 1) {
-      // Alone: a slice of its own blob, never read. Past the end of what was
-      // decoded (a recording shorter than its stored length), silence.
-      const { clip, ready } = sounding[0]
-      const offset = from - clip.at
-      const have = Math.max(0, Math.min(to - from, ready.samples - offset))
-      if (have > 0) parts.push(ready.blob.slice(offset * 2, (offset + have) * 2))
-      pushSilence(parts, to - from - have)
-      continue
-    }
-    // Several at once: read back a few seconds at a time and sum.
-    for (let at = from; at < to; at += SILENCE_CHUNK_SAMPLES) {
-      const n = Math.min(SILENCE_CHUNK_SAMPLES, to - at)
-      const sum = new Int32Array(n)
-      for (const { clip, ready } of sounding) {
-        const offset = at - clip.at
-        const pcm = await readPcm16(ready.blob, offset, Math.max(0, Math.min(n, ready.samples - offset)))
-        for (let k = 0; k < pcm.length; k++) sum[k] += pcm[k]
-      }
-      const out = new Int16Array(n)
-      for (let k = 0; k < n; k++) out[k] = sum[k] > 32767 ? 32767 : sum[k] < -32768 ? -32768 : sum[k]
-      parts.push(new Blob([out]))
-    }
-  }
-  for (const c of active) {
+): Promise<void> {
+  const order = [...clips].sort((a, b) => a.at - b.at)
+  const finished = (c: MixClip): void => {
     if (!opts.keep) store.drop(c.index)
     opts.onClip?.()
   }
-  return parts
+  let next = 0
+  let active: Sounding[] = []
+  let t = 0
+  while (t < totalSamples) {
+    throwIfAborted(opts.signal)
+    // Clips that start here come in, each decoded as it is reached.
+    while (next < order.length && order[next].at <= t) {
+      const clip = order[next++]
+      const ready = await store.get(clip.index, upcomingOf(order, next))
+      // How far it sounds: the list's length, or less where the recording
+      // turned out shorter than its stored length.
+      const end = ready ? Math.min(totalSamples, clip.at + Math.min(clip.samples, ready.samples)) : t
+      if (ready && end > t) active.push({ clip, ready, end })
+      else finished(clip)
+    }
+    // The next stretch: up to the next clip that starts or stops.
+    let to = Math.min(totalSamples, t + CHUNK_SAMPLES)
+    if (next < order.length) to = Math.min(to, order[next].at)
+    for (const a of active) to = Math.min(to, a.end)
+    const n = to - t
+    if (active.length === 0) {
+      await write(silence(n))
+    } else if (active.length === 1) {
+      const a = active[0]
+      await write(await readFloats(a.ready.blob, t - a.clip.at, n))
+    } else {
+      const sum = new Float32Array(n)
+      for (const a of active) {
+        const pcm = await readFloats(a.ready.blob, t - a.clip.at, n)
+        for (let k = 0; k < pcm.length; k++) sum[k] += pcm[k]
+      }
+      await write(sum)
+    }
+    t = to
+    // Clips that ended are finished with.
+    for (const a of active) if (a.end <= t) finished(a.clip)
+    active = active.filter((a) => a.end > t)
+  }
+  for (const a of active) finished(a.clip)
+  // Clips that start at or after the end of the file never sound in it.
+  while (next < order.length) finished(order[next++])
 }
 
-/**
- * AQU-2489's seam: the samples of a file's parts as floats, a few seconds at a
- * time, for an encoder that is fed and awaited chunk by chunk
- * (`openAudioEncoder(format, sink)` → `await encoder.write([chunk])`). A file's
- * parts stay in blob storage; only the chunk being encoded is on the heap.
- */
-export async function* floatChunks(
-  parts: readonly Blob[],
-  chunkSamples = SILENCE_CHUNK_SAMPLES,
-  signal?: AbortSignal,
-): AsyncGenerator<Float32Array> {
-  for (const part of parts) {
-    const total = Math.floor(part.size / 2)
-    for (let at = 0; at < total; at += chunkSamples) {
-      throwIfAborted(signal)
-      const pcm = await readPcm16(part, at, Math.min(chunkSamples, total - at))
-      const out = new Float32Array(pcm.length)
-      for (let k = 0; k < pcm.length; k++) out[k] = pcm[k] < 0 ? pcm[k] / 0x8000 : pcm[k] / 0x7fff
-      yield out
-    }
+/** A ready clip's samples, to `write`, a few seconds at a time. */
+export async function streamClip(ready: ReadyClip, samples: number, write: (chunk: Float32Array) => Promise<void>, signal?: AbortSignal): Promise<void> {
+  const total = Math.min(samples, ready.samples)
+  for (let at = 0; at < total; at += CHUNK_SAMPLES) {
+    throwIfAborted(signal)
+    await write(await readFloats(ready.blob, at, Math.min(CHUNK_SAMPLES, total - at)))
   }
 }

@@ -23,7 +23,8 @@ import { isUserAddedLine } from "@/lib/timeline/user-line-origin"
 import { asHeardTracksFromCells, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
-import { fileNamePart, type ExportAudioFormat } from "./as-heard/write"
+import { fileNamePart } from "./as-heard/write"
+import type { ExportFormat } from "./as-heard/encode"
 import { chapterLabelForCell } from "./chapter-scope"
 
 export interface GroupAudioByChapterOptions {
@@ -231,7 +232,8 @@ export interface ExportChapterArgs {
   /** Only approved recordings: the others are silence, so the timing holds. */
   onlyApproved?: boolean
   approvalsNeeded?: number
-  format?: ExportAudioFormat
+  /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
+  format?: ExportFormat
   signal?: AbortSignal
 }
 

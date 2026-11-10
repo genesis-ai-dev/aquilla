@@ -23,7 +23,8 @@ import { defaultTrackTakeId } from "./audio-validation-scope"
 import { NO_CHARACTER, asHeardTracksFromCells, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
-import { fileNamePart, type ExportAudioFormat } from "./as-heard/write"
+import { fileNamePart } from "./as-heard/write"
+import type { ExportFormat } from "./as-heard/encode"
 
 export interface CharacterPreview {
   key: string
@@ -283,7 +284,8 @@ export interface ExportAudioArgs {
   approvalsNeeded?: number
   /** Following the source: how long the file's clock runs (a film's length). */
   clockLengthSec?: number | null
-  format?: ExportAudioFormat
+  /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
+  format?: ExportFormat
   signal?: AbortSignal
 }
 

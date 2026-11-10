@@ -23,7 +23,8 @@ import { stripInternalIds } from "./internal-id-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard } from "./as-heard/run"
-import { fileNamePart, type ExportAudioFormat } from "./as-heard/write"
+import { fileNamePart } from "./as-heard/write"
+import type { ExportFormat } from "./as-heard/encode"
 
 /**
  * AQU-1575: what each take becomes in the zip. "original" copies a recording
@@ -59,7 +60,8 @@ export interface ExportPerLineArgs {
   /** Only approved recordings: no file for the others. */
   onlyApproved?: boolean
   approvalsNeeded?: number
-  audioFormat?: ExportAudioFormat
+  /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
+  audioFormat?: ExportFormat
   signal?: AbortSignal
 }
 

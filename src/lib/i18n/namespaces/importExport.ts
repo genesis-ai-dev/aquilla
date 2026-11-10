@@ -736,6 +736,16 @@ export const importExport = defineNamespace({
       one: "Exported {count} chapter as a continuous audio file.",
       other: "Exported {count} chapters as continuous audio files.",
     }),
+    // AQU-2488 / AQU-2489 (review, Nov 9): an audio export refused by its
+    // file format, said plainly.
+    "importExport.status.audioTooLong":
+      "This export would make a file of about {hours} hours, and a {format} file can hold at most {maxHours} hours. Export fewer lines at a time.",
+    "importExport.status.audioCannotWrite":
+      "This browser cannot write {format} files. Choose WAV, or export from a browser that can.",
+    "importExport.status.audioWriteFailed":
+      "The audio file could not be saved. The disk or the browser's storage may be full.",
+    "importExport.status.audioEncodeFailed":
+      "The browser's audio encoder stopped part-way, so the file could not be finished. Try again.",
     // AQU-2488: "Validated translations only" left no recording to write.
     "importExport.status.audioNothingApproved": plural({
       one: "The {count} recording in this export isn't approved yet, so there is nothing to export.",
@@ -2696,6 +2706,19 @@ export const importExport = defineNamespace({
         description:
           "Success-status message after stitching verse recordings into one continuous file per chapter.",
         placeholders: { count: "Number of chapter audio files exported." },
+      },
+      "importExport.status.audioTooLong": {
+        description:
+          "Error-status message when an audio export is refused before it starts because one of its files would be longer than its audio file format can hold.",
+        placeholders: {
+          hours: "How long the file would be, in hours, already locale-formatted with one decimal.",
+          format: "The audio file format's plain name, e.g. \"WAV, 16-bit, 48 kHz, mono\".",
+          maxHours: "The longest file the format can hold, in hours, already locale-formatted with one decimal.",
+        },
+      },
+      "importExport.status.audioCannotWrite": {
+        description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",
+        placeholders: { format: "The audio file format's plain name, e.g. \"M4A (AAC), 48 kHz, mono\"." },
       },
       "importExport.status.audioNothingApproved": {
         description:

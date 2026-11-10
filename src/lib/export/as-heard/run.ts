@@ -11,18 +11,23 @@
 import type { CellData } from "@/hooks/useCells"
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
+import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
+import { checkExportFormat, exportFormatOf, type ExportFormat } from "./encode"
 import { buildAsHeardList, type AsHeardArgs, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
-  MANIFEST_NAME, manifestCsv, writeClips, writeMix, writeStems,
-  type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ExportAudioFormat, type StemOptions,
+  MANIFEST_NAME, longestClosedUpStemSec, manifestCsv, writeClips, writeMix, writeStems,
+  type AsHeardEntry, type AsHeardWritten, type ClipOptions, type StemOptions,
 } from "./write"
 import { zipStore } from "./zip-store"
 
 export interface AsHeardJob extends AsHeardArgs {
   io: AsHeardIo
-  /** The file format: WAV, 16-bit, 48 kHz, mono unless given (AQU-2489). */
-  format?: ExportAudioFormat
+  /** The file format: WAV, 16-bit, 48 kHz, mono unless given (AQU-2489): a
+   *  format module id ("wav-24-48k-stereo") or the format itself. */
+  format?: ExportFormat
+  /** For tests: stand-ins for the browser's AAC encoder. */
+  codecs?: AudioCodecs | null
   /** Called as each recording is finished with, across the whole export. */
   onProgress?: (done: number, total: number) => void
   /** What the original is called, in the list and as a stem. */
@@ -108,16 +113,35 @@ export async function measureTakes(
 }
 
 /** Run one export. The files come back as entries; `bundleAsHeard` zips them. */
+/**
+ * AQU-2488 / AQU-2489 (review, Nov 9): the longest file this export writes,
+ * in seconds, so a format that cannot hold it is refused before anything is
+ * written (`maxAudioSeconds`).
+ */
+function longestFileSec(lists: readonly AsHeardList[], shape: AsHeardShape, tracks: AsHeardJob["tracks"]): number {
+  const lengthOf = (c: AsHeardList["clips"][number]) => Math.max(0, c.endSec - c.startSec)
+  if (shape.shape === "clips") return lists[0].clips.reduce((m, c) => (c.withheld ? m : Math.max(m, lengthOf(c))), 0)
+  // Joined: each stem is as long as its own sound.
+  if (shape.shape === "stems" && shape.closeUpSilence) return longestClosedUpStemSec(lists[0], tracks, shape.by)
+  return lists.reduce((m, l) => Math.max(m, l.totalSec), 0)
+}
+
 export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardExport> {
-  const { io, format, onProgress, originalName, ...listArgs } = job
+  const { io, format: asked, codecs, onProgress, originalName, ...listArgs } = job
+  const format = exportFormatOf(asked)
+  // A browser that cannot write the format is told so before anything is
+  // fetched.
+  await checkExportFormat(format, 0, { codecs })
   const measured = await measureTakes(listArgs, io)
   const args: AsHeardArgs = { ...listArgs, cells: measured.cells }
-  const ctx = { io, format, tracks: job.tracks, originalName }
+  const ctx = { io, format, codecs, tracks: job.tracks, originalName }
 
   const lists: AsHeardList[] =
     shape.shape === "mix" && shape.parts
       ? shape.parts.map((part) => buildAsHeardList({ ...args, lineIds: part.lineIds }))
       : [buildAsHeardList(args)]
+  // …and an export too long for its format before any of it is written.
+  await checkExportFormat(format, longestFileSec(lists, shape, job.tracks), { stamped: shape.shape === "clips", codecs })
   const listed = lists.reduce((n, l) => n + l.clips.length, 0)
   // A take that could not even be measured is still a recording the file
   // holds: counted, so "none could be read" is never told as "none found".

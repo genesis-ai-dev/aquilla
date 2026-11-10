@@ -4,11 +4,13 @@
 
 import { describe, expect, it } from "vitest"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
-import { ClipStore, floatChunks, mixParts, samplesOf } from "./render"
+import { ExportTooLongError } from "./encode"
+import { CHUNK_SAMPLES, ClipStore, mixInto, samplesOf } from "./render"
+import { exportAsHeard } from "./run"
 import {
   MAIN, MUSIC, VOICE2, bookLine, fakeAudio, takeId, timedLine, wavSamples, withCutTake, withTake, type FakeRecording,
 } from "./test-lines"
-import { ExportTooLongError, WAV_PCM16_MONO, clipFileStem, fileNamePart, manifestCsv, writeClips, writeMix, writeStems } from "./write"
+import { clipFileStem, fileNamePart, manifestCsv, writeClips, writeMix, writeStems } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 
@@ -113,9 +115,13 @@ describe("Mix", () => {
     expect(audio.decoded).toEqual([rec("v1", undefined, "p1")])
   })
 
-  it("refuses a file too long for a WAV instead of writing a broken one", () => {
-    const fourGb = { size: 0xffffffff } as Blob
-    expect(() => WAV_PCM16_MONO.encode([fourGb], 48000)).toThrow(ExportTooLongError)
+  it("refuses a file too long for a WAV before anything is fetched, instead of writing a broken one", async () => {
+    // A film's clock of 13 hours: longer than a 16-bit 48 kHz mono WAV holds.
+    const cells = [withTake(timedLine("a", 10, 12), { ms: 1000 })]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 } })
+    const job = { cells, timing: "source" as const, tracks: [MAIN], clockLengthSec: 13 * 3600, io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode } }
+    await expect(exportAsHeard(job, { shape: "mix", name: "ep" })).rejects.toThrow(ExportTooLongError)
+    expect(audio.fetched).toEqual([])
   })
 })
 
@@ -124,10 +130,12 @@ describe("the mixer", () => {
     const cells = [withTake(bookLine("v1"), { ms: 2000 })]
     const { list, ctx } = setup(cells, { [rec("v1")]: { sec: 2, level: [0.1, 0.5] } })
     const store = new ClipStore(list.clips, ctx.io)
-    const parts = await mixParts([{ index: 0, at: -samplesOf(1.5), samples: samplesOf(2) }], samplesOf(1), store)
-    const wav = await wavSamples(await WAV_PCM16_MONO.encode(parts, 48000))
-    expect(wav.seconds).toBeCloseTo(1, 4)
-    expect([0.25, 0.75].map((s) => Number(wav.at(s).toFixed(2)))).toEqual([0.5, 0])
+    const got: number[] = []
+    await mixInto([{ index: 0, at: -samplesOf(1.5), samples: samplesOf(2) }], samplesOf(1), store, async (chunk) => {
+      got.push(...chunk)
+    })
+    expect(got).toHaveLength(48000)
+    expect([0.25, 0.75].map((s) => Number(got[Math.round(s * 48000)].toFixed(2)))).toEqual([0.5, 0])
   })
 })
 
@@ -267,10 +275,12 @@ describe("Clips", () => {
     const out = await writeClips(list, { ...ctx, as: "encoded" })
     const view = new DataView(await out.entries[0].data.arrayBuffer())
     const tag = (o: number) => String.fromCharCode(view.getUint8(o), view.getUint8(o + 1), view.getUint8(o + 2), view.getUint8(o + 3))
-    expect([tag(0), tag(8), tag(12)]).toEqual(["RIFF", "WAVE", "bext"])
+    // AQU-2488 (review, Nov 9): the format chunk first, as every WAV the
+    // exports wrote before, then the stamp, then the audio.
+    expect([tag(0), tag(8), tag(12), tag(36), tag(36 + 8 + 602)]).toEqual(["RIFF", "WAVE", "fmt ", "bext", "data"])
     expect(view.getUint32(4, true)).toBe(view.byteLength - 8)
     // TimeReference: 10.25 s in samples, after description (256), originator (32), reference (32), date (10), time (8).
-    expect(view.getUint32(20 + 338, true)).toBe(10.25 * 48000)
+    expect(view.getUint32(44 + 338, true)).toBe(10.25 * 48000)
   })
 })
 
@@ -291,33 +301,16 @@ describe("file names", () => {
   })
 })
 
-describe("the seam for the format module (AQU-2489)", () => {
-  it("hands a file's samples to a chunk-fed encoder a few at a time, and the result is the same audio", async () => {
+describe("the format module (AQU-2489)", () => {
+  it("hands a file's samples to the encoder a few seconds at a time", async () => {
     const { list, ctx } = setup(sermon(), sermonAudio, { keepSilentLines: true })
+    const store = new ClipStore(list.clips, ctx.io)
     const written: number[] = []
-    let closed = false
-    // An encoder shaped like the format module's: write(channels) awaited, then close().
-    const kept: Float32Array[] = []
-    const encoder = {
-      write: async (channels: Float32Array[]) => { written.push(channels[0].length); kept.push(channels[0]) },
-      close: async () => { closed = true },
-    }
-    const out = await writeMix(list, {
-      ...ctx, name: "sermon",
-      format: {
-        ext: "raw", mime: "application/octet-stream",
-        encode: async (parts) => {
-          for await (const chunk of floatChunks(parts, 48000)) await encoder.write([chunk])
-          await encoder.close()
-          return new Blob(kept as BlobPart[])
-        },
-      },
+    await mixInto(list.clips.map((c, index) => ({ index, at: samplesOf(c.startSec), samples: samplesOf(c.endSec) - samplesOf(c.startSec) })), samplesOf(list.totalSec), store, async (chunk) => {
+      written.push(chunk.length)
     })
-    expect(out.entries[0].name).toBe("sermon.raw")
-    expect(closed).toBe(true)
-    // 9.5 s, never more than a second at a time.
+    // 9.5 s, never more than a few seconds at a time.
     expect(written.reduce((a, b) => a + b, 0)).toBe(9.5 * 48000)
-    expect(Math.max(...written)).toBeLessThanOrEqual(48000)
-    expect(Number(kept[0][100].toFixed(2))).toBe(0.1)
+    expect(Math.max(...written)).toBeLessThanOrEqual(CHUNK_SAMPLES)
   })
 })

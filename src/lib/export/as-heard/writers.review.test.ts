@@ -5,9 +5,13 @@
 
 import { describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
+import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
+import { fakeAudioCodecs } from "@/lib/export/audio-format/__test__/helpers"
+import { encodeAudioFile, exportFormatOf } from "./encode"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
+import { exportAsHeard } from "./run"
 import { MAIN, fakeAudio, takeId, timedLine, withTake, type FakeRecording } from "./test-lines"
-import { writeStems } from "./write"
+import { writeClips, writeMix, writeStems } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 
@@ -79,6 +83,145 @@ describe("finding 4: the silence in every stem is one shared block, not new data
     // storage is that, a few times over at most, and one shared block of
     // zeros — never the stems' length.
     expect(bytes).toBeLessThan(12_000_000)
+  })
+})
+
+/** A WAV's format and samples (16 or 24-bit, any channel count). */
+async function readWav(blob: Blob): Promise<{ chunks: string[]; bits: number; channels: number; rate: number; samples: Int32Array[] }> {
+  const buf = await blob.arrayBuffer()
+  const view = new DataView(buf)
+  const chunks: string[] = []
+  let at = 12
+  let bits = 0
+  let channels = 0
+  let rate = 0
+  while (at + 8 <= buf.byteLength) {
+    const id = String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
+    const size = view.getUint32(at + 4, true)
+    chunks.push(id)
+    if (id === "fmt ") {
+      channels = view.getUint16(at + 10, true)
+      rate = view.getUint32(at + 12, true)
+      bits = view.getUint16(at + 22, true)
+    }
+    if (id === "data") {
+      const bytes = bits / 8
+      const frames = Math.floor(size / (bytes * channels))
+      const samples = Array.from({ length: channels }, () => new Int32Array(frames))
+      for (let f = 0; f < frames; f++) {
+        for (let c = 0; c < channels; c++) {
+          const o = at + 8 + (f * channels + c) * bytes
+          samples[c][f] = bytes === 2 ? view.getInt16(o, true) : ((view.getUint8(o) | (view.getUint8(o + 1) << 8) | (view.getInt8(o + 2) << 16)))
+        }
+      }
+      return { chunks, bits, channels, rate, samples }
+    }
+    at += 8 + size + (size % 2)
+  }
+  throw new Error("no data chunk")
+}
+
+describe("finding 10: every writer writes through the format module, in floating point until the encoder", () => {
+  // The Nov 9 sermon, following its recordings with the silent line kept:
+  // A 0–3 s, B 3.5–6.5 s, C silent 6.5–8.5 s, D 8.5–9.5 s.
+  const sermon = (): CellData[] => [
+    withTake(timedLine("A", 0, 2), { ms: 3000 }),
+    withTake(timedLine("B", 2, 4), { ms: 3000, offsetMs: 500 }),
+    timedLine("C", 4, 6),
+    withTake(timedLine("D", 6, 8), { ms: 1000 }),
+  ]
+  const sermonAudio = { [rec("A")]: { sec: 3, level: 0.1 }, [rec("B")]: { sec: 3, level: 0.2 }, [rec("D")]: { sec: 1, level: 0.4 } }
+  const mixOf = async (format?: string, extra: Partial<AsHeardArgs> = {}, codecs?: ReturnType<typeof fakeAudioCodecs>["codecs"]) => {
+    const list = buildAsHeardList({ cells: sermon(), timing: "recordings", tracks: [MAIN], keepSilentLines: true, ...extra })
+    const audio = fakeAudio(sermonAudio)
+    return writeMix(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], name: "sermon", format, codecs })
+  }
+
+  it("the default format is byte-for-byte what every export wrote before for the same samples", async () => {
+    const out = await mixOf()
+    const expected = new Float32Array(9.5 * 48000)
+    expected.fill(0.1, 0, 3 * 48000)
+    expected.fill(0.2, 3.5 * 48000, 6.5 * 48000)
+    expected.fill(0.4, 8.5 * 48000, 9.5 * 48000)
+    const before = new Uint8Array(await encodeWavPcm16(expected, 48000).arrayBuffer())
+    expect(out.entries[0].name).toBe("sermon.wav")
+    expect(new Uint8Array(await out.entries[0].data.arrayBuffer())).toEqual(before)
+  })
+
+  it("overlaps are summed as floats and rounded once (they were two 16-bit roundings added)", async () => {
+    const cells = [withTake(timedLine("a", 0, 2), { ms: 2000 }), withTake(timedLine("b", 1, 3), { ms: 2000 })]
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    const audio = fakeAudio({ [rec("a")]: { sec: 2, level: 100.4 / 32767 }, [rec("b")]: { sec: 2, level: 200.4 / 32767 } })
+    const out = await writeMix(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], name: "m" })
+    const wav = await readWav(out.entries[0].data)
+    expect([wav.samples[0][24000], wav.samples[0][72000], wav.samples[0][120000]]).toEqual([100, 301, 200])
+  })
+
+  it("a 24-bit WAV holds 24-bit audio, not 16-bit audio in a 24-bit file", async () => {
+    const wav = await readWav((await mixOf("wav-24-48k-mono")).entries[0].data)
+    expect([wav.bits, wav.rate, wav.channels]).toEqual([24, 48000, 1])
+    expect(wav.samples[0][48000]).toBe(Math.round(Math.fround(0.1) * 0x7fffff))
+  })
+
+  it("stereo is the same signal on both sides", async () => {
+    const wav = await readWav((await mixOf("wav-16-48k-stereo")).entries[0].data)
+    expect(wav.channels).toBe(2)
+    expect(wav.samples[0]).toEqual(wav.samples[1])
+    expect(wav.samples[0][5 * 48000]).toBe(Math.round(Math.fround(0.2) * 0x7fff))
+  })
+
+  it("44.1 kHz goes through the format module's own rate converter", async () => {
+    const wav = await readWav((await mixOf("wav-16-44k-mono")).entries[0].data)
+    expect(wav.rate).toBe(44100)
+    expect(wav.samples[0].length).toBeCloseTo(9.5 * 44100, -1)
+  })
+
+  it("an M4A is written by the browser's encoder, and a clip in M4A simply carries no time stamp", async () => {
+    const fake = fakeAudioCodecs()
+    const out = await mixOf("m4a-48k-mono", {}, fake.codecs)
+    expect(out.entries[0].name).toBe("sermon.m4a")
+    const head = new Uint8Array(await out.entries[0].data.slice(4, 8).arrayBuffer())
+    expect(String.fromCharCode(...head)).toBe("ftyp")
+    const list = buildAsHeardList({ cells: [withTake(timedLine("a", 10, 12), { ms: 1000 })], timing: "source", tracks: [MAIN] })
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 } })
+    const clips = await writeClips(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], as: "encoded", format: "m4a-48k-mono", codecs: fakeAudioCodecs().codecs })
+    expect(clips.entries.map((e) => e.name)).toEqual(["L0001_NO_CHARACTER.m4a"])
+    // Its place is in the list beside it.
+    expect(clips.rows[0]).toMatchObject({ startSec: 10 })
+  })
+
+  it("a browser that cannot write the format is told so before anything is fetched", async () => {
+    const audio = fakeAudio(sermonAudio)
+    const job = { cells: sermon(), timing: "recordings" as const, tracks: [MAIN], format: "m4a-48k-mono", codecs: null, io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode } }
+    await expect(exportAsHeard(job, { shape: "mix", name: "m" })).rejects.toMatchObject({ code: "cannot-write" })
+    expect(audio.fetched).toEqual([])
+  })
+
+  it("Cancel stops the export where it is, the encoder included", async () => {
+    const controller = new AbortController()
+    const cells = Array.from({ length: 6 }, (_, i) => withTake(timedLine(`l${i}`, i * 60, i * 60 + 1), { ms: 1000 }))
+    const audio = fakeAudio(Object.fromEntries(cells.map((c) => [rec(c.id), { sec: 1, level: 0.1 }])))
+    const decode = async (bytes: Uint8Array) => {
+      // Cancelled while the third recording is decoded, a minute of silence
+      // into the file.
+      if (audio.decoded.length === 2) controller.abort()
+      return audio.decode(bytes)
+    }
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    await expect(
+      writeMix(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode, signal: controller.signal }, tracks: [MAIN], name: "m" }),
+    ).rejects.toMatchObject({ name: "AbortError" })
+    expect(audio.decoded.length).toBe(3)
+  })
+
+  it("a Cancel in the middle of an encoder's write reaches the encoder", async () => {
+    const controller = new AbortController()
+    const run = encodeAudioFile({ format: exportFormatOf(undefined), signal: controller.signal }, async (write) => {
+      await write(new Float32Array(48000))
+      controller.abort()
+      await write(new Float32Array(48000))
+    })
+    await expect(run).rejects.toMatchObject({ name: "AbortError" })
   })
 })
 

@@ -13,89 +13,23 @@
 // Every writer writes as it goes (./render): no decoded take is kept once it
 // has been written, and no whole file is ever one array.
 //
-// The file format is a parameter (`ExportAudioFormat`). It is WAV, 16-bit,
-// 48 kHz, mono for now; the format module (AQU-2489) plugs in here.
+// AQU-2488 / AQU-2489 (review, Nov 9): THE FILE FORMAT IS AN ARGUMENT, and
+// every file is written through the format module (./encode →
+// `openAudioEncoder` and a sink), mixed in floating point until the encoder.
+// The default is today's format, WAV, 16-bit, 48 kHz, mono, and for it the
+// bytes are exactly what was written before for the same samples.
 
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import { audioMimeForExt } from "@/lib/audio/mime"
-import { WAV_HEADER_BYTES, wavHeaderPcm16 } from "@/lib/audio/wav-encode"
-import { buildBextPayload, readWavFormat, trimWav, withBwfTimestamp, type BextInfo } from "@/lib/export/audio-bwf"
+import { readWavFormat, trimWav, withBwfTimestamp, type BextInfo } from "@/lib/export/audio-bwf"
+import type { BroadcastStamp } from "@/lib/export/audio-format"
+import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
+import { encodeAudioFile, exportFormatOf, extensionOf, type ExportFormat } from "./encode"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
-import { ClipStore, mixParts, samplesOf, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
+import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
-
-// ── The file format (the seam for AQU-2489) ─────────────────────────────────
-
-//
-// HOW THE FORMAT MODULE PLUGS IN. Every writer ends at one call:
-// `await format.encode(parts, sampleRate, meta)`, where `parts` are the file's
-// 16-bit mono samples as blob parts, in order. A format backed by a streaming
-// encoder (`openAudioEncoder(format, sink)` returning `write/close/abort`,
-// each `write` awaited) is an `ExportAudioFormat` whose `encode` does:
-//
-//   const sink = createBlobSink()
-//   const encoder = await openAudioEncoder(id, sink, { sampleRate, channels: 1 })
-//   try { for await (const chunk of floatChunks(parts)) await encoder.write([chunk]) }
-//   catch (err) { await encoder.abort(); throw err }
-//   await encoder.close()            // …and the sink's blob is the file
-//
-// (`floatChunks` is in ./render: a few seconds of floats at a time, so the
-// file is never on the heap.) Nothing else in the writers knows the format:
-// names take `format.ext`, and `encode` may be async.
-
-export interface ExportAudioFormat {
-  /** The file extension, without the dot. */
-  ext: string
-  mime: string
-  /**
-   * One file from 16-bit mono samples at `sampleRate`, handed over as blob
-   * parts so a long file is never read into memory. `bext`: where the file
-   * sits on the export's clock, for formats that can carry it.
-   */
-  encode(parts: readonly Blob[], sampleRate: number, meta?: { bext?: BextInfo }): Blob | Promise<Blob>
-}
-
-/** A WAV's sizes are 32-bit: about 12 hours of 16-bit mono at 48 kHz. */
-const WAV_MAX_DATA_BYTES = 0xffffffff - 700
-
-export class ExportTooLongError extends Error {
-  constructor() {
-    super("This export is too long for one WAV file.")
-    this.name = "ExportTooLongError"
-  }
-}
-
-function wavWithBext(parts: readonly Blob[], sampleRate: number, bext: BextInfo, dataBytes: number): Blob {
-  const payload = buildBextPayload(bext)
-  const plain = new DataView(wavHeaderPcm16(dataBytes, sampleRate))
-  // RIFF/WAVE, then `bext` ahead of `fmt ` and `data`, where a reader expects
-  // metadata.
-  const head = new ArrayBuffer(12 + 8 + payload.byteLength + (WAV_HEADER_BYTES - 12))
-  const bytes = new Uint8Array(head)
-  const view = new DataView(head)
-  bytes.set(new Uint8Array(plain.buffer, 0, 12), 0)
-  view.setUint32(4, head.byteLength - 8 + dataBytes, true)
-  bytes.set([0x62, 0x65, 0x78, 0x74], 12) // "bext"
-  view.setUint32(16, payload.byteLength, true)
-  bytes.set(payload, 20)
-  bytes.set(new Uint8Array(plain.buffer, 12, WAV_HEADER_BYTES - 12), 20 + payload.byteLength)
-  return new Blob([head, ...parts], { type: "audio/wav" })
-}
-
-/** WAV, 16-bit, 48 kHz, mono: LOTE's vendor's spec, and every export's today. */
-export const WAV_PCM16_MONO: ExportAudioFormat = {
-  ext: "wav",
-  mime: "audio/wav",
-  encode(parts, sampleRate, meta) {
-    let dataBytes = 0
-    for (const p of parts) dataBytes += p.size
-    if (dataBytes > WAV_MAX_DATA_BYTES) throw new ExportTooLongError()
-    if (meta?.bext) return wavWithBext(parts, sampleRate, meta.bext, dataBytes)
-    return new Blob([wavHeaderPcm16(dataBytes, sampleRate), ...parts], { type: "audio/wav" })
-  },
-}
 
 // ── Names ───────────────────────────────────────────────────────────────────
 
@@ -215,7 +149,10 @@ export interface AsHeardWritten {
 
 interface WriteContext {
   io: AsHeardIo
-  format?: ExportAudioFormat
+  /** The file format: WAV, 16-bit, 48 kHz, mono unless given. */
+  format?: ExportFormat
+  /** For tests: stand-ins for the browser's AAC encoder. */
+  codecs?: AudioCodecs | null
   /** Called as each recording is finished with. */
   onProgress?: (done: number, total: number) => void
   /** What the track of a clip is called (the real name, for the list). */
@@ -290,13 +227,23 @@ function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "ski
 
 /** One file, as you hear it. No file when nothing in it could be written. */
 export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: string }): Promise<AsHeardWritten> {
-  const format = ctx.format ?? WAV_PCM16_MONO
+  const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io)
   const total = samplesOf(list.totalSec)
-  const parts = await mixParts(toMixClips(list), total, store, { onClip: progressOf(ctx, list.clips.length), signal: ctx.io.signal })
+  const tick = progressOf(ctx, list.clips.length)
+  const name = `${ctx.name}.${extensionOf(format)}`
+  let data: Blob | null = null
+  // Nothing to write when every recording is withheld for want of approval.
+  if (list.clips.some((c) => !c.withheld)) {
+    data = await encodeAudioFile({ format, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
+      mixInto(toMixClips(list), total, store, write, { onClip: tick, signal: ctx.io.signal }),
+    )
+  } else {
+    list.clips.forEach(() => tick())
+  }
   const done = summary(list, store)
-  const name = `${ctx.name}.${format.ext}`
-  const entries = done.written > 0 ? [{ name, data: await format.encode(parts, TARGET_RATE) }] : []
+  // …or when none of them could be read.
+  const entries = data && done.written > 0 ? [{ name, data }] : []
   return { entries, rows: rowsFor(list, ctx, () => (entries.length > 0 ? name : ""), store), totalSec: list.totalSec, ...done }
 }
 
@@ -343,8 +290,16 @@ function stemsOf(list: AsHeardList, ctx: WriteContext, by: StemOptions["by"]): S
   return order
 }
 
+/** The longest stem a "close up the silence" export writes, in seconds. */
+export function longestClosedUpStemSec(list: AsHeardList, tracks: readonly AsHeardTrack[], by: StemOptions["by"]): number {
+  return stemsOf(list, { tracks } as WriteContext, by).reduce(
+    (m, stem) => Math.max(m, stem.clips.reduce((n, i) => n + (list.clips[i].withheld ? 0 : Math.max(0, list.clips[i].endSec - list.clips[i].startSec)), 0)),
+    0,
+  )
+}
+
 export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOptions): Promise<AsHeardWritten> {
-  const format = ctx.format ?? WAV_PCM16_MONO
+  const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io)
   const total = samplesOf(list.totalSec)
   const tick = progressOf(ctx, list.clips.length)
@@ -356,12 +311,20 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const placeOfClip = new Map<number, { startSec: number; endSec: number }>()
   for (const stem of stemsOf(list, ctx, ctx.by)) {
     throwIfAborted(ctx.io.signal)
-    const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${format.ext}`)
+    const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${extensionOf(format)}`)
     const mine = new Set(stem.clips)
-    let parts: Blob[]
-    if (ctx.closeUpSilence) {
+    // A stem whose every recording is withheld for want of approval is not
+    // written at all (it would be a file of silence).
+    if (stem.clips.every((i) => list.clips[i].withheld)) {
+      stem.clips.forEach(() => tick())
+      continue
+    }
+    const data = await encodeAudioFile({ format, signal: ctx.io.signal, codecs: ctx.codecs }, async (write) => {
+      if (!ctx.closeUpSilence) {
+        await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
+        return
+      }
       // Each clip after the one before it, in the order they are heard.
-      parts = []
       let at = 0
       for (const [k, i] of stem.clips.entries()) {
         const clip = list.clips[i]
@@ -369,7 +332,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
         const samples = samplesOf(clip.endSec) - samplesOf(clip.startSec)
         if (ready) {
           const have = Math.min(samples, ready.samples)
-          parts.push(ready.blob.slice(0, have * 2))
+          await streamClip(ready, have, write, ctx.io.signal)
           // Where it sits in this file, for the list.
           placeOfClip.set(i, { startSec: at / TARGET_RATE, endSec: (at + have) / TARGET_RATE })
           at += have
@@ -377,14 +340,12 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
         store.drop(i)
         tick()
       }
-    } else {
-      parts = await mixParts(toMixClips(list, (i) => mine.has(i)), total, store, { onClip: tick, signal: ctx.io.signal })
-    }
-    // A stem none of whose recordings could be written (unread, or not
-    // approved) is left out: nothing of it is in the export.
+    })
+    // A stem none of whose recordings could be read is left out: nothing of
+    // it is in the export.
     if (!stem.clips.some((i) => store.wasRead(i))) continue
     for (const i of stem.clips) fileOfClip.set(i, name)
-    entries.push({ name, data: await format.encode(parts, TARGET_RATE) })
+    entries.push({ name, data })
   }
   const rows = rowsFor(
     list, ctx,
@@ -418,7 +379,7 @@ export function clipFileStem(clip: AsHeardClip, reference: string | null, prefix
 }
 
 export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOptions): Promise<AsHeardWritten> {
-  const format = ctx.format ?? WAV_PCM16_MONO
+  const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io)
   const tick = progressOf(ctx, list.clips.length)
   const claim = uniqueEntryNames()
@@ -447,47 +408,56 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     }
     const stem = clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix)
     const folder = folders.get(clip.trackId)
-    const bext: BextInfo = {
+    const placeSec = Math.max(0, clip.startSec + list.originSec)
+    const stamp: BroadcastStamp = {
       // A hyphen, not a dash: the field is Latin-1.
       description: `${clip.original ? "ORIGINAL" : clip.character.name} - line ${clip.lineNumber}`,
       originator: "Aquilla",
       originatorRef: clip.cellId,
-      timeReferenceSamples: Math.max(0, clip.startSec + list.originSec) * TARGET_RATE,
+      timelineStartSeconds: placeSec,
     }
     let data: Blob | null = null
-    let ext = format.ext
-    try {
-      const whole = clip.window.start <= 0 && clip.openEnd
-      store.fetchAhead(upcomingOf(clipOrder, i))
-      // Copied as stored only when that can be what plays: the whole
-      // recording, or a WAV (which is cut by byte range). A piece whose
-      // recording was already decoded for the piece before it is not fetched
-      // a second time.
-      const copyable = whole || store.storedExt(i) === "wav"
-      if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i)) {
-        const stored = await store.storedBytes(i)
-        if (stored && stored.bytes.length > 0) {
-          // A PCM WAV is cut to what plays by byte range, in its own format.
-          const cut = whole
-            ? stored.bytes
-            : trimWav(stored.bytes, { trimStartMs: clip.window.start * 1000, trimEndMs: clip.openEnd ? null : clip.window.end * 1000 })
-          if (whole || cut !== stored.bytes) {
-            // The stamp counts THIS file's samples, so it is written at the
-            // file's own rate (a stored WAV is not always 48 kHz).
-            const rate = readWavFormat(cut)?.sampleRate ?? TARGET_RATE
-            const stamped = withBwfTimestamp(cut, { ...bext, timeReferenceSamples: Math.max(0, clip.startSec + list.originSec) * rate })
-            data = new Blob([stamped as BlobPart], { type: audioMimeForExt(stored.ext) })
-            ext = stored.ext
-          }
+    let ext: string = extensionOf(format)
+    const whole = clip.window.start <= 0 && clip.openEnd
+    store.fetchAhead(upcomingOf(clipOrder, i))
+    // Copied as stored only when that can be what plays: the whole
+    // recording, or a WAV (which is cut by byte range). A piece whose
+    // recording was already decoded for the piece before it is not fetched
+    // a second time.
+    const copyable = whole || store.storedExt(i) === "wav"
+    if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i)) {
+      let stored: { bytes: Uint8Array; ext: string } | null = null
+      try {
+        stored = await store.storedBytes(i)
+      } catch (err) {
+        throwIfAborted(ctx.io.signal)
+        store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: `audio failed: ${err instanceof Error ? err.message : String(err)}` })
+      }
+      if (stored && stored.bytes.length > 0) {
+        // A PCM WAV is cut to what plays by byte range, in its own format.
+        const cut = whole
+          ? stored.bytes
+          : trimWav(stored.bytes, { trimStartMs: clip.window.start * 1000, trimEndMs: clip.openEnd ? null : clip.window.end * 1000 })
+        if (whole || cut !== stored.bytes) {
+          // The stamp counts THIS file's samples, so it is written at the
+          // file's own rate (a stored WAV is not always 48 kHz).
+          const rate = readWavFormat(cut)?.sampleRate ?? TARGET_RATE
+          const bext: BextInfo = { ...stamp, timeReferenceSamples: placeSec * rate }
+          const stamped = withBwfTimestamp(cut, bext)
+          data = new Blob([stamped as BlobPart], { type: audioMimeForExt(stored.ext) })
+          ext = stored.ext
         }
       }
-      if (!data) {
-        // Decoded, cut to what plays, at its volume and fades.
-        const ready = await store.get(i)
-        if (ready) data = await format.encode([ready.blob], TARGET_RATE, { bext })
+    }
+    if (!data && store.wasRead(i)) {
+      // Decoded, cut to what plays, at its volume and fades, and written in
+      // the export's format: the time stamp for a WAV, none for an M4A.
+      const ready = await store.get(i)
+      if (ready) {
+        data = await encodeAudioFile({ format, stamp, signal: ctx.io.signal, codecs: ctx.codecs }, (write) =>
+          streamClip(ready, ready.samples, write, ctx.io.signal),
+        )
       }
-    } catch (err) {
-      store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: `audio failed: ${err instanceof Error ? err.message : String(err)}` })
     }
     store.drop(i)
     if (data) {

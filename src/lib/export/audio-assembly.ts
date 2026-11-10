@@ -17,9 +17,9 @@
  * them. Every track that holds sound is in them, and every piece of a cut
  * take.
  *
- * Memory discipline (AQU-1862) is the writers': a decoded take is cut,
- * quantised and handed to blob storage at once, and no file is ever one array.
- * `peakPcmBytes` reports what the run actually held.
+ * Memory discipline (AQU-1862) is the writers': a decoded take is cut and
+ * handed to blob storage at once, and no file is ever one array.
+ * `peakPcmBytes` and `peakStoredBytes` report what the run actually held.
  *
  * Still Data egress's own, and unchanged here (its options are a later step):
  * it takes hidden lines too, it has no "only approved" choice, and it reads
@@ -34,7 +34,8 @@ import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { asHeardCharacterOf } from "@/lib/export/audio-by-character"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "@/lib/export/as-heard/list"
 import { exportAsHeard, manifestEntry, type AsHeardShape } from "@/lib/export/as-heard/run"
-import { fileNamePart, type ExportAudioFormat } from "@/lib/export/as-heard/write"
+import { fileNamePart } from "@/lib/export/as-heard/write"
+import type { ExportFormat } from "@/lib/export/as-heard/encode"
 
 export type AudioAssemblyMode = Exclude<EgressAudioMode, "none">
 
@@ -60,7 +61,8 @@ export interface AudioAssemblyArgs {
   decode: (bytes: Uint8Array) => Promise<Float32Array>
   onProgress?: (done: number, total: number) => void
   signal?: AbortSignal
-  format?: ExportAudioFormat
+  /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
+  format?: ExportFormat
 }
 
 export interface AudioAssemblyResult {

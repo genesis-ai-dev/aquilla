@@ -1,0 +1,146 @@
+// AQU-2488 / AQU-2489 (review, Nov 9): HOW EVERY EXPORTED AUDIO FILE IS
+// WRITTEN. The writers (./write) mix in floating point and hand the samples to
+// the format module (lib/export/audio-format) a few seconds at a time:
+//
+//   openAudioEncoder(format, sink) → write([chunk]) … → close()
+//
+// The sink is ./silence-sharing-sink, so no file is ever held in memory and a
+// stem's silence costs nothing. The format is an argument: WAV, 16-bit,
+// 48 kHz, mono unless the caller says otherwise, which writes exactly the
+// bytes every export wrote before for the same samples.
+//
+//   - The broadcast-wave time stamp (where the file sits on the export's
+//     clock) is written for WAV and simply absent for M4A, which has no field
+//     for it; its place is in manifest.csv either way.
+//   - "Stereo" is the same signal on both sides: every recording is decoded to
+//     mono (decode-mono), and the encoder copies one channel across.
+//   - A cancel reaches the encoder at any moment: its abort() is called the
+//     instant the export's signal fires, and what was written is dropped.
+
+import {
+  AudioFormatError,
+  DEFAULT_AUDIO_FORMAT_ID,
+  audioFormatName,
+  audioFormatSupport,
+  maxAudioSeconds,
+  openAudioEncoder,
+  type AudioFileFormat,
+  type BroadcastStamp,
+} from "@/lib/export/audio-format"
+import { resolveAudioFormat } from "@/lib/export/audio-format/formats"
+import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
+import { silenceSharingSink } from "./silence-sink"
+
+/** A format as the writers take it: one from the format module's list (by
+ *  id, e.g. "wav-24-48k-stereo") or the format itself. */
+export type ExportFormat = AudioFileFormat | string
+
+/** Today's format, every export's until now: WAV, 16-bit, 48 kHz, mono. */
+export const DEFAULT_EXPORT_FORMAT: ExportFormat = DEFAULT_AUDIO_FORMAT_ID
+
+export function exportFormatOf(format: ExportFormat | undefined): AudioFileFormat {
+  return resolveAudioFormat(format ?? DEFAULT_EXPORT_FORMAT)
+}
+
+/** The file extension, without the dot. */
+export function extensionOf(format: AudioFileFormat): "wav" | "m4a" {
+  return format.container === "wav" ? "wav" : "m4a"
+}
+
+export function mimeOf(format: AudioFileFormat): string {
+  return format.container === "wav" ? "audio/wav" : "audio/mp4"
+}
+
+/**
+ * A file this export would write is longer than its format can hold. Raised
+ * BEFORE anything is fetched or written, so a person is told at once rather
+ * than an hour in (`maxAudioSeconds` is the format module's own figure).
+ */
+export class ExportTooLongError extends Error {
+  readonly seconds: number
+  readonly maxSeconds: number
+  readonly formatName: string
+  constructor(seconds: number, maxSeconds: number, format: AudioFileFormat) {
+    const hours = (s: number) => `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`
+    super(
+      `This export would make a file ${hours(seconds)} long, and a ${audioFormatName(format)} file holds at most ` +
+        `${hours(maxSeconds)}. Export fewer lines at a time.`,
+    )
+    this.name = "ExportTooLongError"
+    this.seconds = seconds
+    this.maxSeconds = maxSeconds
+    this.formatName = audioFormatName(format)
+  }
+}
+
+/**
+ * Refuse plainly, before starting, an export the format cannot hold or this
+ * browser cannot write. `longestSec` is the longest file the export will
+ * write; `stamped` says whether its WAVs carry a time stamp (a little room).
+ */
+export async function checkExportFormat(
+  format: AudioFileFormat,
+  longestSec: number,
+  opts: { stamped?: boolean; codecs?: AudioCodecs | null } = {},
+): Promise<void> {
+  const support = await audioFormatSupport(format, opts.codecs)
+  if (!support.canWrite) {
+    throw Object.assign(
+      new AudioFormatError("cannot-write", `audio-format: this browser cannot write ${audioFormatName(format)} (${support.reason})`),
+      { formatName: audioFormatName(format) },
+    )
+  }
+  const max = maxAudioSeconds(format, { broadcastStamp: Boolean(opts.stamped) && format.container === "wav" })
+  if (longestSec > max) throw new ExportTooLongError(longestSec, max, format)
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return (signal.reason as unknown) ?? new DOMException("Aborted", "AbortError")
+}
+
+export interface EncodeArgs {
+  format: AudioFileFormat
+  /** Where the file sits on the export's clock. WAV only: an M4A gets none. */
+  stamp?: BroadcastStamp
+  signal?: AbortSignal
+  /** For tests: stand-ins for the browser's AAC encoder. */
+  codecs?: AudioCodecs | null
+}
+
+/**
+ * Write one file. `render` hands the file's samples (48 kHz mono floats, any
+ * size of piece) to `write`, awaiting each; nothing is kept here but the piece
+ * in hand.
+ */
+export async function encodeAudioFile(
+  args: EncodeArgs,
+  render: (write: (chunk: Float32Array) => Promise<void>) => Promise<void>,
+): Promise<Blob> {
+  const { format, signal } = args
+  if (signal?.aborted) throw abortReason(signal)
+  const sink = silenceSharingSink()
+  const encoder = await openAudioEncoder(format, sink, {
+    ...(format.container === "wav" && args.stamp ? { broadcastStamp: args.stamp } : {}),
+    ...(args.codecs !== undefined ? { codecs: args.codecs } : {}),
+  })
+  // The export's Cancel reaches the encoder the moment it is pressed, even in
+  // the middle of a long write.
+  const onAbort = (): void => encoder.abort()
+  signal?.addEventListener("abort", onAbort)
+  try {
+    await render(async (chunk) => {
+      if (signal?.aborted) throw abortReason(signal)
+      if (chunk.length > 0) await encoder.write([chunk])
+    })
+    if (signal?.aborted) throw abortReason(signal)
+    await encoder.close()
+  } catch (err) {
+    encoder.abort()
+    // A cancel is a cancel, whatever the encoder was doing when it came.
+    if (signal?.aborted) throw abortReason(signal)
+    throw err
+  } finally {
+    signal?.removeEventListener("abort", onAbort)
+  }
+  return sink.toBlob(mimeOf(format))
+}

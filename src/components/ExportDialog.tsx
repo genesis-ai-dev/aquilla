@@ -506,6 +506,31 @@ const WRAPPING_DOWNLOAD_BUTTON = "h-auto w-full items-start justify-center py-1.
 /** `wrap-anywhere`, so a name with no spaces still breaks instead of overflowing. */
 const WRAPPING_DOWNLOAD_LABEL = "min-w-0 whitespace-normal wrap-anywhere"
 
+/**
+ * AQU-2488 / AQU-2489 (review, Nov 9): an audio export refused by its file
+ * format, in plain words. Matched by name and code rather than by class, so
+ * the format module stays out of this dialog's bundle until an export runs.
+ */
+function audioFormatRefusal(e: unknown, t: ReturnType<typeof useT>, locale: string): string | null {
+  if (!e || typeof e !== "object") return null
+  const err = e as { name?: string; code?: string; seconds?: number; maxSeconds?: number; formatName?: string }
+  const hours = (s: number) => formatNumber(s / 3600, locale, { maximumFractionDigits: 1 })
+  if (err.name === "ExportTooLongError" && err.seconds != null && err.maxSeconds != null) {
+    return t("importExport.status.audioTooLong", { hours: hours(err.seconds), maxHours: hours(err.maxSeconds), format: err.formatName ?? "" })
+  }
+  if (err.name !== "AudioFormatError") return null
+  switch (err.code) {
+    case "cannot-write":
+      return t("importExport.status.audioCannotWrite", { format: err.formatName ?? "M4A" })
+    case "write-failed":
+      return t("importExport.status.audioWriteFailed")
+    case "encode-failed":
+      return t("importExport.status.audioEncodeFailed")
+    default:
+      return null
+  }
+}
+
 function idmlBlob(bytes: Uint8Array, type: string): Blob {
   return new Blob(
     [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
@@ -2056,7 +2081,7 @@ export function ExportDialog({
           durationMs: performance.now() - idmlTelemetryStartedAt,
         }))
       }
-      const msg = (e as Error).message || t("importExport.status.exportFailed")
+      const msg = audioFormatRefusal(e, t, locale) ?? ((e as Error).message || t("importExport.status.exportFailed"))
       setStatus({ kind: "error", msg })
       // Never leave a spinning toast behind: this catch covers the whole run,
       // including the long audio export, and an orphaned loading toast sits

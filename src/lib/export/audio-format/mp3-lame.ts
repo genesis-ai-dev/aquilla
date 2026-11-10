@@ -47,8 +47,15 @@ interface LoadedLame {
 let loading: Promise<LoadedLame> | null = null
 
 async function load(): Promise<LoadedLame> {
-  const [wrapper, wasm] = await Promise.all([
-    import("wasm-media-encoders"),
+  const [createEncoder, wasm] = await Promise.all([
+    // Taken apart right here, in this exact shape, on purpose: it is what
+    // lets the bundler keep ONLY `createEncoder`. The package's main file
+    // also carries the encoder (and an Ogg one) inlined as base64 text for
+    // its own convenience functions; a plain `import()` brings that along,
+    // which puts a second copy of LAME inside the app's JavaScript (measured
+    // in a production build with the repo's Vite 8.3.5, Nov 9: a 784 KB
+    // chunk; in this shape, 5 KB and no LAME in it).
+    import("wasm-media-encoders").then(({ createEncoder }) => createEncoder),
     // The package's map names this file `./wasm/mp3`; its `./wasm/mp3.wasm`
     // entry points at a file that does not exist (a typo in 0.7.0).
     import("wasm-media-encoders/wasm/mp3?url"),
@@ -61,7 +68,7 @@ async function load(): Promise<LoadedLame> {
   const response = await fetch(wasm.default)
   if (!response.ok) throw new Error(`the MP3 encoder's file could not be fetched (HTTP ${response.status})`)
   const module = await WebAssembly.compile(await response.arrayBuffer())
-  return { createEncoder: wrapper.createEncoder, module }
+  return { createEncoder, module }
 }
 
 /**

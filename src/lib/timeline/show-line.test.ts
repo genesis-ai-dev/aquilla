@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { emptyLineMarkers } from "./line-markers"
 import { layOutProgramme } from "./programme"
-import { planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
+import { hideLineResets, planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
 
 const MUSIC = "0b9b2d44-1f5e-7f11-9d0e-3c6a2b8d4e10"
 const VOICE = "01a17e67-ef58-74f7-a093-be935876197b"
@@ -356,5 +356,53 @@ describe("showLineInputFor — the lines, as the timeline lays them out", () => 
     const input = showLineInputFor({ cellId: "l3", timing: "dubbing", fileLines: film(10), heardLines: [], book: null, mayRetime })
     expect(input.lines.map((c) => c.id)).toEqual(["l1", "l2", "l3", "l4", "l5"])
     expect(planShowLine(input)).toEqual({ kind: "show", why: "noneAllowed" })
+  })
+})
+
+// AQU-2503 (DECISIONS 9): hiding the line the next line comes in over would
+// make it come in over the line before instead. So Hide puts the next line's
+// takes back on their own start — the whole line, as one, so everything on it
+// keeps its place against the line's start — in the same Undo step.
+describe("hideLineResets — Hide puts the next line back on its own start", () => {
+  const shownLines = (l3: Take[] = [{ ms: 4_000 }], l4: Take[] = [{ ms: 4_000 }]) => drawn(l3, l4).map((c) => ({ ...c, hidden: false }) as CellData)
+  const hideAndLayOut = (lines: CellData[], moves: ShowTakeMove[]) => {
+    const placed = lines.map((cell) => {
+      let out: CellData = cell.id === "l3" ? { ...cell, hidden: true } : cell
+      for (const m of moves.filter((x) => x.cellId === cell.id)) {
+        out = { ...out, attachments: { ...out.attachments, [m.audioId]: { ...out.attachments![m.audioId], recordingsOffsetMs: m.after.recordingsOffsetMs ?? undefined } } } as CellData
+      }
+      return out
+    })
+    return layOutProgramme(placed, TRACKS).programme
+  }
+
+  it("after Bring it back without room: every take of line 4 goes back by the pull, exactly as before", () => {
+    const lines = shownLines([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: -4_000 }, { ms: 2_000, targetOffsetMs: 500, recordingsOffsetMs: -3_500, slot: MUSIC }])
+    const moves = hideLineResets({ cellId: "l3", lines, tracks: TRACKS })
+    expect(moves.map((m) => [m.audioId, m.before.recordingsOffsetMs, m.after.recordingsOffsetMs])).toEqual([
+      [takeId("l4"), -4_000, 0],
+      [takeId("l4", MUSIC), -3_500, 500],
+    ])
+    const prog = hideAndLayOut(lines, moves)
+    // Line 4 starts on its own start, at the end of line 2 — not over it.
+    expect(starts(prog)).toEqual([["l1", 0], ["l2", 4], ["l4", 8], ["l5", 12]])
+    expect(prog.byCellId.get("l2")!.slotLenSec).toBe(4)
+  })
+
+  it("a take dragged over it by hand: the line goes back as one, its music keeping its place against the line's start", () => {
+    const lines = shownLines([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: -1_000 }, { ms: 2_000, targetOffsetMs: 500, slot: MUSIC }])
+    const moves = hideLineResets({ cellId: "l3", lines, tracks: TRACKS })
+    expect(moves.map((m) => [m.audioId, m.after.recordingsOffsetMs])).toEqual([[takeId("l4"), 0], [takeId("l4", MUSIC), 1_500]])
+  })
+
+  it("nothing when the next line does not come in over it", () => {
+    expect(hideLineResets({ cellId: "l3", lines: shownLines(), tracks: TRACKS })).toEqual([])
+    // Over an unrecorded line a pull-back reads as none: nothing came in over it.
+    expect(hideLineResets({ cellId: "l3", lines: shownLines([], [{ ms: 4_000, recordingsOffsetMs: -2_000 }]), tracks: TRACKS })).toEqual([])
+  })
+
+  it("nothing for the last line, or a line not laid out", () => {
+    expect(hideLineResets({ cellId: "l5", lines: shownLines(), tracks: TRACKS })).toEqual([])
+    expect(hideLineResets({ cellId: "nope", lines: shownLines(), tracks: TRACKS })).toEqual([])
   })
 })

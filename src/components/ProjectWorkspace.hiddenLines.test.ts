@@ -83,7 +83,15 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   }
 
   it("Show cell asks first; Hide does not", () => {
-    has("setCellHiddenRef.current = (cellId, hidden, opts) => { if (hidden) void handleSetCellHidden(cellId, true) else requestShowCellRef.current(cellId, opts) }")
+    has("setCellHiddenRef.current = (cellId, hidden, opts) => { if (hidden) hideCellRef.current(cellId) else requestShowCellRef.current(cellId, opts) }")
+  })
+
+  it("Hide puts the next line back on its own start, following the recordings, in the same Undo step (DECISIONS 9)", () => {
+    const hide = squash(source.slice(source.indexOf("hideCellRef.current = (cellId) => {"), source.indexOf("requestShowCellRef.current = (cellId, opts) => {")))
+    expect(hide).toContain('const places = timingMode === "audioFirst" ? hideLineResets({')
+    expect(hide).toContain("fileLines: mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current)")
+    expect(hide).toContain("if (places.length === 0) { void handleSetCellHidden(cellId, true) return }")
+    expect(hide).toContain("void hideLineWithResets({")
   })
 
   it("plans from the lines read on demand, so the window opens from the Text view with no timeline on screen", () => {

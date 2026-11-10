@@ -26,7 +26,7 @@ import type { LineRoomStepData } from "./line-room-steps"
 import type { RowHiddenData, RowRetimeData } from "./row-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
-import type { ShowLineWrites } from "@/lib/timeline/show-line"
+import type { ShowLineWrites, ShowTakeMove } from "@/lib/timeline/show-line"
 
 export interface ShowLineWriter {
   /** A line's stored room now, in ms (null: none); undefined when it is gone. */
@@ -38,6 +38,13 @@ export interface ShowLineWriter {
   applyRetime(cellId: string, startSec: number, endSec: number): Promise<unknown>
   /** Show the line. Resolves false when the server refused it. */
   show(cellId: string): Promise<boolean>
+}
+
+/** What hiding a line writes besides the Hide (DECISIONS 9). */
+export interface HideLineWriter {
+  applyPlace(cellId: string, audioId: string, place: StoredTakePlace): Promise<void>
+  /** Hide the line. Resolves false when the server refused it. */
+  hide(cellId: string): Promise<boolean>
 }
 
 /** Whether a choice writes anything besides the Show. */
@@ -111,6 +118,53 @@ export async function showLineWithWrites(
     // Handed out unwaited: the group closes with its steps, and the writes
     // finish after it.
     return { done: Promise.all([...started, showing]).then(() => showing) }
+  }, { alwaysGroup: true })
+  return done
+}
+
+/**
+ * AQU-2503 (DECISIONS 9): hiding the line the next line comes in over puts
+ * the next line back on its own start (lib/timeline/show-line,
+ * `hideLineResets`), in the SAME Undo step as the Hide. Recorded with the
+ * places first and the Hide last, so Undo shows the line again (directly —
+ * never the window, DECISIONS 7) and then pulls the next line back over it,
+ * as it was.
+ */
+export async function hideLineWithResets(
+  w: HideLineWriter,
+  args: { cellId: string; places: readonly ShowTakeMove[]; fileId: string | null; fileName?: string | null },
+): Promise<boolean> {
+  const { cellId, places, fileId } = args
+  const fileName = args.fileName ?? null
+  const { done } = await withGroup({ labelKey: "editor.history.stepHideRow", fileId, fileName }, async () => {
+    const started: Promise<unknown>[] = []
+    for (const p of places) {
+      recordStep<TakePlaceData>({
+        kind: "take.place",
+        data: {
+          cellId: p.cellId,
+          audioId: p.audioId,
+          before: p.before.targetOffsetMs,
+          after: p.after.targetOffsetMs,
+          recordingsBefore: p.before.recordingsOffsetMs,
+          recordingsAfter: p.after.recordingsOffsetMs,
+        },
+        labelKey: "editor.history.stepMove",
+        fileId,
+        fileName,
+      })
+      started.push(w.applyPlace(p.cellId, p.audioId, p.after))
+    }
+    let settleHide: (ok: boolean) => void = () => {}
+    const hideDone = new Promise<boolean>((resolve) => { settleHide = resolve })
+    recordStep<RowHiddenData>(
+      { kind: "row.hidden", data: { cellId, hidden: true }, labelKey: "editor.history.stepHideRow", fileId, fileName },
+      undefined,
+      { pending: hideDone },
+    )
+    const hiding = w.hide(cellId).catch(() => false)
+    void hiding.then(settleHide)
+    return { done: Promise.all([...started, hiding]).then(() => hiding) }
   }, { alwaysGroup: true })
   return done
 }

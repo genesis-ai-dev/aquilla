@@ -8,7 +8,7 @@ import { clearHistoryStoreForTests } from "./history-store"
 import { lineRoomStepHandlers } from "./line-room-steps"
 import { rowStepHandlers, type RowTiming } from "./row-steps"
 import { takeStepHandlers, type StoredTakePlace } from "./take-steps"
-import { showLineWithWrites, showWritesAnything, type ShowLineWriter } from "./show-line-steps"
+import { hideLineWithResets, showLineWithWrites, showWritesAnything, type ShowLineWriter } from "./show-line-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { ShowLineWrites } from "@/lib/timeline/show-line"
 
@@ -150,5 +150,36 @@ describe("showLineWithWrites", () => {
     world.log = []
     await undoLast()
     expect(world.log).not.toContain("hide l3")
+  })
+})
+
+// AQU-2503 (DECISIONS 9): Hide puts the next line back on its own start, in the
+// same Undo step.
+describe("hideLineWithResets", () => {
+  const pulled = { cellId: "l4", audioId: "t4", before: { targetOffsetMs: null, recordingsOffsetMs: -4000 }, after: { targetOffsetMs: null, recordingsOffsetMs: 0 } }
+  const hider = () => ({
+    applyPlace: writer().applyPlace,
+    hide: async (cellId: string) => { world.log.push(`hide ${cellId}`); world.hidden.set(cellId, true); return true },
+  })
+
+  beforeEach(() => {
+    world.hidden.set("l3", false)
+    world.places.set(key("l4", "t4"), { targetOffsetMs: null, recordingsOffsetMs: -4000 })
+  })
+
+  it("hides the line and puts the next line back, as one Undo step named as a hide", async () => {
+    await hideLineWithResets(hider(), { cellId: "l3", places: [pulled], fileId: "f1" })
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(0)
+    expect(historyView().undoSteps).toHaveLength(1)
+    expect(historyView().nextUndo?.labelKey).toBe("editor.history.stepHideRow")
+  })
+
+  it("Undo shows the line again, directly, then pulls the next line back over it", async () => {
+    await hideLineWithResets(hider(), { cellId: "l3", places: [pulled], fileId: "f1" })
+    world.log = []
+    await undoLast()
+    expect(world.log).toEqual(["show l3", "place l4=-4000"])
+    expect(world.hidden.get("l3")).toBe(false)
   })
 })

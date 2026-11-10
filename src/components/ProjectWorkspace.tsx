@@ -475,8 +475,8 @@ import { LIVING_MEMORY_ICON } from "./LivingMemoryButton"
 import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
-import { planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
-import { showLineWithWrites, showWritesAnything } from "@/lib/history/show-line-steps"
+import { hideLineResets, planShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
+import { hideLineWithResets, showLineWithWrites, showWritesAnything } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
 import { ImportAudioVttDialog } from "./timeline/ImportAudioVttDialog"
@@ -10583,6 +10583,9 @@ export function ProjectWorkspace() {
   // AQU-2503: "Show cell" goes through the window (see `requestShowCellRef`
   // below, where the lines it plans from are in scope).
   const requestShowCellRef = useRef<(cellId: string, opts?: { ask?: boolean }) => void>(() => {})
+  // AQU-2503 (DECISIONS 9): …and "Hide cell" puts the next line back on its
+  // own start when it came in over this one (see `hideCellRef` below).
+  const hideCellRef = useRef<(cellId: string) => void>(() => {})
 
   /**
    * Take a maintainer to the switch that locks timings, rather than flipping
@@ -13836,7 +13839,7 @@ export function ProjectWorkspace() {
   // asks first (`requestShowCell`); the extension API passes `ask: false` and
   // shows with the default.
   setCellHiddenRef.current = (cellId, hidden, opts) => {
-    if (hidden) void handleSetCellHidden(cellId, true)
+    if (hidden) hideCellRef.current(cellId)
     else requestShowCellRef.current(cellId, opts)
   }
 
@@ -16032,18 +16035,20 @@ export function ProjectWorkspace() {
     const index = getActiveCells().findIndex((c) => c.id === cellId)
     return showLineNameFor(cell, lineNumberFor(cellId), index + 1)
   }
+  // Following the recordings a file with a cue file is laid out from its
+  // heard lines — the subtitle is never among them; a book, chapter by chapter.
+  const showLineHeardLines = () => (audioCueSibling ? (audioCueCellsAll ?? []) : null)
+  const showLineBook = () => (activeFileTimeOrdered
+    ? null
+    : { chapters: timelineChaptersOf(cellStore.getNavigationIndex()), countStructural: countStructuralCells })
   const planShowCell = (cellId: string): ShowLinePlan => {
     const fileLines = mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current)
     return planShowLine(showLineInputFor({
       cellId,
       timing: timingMode,
       fileLines,
-      // Following the recordings a file with a cue file is laid out from its
-      // heard lines — the subtitle is never among them.
-      heardLines: audioCueSibling ? (audioCueCellsAll ?? []) : null,
-      book: activeFileTimeOrdered
-        ? null
-        : { chapters: timelineChaptersOf(cellStore.getNavigationIndex()), countStructural: countStructuralCells },
+      heardLines: showLineHeardLines(),
+      book: showLineBook(),
       tracks: programmeTracks,
       // Locked timings: only what applyRetimeSubtitle would let through.
       mayRetime: (id) => {
@@ -16064,6 +16069,31 @@ export function ProjectWorkspace() {
       applyRetime: (id, startSec, endSec) => applyRetimeSubtitle(id, startSec, endSec),
       show: (id) => applyCellHidden(id, false),
     }, { cellId, writes: choice.writes, fileId: activeFileId ?? null, fileName: activeFileNameRef.current })
+  }
+  // DECISIONS 9: following the recordings, hiding the line the next line
+  // comes in over puts the next line back on its own start, in the same Undo
+  // step as the Hide; otherwise the Hide is today's plain step.
+  hideCellRef.current = (cellId) => {
+    const places = timingMode === "audioFirst"
+      ? hideLineResets({
+          cellId,
+          lines: recordingsRunFor({
+            cellId,
+            fileLines: mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current),
+            heardLines: showLineHeardLines(),
+            book: showLineBook(),
+          }),
+          tracks: programmeTracks,
+        })
+      : []
+    if (places.length === 0) {
+      void handleSetCellHidden(cellId, true)
+      return
+    }
+    void hideLineWithResets({
+      applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
+      hide: (id) => applyCellHidden(id, true),
+    }, { cellId, places, fileId: activeFileId ?? null, fileName: activeFileNameRef.current })
   }
   requestShowCellRef.current = (cellId, opts) => {
     const plan = planShowCell(cellId)

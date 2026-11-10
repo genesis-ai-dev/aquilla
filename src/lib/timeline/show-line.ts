@@ -198,15 +198,30 @@ export function showLineInputFor(args: {
 }): ShowLineInput {
   const { cellId, timing, fileLines, heardLines, book, tracks, mayRetime } = args
   if (timing !== "audioFirst") return { cellId, timing, lines: fileLines, ...(mayRetime ? { mayRetime } : {}) }
-  if (heardLines) return { cellId, timing, lines: heardLines, tracks }
-  if (book) {
-    // The line's chapter as the timeline draws it, the line in it as it will
-    // be once shown, then hidden again for the planner.
-    const chapter = chapterOfCell(book.chapters, cellId)
-    const run = sequenceTimelineCells(shown(fileLines, cellId), chapter, book.countStructural)
-    return { cellId, timing, lines: run.map((c) => (c.id === cellId ? ({ ...c, hidden: true } as CellData) : c)), tracks }
-  }
-  return { cellId, timing, lines: fileLines, tracks }
+  return { cellId, timing, lines: recordingsRunFor({ cellId, fileLines, heardLines, book }), tracks }
+}
+
+/**
+ * The run a line is laid out in following the recordings, as the timeline
+ * lays it out — the line in it as it is stored (hidden or not): a file with a
+ * cue file, its heard lines; a book, the line's chapter, headings following
+ * "Count headings as translatable content"; any other file, all of it.
+ */
+export function recordingsRunFor(args: {
+  cellId: string
+  fileLines: readonly CellData[]
+  heardLines: readonly CellData[] | null
+  book: { chapters: readonly TimelineChapter[]; countStructural: boolean } | null
+}): CellData[] {
+  const { cellId, fileLines, heardLines, book } = args
+  if (heardLines) return [...heardLines]
+  if (!book) return [...fileLines]
+  // The line's chapter as the timeline draws it, with the line in it as it
+  // would be shown, then as it is stored.
+  const stored = fileLines.find((c) => c.id === cellId)
+  const chapter = chapterOfCell(book.chapters, cellId)
+  return sequenceTimelineCells(shown(fileLines, cellId), chapter, book.countStructural)
+    .map((c) => (c.id === cellId && stored ? stored : c))
 }
 
 export function planShowLine(input: ShowLineInput): ShowLinePlan {
@@ -368,6 +383,58 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
     }
   }
   return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: [makeRoom, withoutRoom] }
+}
+
+/**
+ * AQU-2503 (DECISIONS 9): HIDE PUTS THE NEXT LINE BACK ON ITS OWN START. When
+ * the line being hidden is the one the next line comes in over (a take dragged
+ * earlier over it, or "Bring it back without room"), hiding it would leave the
+ * next line coming in over the line before instead, up to that take's start —
+ * an overlap nobody made. So the next line goes back onto its own start: its
+ * takes on the tracks that set line lengths so the earliest starts on the
+ * line, and every take and piece of it, on every track, by the same amount,
+ * so each keeps its place against the line's start (and "without room"
+ * followed by Hide puts every place back as it was). Following the recordings
+ * only; `lines` is the run as laid out now, the line still shown. Empty when
+ * nothing comes in over it — over a line with no take a pull-back reads as
+ * none (AQU-2432).
+ */
+export function hideLineResets(args: {
+  cellId: string
+  lines: readonly CellData[]
+  tracks?: ShowLineInput["tracks"]
+}): ShowTakeMove[] {
+  const { cellId, lines, tracks } = args
+  const laid = layOutProgramme(lines, tracks)
+  const at = slotIndex(laid.programme, cellId)
+  const next = at >= 0 ? laid.programme.slots[at + 1] : undefined
+  if (!next || !((next.pulledBackSec ?? 0) > 0)) return []
+  const cell = laid.lines.find((c) => c.id === next.cellId)
+  if (!cell) return []
+  const layers = new Set(tracks?.layerTrackSlots ?? [])
+  // How far before its own start the line's earliest take was put.
+  let pullMs = 0
+  for (const track of tracksOf(cell, tracks)) {
+    if (track != null && layers.has(track)) continue
+    const first = resolveTargetPieces(cell, track ?? undefined)[0]
+    if (first) pullMs = Math.max(pullMs, -recordingsPlaceMs(cell, first.audioId, laid.untimed))
+  }
+  if (pullMs <= 0) return []
+  const out: ShowTakeMove[] = []
+  for (const track of tracksOf(cell, tracks)) {
+    for (const piece of resolveTargetPieces(cell, track ?? undefined)) {
+      const att = cell.attachments?.[piece.audioId]
+      if (!att) continue
+      const targetOffsetMs = att.targetOffsetMs ?? null
+      out.push({
+        cellId: cell.id,
+        audioId: piece.audioId,
+        before: { targetOffsetMs, recordingsOffsetMs: att.recordingsOffsetMs ?? null },
+        after: { targetOffsetMs, recordingsOffsetMs: recordingsPlaceMs(cell, piece.audioId, laid.untimed) + pullMs },
+      })
+    }
+  }
+  return out
 }
 
 // ── Following the source ─────────────────────────────────────────────────────

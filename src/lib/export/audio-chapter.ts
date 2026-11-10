@@ -229,6 +229,9 @@ export interface ExportChapterArgs {
   /** E6: keep lines with nothing to play as silence (following the recordings). */
   keepSilentLines?: boolean
   characterOf?: (cell: CellData) => AsHeardCharacter
+  /** Following the source: how long the file's clock runs (a film's length),
+   *  so the mix lasts the film's whole length (AQU-2488, Sam, Nov 9). */
+  clockLengthSec?: number | null
   /** Only approved recordings: the others are silence, so the timing holds. */
   onlyApproved?: boolean
   approvalsNeeded?: number
@@ -263,6 +266,7 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
       cells: args.cells, timing: args.timing, tracks,
       exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
       characterOf: args.characterOf, onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
+      clockLengthSec: args.clockLengthSec,
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.format, onProgress: args.onProgress,
     },

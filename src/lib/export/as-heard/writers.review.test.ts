@@ -496,6 +496,17 @@ describe("finding 13: every name unpacks on Windows and macOS, in its own script
   })
 })
 
+describe("a film episode runs the film's whole length", () => {
+  it("following its source, its Mix lasts the film, not to its last line", async () => {
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 } })
+    const result = await exportAudioByChapter({
+      cells: [withTake(timedLine("a", 10, 11), { ms: 1000 })], timing: "source", tracks: [MAIN], projectId: "p1",
+      fetchBytes: audio.fetchBytes, decode: audio.decode, clockLengthSec: 30,
+    })
+    expect((await readWav(result.blob)).samples[0].length).toBe(30 * 48000)
+  })
+})
+
 describe("finding 3: Stems per character hold only the recordings about to be decoded", () => {
   it("40 lines alternating between two characters: the first stem never piles up the second's recordings", async () => {
     const cells: CellData[] = Array.from({ length: 40 }, (_, i) => withTake(timedLine(`l${i}`, i * 2, i * 2 + 2), { ms: 1000 }))

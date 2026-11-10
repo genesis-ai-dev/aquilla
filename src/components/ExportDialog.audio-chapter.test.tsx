@@ -168,6 +168,32 @@ describe("chapter audio export (AQU-1201)", () => {
     expect(mockDownload).toHaveBeenCalledWith((await mockByCharacter.mock.results[0].value).blob, expect.stringMatching(/audio-by-character\.zip$/), analytics)
   })
 
+  // AQU-2488 (Sam, Nov 9): a film episode's Mix and Stems run the film's full
+  // length when the file follows its source, not to its last line.
+  it("hands the film's length to By character and By chapter when the file follows its source", async () => {
+    const { unmount } = render(<ExportDialog {...BASE} timingMode="dubbing" filmLengthSec={1800} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by character"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(1))
+    expect(mockByCharacter).toHaveBeenCalledWith(expect.objectContaining({ clockLengthSec: 1800 }))
+    unmount()
+    const again = render(<ExportDialog {...BASE} timingMode="dubbing" filmLengthSec={1800} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Chapter audio"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockChapter).toHaveBeenCalledTimes(1))
+    expect(mockChapter).toHaveBeenCalledWith(expect.objectContaining({ clockLengthSec: 1800 }))
+    again.unmount()
+    // Following its recordings the film is not the clock.
+    render(<ExportDialog {...BASE} timingMode="audioFirst" filmLengthSec={1800} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by character"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(2))
+    expect(mockByCharacter.mock.calls[1][0].clockLengthSec ?? null).toBeNull()
+  })
+
   it("still exports by-line without going through the stitcher", async () => {
     render(<ExportDialog {...BASE} />)
     fireEvent.click(screen.getByText("Export to another format"))

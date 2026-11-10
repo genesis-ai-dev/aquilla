@@ -20115,6 +20115,9 @@ export function ProjectWorkspace() {
           // AQU-2488 (Sam, Nov 9): an export is what Play plays, in the file's
           // own Timing choice.
           timingMode={timingMode}
+          // AQU-2488 (Sam, Nov 9): following its source a film episode's Mix
+          // and Stems run the film's full length.
+          filmLengthSec={videoDurationForTable}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their

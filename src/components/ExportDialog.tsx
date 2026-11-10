@@ -441,6 +441,12 @@ interface ExportDialogProps {
    * Follows source, the default a file starts on.
    */
   timingMode?: AudioTimingMode
+  /**
+   * AQU-2488 (Sam, Nov 9): the linked film's length, in seconds, when the
+   * file has one. Following its source, the file's clock is the film's, so a
+   * Mix and its Stems run the film's full length, not to the last line.
+   */
+  filmLengthSec?: number | null
   getToken: (fileId: string) => Promise<string | null>
   /** Organization identifier used for internal/beta rollout allowlists. */
   orgId?: string
@@ -578,6 +584,7 @@ export function ExportDialog({
   targetLang = "",
   ttsSettings,
   timingMode,
+  filmLengthSec,
   getToken,
   orgId,
   onRepairIdmlCopy,
@@ -877,6 +884,8 @@ export function ExportDialog({
   // exported, layers included; mute and hide are never read).
   const exportTiming = exportTimingOf(timingMode)
   const exportTracks = useMemo(() => asHeardTracks(timelineTracks), [timelineTracks])
+  // The film's length is the clock's, following the source only.
+  const exportClockSec = exportTiming === "source" && filmLengthSec != null && filmLengthSec > 0 ? filmLengthSec : null
 
   /**
    * Is this a DUBBING file?
@@ -1614,6 +1623,7 @@ export function ExportDialog({
           cells: audioLineCells,
           timing: exportTiming,
           tracks: exportTracks,
+          clockLengthSec: exportClockSec,
           ...audioApproval,
           resolveName: resolveCharacterName,
           settings: ttsSettings,
@@ -1775,6 +1785,7 @@ export function ExportDialog({
           cells: audioLineCells,
           timing: exportTiming,
           tracks: exportTracks,
+          clockLengthSec: exportClockSec,
           ...audioApproval,
           characterOf: asHeardCharacterOf(ttsSettings, resolveCharacterName),
           projectId,

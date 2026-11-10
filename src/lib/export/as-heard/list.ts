@@ -26,7 +26,7 @@
 import type { CellData } from "@/hooks/useCells"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { AudioTimingMode } from "@/lib/parsers/types"
-import { buildLayerSchedule } from "@/lib/audio/play-queue-layers"
+import { buildLayerSchedule, layersSoundIn } from "@/lib/audio/play-queue-layers"
 import { isGeneratedTake, resolveTargetPieces, sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
@@ -164,6 +164,10 @@ export interface AsHeardLine {
   startSec: number | null
   endSec: number | null
   sharedWith?: string
+  /** A hidden line that keeps its time in the export, because Play gives it
+   *  time: something from another line sounds over it, or (the original
+   *  ticked) its original plays. Its own takes never sound. */
+  hidden?: true
 }
 
 export interface AsHeardList {
@@ -183,6 +187,9 @@ export interface AsHeardList {
 
 /** Sounds closer together than this are the same moment (rounding). */
 const EPS_SEC = 1e-6
+/** The transport's HOLD_MIN_SEC: a rest this short is a clock's rounding,
+ *  not a stretch Play holds (lib/audio/play-queue). */
+const HOLD_MIN_SEC = 0.02
 
 /** The file's audio tracks as the list wants them, from its timeline tracks. */
 export function asHeardTracks(
@@ -363,6 +370,7 @@ export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
     startSec,
     endSec,
     ...(sharedWith ? { sharedWith } : {}),
+    ...(state !== "hidden" && startSec != null && isHiddenCell(cell) ? { hidden: true as const } : {}),
   })
 
   return args.timing === "recordings"
@@ -427,6 +435,10 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
   if (!played) return { timing: "recordings", clips: [], lines: notPlaced(), totalSec: 0, originSec: 0, unmeasured: s.unmeasured }
 
   const prog = played.programme
+  // Play's own schedule of the takes on every other track, and of the ends
+  // of main takes that ring on past their lines: what the transport fires,
+  // and what holds a line (`progSlotHolds`).
+  const schedule = buildLayerSchedule(prog, cells)
   const raws: RawClip[] = []
   for (const slot of prog.slots) {
     const cell = byId.get(slot.cellId)
@@ -454,15 +466,19 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
     }
     // E5: the original, on a line nobody recorded. Play plays it under a
     // recorded line too when both speakers are on; a delivery does not.
-    const recorded = slot.targetLenSec > 0 || Boolean(slot.layers?.some((l) => l.setsLength))
-    if (args.includeOriginal && slot.sourceWindow && !recorded && !played.hiddenCellIds.has(slot.cellId)) {
+    // AQU-2488 (review finding 3, Nov 9): a hidden line's takes never sound,
+    // so it counts as unrecorded, and Play plays its original (its slot keeps
+    // `sourceWindow`, clocked by it): the export does too, when it is ticked.
+    const hidden = played.hiddenCellIds.has(slot.cellId)
+    const recorded = !hidden && (slot.targetLenSec > 0 || Boolean(slot.layers?.some((l) => l.setsLength)))
+    if (args.includeOriginal && slot.sourceWindow && !recorded) {
       const src = sourceClipAudioForCell(cell)
       if (src?.url) raws.push({ cell, track: null, audioId: src.audioId, url: src.url, window: slot.sourceWindow, startSec: slot.startSec })
     }
   }
   // The takes on every other track, exactly as the transport schedules them.
   // Its `tail` entries are the ends of main takes already listed whole above.
-  for (const layer of buildLayerSchedule(prog, cells).layers) {
+  for (const layer of schedule.layers) {
     if (layer.tail) continue
     const track = trackBySlot.get(layer.slot)
     if (!track) continue
@@ -481,11 +497,31 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
   const spans = kept.map((r) => ({ start: r.startSec, end: r.startSec + (r.window.end - r.window.start) }))
   const maxLen = spans.reduce((m, sp) => Math.max(m, sp.end - sp.start), 0)
 
+  // AQU-2488 (review finding 3, Nov 9): HOW LONG PLAY GIVES A HIDDEN LINE.
+  // Its takes are taken out (`withoutHiddenTakes`), but Play does not always
+  // jump it: `progNextPlayable` plays any line with an original or with a
+  // take from another line sounding over it (`progSlotHolds`). Then its
+  // original plays for its own length, and the rest of the line is held only
+  // while something from another line still sounds there (`progLineEnded`);
+  // with no original it is held to its end under what sounds over it. Only a
+  // hidden line with neither is jumped.
+  // NOTE: Play may itself be wrong here against an earlier rule (Sam, Oct 29:
+  // following the recordings a hidden line is jumped). The export follows
+  // Play, and the proof runs Play: if Play changes, the proof makes this follow.
+  const hiddenLineSec = (slot: (typeof prog.slots)[number]): number => {
+    const lineEnd = slot.startSec + slot.slotLenSec
+    if (slot.sourceWindow) {
+      const sourceEnd = slot.startSec + slot.sourceLenSec
+      return lineEnd - sourceEnd > HOLD_MIN_SEC && layersSoundIn(schedule, sourceEnd, lineEnd) ? slot.slotLenSec : slot.sourceLenSec
+    }
+    return layersSoundIn(schedule, slot.startSec, lineEnd) ? slot.slotLenSec : 0
+  }
+
   // E6: a line with nothing to play is left out and the lines after it close
   // up — unless it is kept as silence of its timeline length. "Nothing to
   // play" is asked of the export itself, the way Play asks it of the file
   // (`slotHasNothingToPlay`): nothing of its own, and nothing from another
-  // line sounding over it. A hidden line is always stepped over, as in Play.
+  // line sounding over it.
   const lines: AsHeardLine[] = []
   const shiftByCell = new Map<string, number>()
   let removedSec = 0
@@ -494,22 +530,33 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
     const cell = byId.get(slot.cellId)
     if (!cell) continue
     const sharedWith = shared.get(cell.id)
+    // How much of the line's time the export keeps: all of it, or (a hidden
+    // line) what Play gives it, or none.
+    let keptSec = slot.slotLenSec
     let state: AsHeardLineState
-    if (played.hiddenCellIds.has(cell.id)) state = "hidden"
-    else if (!s.asked(cell.id)) state = "not-asked"
-    else if (soundsIn(spans, maxLen, slot.startSec, slot.startSec + slot.slotLenSec)) state = "plays"
+    if (!s.asked(cell.id)) state = "not-asked"
+    else if (played.hiddenCellIds.has(cell.id)) {
+      keptSec = hiddenLineSec(slot)
+      const heldUnder = keptSec > 0 && layersSoundIn(schedule, slot.startSec, slot.startSec + keptSec)
+      if (keptSec > 0 && soundsIn(spans, maxLen, slot.startSec, slot.startSec + keptSec)) state = "plays"
+      // Held in Play under a take from another line; or only its original
+      // plays there, which is out, so it is a line with nothing to play.
+      else if (heldUnder || (keptSec > 0 && args.keepSilentLines)) state = "silent"
+      else state = "hidden"
+    } else if (soundsIn(spans, maxLen, slot.startSec, slot.startSec + slot.slotLenSec)) state = "plays"
     else if (sharedWith && [...sharedWith.keys()].some((sl) => s.exported(sl))) state = "shared"
     else state = args.keepSilentLines ? "silent" : "left-out"
-    if (state === "plays" || state === "silent") {
-      const startSec = slot.startSec - removedSec
+    if (state !== "plays" && state !== "silent") keptSec = 0
+    const startSec = slot.startSec - removedSec
+    if (keptSec > 0) {
       shiftByCell.set(cell.id, removedSec)
-      lines.push(s.lineOf(cell, state, startSec, startSec + slot.slotLenSec))
-      endSec = Math.max(endSec, startSec + slot.slotLenSec)
+      lines.push(s.lineOf(cell, state, startSec, startSec + keptSec))
+      endSec = Math.max(endSec, startSec + keptSec)
     } else {
-      removedSec += slot.slotLenSec
       const first = state === "shared" ? [...sharedWith!.values()][0] : undefined
       lines.push(s.lineOf(cell, state, null, null, first))
     }
+    removedSec += slot.slotLenSec - keptSec
   }
   // A clip moves with its own line.
   const clips = kept
@@ -542,9 +589,14 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
 
   const raws: RawClip[] = []
   for (const cell of timed) {
-    if (isHiddenCell(cell) || !s.asked(cell.id)) continue
+    if (!s.asked(cell.id)) continue
+    // AQU-2488 (review finding 3, Nov 9): a hidden line's takes never sound,
+    // but the recording under it plays on (`masterAudioForCell`): with the
+    // original ticked, its section of it is in the export, as on any line
+    // nobody recorded.
+    const hidden = isHiddenCell(cell)
     let recorded = false
-    for (const track of tracks) {
+    for (const track of hidden ? [] : tracks) {
       const pieces = resolveTargetPieces(cell, slotArg(track.slot))
       if (pieces.length > 0 && !track.layer) recorded = true
       if (!s.exported(track.slot) || shared.get(cell.id)?.has(track.slot)) continue
@@ -594,7 +646,7 @@ function followingSource(args: AsHeardArgs, shown: readonly CellData[], s: Share
   const lines: AsHeardLine[] = []
   let endSec = 0
   for (const cell of timed) {
-    if (isHiddenCell(cell)) {
+    if (isHiddenCell(cell) && !(s.asked(cell.id) && clips.some((c) => c.original && c.cellId === cell.id))) {
       lines.push(s.lineOf(cell, "hidden", null, null))
       continue
     }

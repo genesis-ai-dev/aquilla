@@ -632,6 +632,12 @@ describe("the list against Play, following the source under the file's imported 
     expect(list.clips.map((c) => c.cellId)).not.toContain("c")
   })
 
+  it("a hidden line's original, ticked, is the recording Play plays on under it", async () => {
+    const cells = sermon().map((c) => (c.id === "c" ? ({ ...c, hidden: true } as CellData) : c))
+    const list = await proveForReal(cells, [MAIN], { includeOriginal: true }, { driver: "recording", sourceSec: 18 })
+    expect(list.clips.filter((c) => c.original).map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["b", 3, 6], ["c", 6, 9], ["f", 16, 18]])
+  })
+
   it("only approved: a take short of approval is marked, at the place Play plays it", async () => {
     const list = await proveForReal(sermon(), [MAIN], { onlyApproved: true }, { driver: "recording", sourceSec: 18 })
     expect(list.clips.map((c) => [c.cellId, c.withheld ?? false])).toEqual([["a", false], ["c", true], ["d", true], ["e", true], ["e", true]])
@@ -735,6 +741,49 @@ describe("the list against Play, following the recordings", () => {
     const cells = [withTake(bookLine("v1"), { ms: 2000 }), withTake(bookLine("v2", { hidden: true } as Partial<CellData>), { ms: 3000 }), withTake(bookLine("v3"), { ms: 1000 })]
     const list = await proveForReal(cells, [MAIN], {}, { driver: "programme" })
     expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v3", 2]])
+  })
+
+  // AQU-2488 (review finding 3, Nov 9): the export holds a hidden line's time
+  // exactly where Play does. NOTE: Play may itself be wrong here against an
+  // earlier rule (Sam, Oct 29: following the recordings a hidden line is
+  // jumped) — it jumps one only when nothing else sounds in it. If Play is
+  // changed to jump them always, these runs fail until the list follows it.
+  it("a hidden line under music from the line before it is held, as Play holds it", async () => {
+    const cells = [
+      withTake(withTake(bookLine("v1"), { ms: 2000 }), { ms: 20000, slot: MUSIC.slot }),
+      withTake(bookLine("v2", { hidden: true } as Partial<CellData>), { ms: 3000 }),
+      withTake(bookLine("v3"), { ms: 2000 }),
+    ]
+    const list = await proveForReal(cells, [MAIN, MUSIC], {}, { driver: "programme" })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v1", 0], ["v3", 5]])
+    expect(list.lines.find((l) => l.cellId === "v2")).toMatchObject({ state: "plays", hidden: true, startSec: 2, endSec: 5 })
+  })
+
+  it("a hidden line pulled back over the take before it is held under that take's end, as Play holds it", async () => {
+    const cells = [
+      withTake(bookLine("v1"), { ms: 3000 }),
+      withTake(bookLine("v2", { hidden: true } as Partial<CellData>), { ms: 2000, recordingsOffsetMs: -1000 }),
+      withTake(bookLine("v3"), { ms: 1000 }),
+    ]
+    await proveForReal(cells, [MAIN], {}, { driver: "programme" })
+  })
+
+  const hiddenSection = () => [
+    withTake(sectionLine("a", 0, 3), { ms: 2000 }),
+    withTake(sectionLine("b", 3, 6, { hidden: true } as Partial<CellData>), { ms: 4000 }),
+    withTake(sectionLine("c", 6, 9), { ms: 1000 }),
+  ]
+
+  it("a hidden line's original, ticked, plays where Play plays it, for as long", async () => {
+    const list = await proveForReal(hiddenSection(), [MAIN], { includeOriginal: true }, { driver: "programme", sourceSec: 9 })
+    expect(list.clips.map((c) => [c.cellId, Boolean(c.original), c.startSec, c.endSec])).toEqual([
+      ["a", false, 0, 2], ["b", true, 2, 5], ["c", false, 5, 6],
+    ])
+  })
+
+  it("…and with the original out, kept as silence, it holds the time Play gives it", async () => {
+    const list = await proveForReal(hiddenSection(), [MAIN], { keepSilentLines: true }, { driver: "programme", sourceSec: 9 })
+    expect(list.lines.find((l) => l.cellId === "b")).toMatchObject({ state: "silent", hidden: true, startSec: 2, endSec: 5 })
   })
 
   const importedRecording = () => [

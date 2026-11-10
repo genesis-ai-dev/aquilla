@@ -164,6 +164,9 @@ let graph: Graph | null = null
 let masterVolume = 1
 const trackDb = new Map<string, number>()
 const routes = new WeakMap<HTMLMediaElement, Route>()
+/** AQU-2471 (review, Nov 9): players sent straight to the output only because
+ *  the context was asleep when they were wired, and where they would go. */
+const routeLater = new WeakMap<HTMLMediaElement, { trackKey: string; level: ClipLevel | null }>()
 
 function ensureGraph(): Graph | null {
   const ctx = getOutputContext()
@@ -301,6 +304,9 @@ export function mixElement(
   if (!g || typeof g.ctx.createMediaElementSource !== "function") return false
   if (opts?.unlessAsleep && g.ctx.state !== "running") {
     if (typeof g.ctx.resume === "function") void g.ctx.resume().catch(() => { /* needs a tap: it plays direct meanwhile */ })
+    // AQU-2471 (review, Nov 9): direct only because the context is asleep — it
+    // goes into the mixer at its next pause once the context runs (`mixIfAwake`).
+    routeLater.set(el, { trackKey, level })
     return false
   }
   let source: MediaElementAudioSourceNode
@@ -440,6 +446,7 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainV
   if (routes.has(el)) return
   const main = Math.max(0, Math.min(1, mainVolume))
   if (!level) {
+    unmixed.delete(el)
     el.volume = main
     return
   }
@@ -453,10 +460,13 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainV
   const u: Unmixed = { level, main, timer: null }
   unmixed.set(el, u)
   const apply = () => {
+    // (Review, Nov 9): moved into the mixer since (`mixIfAwake`): its take
+    // gain carries the level now, and the player stays at 1.
+    if (unmixed.get(el) !== u) return
     el.volume = unmixedVolumeNow(el, u)
     if (u.timer != null || el.paused || el.ended || !(u.level.fadeInSec > 0 || u.level.fadeOutSec > 0)) return
     u.timer = setInterval(() => {
-      if (el.paused || el.ended) {
+      if (el.paused || el.ended || unmixed.get(el) !== u) {
         if (u.timer != null) clearInterval(u.timer)
         u.timer = null
         return
@@ -468,6 +478,26 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainV
     for (const ev of ["play", "playing", "seeked", "timeupdate"]) el.addEventListener(ev, apply)
   }
   apply()
+}
+
+/**
+ * AQU-2471 (review, Nov 9): a player that went straight to the output only
+ * because the context was asleep when it was wired — a master can be a whole
+ * recording, so it must not stay outside the mixer for good — is moved into
+ * the mixer HERE: at a pause (the person's, or the one the transport makes
+ * between lines), once the context is running. Paused, the move can neither
+ * click nor jump in level; while it plays it is never moved. Its take's level
+ * goes onto its take gain and the player goes back to 1. True when it moved.
+ */
+export function mixIfAwake(el: HTMLMediaElement): boolean {
+  const later = routeLater.get(el)
+  if (!later || !el.paused) return false
+  if (!graph || graph.ctx.state !== "running") return false
+  routeLater.delete(el)
+  const u = unmixed.get(el)
+  if (u?.timer != null) clearInterval(u.timer)
+  unmixed.delete(el)
+  return mixElement(el, later.trackKey, later.level)
 }
 
 /** The `volume` an element takes for a main volume of `mainVolume`: 1 through

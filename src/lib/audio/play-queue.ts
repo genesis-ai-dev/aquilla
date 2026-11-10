@@ -25,7 +25,7 @@ import { audioMimeForExt } from "./mime"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
-import { clipLevelOf, elementVolume, isMixed, mixElement, mixerWakeWait, playUnmixed, setMixerVolume, wakeMixer } from "./mixer"
+import { clipLevelOf, elementVolume, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, wakeMixer } from "./mixer"
 import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { peekOutputContext } from "./output-context"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
@@ -657,6 +657,9 @@ function entryPlay(e: OverlayEntry): void {
 function entryPause(e: OverlayEntry): void {
   if (e.element) {
     e.element.pause()
+    // AQU-2471 (review, Nov 9): a player sent straight to the output while the
+    // context was asleep goes into the mixer here, paused, once it runs.
+    mixIfAwake(e.element)
     return
   }
   const memory = e.memory
@@ -851,7 +854,8 @@ export function setQueueRate(rate: number): void {
 export function setQueueVolume(vol: number): void {
   const v = Math.max(0, Math.min(1, vol))
   setMixerVolume(v)
-  if (currentAudio) currentAudio.volume = isMixed(currentAudio) ? 1 : v
+  // AQU-2471 (review, Nov 9): …and so does a master playing straight to the output.
+  if (currentAudio) currentAudio.volume = elementVolume(currentAudio, v)
   // AQU-2471 (browser pass, Nov 9): a player straight to the output carries
   // its take's own level on its volume too (wireOverlayElement).
   for (const e of overlayPool) if (e.element) e.element.volume = elementVolume(e.element, v)
@@ -862,12 +866,24 @@ export function setQueueVolume(vol: number): void {
  * AQU-2327: send a line's player through the app's one mixer, with its take's
  * volume and fades (cell.audio.gain). The source clip is mixed as recorded.
  * Unroutable elements (a cross-origin stream, no AudioContext) keep `volume`.
+ *
+ * AQU-2471 (review, Nov 9): the MASTER — a file's source recording, or a line's
+ * take playing as the master — gets the pool players' fallback (wireOverlay-
+ * Element). Wired into a mixer whose context was asleep and could not wake it
+ * said "playing", stayed at 0 s and nothing was heard: no takes fired off its
+ * clock, and the playhead stood still. It is only made once its caller has
+ * waited for a context that is waking (`mixerWakeWait`); if the context is
+ * still not running it plays straight to the output, with the main volume and
+ * its take's level on its own volume, and goes into the mixer at its next
+ * pause once the context runs (`mixIfAwake`, from its `onpause`).
  */
 function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url: string | null, slot?: string): void {
   const att = cell && url
     ? Object.values(cell.attachments ?? {}).find((a) => a.url === url && !a.isDeleted && a.role !== "source")
     : undefined
-  if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), clipLevelOf(att))) audio.volume = 1
+  const level = clipLevelOf(att)
+  if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), level, { unlessAsleep: true })) audio.volume = 1
+  else playUnmixed(audio, level, progress.volume)
 }
 
 // ── Per-cell audio resolution ───────────────────────────────────────────────
@@ -2342,6 +2358,16 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
     if (resolved.objectUrl) URL.revokeObjectURL(resolved.objectUrl)
     return "error"
   }
+  // AQU-2471 (review, Nov 9): a context that is waking is given its moment
+  // before the original's player is wired (mixLineElement).
+  const wake = mixerWakeWait(resolved.src)
+  if (wake) {
+    await wake
+    if (seq !== currentSeq) {
+      if (resolved.objectUrl) URL.revokeObjectURL(resolved.objectUrl)
+      return "error"
+    }
+  }
 
   const audio = new Audio(resolved.src)
   currentAudio = audio
@@ -2392,6 +2418,9 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   }
   audio.onpause = () => {
     if (seq !== currentSeq) return
+    // AQU-2471 (review, Nov 9): the safe moment to move a direct master into
+    // the mixer — this pause, or the one the transport makes between lines.
+    mixIfAwake(audio)
     if (progSuppressPause > 0) {
       progSuppressPause--
       return
@@ -4767,6 +4796,16 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     if (resolved.objectUrl) URL.revokeObjectURL(resolved.objectUrl)
     return
   }
+  // AQU-2471 (review, Nov 9): a context that is waking is given its moment
+  // before the master's player is wired (mixLineElement).
+  const wake = mixerWakeWait(resolved.src)
+  if (wake) {
+    await wake
+    if (seq !== currentSeq) {
+      if (resolved.objectUrl) URL.revokeObjectURL(resolved.objectUrl)
+      return
+    }
+  }
 
   const audio = new Audio(resolved.src)
   currentAudio = audio
@@ -4869,6 +4908,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   }
   audio.onpause = () => {
     if (seq !== currentSeq) return
+    mixIfAwake(audio) // AQU-2471 (review, Nov 9): see progOpenSource's onpause
     for (const e of [...overlayPool]) entryPause(e)
     clearDueTimer()
     clearTakeEdge()

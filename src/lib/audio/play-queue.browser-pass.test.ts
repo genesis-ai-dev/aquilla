@@ -11,6 +11,8 @@ import {
   __resetPlayerCeilingForTests,
   getDubDebugSnapshot,
   getQueueState,
+  pauseQueue,
+  resumeQueue,
   setExternalDubsPlaying,
   setQueueAudibility,
   setQueueLayerTrackSlots,
@@ -410,6 +412,89 @@ describe("a context that is waking is given a moment before a player goes straig
     setExternalDubsPlaying(false)
     setExternalDubsPlaying(true)
     expect(ctx.resumes).toBe(asked + 1)
+  })
+})
+
+// ── Review finding 2 ────────────────────────────────────────────────────────
+// Check 7b's fix was for the pool's players only. The MASTER — a file's source
+// recording, or a line's take playing as the master — was still wired into the
+// sleeping mixer: it said "playing", stayed at 0 s, every take fired off its
+// clock never fired, and the playhead did not move.
+
+describe("with the context asleep and unable to wake, the master is heard too (review finding 2)", () => {
+  const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
+  /** A section of an imported source recording (its bytes on the device) with its take. */
+  function section(id: string, start: number, end: number): CellData {
+    const audioId = `audio-${id}-1700000000-take`
+    lengths.set(audioId, 2)
+    return {
+      id, fileId: "f1", original: "", translated: "", medium: "media", startTime: start, endTime: end,
+      selectedAudioId: `${audioId}.wav`,
+      attachments: {
+        [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: 2000 },
+        [SOURCE_ID]: { type: "audio", url: `frontier-audio://${SOURCE_ID}` },
+      },
+    } as unknown as CellData
+  }
+  /** The queue's master is the first player it makes. */
+  const master = () => FakeAudio.instances[0]
+  const waitOut = async (): Promise<void> => {
+    await settle()
+    await new Promise((r) => setTimeout(r, MIXER_WAKE_WAIT_MS + 20))
+    await settle()
+  }
+
+  beforeEach(() => {
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
+    // The page decoded ahead: the context exists, and it cannot wake.
+    getOutputContext()
+    ctx.state = "suspended"
+  })
+
+  it("following the source, the recording's player plays straight to the output and the playhead moves", async () => {
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await waitOut()
+    expect(master().src.startsWith("blob:")).toBe(true)
+    expect(master().paused).toBe(false)
+    expect(ctx.routed).not.toContain(master())
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
+  })
+
+  it("a line's take playing as the master plays straight to the output, with the main volume and its own volume", async () => {
+    setQueueVolume(0.8)
+    startQueue(ctxFor([line("a", 0, 2, 2, { gainDb: -6 })]), 0)
+    await waitOut()
+    expect(master().paused).toBe(false)
+    expect(ctx.routed).not.toContain(master())
+    expect(master().volume).toBeCloseTo(0.8 * Math.pow(10, -6 / 20), 4)
+    setQueueVolume(0.5)
+    expect(master().volume).toBeCloseTo(0.5 * Math.pow(10, -6 / 20), 4)
+  })
+
+  it("once the context runs, the master goes into the mixer at its next pause — never while it plays — and resumes through it", async () => {
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await waitOut()
+    ctx.state = "running"
+    master().tick(1)
+    await settle()
+    expect(ctx.routed).not.toContain(master())
+    pauseQueue()
+    await settle()
+    expect(ctx.routed).toContain(master())
+    expect(master().volume).toBe(1)
+    await resumeQueue()
+    expect(master().paused).toBe(false)
+  })
+
+  it("following the recordings, a line's original plays straight to the output, and the line ends", async () => {
+    setQueueTimingMode("audioFirst")
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6)]), 0)
+    await waitOut()
+    const original = master()
+    expect(original.paused).toBe(false)
+    expect(ctx.routed).not.toContain(original)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
+    setQueueTimingMode("dubbing")
   })
 })
 

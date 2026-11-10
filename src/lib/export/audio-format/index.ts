@@ -28,6 +28,7 @@ export {
   AUDIO_FORMATS,
   DEFAULT_AUDIO_FORMAT_ID,
   MP3_LEVEL_NOTE,
+  MP3_SYNC_NOTE,
   audioFileType,
   audioFormatById,
   audioFormatName,

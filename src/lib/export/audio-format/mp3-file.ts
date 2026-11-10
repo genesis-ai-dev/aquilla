@@ -18,7 +18,8 @@
 // VLC, Audacity and most Android players; Firefox; Apple's) skip the frame
 // itself and take the lead-in and padding off, so the file starts on the
 // mix's first sample and its stated length is the mix's. One that does not
-// decodes it as a frame of silence.
+// decodes it as a frame of silence, and starts 12 to 51 ms late: the players
+// and figures are beside MP3_SYNC_NOTE in formats.ts (review finding 7).
 //
 // It is named "Info", as LAME names it in every constant-bit-rate file:
 // players take "Info" to mean a constant rate and seek in it by arithmetic,

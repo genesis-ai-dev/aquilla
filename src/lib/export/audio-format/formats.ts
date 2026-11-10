@@ -167,6 +167,31 @@ export function audioFormatName(format: AudioFileFormat): string {
  */
 export const MP3_LEVEL_NOTE = "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player."
 
+/**
+ * AQU-2489 (review finding 7, Nov 9): an MP3 against picture. Every MP3
+ * starts with LAME's lead-in of 576 samples, and says so in its LAME tag.
+ * Players that read the tag take it off and start on the mix's first sample:
+ * ffmpeg's (so Chrome, Edge, VLC, Audacity and most Android apps; read from
+ * its source) and Apple's (Safari, iPhone, iPad, Mac; measured, exact to the
+ * sample). Firefox's own MP3 reader also reads it (read from its source, not
+ * run). A player that ignores the tag starts late:
+ *   - 576 samples (12 ms at 48 kHz, 13 ms at 44.1) if its decoder takes off
+ *     its own delay;
+ *   - 1,105 samples (23 ms at 48 kHz, 25 ms at 44.1) if it does not;
+ *   - 2,257 samples (47 ms at 48 kHz, 51 ms at 44.1, a little more than a
+ *     frame of film at 24 fps) if it also plays the Info frame as a frame
+ *     of silence.
+ * Which players those are is not known from here: not confirmed either way
+ * are Android's MediaExtractor and ExoPlayer, Windows Media Foundation,
+ * editors' own MP3 importers and hardware players. A Mix and its Stems all
+ * carry the same lead-in, so they stay aligned with each other in any one
+ * player. Nothing in the file can fix a player that ignores the tag, so a
+ * Mix meant to sit under a picture is exported as WAV. The sentence for the
+ * MP3 rows' (i):
+ */
+export const MP3_SYNC_NOTE =
+  "In some players an MP3 starts a few hundredths of a second late, so export a mix that has to line up with picture as WAV."
+
 /** `levelDb` for an MP3 at this bit rate: LAME's scale, in dB to 0.01. */
 function mp3LevelDb(bitrate: number): number {
   return Math.round(20 * Math.log10(lameLevelScale(bitrate / 1000)) * 100) / 100
@@ -208,7 +233,7 @@ function mp3Info(bitrate: number, sampleRate: AudioSampleRate, channels: AudioCh
     format,
     name: audioFormatName(format),
     ...FILE_TYPES.mp3,
-    notes: [MP3_LEVEL_NOTE],
+    notes: [MP3_LEVEL_NOTE, MP3_SYNC_NOTE],
     levelDb: mp3LevelDb(bitrate),
   }
 }

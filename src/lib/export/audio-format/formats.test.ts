@@ -121,3 +121,24 @@ describe("what the Export window's (i) says about a format", () => {
     }
   })
 })
+
+// AQU-2489 (review finding 7, Nov 9): in a player that ignores the LAME tag,
+// an MP3 starts a little late against the WAV or the picture. Nothing in the
+// file can fix those players; the window says what to export instead.
+describe("what the (i) says about lining an MP3 up with picture", () => {
+  const SYNC = "In some players an MP3 starts a few hundredths of a second late, so export a mix that has to line up with picture as WAV."
+
+  it("every MP3 row says it, after the level, and points to WAV", () => {
+    for (const info of AUDIO_FORMATS.filter((f) => f.format.container === "mp3")) {
+      expect(info.notes).toEqual([
+        "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player.",
+        SYNC,
+      ])
+    }
+  })
+
+  it("the doc comment beside it says which players and by how much", () => {
+    const source = readFileSync(join(__dirname, "formats.ts"), "utf8")
+    for (const figure of ["576 samples", "12 ms", "13 ms", "1,105", "2,257", "47 ms", "51 ms"]) expect(source).toContain(figure)
+  })
+})

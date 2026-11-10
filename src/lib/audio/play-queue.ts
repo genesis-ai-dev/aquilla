@@ -1935,11 +1935,15 @@ function progClockRead(slot: ProgrammeSlot, clock: number): number {
     }
     return clock
   }
-  // The original while it clocks its own line: one player running on through
-  // windows that touch.
-  if (keeper === "original" && progEffectiveClock(slot) === "source") {
+  // Finding 3: on a line only the original plays, the clock runs on by
+  // itself and ends the line; it follows the original only where the
+  // original reads ahead (the clock stood still) or has stalled. Following
+  // its late player at every line it was cued again added that lateness up
+  // (89, 185, 305 ms on three such lines), and every take after them came in
+  // that much after where the timeline draws it.
+  if (keeper === "original") {
     const at = slot.startSec + (currentAudio!.currentTime - slot.sourceWindow!.start)
-    if (Math.abs(at - clock) > PROG_TOLERANCE_SEC) {
+    if (at > clock + PROG_TOLERANCE_SEC || at < clock - PROG_STALL_SEC) {
       progReanchorClock(at)
       return at
     }
@@ -2457,6 +2461,8 @@ interface ProgGate {
    *  definitively missing clip surfaces its state here instead of the verse
    *  being silently skipped (auto-advance is still allowed to skip). */
   explicit: boolean
+  /** AQU-2501 (review, Nov 9): a line change's short wait with nothing stopped. */
+  grace?: ReturnType<typeof setTimeout> | null
 }
 
 let progGate: ProgGate | null = null
@@ -2573,6 +2579,7 @@ function progLeadEnd(lead: ProgLead): void {
 
 function progClearGate(): void {
   if (progGate?.timer != null) clearTimeout(progGate.timer)
+  if (progGate?.grace != null) clearTimeout(progGate.grace)
   progGate = null
 }
 
@@ -2910,9 +2917,11 @@ function progTakeAfterLine(slot: ProgrammeSlot): boolean {
  * LAST line: the end of the run follows its sound, so its take plays out.
  */
 function progClockEndsLine(slot: ProgrammeSlot): boolean {
-  // (Review, Nov 9, findings 2 and 5): a line its own take keeps time on (the
-  // clock follows a player, and from memory the take is on it).
-  if (progKeeper(slot) !== "take") return false
+  // (Review, Nov 9, findings 2, 3 and 5): a line its own take keeps time on
+  // (the clock follows a player, and from memory the take is on it), and one
+  // only the original plays: the clock, not the original's late player, ends it.
+  const keeper = progKeeper(slot)
+  if (keeper !== "take" && keeper !== "original") return false
   return progNextPlayable(progIndex + 1) >= 0
 }
 
@@ -3496,6 +3505,8 @@ async function progPlaySlot(
           sourceClipAudioForCell(cell)?.url ?? null,
           currentAttachmentUrl,
           currentAudio,
+          // AQU-2501 (review, Nov 9), finding 3: on the programme's clock.
+          progClock ? PROG_STALL_SEC : undefined,
         )
       : { kind: "cue" }
   const seamlessSrc = srcPlan.kind !== "cue"
@@ -3661,13 +3672,41 @@ async function progPlaySlot(
   // IN PLACE (pause, never seek); the gate's bare play() resumes it.
   if (progGate === gate && gate.pending.size > 0) {
     if (seamlessSrc) progQuiet(currentAudio)
-    // AQU-2501: the programme waits for it — its clock starts again with it.
-    progClock = null
-    setState({ kind: "loading", ...progStateCell() })
-    // AQU-2252: a layer waits with the line (the gate's rule: sides start together).
-    progLayersSync(at)
     gate.timer = setTimeout(() => progGateTimeout(gate), GATE_TIMEOUT_MS)
+    // AQU-2501 (review, Nov 9), finding 3, and AQU-2471 (browser pass, Nov 9,
+    // 6c): a LINE CHANGE while the run plays on — the original cued again
+    // where its lines do not touch, a take loaded cold — waits a moment with
+    // nothing stopped. What already sounds (the takes of the lines before
+    // ringing on, the layers) carries on, the transport stays "playing", and
+    // only this line's own sides and the layers due with it wait for the gate
+    // (`progLayersMayStart`). The clock waits for a take (finding 2); for the
+    // original alone it runs on, so a line it plays adds nothing up. Only a
+    // wait longer than that (a stream over a slow network) stops the run and
+    // says "loading", as every wait did.
+    if (seamless && state.kind === "playing" && progClock) {
+      if (gate.dueTarget) progHoldClock(at, null)
+      progLayersSync(at)
+      gate.grace = setTimeout(() => {
+        gate.grace = null
+        if (progGate === gate && gate.pending.size > 0 && gate.wantPlay) progGateLoading(at)
+      }, PROG_LINE_WAIT_MS)
+      return
+    }
+    progGateLoading(at)
   }
+}
+
+/** A line change waits this long for a side, with nothing stopped, before
+ *  the run says "loading" and everything waits with it. */
+const PROG_LINE_WAIT_MS = 250
+
+/** The line waits for a side: the run stops and says so. */
+function progGateLoading(at: number): void {
+  // AQU-2501: the programme waits for it — its clock starts again with it.
+  progClock = null
+  setState({ kind: "loading", ...progStateCell() })
+  // AQU-2252: a layer waits with the line (the gate's rule: sides start together).
+  progLayersSync(at)
 }
 
 /** Seek on the PROGRAMME clock. Re-opens the landing verse from that point. */
@@ -3979,14 +4018,19 @@ export function planFreeSourceAdvance(
   nextSourceUrl: string | null,
   currentUrl: string | null,
   el: { currentTime: number; paused: boolean; ended: boolean } | null,
+  playingBehindOkSec = 0.05,
 ): FreeSourceAdvancePlan {
   if (!nextSourceWindow || !nextSourceUrl || !el || el.ended) return { kind: "cue" }
   if (currentUrl == null || nextSourceUrl !== currentUrl) return { kind: "cue" }
   const delta = el.currentTime - nextSourceWindow.start
   // Behind the window start (early-ending dub advanced first, or a legacy
   // gap-y import whose next window starts ahead): playing on from here would
-  // sound the WRONG verse — cue normally.
-  if (delta < -0.05) return { kind: "cue" }
+  // sound the WRONG verse — cue normally. AQU-2501 (review, Nov 9), finding
+  // 3: …except an original PLAYING up to that start a little behind the
+  // programme's clock (`playingBehindOkSec`: its player started late on a
+  // line the clock ended): it is the end of its own line it is playing, and
+  // it runs straight on into the next one, never seeked.
+  if (delta < -(el.paused ? 0.05 : Math.max(0.05, playingBehindOkSec))) return { kind: "cue" }
   if (delta > PROG_CONTIG_EPSILON_SEC) return { kind: "cue" }
   const intoSec = Math.max(0, delta)
   return el.paused ? { kind: "wake", intoSec } : { kind: "continue", intoSec }
@@ -6322,6 +6366,13 @@ export function pauseQueue(): void {
         clearTimeout(progGate.timer)
         progGate.timer = null
       }
+      if (progGate.grace != null) {
+        clearTimeout(progGate.grace)
+        progGate.grace = null
+      }
+      // (Review, Nov 9): a line change waiting with nothing stopped has the
+      // take before still ringing out, or the next handed over: they go.
+      progDropAhead()
       for (const e of [...overlayPool]) if (e.layer) entryPause(e)
       setState({ kind: "paused", ...progStateCell() })
       return

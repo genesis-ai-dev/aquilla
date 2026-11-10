@@ -990,3 +990,90 @@ describe("review finding 4: a change to the lines while a take plays on a player
     expect(memStart("m3")).toEqual({ when: expect.closeTo(memStart("m2")!.when + 2, 6), offset: 0 })
   })
 })
+
+// ── A file with an imported recording under the lines ───────────────────────
+
+const CLIP_URL = "http://audio.test/clip.mp3"
+const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
+/** A line cut from the imported recording at [start, end), with a take of
+ *  `takeSec` from memory (one of the app's clips) or, without one, only its
+ *  original. */
+function recLine(id: string, start: number, end: number, takeSec?: number): CellData {
+  const mainId = `audio-${id}-1700000000-main.wav`
+  const attachments: Record<string, unknown> = { [SOURCE_ID]: { type: "audio", url: CLIP_URL } }
+  if (takeSec != null) {
+    lengths.set(id, takeSec)
+    attachments[mainId] = { type: "audio", url: `frontier-audio://${mainId}`, slot: "recording", durationMs: takeSec * 1000 }
+  }
+  return {
+    id, fileId: "f1", original: `${id} words`, translated: "", medium: "media", startTime: start, endTime: end,
+    ...(takeSec != null ? { selectedAudioId: mainId } : {}),
+    attachments,
+  } as unknown as CellData
+}
+/** When the original was heard from each of these clip seconds (its line's window start). */
+const originalHeardAt = (clipSec: number) =>
+  FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - clipSec) < 0.002)?.heardAt ?? null
+
+describe("review finding 3: lines only the original plays never add their lateness up (AQU-2501)", () => {
+  it("with gaps between its lines in the recording: each original comes in its player's start late, never more, and the take after them where the timeline draws it", async () => {
+    // Line 1 with a take; lines 2-4 not recorded yet; line 5 with a take.
+    // Each window is 2 s, 0.5 s apart in the recording: the original is cued
+    // again at every line. Laid end to end (an unrecorded line at its text's
+    // stand-in length).
+    const cells = [
+      recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5), recLine("r3", 5, 7), recLine("r4", 7.5, 9.5), recLine("r5", 10, 12, 2),
+    ]
+    const at = cells.map((c) => placeOf(cells, c.id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(at[4] + 2.5)
+    const zero = zeroAt()
+    const lateMs = [2.5, 5, 7.5].map((clip, i) => Math.round((originalHeardAt(clip)! - zero - at[i + 1]) * 1000))
+    // Each its own player's 90 ms, and not 89, 185, 305 as they added up.
+    for (const ms of lateMs) {
+      expect(ms).toBeGreaterThanOrEqual(85)
+      expect(ms).toBeLessThanOrEqual(95)
+    }
+    // Line 5's take: no later than its own original's player makes it.
+    const r5 = memStart("r5") ?? { when: heardAt("r5")!, offset: 0 }
+    expect(r5.when - (zero + at[4])).toBeLessThanOrEqual(PLAYER_START_SEC + 0.01)
+  })
+
+  it("with lines that touch in the recording: one player runs on through them, and nothing is added at all", async () => {
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2, 4), recLine("r3", 4, 6), recLine("r4", 6, 8, 2), recLine("r5", 8, 10, 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10.5)
+    const zero = zeroAt()
+    // One start of the original, at Play: it ran on through every line.
+    expect(FakeAudio.starts.filter((x) => x.line === "clip").map((x) => x.pos)).toEqual([0])
+    expect(memStart("r4")).toEqual({ when: expect.closeTo(zero + 6, 3), offset: 0 })
+    expect(memStart("r5")).toEqual({ when: expect.closeTo(zero + 8, 3), offset: 0 })
+  })
+})
+
+describe("review finding 3 (cont.): an original a little behind the clock runs straight on into a line that touches it (AQU-2501)", () => {
+  it("after a line cued again, the line touching it is never seeked: one player runs on, and nothing is cut or added", async () => {
+    // Line 2 is cued again (a gap before it), so its original comes in its
+    // player's start late; line 3's window touches line 2's. (An unrecorded
+    // line is as long as its text's stand-in: the windows are cut to it.)
+    const probe = [recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5), recLine("r3", 4.5, 6.5), recLine("r4", 7, 9, 2)]
+    const len = (i: number) => placeOf(probe, probe[i + 1].id) - placeOf(probe, probe[i].id)
+    const r3At = 2.5 + len(1)
+    const r4At = r3At + len(2) + 0.5
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.5, r3At), recLine("r3", r3At, r4At - 0.5), recLine("r4", r4At, r4At + 2, 2)]
+    const at = cells.map((c) => placeOf(cells, c.id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(at[3] + 1)
+    const zero = zeroAt()
+    // Started at Play, after the first gap and after the next — never where
+    // line 3 touches line 2.
+    expect(FakeAudio.starts.filter((x) => x.line === "clip").map((x) => +x.pos.toFixed(3))).toEqual([0, 2.5, +r4At.toFixed(3)])
+    // Line 3 does not add its lateness: line 4's original is its own start late, no more.
+    const late = originalHeardAt(r4At)! - zero - at[3]
+    expect(late).toBeGreaterThan(PLAYER_START_SEC - 0.005)
+    expect(late).toBeLessThan(PLAYER_START_SEC + 0.01)
+  })
+})

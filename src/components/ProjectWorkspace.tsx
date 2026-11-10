@@ -575,6 +575,7 @@ import {
 } from "@/lib/timeline/video-clock"
 import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-duration"
 import { uploadedFilmLengthSec } from "@/lib/timeline/film-length"
+import { filmFrameRateOf, useFilmFrameRates } from "@/hooks/useFilmFrameRate"
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
@@ -16186,6 +16187,10 @@ export function ProjectWorkspace() {
     && placement === "anywhere"
 
   const videoDurationForTable = useVideoDurationSec(activeFile?.coreMediaUrl ?? null)
+  // AQU-2502 (review finding 6, Nov 9): the film's frame rate, read once the
+  // Export window opens, so By line's session files can say which XML matches.
+  const exportFilmRates = useFilmFrameRates(exportOpen ? [activeFile?.coreMediaUrl] : [])
+  const exportFilmRate = filmFrameRateOf(exportFilmRates, activeFile?.coreMediaUrl)
   /**
    * The silences, for a file on a clock.
    *
@@ -23202,6 +23207,7 @@ export function ProjectWorkspace() {
           // says so.
           filmLengthSec={exportFilmLengthSec}
           filmLinked={Boolean(activeFile?.coreMediaUrl)}
+          filmFrameRate={exportFilmRate === "pending" ? null : exportFilmRate}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their

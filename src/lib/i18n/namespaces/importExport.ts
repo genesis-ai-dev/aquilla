@@ -851,7 +851,7 @@ export const importExport = defineNamespace({
     // show partners. One short line; the rest opens under its (i).
     "importExport.dialog.lineSessionFiles": "Add session files for studio programs",
     "importExport.dialog.lineSessionFilesInfo":
-      "Adds a session folder to the zip: a REAPER project, an XML file that Premiere Pro and DaVinci Resolve open, and Audacity labels, one file for each track. Each one puts every recording on its track at the time it plays here, so a studio does not have to place the files by hand. Every recording is written as WAV, which every studio program opens. The session files find the recordings beside their own folder, so keep the zip's files where they were unzipped. Audio only: the film is not included.",
+      "Adds a session folder to the zip: a REAPER project, XML files that Premiere Pro and DaVinci Resolve open (one for each common frame rate), and Audacity labels, one file for each track. Each one puts every recording on its track at the time it plays here, so a studio does not have to place the files by hand. Every recording is written as WAV, which every studio program opens. The session files find the recordings beside their own folder, so keep the zip's files where they were unzipped. Audio only: the film is not included.",
     // AQU-2502 (review finding 1, Nov 9): under the WAV box while session
     // files hold it ticked.
     "importExport.dialog.lineAudioWavForSession": "Studio programs need WAV.",

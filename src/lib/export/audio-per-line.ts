@@ -30,6 +30,7 @@
 
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
+import type { FrameRateLabel } from "@/lib/parsers/frame-timecode"
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { asHeardCharacterOf, withStandInLengths, type ResolveCharacterName } from "./audio-by-character"
@@ -93,6 +94,9 @@ export interface ExportPerLineArgs {
    *  DaVinci Resolve open, and Audacity labels (lib/export/session-files).
    *  Absent or off: the zip is exactly what it was before they existed. */
   sessionFiles?: boolean
+  /** AQU-2502 (review finding 6, Nov 9): the film's frame rate, when known,
+   *  so the session's README says which of its XMLs matches the film. */
+  filmFrameRate?: FrameRateLabel | null
   signal?: AbortSignal
   /**
    * AQU-2838: export only these lines (one part of a split export). Lines
@@ -223,7 +227,8 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, given: Exp
       if (args.sessionFiles) {
         const taken = [...written, ...exported.entries.map((e) => e.name), ...lists.map((e) => e.name)]
         const name = `${fileStem || "Aquilla export"} (${args.langCode})`
-        for (const entry of sessionEntries(exported, args.tracks ?? asHeardTracksFromCells(args.cells), name, prefix, taken)) await zip.add(entry.name, entry.data)
+        const about = { name, prefix, filmFrameRate: args.filmFrameRate ?? null }
+        for (const entry of sessionEntries(exported, args.tracks ?? asHeardTracksFromCells(args.cells), about, taken)) await zip.add(entry.name, entry.data)
       }
       blob = await zip.finish()
     }
@@ -467,12 +472,17 @@ export async function exportAudioPerLineInParts(
  * made from the writer's records alone (`ClipFileRecord`: path, place, stamp,
  * and every line whose sound is in the file), never from the manifest's rows.
  */
-function sessionEntries(exported: AsHeardExport, tracks: readonly AsHeardTrack[], name: string, prefix: string, taken: readonly string[]): AsHeardEntry[] {
+function sessionEntries(
+  exported: AsHeardExport,
+  tracks: readonly AsHeardTrack[],
+  about: { name: string; prefix: string; filmFrameRate: FrameRateLabel | null },
+  taken: readonly string[],
+): AsHeardEntry[] {
   const clips = exported.files ?? []
   if (clips.length === 0) return []
   const claim = uniqueEntryNames()
   for (const entryName of taken) claim(entryName)
-  return sessionFiles({ name, prefix, clips, tracks, totalSec: exported.totalSec }, claim).map((file) => ({
+  return sessionFiles({ ...about, clips, tracks, totalSec: exported.totalSec }, claim).map((file) => ({
     name: file.name,
     data: new Blob([file.text], { type: file.name.endsWith(".xml") ? "application/xml" : "text/plain;charset=utf-8" }),
   }))

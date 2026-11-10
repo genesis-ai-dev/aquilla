@@ -12,15 +12,46 @@ import { GOLDEN, clip, input } from "./test-clips"
 const golden = { ...GOLDEN, prefix: "MAT_ar_" }
 
 describe("the session folder", () => {
-  it("holds a README, the REAPER project, the XML and one label file per track", () => {
+  it("holds a README, the REAPER project, an XML for each of four frame rates and one label file per track", () => {
     expect(SESSION_FOLDER).toBe("session")
     expect(sessionFiles(golden, uniqueEntryNames()).map((f) => f.name)).toEqual([
       "session/README.txt",
       "session/MAT_ar_session.rpp",
-      "session/MAT_ar_session.xml",
+      "session/xml/MAT_ar_session_24fps.xml",
+      "session/xml/MAT_ar_session_25fps.xml",
+      "session/xml/MAT_ar_session_30fps.xml",
+      "session/xml/MAT_ar_session_60fps.xml",
       "session/MAT_ar_Target_audio_labels.txt",
       "session/MAT_ar_Voices_2_labels.txt",
     ])
+  })
+
+  // AQU-2502 (review finding 6, Nov 9): a studio imports the XML into the
+  // project that holds the film, at the film's rate, and Resolve keeps one
+  // frame rate a project. So there is an XML for each common rate, each at
+  // its own rate's whole frames.
+  it("writes each XML at its own frame rate, with paths from the xml folder", () => {
+    const files = sessionFiles(golden, uniqueEntryNames()).filter((f) => f.name.endsWith(".xml"))
+    expect(files.map((f) => f.text.match(/<timebase>(\d+)<\/timebase>/)![1])).toEqual(["24", "25", "30", "60"])
+    for (const f of files) {
+      expect(f.text).toContain("<ntsc>FALSE</ntsc>")
+      expect(f.text).toContain("<pathurl>../../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav</pathurl>")
+    }
+  })
+
+  it("adds an XML at the film's own rate when the film runs at 23.976 or 29.97", () => {
+    const names = sessionFiles({ ...golden, filmFrameRate: "23.976" }, uniqueEntryNames()).map((f) => f.name)
+    expect(names.filter((n) => n.startsWith("session/xml/"))).toEqual([
+      "session/xml/MAT_ar_session_23.976fps.xml",
+      "session/xml/MAT_ar_session_24fps.xml",
+      "session/xml/MAT_ar_session_25fps.xml",
+      "session/xml/MAT_ar_session_30fps.xml",
+      "session/xml/MAT_ar_session_60fps.xml",
+    ])
+    const ntsc = sessionFiles({ ...golden, filmFrameRate: "23.976" }, uniqueEntryNames()).find((f) => f.name.includes("23.976"))!.text
+    expect(ntsc).toContain("<timebase>24</timebase>")
+    expect(ntsc).toContain("<ntsc>TRUE</ntsc>")
+    expect(sessionFiles({ ...golden, filmFrameRate: "25" }, uniqueEntryNames()).filter((f) => f.name.endsWith(".xml"))).toHaveLength(4)
   })
 
   it("is not there at all when the export has no clips", () => {
@@ -45,7 +76,7 @@ describe("the session folder", () => {
     const files = sessionFiles(golden, uniqueEntryNames())
     const text = (suffix: string) => files.find((f) => f.name.endsWith(suffix))!.text
     expect(text(".rpp")).toContain('FILE "../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav"')
-    expect(text(".xml")).toContain("<pathurl>../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav</pathurl>")
+    expect(text("_60fps.xml")).toContain("<pathurl>../../Target_audio/MAT_ar_L0001_JHN_6_5_JESUS.wav</pathurl>")
     expect(text("Target_audio_labels.txt")).toBe("1.000000\t3.000000\tL0001 · JESUS · JHN 6:5\n3.500000\t4.750000\tL0002 · PETER\n")
   })
 })
@@ -71,26 +102,36 @@ describe("the README", () => {
         "  REAPER: File > Open project, then choose this file.",
         "  One track for each Aquilla track, every take placed to the microsecond.",
         "",
-        "MAT_ar_session.xml",
+        "xml",
+        "  Adobe Premiere Pro and DaVinci Resolve open these, one for each frame",
+        "  rate: open the one that matches your project's. Each places clips on",
+        "  whole frames, so a clip can start up to half a frame from its true time,",
+        "  and up to one frame of its end can be cut:",
+        "    MAT_ar_session_24fps.xml",
+        "      24 frames a second: starts within 20.8 ms; up to 41.7 ms of an end cut.",
+        "    MAT_ar_session_25fps.xml",
+        "      25 frames a second: starts within 20.0 ms; up to 40.0 ms of an end cut.",
+        "    MAT_ar_session_30fps.xml",
+        "      30 frames a second: starts within 16.7 ms; up to 33.3 ms of an end cut.",
+        "    MAT_ar_session_60fps.xml",
+        "      60 frames a second, the most exact: starts within 8.3 ms; up to",
+        "      16.7 ms of an end cut.",
         "  The XML cannot know where the export was unzipped, so the program may",
         "  ask where the recordings are.",
-        "  Adobe Premiere Pro: File > Import, then choose this file. If Link Media",
+        "  Adobe Premiere Pro: File > Import, then choose the file. If Link Media",
         "  opens, leave Relink others automatically ticked, press Locate, and",
         "  choose the file it asks for, in its track folder at the top of the",
         "  export. Premiere finds the others by name; if any stay offline, press",
         "  Locate again for one of them.",
-        "  DaVinci Resolve: File > Import > Timeline, then choose this file. If its",
+        "  DaVinci Resolve: File > Import > Timeline, then choose the file. If its",
         "  clips come in offline, select them in the Media Pool, right-click, choose",
         "  Relink Selected Clips, and pick the export's top folder; if any stay",
         "  offline, relink them again from their track folder.",
         "  Every recording in this export has a name of its own, so finding them",
         "  by name always links the right take.",
-        "  Its tracks:",
+        "  Their tracks:",
         "    A1  Target audio",
         "    A2  Voices 2",
-        "  It places clips on whole frames, 60 a second, so a clip can start up",
-        "  to 8.3 ms (half a frame) from its true time, and up to the last",
-        "  16.7 ms (one frame) of a clip can be cut.",
         "",
         "MAT_ar_Target_audio_labels.txt",
         "MAT_ar_Voices_2_labels.txt",
@@ -150,7 +191,28 @@ describe("the README", () => {
       uniqueEntryNames(),
     )[0].text
     expect(readme).toContain(
-      "  Not in it: 1 clip shorter than one frame, which the XML cannot place\n  (it is in the REAPER project):\n    MAT_ar_L0007_JESUS.wav\n",
+      "  Not in any of them: 1 clip shorter than one frame, which they cannot\n  place (it is in the REAPER project):\n    MAT_ar_L0007_JESUS.wav\n",
     )
+  })
+
+  it("names a clip left out of only the XMLs whose frames are longer than it", () => {
+    // 30 ms is under a frame at 24, 25 and 30 a second, and nearly two at 60.
+    const readme = sessionFiles(
+      { ...input([clip({ path: "Target_audio/MAT_ar_L0007_JESUS.wav", startSec: 1, lengthSec: 0.03, lineNumber: 7 })]), prefix: "MAT_ar_" },
+      uniqueEntryNames(),
+    )[0].text
+    expect(readme).toContain(
+      "  Not in MAT_ar_session_24fps.xml, MAT_ar_session_25fps.xml or\n  MAT_ar_session_30fps.xml: 1 clip shorter than one frame there, which they\n  cannot place (it is in the REAPER project):\n    MAT_ar_L0007_JESUS.wav\n",
+    )
+  })
+
+  it("says which XML matches the film, when the film's frame rate is known", () => {
+    expect(sessionFiles({ ...golden, filmFrameRate: "25" }, uniqueEntryNames())[0].text).toContain(
+      "      16.7 ms of an end cut.\n  The film runs at 25 frames a second: open MAT_ar_session_25fps.xml.\n",
+    )
+    const ntsc = sessionFiles({ ...golden, filmFrameRate: "29.97" }, uniqueEntryNames())[0].text
+    expect(ntsc).toContain("    MAT_ar_session_29.97fps.xml\n      29.97 frames a second: starts within 16.7 ms; up to 33.4 ms of an end cut.\n")
+    expect(ntsc).toContain("  The film runs at 29.97 frames a second: open MAT_ar_session_29.97fps.xml.\n")
+    expect(sessionFiles(golden, uniqueEntryNames())[0].text).not.toContain("The film runs")
   })
 })

@@ -8,11 +8,14 @@ import type { XmemlLayout } from "./xmeml"
 export interface ReadmeArgs {
   /** What the export is of. */
   name: string
-  /** The session files' own names, without the folder. */
+  /** The session files' own names, without the session folder. */
   rpp: string
-  xml: string
+  /** AQU-2502 (review finding 6, Nov 9): the XMLs, one per frame rate, each
+   *  named without its folder, with where its clips land. */
+  xml: readonly { name: string; layout: XmemlLayout }[]
   labels: readonly string[]
-  layout: XmemlLayout
+  /** The film's frame rate, when it is known ("25", "23.976"). */
+  film?: string | null
   /** AQU-2502 (review finding 3, Nov 9): where the recordings are in this
    *  zip: the track folders at its top, in the app's track order; none when
    *  they sit loose at the top (one track). */
@@ -21,11 +24,37 @@ export interface ReadmeArgs {
 
 const ms = (value: number) => `${(Math.round(value * 10) / 10).toFixed(1)} ms`
 
+const fpsOf = (layout: XmemlLayout) => (layout.ntsc ? (layout.timebase * 1000) / 1001 : layout.timebase)
+const fpsText = (layout: XmemlLayout) => (layout.ntsc ? String(Math.round(fpsOf(layout) * 1000) / 1000) : String(layout.timebase))
+
+/** Words on lines of at most 75 characters, each starting with `indent`. */
+function wrap(text: string, indent = "  "): string[] {
+  const lines: string[] = []
+  let line = ""
+  for (const word of text.split(" ")) {
+    if (line && indent.length + line.length + 1 + word.length > 75) {
+      lines.push(indent + line)
+      line = word
+    } else line = line ? `${line} ${word}` : word
+  }
+  if (line) lines.push(indent + line)
+  return lines
+}
+
+/** "a", "a or b", "a, b or c". */
+function orList(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`
+}
+
+const fileNameOf = (c: SessionClip) => c.path.slice(c.path.lastIndexOf("/") + 1)
+
 export function sessionReadme(args: ReadmeArgs): string {
-  const { layout } = args
   const loose = args.folders.length === 0
-  const fps = layout.ntsc ? layout.timebase * (1000 / 1001) : layout.timebase
-  const fpsText = layout.ntsc ? (Math.round(fps * 1000) / 1000).toString() : String(layout.timebase)
+  const most = args.xml.reduce((m, x) => Math.max(m, fpsOf(x.layout)), 0)
+  const film = args.film ? args.xml.find((x) => fpsText(x.layout) === args.film) : undefined
+  const trackLines = (layout: XmemlLayout) =>
+    layout.tracks.map((tr, i) => `    A${i + 1}  ${tr.name}${tr.name !== tr.aquillaTrack ? ` (takes that overlap others on ${tr.aquillaTrack})` : ""}`)
+  const sameTracks = args.xml.every((x) => trackLines(x.layout).join("\n") === trackLines(args.xml[0].layout).join("\n"))
   const out = [
     `Session files for ${args.name}`,
     "",
@@ -50,13 +79,27 @@ export function sessionReadme(args: ReadmeArgs): string {
     "  REAPER: File > Open project, then choose this file.",
     "  One track for each Aquilla track, every take placed to the microsecond.",
     "",
-    args.xml,
+    // AQU-2502 (review finding 6, Nov 9): one XML per frame rate, each with
+    // its own rounding, and which one matches the film when that is known.
+    "xml",
+    "  Adobe Premiere Pro and DaVinci Resolve open these, one for each frame",
+    "  rate: open the one that matches your project's. Each places clips on",
+    "  whole frames, so a clip can start up to half a frame from its true time,",
+    "  and up to one frame of its end can be cut:",
+    ...args.xml.flatMap((x) => {
+      const fps = fpsOf(x.layout)
+      const head = `      ${fpsText(x.layout)} frames a second${fps === most ? ", the most exact" : ""}: starts within ${ms(500 / fps)};`
+      return fps === most
+        ? [`    ${x.name}`, `${head} up to`, `      ${ms(1000 / fps)} of an end cut.`]
+        : [`    ${x.name}`, `${head} up to ${ms(1000 / fps)} of an end cut.`]
+    }),
+    ...(film ? [`  The film runs at ${fpsText(film.layout)} frames a second: open ${film.name}.`] : []),
     // AQU-2502 (review finding 5, Nov 9): the XML's paths are relative (the
     // export cannot know where it is unzipped), so the steps to relink are
     // exact, and every file's name is its own (write.ts uniqueAcrossTracks).
     "  The XML cannot know where the export was unzipped, so the program may",
     "  ask where the recordings are.",
-    "  Adobe Premiere Pro: File > Import, then choose this file. If Link Media",
+    "  Adobe Premiere Pro: File > Import, then choose the file. If Link Media",
     "  opens, leave Relink others automatically ticked, press Locate, and",
     ...(loose
       ? [
@@ -69,35 +112,40 @@ export function sessionReadme(args: ReadmeArgs): string {
           "  export. Premiere finds the others by name; if any stay offline, press",
           "  Locate again for one of them.",
         ]),
-    "  DaVinci Resolve: File > Import > Timeline, then choose this file. If its",
+    "  DaVinci Resolve: File > Import > Timeline, then choose the file. If its",
     "  clips come in offline, select them in the Media Pool, right-click, choose",
     ...(loose
       ? ["  Relink Selected Clips, and pick the export's top folder."]
       : ["  Relink Selected Clips, and pick the export's top folder; if any stay", "  offline, relink them again from their track folder."]),
     "  Every recording in this export has a name of its own, so finding them",
     "  by name always links the right take.",
-    "  Its tracks:",
-    ...layout.tracks.map((tr, i) =>
-      `    A${i + 1}  ${tr.name}${tr.name !== tr.aquillaTrack ? ` (takes that overlap others on ${tr.aquillaTrack})` : ""}`,
-    ),
-    `  It places clips on whole frames, ${fpsText} a second, so a clip can start up`,
-    `  to ${ms(500 / fps)} (half a frame) from its true time, and up to the last`,
-    `  ${ms(1000 / fps)} (one frame) of a clip can be cut.`,
+    ...(sameTracks
+      ? ["  Their tracks:", ...trackLines(args.xml[0].layout)]
+      : args.xml.flatMap((x) => [`  Tracks in ${x.name}:`, ...trackLines(x.layout)])),
   ]
-  const fileName = (c: SessionClip) => `    ${c.path.slice(c.path.lastIndexOf("/") + 1)}`
-  const subFrame = layout.tooShort.filter((c) => micros(c.lengthSec) > 0)
-  const empty = layout.tooShort.filter((c) => micros(c.lengthSec) === 0)
-  if (subFrame.length > 0) {
-    const n = subFrame.length
+  // Clips some XMLs cannot place, grouped by the XMLs that leave them out.
+  const groups = new Map<string, { xmls: string[]; clips: SessionClip[] }>()
+  for (const x of args.xml) {
+    const short = x.layout.tooShort.filter((c) => micros(c.lengthSec) > 0)
+    if (short.length === 0) continue
+    const key = short.map((c) => c.path).join("\n")
+    const group = groups.get(key) ?? { xmls: [], clips: short }
+    group.xmls.push(x.name)
+    groups.set(key, group)
+  }
+  for (const group of groups.values()) {
+    const n = group.clips.length
+    const where = group.xmls.length === args.xml.length ? "any of them" : orList(group.xmls)
+    const there = group.xmls.length === args.xml.length ? "" : " there"
     out.push(
-      `  Not in it: ${n} ${n === 1 ? "clip" : "clips"} shorter than one frame, which the XML cannot place`,
-      `  (${n === 1 ? "it is" : "they are"} in the REAPER project):`,
-      ...subFrame.map(fileName),
+      ...wrap(`Not in ${where}: ${n} ${n === 1 ? "clip" : "clips"} shorter than one frame${there}, which they cannot place (${n === 1 ? "it is" : "they are"} in the REAPER project):`),
+      ...group.clips.map((c) => `    ${fileNameOf(c)}`),
     )
   }
+  const empty = (args.xml[0]?.layout.tooShort ?? []).filter((c) => micros(c.lengthSec) === 0)
   if (empty.length > 0) {
     const n = empty.length
-    out.push(`  Not in it, or in the REAPER project: ${n} ${n === 1 ? "clip" : "clips"} with no length:`, ...empty.map(fileName))
+    out.push(...wrap(`Not in any of them, or in the REAPER project: ${n} ${n === 1 ? "clip" : "clips"} with no length:`), ...empty.map((c) => `    ${fileNameOf(c)}`))
   }
   out.push(
     "",

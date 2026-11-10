@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { MessageKey } from "@/lib/i18n/messages/en"
+import type { FrameRateLabel } from "@/lib/parsers/frame-timecode"
 import {
   Dialog,
   DialogContent,
@@ -507,6 +508,11 @@ export interface ExportDialogProps {
   /** AQU-2488 (second review, Nov 9): the file has a film linked, whether or
    *  not its length is known. */
   filmLinked?: boolean
+  /**
+   * AQU-2502 (review finding 6, Nov 9): the linked film's frame rate, when it
+   * is known, so By line's session files say which of their XMLs matches it.
+   */
+  filmFrameRate?: FrameRateLabel | null
   getToken: (fileId: string) => Promise<string | null>
   /** Organization identifier used for internal/beta rollout allowlists. */
   orgId?: string
@@ -691,6 +697,7 @@ export function ExportDialog({
   timingMode,
   filmLengthSec,
   filmLinked = false,
+  filmFrameRate,
   getToken,
   orgId,
   onRepairIdmlCopy,
@@ -2259,6 +2266,7 @@ export function ExportDialog({
             format: lineWav ? "wav" : "original",
             // AQU-2502: a session folder for a studio's program, when ticked.
             sessionFiles: lineSessionFiles,
+            filmFrameRate: filmFrameRate ?? null,
             decode,
             signal: abort.signal,
           },

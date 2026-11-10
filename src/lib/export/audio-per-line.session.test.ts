@@ -153,7 +153,10 @@ describe("with the session tick on", () => {
     expect(on.names.filter((n) => n.startsWith("session/"))).toEqual([
       "session/README.txt",
       "session/MAT_ar_session.rpp",
-      "session/MAT_ar_session.xml",
+      "session/xml/MAT_ar_session_24fps.xml",
+      "session/xml/MAT_ar_session_25fps.xml",
+      "session/xml/MAT_ar_session_30fps.xml",
+      "session/xml/MAT_ar_session_60fps.xml",
       "session/MAT_ar_Target_audio_labels.txt",
       "session/MAT_ar_Voices_2_labels.txt",
     ])
@@ -205,9 +208,11 @@ describe("with the session tick on", () => {
     const rpp = await on.text("session/MAT_ar_session.rpp")
     const files = [...rpp.matchAll(/FILE "([^"]+)"/g)].map((m) => resolveFrom("session", m[1]))
     expect([...files].sort()).toEqual([...audio].sort())
-    const xml = await on.text("session/MAT_ar_session.xml")
-    const urls = [...xml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => resolveFrom("session", decodeURIComponent(m[1])))
-    expect([...urls].sort()).toEqual([...audio].sort())
+    for (const rate of [24, 25, 30, 60]) {
+      const xml = await on.text(`session/xml/MAT_ar_session_${rate}fps.xml`)
+      const urls = [...xml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => resolveFrom("session/xml", decodeURIComponent(m[1])))
+      expect([...urls].sort()).toEqual([...audio].sort())
+    }
   })
 
   it("places each clip at its time on the export's clock", async () => {
@@ -233,17 +238,19 @@ describe("with the session tick on", () => {
     for (const timing of ["source", "recordings"] as const) {
       const result = await exportAudioPerLine({ ...base, ...episode(), timing, sessionFiles: true })
       const zip = await unzip(result.blob)
-      const xml = await zip.text("session/MAT_ar_session.xml")
-      for (const file of result.clipFiles) {
-        const wav = wavInfo(await zip.bytes(file.path))!
-        // Found by its path: the path is what the XML points the program at.
-        const url = `<pathurl>../${file.path.split("/").map(encodeURIComponent).join("/")}</pathurl>`
-        expect(xml).toContain(url)
-        const element = xml.slice(xml.indexOf(url), xml.indexOf("</file>", xml.indexOf(url)))
-        const frame = Number(element.match(/<frame>(\d+)<\/frame>/)![1])
-        expect(wav.timeReference).not.toBeNull()
-        expect(frame).toBe(Math.floor((wav.timeReference! * 60) / wav.sampleRate))
-        expect(file.stamped).toBe(true)
+      for (const rate of [24, 25, 30, 60]) {
+        const xml = await zip.text(`session/xml/MAT_ar_session_${rate}fps.xml`)
+        for (const file of result.clipFiles) {
+          const wav = wavInfo(await zip.bytes(file.path))!
+          // Found by its path: the path is what the XML points the program at.
+          const url = `<pathurl>../../${file.path.split("/").map(encodeURIComponent).join("/")}</pathurl>`
+          expect(xml).toContain(url)
+          const element = xml.slice(xml.indexOf(url), xml.indexOf("</file>", xml.indexOf(url)))
+          const frame = Number(element.match(/<frame>(\d+)<\/frame>/)![1])
+          expect(wav.timeReference).not.toBeNull()
+          expect(frame).toBe(Math.floor((wav.timeReference! * rate) / wav.sampleRate))
+          expect(file.stamped).toBe(true)
+        }
       }
     }
   })
@@ -310,7 +317,9 @@ describe("with the session tick on", () => {
     expect(result.clipFiles[0].lengthSec).toBe(2.3)
     expect(await zip.text("session/MAT_ar_session.rpp")).toContain("      POSITION 1\n      LENGTH 2.3\n")
     // 2.3 s is 138 whole frames at 60: the XML asks for no more than the file holds.
-    expect(await zip.text("session/MAT_ar_session.xml")).toContain("<out>138</out>")
+    expect(await zip.text("session/xml/MAT_ar_session_60fps.xml")).toContain("<out>138</out>")
+    // …and at 24, 55 whole frames (2.29 s), never 56 (2.33 s).
+    expect(await zip.text("session/xml/MAT_ar_session_24fps.xml")).toContain("<out>55</out>")
   })
 
   it("writes no session folder when the export has no clips", async () => {
@@ -325,10 +334,21 @@ describe("with the session tick on", () => {
     const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.1 } })
     const result = await exportAudioPerLine({ ...base, cells, tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode, sessionFiles: true })
     const zip = await unzip(result.blob)
-    expect(zip.names).toEqual(["MAT_ar_L0001_NO_CHARACTER.wav", "manifest.csv", "session/README.txt", "session/MAT_ar_session.rpp", "session/MAT_ar_session.xml", "session/MAT_ar_Target_audio_labels.txt"])
+    expect(zip.names).toEqual([
+      "MAT_ar_L0001_NO_CHARACTER.wav", "manifest.csv", "session/README.txt", "session/MAT_ar_session.rpp",
+      "session/xml/MAT_ar_session_24fps.xml", "session/xml/MAT_ar_session_25fps.xml", "session/xml/MAT_ar_session_30fps.xml", "session/xml/MAT_ar_session_60fps.xml",
+      "session/MAT_ar_Target_audio_labels.txt",
+    ])
     expect(await zip.text("session/MAT_ar_session.rpp")).toContain('FILE "../MAT_ar_L0001_NO_CHARACTER.wav"')
     // AQU-2502 (review finding 3, Nov 9): …and its README says so.
     expect(await zip.text("session/README.txt")).toContain("The recordings are at the top of the export, beside this folder.")
+  })
+
+  // AQU-2502 (review finding 6, Nov 9): the film's frame rate, when the
+  // window knows it, picks out the XML that matches.
+  it("says which XML matches the film when the export is told the film's frame rate", async () => {
+    const readme = await (await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true, filmFrameRate: "25" })).blob)).text("session/README.txt")
+    expect(readme).toContain("  The film runs at 25 frames a second: open MAT_ar_session_25fps.xml.\n")
   })
 
   it("tells a studio which track folders a several-track export keeps its recordings in", async () => {

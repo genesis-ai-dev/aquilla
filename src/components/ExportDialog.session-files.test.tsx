@@ -203,6 +203,18 @@ describe("the session-files tick on Audio by line (AQU-2502)", () => {
     expect(screen.getByTestId("export-line-audio-wav")).not.toHaveAttribute("data-disabled")
   })
 
+  // AQU-2502 (review finding 6, Nov 9): the film's frame rate reaches the
+  // session's README, which says which XML matches the film.
+  it("hands the export the film's frame rate when the window knows it", async () => {
+    render(<ExportDialog {...FOLD} filmFrameRate="25" />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    await userEvent.click(tick())
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockByLine).toHaveBeenCalledTimes(1))
+    expect(mockByLine).toHaveBeenCalledWith(expect.objectContaining({ sessionFiles: true, filmFrameRate: "25" }))
+  })
+
   it("is not offered for the other audio shapes", () => {
     render(<ExportDialog {...DUBBING} />)
     openAudioCard()

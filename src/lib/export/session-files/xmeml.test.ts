@@ -161,6 +161,37 @@ describe("whole frames", () => {
   })
 })
 
+describe("at every frame rate the session offers", () => {
+  // AQU-2502 (review finding 6, Nov 9): 24, 25, 30 and 60, and a film's
+  // 23.976 or 29.97.
+  const RATES = [
+    { timebase: 24, ntsc: false }, { timebase: 25, ntsc: false }, { timebase: 30, ntsc: false }, { timebase: 60, ntsc: false },
+    { timebase: 24, ntsc: true }, { timebase: 30, ntsc: true },
+  ]
+  // Awkward places and lengths, one of them ten hours in.
+  const clips = [
+    clip({ path: "a.wav", startSec: 0.0123, lengthSec: 1.999 }),
+    clip({ path: "b.wav", startSec: 2.0417, lengthSec: 0.0834, lineNumber: 2 }),
+    clip({ path: "c.wav", startSec: 7.77777, lengthSec: 3.33333, lineNumber: 3 }),
+    clip({ path: "d.wav", startSec: 36_000.0201, lengthSec: 12.3456, lineNumber: 4 }),
+  ]
+  for (const rate of RATES) {
+    const fps = rate.ntsc ? (rate.timebase * 1000) / 1001 : rate.timebase
+    it(`keeps end − start equal to out − in, and never asks past a file's end, at ${rate.timebase}${rate.ntsc ? " NTSC" : ""}`, () => {
+      const xml = xmemlSequence(input(clips), rate)
+      const items = [...xml.matchAll(/<clipitem[\s\S]*?<\/clipitem>/g)].map((m) => m[0])
+      expect(items.length).toBeGreaterThan(0)
+      for (const item of items) {
+        const n = (tag: string) => Number(item.match(new RegExp(`<${tag}>(-?\\d+)</${tag}>`))![1])
+        expect(n("end") - n("start")).toBe(n("out") - n("in"))
+        const length = clips.find((c) => item.includes(`<name>${c.path}</name>`))!.lengthSec
+        expect(n("out") / fps).toBeLessThanOrEqual(length + 1e-9)
+        expect(Math.abs(n("start") / fps - clips.find((c) => item.includes(`<name>${c.path}</name>`))!.startSec)).toBeLessThanOrEqual(0.5 / fps + 1e-9)
+      }
+    })
+  }
+})
+
 describe("clips that overlap on one track", () => {
   // Two clipitems cannot overlap on one xmeml track: the later goes on a
   // second track for the same Aquilla track, named the same with a number.

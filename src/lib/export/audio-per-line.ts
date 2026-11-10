@@ -22,7 +22,7 @@ import { stripInternalIds } from "./internal-id-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
-import { fileNamePart, type ClipFileRecord } from "./as-heard/write"
+import { fileTitlePart, type ClipFileRecord } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
 /**
@@ -92,7 +92,10 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
-  const prefix = `${fileStem ? `${fileNamePart(fileStem)}_` : ""}${args.langCode}_`
+  // AQU-2488 (third review, Nov 10): the file's own name whole, so two
+  // episodes of a series are never given the same names (`fileTitlePart`).
+  const title = fileStem ? fileTitlePart(fileStem) : ""
+  const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
   // AQU-2488 (second review, Nov 9): THE VENDOR'S BOX. "Convert every
   // recording to WAV" is the broadcast deliverable LOTE's vendor asked for,
   // read by their scripts, so with it ticked nothing those scripts read
@@ -113,7 +116,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.audioFormat, onProgress: args.onProgress,
     },
-    { shape: "clips", as: vendorList ? "encoded" : "original", prefix, vendorList },
+    { shape: "clips", as: vendorList ? "encoded" : "original", prefix, title, vendorList },
   )
   // On every exported track (AQU-2488, review, Nov 9).
   const untimed = unplacedRecordings(exported)

@@ -26,7 +26,7 @@ import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
-import { safeNamePart } from "@/lib/export/safe-names"
+import { MAX_ENTRY_PART_BYTES, cutMiddle, safeNamePart, utf8Bytes } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 // AQU-2488 / AQU-2489 (Nov 9): what each file is called, typed and titled,
 // from the format module's own description of its format.
@@ -50,13 +50,45 @@ export function fileNamePart(name: string, fallback = "unnamed"): string {
   // Windows device name ("Aux", "Con") gets "_" before it, and each part is
   // cut to 60 UTF-8 bytes on a letter boundary, so a file named by its file,
   // its line, its reference and its character stays under every disk's limit
-  // in any script.
+  // in any script. (AQU-2488, third review, Nov 10: all but the file's own
+  // name, which is never cut to a part's length: `fileTitlePart`.)
   return safeNamePart(stripInternalIds(name), { fallback, maxBytes: NAME_PART_BYTES })
 }
 
-/** The most UTF-8 bytes one part of a file's name (the file, a reference, a
- *  character, a track) may take. */
+/** The most UTF-8 bytes one part of a file's name (a reference, a character,
+ *  a track) may take. Not the file's own name: see `fileTitlePart`. */
 export const NAME_PART_BYTES = 60
+
+/**
+ * AQU-2488 (third review, Nov 10): THE FILE'S OWN NAME, as the first part of
+ * every entry's name (By line, By character), NEVER CUT TO A PART'S LENGTH.
+ * Cut to 60 bytes, two episodes whose names differ only after them ("Living on
+ * the Edge with Chip Ingram - Keeping Your Head - Part 1" and "… - Part 2")
+ * got the same names for every file, and one episode's files replaced the
+ * other's when both were unpacked into one folder, which is why the file's
+ * name is in every entry. It is cut only where the whole entry would pass the
+ * length a disk allows, and then from its middle (`fittedStem`).
+ */
+export function fileTitlePart(name: string, fallback = "unnamed"): string {
+  return safeNamePart(stripInternalIds(name), { fallback })
+}
+
+/** Room kept for an entry's extension (".webm" is the longest written). */
+const EXTENSION_ROOM = 8
+
+/**
+ * AQU-2488 (third review, Nov 10): an entry's name without its extension,
+ * `stem`, which starts with the file's own name, `title`: as it is, unless it
+ * would pass `MAX_ENTRY_PART_BYTES` with its extension, and then with `title`
+ * cut from its middle so its start and its end survive, and nothing after it
+ * (the language, the line, the character) is cut at all.
+ */
+export function fittedStem(stem: string, title: string | undefined): string {
+  const limit = MAX_ENTRY_PART_BYTES - EXTENSION_ROOM
+  if (!title || !stem.startsWith(title) || utf8Bytes(stem) <= limit) return stem
+  const rest = stem.slice(title.length)
+  return cutMiddle(title, Math.max(16, limit - utf8Bytes(rest))) + rest
+}
 
 function characterFilePart(name: string): string {
   return fileNamePart(name, NO_CHARACTER.name)
@@ -546,6 +578,10 @@ export interface StemOptions {
   /** Written before and after each stem's name. */
   prefix?: string
   suffix?: string
+  /** AQU-2488 (third review, Nov 10): the file's own name, where `prefix`
+   *  starts with it: cut only from its middle, and only when a name would
+   *  pass the length a disk allows (`fittedStem`). */
+  title?: string
 }
 
 interface Stem {
@@ -617,7 +653,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const notes = new FileNotes()
   for (const stem of stemsOf(list, ctx, ctx.by)) {
     throwIfAborted(ctx.io.signal)
-    const name = claim(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}.${audioFileType(format).extension}`)
+    const name = claim(`${fittedStem(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}`, ctx.title)}.${audioFileType(format).extension}`)
     const mine = new Set(stem.clips)
     // A stem whose every recording is withheld for want of approval is not
     // written at all (it would be a file of silence).
@@ -683,6 +719,10 @@ export interface ClipOptions {
   as: "original" | "encoded"
   /** Written before each file's name (the file and the language). */
   prefix?: string
+  /** AQU-2488 (third review, Nov 10): the file's own name, where `prefix`
+   *  starts with it: cut only from its middle, and only when a name would
+   *  pass the length a disk allows (`fittedStem`). */
+  title?: string
   /**
    * AQU-2488 (second review, Nov 9): the files and list a vendor's scripts
    * read (By line with "Convert every recording to WAV" ticked), as By line
@@ -738,7 +778,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       tick()
       continue
     }
-    const stem = clipFileStem(clip, ctx.vendorList ? null : (referenceOf.get(clip.cellId) ?? null), ctx.prefix)
+    const stem = fittedStem(clipFileStem(clip, ctx.vendorList ? null : (referenceOf.get(clip.cellId) ?? null), ctx.prefix), ctx.title)
     const folder = folders.get(clip.trackId)
     // Where its stamp places it: on the export's clock moved to the file's;
     // in the vendor's list, where its take sits following the source, as By

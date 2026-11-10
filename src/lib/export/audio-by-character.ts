@@ -25,7 +25,7 @@ import { defaultTrackTakeId } from "./audio-validation-scope"
 import { NO_CHARACTER, asHeardTracksFromCells, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
-import { fileNamePart } from "./as-heard/write"
+import { fileTitlePart } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
 export interface CharacterPreview {
@@ -352,7 +352,10 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
-  const prefix = `${fileStem ? `${fileNamePart(fileStem)}_` : ""}${args.langCode}_`
+  // AQU-2488 (third review, Nov 10): the file's own name whole, so two
+  // episodes of a series are never given the same names (`fileTitlePart`).
+  const title = fileStem ? fileTitlePart(fileStem) : ""
+  const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
   const exported = await exportAsHeard(
     {
       cells: args.cells, timing: args.timing, tracks,
@@ -362,7 +365,7 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.format, onProgress: args.onProgress,
     },
-    { shape: "stems", by: "character", prefix },
+    { shape: "stems", by: "character", prefix, title },
   )
   // A line with no place on the clock that holds a take: said, not swallowed
   // (on every exported track: AQU-2488, review, Nov 9).

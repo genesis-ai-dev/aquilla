@@ -54,6 +54,32 @@ export function cutToBytes(s: string, maxBytes: number): string {
   return out
 }
 
+/**
+ * AQU-2488 (third review, Nov 10): `s` cut to at most `maxBytes` UTF-8 bytes
+ * FROM ITS MIDDLE, on letter boundaries: its start and its end are kept, with
+ * `joiner` between them. For the file's own name in an entry's name, whose
+ * end is where a series' titles differ ("… - Part 1", "… - Part 2"); a cut
+ * from the end gave two episodes the same names.
+ */
+export function cutMiddle(s: string, maxBytes: number, joiner = "_"): string {
+  if (utf8Bytes(s) <= maxBytes) return s
+  const letters = graphemes(s)
+  const room = Math.max(0, maxBytes - utf8Bytes(joiner))
+  const head = cutToBytes(s, Math.floor(room / 2))
+  let tail = ""
+  let tailBytes = 0
+  for (let i = letters.length - 1; i >= 0; i--) {
+    const n = utf8Bytes(letters[i])
+    if (tailBytes + n > room - utf8Bytes(head)) break
+    tail = letters[i] + tail
+    tailBytes += n
+  }
+  // No separator, dot or space left hanging either side of the cut.
+  const start = head.replace(/[\s._-]+$/u, "")
+  const end = tail.replace(/^[\s._-]+/u, "")
+  return start && end ? `${start}${joiner}${end}` : start || end
+}
+
 /** A Windows device name, with or without an extension, gets "_" before it. */
 function unreserved(part: string): string {
   const base = part.split(".")[0].trimEnd()

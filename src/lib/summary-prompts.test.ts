@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { bookSummaryPrompt, chapterSummaryPrompt } from "./summary-prompts"
+import { bibleSummaryFor, bookSummaryPrompt, chapterSummaryPrompt } from "./summary-prompts"
 
 // These prompts are the contract between the summary buttons and the agent: they
 // must name the scope, ask for vetted resources + profile tailoring, and carry
@@ -29,5 +29,36 @@ describe("chapterSummaryPrompt", () => {
     expect(p).toContain("Summarize GEN 1")
     expect(p).toContain("Key Meaning")
     expect(p).toContain("Translation Notes")
+  })
+})
+
+// AQU-2497 (review, Nov 9): the chat offered "Summarize book" for any file in
+// a sidebar folder (the folder is kept in `corpusMarker`), and missed a
+// migrated Codex book with no folder until a verse was focused.
+describe("bibleSummaryFor", () => {
+  it("offers nothing for a sermon VTT kept in a sidebar folder", () => {
+    const sermon = { name: "LOTE 01 Arabic", type: "vtt", corpusMarker: "Series 1" }
+    expect(bibleSummaryFor(sermon, null)).toBeNull()
+    const notes = { name: "Genesis notes", type: "docx", corpusMarker: "Biblica Study Notes" }
+    expect(bibleSummaryFor(notes, null)).toBeNull()
+  })
+
+  it("offers the book for a migrated Codex book with no folder, before any verse is focused", () => {
+    expect(bibleSummaryFor({ name: "GEN", type: "codex" }, null)).toEqual({ bookName: "GEN", chapterRef: null })
+  })
+
+  it("offers the book for an import whose lines carry verse addresses", () => {
+    const sheet = { name: "Ruth sheet", type: "xlsx", hasScriptureContent: true }
+    expect(bibleSummaryFor(sheet, null)).toEqual({ bookName: "Ruth sheet", chapterRef: null })
+  })
+
+  it("offers the chapter of the focused verse", () => {
+    expect(bibleSummaryFor({ name: "Genesis", type: "usfm" }, "GEN 1:3")).toEqual({ bookName: "Genesis", chapterRef: "GEN 1" })
+    // A focused verse still makes any file a Bible file, as before.
+    expect(bibleSummaryFor({ name: "Readings", type: "md" }, "PSA 23:1")).toEqual({ bookName: "Readings", chapterRef: "PSA 23" })
+  })
+
+  it("offers nothing with no file open", () => {
+    expect(bibleSummaryFor(null, "GEN 1:1")).toBeNull()
   })
 })

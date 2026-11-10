@@ -15800,6 +15800,7 @@ export function ProjectWorkspace() {
       const ok = await applyCellHidden(id, hidden, { heals })
       return { ok, heals }
     },
+    refused: () => toast.add({ type: "error", title: t("editor.showLine.refusedToast") }),
   })
   useEffect(() => {
     const readAtt = (cellId: string, audioId: string) => readTake(cellId, audioId)?.att ?? null

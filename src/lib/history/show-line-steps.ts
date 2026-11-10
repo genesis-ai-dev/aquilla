@@ -21,6 +21,13 @@
  * so the outbox sends them ahead of it, in the same flush, and another device
  * never draws the line back with no room arranged for it.
  *
+ * A REFUSED SHOW TAKES ITS WRITES BACK (review, Nov 10, finding 9). If the
+ * server refuses the Show after the writes have landed (the person's role
+ * changed, the source was locked), the writes are put back — or the next line
+ * would be left pulled over the line before it, saved, for good — and the
+ * person is told the line could not be shown and nothing around it was
+ * changed.
+ *
  * Undo of Hide never opens the window (DECISIONS 7): the row step handler
  * shows the line directly.
  */
@@ -65,6 +72,8 @@ export interface ShowLineStepContext {
    * (DECISIONS 9). Resolves whether it took, and the places that reset moved.
    */
   setHidden(cellId: string, hidden: boolean): Promise<{ ok: boolean; heals: TakePlaceData[] }>
+  /** Tell the person the line could not be shown, and nothing around it changed. */
+  refused?(): void
 }
 
 /** Whether a choice writes anything besides the Show. */
@@ -160,6 +169,11 @@ export async function showLineWithWrites(
     ;[, ok] = await Promise.all([writing, showing])
   } catch {
     ok = false
+  }
+  if (!ok) {
+    // Finding 9: the line stays hidden, so nothing may stay arranged for it.
+    await writeParts(ctx, d, "before").catch(() => undefined)
+    ctx.refused?.()
   }
   settle(ok)
   return ok

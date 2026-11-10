@@ -63,6 +63,7 @@ const ctx = (): ShowLineStepContext => ({
     world.timing.set(cellId, { startMs: startSec * 1000, endMs: endSec * 1000 })
   },
   setHidden,
+  refused,
 })
 
 beforeEach(async () => {
@@ -161,6 +162,25 @@ describe("showLineWithWrites", () => {
     expect(world.log).toEqual([])
     expect(world.hidden.get("l3")).toBe(false)
     expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(-3800)
+  })
+
+  // Review (Nov 10), finding 9.
+  it("a refused Show takes its writes back and says so: the next line is not left over the line before", async () => {
+    world.showOk = false
+    const ok = await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    expect(ok).toBe(false)
+    expect(world.log).toEqual(["place l4=-4000", "show l3", "place l4=null"])
+    expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(refused).toHaveBeenCalledTimes(1)
+  })
+
+  it("a refused Show leaves no step to undo", async () => {
+    world.showOk = false
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    world.log = []
+    await undoLast()
+    expect(world.log).not.toContain("hide l3")
   })
 
   it("the Undo's hide resets the next line too, and Redo puts it back (DECISIONS 9)", async () => {

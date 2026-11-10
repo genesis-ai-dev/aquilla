@@ -108,8 +108,9 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     has("putBackPlaces: (heals) => putBackPlaces({ readTake: readAtt, applyPlace: applyTakePlace }, heals),")
   })
 
-  it("a Show with writes is one all-or-nothing step", () => {
+  it("a Show with writes is one all-or-nothing step, and a refused one says so", () => {
     has("...showLineStepHandlers(showLineStepContext()),")
+    has('refused: () => toast.add({ type: "error", title: t("editor.showLine.refusedToast") }),')
   })
 
   it("plans from the lines read on demand, so the window opens from the Text view with no timeline on screen", () => {

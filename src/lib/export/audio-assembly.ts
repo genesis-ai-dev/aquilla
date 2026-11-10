@@ -63,6 +63,10 @@ export interface AudioAssemblyArgs {
   signal?: AbortSignal
   /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
   format?: ExportFormat
+  /** AQU-2488 (second review, Nov 9): following the source, how long the
+   *  file's clock runs — its film's stored length — so the Mix and the stems
+   *  last the film, as in the Export window. Null when not known. */
+  clockLengthSec?: number | null
 }
 
 export interface AudioAssemblyResult {
@@ -97,6 +101,7 @@ export async function assembleAudioEntries(args: AudioAssemblyArgs): Promise<Aud
       // Data egress takes everything: hidden lines too (its own option, later).
       includeHiddenLines: true,
       characterOf: asHeardCharacterOf(args.settings),
+      clockLengthSec: args.clockLengthSec,
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.format, onProgress: args.onProgress,
     },

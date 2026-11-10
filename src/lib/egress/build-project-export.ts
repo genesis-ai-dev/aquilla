@@ -18,6 +18,7 @@ import { resolveFileTimingMode, type AudioTimingMode, type ProjectTtsSettings } 
 import { asHeardTracks, exportTimingOf } from "@/lib/export/as-heard/list"
 import { hasNothingToFollow } from "@/lib/timeline/stand-in"
 import { deriveTracksForFile } from "@/lib/timeline/tracks"
+import { uploadedFilmLengthSec } from "@/lib/timeline/film-length"
 import {
   fetchInjectedSourceText,
   fetchRawOriginalSource,
@@ -224,6 +225,10 @@ export function audioUnitInputs(args: {
     timing,
     tracks: asHeardTracks(deriveTracksForFile(file)),
     audioFormat: options.audioFormat,
+    // AQU-2488 (second review, Nov 9): the film's length as its file stores
+    // it, read as the Export window reads it (none for a film linked from
+    // the web: then the Mix and the stems end at the last line, there too).
+    clockLengthSec: timing === "source" ? uploadedFilmLengthSec(cells, file.coreMediaUrl) : null,
   }
 }
 

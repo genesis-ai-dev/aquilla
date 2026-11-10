@@ -736,6 +736,10 @@ export const importExport = defineNamespace({
       "the same length, so they drop onto a DAW already lined up with each other, and with the " +
       "film when the file follows its source. A second voice, and each music or effects track, " +
       "is a track of its own. For mixing.",
+    // AQU-2488 (second review, Nov 9): a film linked from the web stores no
+    // length, so the files cannot run to its end.
+    "importExport.dialog.audioFilmLengthUnknown":
+      "This file's film is linked from the web, so its length is not known here. The tracks and chapter files end at the last line, not at the end of the film.",
     "importExport.dialog.audioLineModeHint":
       "One file per recording, numbered in playing order, each WAV carrying a timestamp a DAW can " +
       "place it from — plus a list of where each sits, and of any line with no file. For " +
@@ -2756,6 +2760,10 @@ export const importExport = defineNamespace({
           format: "The audio file format's plain name, e.g. \"WAV, 16-bit, 48 kHz, mono\".",
           maxHours: "The longest file the format can hold, in hours, already locale-formatted with one decimal.",
         },
+      },
+      "importExport.dialog.audioFilmLengthUnknown": {
+        description:
+          "Note in the Export window's Audio card when the file's film is linked from a web address (not uploaded), so its length is not stored: the exported tracks and chapter files end at the file's last line instead of running to the end of the film.",
       },
       "importExport.status.audioCannotWrite": {
         description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",

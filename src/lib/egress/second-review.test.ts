@@ -256,3 +256,52 @@ describe("finding 7: Data egress learns that a file has an audio cue file where 
     expect(timings).toEqual(["source"])
   })
 })
+
+// ── Finding 6: a film episode's stems run the film's length in Data egress too ──
+
+describe("finding 6: Data egress reads a film's length from what its file stores", () => {
+  it("an uploaded film's Voice timeline stems last the film's 30 s, not to the last line", async () => {
+    const FILM_ID = "audio-f1-1690000000-film.mp4"
+    const film = `frontier-audio://${FILM_ID}`
+    const TAKE = "audio-c1-1700000000-take"
+    // As the import writes it: the film's sound on each line as its Source
+    // audio, with the length measured at import; a dub take on line 1.
+    const source = (lo: number, hi: number) => ({
+      audioId: FILM_ID, url: film, slot: "recording", mimeType: "video/mp4", voiceId: null, referenceAudioId: null,
+      durationMs: 30_000, trimStartMs: lo, trimEndMs: hi, role: "source",
+    })
+    const listing: FileAudioAttachmentsResponse = {
+      cells: {
+        c1: {
+          // (A take's id names its line, which is how a media line tells it from its Source audio.)
+          attachments: { [FILM_ID]: source(0, 2000), ...listingWith("c1", TAKE, { role: "dub" }).cells.c1.attachments },
+          selectedAudioId: TAKE, selectedGeneratedVoiceAudioId: null, audioTimings: {},
+        },
+        c2: { attachments: { [FILM_ID]: source(2000, 4000) }, selectedAudioId: FILM_ID, selectedGeneratedVoiceAudioId: null, audioTimings: {} },
+      },
+    } as unknown as FileAudioAttachmentsResponse
+    const media = (id: string, start: number, end: number) => cell({ id, fileId: "f1", medium: "media", startTime: start, endTime: end })
+    const { entries, report } = await buildProjectExport(
+      sel([{ id: "f1", name: "Episode 1.mp4", type: "video", coreMediaUrl: film }]),
+      opts({ audioMode: "voice-timeline" }),
+      deps({
+        loadCellFiles: async () => [{ fileId: "f1", fileName: "Episode 1.mp4", cells: [media("c1", 0, 2), media("c2", 2, 4)] }],
+        fetchAudioAttachments: async () => listing,
+      }),
+    )
+    const stem = entries.find((e) => e.path.endsWith(".wav"))
+    expect(stem, JSON.stringify({ paths: entries.map((e) => e.path), report })).toBeDefined()
+    const bytes = new Uint8Array(await (stem!.data as Blob).arrayBuffer())
+    // A 16-bit mono WAV: its data chunk's size says how long it is.
+    const view = new DataView(bytes.buffer)
+    let at = 12
+    let seconds = 0
+    while (at + 8 <= bytes.length) {
+      const id = String.fromCharCode(...bytes.subarray(at, at + 4))
+      const size = view.getUint32(at + 4, true)
+      if (id === "data") seconds = size / 2 / 48_000
+      at += 8 + size + (size % 2)
+    }
+    expect(seconds).toBe(30)
+  })
+})

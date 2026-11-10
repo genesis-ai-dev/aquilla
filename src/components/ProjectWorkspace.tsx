@@ -511,6 +511,7 @@ import {
   useVideoClockSec,
 } from "@/lib/timeline/video-clock"
 import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-duration"
+import { uploadedFilmLengthSec } from "@/lib/timeline/film-length"
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
@@ -14043,6 +14044,12 @@ export function ProjectWorkspace() {
     () => uploadedFilmName(audioMergedCells, activeFile?.coreMediaUrl, activeFile?.name),
     [audioMergedCells, activeFile?.coreMediaUrl, activeFile?.name],
   )
+  // AQU-2488 (second review, Nov 9): the film's length as its file stores it,
+  // for the Export window (read in every view, as the export's lines are).
+  const exportFilmLengthSec = useMemo(
+    () => uploadedFilmLengthSec(exportAudioCells, activeFile?.coreMediaUrl),
+    [exportAudioCells, activeFile?.coreMediaUrl],
+  )
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
   const cloneVoiceCells = useMemo(
@@ -20114,8 +20121,14 @@ export function ProjectWorkspace() {
           // own Timing choice.
           timingMode={timingMode}
           // AQU-2488 (Sam, Nov 9): following its source a film episode's Mix
-          // and Stems run the film's full length.
-          filmLengthSec={videoDurationForTable}
+          // and Stems run the film's full length. AQU-2488 (second review,
+          // Nov 9): the length its file stores, not the film player's (known
+          // only once the Media view has loaded the film), so the export is
+          // the same however the window was opened, and the same as Data
+          // egress's; a film linked from the web stores none, and the window
+          // says so.
+          filmLengthSec={exportFilmLengthSec}
+          filmLinked={Boolean(activeFile?.coreMediaUrl)}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their

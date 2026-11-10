@@ -72,7 +72,10 @@ export function EmptyLineMarker({
   const line = markerLineName(cell, position, t, lineNumberFor?.(cell.id))
   // AQU-2432 (review, Nov 9): the seconds in the reader's own number format,
   // isolated like every number in translated prose.
-  const says = roomSec < MIN_ROOM_SEC
+  // AQU-2503: a recorded line brought back without room.
+  const says = marker.kind === "overlapped"
+    ? t("editor.timeline.lineMarkerOverlapped", { line })
+    : roomSec < MIN_ROOM_SEC
     ? t("editor.timeline.lineMarkerNoRoom", { line })
     : t("editor.timeline.lineMarkerNarrowRoom", {
         line,

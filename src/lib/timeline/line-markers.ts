@@ -21,10 +21,14 @@
 //     Zoomed out so far that even its natural length would not, it is drawn
 //     as its untouched neighbours are.
 //   - Never a line the person has hidden.
+//   - AQU-2503 (Sam, Nov 9; DECISIONS 8a): and a RECORDED line the next take
+//     comes in over so far that it has no box left to draw — a line brought
+//     back without room ("overlapped"): its take plays on under the next
+//     line's, and the marker says so.
 
 import type { CellData } from "@/hooks/useCells"
 import { isHiddenCell } from "@/lib/cells/hidden"
-import type { Programme } from "./programme"
+import { isUnrecordedSlot, type Programme } from "./programme"
 
 /** The marker's tab: wide enough to point at. A room narrower than this is
  *  drawn as the marker; one at least this wide as its usual box. */
@@ -42,6 +46,9 @@ export interface EmptyLineMarkerSpec {
   roomSec: number
   /** The line's place among the timeline's lines, from 1. */
   position: number
+  /** AQU-2503: why it is a marker, when not for its room: "overlapped", a
+   *  recorded line the next take comes in over. Absent: its room. */
+  kind?: "overlapped"
 }
 
 export function emptyLineMarkers(args: {
@@ -59,20 +66,29 @@ export function emptyLineMarkers(args: {
   const out: EmptyLineMarkerSpec[] = []
   for (const cell of cells) {
     const slot = programme.byCellId.get(cell.id)
-    // `naturalLenSec` is only on an unrecorded line whose room was made smaller.
-    if (!slot || slot.naturalLenSec == null || isHiddenCell(cell)) continue
+    if (!slot || isHiddenCell(cell)) continue
+    // `naturalLenSec` is only on an unrecorded line whose room was made
+    // smaller; AQU-2503: `shortenedBySec`, on a line the next one was pulled
+    // back over — a marker only for a recorded one (an unrecorded line's
+    // pull-back reads as none: AQU-2432).
+    const overlapped = slot.naturalLenSec == null && (slot.shortenedBySec ?? 0) > 0 && !isUnrecordedSlot(slot)
+    const fullLenSec = slot.naturalLenSec ?? (overlapped ? slot.slotLenSec + slot.shortenedBySec! : null)
+    if (fullLenSec == null) continue
     // AQU-2432 (review, Nov 9): only when the SQUEEZE, not the zoom, is why
     // its box cannot be drawn — no room at all, or a room too narrow for the
     // tab where its natural length would be wide enough. Zoomed far out, a
     // line narrowed a little is drawn as its untouched neighbours are.
     const squeezed = slot.slotLenSec <= 0 ||
-      (slot.slotLenSec * pxPerSec < LINE_MARKER_TAB_PX && slot.naturalLenSec * pxPerSec >= LINE_MARKER_TAB_PX)
+      (slot.slotLenSec * pxPerSec < LINE_MARKER_TAB_PX && fullLenSec * pxPerSec >= LINE_MARKER_TAB_PX)
     if (!squeezed) continue
     const endSec = slot.startSec + slot.slotLenSec
     if (endSec + padSec < viewStartSec || slot.startSec - padSec > viewEndSec) continue
     positions ??= new Map(programme.slots.map((s, i) => [s.cellId, i + 1]))
     const atPx = (slot.startSec + slot.slotLenSec / 2) * pxPerSec
-    out.push({ cell, atPx, tabLeftPx: atPx - LINE_MARKER_TAB_PX / 2, roomSec: slot.slotLenSec, position: positions.get(cell.id) ?? 0 })
+    out.push({
+      cell, atPx, tabLeftPx: atPx - LINE_MARKER_TAB_PX / 2, roomSec: slot.slotLenSec, position: positions.get(cell.id) ?? 0,
+      ...(overlapped ? { kind: "overlapped" as const } : {}),
+    })
   }
   // Tabs that would land on each other sit side by side, in the lines' order —
   // and none hangs off the start of the timeline, where it could not be seen.

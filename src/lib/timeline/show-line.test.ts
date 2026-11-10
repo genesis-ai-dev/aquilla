@@ -3,6 +3,7 @@
 // sections 3–5) and the detail calls settled with them (DECISIONS 2–5).
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
+import { emptyLineMarkers } from "./line-markers"
 import { layOutProgramme } from "./programme"
 import { planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
 
@@ -120,8 +121,11 @@ describe("following the recordings: the window (sections 3 and 5)", () => {
     expect(without.consequence).toEqual({ kind: "over", cellId: "l4" })
     const prog = after(lines, without)
     expect(starts(prog)).toEqual([["l1", 0], ["l2", 4], ["l3", 8], ["l4", 8], ["l5", 12]])
-    // Line 3 has no time of its own; its take plays on under line 4's.
+    // Line 3 has no time of its own; its take plays on under line 4's, and
+    // it is drawn as the marker at the seam (DECISIONS 8a).
     expect(prog.byCellId.get("l3")!.slotLenSec).toBe(0)
+    const marks = emptyLineMarkers({ cells: lines.map((c) => ({ ...c, hidden: false }) as CellData), programme: prog, pxPerSec: 40, viewStartSec: 0, viewEndSec: 100 })
+    expect(marks.map((m) => [m.cell.id, m.kind, m.atPx])).toEqual([["l3", "overlapped", 320]])
   })
 
   it("Bring it back without room, with no take: a room of 0, shown as the marker at the seam; nothing moves", () => {

@@ -54,3 +54,16 @@ describe("the marker's words (AQU-2432)", () => {
     }
   })
 })
+
+// AQU-2503 (Sam, Nov 9; DECISIONS 8a): a recorded line brought back without
+// room is drawn as the marker too, and says why it has no width.
+describe("the marker of a line the next take plays over (AQU-2503)", () => {
+  it("says it has no room because the next take plays over its take", () => {
+    render(
+      <EditorActionsProvider value={{ lineNumberFor: () => "3" }}>
+        <EmptyLineMarker marker={{ ...spec(0), kind: "overlapped" }} selected={false} onSelect={() => {}} />
+      </EditorActionsProvider>,
+    )
+    expect(said()).toBe("Line 3 has no room here: the next take plays over its take. Drag the next take later to give it room.")
+  })
+})

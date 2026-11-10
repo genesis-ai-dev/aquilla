@@ -12,14 +12,14 @@ import type { CellData } from "@/hooks/useCells"
 const PX = 40
 const takeId = (id: string) => `audio-${id}-1700000000-take.wav`
 
-function bookLine(id: string, opts: { takeMs?: number; roomMs?: number; hidden?: boolean } = {}): CellData {
+function bookLine(id: string, opts: { takeMs?: number; roomMs?: number; hidden?: boolean; pullMs?: number } = {}): CellData {
   return {
     id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
     ...(opts.takeMs != null ? { selectedAudioId: takeId(id) } : {}),
     ...(opts.roomMs != null ? { recordingsRoomMs: opts.roomMs } : {}),
     ...(opts.hidden ? { hidden: true } : {}),
     attachments: opts.takeMs != null
-      ? { [takeId(id)]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: opts.takeMs } }
+      ? { [takeId(id)]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: opts.takeMs, ...(opts.pullMs != null ? { recordingsOffsetMs: -opts.pullMs } : {}) } }
       : {},
   } as unknown as CellData
 }
@@ -122,5 +122,22 @@ describe("several markers at one seam", () => {
     expect(b.tabLeftPx).toBe(194)
     expect(c.tabLeftPx).toBe(194 + LINE_MARKER_TAB_PX)
     expect([b.position, c.position]).toEqual([2, 3])
+  })
+})
+
+// AQU-2503 (Sam, Nov 9; DECISIONS 8a): a recorded line brought back without
+// room — the next take pulled back over the whole of its take — has no width
+// of its own either. It is drawn as the same marker, saying why.
+describe("a recorded line the next take comes in over", () => {
+  it("over the whole of it: the marker at the seam, saying the next take plays over its take", () => {
+    const cells = [bookLine("a", { takeMs: 4_000 }), bookLine("b", { takeMs: 4_000 }), bookLine("c", { takeMs: 4_000, pullMs: 4_000 })]
+    expect(markers(cells)).toEqual([
+      { cell: cells[1], atPx: 160, tabLeftPx: 160 - LINE_MARKER_TAB_PX / 2, roomSec: 0, position: 2, kind: "overlapped" },
+    ])
+  })
+
+  it("over part of it, leaving room for its box: no marker", () => {
+    const cells = [bookLine("a", { takeMs: 4_000 }), bookLine("b", { takeMs: 4_000 }), bookLine("c", { takeMs: 4_000, pullMs: 1_000 })]
+    expect(markers(cells)).toEqual([])
   })
 })

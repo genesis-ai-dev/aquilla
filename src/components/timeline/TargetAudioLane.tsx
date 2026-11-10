@@ -54,7 +54,7 @@ import {
 } from "@/lib/timeline/lane-timing"
 import { clampMoveStart, movedTakePlace, pieceLeadInTakeSec, placeAfterRoomMove, type TakePlace } from "@/lib/timeline/take-place"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
-import { emptyLineMarkers } from "@/lib/timeline/line-markers"
+import { emptyLineMarkers, LINE_MARKER_TAB_PX } from "@/lib/timeline/line-markers"
 import { EmptyLineMarker } from "./EmptyLineMarker"
 import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { canCutAt } from "@/lib/audio/cut-take"
@@ -761,8 +761,16 @@ function TargetAudioChip({
     ? (freeOverlaps ? (prevReach?.end ?? section.start) : (prevMeetSec ?? prevChip?.end ?? section.start))
     : null
   const tailCutSec = tailTrespass ? (nextMeetSec ?? nextChipStartSec ?? section.end) : null
-  const paintedStart = !engaged && headCutSec != null ? headCutSec : span.start
   const paintedEnd = !engaged && tailCutSec != null ? tailCutSec : span.end
+  // AQU-2503 (Sam, Nov 9; DECISIONS 8a): following the recordings, a line's
+  // take is never narrower than the marker's tab — one pulled back over the
+  // WHOLE of the take before it (a line brought back without room) is still
+  // drawn, red, at the end of it, rather than nothing at all. (A later piece
+  // of a cut take keeps the cut it had.)
+  const minPaintSec = freeOverlaps && !chip.item.pieceIndex ? LINE_MARKER_TAB_PX / pxPerSec : 0
+  const paintedStart = !engaged && headCutSec != null
+    ? (minPaintSec > 0 ? Math.max(span.start, Math.min(headCutSec, paintedEnd - minPaintSec)) : headCutSec)
+    : span.start
   const truncatedHead = paintedStart > span.start + 0.0005
   const truncatedTail = paintedEnd < span.end - 0.0005
   const truncated = truncatedHead || truncatedTail

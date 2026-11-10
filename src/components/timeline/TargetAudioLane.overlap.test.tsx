@@ -72,6 +72,23 @@ const left = (el: HTMLElement) => parseFloat(el.style.left) / PX
 const width = (el: HTMLElement) => parseFloat(el.style.width) / PX
 
 describe("a take pulled back over the take before it, following the recordings (AQU-2432)", () => {
+  // AQU-2503 (Sam, Nov 9; DECISIONS 8a): "Bring it back without room" pulls
+  // the next take back over the whole of the returning one. Drawn from where
+  // the earlier take ends, two takes of the same length left the later one
+  // nothing to draw: it is never narrower than the marker's tab, at the end.
+  it("over the whole of an equal take, it is still drawn, red, a tab wide at the end of it (AQU-2503)", () => {
+    renderScene([line("l4", 0, 3, { durationMs: 3_000 }), line("l5", 3, 6, { durationMs: 3_000, recordingsOffsetMs: -3_000 })])
+    const lee = screen.getByTestId("tl-target-l5")
+    expect(lee).toHaveAttribute("data-overflow", "overlap")
+    expect(lee.className).toContain("bg-red-100")
+    expect(parseFloat(lee.style.width)).toBeGreaterThanOrEqual(12)
+    expect(left(lee) + width(lee)).toBeCloseTo(3, 2)
+    // Hovering still draws it whole.
+    fireEvent.pointerEnter(lee)
+    expect(left(lee)).toBeCloseTo(0, 2)
+    expect(width(lee)).toBeCloseTo(3, 2)
+  })
+
   it("is red and drawn from where the earlier take ends, with the arrow strip at its start; the earlier one is drawn whole", () => {
     renderScene(scene(-600))
     const lee = screen.getByTestId("tl-target-l5")

@@ -107,6 +107,14 @@ export interface ProgrammeSlot {
    */
   pulledBackSec?: number
   /**
+   * AQU-2503: how much shorter this line is because the line after it was
+   * pulled back over it (`pulledBackSec` of that line). A recorded line the
+   * next take comes in over completely — a line brought back without room —
+   * has no width left, and is drawn as the marker at the seam
+   * (lib/timeline/line-markers). Absent when the next line starts on its end.
+   */
+  shortenedBySec?: number
+  /**
    * AQU-2432 (Sam, Nov 9): an UNRECORDED line whose ROOM was made smaller than
    * its natural length — the next take dragged earlier against it
    * (lib/timeline/line-room). `slotLenSec` is its room, down to 0; this is the
@@ -631,6 +639,7 @@ function shortenedSlot(slot: ProgrammeSlot, bySec: number): ProgrammeSlot {
   return {
     ...slot,
     slotLenSec,
+    ...(slot.slotLenSec > slotLenSec ? { shortenedBySec: slot.slotLenSec - slotLenSec } : {}),
     sourceLenSec,
     sourceWindow: slot.sourceWindow ? { start: slot.sourceWindow.start, end: slot.sourceWindow.start + sourceLenSec } : null,
     cardLenSec: sourceLenSec > 0 ? sourceLenSec : slotLenSec,

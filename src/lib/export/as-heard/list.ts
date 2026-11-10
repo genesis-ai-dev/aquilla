@@ -8,15 +8,21 @@
 // every line starts and ends, and how long the whole thing is.
 //
 // FOLLOWING THE RECORDINGS it is read off what playback already lays out:
-// `playedProgramme` (the lines end to end, each as long as its recordings) and
-// `buildLayerSchedule` (the takes on the other tracks). Nothing is laid out a
-// second time here.
+// the programme as `playedProgramme` composes it (the lines end to end, each as
+// long as its recordings) and `buildLayerSchedule` (the takes on the other
+// tracks). Nothing is laid out a second time here.
 //
 // FOLLOWING THE SOURCE playback never writes a list down: a planner decides
 // tick by tick (`planTargetOverlay` in lib/audio/play-queue). The list is built
 // from the same place-readers that planner asks (`resolveTargetPieces`,
-// `targetChipGeom`, `effectiveAttachmentDurationMs`), and list.proof.test.ts
-// steps the real planner across the file's clock to hold the two together.
+// `targetChipGeom`, `effectiveAttachmentDurationMs`).
+//
+// AQU-2488 (review, Nov 9): list.proof.test.ts holds the list against Play
+// RUNNING — the film's driver, the queue under an imported recording, and the
+// programme transport, each played for real — so a rule here that parts from
+// what Play does fails there. Where the export parts from Play on purpose (one
+// recording over several lines, the original, a take nobody measured, a line
+// with no time), that file says so, one test each.
 //
 // Pure: no fetching, no decoding, no globals. The timing is an argument (E2),
 // so is the set of tracks (E4), the original (E5), what happens to a line with

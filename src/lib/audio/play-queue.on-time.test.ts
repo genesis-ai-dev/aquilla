@@ -1,0 +1,672 @@
+// AQU-2501 (Sam, Nov 9): following the recordings, each line's own take starts
+// where the programme (the timeline's layout) says it starts, and the error
+// never adds up from line to line.
+//
+// The browser pass of Nov 9 measured take 2 about 148 ms late and take 3 about
+// 257 ms late in Chromium: each line was clocked by its own player, and each
+// hand-over added the time to notice the line's end plus the next player's own
+// start. Here the fake players model exactly that: a player takes PLAYER_START_SEC
+// to make a sound after `play()`, and its position runs on the audio clock from
+// then. Time moves in small steps, the audio clock with the timers.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  getDubDebugSnapshot,
+  getQueueProgress,
+  getQueueState,
+  pauseQueue,
+  resumeQueue,
+  seekQueueToTime,
+  setQueueAudibility,
+  setQueueLayerTrackSlots,
+  setQueueRate,
+  setQueueTargetSlots,
+  setQueueTimingMode,
+  skipBack,
+  skipForward,
+  startQueue,
+  stopQueue,
+  updateQueueCells,
+  type PlayContext,
+} from "./play-queue"
+import { __resetMemoryClipsForTests } from "./memory-clips"
+import { __resetMixerForTests } from "./mixer"
+import { getOutputContext, resetOutputContextForTests } from "./output-context"
+import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
+import { playedProgramme } from "@/lib/timeline/programme"
+import type { CellData } from "@/hooks/useCells"
+
+vi.mock("./upload", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
+}))
+vi.mock("./bytes-cache", () => ({
+  audioCacheGet: vi.fn(async () => null),
+  audioCachePut: vi.fn(async () => {}),
+}))
+
+/** How long a fake player takes to make a sound after `play()`. */
+const PLAYER_START_SEC = 0.09
+/** Each step of time the tests move: the timers and the audio clock together. */
+const STEP_MS = 1
+
+/** Each line's take length, by line id. */
+const lengths = new Map<string, number>()
+/** A decoded buffer's length differs from its line's measured one, by line id. */
+const decodedLengths = new Map<string, number>()
+/** The line a clip's bytes, url or src belong to. */
+const lineOf = (s: string): string => /(?:audio\.test\/|audio-)([a-z0-9]+)[.-]/.exec(s)?.[1] ?? ""
+
+// ── A stand-in for the platform's audio graph, on a clock the tests move ────
+
+class StubParam {
+  value = 1
+  setValueAtTime(value: number) { this.value = value }
+  linearRampToValueAtTime() {}
+  cancelScheduledValues() {}
+}
+class StubGain {
+  gain = new StubParam()
+  connect() {}
+  disconnect() {}
+}
+class StubSource {
+  static all: StubSource[] = []
+  buffer: { duration: number; line: string } | null = null
+  onended: (() => void) | null = null
+  started: { when: number; offset: number; duration: number } | null = null
+  stoppedAt: number | null = null
+  endedFired = false
+  constructor() { StubSource.all.push(this) }
+  start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
+  stop() { if (this.stoppedAt == null) this.stoppedAt = ctx.currentTime }
+  connect() {}
+  disconnect() {}
+  /** The audio thread: it ends at its scheduled end. */
+  pump(now: number): void {
+    if (!this.started || this.stoppedAt != null || this.endedFired) return
+    if (now >= Math.max(this.started.when, 0) + this.started.duration) {
+      this.endedFired = true
+      this.onended?.()
+    }
+  }
+}
+class StubCtx {
+  state = "running"
+  currentTime = 100
+  destination = {}
+  resume(): Promise<void> { return Promise.resolve() }
+  createGain() { return new StubGain() }
+  createBufferSource() { return new StubSource() }
+  decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    const line = lineOf(new TextDecoder().decode(b))
+    const duration = decodedLengths.get(line) ?? lengths.get(line) ?? 2
+    return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer)
+  }
+}
+let ctx: StubCtx
+
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  /** Every start, in order: which line, where on its clip, and when it was heard. */
+  static starts: { line: string; pos: number; calledAt: number; heardAt: number; el: FakeAudio }[] = []
+  private pos = 0
+  /** The audio-clock time its position starts moving from; null while paused. */
+  private movingAt: number | null = null
+  get currentTime(): number {
+    if (this.movingAt == null) return this.pos
+    return Math.min(this.duration, this.pos + Math.max(0, ctx.currentTime - this.movingAt) * this.playbackRate)
+  }
+  set currentTime(v: number) {
+    this.pos = v
+    if (this.movingAt != null) this.movingAt = Math.max(this.movingAt, ctx.currentTime)
+  }
+  duration: number
+  paused = true
+  ended = false
+  muted = false
+  volume = 1
+  playbackRate = 1
+  readyState = 4
+  error = null
+  preload = ""
+  src: string
+  private lastTick = 0
+  onended: (() => void) | null = null
+  onerror: (() => void) | null = null
+  ontimeupdate: (() => void) | null = null
+  onloadedmetadata: (() => void) | null = null
+  oncanplay: (() => void) | null = null
+  onplay: (() => void) | null = null
+  onplaying: (() => void) | null = null
+  onpause: (() => void) | null = null
+  constructor(src: string) {
+    this.src = src
+    this.duration = lengths.get(lineOf(src)) ?? 600
+    FakeAudio.instances.push(this)
+    queueMicrotask(() => this.onloadedmetadata?.())
+  }
+  get line(): string { return lineOf(this.src) }
+  async play(): Promise<void> {
+    if (!this.paused || this.src === "") return
+    this.paused = false
+    this.ended = false
+    this.movingAt = ctx.currentTime + PLAYER_START_SEC / this.playbackRate
+    FakeAudio.starts.push({ line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, el: this })
+    this.onplay?.()
+  }
+  pause(): void {
+    if (this.paused) return
+    this.pos = this.currentTime
+    this.movingAt = null
+    this.paused = true
+    this.onpause?.()
+  }
+  /** It stops moving for `sec` while it says it plays (buffering). */
+  stall(sec: number): void {
+    if (this.movingAt == null) return
+    this.pos = this.currentTime
+    this.movingAt = ctx.currentTime + sec
+  }
+  /** The media thread: its end, and a timeupdate about four times a second. */
+  pump(): void {
+    if (this.paused || this.src === "") return
+    if (this.currentTime >= this.duration) {
+      this.pos = this.duration
+      this.movingAt = null
+      this.paused = true
+      this.ended = true
+      this.onended?.()
+      return
+    }
+    if (ctx.currentTime - this.lastTick >= 0.25) {
+      this.lastTick = ctx.currentTime
+      this.ontimeupdate?.()
+    }
+  }
+  addEventListener(type: string, fn: () => void): void {
+    if (type === "canplay" || type === "seeked") queueMicrotask(fn)
+  }
+  removeEventListener(): void {}
+}
+
+/** Move time on by `sec`: the audio clock, the players and the timers together. */
+async function run(sec: number): Promise<void> {
+  const steps = Math.round((sec * 1000) / STEP_MS)
+  for (let i = 0; i < steps; i++) {
+    ctx.currentTime += STEP_MS / 1000
+    for (const a of [...FakeAudio.instances]) a.pump()
+    for (const s of [...StubSource.all]) s.pump(ctx.currentTime)
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+  }
+}
+
+const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0) }
+
+// ── Lines of a book that follows its recordings ─────────────────────────────
+
+const TRACK = "trk-1"
+
+/**
+ * A line with a main take of `takeSec`. `player`: a take on a player only (its
+ * url is not one of the app's clips, so it can never play from memory);
+ * otherwise one of the app's own clips, which plays from memory once decoded.
+ * `leadMs`: a pause left before the take. `layerAtMs`: a short take on Track 1
+ * that far into the line.
+ */
+function bookLine(
+  id: string,
+  takeSec: number,
+  opts: { player?: boolean; leadMs?: number; pullBackMs?: number; layerAtMs?: number; layerSec?: number } = {},
+): CellData {
+  lengths.set(id, takeSec)
+  const mainId = opts.player ? `audio-${id}-1700000000-main.webm` : `audio-${id}-1700000000-main.wav`
+  const url = opts.player ? `http://audio.test/${id}.webm` : `frontier-audio://${mainId}`
+  const offsetMs = opts.leadMs ?? (opts.pullBackMs != null ? -opts.pullBackMs : undefined)
+  const attachments: Record<string, unknown> = {
+    [mainId]: {
+      type: "audio", url, slot: "recording", durationMs: takeSec * 1000,
+      ...(offsetMs != null ? { recordingsOffsetMs: offsetMs } : {}),
+    },
+  }
+  const layerId = `audio-${id}x-1700000000-layer.wav`
+  if (opts.layerAtMs != null) {
+    lengths.set(`${id}x`, opts.layerSec ?? 1)
+    attachments[layerId] = {
+      type: "audio", url: `frontier-audio://${layerId}`, slot: TRACK,
+      durationMs: (opts.layerSec ?? 1) * 1000, recordingsOffsetMs: opts.layerAtMs,
+    }
+  }
+  return {
+    id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+    selectedAudioId: mainId,
+    ...(opts.layerAtMs != null ? { selectedBySlot: { [TRACK]: layerId } } : {}),
+    attachments,
+  } as unknown as CellData
+}
+
+/** An unrecorded line, with words; `roomMs`: the room it was given (0: closed). */
+function unrecorded(id: string, roomMs?: number): CellData {
+  return {
+    id, fileId: "f1", original: "Naomi said to her daughters-in-law, go back each of you", translated: "", medium: "text", attachments: {},
+    ...(roomMs != null ? { recordingsRoomMs: roomMs } : {}),
+  } as unknown as CellData
+}
+
+/** Where the timeline lays line `id`'s own take: its line's start and the pause before it. */
+function placeOf(cells: CellData[], id: string): number {
+  const slot = playedProgramme(cells, { layerSlots: [TRACK], layerTrackSlots: [TRACK] })!.programme.byCellId.get(id)!
+  return slot.startSec + (slot.targetLeadSec ?? 0)
+}
+
+const ctxFor = (cells: CellData[]): PlayContext => ({
+  cells,
+  projectId: "p1",
+  session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
+})
+
+/** When each line's own take was first heard from its start, on the audio clock. */
+function heardAt(line: string): number | null {
+  const p = FakeAudio.starts.find((s) => s.line === line && s.pos < 0.05)
+  const m = StubSource.all.find((s) => s.buffer?.line === line && s.started && s.started.offset < 0.05)
+  const times = [p?.heardAt, m ? Math.max(m.started!.when, 0) : undefined].filter((t): t is number => t != null)
+  return times.length > 0 ? Math.min(...times) : null
+}
+/** The buffer sources made for a line's clips (its own take, or `${line}x` for its layer). */
+const sourcesOf = (line: string) => StubSource.all.filter((s) => s.buffer?.line === line && s.started)
+const pool = () => getDubDebugSnapshot().pool
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] })
+  FakeAudio.instances = []
+  FakeAudio.starts = []
+  StubSource.all = []
+  lengths.clear()
+  decodedLengths.clear()
+  vi.stubGlobal("Audio", FakeAudio)
+  vi.stubGlobal("AudioContext", function AC(this: unknown) {
+    ctx = new StubCtx()
+    return ctx
+  } as unknown as typeof AudioContext)
+  // The app's one output context exists (the mixer made it), and runs.
+  getOutputContext()
+  setQueueAudibility({ source: true, target: true })
+  setQueueTargetSlots(["recording", TRACK])
+  setQueueLayerTrackSlots([TRACK])
+  setQueueTimingMode("audioFirst")
+})
+
+afterEach(() => {
+  stopQueue()
+  setQueueTimingMode("dubbing")
+  setQueueRate(1)
+  setQueueTargetSlots(["recording"])
+  setQueueLayerTrackSlots([])
+  setSkipSilentLinesPref(true)
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  __resetMemoryClipsForTests()
+  __resetMixerForTests()
+  resetOutputContextForTests()
+})
+
+describe("each line's own take starts where the programme says, and the error never adds up (AQU-2501)", () => {
+  it("five lines on players that each take 90 ms to start: every take is as late as the first, never later", async () => {
+    const cells = ["p1", "p2", "p3", "p4", "p5"].map((id) => bookLine(id, 2, { player: true }))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10.6)
+    const first = heardAt("p1")!
+    // Each take's start against where the timeline draws it, take 1 the reference.
+    const errorsMs = cells.map((c, i) => Math.round((heardAt(c.id)! - first - i * 2) * 1000))
+    // (Within 5 ms reads as 0, so a failure shows the late ones in ms.)
+    expect(errorsMs.map((e) => (Math.abs(e) <= 5 ? 0 : e))).toEqual([0, 0, 0, 0, 0])
+  })
+
+  it("lines from memory: each take after the first starts on the very audio-clock sample the programme gives it", async () => {
+    const cells = ["m1", "m2", "m3", "m4", "m5"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10.6)
+    // Line 1 was not in memory yet when Play was pressed: a player. The rest
+    // are buffers, each within a few ms of where Play put the programme's 0.
+    const programmeZero = FakeAudio.starts.find((s) => s.line === "m1")!.calledAt
+    for (const [i, id] of ["m2", "m3", "m4", "m5"].entries()) {
+      const src = sourcesOf(id)
+      expect(src).toHaveLength(1)
+      expect(src[0].started!.offset).toBe(0)
+      expect(Math.abs(src[0].started!.when - (programmeZero + (i + 1) * 2))).toBeLessThan(0.006)
+    }
+    // …and against each other, exactly: nothing is added at a hand-over.
+    const whens = ["m2", "m3", "m4", "m5"].map((id) => sourcesOf(id)[0].started!.when)
+    for (let i = 1; i < whens.length; i++) expect(whens[i] - whens[i - 1]).toBeCloseTo(2, 9)
+  })
+})
+
+/** The audio-clock time line `id`'s own take (from memory) is set to start, and where in it. */
+const memStart = (id: string) => {
+  const s = sourcesOf(id).find((x) => x.stoppedAt == null) ?? sourcesOf(id)[0]
+  return s ? { when: s.started!.when, offset: s.started!.offset } : null
+}
+/** Programme 0 on the audio clock: Play anchors it 5 ms after it was pressed. */
+const zeroAt = () => FakeAudio.starts[0].calledAt + 0.005
+
+describe("the playhead, the line playing and the transport follow the same clock (AQU-2501)", () => {
+  it("the line shown as playing and the playhead change at the programme's line change, not when a late player says so", async () => {
+    startQueue(ctxFor(["p1", "p2", "p3"].map((id) => bookLine(id, 2, { player: true }))), 0)
+    await settle()
+    await run(2.02)
+    // Line 1's player started 90 ms late and has 70 ms still to play…
+    expect(FakeAudio.starts[0].el.paused).toBe(false)
+    // …but the programme is on line 2, and so is the playhead.
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p2" })
+    expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(2)
+    expect(getQueueProgress().currentTime).toBeLessThan(2.03)
+    // Line 1's take is not cut: it plays out its last moment, then goes.
+    await run(0.1)
+    expect(FakeAudio.starts[0].el.paused).toBe(true)
+    expect(FakeAudio.starts[0].el.currentTime).toBeCloseTo(2, 2)
+    expect(pool().filter((e) => e.cellId === "p1")).toEqual([])
+  })
+
+  it("the playhead moves with a take from memory, which has no player to tick it", async () => {
+    startQueue(ctxFor(["m1", "m2", "m3"].map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(3)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m2" })
+    expect(pool().find((e) => e.cellId === "m2")?.memory).toBe(true)
+    expect(getQueueProgress().currentTime).toBeGreaterThan(2.7)
+    expect(getQueueProgress().currentTime).toBeLessThanOrEqual(3)
+  })
+
+  it("the end of the run follows the sound: the last take plays to its end, then the run is over", async () => {
+    startQueue(ctxFor(["p1", "p2"].map((id) => bookLine(id, 2, { player: true }))), 0)
+    await settle()
+    await run(4.05)
+    // Line 2's player is 90 ms late: at programme 4.0 it still has its last moment.
+    const last = FakeAudio.starts.find((s) => s.line === "p2")!.el
+    expect(last.paused).toBe(false)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p2" })
+    await run(0.1)
+    expect(last.ended).toBe(true)
+    expect(getQueueState().kind).toBe("idle")
+  })
+})
+
+describe("Next, Previous, seeking, pause and resume re-anchor the clock (AQU-2501)", () => {
+  const five = () => ["m1", "m2", "m3", "m4", "m5"].map((id) => bookLine(id, 2))
+
+  it("Next: the next line's take starts at once from its start, and the one handed over for its old moment never sounds", async () => {
+    startQueue(ctxFor(five()), 0)
+    await settle()
+    await run(2.5) // on line 2; line 3's take is already handed to the mixer for 4.0
+    const handedOver = StubSource.all.find((s) => s.buffer?.line === "m3")
+    expect(handedOver?.started).toBeTruthy()
+    skipForward()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+    expect(handedOver!.stoppedAt).not.toBeNull()
+    const now = ctx.currentTime
+    const m3 = sourcesOf("m3").filter((s) => s.stoppedAt == null)
+    expect(m3).toHaveLength(1)
+    expect(m3[0].started!.offset).toBe(0)
+    expect(m3[0].started!.when - now).toBeLessThan(0.01)
+    // …and the lines after it keep time from there.
+    const anchor = m3[0].started!.when
+    await run(2.1)
+    expect(memStart("m4")!.when - anchor).toBeCloseTo(2, 6)
+  })
+
+  it("Previous: back to the line before, from its start, on the new clock", async () => {
+    startQueue(ctxFor(five()), 0)
+    await settle()
+    await run(4.5) // on line 3
+    skipBack()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m2" })
+    const m2 = sourcesOf("m2").filter((s) => s.stoppedAt == null && !s.endedFired)
+    expect(m2).toHaveLength(1)
+    expect(m2[0].started!.offset).toBe(0)
+    const anchor = m2[0].started!.when
+    await run(2.1)
+    expect(memStart("m3")!.when - anchor).toBeCloseTo(2, 6)
+  })
+
+  it("a seek into the middle of a line starts its take there, and the next line's take on time from the seek", async () => {
+    startQueue(ctxFor(five()), 0)
+    await settle()
+    await run(1)
+    seekQueueToTime(5) // a second into line 3
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+    const m3 = sourcesOf("m3").filter((s) => s.stoppedAt == null)
+    expect(m3).toHaveLength(1)
+    expect(m3[0].started!.offset).toBeCloseTo(1, 6)
+    const seekedAt = m3[0].started!.when
+    await run(1.1)
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(seekedAt + 1, 6), offset: 0 })
+  })
+
+  it("pause and resume: the take carries on from its place, the next one is let go at the pause and comes in on time after the resume", async () => {
+    startQueue(ctxFor(five()), 0)
+    await settle()
+    await run(3) // a second into line 2; line 3's take is handed over for 4.0
+    const early = StubSource.all.find((s) => s.buffer?.line === "m3")!
+    pauseQueue()
+    await settle()
+    expect(early.stoppedAt).not.toBeNull()
+    const pausedAt = getQueueProgress().currentTime
+    expect(pausedAt).toBeCloseTo(3, 2)
+    await run(5) // the audio clock runs on while paused
+    expect(sourcesOf("m3").filter((s) => s.stoppedAt == null)).toEqual([])
+    await resumeQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m2" })
+    const resumed = sourcesOf("m2").filter((s) => s.stoppedAt == null && !s.endedFired)
+    expect(resumed).toHaveLength(1)
+    expect(resumed[0].started!.offset).toBeCloseTo(pausedAt - 2, 6)
+    await run(1.1)
+    // Line 3 comes in exactly where the rest of line 2 ends.
+    expect(memStart("m3")!.when - resumed[0].started!.when).toBeCloseTo(2 - resumed[0].started!.offset, 6)
+  })
+})
+
+describe("everything else plays as before, now on time (AQU-2501)", () => {
+  it("a pause left before a take: the take comes in at the end of the pause, on its sample", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 2, { leadMs: 500 }), bookLine("m3", 2)]), 0)
+    await settle()
+    await run(7)
+    const zero = zeroAt()
+    expect(memStart("m2")).toEqual({ when: expect.closeTo(zero + 2.5, 6), offset: 0 })
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 4.5, 6), offset: 0 })
+  })
+
+  it("a take pulled back over the one before: it comes in on its sample while the earlier one rings on to its own end", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 2, { pullBackMs: 500 }), bookLine("m3", 2)]), 0)
+    await settle()
+    await run(1.6)
+    const zero = zeroAt()
+    // Line 2 starts at 1.5 s, half a second over the end of line 1's take…
+    expect(memStart("m2")).toEqual({ when: expect.closeTo(zero + 1.5, 6), offset: 0 })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m2" })
+    // …which plays on, uncut, on the player it started on.
+    const m1 = FakeAudio.starts.find((s) => s.line === "m1")!.el
+    expect(m1.paused).toBe(false)
+    await run(0.5)
+    expect(m1.currentTime).toBeCloseTo(2, 2)
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 3.5, 6), offset: 0 })
+  })
+
+  it("an unrecorded line is stepped over (the setting on): the take after it follows the take before at once", async () => {
+    setSkipSilentLinesPref(true)
+    startQueue(ctxFor([bookLine("m1", 2), unrecorded("u"), bookLine("m3", 2), bookLine("m4", 2)]), 0)
+    await settle()
+    await run(6.2)
+    const zero = zeroAt()
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 2, 6), offset: 0 })
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 4, 6), offset: 0 })
+  })
+
+  it("…and played through in silence (the setting off): the take after it comes in when its stand-in is over", async () => {
+    setSkipSilentLinesPref(false)
+    const cells = [bookLine("m1", 2), unrecorded("u"), bookLine("m3", 2), bookLine("m4", 2)]
+    const m3At = placeOf(cells, "m3")
+    expect(m3At).toBeGreaterThan(2.5) // the stand-in has a length to play through
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.2)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "u" })
+    await run(m3At + 2.3 - 2.2)
+    const zero = zeroAt()
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + m3At, 6), offset: 0 })
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + m3At + 2, 6), offset: 0 })
+  })
+
+  it("an unrecorded line whose room was closed to nothing: the take after it follows the take before at once", async () => {
+    setSkipSilentLinesPref(false)
+    const cells = [bookLine("m1", 2), unrecorded("u", 0), bookLine("m3", 2), bookLine("m4", 2)]
+    expect(placeOf(cells, "m3")).toBeCloseTo(2, 6)
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(4.2)
+    const zero = zeroAt()
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 2, 6), offset: 0 })
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 4, 6), offset: 0 })
+  })
+
+  it("a take from memory keeps its take volume and its mute", async () => {
+    const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2)]
+    ;(cells[1].attachments as Record<string, { gainDb?: number }>)["audio-m2-1700000000-main.wav"].gainDb = -6
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.5)
+    const entry = pool().find((e) => e.cellId === "m2")!
+    expect(entry.memory).toBe(true)
+    setQueueAudibility({ source: true, target: false })
+    expect(pool().find((e) => e.cellId === "m2")!.muted).toBe(true)
+    setQueueAudibility({ source: true, target: true })
+    expect(pool().find((e) => e.cellId === "m2")!.muted).toBe(false)
+  })
+})
+
+describe("takes that must stay on a player keep time too, and the clock survives what goes wrong (AQU-2501)", () => {
+  const errorsMs = (ids: string[], lineSec: number) => {
+    const first = heardAt(ids[0])!
+    return ids.map((id, i) => Math.round((heardAt(id)! - first - i * lineSec) * 1000)).map((e) => (Math.abs(e) <= 5 ? 0 : e))
+  }
+
+  it("with the audio context asleep: the page's clock keeps the programme, and nothing adds up", async () => {
+    ctx.state = "suspended" // Safari outside a tap: it never wakes here
+    const ids = ["p1", "p2", "p3", "p4"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 2, { player: true }))), 0)
+    await settle()
+    await run(8.4)
+    expect(errorsMs(ids, 2)).toEqual([0, 0, 0, 0])
+  })
+
+  it("at 1.5×, on players only: each line lasts its take at that speed, and nothing adds up", async () => {
+    setQueueRate(1.5)
+    const ids = ["m1", "m2", "m3", "m4"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
+    await settle()
+    await run(8.4)
+    expect(StubSource.all).toEqual([])
+    expect(errorsMs(ids, 2)).toEqual([0, 0, 0, 0])
+  })
+
+  it("a take cut short (its player fails halfway): its line ends there, the next take follows at once, and the rest keep time from it", async () => {
+    const ids = ["p1", "p2", "p3", "p4"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 2, { player: true }))), 0)
+    await settle()
+    await run(3)
+    const p2 = FakeAudio.starts.find((s) => s.line === "p2")!.el
+    p2.pause()
+    p2.onerror?.()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p3" })
+    const cutAt = ctx.currentTime
+    await run(4.2)
+    expect(heardAt("p3")! - cutAt).toBeCloseTo(PLAYER_START_SEC, 2)
+    expect(Math.abs(heardAt("p4")! - heardAt("p3")! - 2)).toBeLessThanOrEqual(0.0055)
+  })
+
+  it("a take whose recording is shorter than its measured length: its line ends with its sound, and the next comes in right after", async () => {
+    decodedLengths.set("m2", 1.8) // measured 2 s, really 1.8 s
+    startQueue(ctxFor(["m1", "m2", "m3", "m4"].map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(7)
+    const m2 = memStart("m2")!
+    const m3 = memStart("m3")!
+    expect(m3.when - (m2.when + 1.8)).toBeGreaterThanOrEqual(0)
+    expect(m3.when - (m2.when + 1.8)).toBeLessThan(0.01)
+    expect(memStart("m4")!.when - m3.when).toBeCloseTo(2, 6)
+  })
+
+  it("a trim while the line plays re-flows live: the next take comes in at the new end, on its sample", async () => {
+    const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.5) // line 2 playing from memory; line 3's take handed over for 4.0
+    const trimmed = cells.map((c) => c.id !== "m2" ? c : {
+      ...c,
+      attachments: { "audio-m2-1700000000-main.wav": { ...(c.attachments as Record<string, object>)["audio-m2-1700000000-main.wav"], trimEndMs: 1500 } },
+    } as unknown as CellData)
+    updateQueueCells(trimmed)
+    await settle()
+    await run(1.2)
+    const zero = zeroAt()
+    // Line 2 now ends at 3.5 s: its take stops there and line 3 comes in then.
+    const m2 = sourcesOf("m2")
+    expect(m2.every((s) => (s.stoppedAt ?? s.started!.when + s.started!.duration) <= zero + 3.5 + 0.004)).toBe(true)
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 3.5, 3), offset: 0 })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+  })
+
+  it("a take deleted while it plays goes at once, and the next line follows from there", async () => {
+    const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.5)
+    updateQueueCells([cells[0], { ...cells[1], selectedAudioId: undefined, attachments: {} } as unknown as CellData, cells[2]])
+    await settle()
+    expect(sourcesOf("m2").every((s) => s.stoppedAt != null)).toBe(true)
+    await run(0.5)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+    expect(sourcesOf("m3").filter((s) => s.stoppedAt == null)).toHaveLength(1)
+  })
+
+  it("a player that stalls mid-take: the programme waits for it, and the next take handed over for the old moment never sounds early", async () => {
+    startQueue(ctxFor(["m1", "m2", "m3"].map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(1) // line 1 on its player (not in memory at Play); line 2 handed over for 2.0
+    const early = StubSource.all.find((x) => x.buffer?.line === "m1" ? false : x.buffer?.line === "m2")!
+    expect(early.started).toBeTruthy()
+    const m1 = FakeAudio.starts.find((x) => x.line === "m1")!.el
+    m1.stall(0.5)
+    await run(1.8)
+    // Let go before its moment, never heard there…
+    expect(early.stoppedAt).not.toBeNull()
+    expect(early.stoppedAt!).toBeLessThan(early.started!.when)
+    // …and line 2 comes in where line 1's take really ends, half a second on.
+    const m1End = FakeAudio.starts.find((x) => x.line === "m1")!.heardAt + 2 + 0.5
+    const m2 = sourcesOf("m2").find((x) => x.stoppedAt == null)!
+    expect(Math.abs(m2.started!.when - m1End)).toBeLessThan(0.02)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m2" })
+  })
+
+  it("the page stalls for half a second (or a tab in the background slows its timers): the takes already handed over still start on their samples", async () => {
+    startQueue(ctxFor(["m1", "m2", "m3", "m4"].map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(2.5) // line 2 from memory; line 3 handed over for 4.0
+    // The main thread is blocked: the audio clock runs on, no timer fires.
+    ctx.currentTime += 1.8
+    for (const s of [...StubSource.all]) s.pump(ctx.currentTime)
+    await run(2)
+    const zero = zeroAt()
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 4, 6), offset: 0 })
+    // The queue caught up with the sound, and the line after keeps time.
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 6, 6), offset: 0 })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m4" })
+  })
+})

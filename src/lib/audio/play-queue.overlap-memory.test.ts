@@ -40,7 +40,7 @@ import {
 } from "./play-queue"
 import { __decodedClipKeysForTests, __resetMemoryClipsForTests, decodeClipAhead } from "./memory-clips"
 import { __resetMixerForTests } from "./mixer"
-import { resetOutputContextForTests } from "./output-context"
+import { peekOutputContext, resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
 
 // ── A stand-in for the platform's audio graph (as play-queue.memory-clips) ──
@@ -288,9 +288,6 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
   }
 
   it("the earlier take sounds once — on its own player, not a second time from memory", async () => {
-    // Its recording is in memory for another reason (it played from there under a film).
-    await decodeClipAhead(MAIN_URL, async () => new TextEncoder().encode(MAIN), { durationSec: 3 })
-
     await playToTheOverlap()
     // The effect was handed to the mixer ahead of its start…
     expect(pool().filter((e) => e.slot === TRACK).map((e) => e.memory)).toEqual([true])
@@ -302,9 +299,30 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
     expect(mia().paused).toBe(false)
   })
 
-  it("…and its recording is not decoded into memory for the tail", async () => {
+  // AQU-2501 (Sam, Nov 9): a line's own take in memory now plays from there,
+  // on the programme's clock. It still sounds once: its tail is the same
+  // buffer playing on, never a second copy.
+  it("…and once from memory, when its recording is there: one buffer for it, none for its tail", async () => {
+    await decodeClipAhead(MAIN_URL, async () => new TextEncoder().encode(MAIN), { durationSec: 3 })
+    startQueue(ctxFor(scene()), 0)
+    await settle()
+    // No player to tick: the audio clock runs on to just before the line's end.
+    ;(peekOutputContext() as unknown as { currentTime: number }).currentTime += 1.88
+    await wait(200)
+    await settle()
+    expect(pool().filter((e) => e.slot === TRACK).map((e) => e.memory)).toEqual([true])
+    const b1 = pool().filter((e) => e.cellId === "b1" && e.slot === "recording")
+    expect(b1).toHaveLength(1)
+    expect(b1[0].memory).toBe(true)
+    expect(fromMemory()).toHaveLength(2) // her take and the effect
+    expect(FakeAudio.instances.filter((a) => a.src.includes(MAIN))).toEqual([])
+  })
+
+  it("…and its recording is decoded into memory for its own line only — the tail never plays it a second time", async () => {
     await playToTheOverlap()
-    expect(__decodedClipKeysForTests()).toEqual([`frontier-audio://${FX}.wav`])
+    // AQU-2501: decoded for its line's own take (for a pause or a seek back into it).
+    expect(__decodedClipKeysForTests().sort()).toEqual([`frontier-audio://${FX}.wav`, MAIN_URL].sort())
     expect(pool().filter((e) => e.cellId === "b1" && e.slot === "recording").map((e) => e.memory)).toEqual([false])
+    expect(fromMemory()).toHaveLength(1) // the effect only
   })
 })

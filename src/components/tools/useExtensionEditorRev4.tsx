@@ -89,7 +89,7 @@ export interface ExtensionEditorRev4Args {
   onInsertCellBeside: (cellId: string, side: "above" | "below") => void
   onAddLineAt: (startSec: number, endSec: number) => void
   onRemoveCell: (cellId: string) => void
-  onSetCellHidden: (cellId: string, hidden: boolean) => void
+  onSetCellHidden: (cellId: string, hidden: boolean, opts?: { ask?: boolean }) => void
   onRetimeCell: (cellId: string, startSec: number, endSec: number) => void
   timingLocked: boolean
   canUnlockTiming: boolean
@@ -358,7 +358,8 @@ export function useExtensionEditorRev4(args: ExtensionEditorRev4Args): Extension
       },
       setCellHidden: async (_f, cellId, hidden) => {
         if (!capsRef.current.canEditSource) throw Object.assign(new Error(capsRef.current.sourceReadOnlyReason ?? "not available"), { code: "permission_denied" })
-        a().onSetCellHidden(cellId, hidden)
+        // AQU-2503: no window for a tool — a line comes back with the default.
+        a().onSetCellHidden(cellId, hidden, { ask: false })
         return true
       },
       insertCell: async (_f, cellId, side) => {

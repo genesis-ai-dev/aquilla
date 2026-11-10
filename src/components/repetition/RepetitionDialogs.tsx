@@ -201,7 +201,9 @@ function ConflictDialog({
   )
 }
 
-function ConflictOption({
+/** One radio row of a choice dialog. AQU-2503: also the rows of the window
+ *  that brings a hidden line back (components/timeline/ShowLineDialog). */
+export function ConflictOption({
   value,
   selected,
   children,

@@ -474,6 +474,9 @@ import { SidebarProjectSection } from "./SidebarProjectSection"
 import { LIVING_MEMORY_ICON } from "./LivingMemoryButton"
 import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
+import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
+import { planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
+import { showLineWithWrites, showWritesAnything } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
 import { ImportAudioVttDialog } from "./timeline/ImportAudioVttDialog"
@@ -10573,10 +10576,13 @@ export function ProjectWorkspace() {
   // active file or the toast helper changes, and a fresh closure on the context
   // re-renders every rendered row. Declared here, beside the other wrappers, and
   // fed by a ref so the memo below never lists the real handler.
-  const setCellHiddenRef = useRef<(cellId: string, hidden: boolean) => void>(() => {})
-  const handleSetCellHiddenStable = useCallback((cellId: string, hidden: boolean) => {
-    setCellHiddenRef.current(cellId, hidden)
+  const setCellHiddenRef = useRef<(cellId: string, hidden: boolean, opts?: { ask?: boolean }) => void>(() => {})
+  const handleSetCellHiddenStable = useCallback((cellId: string, hidden: boolean, opts?: { ask?: boolean }) => {
+    setCellHiddenRef.current(cellId, hidden, opts)
   }, [])
+  // AQU-2503: "Show cell" goes through the window (see `requestShowCellRef`
+  // below, where the lines it plans from are in scope).
+  const requestShowCellRef = useRef<(cellId: string, opts?: { ask?: boolean }) => void>(() => {})
 
   /**
    * Take a maintainer to the switch that locks timings, rather than flipping
@@ -13825,8 +13831,14 @@ export function ProjectWorkspace() {
     const hasRecordings = buildCellRemovalInventory({ cell: merged, targetLangs: [], commentCount: 0 }).takeCount > 0
     setPendingQuoteSplit({ cellId, pieces, hasRecordings })
   }
-  // AQU-1422: same publication, same reason.
-  setCellHiddenRef.current = (cellId, hidden) => { void handleSetCellHidden(cellId, hidden) }
+  // AQU-1422: same publication, same reason. AQU-2503 (Sam, Nov 9): bringing
+  // a line back may need a choice of what happens around it, so "Show cell"
+  // asks first (`requestShowCell`); the extension API passes `ask: false` and
+  // shows with the default.
+  setCellHiddenRef.current = (cellId, hidden, opts) => {
+    if (hidden) void handleSetCellHidden(cellId, true)
+    else requestShowCellRef.current(cellId, opts)
+  }
 
   // AQU-1068: who may add and remove cells at all. ONE question, asked of the
   // project's configured tier — no rank clears it on its own, because the
@@ -15990,6 +16002,69 @@ export function ProjectWorkspace() {
     setTakeAddedHeals((data, where) => takeAddedHealsRef.current(data, where))
     return () => setTakeAddedHeals(null)
   }, [])
+
+  // ── AQU-2503 (Sam, Nov 9): BRINGING A HIDDEN LINE BACK ──────────────────
+  // "if it needs to be added back, we need to present the user with choices
+  // of how to deal with timings/chips around that cell." Hidden, a line is
+  // gone from the timeline, so its room may have been taken. "Show cell" asks
+  // lib/timeline/show-line whether showing it needs a choice; when it does,
+  // the window asks (components/timeline/ShowLineDialog), and the choice's
+  // writes and the Show are one Undo step (lib/history/show-line-steps).
+  //
+  // The lines are read ON DEMAND from the store and the always-loaded audio
+  // read — never `audioMergedCells`, which is empty while no timeline is on
+  // screen: "Show cell" is most often pressed in the Text table.
+  const [pendingShowLine, setPendingShowLine] = useState<{
+    cellId: string
+    plan: Extract<ShowLinePlan, { kind: "choose" } | { kind: "over" }>
+  } | null>(null)
+  const showLineNameOf = (cellId: string): ShowLineName => {
+    const cell = getActiveCell(cellId) ?? audioCueCellsAll?.find((c) => c.id === cellId) ?? null
+    const index = getActiveCells().findIndex((c) => c.id === cellId)
+    return showLineNameFor(cell, lineNumberFor(cellId), index + 1)
+  }
+  const planShowCell = (cellId: string): ShowLinePlan => {
+    const fileLines = mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current)
+    return planShowLine(showLineInputFor({
+      cellId,
+      timing: timingMode,
+      fileLines,
+      // Following the recordings a file with a cue file is laid out from its
+      // heard lines — the subtitle is never among them.
+      heardLines: audioCueSibling ? (audioCueCellsAll ?? []) : null,
+      book: activeFileTimeOrdered
+        ? null
+        : { chapters: timelineChaptersOf(cellStore.getNavigationIndex()), countStructural: countStructuralCells },
+      tracks: programmeTracks,
+      // Locked timings: only what applyRetimeSubtitle would let through.
+      mayRetime: (id) => {
+        if (!timingLocked || canUnlockTiming) return true
+        const cell = fileLines.find((c) => c.id === id)
+        return cell ? isUserAddedLine(cell) : false
+      },
+    }))
+  }
+  const applyShowChoice = (cellId: string, choice: ShowChoice | null): Promise<unknown> => {
+    // "Make room for it", or nothing to choose: today's plain show step.
+    if (!choice || !showWritesAnything(choice.writes)) return handleSetCellHidden(cellId, false)
+    return showLineWithWrites({
+      readRoom: readLineRoom,
+      rowMode: (id) => readRowTiming(id)?.mode ?? "text",
+      applyRooms: applyLineRooms,
+      applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
+      applyRetime: (id, startSec, endSec) => applyRetimeSubtitle(id, startSec, endSec),
+      show: (id) => applyCellHidden(id, false),
+    }, { cellId, writes: choice.writes, fileId: activeFileId ?? null, fileName: activeFileNameRef.current })
+  }
+  requestShowCellRef.current = (cellId, opts) => {
+    const plan = planShowCell(cellId)
+    // Nothing to ask — or the extension API, which shows with the default.
+    if (plan.kind === "show" || opts?.ask === false) {
+      void applyShowChoice(cellId, plan.kind === "choose" ? plan.choices[0] : null)
+      return
+    }
+    setPendingShowLine({ cellId, plan })
+  }
 
   // AQU-2251: with "Skip lines with nothing to play" on, the built-in clock
   // jumps from the end of one line with a take to the start of the next one.
@@ -19807,6 +19882,24 @@ export function ProjectWorkspace() {
           setPendingCellRemoval(null)
         }}
       />
+      {/* AQU-2503 (Sam, Nov 9): bringing a hidden line back, when its room
+          was taken while it was hidden. Out here with the other workspace
+          dialogs, so it opens from the Text view with no timeline on screen.
+          Cancel and Escape keep the line hidden. */}
+      {pendingShowLine && (
+        <ShowLineDialog
+          plan={pendingShowLine.plan}
+          name={showLineNameOf(pendingShowLine.cellId)}
+          nameOf={showLineNameOf}
+          onCancel={() => setPendingShowLine(null)}
+          onShow={(id) => {
+            const { cellId, plan } = pendingShowLine
+            setPendingShowLine(null)
+            const choice = plan.kind === "choose" ? (plan.choices.find((c) => c.id === id) ?? plan.choices[0]) : null
+            void applyShowChoice(cellId, choice)
+          }}
+        />
+      )}
       {/* AQU-2308: name a start→end range of this file's lines. Rendered only
           while a range is being named — the pickers hold one row per cell, and
           building that for every file nobody is dividing is pure waste. */}

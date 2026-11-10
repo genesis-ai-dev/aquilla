@@ -72,3 +72,55 @@ describe("the workspace's media lines leave hidden lines out (AQU-2503)", () => 
     has("hasSourceAudio: audioMergedAllCells.some((c) => sourceClipAudioForCell(c) != null),")
   })
 })
+
+describe("bringing a hidden line back (AQU-2503)", () => {
+  /** The source of `name`'s body, from its declaration to the next one at its depth. */
+  const bodyOf = (marker: string) => {
+    const start = source.indexOf(marker)
+    expect(start, marker).toBeGreaterThan(-1)
+    const next = source.indexOf("\n  const ", start + marker.length)
+    return squash(source.slice(start, next === -1 ? undefined : next))
+  }
+
+  it("Show cell asks first; Hide does not", () => {
+    has("setCellHiddenRef.current = (cellId, hidden, opts) => { if (hidden) void handleSetCellHidden(cellId, true) else requestShowCellRef.current(cellId, opts) }")
+  })
+
+  it("plans from the lines read on demand, so the window opens from the Text view with no timeline on screen", () => {
+    const plan = bodyOf("const planShowCell = (cellId: string): ShowLinePlan => {")
+    expect(plan).toContain("const fileLines = mergeCellsWithAudio(getActiveCells(), audioValidationByCellIdRef.current)")
+    expect(plan).not.toContain("audioMergedCells")
+    expect(plan).not.toContain("timelineCells")
+  })
+
+  it("renders the window with the workspace's own dialogs, outside the timeline", () => {
+    const removal = source.indexOf("open={pendingCellRemoval !== null}")
+    const window = source.indexOf("{pendingShowLine && (")
+    expect(removal).toBeGreaterThan(-1)
+    expect(window).toBeGreaterThan(removal)
+    // Not inside the timeline's own block.
+    const timeline = source.indexOf("<TimelineEditor")
+    const timelineEnd = source.indexOf("/>", source.indexOf("textTrackCells={timelineTextTracks}"))
+    expect(window < timeline || window > timelineEnd).toBe(true)
+  })
+
+  it("Cancel and Escape keep the line hidden: closing writes nothing", () => {
+    has("onCancel={() => setPendingShowLine(null)}")
+  })
+
+  it("Make room for it, or nothing to choose, is today's plain show step; any other choice is one group step", () => {
+    const apply = bodyOf("const applyShowChoice = (cellId: string, choice: ShowChoice | null): Promise<unknown> => {")
+    expect(apply).toContain("if (!choice || !showWritesAnything(choice.writes)) return handleSetCellHidden(cellId, false)")
+    expect(apply).toContain("return showLineWithWrites({")
+  })
+
+  it("the extension API shows with the default and no window", () => {
+    const ext = squash(readFileSync(join(__dirname, "tools", "useExtensionEditorRev4.tsx"), "utf8"))
+    expect(ext.includes("a().onSetCellHidden(cellId, hidden, { ask: false })")).toBe(true)
+    has("if (plan.kind === \"show\" || opts?.ask === false) { void applyShowChoice(cellId, plan.kind === \"choose\" ? plan.choices[0] : null) return }")
+  })
+
+  it("Undo of Hide never opens the window (DECISIONS 7): the row step shows the line directly", () => {
+    has("setHidden: async (cellId, hidden) => { await applyCellHidden(cellId, hidden) },")
+  })
+})

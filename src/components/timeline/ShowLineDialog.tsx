@@ -1,0 +1,212 @@
+// AQU-2503 (Sam, Nov 9): THE WINDOW for bringing a hidden line back.
+//
+// "if it needs to be added back, we need to present the user with choices of
+// how to deal with timings/chips around that cell." Drawing 5 of Hidden Lines
+// Options: a title naming the line, one sentence saying why there is a
+// choice, a radio row per choice — its name and ONE short line saying what it
+// does — and Cancel / Show line. The first choice is chosen to start with.
+// Escape and Cancel keep the line hidden.
+//
+// Built from the app's own pieces: the alert dialog, the radio rows of the
+// repetition conflict dialog (`ConflictOption`), and the (i) that opens a
+// longer explanation in place on a click, never a hover (ui/info-tip). No
+// pills, chips or badges.
+//
+// It describes the consequences in words, so it works with no timeline on
+// screen: "Show cell" is most often pressed in the Text table. What it
+// offers, and what each choice says, comes from lib/timeline/show-line.
+
+import { useId, useState } from "react"
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
+import { RadioGroup } from "@/components/ui/radio-group"
+import { ConflictOption } from "@/components/repetition/RepetitionDialogs"
+import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
+import type { CellData } from "@/hooks/useCells"
+import { parseScriptureReference } from "@/lib/scripture-reference"
+import type { ShowChoice, ShowChoiceId, ShowConsequence, ShowLinePlan } from "@/lib/timeline/show-line"
+
+/** What the window calls a line: its number in the text table, or its name
+ *  (its label or reference — `markerLineName`'s rule). */
+export type ShowLineName = { number: string } | { text: string }
+
+/** `markerLineName`'s rule, kept apart so a sentence can say "line 4" or
+ *  "Lines 4 and 5" where the line has only a number. */
+export function showLineNameFor(
+  cell: Pick<CellData, "cellLabel" | "group" | "globalReferences"> | null | undefined,
+  tableNumber: string | null | undefined,
+  position: number,
+): ShowLineName {
+  const label = cell?.cellLabel?.trim()
+  if (label) return { text: label }
+  const ref = parseScriptureReference(cell?.group) ?? parseScriptureReference(cell?.globalReferences?.[0])
+  if (ref?.verse) return { text: `${ref.bookName} ${ref.chapter}:${ref.verse}` }
+  return { number: tableNumber || String(position) }
+}
+
+type Plan = Extract<ShowLinePlan, { kind: "choose" } | { kind: "over" }>
+type T = ReturnType<typeof useT>
+
+const isNumber = (n: ShowLineName): n is { number: string } => "number" in n
+/** A line's name at the start of a sentence: "Line 4", or its own name. */
+function full(t: T, n: ShowLineName): string {
+  return isNumber(n) ? t("editor.row.lineAria", { number: n.number }) : n.text
+}
+
+/** One short line: what a choice does. */
+export function consequenceText(
+  t: T,
+  seconds: (sec: number) => string,
+  c: ShowConsequence,
+  nameOf: (cellId: string) => ShowLineName,
+): string {
+  switch (c.kind) {
+    case "moves": {
+      const later = c.bySec >= 0
+      const s = seconds(Math.abs(c.bySec))
+      const first = nameOf(c.cellIds[0])
+      if (c.cellIds.length === 1) {
+        return later ? t("editor.showLine.movesOneLater", { line: full(t, first), seconds: s }) : t("editor.showLine.movesOneEarlier", { line: full(t, first), seconds: s })
+      }
+      const last = nameOf(c.cellIds[c.cellIds.length - 1])
+      const two = c.cellIds.length === 2
+      if (isNumber(first) && isNumber(last)) {
+        const args = { first: first.number, last: last.number, seconds: s }
+        return two
+          ? (later ? t("editor.showLine.movesTwoLaterNumbered", args) : t("editor.showLine.movesTwoEarlierNumbered", args))
+          : (later ? t("editor.showLine.movesManyLaterNumbered", args) : t("editor.showLine.movesManyEarlierNumbered", args))
+      }
+      const args = { first: full(t, first), last: full(t, last), seconds: s }
+      return two
+        ? (later ? t("editor.showLine.movesTwoLater", args) : t("editor.showLine.movesTwoEarlier", args))
+        : (later ? t("editor.showLine.movesManyLater", args) : t("editor.showLine.movesManyEarlier", args))
+    }
+    case "over": {
+      const n = nameOf(c.cellId)
+      return isNumber(n) ? t("editor.showLine.overNumbered", { number: n.number }) : t("editor.showLine.over", { line: n.text })
+    }
+    case "marker":
+      return t("editor.showLine.marker")
+    case "narrows":
+      return t("editor.showLine.narrows", { line: full(t, nameOf(c.cellId)), seconds: seconds(c.bySec) })
+    case "trims":
+      if (c.cellIds.length === 1 && c.side === "end") return t("editor.showLine.trimsEnd", { line: full(t, nameOf(c.cellIds[0])) })
+      if (c.cellIds.length === 1 && c.side === "start") return t("editor.showLine.trimsStart", { line: full(t, nameOf(c.cellIds[0])) })
+      return t("editor.showLine.trimsBoth")
+    case "shorter":
+      return t("editor.showLine.shorter", { seconds: seconds(c.toSec), oldSeconds: seconds(c.fromSec) })
+  }
+}
+
+function choiceLabel(t: T, id: ShowChoiceId): string {
+  switch (id) {
+    case "makeRoom": return t("editor.showLine.makeRoom")
+    case "withoutRoom": return t("editor.showLine.withoutRoom")
+    case "oldTime": return t("editor.showLine.oldTime")
+    case "fit": return t("editor.showLine.fit")
+  }
+}
+
+function choiceInfo(t: T, id: ShowChoiceId, recorded: boolean): string {
+  switch (id) {
+    case "makeRoom": return t("editor.showLine.makeRoomInfo")
+    case "withoutRoom": return recorded ? t("editor.showLine.withoutRoomTakeInfo") : t("editor.showLine.withoutRoomEmptyInfo")
+    case "oldTime": return t("editor.showLine.oldTimeInfo")
+    case "fit": return t("editor.showLine.fitInfo")
+  }
+}
+
+function ChoiceRow({ choice, selected, recorded, says }: {
+  choice: ShowChoice
+  selected: boolean
+  recorded: boolean
+  says: string
+}) {
+  const t = useT()
+  const [open, toggle] = useInfoOpen()
+  const id = useId()
+  // The (i) sits beside the row, not inside its label: a click anywhere in
+  // the label chooses that row, and opening the explanation must not.
+  return (
+    <div data-testid={`show-line-choice-${choice.id}`} data-selected={selected ? "true" : undefined}>
+      <div className="flex items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <ConflictOption value={choice.id} selected={selected}>
+            <span className="text-sm font-medium">{choiceLabel(t, choice.id)}</span>
+            <span data-testid={`show-line-choice-${choice.id}-says`} className="text-xs text-muted-foreground">{says}</span>
+          </ConflictOption>
+        </div>
+        <span className="pt-2 pr-1">
+          <InfoToggle open={open} onToggle={toggle} label={t("editor.showLine.infoAria")} controls={id} testId={`show-line-choice-${choice.id}-info`} />
+        </span>
+      </div>
+      <InfoReveal open={open} id={id} testId={`show-line-choice-${choice.id}-info-text`} className="pl-8 pr-2 text-xs leading-snug text-muted-foreground">
+        {choiceInfo(t, choice.id, recorded)}
+      </InfoReveal>
+    </div>
+  )
+}
+
+export function ShowLineDialog({ plan, name, nameOf, onShow, onCancel }: {
+  plan: Plan
+  /** The line being brought back. */
+  name: ShowLineName
+  nameOf(cellId: string): ShowLineName
+  /** Show it, with this choice (null: the window offered none — it comes back over a line). */
+  onShow(choice: ShowChoiceId | null): void
+  /** Keep it hidden: Cancel, Escape, or a click outside. */
+  onCancel(): void
+}) {
+  const t = useT()
+  const fmt = useFormat()
+  const seconds = (sec: number) => fmt.isolate(fmt.number(sec, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))
+  const [pick, setPick] = useState<string>(plan.kind === "choose" ? plan.choices[0].id : "")
+  const title = isNumber(name) ? t("editor.showLine.titleNumbered", { number: name.number }) : t("editor.showLine.title", { line: name.text })
+  let why: string
+  if (plan.kind === "over") {
+    const n = nameOf(plan.cellId)
+    why = isNumber(n) ? t("editor.showLine.comesBackOverNumbered", { number: n.number }) : t("editor.showLine.comesBackOver", { line: n.text })
+  } else if (plan.reason.kind === "closedUp") {
+    why = t("editor.showLine.closedUp")
+  } else {
+    why = plan.reason.cellIds.length === 1
+      ? t("editor.showLine.across", { line: full(t, nameOf(plan.reason.cellIds[0])) })
+      : t("editor.showLine.acrossMany")
+  }
+  return (
+    <AlertDialog open onOpenChange={(open) => { if (!open) onCancel() }}>
+      <AlertDialogContent data-testid="show-line-dialog" className="sm:max-w-md">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription data-testid="show-line-why">{why}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {plan.kind === "choose" && (
+          <RadioGroup value={pick} onValueChange={(value) => setPick(String(value))} className="gap-1">
+            {plan.choices.map((choice) => (
+              <ChoiceRow
+                key={choice.id}
+                choice={choice}
+                selected={pick === choice.id}
+                recorded={plan.recorded}
+                says={consequenceText(t, seconds, choice.consequence, nameOf)}
+              />
+            ))}
+          </RadioGroup>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel data-testid="show-line-cancel">{t("common.cancel")}</AlertDialogCancel>
+          <AlertDialogAction
+            data-testid="show-line-confirm"
+            onClick={() => onShow(plan.kind === "choose" ? (pick as ShowChoiceId) : null)}
+          >
+            {t("editor.showLine.confirm")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}

@@ -971,6 +971,55 @@ export const editor = defineNamespace({
       "{line} isn't recorded yet. It has no room here. Drag the next take later to give it room.",
     "editor.timeline.lineMarkerNarrowRoom":
       "{line} isn't recorded yet. It has only {seconds} s of room here. Drag the next take later to give it room.",
+    // AQU-2503 (Sam, Nov 9): a recorded line brought back with no room — the
+    // next take plays over its take — drawn as the same marker.
+    "editor.timeline.lineMarkerOverlapped":
+      "{line} has no room here: the next take plays over its take. Drag the next take later to give it room.",
+    // AQU-2503 (Sam, Nov 9): the window "Show cell" opens when bringing a hidden
+    // line back needs a choice of what happens around it.
+    "editor.showLine.title": "Show {line} again",
+    "editor.showLine.titleNumbered": "Show line {number} again",
+    "editor.showLine.closedUp": "The lines after it closed up while it was hidden.",
+    "editor.showLine.across": "{line} now runs across its time.",
+    "editor.showLine.acrossMany": "Other lines now run across its time.",
+    "editor.showLine.makeRoom": "Make room for it",
+    "editor.showLine.withoutRoom": "Bring it back without room",
+    "editor.showLine.oldTime": "Give it its old time back",
+    "editor.showLine.fit": "Fit it into the space that's left",
+    "editor.showLine.confirm": "Show line",
+    "editor.showLine.infoAria": "More about this choice",
+    "editor.showLine.movesOneLater": "{line} moves {seconds} s later.",
+    "editor.showLine.movesTwoLater": "{first} and {last} move {seconds} s later.",
+    "editor.showLine.movesTwoLaterNumbered": "Lines {first} and {last} move {seconds} s later.",
+    "editor.showLine.movesManyLater": "{first} to {last} move {seconds} s later.",
+    "editor.showLine.movesManyLaterNumbered": "Lines {first} to {last} move {seconds} s later.",
+    "editor.showLine.movesOneEarlier": "{line} moves {seconds} s earlier.",
+    "editor.showLine.movesTwoEarlier": "{first} and {last} move {seconds} s earlier.",
+    "editor.showLine.movesTwoEarlierNumbered": "Lines {first} and {last} move {seconds} s earlier.",
+    "editor.showLine.movesManyEarlier": "{first} to {last} move {seconds} s earlier.",
+    "editor.showLine.movesManyEarlierNumbered": "Lines {first} to {last} move {seconds} s earlier.",
+    "editor.showLine.over": "Nothing moves. Its take plays over {line}'s.",
+    "editor.showLine.overNumbered": "Nothing moves. Its take plays over line {number}'s.",
+    "editor.showLine.marker": "Nothing moves. It shows as a marker between the lines.",
+    "editor.showLine.narrows": "{line} gets {seconds} s less room. Nothing else moves.",
+    "editor.showLine.trimsEnd": "{line} is trimmed to end where it starts.",
+    "editor.showLine.trimsStart": "{line} is trimmed to start where it ends.",
+    "editor.showLine.trimsBoth": "The lines across its time are trimmed to make room for it.",
+    "editor.showLine.shorter": "It comes back shorter: {seconds} s instead of {oldSeconds} s.",
+    "editor.showLine.comesBackOver": "It comes back over {line}.",
+    "editor.showLine.comesBackOverNumbered": "It comes back over line {number}.",
+    "editor.showLine.makeRoomInfo":
+      "The lines after it move later by its length, so everything, music included, lines up as it did before it was hidden.",
+    "editor.showLine.withoutRoomTakeInfo":
+      "Nothing moves. Its take comes in over the next line's take, which turns red the way a dragged overlap does. Drag the takes apart yourself to give it room.",
+    "editor.showLine.withoutRoomEmptyInfo":
+      "Nothing moves. It shows as a dashed marker between the lines, ready to be recorded, or given room by dragging the next take later.",
+    "editor.showLine.oldTimeInfo":
+      "It comes back at its own time. A line moved across that time while it was hidden is trimmed back to where it starts or ends.",
+    "editor.showLine.fitInfo":
+      "The line moved across its time keeps its new length. This line takes the time that is still free, so it is shorter than it was.",
+    // AQU-2503 (Sam, Nov 9, drawing 6): the lead's marker where a hidden line lives.
+    "editor.timeline.hiddenLineMarkerAria": "{line} is hidden",
     "editor.timeline.timingMenuHeading": "What decides how long each line is",
     "editor.timeline.timingMenuMuteNote": "Muting a track only changes what you hear. It never moves anything.",
     "editor.timeline.timingSourceUnavailable": "This file has no times and no source recording to follow.",
@@ -7614,6 +7663,253 @@ export const editor = defineNamespace({
         placeholders: {
           line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
           seconds: "The room in seconds, to one decimal, e.g. '0.2'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.timeline.lineMarkerOverlapped": {
+        description:
+          "Tooltip and screen-reader name of the small dashed marker on the timeline for a line that has a recording but was brought back with no room of its own, so the next recording plays over it. Says which line, why, and how to give it room. Plain sentences.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.title": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: its title, naming the line. Imperative.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.titleNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: its title, for a line known only by its number. Imperative.",
+        placeholders: {
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.closedUp": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the sentence under the title when the file follows its recordings: the lines after the hidden one moved up to fill its place.",
+      },
+      "editor.showLine.across": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the sentence under the title when the file follows its source: this other line now covers part of the hidden line's time.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.acrossMany": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same sentence when several lines cover its time.",
+      },
+      "editor.showLine.makeRoom": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that moves the later lines to give it its room back. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.withoutRoom": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that moves nothing: the line comes back with no room of its own. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.oldTime": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that puts the line back at its own time and trims the line that was moved over it. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.fit": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that leaves the other line alone and fits this one into the time still free. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.confirm": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the button that brings the line back with the chosen choice. Short verb phrase.",
+        maxLength: 20,
+      },
+      "editor.showLine.infoAria": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: screen-reader name of the (i) beside a choice, which opens a longer explanation of it.",
+        maxLength: 40,
+      },
+      "editor.showLine.movesOneLater": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: this one line moves later by this much.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoLater": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: these two lines move later by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoLaterNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for two lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyLater": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: every line from the first to the last named moves later by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyLaterNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesOneEarlier": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: this one line moves earlier by this much.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoEarlier": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: these two lines move earlier by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoEarlierNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for two lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyEarlier": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: every line from the first to the last named moves earlier by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyEarlierNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.over": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what bringing it back without room does: nothing moves, and its recording plays over the next line's recording.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.overNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a next line known by its number.",
+        placeholders: {
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.marker": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what bringing it back without room does to a line with no recording: nothing moves, and it shows as a small marker between its neighbours.",
+      },
+      "editor.showLine.narrows": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what bringing it back without room does when the next line has no recording: the next line has this much less room.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.trimsEnd": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what giving it its old time back does: this line, which now runs into its time, is shortened to end where the returning line starts.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.trimsStart": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line after it: shortened to start where the returning line ends.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.trimsBoth": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, when several lines are shortened.",
+      },
+      "editor.showLine.shorter": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what fitting it into the space left does: it comes back shorter than it was.",
+        placeholders: {
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+          oldSeconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.comesBackOver": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the only sentence, when nothing can make room: it comes back over this line, overlapping it.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.comesBackOverNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line known by its number.",
+        placeholders: {
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.makeRoomInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation the (i) opens beside 'Make room for it'. Plain sentences.",
+      },
+      "editor.showLine.withoutRoomTakeInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Bring it back without room' for a line with a recording. 'Red' is the colour two overlapping recordings are drawn in. Plain sentences.",
+      },
+      "editor.showLine.withoutRoomEmptyInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Bring it back without room' for a line with no recording yet. Plain sentences.",
+      },
+      "editor.showLine.oldTimeInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Give it its old time back'. Plain sentences.",
+      },
+      "editor.showLine.fitInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Fit it into the space that's left'. Plain sentences.",
+      },
+      "editor.timeline.hiddenLineMarkerAria": {
+        description:
+          "Screen-reader name of the small marker on the timeline where a hidden line sits, shown only to someone who may hide lines and has turned on 'Show hidden cells'. Clicking it offers 'Show cell'.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
         },
       },
       "editor.timeline.timingMenuHeading": {

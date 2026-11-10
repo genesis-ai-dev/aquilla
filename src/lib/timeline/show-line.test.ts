@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { layOutProgramme } from "./programme"
-import { planShowLine, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
+import { planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
 
 const MUSIC = "0b9b2d44-1f5e-7f11-9d0e-3c6a2b8d4e10"
 const VOICE = "01a17e67-ef58-74f7-a093-be935876197b"
@@ -314,5 +314,43 @@ describe("following the source: locked timings", () => {
 
   it("with none allowed, it is shown at its own time, overlap and all", () => {
     expect(fs(film(10), () => false)).toEqual({ kind: "show", why: "noneAllowed" })
+  })
+})
+
+// The window opens from the Text table, with no timeline on screen: the lines
+// are read on demand from the store, and laid out the way the timeline would.
+describe("showLineInputFor — the lines, as the timeline lays them out", () => {
+  const book = drawn()
+  const CHAPTERS = [{ key: "RUT 1", cellIds: ["l1", "l2", "l3"] }, { key: "RUT 2", cellIds: ["l4", "l5"] }]
+
+  it("a book is laid out one chapter at a time: the last line of its chapter comes back with no window", () => {
+    const input = showLineInputFor({ cellId: "l3", timing: "audioFirst", fileLines: book, heardLines: null, book: { chapters: CHAPTERS, countStructural: true }, tracks: TRACKS })
+    expect(input.lines.map((c) => c.id)).toEqual(["l1", "l2", "l3"])
+    expect(input.lines.find((c) => c.id === "l3")?.hidden).toBe(true)
+    expect(planShowLine(input)).toEqual({ kind: "show", why: "last" })
+  })
+
+  it("a book whose chapter goes on: the window, as for the whole file", () => {
+    const input = showLineInputFor({ cellId: "l3", timing: "audioFirst", fileLines: book, heardLines: null, book: { chapters: [{ key: "RUT 1", cellIds: book.map((c) => c.id) }], countStructural: true }, tracks: TRACKS })
+    expect(planShowLine(input)).toMatchObject({ kind: "choose" })
+  })
+
+  it("a heading the project does not count, with no take, is not laid out: no window", () => {
+    const lines = [bookLine("l1", [{ ms: 4_000 }]), hide(bookLine("h", [], { type: "heading" } as Partial<CellData>)), bookLine("l2", [{ ms: 4_000 }])]
+    const input = showLineInputFor({ cellId: "h", timing: "audioFirst", fileLines: lines, heardLines: null, book: { chapters: [], countStructural: false } })
+    expect(planShowLine(input)).toEqual({ kind: "show", why: "notLaidOut" })
+  })
+
+  it("a file with a cue file, following the recordings: laid out from the heard lines, so no window", () => {
+    const heard = [bookLine("h1", [{ ms: 4_000 }]), bookLine("h2", [{ ms: 4_000 }])]
+    const input = showLineInputFor({ cellId: "l3", timing: "audioFirst", fileLines: book, heardLines: heard, book: null, tracks: TRACKS })
+    expect(planShowLine(input)).toEqual({ kind: "show", why: "notLaidOut" })
+  })
+
+  it("following the source: the file's own lines, with who may retime them", () => {
+    const mayRetime = () => false
+    const input = showLineInputFor({ cellId: "l3", timing: "dubbing", fileLines: film(10), heardLines: [], book: null, mayRetime })
+    expect(input.lines.map((c) => c.id)).toEqual(["l1", "l2", "l3", "l4", "l5"])
+    expect(planShowLine(input)).toEqual({ kind: "show", why: "noneAllowed" })
   })
 })

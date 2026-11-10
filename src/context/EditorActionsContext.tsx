@@ -215,7 +215,9 @@ export interface EditorActionsContextValue {
    * "Edit text": Project Lead and up on a cloud project whose source is neither
    * live-linked nor DCS-pinned).
    */
-  onSetCellHidden?: (cellId: string, hidden: boolean) => void
+  /** AQU-2503: showing asks first when there is a choice to make, unless
+   *  `ask` is false (the extension API: it shows with the default). */
+  onSetCellHidden?: (cellId: string, hidden: boolean, opts?: { ask?: boolean }) => void
   /**
    * AQU-2308: open "Set a new milestone…" with this cell as the range's start.
    *

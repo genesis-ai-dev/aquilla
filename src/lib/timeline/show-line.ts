@@ -70,6 +70,7 @@ import {
   type Programme,
   type ProgrammeSlot,
 } from "./programme"
+import { chapterOfCell, sequenceTimelineCells, type TimelineChapter } from "./sequence-timeline"
 import { isDefaultTrackSlot } from "./track-slots"
 
 /** Following the recordings: a move under this is no move — no window. */
@@ -169,6 +170,44 @@ export interface ShowLineInput {
 }
 
 const NO_WRITES: ShowLineWrites = { rooms: [], places: [], retimes: [] }
+
+/**
+ * The planner's lines, read ON DEMAND from what is always loaded — the cell
+ * store's lines with their takes — never from the timeline's own lists, which
+ * are empty while no timeline is on screen: "Show cell" is most often pressed
+ * in the Text table. The lines are laid out the way the timeline lays them
+ * out for the file:
+ *   - following the recordings, a file with a cue file is laid out from its
+ *     heard lines (`heardLines`), which the subtitle is never among; a book is
+ *     laid out one chapter at a time, headings following "Count headings as
+ *     translatable content" (lib/timeline/sequence-timeline); any other file
+ *     whole;
+ *   - following the source, the file's own lines are its row.
+ */
+export function showLineInputFor(args: {
+  cellId: string
+  timing: AudioTimingMode
+  /** The open file's lines, in order, every one (hidden ones too), with their takes. */
+  fileLines: readonly CellData[]
+  /** A cue file's heard lines when the file has one (loaded or not), else null. */
+  heardLines: readonly CellData[] | null
+  /** A book (a file with no times): its chapters and "Count headings". Null for a timed file. */
+  book: { chapters: readonly TimelineChapter[]; countStructural: boolean } | null
+  tracks?: ShowLineInput["tracks"]
+  mayRetime?: ShowLineInput["mayRetime"]
+}): ShowLineInput {
+  const { cellId, timing, fileLines, heardLines, book, tracks, mayRetime } = args
+  if (timing !== "audioFirst") return { cellId, timing, lines: fileLines, ...(mayRetime ? { mayRetime } : {}) }
+  if (heardLines) return { cellId, timing, lines: heardLines, tracks }
+  if (book) {
+    // The line's chapter as the timeline draws it, the line in it as it will
+    // be once shown, then hidden again for the planner.
+    const chapter = chapterOfCell(book.chapters, cellId)
+    const run = sequenceTimelineCells(shown(fileLines, cellId), chapter, book.countStructural)
+    return { cellId, timing, lines: run.map((c) => (c.id === cellId ? ({ ...c, hidden: true } as CellData) : c)), tracks }
+  }
+  return { cellId, timing, lines: fileLines, tracks }
+}
 
 export function planShowLine(input: ShowLineInput): ShowLinePlan {
   return input.timing === "audioFirst" ? planFollowingRecordings(input) : planFollowingSource(input)

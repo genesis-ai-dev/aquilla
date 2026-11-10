@@ -25,6 +25,10 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 
@@ -141,6 +145,11 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await Promise.resolve()
   await new Promise((r) => setTimeout(r, 0))
 }
+/** AQU-2501 (review, Nov 9), finding 3 and browser pass 2, check 6c: a line
+ *  change waits a moment (250 ms) for a side with nothing stopped before it
+ *  says "loading". */
+const LINE_WAIT_MS = 300
+const lineChangeWait = () => new Promise((r) => setTimeout(r, LINE_WAIT_MS))
 
 const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
 
@@ -298,6 +307,9 @@ describe("audio-first transport — pausing, seeking and re-flowing", () => {
     setQueueTimingMode("audioFirst")
     startQueue(ctxFor(cells), 0)
     await settle()
+    // AQU-2501 (review, Nov 9), finding 9: both sides started together and
+    // play on together (with an audio context, the clock is the take's).
+    dubEl("v1")!.tick(6)
     sourceEl()!.tick(6) // original quiet, dub still going
 
     pauseQueue()
@@ -404,6 +416,7 @@ describe("audio-first readiness gate", () => {
     // v1's original runs out → the boundary. v2's dub is still "loading".
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "v2" })
     // The clock is PARKED at the verse top — no run-ahead to snap back from.
     expect(getQueueProgress().currentTime).toBe(3)
@@ -428,6 +441,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
 
     pauseQueue()
@@ -469,6 +483,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
 
     dubEl("v2")!.failLoad()
@@ -487,6 +502,7 @@ describe("audio-first readiness gate", () => {
       await vi.advanceTimersByTimeAsync(0)
       sourceEl()!.tick(3)
       await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(LINE_WAIT_MS)
       expect(getQueueState().kind).toBe("loading")
 
       await vi.advanceTimersByTimeAsync(6_100)
@@ -505,6 +521,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
     const orphaned = dubEl("v2")!
 
@@ -552,6 +569,7 @@ describe("audio-first readiness gate", () => {
       await settle()
       sourceEl()!.tick(3)
       await settle()
+      await lineChangeWait()
       // Muted or not, the verse waits for its dub so both start aligned.
       expect(getQueueState().kind).toBe("loading")
       dubEl("v2")!.makeReady()
@@ -572,6 +590,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
 
     skipForward()
@@ -706,6 +725,7 @@ describe("audio-first fortify — transport can never wedge", () => {
       await vi.advanceTimersByTimeAsync(0)
       sourceEl()!.tick(3)
       await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(LINE_WAIT_MS)
       expect(getQueueState().kind).toBe("loading")
 
       pauseQueue() // user answers the door…
@@ -874,6 +894,8 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
 
     el.tick(6.05)
     await settle()
+
+    await lineChangeWait()
     // Honest park: the dub is still crossing the network.
     expect(getQueueState().kind).toBe("loading")
     expect(el.paused).toBe(true)

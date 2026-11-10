@@ -140,6 +140,14 @@ const settle = async (): Promise<void> => {
   }
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** AQU-2501 (review, Nov 9), finding 2: line `id`'s own take, told to play,
+ *  really sounds (its player moves on), and the clock that waited for it runs. */
+async function lineTakeSounds(id: string): Promise<void> {
+  const el = [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${id}.webm` && !a.paused)!
+  el.tick(el.currentTime + 0.001)
+  await wait(10)
+  await settle()
+}
 
 const ctxFor = (cells: CellData[]): PlayContext => ({
   cells,
@@ -218,6 +226,9 @@ describe("a split take's tail, on a jump into the overlap", () => {
     startQueueAtTime(ctxFor(scene()), 2.0) // half a second into the overlap
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    // AQU-2501 (review, Nov 9), finding 2: the take ringing on under line 2
+    // comes in with line 2's own take, once its player sounds.
+    await lineTakeSounds("b2")
     const tail = pool().filter((e) => e.cellId === "b1")
     expect(tail).toHaveLength(1)
     expect(tail[0].memory).toBe(false)
@@ -237,6 +248,7 @@ describe("a split take's tail, on a jump into the overlap", () => {
     expect(__decodedClipKeysForTests()).not.toContain(TAKE_URL)
     seekQueueToTime(2.0)
     await settle()
+    await lineTakeSounds("b2")
     expect(pool().filter((e) => e.cellId === "b1").map((e) => e.memory)).toEqual([false])
     expect(fromMemory()).toHaveLength(0)
   })
@@ -318,10 +330,12 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
     expect(FakeAudio.instances.filter((a) => a.src.includes(MAIN))).toEqual([])
   })
 
-  it("…and its recording is decoded into memory for its own line only — the tail never plays it a second time", async () => {
+  it("…and its recording, streamed for its line, is not downloaded again for memory — and the tail never plays it a second time", async () => {
     await playToTheOverlap()
-    // AQU-2501: decoded for its line's own take (for a pause or a seek back into it).
-    expect(__decodedClipKeysForTests().sort()).toEqual([`frontier-audio://${FX}.wav`, MAIN_URL].sort())
+    // AQU-2501 (review, Nov 9), finding 10: the line playing streams its take
+    // (it was not on the device); downloading it whole for memory as well
+    // would fetch it twice. Only the effect is decoded.
+    expect(__decodedClipKeysForTests()).toEqual([`frontier-audio://${FX}.wav`])
     expect(pool().filter((e) => e.cellId === "b1" && e.slot === "recording").map((e) => e.memory)).toEqual([false])
     expect(fromMemory()).toHaveLength(1) // the effect only
   })

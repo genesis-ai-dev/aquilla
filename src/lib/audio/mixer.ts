@@ -2,7 +2,7 @@
 // phase 1b reuses it to even out takes). Built on the ONE long-lived output
 // context (output-context.ts says why there is only one):
 //
-//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ hard limit ─▶ out
+//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard (its make-up undone) ─▶ hard limit ─▶ out
 //
 // Why a graph at all: an <audio> element's `volume` can only turn a take DOWN
 // (it stops at 1), iPhone and iPad ignore it entirely, and a fade has to land
@@ -74,8 +74,27 @@ interface Route {
   level: ClipLevel | null
 }
 
-/** The peak guard's attack: fast, so a raised take or two overlapping never clip. */
-const GUARD_ATTACK_SEC = 0.003
+/**
+ * The peak guard's attack: fast, so a raised take or two overlapping never clip.
+ * AQU-2471 (browser pass 2, Nov 9): the fastest the engine takes (1 ms). At
+ * 3 ms, against the engine's 6 ms look-ahead, a peak rising from a released
+ * guard was not pulled down in time: ten voices at 0.2 each (1.67 summed)
+ * left 0.6–1.5% of their samples on the hard limit, about every 100 ms.
+ */
+const GUARD_ATTACK_SEC = 0.001
+/** The guard's curve (also what its automatic make-up gain is worked from). */
+const GUARD_THRESHOLD_DB = -1
+const GUARD_RATIO = 20
+/**
+ * AQU-2471 (browser pass 2, Nov 9): a compressor node applies an automatic
+ * MAKE-UP GAIN to everything it passes (the Web Audio spec: the 0.6 power of
+ * one over its gain on a full-scale sound): +0.57 dB with this threshold and
+ * ratio. It lifted a sum the guard held at −0.73 dB to −0.16 dB, leaving a
+ * peak nothing to spare under full scale, and played every sound under the
+ * threshold 0.57 dB above its own level (and above a player straight to the
+ * output, and an export). This gain, right after the guard, undoes it.
+ */
+const GUARD_MAKEUP_UNDONE = Math.pow(10, (0.6 * GUARD_THRESHOLD_DB * (1 - 1 / GUARD_RATIO)) / 20)
 /**
  * AQU-2471 (browser pass, Nov 9): how long a newly made peak guard is given to
  * settle. See `settleGuard`. Measured against the real engine (an offline
@@ -179,9 +198,9 @@ function ensureGraph(): Graph | null {
   let guard: DynamicsCompressorNode | null = null
   if (typeof ctx.createDynamicsCompressor === "function") {
     guard = ctx.createDynamicsCompressor()
-    guard.threshold.value = -1
+    guard.threshold.value = GUARD_THRESHOLD_DB
     guard.knee.value = 0
-    guard.ratio.value = 20
+    guard.ratio.value = GUARD_RATIO
     guard.attack.value = GUARD_ATTACK_SEC
     guard.release.value = 0.1
   }
@@ -193,7 +212,11 @@ function ensureGraph(): Graph | null {
   if (limit) limit.connect(ctx.destination)
   if (guard) {
     master.connect(guard)
-    guard.connect(out)
+    // AQU-2471 (browser pass 2, Nov 9): its make-up gain undone on the way out.
+    const makeup = ctx.createGain()
+    makeup.gain.value = GUARD_MAKEUP_UNDONE
+    guard.connect(makeup)
+    makeup.connect(out)
     settleGuard(ctx, guard)
   } else {
     master.connect(out)

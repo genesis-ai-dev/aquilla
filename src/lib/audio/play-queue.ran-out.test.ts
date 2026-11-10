@@ -14,6 +14,10 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 

@@ -697,9 +697,33 @@ function soundingPlayerCount(): number {
  * (stockDub; browser pass, Nov 9: nor for the next line's take —
  * progPrefetchNext), and one already made gives way to a clip that is due
  * (makeRoomForPlayer) before any sounding clip is pushed out.
+ * (Review, Nov 9: …except that one seat is always kept for the next line's
+ * own take — `seatKeptForNextTake`.)
  */
 function playerCount(): number {
   return soundingPlayerCount() + dubStash.size + (progPrefetch ? 1 : 0)
+}
+
+/**
+ * AQU-2471 (review, Nov 9): following the recordings, ONE seat under the
+ * ceiling is always kept for the next line's own take, so the dialogue never
+ * pays for the layers. Fix 3 let the layers take every seat at the ceiling;
+ * the next line's take then had no player made ready, was loaded cold when its
+ * line opened, and the whole transport — every sounding layer, and the take
+ * before still ringing on — paused while it loaded, at every line change for
+ * as long as the pool was full.
+ *
+ * The player made ready for it (`progPrefetch`) IS that seat, and is counted
+ * in `playerCount` like any other; until it is made, the seat is held empty
+ * (1 here). So with a ceiling of 16, at most 15 other things sound while a
+ * next line's take is made ready, and a layer that cannot get a seat waits and
+ * starts as soon as one of the others is free. A player made ready for a
+ * coming LAYER never holds it either: it is a head start, and gives way
+ * (progPrefetchNext).
+ */
+function seatKeptForNextTake(): number {
+  if (progPrefetch || progIndex < 0) return 0
+  return progNextTake() ? 1 : 0
 }
 
 /**
@@ -1491,7 +1515,9 @@ function progLayersSync(atSec: number): void {
     // no longer be what takes each seat as it comes free: a waiting layer gets
     // the first free player, the one that has waited longest first (`due` is
     // soonest first), joined where the line is by then.
-    let room = playerCeiling() - (playerCount() - dubStash.size)
+    // (Review, Nov 9): …and never into the seat kept for the next line's own
+    // take (seatKeptForNextTake), which is not theirs to take.
+    let room = playerCeiling() - (playerCount() - dubStash.size) - seatKeptForNextTake()
     for (const l of due.values()) {
       if (progLayerFailed.has(layerKey(l))) continue
       // AQU-2432: a line's own take is never fired as its own tail while it
@@ -1513,6 +1539,7 @@ function progLayersSync(atSec: number): void {
     // AQU-2471 (browser pass, Nov 9): the next line's take was not made ready
     // because every player was in use. One is free now and no due layer wanted
     // it (they were served just above): make it ready after all.
+    // (Review, Nov 9: the layers above never take that seat, so it is there.)
     if (progPrefetchOwed && playerCount() < playerCeiling()) progPrefetchNext()
   }
   progStockLayers(atSec)
@@ -3854,7 +3881,8 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   if (had) disposeStashed(key)
   // AQU-2471 (review, Nov 9): a player made ready counts against the ceiling,
   // so at the ceiling none is made: the clip gets its player when it is due.
-  if (playerCount() >= playerCeiling()) return
+  // A layer's is never made into the seat kept for the next line's take.
+  if (playerCount() + (next.layer ? seatKeptForNextTake() : 0) >= playerCeiling()) return
   const stash: StashedDub = { element: null, objectUrl: null, stopAtClipSec: next.stopAtClipSec, dueSec: next.dueSec ?? null }
   dubStash.set(key, stash)
   void (async () => {
@@ -4419,22 +4447,32 @@ function disposeProgPrefetch(): void {
   if (stash.objectUrl) URL.revokeObjectURL(stash.objectUrl)
 }
 
-/** Stock the stash with the NEXT playable verse's dub (no-op when it already
- *  holds it, or when the next verse has none). */
-function progPrefetchNext(): void {
-  if (timingMode !== "audioFirst") return
+/** The next line to HEAR and its own take — what progPrefetchNext makes
+ *  ready, and what the seat in `seatKeptForNextTake` is kept for. */
+function progNextTake(): { slot: ProgrammeSlot; cell: CellData; target: TargetAudioRef } | null {
   const ctx = activeContext
   const prog = programme
-  if (!ctx || !prog) return
+  if (timingMode !== "audioFirst" || !ctx || !prog) return null
   // AQU-2251: past any silent verses played through — what is next to HEAR.
   const next = progNextWithSound(progIndex + 1)
   const slot = next >= 0 ? prog.slots[next] : null
   const cell = slot ? ctx.cells.find((c) => c.id === slot.cellId) : null
   const target = cell && slot?.targetWindow ? progTargetFor(cell) : null
-  if (!slot || !cell || !target) {
+  return slot && cell && target ? { slot, cell, target } : null
+}
+
+/** Stock the stash with the NEXT playable verse's dub (no-op when it already
+ *  holds it, or when the next verse has none). */
+function progPrefetchNext(): void {
+  if (timingMode !== "audioFirst") return
+  const ctx = activeContext
+  if (!ctx || !programme) return
+  const nextTake = progNextTake()
+  if (!nextTake) {
     disposeProgPrefetch()
     return
   }
+  const { slot, cell, target } = nextTake
   const joinKey = progJoinKey(slot)
   if (
     progPrefetch &&
@@ -4452,6 +4490,13 @@ function progPrefetchNext(): void {
   // track already follow (stockDub). One made anyway, a seventeenth of sixteen,
   // then took every seat that came free, and the layers waiting for a player
   // got in only at a later line change, or never (check 6b).
+  // (Review, Nov 9): the seat it takes is kept for it (seatKeptForNextTake),
+  // so this is rare; and a player made ready for a coming LAYER is a head
+  // start, not sound — it gives way to the next line's take.
+  for (const key of [...dubStash.keys()]) {
+    if (playerCount() < playerCeiling()) break
+    disposeStashed(key)
+  }
   if (playerCount() >= playerCeiling()) {
     progPrefetchOwed = true
     return

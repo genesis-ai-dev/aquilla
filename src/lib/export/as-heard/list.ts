@@ -308,6 +308,11 @@ export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
   // A take of unknown length cannot be placed (following the source it would
   // play to an end nobody can name; following the recordings it sets its
   // line's length). The caller measures these first.
+  // AQU-2488 (review, Nov 9): this is where the export parts from Play on
+  // purpose. On a file with times following its recordings, Play gives such a
+  // take no window and plays nothing on its line; the export decodes it to
+  // learn its length and plays it (list.proof.test.ts, "Play plays nothing
+  // for a take nobody measured").
   const unmeasured: AsHeardList["unmeasured"] = []
   for (const cell of shown) {
     if (isHiddenCell(cell)) continue

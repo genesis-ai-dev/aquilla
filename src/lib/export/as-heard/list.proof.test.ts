@@ -1,35 +1,80 @@
 // AQU-2488 (Sam, Nov 9): THE PROOF. An export is what Play plays, so the list
 // every export is written from is held here against playback itself.
 //
-// FOLLOWING THE SOURCE playback has no list: `planTargetOverlay` is asked on
-// every tick, for every line and every track, "is a take due now?". This
-// harness does what the film's ticker does (`tickExternalDubs`): it steps the
-// file's clock from 0:00, asks the REAL planner at every step, keeps the pool
-// of takes that are sounding the way the transport keeps it, and writes down
-// every take the planner fires — which recording, at which second, from which
-// point in it, to where. The list must say exactly that, and nothing else.
+// AQU-2488 (review, Nov 9): WHAT IT COVERS. Play has three drivers, and the
+// list is held against each of them, running:
 //
-// FOLLOWING THE RECORDINGS playback has a layout (`playedProgramme`) and a
-// schedule for the other tracks (`buildLayerSchedule`). The list is read off
-// them; the second half steps the programme's clock and asks the transport's
-// own position readers what sounds at each moment.
+//   - FOLLOWING THE SOURCE under a film or the built-in clock (a subtitle file
+//     with no film), the dub driver asks `planTargetOverlay` at every tick,
+//     for every line and every track, "is a take due now?". The first harness
+//     steps that planner across the file's clock the way the film's ticker
+//     does; the same fixtures are then played through the real driver
+//     (`tickExternalDubs`, its pool, its timers, the players it makes).
 //
-// Where Play itself is odd, a test at the bottom says what Play does and what
-// the export does instead.
+//   - FOLLOWING THE SOURCE with an imported recording as the master (a sermon
+//     or an episode whose own recording was imported and cut into lines), the
+//     queue plays that recording and fires the takes over it (`playAt`,
+//     `adoptCell`, `fireDueQueueDubs`, the arms and the made-ready takes).
+//
+//   - FOLLOWING THE RECORDINGS, the programme transport lays the lines end to
+//     end and plays them (`progPlaySlot`, `progLayersSync`, the holds, the
+//     pauses before takes, "Skip lines with nothing to play").
+//
+// The last two, and the film's driver, are run for real (./play-sim): the
+// transport, unchanged, against players that keep time like a browser's, on a
+// fake clock. Whatever every player sounds — which recording, from which point
+// in it, at which moment, to where — must be what the list says, and nothing
+// else; the takes' volume and fades are what Play hands its mixer; each take's
+// approval is the one on the take Play played; and the export lasts as long as
+// Play takes to play it.
+//
+// Not covered: a set of lines against Play seeking to them (Play has no such
+// door; "some lines" is held against Play playing a file that holds only
+// them), the speed control, a browser's own loading delays, and the memory
+// clips of AQU-2471 (no audio context here: every clip is on a player).
+//
+// Where Play itself is wrong or odd, a test at the bottom says what Play does
+// and what the export does instead. Those marked AQU-2500 are Play's bugs: the
+// fixer of that ticket flips them.
 
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/lib/audio/upload", async (importOriginal) => {
+  const sim = await import("./play-sim")
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    probeCellAudioPresent: async () => "unknown",
+    getCellAudioStreamUrl: sim.simStreamUrl,
+    fetchCellAudio: sim.simBytes,
+  }
+})
+vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: async () => null, audioCachePut: async () => undefined }))
+vi.mock("@/lib/audio/mixer", async (importOriginal) => {
+  const sim = await import("./play-sim")
+  return { ...(await importOriginal<Record<string, unknown>>()), mixElement: sim.simMixElement }
+})
+vi.mock("@/lib/audio/tail-cut", async (importOriginal) => {
+  const sim = await import("./play-sim")
+  return { ...(await importOriginal<Record<string, unknown>>()), joinedClip: sim.simJoinedClip }
+})
+
 import type { CellData } from "@/hooks/useCells"
-import { overlayKey, overlayPieceKey, planTargetOverlay } from "@/lib/audio/play-queue"
-import { buildLayerSchedule, layersDueAt } from "@/lib/audio/play-queue-layers"
+import {
+  onQueueRanOut, overlayKey, overlayPieceKey, planTargetOverlay, setExternalDubsPlaying, setQueueAudibility,
+  setQueueLayerTrackSlots, setQueueTargetSlots, setQueueTimingMode, startExternalDubs, startQueue,
+  stopExternalDubs, stopQueue, tickExternalDubs, type PlayContext,
+} from "@/lib/audio/play-queue"
+import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
+import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { targetChipGeom } from "@/lib/timeline/lane-timing"
-import { playedProgramme, slotAtProgrammeSec } from "@/lib/timeline/programme"
-import { isDefaultTrackSlot } from "@/lib/timeline/track-slots"
-import { buildAsHeardList, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
+import { playedProgramme } from "@/lib/timeline/programme"
+import { buildAsHeardList, type AsHeardArgs, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
+import { SimAudio, simCells, simInstall, simNowSec, simSounds, simStartClock, simUninstall, type Sound } from "./play-sim"
 import {
   MAIN, MUSIC, VOICE2, bookLine, sectionLine, takeId, timedLine, withCutTake, withGeneratedVoice, withTake,
 } from "./test-lines"
 
-// ── The harness: Play, following the source ─────────────────────────────────
+// ── Harness 1: the planner, following the source under a film ──────────────
 
 const STEP_SEC = 0.01
 
@@ -144,20 +189,270 @@ function expectListMatchesPlay(list: AsHeardList, play: ReturnType<typeof playFo
   }
 }
 
-function proveFollowingSource(cells: CellData[], tracks: readonly AsHeardTrack[], extra: Partial<Parameters<typeof buildAsHeardList>[0]> = {}): AsHeardList {
+function proveFollowingSource(cells: CellData[], tracks: readonly AsHeardTrack[], extra: Partial<AsHeardArgs> = {}): AsHeardList {
   const list = buildAsHeardList({ cells, timing: "source", tracks, ...extra })
   expect(list.unmeasured).toEqual([])
   expectListMatchesPlay(list, playFollowingSource(cells, tracks, list.totalSec + 2))
   return list
 }
 
+// ── Harness 2: Play, run for real ───────────────────────────────────────────
+
+const ctxFor = (cells: CellData[]): PlayContext => ({
+  cells,
+  projectId: "p1",
+  session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
+})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal("Audio", SimAudio)
+  setQueueAudibility({ source: true, target: true })
+})
+
+afterEach(() => {
+  stopQueue()
+  stopExternalDubs()
+  setQueueTimingMode("dubbing")
+  setQueueTargetSlots(["recording"])
+  setQueueLayerTrackSlots([])
+  simUninstall()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  localStorage.removeItem("aq.skip-silent-lines.v1")
+  resetSkipSilentLinesPrefCacheForTests()
+})
+
+type Driver =
+  /** Following the recordings: the programme transport. */
+  | "programme"
+  /** Following the source, the imported recording the master: the queue. */
+  | "recording"
+  /** Following the source under a film: the dub driver, ticked at 4 Hz. */
+  | "film"
+
+interface PlayRun {
+  sounds: Sound[]
+  /** When Play said it had run out, on the run's clock; null if it never did. */
+  endedAtSec: number | null
+}
+
+/** Press Play at the top of the file and let it run to its end. */
+async function playForReal(
+  cells: readonly CellData[],
+  tracks: readonly AsHeardTrack[],
+  how: { driver: Driver; skipSilentLines?: boolean; sourceSec?: number; untilSec?: number; lengths?: Record<string, number> },
+): Promise<PlayRun> {
+  simInstall({ sourceSec: how.sourceSec })
+  setSkipSilentLinesPref(how.skipSilentLines ?? true)
+  setQueueTimingMode(how.driver === "programme" ? "audioFirst" : "dubbing")
+  // The workspace publishes the tracks on screen, and which are layers.
+  setQueueTargetSlots(tracks.map((t) => t.slot))
+  setQueueLayerTrackSlots(tracks.filter((t) => t.layer).map((t) => t.slot))
+  const played = simCells(cells, how.lengths)
+  let endedAtSec: number | null = null
+  const off = onQueueRanOut(() => { endedAtSec ??= simNowSec() })
+  simStartClock()
+  let film: ReturnType<typeof setInterval> | null = null
+  if (how.driver === "film") {
+    startExternalDubs(ctxFor(played))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(0)
+    film = setInterval(() => tickExternalDubs(simNowSec()), 250)
+  } else {
+    startQueue(ctxFor(played), 0)
+  }
+  const untilSec = how.untilSec ?? 600
+  while (endedAtSec == null && simNowSec() < untilSec) await vi.advanceTimersByTimeAsync(50)
+  if (film) clearInterval(film)
+  off()
+  // Whatever still sounds stops here, so it is written down.
+  stopQueue()
+  stopExternalDubs()
+  return { sounds: simSounds(), endedAtSec }
+}
+
+/** Within this, two moments are one: a made-ready take is fired up to
+ *  DUE_EARLY_SEC (12 ms) ahead of its start, a layer up to LAYER_EARLY_SEC. */
+const TOL_SEC = 0.02
+
+interface Heard {
+  url: string
+  cellId: string | null
+  track: string
+  fromSec: number
+  toSec: number
+  clipFromSec: number
+  clipToSec: number
+}
+
+const sameKey = (a: Heard, b: Heard) => a.url === b.url && a.cellId === b.cellId && a.track === b.track
+const close = (a: number, b: number) => Math.abs(a - b) <= TOL_SEC
+const sameSound = (a: Heard, b: Heard) =>
+  sameKey(a, b) && close(a.fromSec, b.fromSec) && close(a.toSec, b.toSec) && close(a.clipFromSec, b.clipFromSec) && close(a.clipToSec, b.clipToSec)
+const row = (h: Heard) =>
+  `${h.cellId ?? "original"}/${h.track} ${h.fromSec.toFixed(2)}–${h.toSec.toFixed(2)} (its ${h.clipFromSec.toFixed(2)}–${h.clipToSec.toFixed(2)})`
+
+/** One recording sounding on, across two players or a re-cue, is one sound. */
+function joinedUp(sounds: readonly Heard[]): Heard[] {
+  const out: Heard[] = []
+  for (const s of [...sounds].sort((a, b) => a.fromSec - b.fromSec)) {
+    const prev = out.find((o) => sameKey(o, s) && close(o.toSec, s.fromSec) && close(o.clipToSec, s.clipFromSec))
+    if (prev) {
+      prev.toSec = Math.max(prev.toSec, s.toSec)
+      prev.clipToSec = Math.max(prev.clipToSec, s.clipToSec)
+    } else out.push({ ...s })
+  }
+  return out
+}
+
+function heardInList(list: AsHeardList): (Heard & { clip: AsHeardClip })[] {
+  return list.clips.map((clip) => ({
+    clip,
+    url: clip.url,
+    cellId: clip.original ? null : clip.cellId,
+    track: clip.original ? "source" : clip.slot,
+    fromSec: clip.startSec + list.originSec,
+    toSec: clip.endSec + list.originSec,
+    clipFromSec: clip.window.start,
+    clipToSec: clip.window.end,
+  }))
+}
+
+/**
+ * Hold a list against what Play sounded:
+ *   1. every take Play sounded is a clip of the list — the same recording, on
+ *      the same line and track, from the same point in it, at the same
+ *      moment, to the same end — and the list holds nothing Play did not
+ *      sound (on the tracks exported);
+ *   2. each clip's volume and fades are what Play handed its mixer for it,
+ *      measured from the same kept part of the recording;
+ *   3. each clip's approval is the one on the take Play played;
+ *   4. the original, where the list has it, is what Play's recording played
+ *      there (Play plays it under every line; the export only where nothing is
+ *      recorded, E5);
+ *   5. the export lasts as long as Play took to play the file.
+ */
+function expectPlayIsTheList(
+  list: AsHeardList,
+  run: PlayRun,
+  opts: { cells: readonly CellData[]; exportSlots?: ReadonlySet<string>; approvalsNeeded?: number; total?: boolean },
+): void {
+  const exported = (track: string) => !opts.exportSlots || opts.exportSlots.has(track)
+  const played = joinedUp(run.sounds.filter((s) => s.cellId != null && exported(s.track)))
+  const inList = heardInList(list).filter((h) => h.cellId != null)
+  // 1. Each sound Play made, read as the list's clip where they agree.
+  const unpaired = [...inList]
+  const pairs: { play: Heard & { level?: Sound["level"] }; list: (typeof inList)[number] }[] = []
+  const playRows = played.map((p) => {
+    const at = unpaired.findIndex((l) => sameSound(l, p))
+    if (at < 0) return row(p)
+    const [l] = unpaired.splice(at, 1)
+    pairs.push({ play: p, list: l })
+    return row(l)
+  })
+  expect(playRows.sort()).toEqual(inList.map(row).sort())
+
+  const byId = new Map(opts.cells.map((c) => [c.id, c]))
+  for (const { play, list: l } of pairs) {
+    const att = byId.get(l.clip.cellId)?.attachments?.[l.clip.audioId]
+    // 3. The take Play played is this clip's, and so is its approval.
+    expect(att?.url).toBe(play.url)
+    expect({ clip: row(l), approved: l.clip.approved }).toEqual({ clip: row(l), approved: isTakeValidated(att!, opts.approvalsNeeded ?? 1) })
+    // 2. Its volume and fades (a cut take's joined copy is handed one level
+    //    for all of it, so its pieces are not read here).
+    if (play.level === undefined) continue
+    const level = play.level
+    const asList = { gainDb: l.clip.gainDb ?? 0, fadeInSec: (l.clip.fadeInMs ?? 0) / 1000, fadeOutSec: (l.clip.fadeOutMs ?? 0) / 1000 }
+    expect({ clip: row(l), ...asList }).toEqual({
+      clip: row(l), gainDb: level?.gainDb ?? 0, fadeInSec: level?.fadeInSec ?? 0, fadeOutSec: level?.fadeOutSec ?? 0,
+    })
+    if (level) {
+      expect(level.startSec).toBeCloseTo(l.clip.window.start, 6)
+      expect(level.endSec ?? Infinity).toBeCloseTo(l.clip.window.end, 6)
+    }
+  }
+
+  // 4. The original.
+  const recording = run.sounds.filter((s) => s.cellId == null)
+  for (const o of heardInList(list).filter((h) => h.cellId == null)) {
+    const under = recording.find((s) => s.fromSec <= o.fromSec + TOL_SEC && s.toSec >= o.toSec - TOL_SEC)
+    expect({ original: row(o), heard: under != null }).toEqual({ original: row(o), heard: true })
+    expect(under!.clipFromSec + (o.fromSec - under!.fromSec)).toBeCloseTo(o.clipFromSec, 1)
+  }
+
+  // 5. How long it lasts.
+  if (opts.total !== false && run.endedAtSec != null) {
+    expect({ totalSec: Number(list.totalSec.toFixed(2)) }).toEqual({ totalSec: Number(run.endedAtSec.toFixed(2)) })
+  }
+}
+
+/** Make the list and hold it against Play, run for real. */
+async function proveForReal(
+  cells: CellData[],
+  tracks: readonly AsHeardTrack[],
+  args: Omit<Partial<AsHeardArgs>, "cells" | "tracks">,
+  how: { driver: Driver; sourceSec?: number },
+): Promise<AsHeardList> {
+  const timing = how.driver === "programme" ? "recordings" : "source"
+  const list = buildAsHeardList({ cells, timing, tracks, ...args })
+  expect(list.unmeasured).toEqual([])
+  // Following the recordings, "keep lines with nothing to play as silence" is
+  // Play with "Skip lines with nothing to play" off.
+  const run = await playForReal(cells, tracks, {
+    driver: how.driver,
+    skipSilentLines: !args.keepSilentLines,
+    sourceSec: how.sourceSec,
+    untilSec: list.totalSec + list.originSec + 2,
+  })
+  // A film plays on past the last take; it is not the dubs that end it.
+  expectPlayIsTheList(list, run, { cells, exportSlots: args.exportSlots, approvalsNeeded: args.approvalsNeeded, total: how.driver !== "film" })
+  return list
+}
+
+// ── Following the source, under a film or the built-in clock ──────────────
+
+const sourceFixtures: Record<string, { cells: () => CellData[]; tracks: readonly AsHeardTrack[]; extra?: Partial<AsHeardArgs> }> = {
+  "a take on its line, and an unrecorded line as silence": {
+    cells: () => [withTake(timedLine("a", 0, 2), { ms: 1500 }), timedLine("b", 2, 4), withTake(timedLine("c", 4, 6), { ms: 1800 })],
+    tracks: [MAIN],
+  },
+  "a dragged take: later than its line, and leading its line": {
+    cells: () => [withTake(timedLine("a", 1, 3), { ms: 1000, offsetMs: 750 }), withTake(timedLine("b", 5, 7), { ms: 1000, offsetMs: -400 })],
+    tracks: [MAIN],
+  },
+  "a head-trimmed take": {
+    cells: () => [withTake(timedLine("a", 2, 5), { ms: 3000, trimStartMs: 600, trimEndMs: 2500 })],
+    tracks: [MAIN],
+  },
+  "a cut take, with a piece dragged over the one before it": {
+    cells: () => [withCutTake(timedLine("a", 10, 14), 4000, [{ trimStartMs: 0, trimEndMs: 2000 }, { trimStartMs: 2000, trimEndMs: 4000, offsetMs: -800 }])],
+    tracks: [MAIN],
+  },
+  "a long take running on under the next line's": {
+    cells: () => [withTake(timedLine("a", 0, 2), { ms: 3000 }), withTake(timedLine("b", 2, 4), { ms: 3000, offsetMs: 500 })],
+    tracks: [MAIN],
+  },
+  "everything at once, with volume and fades": {
+    cells: () => [
+      withTake(timedLine("a", 0, 2), { ms: 3000, gainDb: -6, fadeInMs: 200 }),
+      withTake(timedLine("b", 2, 4), { ms: 3000, offsetMs: 500, trimStartMs: 300, fadeOutMs: 400, approvals: 1 }),
+      timedLine("c", 4, 6),
+      withTake(
+        withCutTake(timedLine("d", 6, 10), 4000, [{ trimStartMs: 0, trimEndMs: 1500 }, { trimStartMs: 2000, trimEndMs: 4000, offsetMs: 300 }]),
+        { ms: 1500, slot: VOICE2.slot, offsetMs: 1000, gainDb: 3 },
+      ),
+      withTake(timedLine("e", 10, 12), { ms: 20000, slot: MUSIC.slot, trimEndMs: 12000, gainDb: -12, fadeInMs: 1000, fadeOutMs: 2000 }),
+      withTake(timedLine("f", 12, 14), { ms: 1000, offsetMs: -250 }),
+    ],
+    tracks: [MAIN, VOICE2, MUSIC],
+    extra: { clockLengthSec: 60 },
+  },
+}
+
 describe("the list against Play, following the source", () => {
   it("a take on its line, and an unrecorded line as silence", () => {
-    const cells = [
-      withTake(timedLine("a", 0, 2), { ms: 1500 }),
-      timedLine("b", 2, 4),
-      withTake(timedLine("c", 4, 6), { ms: 1800 }),
-    ]
+    const cells = sourceFixtures["a take on its line, and an unrecorded line as silence"].cells()
     const list = proveFollowingSource(cells, [MAIN])
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["a", 0, 1.5], ["c", 4, 5.8]])
     // E6: the clock is fixed, so the unrecorded line is silence, in place.
@@ -166,17 +461,12 @@ describe("the list against Play, following the source", () => {
   })
 
   it("a dragged take: later than its line, and leading its line", () => {
-    const cells = [
-      withTake(timedLine("a", 1, 3), { ms: 1000, offsetMs: 750 }),
-      withTake(timedLine("b", 5, 7), { ms: 1000, offsetMs: -400 }),
-    ]
-    const list = proveFollowingSource(cells, [MAIN])
+    const list = proveFollowingSource(sourceFixtures["a dragged take: later than its line, and leading its line"].cells(), [MAIN])
     expect(list.clips.map((c) => c.startSec)).toEqual([1.75, 4.6])
   })
 
   it("a head-trimmed take: the clip stays put and the sound starts a trim later", () => {
-    const cells = [withTake(timedLine("a", 2, 5), { ms: 3000, trimStartMs: 600, trimEndMs: 2500 })]
-    const list = proveFollowingSource(cells, [MAIN])
+    const list = proveFollowingSource(sourceFixtures["a head-trimmed take"].cells(), [MAIN])
     expect(list.clips[0]).toMatchObject({ startSec: 2.6, endSec: 4.5, window: { start: 0.6, end: 2.5 }, openEnd: false })
   })
 
@@ -193,25 +483,14 @@ describe("the list against Play, following the source", () => {
   })
 
   it("a cut take with a piece dragged over the end of the one before it: both sound", () => {
-    const cells = [
-      withCutTake(timedLine("a", 10, 14), 4000, [
-        { trimStartMs: 0, trimEndMs: 2000 },
-        // Its clip start moved 0.8 s earlier: it sounds from 11.2 s, over the first.
-        { trimStartMs: 2000, trimEndMs: 4000, offsetMs: -800 },
-      ]),
-    ]
-    const list = proveFollowingSource(cells, [MAIN])
+    const list = proveFollowingSource(sourceFixtures["a cut take, with a piece dragged over the one before it"].cells(), [MAIN])
     expect(list.clips.map((c) => [c.piece, c.startSec, c.endSec])).toEqual([[1, 10, 12], [2, 11.2, 13.2]])
   })
 
   it("an overlapping pair: a long take runs on under the next line's", () => {
     // Review finding 2's lines A and B, following the source: B comes in at
     // 2.5 s while A is still sounding, and Play plays both.
-    const cells = [
-      withTake(timedLine("a", 0, 2), { ms: 3000 }),
-      withTake(timedLine("b", 2, 4), { ms: 3000, offsetMs: 500 }),
-    ]
-    const list = proveFollowingSource(cells, [MAIN])
+    const list = proveFollowingSource(sourceFixtures["a long take running on under the next line's"].cells(), [MAIN])
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["a", 0, 3], ["b", 2.5, 5.5]])
     expect(list.totalSec).toBe(5.5)
   })
@@ -282,21 +561,8 @@ describe("the list against Play, following the source", () => {
   })
 
   it("everything at once", () => {
-    const cells = [
-      withTake(timedLine("a", 0, 2), { ms: 3000 }),
-      withTake(timedLine("b", 2, 4), { ms: 3000, offsetMs: 500, trimStartMs: 300 }),
-      timedLine("c", 4, 6),
-      withTake(
-        withCutTake(timedLine("d", 6, 10), 4000, [
-          { trimStartMs: 0, trimEndMs: 1500 },
-          { trimStartMs: 2000, trimEndMs: 4000, offsetMs: 300 },
-        ]),
-        { ms: 1500, slot: VOICE2.slot, offsetMs: 1000 },
-      ),
-      withTake(timedLine("e", 10, 12), { ms: 20000, slot: MUSIC.slot, trimEndMs: 12000 }),
-      withTake(timedLine("f", 12, 14), { ms: 1000, offsetMs: -250 }),
-    ]
-    proveFollowingSource(cells, [MAIN, VOICE2, MUSIC], { clockLengthSec: 60 })
+    const f = sourceFixtures["everything at once, with volume and fades"]
+    proveFollowingSource(f.cells(), f.tracks, f.extra)
   })
 
   it("some lines of a file: the export starts with the first of them", () => {
@@ -314,70 +580,65 @@ describe("the list against Play, following the source", () => {
     const asked = cells.filter((c) => lineIds.has(c.id))
     expectListMatchesPlay(list, playFollowingSource(asked, [MAIN], 16))
   })
+
+  // The same files, played through the film's real driver: its pool, its
+  // made-ready takes and the timer that fires them, its end-stops.
+  describe("…and played through the film's driver, for real", () => {
+    for (const [name, f] of Object.entries(sourceFixtures)) {
+      it(name, async () => {
+        await proveForReal(f.cells(), f.tracks, f.extra ?? {}, { driver: "film" })
+      })
+    }
+  })
 })
 
-// ── Play, following the recordings ──────────────────────────────────────────
+// ── Following the source, under its own imported recording ─────────────────
 
-/** What sounds at `sec` of the programme, asked of the transport's own
- *  readers: the line's take on the main track, and the schedule of the rest. */
-function soundingFollowingRecordings(cells: CellData[], tracks: readonly AsHeardTrack[], sec: number): string[] {
-  const added = tracks.filter((tr) => !isDefaultTrackSlot(tr.slot))
-  const played = playedProgramme(cells, {
-    layerSlots: added.map((tr) => tr.slot),
-    layerTrackSlots: added.filter((tr) => tr.layer).map((tr) => tr.slot),
-  })!
-  const prog = played.programme
-  const out: string[] = []
-  const pos = (n: number) => n.toFixed(3)
-  const slot = slotAtProgrammeSec(prog, sec)
-  if (slot?.targetWindow) {
-    // The take's own clock: 0 where it starts, after the pause before it.
-    const first = slot.targetPieces?.[0]
-    const takeStart = slot.startSec + (first ? first.atSec : (slot.targetLeadSec ?? 0))
-    const into = sec - takeStart
-    if (slot.targetPieces) {
-      // Its joined copy: each piece where the programme put it.
-      for (const p of slot.targetPieces) {
-        const at = into - (p.atSec - first!.atSec)
-        if (at >= 0 && at < p.end - p.start) out.push(`${slot.cellId}/recording/${p.audioId}@${pos(p.start + at)}`)
-      }
-    } else if (into >= 0 && into < slot.targetWindow.end - slot.targetWindow.start) {
-      const cell = cells.find((c) => c.id === slot.cellId)!
-      out.push(`${slot.cellId}/recording/${cell.selectedAudioId}@${pos(slot.targetWindow.start + into)}`)
-    }
-  }
-  for (const l of layersDueAt(buildLayerSchedule(prog, cells), sec, 0)) {
-    if (l.joinPieces) {
-      // The end of a cut take ringing on: its joined copy, piece by piece.
-      const first = l.joinPieces[0]
-      const joined = l.window.start + (sec - l.startSec)
-      for (const p of l.joinPieces) {
-        const at = joined - (p.atSec - first.atSec)
-        if (at >= 0 && at < p.end - p.start) out.push(`${l.cellId}/${l.slot}/${p.audioId}@${pos(p.start + at)}`)
-      }
-      continue
-    }
-    out.push(`${l.cellId}/${l.slot}/${l.audioId}@${pos(l.window.start + (sec - l.startSec))}`)
-  }
-  return [...new Set(out)].sort()
-}
+describe("the list against Play, following the source under the file's imported recording", () => {
+  // A sermon whose recording was imported and cut into lines, end to end.
+  const sermon = (): CellData[] => [
+    withTake(sectionLine("a", 0, 3), { ms: 2500, gainDb: -3, fadeOutMs: 300, approvals: 1 }),
+    // Nobody recorded b: the recording plays on under it.
+    sectionLine("b", 3, 6),
+    // Dragged later, inside its own section.
+    withTake(sectionLine("c", 6, 9), { ms: 1800, offsetMs: 400, trimStartMs: 200 }),
+    // Dragged earlier, over the end of the section before it.
+    withTake(sectionLine("d", 9, 12), { ms: 1500, offsetMs: -500 }),
+    withCutTake(sectionLine("e", 12, 16), 4000, [{ trimStartMs: 0, trimEndMs: 1500 }, { trimStartMs: 2000, trimEndMs: 4000 }]),
+    sectionLine("f", 16, 18),
+  ]
 
-function proveFollowingRecordings(cells: CellData[], tracks: readonly AsHeardTrack[]): AsHeardList {
-  // Every line kept, so the export's clock is the programme's.
-  const list = buildAsHeardList({ cells, timing: "recordings", tracks, keepSilentLines: true })
-  expect(list.unmeasured).toEqual([])
-  const edges = list.clips.flatMap((c) => [c.startSec, c.endSec])
-  const lineEdges = list.lines.flatMap((l) => (l.startSec != null ? [l.startSec, l.endSec!] : []))
-  for (let sec = 0.005; sec < list.totalSec + 0.5; sec += 0.02) {
-    if ([...edges, ...lineEdges].some((e) => Math.abs(e - sec) < 0.002)) continue
-    const fromList = list.clips
-      .filter((c) => c.startSec <= sec && sec < c.endSec)
-      .map((c) => `${c.cellId}/${c.slot}/${c.audioId}@${(c.window.start + (sec - c.startSec)).toFixed(3)}`)
-      .sort()
-    expect({ sec, sounding: fromList }).toEqual({ sec, sounding: soundingFollowingRecordings(cells, tracks, sec) })
-  }
-  return list
-}
+  it("every take at its place, from the recording's own clock", async () => {
+    const list = await proveForReal(sermon(), [MAIN], {}, { driver: "recording", sourceSec: 18 })
+    expect(list.clips.map((c) => [c.cellId, Number(c.startSec.toFixed(3))])).toEqual([["a", 0], ["c", 6.6], ["d", 8.5], ["e", 12], ["e", 14]])
+    expect(list.totalSec).toBe(18)
+  })
+
+  it("an added voice track, and music running on over the lines after its own", async () => {
+    const cells = sermon()
+    cells[1] = withTake(cells[1], { ms: 1000, slot: VOICE2.slot, offsetMs: 500, fadeInMs: 100 })
+    cells[2] = withTake(cells[2], { ms: 7000, slot: MUSIC.slot, offsetMs: -1000, gainDb: -10 })
+    await proveForReal(cells, [MAIN, VOICE2, MUSIC], {}, { driver: "recording", sourceSec: 18 })
+  })
+
+  it("with the original ticked, it is the recording, where nobody recorded", async () => {
+    const list = await proveForReal(sermon(), [MAIN], { includeOriginal: true }, { driver: "recording", sourceSec: 18 })
+    expect(list.clips.filter((c) => c.original).map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["b", 3, 6], ["f", 16, 18]])
+  })
+
+  it("a hidden line's take never sounds; the recording plays on under it", async () => {
+    const cells = sermon().map((c) => (c.id === "c" ? ({ ...c, hidden: true } as CellData) : c))
+    const list = await proveForReal(cells, [MAIN], {}, { driver: "recording", sourceSec: 18 })
+    expect(list.clips.map((c) => c.cellId)).not.toContain("c")
+  })
+
+  it("only approved: a take short of approval is marked, at the place Play plays it", async () => {
+    const list = await proveForReal(sermon(), [MAIN], { onlyApproved: true }, { driver: "recording", sourceSec: 18 })
+    expect(list.clips.map((c) => [c.cellId, c.withheld ?? false])).toEqual([["a", false], ["c", true], ["d", true], ["e", true], ["e", true]])
+  })
+})
+
+// ── Following the recordings: the programme transport ───────────────────────
 
 describe("the list against Play, following the recordings", () => {
   // The Nov 9 review's four lines (findings 2 and 18): a sermon file with
@@ -390,8 +651,8 @@ describe("the list against Play, following the recordings", () => {
     withTake(timedLine("D", 6, 8), { ms: 1000 }),
   ]
 
-  it("the sermon plays for 9.5 s: A at 0–3, B at 3.5–6.5, C silent, D at 8.5", () => {
-    const list = proveFollowingRecordings(sermon(), [MAIN])
+  it("the sermon kept whole plays for 9.5 s: A at 0–3, B at 3.5–6.5, C silent, D at 8.5", async () => {
+    const list = await proveForReal(sermon(), [MAIN], { keepSilentLines: true }, { driver: "programme" })
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["A", 0, 3], ["B", 3.5, 6.5], ["D", 8.5, 9.5]])
     expect(list.lines.map((l) => [l.cellId, l.state, l.startSec, l.endSec])).toEqual([
       ["A", "plays", 0, 3], ["B", "plays", 3, 6.5], ["C", "silent", 6.5, 8.5], ["D", "plays", 8.5, 9.5],
@@ -399,78 +660,104 @@ describe("the list against Play, following the recordings", () => {
     expect(list.totalSec).toBe(9.5)
   })
 
-  it("E6: by default the unrecorded line is left out and the lines after it close up", () => {
-    const list = buildAsHeardList({ cells: sermon(), timing: "recordings", tracks: [MAIN] })
+  it("E6: by default the unrecorded line is left out and the lines after it close up, as Play skips it", async () => {
+    const list = await proveForReal(sermon(), [MAIN], {}, { driver: "programme" })
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["A", 0, 3], ["B", 3.5, 6.5], ["D", 6.5, 7.5]])
     expect(list.lines.find((l) => l.cellId === "C")).toMatchObject({ state: "left-out", startSec: null })
     expect(list.totalSec).toBe(7.5)
   })
 
-  it("a take dragged over the end of the one before it: both sound, on a file with times too (finding 6)", () => {
+  it("a take dragged over the end of the one before it: both sound, on a file with times too (finding 6)", async () => {
     const cells = [
       withTake(timedLine("a", 0, 2), { ms: 3000 }),
       // Its own place following the recordings: 0.8 s before its line would start.
       withTake(timedLine("b", 2, 4), { ms: 2000, recordingsOffsetMs: -800 }),
       withTake(timedLine("c", 4, 6), { ms: 1000 }),
     ]
-    const list = proveFollowingRecordings(cells, [MAIN])
+    const list = await proveForReal(cells, [MAIN], {}, { driver: "programme" })
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["a", 0, 3], ["b", 2.2, 4.2], ["c", 4.2, 5.2]])
   })
 
-  it("a book: a pause dragged open, a cut take with a gap, a piece over the one in front", () => {
-    const cells = [
-      withTake(bookLine("v1"), { ms: 2000, offsetMs: 700 }),
-      withCutTake(bookLine("v2"), 4000, [
-        { trimStartMs: 0, trimEndMs: 1500 },
-        { trimStartMs: 2000, trimEndMs: 4000, recordingsOffsetMs: 600 },
-      ]),
-      withCutTake(bookLine("v3"), 3000, [
-        { trimStartMs: 0, trimEndMs: 1500 },
-        { trimStartMs: 1500, trimEndMs: 3000, recordingsOffsetMs: -500 },
-      ]),
-      bookLine("v4", { translated: "A line nobody has read yet." }),
-      withTake(bookLine("v5"), { ms: 1000, trimStartMs: 200 }),
-    ]
-    const list = proveFollowingRecordings(cells, [MAIN])
+  const bookWithEverything = () => [
+    withTake(bookLine("v1"), { ms: 2000, offsetMs: 700 }),
+    withCutTake(bookLine("v2"), 4000, [
+      { trimStartMs: 0, trimEndMs: 1500 },
+      { trimStartMs: 2000, trimEndMs: 4000, recordingsOffsetMs: 600 },
+    ]),
+    withCutTake(bookLine("v3"), 3000, [
+      { trimStartMs: 0, trimEndMs: 1500 },
+      { trimStartMs: 1500, trimEndMs: 3000, recordingsOffsetMs: -500 },
+    ]),
+    bookLine("v4", { translated: "A line nobody has read yet." }),
+    withTake(bookLine("v5"), { ms: 1000, trimStartMs: 200, gainDb: -4, fadeInMs: 150 }),
+  ]
+
+  it("a book: a pause dragged open, a cut take with a gap, a piece over the one in front, a line nobody read kept as silence", async () => {
+    const list = await proveForReal(bookWithEverything(), [MAIN], { keepSilentLines: true }, { driver: "programme" })
     expect(list.clips.filter((c) => c.cellId === "v2").map((c) => c.piece)).toEqual([1, 2])
     expect(list.lines.find((l) => l.cellId === "v4")?.state).toBe("silent")
   })
 
-  it("an added voice track and a layer", () => {
-    const cells = [
-      withTake(withTake(bookLine("v1"), { ms: 2000 }), { ms: 2600, slot: VOICE2.slot, offsetMs: 400 }),
-      withTake(withTake(bookLine("v2"), { ms: 1500 }), { ms: 8000, slot: MUSIC.slot, offsetMs: -300, trimStartMs: 100 }),
-      bookLine("v3", { translated: "Not read yet." }),
-      withTake(bookLine("v4"), { ms: 1000 }),
-    ]
-    const list = proveFollowingRecordings(cells, [MAIN, VOICE2, MUSIC])
-    // The second voice sets its line's length: 0.4 s in, 2.6 s long.
-    expect(list.lines[0]).toMatchObject({ startSec: 0, endSec: 3 })
-    // By default the unrecorded line stays, because the music sounds over it.
-    const closed = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN, VOICE2, MUSIC] })
-    expect(closed.lines.find((l) => l.cellId === "v3")?.state).toBe("plays")
-    // …and without the music track it is left out.
-    const noMusic = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN, VOICE2, MUSIC], exportSlots: new Set([MAIN.slot, VOICE2.slot]) })
-    expect(noMusic.lines.find((l) => l.cellId === "v3")?.state).toBe("left-out")
+  it("…and the same book with the line nobody read left out, as Play skips it", async () => {
+    const list = await proveForReal(bookWithEverything(), [MAIN], {}, { driver: "programme" })
+    expect(list.lines.find((l) => l.cellId === "v4")?.state).toBe("left-out")
   })
 
-  it("an imported recording: the original is out unless ticked, then plays only where nothing is recorded", () => {
+  const voicesAndMusic = () => [
+    withTake(withTake(bookLine("v1"), { ms: 2000 }), { ms: 2600, slot: VOICE2.slot, offsetMs: 400, fadeOutMs: 500 }),
+    withTake(withTake(bookLine("v2"), { ms: 1500, approvals: 2 }), { ms: 8000, slot: MUSIC.slot, offsetMs: -300, trimStartMs: 100, gainDb: -9 }),
+    bookLine("v3", { translated: "Not read yet." }),
+    withTake(bookLine("v4"), { ms: 1000 }),
+  ]
+
+  it("an added voice track and a layer: the line nobody read stays, because the music sounds over it", async () => {
+    const list = await proveForReal(voicesAndMusic(), [MAIN, VOICE2, MUSIC], {}, { driver: "programme" })
+    // The second voice sets its line's length: 0.4 s in, 2.6 s long.
+    expect(list.lines[0]).toMatchObject({ startSec: 0, endSec: 3 })
+    expect(list.lines.find((l) => l.cellId === "v3")?.state).toBe("plays")
+  })
+
+  it("music running on past the last line: the file lasts until it ends", async () => {
     const cells = [
-      withTake(sectionLine("a", 0, 3), { ms: 4000 }),
-      sectionLine("b", 3, 5),
-      withTake(sectionLine("c", 5, 8), { ms: 1000 }),
+      withTake(bookLine("v1"), { ms: 2000 }),
+      withTake(withTake(bookLine("v2"), { ms: 1500 }), { ms: 6000, slot: MUSIC.slot, offsetMs: 500 }),
     ]
-    const out = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
-    expect(out.clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", 0], ["c", 4]])
-    expect(out.lines.find((l) => l.cellId === "b")?.state).toBe("left-out")
-    const ticked = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN], includeOriginal: true })
-    expect(ticked.clips.map((c) => [c.cellId, Boolean(c.original), c.startSec, c.endSec])).toEqual([
+    const list = await proveForReal(cells, [MAIN, MUSIC], {}, { driver: "programme" })
+    expect(list.totalSec).toBe(8.5)
+  })
+
+  it("only approved: a take short of approval is marked, and keeps the place Play plays it at", async () => {
+    const list = await proveForReal(voicesAndMusic(), [MAIN, VOICE2, MUSIC], { onlyApproved: true, approvalsNeeded: 2 }, { driver: "programme" })
+    expect(list.clips.filter((c) => !c.withheld).map((c) => c.cellId)).toEqual(["v2"])
+  })
+
+  it("a hidden line, with nothing over it, is jumped: the lines after it close up", async () => {
+    const cells = [withTake(bookLine("v1"), { ms: 2000 }), withTake(bookLine("v2", { hidden: true } as Partial<CellData>), { ms: 3000 }), withTake(bookLine("v3"), { ms: 1000 })]
+    const list = await proveForReal(cells, [MAIN], {}, { driver: "programme" })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v3", 2]])
+  })
+
+  const importedRecording = () => [
+    withTake(sectionLine("a", 0, 3), { ms: 4000 }),
+    sectionLine("b", 3, 5),
+    withTake(sectionLine("c", 5, 8), { ms: 1000 }),
+  ]
+
+  it("an imported recording, the original out and the line it alone plays kept as silence: every take where Play plays it", async () => {
+    const list = await proveForReal(importedRecording(), [MAIN], { keepSilentLines: true }, { driver: "programme", sourceSec: 8 })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", 0], ["c", 6]])
+    expect(list.lines.find((l) => l.cellId === "b")).toMatchObject({ state: "silent", startSec: 4, endSec: 6 })
+  })
+
+  it("…ticked, it plays where nothing is recorded, as Play plays it there", async () => {
+    const list = await proveForReal(importedRecording(), [MAIN], { includeOriginal: true }, { driver: "programme", sourceSec: 8 })
+    expect(list.clips.map((c) => [c.cellId, Boolean(c.original), c.startSec, c.endSec])).toEqual([
       ["a", false, 0, 4], ["b", true, 4, 6], ["c", false, 6, 7],
     ])
   })
 })
 
-// ── Where Play is odd, and what the export does ─────────────────────────────
+// ── Where Play and the list part ways ───────────────────────────────────────
 
 describe("where Play and the list part ways, on purpose", () => {
   /** One recording uploaded for three verses: each verse holds a take of its
@@ -478,12 +765,15 @@ describe("where Play and the list part ways, on purpose", () => {
   const chapterRecording = (line: (id: string) => CellData) =>
     ["v1", "v2", "v3"].map((id) => withTake(line(id), { ms: 9000, url: "frontier-audio://audio-range-1700000000-gen3.mp3" }))
 
-  it("a recording that covers several lines: Play following the recordings plays it once per line; the list holds it once", () => {
+  // AQU-2500 (review finding 1, a Play bug): Play plays a recording that covers
+  // several lines once per line. When Play is fixed, Play's run here is the
+  // list's, and these two tests become proofs like the rest.
+  it("AQU-2500: a recording that covers several lines: Play following the recordings plays it once per line; the list holds it once", async () => {
     const cells = chapterRecording((id) => bookLine(id))
-    const play = playedProgramme(cells, {})!.programme
+    const play = await playForReal(cells, [MAIN], { driver: "programme" })
     // What Play does: three lines of 9 s each, 27 s of the same 9 s.
-    expect(play.slots.map((s) => s.slotLenSec)).toEqual([9, 9, 9])
-    expect(play.totalSec).toBe(27)
+    expect(play.sounds.map((s) => [s.cellId, s.fromSec, s.toSec])).toEqual([["v1", 0, 9], ["v2", 9, 18], ["v3", 18, 27]])
+    expect(play.endedAtSec).toBe(27)
     const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["v1", 0, 9]])
     expect(list.totalSec).toBe(9)
@@ -492,21 +782,66 @@ describe("where Play and the list part ways, on purpose", () => {
     ])
   })
 
-  it("…and following the source Play starts it again at every line; the list holds it once", () => {
+  it("AQU-2500: …and following the source Play starts it again at every line, over itself; the list holds it once", async () => {
     const cells = chapterRecording((id) => timedLine(id, { v1: 0, v2: 3, v3: 6 }[id]!, { v1: 3, v2: 6, v3: 9 }[id]!))
-    const play = playFollowingSource(cells, [MAIN], 16)
-    expect(play.fired.map((f) => [f.cellId, f.atSec])).toEqual([["v1", 0], ["v2", 3], ["v3", 6]])
+    const planner = playFollowingSource(cells, [MAIN], 16)
+    expect(planner.fired.map((f) => [f.cellId, f.atSec])).toEqual([["v1", 0], ["v2", 3], ["v3", 6]])
+    const film = await playForReal(cells, [MAIN], { driver: "film", untilSec: 16 })
+    expect(film.sounds.map((s) => [s.cellId, Number(s.fromSec.toFixed(2))])).toEqual([["v1", 0], ["v2", 3], ["v3", 6]])
     const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
     expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["v1", 0, 9]])
   })
 
-  it("a line with no times in a file that has them: Play fires its take at 0:00; the list leaves it out and says so", () => {
+  // AQU-2500 (review finding 8, a Play bug).
+  it("AQU-2500: a line with no times in a file that has them: Play fires its take at 0:00; the list leaves it out and says so", () => {
     const cells = [withTake(timedLine("a", 5, 7), { ms: 1000 }), withTake(bookLine("loose"), { ms: 1000 })]
     const play = playFollowingSource(cells, [MAIN], 8)
     expect(play.fired.map((f) => [f.cellId, f.atSec])).toEqual([["loose", 0], ["a", 5]])
     const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
     expect(list.clips.map((c) => c.cellId)).toEqual(["a"])
     expect(list.lines.find((l) => l.cellId === "loose")?.state).toBe("no-place")
+  })
+
+  // AQU-2500 (found by this proof, Nov 9; the review suspected it): under its
+  // imported recording, a take dragged past the end of its own section never
+  // sounds. The section after it is planned when the recording reaches it,
+  // and that plan replaces the arm the dragged take was waiting on.
+  it("AQU-2500: under the imported recording, a take dragged past the end of its own section never sounds in Play; the list places it", async () => {
+    const cells = [
+      withTake(sectionLine("a", 0, 3), { ms: 1000, offsetMs: 3500 }),
+      withTake(sectionLine("b", 3, 6), { ms: 1000, offsetMs: 1000 }),
+    ]
+    const play = await playForReal(cells, [MAIN], { driver: "recording", sourceSec: 6 })
+    expect(play.sounds.filter((s) => s.cellId).map((s) => [s.cellId, Number(s.fromSec.toFixed(2))])).toEqual([["b", 4]])
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", 3.5], ["b", 4]])
+    // Under a film it does sound, where the list has it.
+    await proveForReal(cells, [MAIN], {}, { driver: "film" })
+  })
+
+  // AQU-2500 (found by this proof, Nov 9): …and the last section's end stops
+  // everything, so a take still sounding there is cut off.
+  it("AQU-2500: under the imported recording, a take running past the last section is cut where the recording ends; the list keeps it whole", async () => {
+    const cells = [withTake(sectionLine("a", 0, 3), { ms: 1000 }), withTake(sectionLine("b", 3, 6), { ms: 4000 })]
+    const play = await playForReal(cells, [MAIN], { driver: "recording", sourceSec: 6 })
+    expect(play.sounds.filter((s) => s.cellId === "b").map((s) => [s.fromSec, s.toSec])).toEqual([[3, 6]])
+    expect(play.endedAtSec).toBe(6)
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    expect(list.clips.find((c) => c.cellId === "b")).toMatchObject({ startSec: 3, endSec: 7 })
+    expect(list.totalSec).toBe(7)
+  })
+
+  // E5 with E6 (Sam, Nov 9): the original is out unless ticked, and then a
+  // line only the original plays has nothing to play: following the
+  // recordings it is left out and the lines after it close up. Play has no
+  // such choice — its Source speaker mutes the original but moves nothing.
+  it("following the recordings, with the original out, a line only the original plays is left out; Play plays the original there", async () => {
+    const cells = [withTake(sectionLine("a", 0, 3), { ms: 4000 }), sectionLine("b", 3, 5), withTake(sectionLine("c", 5, 8), { ms: 1000 })]
+    const play = await playForReal(cells, [MAIN], { driver: "programme", sourceSec: 8 })
+    expect(play.sounds.filter((s) => s.cellId).map((s) => [s.cellId, s.fromSec])).toEqual([["a", 0], ["c", 6]])
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", 0], ["c", 4]])
+    expect(list.lines.find((l) => l.cellId === "b")?.state).toBe("left-out")
   })
 
   it("a take whose length nobody measured: Play lets it run to its end; the list asks for it to be measured first", () => {
@@ -520,6 +855,29 @@ describe("where Play and the list part ways, on purpose", () => {
     const book = [withTake(bookLine("v1"), { ms: 0, unmeasured: true })]
     expect(playedProgramme(book, {})).toBeNull()
     expect(buildAsHeardList({ cells: book, timing: "recordings", tracks: [MAIN] }).unmeasured).toHaveLength(1)
+  })
+
+  // AQU-2488 (review, Nov 9): Play's choice, kept apart on purpose. On a file
+  // with times following its recordings, Play gives a take nobody has
+  // measured no window, so that line plays nothing (and, with nothing to
+  // play, is skipped). The export measures it by decoding (run.ts,
+  // `measureTakes`) and plays it, at its measured length.
+  it("on a file with times following the recordings, Play plays nothing for a take nobody measured; the export measures it and plays it", async () => {
+    const cells = [
+      withTake(timedLine("a", 0, 2), { ms: 1000 }),
+      withTake(timedLine("b", 2, 4), { ms: 0, unmeasured: true }),
+      withTake(timedLine("c", 4, 6), { ms: 1000 }),
+    ]
+    const play = await playForReal(cells, [MAIN], { driver: "programme", lengths: { [cells[1].attachments![takeId("b", undefined)].url]: 1.5 } })
+    expect(play.sounds.map((s) => [s.cellId, s.fromSec])).toEqual([["a", 0], ["c", 1]])
+    const before = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
+    expect(before.unmeasured.map((u) => u.cellId)).toEqual(["b"])
+    // As the export hands it in once it has decoded the take: 1.5 s long.
+    const measured = cells.map((c) => c.id !== "b" ? c : {
+      ...c, attachments: { ...c.attachments, [takeId("b", undefined)]: { ...c.attachments![takeId("b", undefined)], durationMs: 1500 } },
+    } as CellData)
+    const list = buildAsHeardList({ cells: measured, timing: "recordings", tracks: [MAIN] })
+    expect(list.clips.map((c) => [c.cellId, c.startSec, c.endSec])).toEqual([["a", 0, 1], ["b", 1, 2.5], ["c", 2.5, 3.5]])
   })
 
   it("under an imported recording Play (not under a film) never overlays a line that is not a section of it, nor one whose original is gone; the list places both", () => {

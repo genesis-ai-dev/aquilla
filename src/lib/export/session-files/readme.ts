@@ -51,14 +51,31 @@ export function sessionReadme(args: ReadmeArgs): string {
     "  One track for each Aquilla track, every take placed to the microsecond.",
     "",
     args.xml,
-    "  Adobe Premiere Pro: File > Import, then choose this file.",
-    "  DaVinci Resolve: File > Import > Timeline, then choose this file.",
-    "  If the program says the recordings are missing, show it where they are.",
+    // AQU-2502 (review finding 5, Nov 9): the XML's paths are relative (the
+    // export cannot know where it is unzipped), so the steps to relink are
+    // exact, and every file's name is its own (write.ts uniqueAcrossTracks).
+    "  The XML cannot know where the export was unzipped, so the program may",
+    "  ask where the recordings are.",
+    "  Adobe Premiere Pro: File > Import, then choose this file. If Link Media",
+    "  opens, leave Relink others automatically ticked, press Locate, and",
     ...(loose
-      ? ["  Premiere: press Locate and pick the first file it asks for, at the top", "  of the export; it looks for the others from there."]
-      : ["  Premiere: press Locate and pick the first file it asks for, in its track", "  folder at the top of the export; it looks for the others from there."]),
-    "  Resolve: right-click the timeline in the Media Pool, choose Relink Clips",
-    "  for Selected Timeline, and pick the export's top folder.",
+      ? [
+          "  choose the file it asks for, at the top of the export. Premiere finds",
+          "  the others by name; if any stay offline, press Locate again for one of",
+          "  them.",
+        ]
+      : [
+          "  choose the file it asks for, in its track folder at the top of the",
+          "  export. Premiere finds the others by name; if any stay offline, press",
+          "  Locate again for one of them.",
+        ]),
+    "  DaVinci Resolve: File > Import > Timeline, then choose this file. If its",
+    "  clips come in offline, select them in the Media Pool, right-click, choose",
+    ...(loose
+      ? ["  Relink Selected Clips, and pick the export's top folder."]
+      : ["  Relink Selected Clips, and pick the export's top folder; if any stay", "  offline, relink them again from their track folder."]),
+    "  Every recording in this export has a name of its own, so finding them",
+    "  by name always links the right take.",
     "  Its tracks:",
     ...layout.tracks.map((tr, i) =>
       `    A${i + 1}  ${tr.name}${tr.name !== tr.aquillaTrack ? ` (takes that overlap others on ${tr.aquillaTrack})` : ""}`,

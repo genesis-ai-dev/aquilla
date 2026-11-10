@@ -197,6 +197,9 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, given: Exp
       {
         shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture,
         onlyLineIds: args.onlyCells,
+        // AQU-2502 (review finding 5, Nov 9): with session files, every file's
+        // name is its own across the zip, for programs that relink by name.
+        ...(args.sessionFiles === true ? { uniqueAcrossTracks: true } : {}),
         onEntry: (entry) => {
           written.push(entry.name)
           return zip.add(entry.name, entry.data)

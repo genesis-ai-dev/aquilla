@@ -147,7 +147,7 @@ function resolveFrom(from: string, rel: string): string {
 }
 
 describe("with the session tick on", () => {
-  it("adds a session folder, and leaves every other file exactly as the WAV box alone writes it", async () => {
+  it("adds a session folder, and leaves every other file as the WAV box alone writes it, a second track's names aside", async () => {
     const off = await unzip((await exportAudioPerLine({ ...base, ...episode(), format: "wav" })).blob)
     const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
     expect(on.names.filter((n) => n.startsWith("session/"))).toEqual([
@@ -157,8 +157,46 @@ describe("with the session tick on", () => {
       "session/MAT_ar_Target_audio_labels.txt",
       "session/MAT_ar_Voices_2_labels.txt",
     ])
-    expect(on.names.filter((n) => !n.startsWith("session/"))).toEqual(off.names)
-    for (const name of off.names) expect(await on.bytes(name)).toEqual(await off.bytes(name))
+    // Finding 5: the second track's take carries its track in its name.
+    const renamed = (n: string) => n.replace("Voices_2/MAT_ar_L0004_PETER_ROCK.wav", "Voices_2/MAT_ar_L0004_PETER_ROCK_Voices_2.wav")
+    expect(on.names.filter((n) => !n.startsWith("session/"))).toEqual(off.names.map(renamed))
+    for (const name of off.names.filter((n) => !n.endsWith(".csv"))) expect(await on.bytes(renamed(name))).toEqual(await off.bytes(name))
+    expect(await on.text("manifest.csv")).toBe((await off.text("manifest.csv")).replace("MAT_ar_L0004_PETER_ROCK.wav,Voices 2", "MAT_ar_L0004_PETER_ROCK_Voices_2.wav,Voices 2"))
+  })
+
+  // AQU-2502 (review finding 5, Nov 9): Premiere's and Resolve's relinking
+  // find files by name, so two takes under one name (the same line on two
+  // tracks) could link the wrong one. With session files on and more than
+  // one track, every audio file's name is its own across the zip: a take on
+  // any track but the main one carries its track in its name, as a By
+  // character stem does.
+  it("gives every audio file a name of its own across the zip when there are several tracks", async () => {
+    const result = await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })
+    const zip = await unzip(result.blob)
+    const audio = zip.names.filter((n) => !n.startsWith("session/") && !n.endsWith(".csv"))
+    expect(audio.filter((n) => n.includes("L0004"))).toEqual(["Voices_2/MAT_ar_L0004_PETER_ROCK_Voices_2.wav", "Target_audio/MAT_ar_L0004_PETER_ROCK.wav"])
+    const base_ = audio.map((n) => n.slice(n.lastIndexOf("/") + 1).toLowerCase())
+    expect(new Set(base_).size).toBe(base_.length)
+    // …and the sessions point at the names written.
+    expect(await zip.text("session/MAT_ar_session.rpp")).toContain('FILE "../Voices_2/MAT_ar_L0004_PETER_ROCK_Voices_2.wav"')
+  })
+
+  it("keeps names unique even for two tracks with one name", async () => {
+    const twin = { ...VOICE2, id: "trk-voice3", slot: "trk-voice3" }
+    const cells = [withTake(withTake(timedLine("c1", 1, 3), { ms: 1000, slot: VOICE2.slot }), { ms: 1000, slot: twin.slot })]
+    const audio = fakeAudio({ [takeId("c1", VOICE2.slot)]: { sec: 1, level: 0.1 }, [takeId("c1", twin.slot)]: { sec: 1, level: 0.2 } })
+    const result = await exportAudioPerLine({ ...base, cells, tracks: [MAIN, VOICE2, twin], fetchBytes: audio.fetchBytes, decode: audio.decode, sessionFiles: true })
+    const names = result.clipFiles.map((f) => f.path.slice(f.path.lastIndexOf("/") + 1))
+    expect(names).toEqual(["MAT_ar_L0001_NO_CHARACTER_Voices_2.wav", "MAT_ar_L0001_NO_CHARACTER_Voices_2_2.wav"])
+  })
+
+  it("names the files of a one-track export exactly as without session files", async () => {
+    const cells = [withTake(timedLine("c1", 1, 3), { ms: 2000 })]
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.1 } })
+    const args = { ...base, cells, tracks: [MAIN, VOICE2], fetchBytes: audio.fetchBytes, decode: audio.decode, format: "wav" as const }
+    const off = await exportAudioPerLine(args)
+    const on = await exportAudioPerLine({ ...args, sessionFiles: true })
+    expect(on.clipFiles.map((f) => f.path)).toEqual(off.clipFiles.map((f) => f.path))
   })
 
   it("points every REAPER item and every XML clip at a file that is in the zip, from the session folder", async () => {
@@ -183,7 +221,7 @@ describe("with the session tick on", () => {
       ["MAT_ar_L0003_JESUS.wav", "9", "2"],
       ["MAT_ar_L0004_PETER_ROCK.wav", "12.5", "1.5"],
       ["MAT_ar_L0005_CROWD.wav", "15", "2"],
-      ["MAT_ar_L0004_PETER_ROCK.wav", "12", "1.5"],
+      ["MAT_ar_L0004_PETER_ROCK_Voices_2.wav", "12", "1.5"],
     ])
   })
 

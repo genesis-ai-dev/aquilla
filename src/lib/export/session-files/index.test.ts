@@ -72,13 +72,19 @@ describe("the README", () => {
         "  One track for each Aquilla track, every take placed to the microsecond.",
         "",
         "MAT_ar_session.xml",
-        "  Adobe Premiere Pro: File > Import, then choose this file.",
-        "  DaVinci Resolve: File > Import > Timeline, then choose this file.",
-        "  If the program says the recordings are missing, show it where they are.",
-        "  Premiere: press Locate and pick the first file it asks for, in its track",
-        "  folder at the top of the export; it looks for the others from there.",
-        "  Resolve: right-click the timeline in the Media Pool, choose Relink Clips",
-        "  for Selected Timeline, and pick the export's top folder.",
+        "  The XML cannot know where the export was unzipped, so the program may",
+        "  ask where the recordings are.",
+        "  Adobe Premiere Pro: File > Import, then choose this file. If Link Media",
+        "  opens, leave Relink others automatically ticked, press Locate, and",
+        "  choose the file it asks for, in its track folder at the top of the",
+        "  export. Premiere finds the others by name; if any stay offline, press",
+        "  Locate again for one of them.",
+        "  DaVinci Resolve: File > Import > Timeline, then choose this file. If its",
+        "  clips come in offline, select them in the Media Pool, right-click, choose",
+        "  Relink Selected Clips, and pick the export's top folder; if any stay",
+        "  offline, relink them again from their track folder.",
+        "  Every recording in this export has a name of its own, so finding them",
+        "  by name always links the right take.",
         "  Its tracks:",
         "    A1  Target audio",
         "    A2  Voices 2",
@@ -112,7 +118,8 @@ describe("the README", () => {
       "The recordings are at the top of the export, beside this folder. Keep the\n" +
         "export's files where they were unzipped: the session files find them there.\n",
     )
-    expect(readme).toContain("  Premiere: press Locate and pick the first file it asks for, at the top\n  of the export; it looks for the others from there.\n")
+    expect(readme).toContain("  choose the file it asks for, at the top of the export. Premiere finds\n  the others by name; if any stay offline, press Locate again for one of\n  them.\n")
+    expect(readme).toContain("  Relink Selected Clips, and pick the export's top folder.\n")
     expect(readme).not.toContain("track folder")
   })
 

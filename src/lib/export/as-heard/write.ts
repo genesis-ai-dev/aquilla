@@ -803,6 +803,13 @@ export interface ClipOptions {
   as: "original" | "encoded"
   /** Written before each file's name (the file and the language). */
   prefix?: string
+  /** AQU-2502 (review finding 5, Nov 9): every file's name its own across
+   *  the whole zip, not only within its track's folder, for a studio
+   *  program that relinks by name (session files). With more than one track,
+   *  a take on any track but the main one carries its track in its name, as
+   *  a By character stem does ("PETER (Voices 2)" → `…_PETER_Voices_2`).
+   *  Absent: names as they always were. */
+  uniqueAcrossTracks?: boolean
   /** AQU-2560: a scripture file's takes are named by verse (`ScriptureNaming`). */
   scripture?: ScriptureNaming
   /**
@@ -837,21 +844,27 @@ export interface ScriptureNaming {
 }
 
 /** `…L0047p2_JHN_6_5_JESUS`: the line's number among every line of the file
- *  (hidden or not), its piece, its own reference, its character. AQU-2560: a
- *  line of a scripture file named by verse, `Bible_swh_JHN_006_005_p2`. */
+ *  (hidden or not), its piece, its own reference, its character — and, when
+ *  given, the track it is on (`…_JESUS_Voices_2`). AQU-2560: a line of a
+ *  scripture file named by verse, `Bible_swh_JHN_006_005_p2`, and its track
+ *  after it as on any other name (`…_005_p2_Voices_2`). */
 export function clipFileStem(
   clip: Pick<AsHeardClip, "cellId" | "lineNumber" | "piece" | "original" | "character">,
   reference: string | null,
   rawPrefix = "",
-  scripture?: ScriptureNaming,
+  naming: { track?: string; scripture?: ScriptureNaming } = {},
 ): string {
+  const { track, scripture } = naming
   const verse = scripture?.lines.get(clip.cellId)
-  if (verse) return `${withoutPathParts(scripture!.prefix)}${verse.segment}${clip.piece != null ? `_p${clip.piece}` : ""}`
+  if (verse) {
+    const onTrack = track ? `_${fileNamePart(track, "track")}` : ""
+    return `${withoutPathParts(scripture!.prefix)}${verse.segment}${clip.piece != null ? `_p${clip.piece}` : ""}${onTrack}`
+  }
   const prefix = withoutPathParts(rawPrefix)
   const line = String(clip.lineNumber).padStart(4, "0")
   const piece = clip.piece != null ? `p${clip.piece}` : ""
   const ref = reference ? `_${fileNamePart(reference, "")}`.replace(/_$/, "") : ""
-  const who = clip.original ? "ORIGINAL" : characterFilePart(clip.character.name)
+  const who = clip.original ? "ORIGINAL" : characterFilePart(track ? `${clip.character.name} (${track})` : clip.character.name)
   return `${prefix}L${line}${piece}${ref}_${who}`
 }
 
@@ -931,7 +944,16 @@ export async function writeClips(
     for (const trackId of contributing) folders.set(trackId, claimFolder(fileNamePart(trackNameById(trackId), "track")))
   }
 
-  const stemOf = (clip: AsHeardClip) => clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix, ctx.scripture)
+  // AQU-2502 (review finding 5, Nov 9): names unique across the whole zip.
+  const acrossTracks = ctx.uniqueAcrossTracks === true && folders.size > 1
+  const mainTrack = ctx.tracks.find((tr) => isDefaultTrackSlot(tr.slot))?.id ?? DEFAULT_TARGET_TRACK_ID
+  const claimFileName = uniqueEntryNames()
+
+  // AQU-2502 (review finding 5): with session files, a take on any track but
+  // the main one carries its track, so no two names in the zip are alike.
+  const trackPart = (clip: AsHeardClip) => (acrossTracks && !clip.original && clip.trackId !== mainTrack ? trackName(clip) : undefined)
+  const stemOf = (clip: AsHeardClip) =>
+    clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix, { track: trackPart(clip), scripture: ctx.scripture })
   const clipOrder = list.clips.map((_c, i) => i)
   const turnedDownClip = new Map<number, { db: number; at: number }>()
   const silencedClip = new Map<number, number>()
@@ -1038,7 +1060,7 @@ export async function writeClips(
         if (name == null) {
           const stored = await store.storedBytes(i)?.catch(() => null)
           if (stored && stored.bytes.length > 0) {
-            name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ ...clip, piece: undefined }, referenceOf.get(clip.cellId) ?? null, ctx.prefix, ctx.scripture)}.${stored.ext}`)
+            name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ ...clip, piece: undefined }, referenceOf.get(clip.cellId) ?? null, ctx.prefix, { scripture: ctx.scripture })}.${stored.ext}`)
             await emit({ name, data: new Blob([stored.bytes as BlobPart], { type: audioMimeForExt(stored.ext) }) })
             if (key != null) copiedRecording.set(key, name)
           }
@@ -1052,7 +1074,8 @@ export async function writeClips(
       }
       store.drop(i)
       if (data) {
-        const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
+        const fileName = acrossTracks ? claimFileName(`${stem}.${ext}`) : `${stem}.${ext}`
+        const name = claim(`${folder ? `${folder}/` : ""}${fileName}`)
         fileOfClip.set(i, name)
         const down = turnedDownClip.get(i)
         if (down) notes.turnedDownIn(name, down.db, down.at)
@@ -1124,7 +1147,7 @@ export async function writeClips(
       // Not read this time: it stays unreadable.
       if (!bytes || bytes.length === 0) continue
       const folder = folders.get(take.trackId)
-      name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ cellId: take.cellId, lineNumber: take.line.lineNumber, character: take.line.character }, take.line.reference, ctx.prefix, ctx.scripture)}.${parsed.ext}`)
+      name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ cellId: take.cellId, lineNumber: take.line.lineNumber, character: take.line.character }, take.line.reference, ctx.prefix, { scripture: ctx.scripture })}.${parsed.ext}`)
       await emit({ name, data: new Blob([bytes as BlobPart], { type: audioMimeForExt(parsed.ext) }) })
       copiedRecording.set(key, name)
     }

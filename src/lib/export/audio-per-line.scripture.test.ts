@@ -90,7 +90,7 @@ function perLineFileName(
   const scripture = naming && at
     ? { ...naming, lines: new Map([["x", { segment: scriptureSegment(at), label: scriptureLabel(at) }]]) }
     : undefined
-  return `${clipFileStem(c, null, `${opts.fileBase}_${opts.langCode}_`, scripture)}.${ext}`
+  return `${clipFileStem(c, null, `${opts.fileBase}_${opts.langCode}_`, { scripture })}.${ext}`
 }
 
 describe("placing a line in the book", () => {

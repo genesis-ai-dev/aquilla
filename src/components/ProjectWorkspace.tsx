@@ -492,7 +492,7 @@ import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-d
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
-import { mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
+import { isScriptureBookType, mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
 import { useMediaDock } from "@/components/timeline/useMediaDock"
 import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { StationPanel } from "@/components/station/StationPanel"
@@ -14215,10 +14215,10 @@ export function ProjectWorkspace() {
         hasVideo: Boolean(activeFile?.coreMediaUrl),
         isSubtitleFile,
         hasAudioCues: audioCueSibling !== null,
-        isScripture:
-          ["usfm", "ebible", "helloao"].includes(activeFile?.type ?? "") || Boolean(activeFile?.corpusMarker),
+        // AQU-2497 (review, Nov 9): by its type, not its sidebar folder.
+        isScripture: isScriptureBookType(activeFile?.type),
       }),
-    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.corpusMarker, isSubtitleFile, audioCueSibling],
+    [activeFile?.coreMediaUrl, activeFile?.type, isSubtitleFile, audioCueSibling],
   )
   // AQU-2343: any file whose film panel shows starts from the film shares.
   const filmShown = showVideoPane && Boolean(activeFile?.coreMediaUrl)

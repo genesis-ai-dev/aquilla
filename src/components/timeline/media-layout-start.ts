@@ -8,6 +8,7 @@
 // layout" returns it here. Pure, so the picks are testable without the
 // workspace.
 
+import { SCRIPTURE_FILE_TYPES, type FileType } from "@/lib/parsers/types"
 import { TIMELINE_PANE_DEFAULT_HEIGHT } from "./timeline-pane-layout"
 import { VIDEO_PANE_DEFAULT_WIDTH } from "./video-pane-layout"
 
@@ -20,8 +21,19 @@ export interface MediaFileKindInput {
   isSubtitleFile: boolean
   /** The file is dubbed against an audio cue track (heard lines). */
   hasAudioCues: boolean
-  /** A scripture book (USFM / eBible / helloao, or a corpus marker). */
+  /** A scripture book, by its file type (`isScriptureBookType`). */
   isScripture: boolean
+}
+
+/**
+ * AQU-2497 (review, Nov 9): a scripture book is known by its file type alone:
+ * USFM, eBible, helloao, or a Codex book (what a migrated Bible book is
+ * stored as; a migrated file of any other kind gets its own type). Never by
+ * its `corpusMarker`: that is where the sidebar keeps the folder a file sits
+ * in, so a sermon VTT dragged into "Series 1" opened as a scripture book.
+ */
+export function isScriptureBookType(type: string | null | undefined): boolean {
+  return type != null && SCRIPTURE_FILE_TYPES.has(type as FileType)
 }
 
 export function mediaFileKind(input: MediaFileKindInput): MediaFileKind {

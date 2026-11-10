@@ -26,6 +26,7 @@ import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
+import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { encodeAudioFile, exportFormatOf, extensionOf, type ExportFormat } from "./encode"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
@@ -394,14 +395,24 @@ interface Stem {
 function stemsOf(list: AsHeardList, ctx: WriteContext, by: StemOptions["by"]): Stem[] {
   const trackName = trackNameOf(ctx)
   const layers = new Set(ctx.tracks.filter((tr) => tr.layer).map((tr) => tr.id))
+  const main = ctx.tracks.find((tr) => isDefaultTrackSlot(tr.slot))?.id ?? DEFAULT_TARGET_TRACK_ID
   const order: Stem[] = []
   const byKey = new Map<string, Stem>()
   list.clips.forEach((clip, i) => {
     const asTrack = by === "track" || clip.original || layers.has(clip.trackId)
-    const key = asTrack ? `track\u0000${clip.trackId}` : `character\u0000${clip.character.key}`
+    // AQU-2488 (review, Nov 9): NOTHING IS MIXED THAT A STUDIO COULD NOT
+    // SEPARATE AGAIN. A take on an added voice track (a second voice on the
+    // same lines) used to be summed into the line's character's stem. It is a
+    // stem of its own, "<character> (<track>)". (A track cast as a character
+    // would go to that character's stem; nothing in the app casts a track
+    // yet, so none does.)
+    const second = !asTrack && clip.trackId !== main
+    const key = asTrack
+      ? `track\u0000${clip.trackId}`
+      : second ? `character\u0000${clip.character.key}\u0000track\u0000${clip.trackId}` : `character\u0000${clip.character.key}`
     let stem = byKey.get(key)
     if (!stem) {
-      stem = { key, name: asTrack ? trackName(clip) : clip.character.name, clips: [] }
+      stem = { key, name: asTrack ? trackName(clip) : second ? `${clip.character.name} (${trackName(clip)})` : clip.character.name, clips: [] }
       byKey.set(key, stem)
       order.push(stem)
     }

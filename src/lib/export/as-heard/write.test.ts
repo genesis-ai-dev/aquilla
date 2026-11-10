@@ -159,11 +159,14 @@ describe("Stems", () => {
   it("per character: all start at 0:00, all the same length, names in their own script, music as its own stem", async () => {
     const { list, ctx } = setup(scene(), sceneAudio, { timing: "source", tracks, characterOf })
     const out = await writeStems(list, { ...ctx, by: "character", prefix: "ep1_ar_" })
-    expect(out.entries.map((e) => e.name)).toEqual(["ep1_ar_موسى.wav", "ep1_ar_JESUS.wav", "ep1_ar_Music.wav"])
+    // AQU-2488 (review, Nov 9): Moses's take on the second voice track is a
+    // stem of its own, never summed into his main one.
+    expect(out.entries.map((e) => e.name)).toEqual(["ep1_ar_موسى.wav", "ep1_ar_JESUS.wav", "ep1_ar_Music.wav", "ep1_ar_موسى_Voices_2.wav"])
     const wavs = await Promise.all(out.entries.map((e) => wavSamples(e.data)))
-    expect(wavs.map((w) => w.seconds)).toEqual([8, 8, 8])
-    // Moses: line a on the main track and line c on the second voice track.
-    expect([1, 3, 4.5, 6.5].map((s) => Number(wavs[0].at(s).toFixed(2)))).toEqual([0.1, 0, 0.3, 0])
+    expect(wavs.map((w) => w.seconds)).toEqual([8, 8, 8, 8])
+    // Moses: line a on the main track; line c, on the second voice track, in its own stem.
+    expect([1, 3, 4.5, 6.5].map((s) => Number(wavs[0].at(s).toFixed(2)))).toEqual([0.1, 0, 0, 0])
+    expect([1, 3, 4.5, 6.5].map((s) => Number(wavs[3].at(s).toFixed(2)))).toEqual([0, 0, 0.3, 0])
     expect([1, 3, 4.5, 6.5].map((s) => Number(wavs[1].at(s).toFixed(2)))).toEqual([0, 0.2, 0, 0.4])
     expect([1, 3, 7, 7.9].map((s) => Number(wavs[2].at(s).toFixed(2)))).toEqual([0, 0.05, 0.05, 0.05])
   })
@@ -180,10 +183,12 @@ describe("Stems", () => {
     const { list, ctx } = setup(scene(), sceneAudio, { timing: "source", tracks, characterOf })
     const out = await writeStems(list, { ...ctx, by: "character", closeUpSilence: true })
     const moses = await wavSamples(out.entries[0].data)
-    expect(moses.seconds).toBeCloseTo(2.5, 4)
-    expect([1, 2].map((s) => Number(moses.at(s).toFixed(2)))).toEqual([0.1, 0.3])
+    expect(moses.seconds).toBeCloseTo(1.5, 4)
+    expect(Number(moses.at(1).toFixed(2))).toBe(0.1)
     // The list says where each recording sits in the file it is in.
-    expect(out.rows.filter((r) => r.file === "موسى.wav").map((r) => [r.lineId, r.startSec, r.endSec])).toEqual([["a", 0, 1.5], ["c", 1.5, 2.5]])
+    expect(out.rows.filter((r) => r.file.startsWith("موسى")).map((r) => [r.file, r.lineId, r.startSec, r.endSec])).toEqual([
+      ["موسى.wav", "a", 0, 1.5], ["موسى_Voices_2.wav", "c", 0, 1],
+    ])
   })
 
   it("following the recordings the stems line up on the programme, each with the same lines left out", async () => {

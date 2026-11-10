@@ -8,8 +8,10 @@
 // what Play plays, so the stems are written from the list of what plays when
 // (lib/export/as-heard), in the file's own Timing choice. They all start at
 // 0:00 and are all the same length. Every track that holds sound is in them:
-// a second voice goes to its line's character, and a layer (music, effects)
-// is a stem of its own. Every piece of a cut take is there. A Bible book,
+// a second voice (a take on an added voice track) is a stem of its own,
+// "<character> (<track>)", so nothing is mixed that a studio could not
+// separate again (AQU-2488, review, Nov 9); a layer (music, effects) is a stem
+// of its own too. Every piece of a cut take is there. A Bible book,
 // which has no times, gets stems too: it follows its recordings.
 //
 // This module says who a line belongs to, previews who is recorded, and names

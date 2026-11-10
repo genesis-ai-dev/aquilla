@@ -427,6 +427,25 @@ describe("finding 8: a take that fails to load is never replaced by another reco
   })
 })
 
+describe("finding 9: Stems per character never mix a second voice into the line's character's stem", () => {
+  it("a take on an added voice track is a stem of its own, named for the character and the track; layers keep theirs", async () => {
+    const VOICES2 = { id: "trk-voice2", slot: "trk-voice2", name: "Voices 2", layer: false }
+    const MUSIC_TRACK = { id: "trk-music", slot: "trk-music", name: "Music", layer: true }
+    const tracks = [MAIN, VOICES2, MUSIC_TRACK]
+    const line = withTake(withTake(withTake(timedLine("a", 0, 2), { ms: 2000 }), { ms: 2000, slot: VOICES2.slot }), { ms: 2000, slot: MUSIC_TRACK.slot })
+    const list = buildAsHeardList({ cells: [line], timing: "source", tracks, characterOf: () => ({ key: "n", name: "NARRATOR" }) })
+    const audio = fakeAudio({ [rec("a")]: { sec: 2, level: 0.6 }, [rec("a", VOICES2.slot)]: { sec: 2, level: 0.7 }, [rec("a", MUSIC_TRACK.slot)]: { sec: 2, level: 0.05 } })
+    const out = await writeStems(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks, by: "character" })
+    expect(out.entries.map((e) => e.name)).toEqual(["NARRATOR.wav", "NARRATOR_Voices_2.wav", "Music.wav"])
+    const level = async (i: number) => Number(((await readWav(out.entries[i].data)).samples[0][48000] / 32767).toFixed(2))
+    // Each voice alone, as recorded: the studio can still separate them.
+    expect([await level(0), await level(1), await level(2)]).toEqual([0.6, 0.7, 0.05])
+    expect(out.rows.map((r) => [r.track, r.file])).toEqual([
+      ["Target audio", "NARRATOR.wav"], ["Voices 2", "NARRATOR_Voices_2.wav"], ["Music", "Music.wav"],
+    ])
+  })
+})
+
 describe("finding 3: Stems per character hold only the recordings about to be decoded", () => {
   it("40 lines alternating between two characters: the first stem never piles up the second's recordings", async () => {
     const cells: CellData[] = Array.from({ length: 40 }, (_, i) => withTake(timedLine(`l${i}`, i * 2, i * 2 + 2), { ms: 1000 }))

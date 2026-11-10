@@ -10,6 +10,7 @@ import { egressRowsOf, egressSelections } from "@/hooks/useOrgEgressData"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type { CellRow, FileSummary } from "@/lib/sync/cells-read-types"
+import { SourceExportError } from "@/lib/sync/source-export"
 import { buildProjectExport, type BuildProjectExportDeps } from "./build-project-export"
 import { purgeEgressExportCache } from "./export-cache"
 import { runOrgEgress } from "./org-egress"
@@ -136,7 +137,12 @@ const fileSummary = (fileId: string): FileSummary => ({
 } as FileSummary)
 
 /** Run Data egress once against `state`, with the real builder; did it replay the cache? */
-async function egressOnce(state: ServerState, options: EgressOptions = opts()): Promise<{ fromCache: boolean; built: number }> {
+async function egressOnce(
+  state: ServerState,
+  options: EgressOptions = opts(),
+  /** AQU-2488 (third review, Nov 10): more of the build's reads, as the server answers them. */
+  build: Partial<BuildProjectExportDeps> = {},
+): Promise<{ fromCache: boolean; built: number }> {
   let built = 0
   // The cells read, answered with the rows the server holds.
   const loadCellFiles: typeof loadProjectCellFiles = (args) => loadProjectCellFiles(args, async () => state.rows)
@@ -156,6 +162,7 @@ async function egressOnce(state: ServerState, options: EgressOptions = opts()): 
         return buildProjectExport(selection, options, {
           ...deps, loadCellFiles,
           fetchAudioBytes: async ({ audioId }) => new TextEncoder().encode(audioId), decodeAudio: async () => new Float32Array(48_000).fill(0.1),
+          ...build,
         })
       },
       now: () => new Date(2026, 10, 9),
@@ -339,5 +346,35 @@ describe("finding 10: Data egress calls a take approved by the project's own req
   it("…or where the project sets none and its organization's default asks for two", async () => {
     expect(await approvedColumn({ settings: {}, orgValidationCountAudio: 2 })).toBe("no")
     expect(await approvedColumn({ settings: {} })).toBe("yes")
+  })
+})
+
+// ── Third review (Nov 10), finding 2: a stable skip replays the cache ───────
+
+describe("third review, finding 2: a document whose original is missing or blocked still replays the cache", () => {
+  beforeEach(async () => {
+    await purgeEgressExportCache()
+  })
+
+  /** A Word document, its text in its original package, its audio clip by clip. */
+  const docx = (): ServerState => ({ ...baseState(), file: { name: "f1.docx", type: "docx" } })
+  const original = opts({ textMode: "original" })
+  const failingSidecar = (status?: number) => async (): Promise<ArrayBuffer> => {
+    throw new SourceExportError("no", status)
+  }
+
+  for (const [what, status] of [["missing (404, imported before round-trip support)", 404], ["blocked by the organization (403)", 403]] as const) {
+    it(`its original package ${what}: built once, then replayed`, async () => {
+      const build = { fetchSidecar: failingSidecar(status) }
+      expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: false, built: 1 })
+      expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: true, built: 0 })
+      expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: true, built: 0 })
+    })
+  }
+
+  it("…while a failure that could go the other way next time is never replayed", async () => {
+    const build = { fetchSidecar: failingSidecar(503) }
+    expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: false, built: 1 })
+    expect(await egressOnce(docx(), original, build)).toEqual({ fromCache: false, built: 1 })
   })
 })

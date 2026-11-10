@@ -523,8 +523,16 @@ export async function buildProjectExport(
         }
       } catch (err) {
         rethrowIfAborted(err)
-        unreadable = true
-        if (isTransientFailure(err)) outcome.textTransient = true
+        // AQU-2488 (third review, Nov 10): only a failure that could go the
+        // other way next time leaves the unit unreadable. A document with no
+        // original package stored (404) or one the organization's policy
+        // blocks (403) is skipped the same way on every run, from inputs the
+        // probe reads too, so its digest is the probe's and the cache replays
+        // it; it used to be rebuilt, audio and all, on every run.
+        if (isTransientFailure(err)) {
+          unreadable = true
+          outcome.textTransient = true
+        }
         outcome.textSkips.push({
           scope: `${file.name} (${laneSlug})`,
           reason: sourceFetchReason(err),

@@ -18,7 +18,7 @@
 // Where there is no AudioContext at all (the unit suite), nothing is routed
 // and every element keeps `volume`, exactly as before.
 
-import { getOutputContext } from "./output-context"
+import { getOutputContext, peekOutputContext } from "./output-context"
 
 /** A take's level on its own clock: its volume, its fades, its kept part. */
 export interface ClipLevel {
@@ -212,7 +212,10 @@ function trackNode(g: Graph, key: string): GainNode {
 
 /** Can this element's sound feed a graph without going silent? */
 function sameOriginSound(el: HTMLMediaElement): boolean {
-  const src = el.currentSrc || el.src || ""
+  return sameOriginSrc(el.currentSrc || el.src || "")
+}
+
+function sameOriginSrc(src: string): boolean {
   if (src.startsWith("blob:") || src.startsWith("data:")) return true
   try {
     return typeof location !== "undefined" && new URL(src, location.href).origin === location.origin
@@ -278,6 +281,8 @@ function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
  * says it is playing and never moves: silence, for as long as the context
  * sleeps. Left alone it plays straight to the output and is heard; the context
  * is asked to wake, and the next element is sent through it once it has.
+ * (Review, Nov 9: a context that is only WAKING is waited for first, a moment
+ * — `mixerWakeWait` — so this is for one that will not wake.)
  */
 export function mixElement(
   el: HTMLMediaElement,
@@ -317,6 +322,91 @@ export function mixElement(
   for (const ev of ["play", "playing", "pause", "seeked", "ratechange", "volumechange"]) el.addEventListener(ev, resched)
   resched()
   return true
+}
+
+// ── AQU-2471 (review, Nov 9): a context that is waking, or one that will not ──
+// On Safari the first Play of every page finds the context asleep, and it wakes
+// within about a tenth of a second of being asked (70–160 ms in the evidence
+// pass). A player wired in that moment used to be sent straight to the output
+// for its whole length — no take volume, stepped fades, no peak guard, and on
+// an iPhone or iPad no main volume either — for a context that was about to
+// run. So a player that is about to be wired while the context is not running
+// waits for it, but never longer than MIXER_WAKE_WAIT_MS from when it was first
+// asked; it goes straight to the output only if the context is still not
+// running then (an iPad after a phone call, Safari outside a tap). Its sound
+// starts that much later; nothing is silent. Once a wake has failed, players
+// go straight to the output at once, until the next Play asks again.
+
+/** How long a player waits for a context that is waking (about a quarter of a second). */
+export const MIXER_WAKE_WAIT_MS = 250
+
+let waking: { ctx: AudioContext; done: Promise<void> } | null = null
+/** A context that was asked to wake and was still not running when the wait ran out. */
+let wouldNotWake: AudioContext | null = null
+
+function askToWake(ctx: AudioContext): Promise<void> {
+  if (waking?.ctx === ctx) return waking.done
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let end: () => void = () => {}
+  const done = new Promise<void>((resolve) => { end = resolve })
+  const w = { ctx, done }
+  waking = w
+  const over = (): void => {
+    if (timer != null) clearTimeout(timer)
+    timer = null
+    ctx.removeEventListener?.("statechange", check)
+    if (waking === w) {
+      waking = null
+      wouldNotWake = ctx.state === "running" ? null : ctx
+    }
+    // Always: a player waiting on it must never be left waiting.
+    end()
+  }
+  const check = (): void => {
+    if (ctx.state === "running") over()
+  }
+  timer = setTimeout(over, MIXER_WAKE_WAIT_MS)
+  ctx.addEventListener?.("statechange", check)
+  try {
+    if (typeof ctx.resume === "function") void ctx.resume().then(check, () => { /* needs a tap: the wait runs out */ })
+  } catch {
+    // An engine whose resume throws: the wait runs out, and it plays direct.
+  }
+  return done
+}
+
+/**
+ * Play was pressed. A context that is not running is asked to wake NOW —
+ * inside the tap, which is when Safari lets it — and the players made in the
+ * next moment wait for it (`mixerWakeWait`). One that would not wake last time
+ * is asked again. Never opens a context that is not open yet.
+ */
+export function wakeMixer(): void {
+  const ctx = peekOutputContext()
+  if (!ctx) return
+  if (wouldNotWake === ctx) wouldNotWake = null
+  if (ctx.state !== "running") void askToWake(ctx)
+}
+
+/**
+ * Before a player for `src` is wired: null when it can be wired now (the
+ * context is running, the mixer cannot take this sound anyway, or the context
+ * will not wake), otherwise a promise that settles as soon as the context is
+ * running, or when the wait is over. Either way the player is then wired as
+ * the context is: through the mixer, or straight to the output.
+ */
+export function mixerWakeWait(src: string): Promise<void> | null {
+  if (!sameOriginSrc(src)) return null
+  const g = ensureGraph()
+  if (!g || typeof g.ctx.createMediaElementSource !== "function") return null
+  const { ctx } = g
+  if (ctx.state === "running") {
+    if (wouldNotWake === ctx) wouldNotWake = null
+    return null
+  }
+  if (waking?.ctx === ctx) return waking.done
+  if (wouldNotWake === ctx) return null
+  return askToWake(ctx)
 }
 
 // ── AQU-2471 (browser pass, Nov 9): an element that is NOT through the mixer ──
@@ -416,4 +506,6 @@ export function __resetMixerForTests(): void {
   graph = null
   masterVolume = 1
   trackDb.clear()
+  waking = null
+  wouldNotWake = null
 }

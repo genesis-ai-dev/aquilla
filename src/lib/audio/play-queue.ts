@@ -25,7 +25,7 @@ import { audioMimeForExt } from "./mime"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
-import { clipLevelOf, elementVolume, isMixed, mixElement, playUnmixed, setMixerVolume } from "./mixer"
+import { clipLevelOf, elementVolume, isMixed, mixElement, mixerWakeWait, playUnmixed, setMixerVolume, wakeMixer } from "./mixer"
 import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { peekOutputContext } from "./output-context"
 import { selectQueueForFile, type QueueForFile } from "./queue-scope"
@@ -3415,7 +3415,7 @@ function executeFire(
   // ready, so it sounds on time.
   const stashed = takeStashedDub(plan)
   if (stashed) {
-    wireOverlayElement(entry, stashed, layerJoinSec(plan, startAtClipSec), { autostart: true })
+    wireWhenAwake(entry, stashed, () => layerJoinSec(plan, startAtClipSec), { autostart: true })
     return
   }
   // (Review, Nov 9) One made for it that is not loaded yet, or was cut for
@@ -3469,14 +3469,11 @@ function executeFire(
         startAtClipSec = plan.stopAtClipSec != null ? Math.min(startAtClipSec + lateSec, plan.stopAtClipSec) : startAtClipSec + lateSec
       }
     }
-    startAtClipSec = layerJoinSec(plan, startAtClipSec)
-    if (plan.stopAtClipSec != null && startAtClipSec >= plan.stopAtClipSec) {
+    wireWhenAwake(entry, { resolved }, () => {
+      const at = layerJoinSec(plan, startAtClipSec)
       // A layer whose whole window went by while it loaded.
-      removeOverlayEntry(entry)
-      if (resolved.objectUrl) URL.revokeObjectURL(resolved.objectUrl)
-      return
-    }
-    wireOverlayElement(entry, { resolved }, startAtClipSec, { autostart: true })
+      return plan.stopAtClipSec != null && at >= plan.stopAtClipSec ? null : at
+    }, { autostart: true })
   })()
 }
 
@@ -4122,6 +4119,58 @@ function fireDueAt(dueSec: number): void {
  * half-loaded dub can never self-start while the source is held). `media` is
  * either a resolved src (fresh element) or an ADOPTED prefetched element.
  */
+type OverlayMedia = { resolved: ResolvedAudioSrc } | { element: HTMLAudioElement; objectUrl: string | null }
+
+/**
+ * AQU-2471 (review, Nov 9): a pool player is wired once the mixer's context is
+ * running, or once it is plain that it will not wake — never more than a
+ * quarter of a second after it was first asked (mixer.ts, `mixerWakeWait`).
+ * Wired into a context that is only waking, it used to go straight to the
+ * output for its whole length: the first take or two of every page in Safari.
+ * Meanwhile the entry holds its seat with no player, as it does while its clip
+ * resolves, so nothing plays it early. `startAt` is asked after the wait (a
+ * layer joins where its line is by then); null: its window went by, it goes.
+ */
+function wireWhenAwake(
+  entry: OverlayEntry,
+  media: OverlayMedia,
+  startAt: () => number | null,
+  opts: { autostart: boolean; onReady?: () => void },
+): void {
+  const wire = (): void => {
+    const at = startAt()
+    if (at == null) {
+      removeOverlayEntry(entry)
+      dropOverlayMedia(media)
+      return
+    }
+    wireOverlayElement(entry, media, at, opts)
+  }
+  const wait = mixerWakeWait("element" in media ? media.element.currentSrc || media.element.src : media.resolved.src)
+  if (!wait) {
+    wire()
+    return
+  }
+  void wait.then(() => {
+    if (overlayPool.includes(entry) && entry.element == null) wire()
+    else dropOverlayMedia(media)
+  })
+}
+
+/** A player, or a resolved clip, that will not be wired after all. */
+function dropOverlayMedia(media: OverlayMedia): void {
+  if ("element" in media) {
+    const el = media.element
+    el.onerror = null
+    el.onloadedmetadata = null
+    el.pause()
+    el.src = ""
+    if (media.objectUrl) URL.revokeObjectURL(media.objectUrl)
+    return
+  }
+  if (media.resolved.objectUrl) URL.revokeObjectURL(media.resolved.objectUrl)
+}
+
 /** How far off an adopted prefetch element may already be and still be left
  *  alone. Skipping the write costs desync: the dub starts at its stash-time
  *  position while the source is `into` seconds past the verse start, so the
@@ -4133,7 +4182,7 @@ const ADOPT_SEEK_SLOP_SEC = 0.12
 
 function wireOverlayElement(
   entry: OverlayEntry,
-  media: { resolved: ResolvedAudioSrc } | { element: HTMLAudioElement; objectUrl: string | null },
+  media: OverlayMedia,
   startAtClipSec: number,
   opts: { autostart: boolean; onReady?: () => void },
 ): void {
@@ -4497,7 +4546,7 @@ function progCueTarget(
 
   if (adopt?.element) {
     progPrefetch = null
-    wireOverlayElement(entry, { element: adopt.element, objectUrl: adopt.objectUrl }, startAtClipSec, cueOpts)
+    wireWhenAwake(entry, { element: adopt.element, objectUrl: adopt.objectUrl }, () => startAtClipSec, cueOpts)
     return
   }
   void (async () => {
@@ -4517,7 +4566,7 @@ function progCueTarget(
       if (resolved.objectUrl) URL.revokeObjectURL(resolved.objectUrl)
       return
     }
-    wireOverlayElement(entry, { resolved }, startAtClipSec, cueOpts)
+    wireWhenAwake(entry, { resolved }, () => startAtClipSec, cueOpts)
   })()
 }
 
@@ -4942,6 +4991,9 @@ function progStartIndexFor(cells: readonly CellData[], fromIndex: number): numbe
 
 export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
   activeContext = ctx
+  // AQU-2471 (review, Nov 9): Play. A sleeping context is asked to wake now,
+  // inside the tap; the first players wait a moment for it (wireWhenAwake).
+  wakeMixer()
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
     const start = progStartIndexFor(ctx.cells, fromIndex)
@@ -4978,6 +5030,7 @@ export function startQueueAtCell(
   opts: { atSeconds?: number; play?: boolean } = {},
 ): void {
   activeContext = ctx
+  if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
     // A file laid out as a programme has no per-clip second to aim at: start
     // the line, as the bar would.
@@ -5089,6 +5142,7 @@ function syncPlayState(wantPlay: boolean): void {
  *  back to the first playable cell when no window owns the time. */
 export function startQueueAtTime(ctx: PlayContext, seconds: number, opts: { play?: boolean } = {}): void {
   activeContext = ctx
+  if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progSeekTo(seconds, opts.play ?? true)
     return
@@ -5165,6 +5219,7 @@ export function pauseAllPlayback(): void {
 }
 
 export async function resumeQueue(): Promise<void> {
+  wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && (progGate || progIndex >= 0)) {
     // Resuming into a still-pending gate: re-arm it (and its suspended
     // patience timer) and report the honest state — the sides start together
@@ -5510,8 +5565,10 @@ export function updateExternalDubCells(cells: CellData[]): void {
 export function setExternalDubsPlaying(playing: boolean): void {
   if (!externalDubs || externalDubs.playing === playing) return
   externalDubs.playing = playing
-  if (playing) externalDubs.restock = true
-  else clearDueTimer()
+  if (playing) {
+    externalDubs.restock = true
+    wakeMixer() // AQU-2471 (review, Nov 9): Play on the film; see startQueue
+  } else clearDueTimer()
   for (const entry of [...overlayPool]) {
     if (playing) entryPlay(entry)
     else entryPause(entry)

@@ -27,8 +27,8 @@ import {
 } from "./play-queue"
 import { audioCacheGet } from "./bytes-cache"
 import { __resetMemoryClipsForTests } from "./memory-clips"
-import { __resetMixerForTests } from "./mixer"
-import { resetOutputContextForTests } from "./output-context"
+import { __resetMixerForTests, MIXER_WAKE_WAIT_MS } from "./mixer"
+import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
 
 /** Decoded length of each clip, by its audio id. */
@@ -221,6 +221,12 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     tickExternalDubs(5)
     await settle()
   }
+  /** AQU-2471 (review, Nov 9): this context cannot wake (its resume does
+   *  nothing), so a player waits out the short wait for it, then goes direct. */
+  const wakeWaitOver = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, MIXER_WAKE_WAIT_MS + 20))
+    await settle()
+  }
 
   beforeEach(() => {
     // The takes' bytes are on the device: their players are blobs.
@@ -244,7 +250,7 @@ describe("with the audio context asleep, a take's player goes straight to the ou
       await film([line("a", 10, 12, 2)])
       ctx.state = state
       tickExternalDubs(10.05)
-      await settle()
+      await wakeWaitOver()
       expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
       const player = playersSounding()[0]
       expect(player).toBeTruthy()
@@ -260,7 +266,7 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     await film([line("a", 10, 12, 2, { gainDb: -6 })])
     ctx.state = "suspended"
     tickExternalDubs(10.05)
-    await settle()
+    await wakeWaitOver()
     const player = playersSounding()[0]
     expect(ctx.routed).not.toContain(player)
     const takeLevel = Math.pow(10, -6 / 20)
@@ -275,7 +281,7 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     await film([line("a", 10, 14, 4, { gainDb: 6, fadeInMs: 1000 })])
     ctx.state = "suspended"
     tickExternalDubs(10.05)
-    await settle()
+    await wakeWaitOver()
     const player = playersSounding()[0]
     expect(ctx.routed).not.toContain(player)
     player.tick(0.5) // halfway up its fade-in: 2× as recorded × 0.5
@@ -290,7 +296,7 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     await film([line("a", 10, 12, 2), line("bed", 20, 120, 90)])
     ctx.state = "suspended"
     tickExternalDubs(10.05)
-    await settle()
+    await wakeWaitOver()
     const direct = playersSounding()[0]
     expect(ctx.routed).not.toContain(direct)
     ctx.state = "running"
@@ -306,6 +312,104 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     expect(bed).toBeTruthy()
     expect(ctx.routed).toContain(bed)
     expect(bed.volume).toBe(1)
+  })
+})
+
+// ── Review finding 1 ────────────────────────────────────────────────────────
+// Check 7b's fix sent every player made while the context was not running
+// straight to the output, for its whole length. But on Safari the first Play
+// of every page finds the context asleep and it wakes within 70–160 ms (the
+// evidence sheet, rows 7a and 9.7): the first take or two went direct — no
+// take volume, stepped fades, no peak guard, and on an iPad no main volume.
+// Going direct is only for a context that will not wake.
+
+describe("a context that is waking is given a moment before a player goes straight to the output (review finding 1)", () => {
+  const flush = async (): Promise<void> => { for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0) }
+  /** Asleep, and wakes `afterMs` after it is first asked (never, with null). */
+  function asleep(afterMs: number | null): void {
+    ctx.state = "suspended"
+    let asked = false
+    ctx.resume = () => {
+      ctx.resumes++
+      if (asked || afterMs == null) return afterMs == null ? new Promise<void>(() => {}) : Promise.resolve()
+      asked = true
+      return new Promise<void>((res) => setTimeout(() => { ctx.state = "running"; res() }, afterMs))
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] })
+    // The takes' bytes are on the device: their players are blobs the mixer can take.
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
+  })
+
+  /** A film's page, loaded and cued: decoding ahead opened the context, which is asleep. */
+  async function filmCued(cells: CellData[], wakeAfterMs: number | null): Promise<void> {
+    startExternalDubs(ctxFor(cells))
+    tickExternalDubs(5)
+    await flush()
+    asleep(wakeAfterMs)
+  }
+
+  it("under a film, Play asks the context to wake at once, and a take due 100 ms before it wakes goes through the mixer", async () => {
+    await filmCued([line("a", 10, 12, 2)], 100)
+    const before = ctx.resumes
+    setExternalDubsPlaying(true) // Play: inside the tap, where Safari lets a context wake
+    expect(ctx.resumes).toBe(before + 1)
+    tickExternalDubs(10.05)
+    await flush()
+    // Waiting for the context: nothing has gone direct.
+    expect(playersSounding().filter((p) => !ctx.routed.includes(p))).toEqual([])
+    await vi.advanceTimersByTimeAsync(100)
+    await flush()
+    const player = playersSounding()[0]
+    expect(player).toBeTruthy()
+    expect(ctx.routed).toContain(player)
+    expect(player.volume).toBe(1)
+  })
+
+  it("following the recordings, the first line's own take after Play goes through the mixer once the context wakes", async () => {
+    const book = (id: string): CellData => ({
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+      selectedAudioId: `audio-${id}-1700000000-main.wav`,
+      attachments: { [`audio-${id}-1700000000-main.wav`]: { type: "audio", url: `frontier-audio://audio-${id}-1700000000-main.wav`, slot: "recording", durationMs: 3000 } },
+    } as unknown as CellData)
+    setQueueTimingMode("audioFirst")
+    // The page decoded ahead before any click: the context exists, asleep.
+    getOutputContext()
+    asleep(120)
+    startQueue(ctxFor([book("b1"), book("b2")]), 0)
+    expect(ctx.resumes).toBeGreaterThan(0)
+    await flush()
+    await vi.advanceTimersByTimeAsync(120)
+    await flush()
+    const take = playersSounding().find((p) => p.src.startsWith("blob:"))
+    expect(take).toBeTruthy()
+    expect(ctx.routed).toContain(take)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    setQueueTimingMode("dubbing")
+  })
+
+  it("a context that will not wake: the take plays straight to the output once the wait is over — never later — and the next take does not wait", async () => {
+    await filmCued([line("a", 10, 12, 2), line("b", 11, 13, 2)], null)
+    setExternalDubsPlaying(true)
+    tickExternalDubs(10.05)
+    await flush()
+    await vi.advanceTimersByTimeAsync(250)
+    await flush()
+    const a = playersSounding()[0]
+    expect(a).toBeTruthy()
+    expect(ctx.routed).not.toContain(a)
+    // It will not wake: the next take is not kept waiting for it.
+    tickExternalDubs(11.05)
+    await flush()
+    expect(playersSounding()).toHaveLength(2)
+    expect(ctx.routed).toEqual([])
+    // A new Play asks again.
+    const asked = ctx.resumes
+    setExternalDubsPlaying(false)
+    setExternalDubsPlaying(true)
+    expect(ctx.resumes).toBe(asked + 1)
   })
 })
 

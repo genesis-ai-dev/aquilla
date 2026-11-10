@@ -17,8 +17,16 @@
 // mark; the line through the row lets clicks and drags through to the takes.
 //
 // Which lines get one, and where, is lib/timeline/line-markers.
+//
+// AQU-2503 (Sam, Nov 9; drawing 6, DECISIONS 8b): the same marker stands
+// where a HIDDEN line lives, for a lead with "Show hidden cells" on: its tab
+// solid, with an eye-off icon, saying "Hidden" as the table's badge does, and
+// a click offers one thing, "Show cell". It keeps the 12 px tab, in the Lines
+// row only; the takes rows draw just its dashed line (`lineOnly`).
 
+import { Eye, EyeOff } from "lucide-react"
 import { AppTooltip } from "@/components/ui/tooltip"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { LINE_MARKER_TAB_PX, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
@@ -52,10 +60,16 @@ export function EmptyLineMarker({
   selected,
   onSelect,
   onSeek,
+  onShowHidden,
+  lineOnly = false,
   zIndex = 10,
 }: {
   marker: EmptyLineMarkerSpec
   selected: boolean
+  /** AQU-2503: a hidden line's marker — "Show cell" (`requestShowCell`). */
+  onShowHidden?(cellId: string): void
+  /** AQU-2503: the dashed line alone, with no tab (a hidden line's, in a takes row). */
+  lineOnly?: boolean
   /** Its place in its row's paint order: over its neighbours at rest. A text
    *  row's boxes come forward at 10 (the default: the marker is later in the
    *  row, so it wins the tie); the takes row hands in one above its takes. */
@@ -72,8 +86,11 @@ export function EmptyLineMarker({
   const line = markerLineName(cell, position, t, lineNumberFor?.(cell.id))
   // AQU-2432 (review, Nov 9): the seconds in the reader's own number format,
   // isolated like every number in translated prose.
-  // AQU-2503: a recorded line brought back without room.
-  const says = marker.kind === "overlapped"
+  const hidden = marker.kind === "hidden"
+  // AQU-2503: a recorded line brought back without room; a hidden line.
+  const says = hidden
+    ? t("editor.timeline.hiddenLineMarkerAria", { line })
+    : marker.kind === "overlapped"
     ? t("editor.timeline.lineMarkerOverlapped", { line })
     : roomSec < MIN_ROOM_SEC
     ? t("editor.timeline.lineMarkerNoRoom", { line })
@@ -100,6 +117,9 @@ export function EmptyLineMarker({
         // On the line's own place, wherever its tab had to sit.
         style={{ left: `${atPx - tabLeftPx}px` }}
       />
+      {lineOnly ? null : hidden ? (
+        <HiddenLineTab cellId={cell.id} says={says} selected={selected} onShowHidden={onShowHidden} />
+      ) : (
       <AppTooltip content={says} side="top">
         <button
           type="button"
@@ -126,6 +146,53 @@ export function EmptyLineMarker({
           )}
         />
       </AppTooltip>
+      )}
     </div>
+  )
+}
+
+/** AQU-2503: the hidden line's tab — solid, an eye-off icon, "Hidden" on
+ *  hover as on the table's badge, and a one-item menu on a click. */
+function HiddenLineTab({ cellId, says, selected, onShowHidden }: {
+  cellId: string
+  says: string
+  selected: boolean
+  onShowHidden?(cellId: string): void
+}) {
+  const t = useT()
+  return (
+    <DropdownMenu>
+      <AppTooltip content={t("editor.row.hiddenBadgeTooltip")} side="top">
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              data-testid={`tl-line-marker-${cellId}-tab`}
+              data-kind="hidden"
+              aria-label={says}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+              }}
+              className={cn(
+                "pointer-events-auto absolute inset-x-0 top-0 grid h-[var(--tl-chip-top,10px)] min-h-[6px] cursor-pointer place-items-center rounded-b-[3px] border border-[color:var(--tl-track-hue)] bg-background text-muted-foreground transition-colors hover:text-foreground",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500",
+                selected && "ring-2 ring-sky-500",
+              )}
+            >
+              <EyeOff aria-hidden className="h-[8px] w-[8px]" />
+            </button>
+          }
+        />
+      </AppTooltip>
+      <DropdownMenuContent align="start" className="w-auto">
+        <DropdownMenuItem data-testid={`tl-line-marker-${cellId}-show`} onClick={() => onShowHidden?.(cellId)}>
+          <Eye className="h-3.5 w-3.5" />
+          {t("editor.row.showCell")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

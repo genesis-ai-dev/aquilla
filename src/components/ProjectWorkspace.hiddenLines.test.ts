@@ -124,3 +124,15 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     has("setHidden: async (cellId, hidden) => { await applyCellHidden(cellId, hidden) },")
   })
 })
+
+describe("the lead's marker (AQU-2503, drawing 6)", () => {
+  it("hands the timeline hidden lines only for someone who may hide lines with Show hidden cells on", () => {
+    has("leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: legacyCells })")
+    has("hiddenLines={timelineHiddenLines}")
+  })
+
+  it("its Show cell goes through the same requestShowCell", () => {
+    has("const handleShowHiddenLine = useCallback((cellId: string) => requestShowCellRef.current(cellId), [])")
+    has("onShowHiddenLine={handleShowHiddenLine}")
+  })
+})

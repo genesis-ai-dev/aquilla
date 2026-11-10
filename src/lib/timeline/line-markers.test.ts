@@ -6,7 +6,8 @@
 
 import { describe, expect, it } from "vitest"
 import { buildProgramme } from "./programme"
-import { emptyLineMarkers, LINE_MARKER_TAB_PX } from "./line-markers"
+import { emptyLineMarkers, hiddenLineMarkers, LINE_MARKER_TAB_PX, placeMarkerTabs } from "./line-markers"
+import { buildTimelineLayout } from "./layout"
 import type { CellData } from "@/hooks/useCells"
 
 const PX = 40
@@ -139,5 +140,61 @@ describe("a recorded line the next take comes in over", () => {
   it("over part of it, leaving room for its box: no marker", () => {
     const cells = [bookLine("a", { takeMs: 4_000 }), bookLine("b", { takeMs: 4_000 }), bookLine("c", { takeMs: 4_000, pullMs: 1_000 })]
     expect(markers(cells)).toEqual([])
+  })
+})
+
+// AQU-2503 (Sam, Nov 9; drawing 6, DECISIONS 8b): for a lead with "Show hidden
+// cells" on, a marker where a hidden line lives — at the seam following the
+// recordings (and in books), at the line's own start following the source.
+describe("hiddenLineMarkers — where a hidden line lives", () => {
+  const PX40 = 40
+  const four = () => [bookLine("l1", { takeMs: 4_000 }), bookLine("l2", { takeMs: 4_000 }), bookLine("l4", { takeMs: 4_000 }), bookLine("l5", { takeMs: 4_000 })]
+  const hidden3 = () => bookLine("l3", { takeMs: 4_000, hidden: true })
+  /** Laid out as the timeline lays it out, following the recordings. */
+  const recordings = (lines: CellData[]) => buildTimelineLayout("audioFirst", lines, lines, null, { standInLenSec: () => 4 })
+
+  it("following the recordings: at the seam where it would come back (drawing 6: 0:08, between lines 2 and 4)", () => {
+    const lines = four()
+    // l3 sits between l2 and l4 in the file's order.
+    const order = [lines[0], lines[1], hidden3(), lines[2], lines[3]]
+    const marks = hiddenLineMarkers({ hidden: [order[2]], lines: order, layout: recordings(lines), pxPerSec: PX40, viewStartSec: 0, viewEndSec: 100 })
+    expect(marks).toEqual([{ cell: order[2], atPx: 320, tabLeftPx: 320 - LINE_MARKER_TAB_PX / 2, roomSec: 0, position: 3, kind: "hidden" }])
+  })
+
+  it("a hidden last line: at the end of the line before it", () => {
+    const lines = four()
+    const last = bookLine("l6", { takeMs: 4_000, hidden: true })
+    const marks = hiddenLineMarkers({ hidden: [last], lines: [...lines, last], layout: recordings(lines), pxPerSec: PX40, viewStartSec: 0, viewEndSec: 100 })
+    expect(marks.map((m) => m.atPx)).toEqual([640])
+  })
+
+  it("following the source: at the line's own start", () => {
+    const cue = (id: string, s: number, e: number, hidden = false) =>
+      ({ id, fileId: "f1", original: id, translated: "", medium: "text", startTime: s, endTime: e, attachments: {}, ...(hidden ? { hidden: true } : {}) }) as unknown as CellData
+    const lines = [cue("l1", 0, 4), cue("l2", 4.5, 8), cue("l4", 12.5, 16)]
+    const h = cue("l3", 8.5, 12, true)
+    const layout = buildTimelineLayout("dubbing", lines, lines)
+    const marks = hiddenLineMarkers({ hidden: [h], lines: [...lines, h], layout, pxPerSec: PX40, viewStartSec: 0, viewEndSec: 100 })
+    expect(marks.map((m) => [m.cell.id, m.atPx, m.kind])).toEqual([["l3", 340, "hidden"]])
+  })
+
+  it("only in view", () => {
+    const lines = four()
+    const order = [lines[0], lines[1], hidden3(), lines[2], lines[3]]
+    expect(hiddenLineMarkers({ hidden: [order[2]], lines: order, layout: recordings(lines), pxPerSec: PX40, viewStartSec: 10, viewEndSec: 20 })).toEqual([])
+  })
+
+  it("beside another marker at the same seam, the two tabs sit side by side", () => {
+    // l2 has no room (its own marker at 4 s); l3, hidden, would come back at 4 s too.
+    const lines = [bookLine("l1", { takeMs: 4_000 }), bookLine("l2", { roomMs: 0 }), bookLine("l4", { takeMs: 4_000 })]
+    const h = bookLine("l3", { takeMs: 4_000, hidden: true })
+    const layout = recordings(lines)
+    const room = emptyLineMarkers({ cells: lines, programme: layout.programme, pxPerSec: PX40, viewStartSec: 0, viewEndSec: 100 })
+    const hid = hiddenLineMarkers({ hidden: [h], lines: [lines[0], lines[1], h, lines[2]], layout, pxPerSec: PX40, viewStartSec: 0, viewEndSec: 100 })
+    const all = placeMarkerTabs([...room, ...hid])
+    expect(all.map((m) => [m.cell.id, m.atPx, m.tabLeftPx])).toEqual([
+      ["l2", 160, 160 - LINE_MARKER_TAB_PX / 2],
+      ["l3", 160, 160 + LINE_MARKER_TAB_PX / 2],
+    ])
   })
 })

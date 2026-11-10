@@ -59,6 +59,7 @@ import { isTextEntryTarget } from "@/lib/history/arbiter"
 import { deriveLanes } from "@/lib/timeline/lanes"
 import { standInEstimator } from "@/lib/timeline/stand-in"
 import { layOutProgramme } from "@/lib/timeline/programme"
+import { hiddenLineMarkers, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import { hasTiming } from "@/lib/timeline/derive"
 import { deriveSourceRegions, EMPTY_SOURCE_REGIONS } from "@/lib/timeline/source-regions"
 import { isUserAddedLine } from "@/lib/timeline/user-lines"
@@ -603,6 +604,16 @@ export interface TimelineEditorProps {
   tracks?: TimelineTrack[]
   /** Independently imported text belongs to its referenced hidden cue file. */
   textTrackCells?: Readonly<Record<string, CellData[]>>
+  /**
+   * AQU-2503 (Sam, Nov 9; drawing 6): the file's hidden lines, handed in ONLY
+   * for a lead with "Show hidden cells" on — for everyone else it is absent,
+   * and nothing of a hidden line reaches the timeline. Each is drawn as a
+   * marker where it lives (lib/timeline/line-markers, `hiddenLineMarkers`):
+   * its tab in the Lines row, its dashed line through the takes rows.
+   */
+  hiddenLines?: readonly CellData[]
+  /** AQU-2503: "Show cell" from a hidden line's marker. */
+  onShowHiddenLine?(cellId: string): void
   textTrackErrors?: Readonly<Record<string, Error>>
   onRetryTextTrack?(fileId: string): void
   onRetimeTextTrack?(fileId: string, cellId: string, startSec: number, endSec: number): void
@@ -723,6 +734,9 @@ const zoomKey = (fileId: string) => `aquilla:timelineZoom:${fileId}`
  * transport's (programmeLines). AQU-2267: a function, so the other timing's
  * layout (a move's second place) is built from the same lines.
  */
+/** AQU-2503: no hidden-line markers — the same array, so the lanes' memos hold. */
+const NO_HIDDEN_MARKERS: readonly EmptyLineMarkerSpec[] = []
+
 function timelineLanes(cells: readonly CellData[], mode: AudioTimingMode) {
   const lanes = deriveLanes(cells)
   if (mode === "audioFirst" && lanes.dialogue.length === 0 && lanes.subtitle.length === 0 && lanes.untimed.length > 0) {
@@ -1357,6 +1371,8 @@ export function TimelineEditor({
   legacyMeasure,
   tracks = DEFAULT_TRACKS,
   textTrackCells,
+  hiddenLines,
+  onShowHiddenLine,
   textTrackErrors,
   onRetryTextTrack,
   onRetimeTextTrack,
@@ -2957,6 +2973,21 @@ export function TimelineEditor({
   // Before the scroll container is measured (viewportPx 0), fall back to the
   // full track so every card renders — correct, and keeps tests deterministic.
   const viewEndSec = pxToSec(scrollLeft + (viewportPx || trackWidthPx), pxPerSec) + overscanSec
+  // AQU-2503 (drawing 6): where the hidden lines live, for a lead with "Show
+  // hidden cells" on; none for anyone else (`hiddenLines` is not handed in).
+  const hiddenMarkers = useMemo(
+    () => (hiddenLines && hiddenLines.length > 0
+      ? hiddenLineMarkers({
+          hidden: hiddenLines,
+          lines: [...(dialogue.length > 0 ? dialogue : subtitle), ...hiddenLines],
+          layout,
+          pxPerSec,
+          viewStartSec,
+          viewEndSec,
+        })
+      : NO_HIDDEN_MARKERS),
+    [hiddenLines, dialogue, subtitle, layout, pxPerSec, viewStartSec, viewEndSec],
+  )
   // 2026-08-07: the chip strip describes the CURRENT chip — an explicit
   // selection wins; with nothing selected it follows the cell the queue is
   // sounding (or holds while paused); after the queue goes idle it keeps the
@@ -4156,6 +4187,10 @@ export function TimelineEditor({
             key={track.id}
             cells={subtitle}
             variant="subtitle"
+            // AQU-2503 (drawing 6, DECISIONS 8b): a lead's hidden-line tabs, in
+            // the Lines row only.
+            hiddenMarkers={hiddenMarkers}
+            onShowHidden={onShowHiddenLine}
             emptyPrompt={linkedVideoEmpty && linkedVideoEmpty.captionTrackCount === 0 ? (
               <LinkedVideoLanePrompt
                 onAttach={onRequestImportCaptions && canImportCaptions ? onRequestImportCaptions : undefined} />
@@ -4331,6 +4366,8 @@ export function TimelineEditor({
             getPlayheadSec={getPlayheadSec}
             onOpenRecording={onOpenRecording ? (cellId) => onOpenRecording(cellId, RECORDING_SLOT) : undefined}
             emptyCells={emptyTargets}
+            // AQU-2503: a hidden line's dashed line, without its tab.
+            hiddenMarkers={hiddenMarkers}
             // AQU-646: the mic over a stretch with no cell at all creates the
             // blank line first, then opens the recorder — same line the "T"
             // above would have made.
@@ -4413,6 +4450,7 @@ export function TimelineEditor({
             takeVoiceFor={takeVoiceFor}
             getPlayheadSec={getPlayheadSec}
             emptyCells={own.empty}
+            hiddenMarkers={hiddenMarkers}
             // AQU-2432 (Sam, Nov 9): a line with no room is marked on every
             // track whose takes are laid end to end; a track made a layer
             // (music, effects) has no seam to mark.

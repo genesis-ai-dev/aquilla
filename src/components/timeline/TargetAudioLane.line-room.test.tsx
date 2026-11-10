@@ -269,3 +269,25 @@ describe("the marker for a line with too little room (AQU-2432, Nov 9, rule 8)",
     expect(left(screen.getByTestId("tl-line-marker-c"))).toBe(3 * PX - LINE_MARKER_TAB_PX / 2)
   })
 })
+
+// AQU-2503 (Sam, Nov 9; drawing 6): the takes rows draw a hidden line's dashed
+// line only; its tab is the Lines row's.
+describe("a takes row: where a hidden line lives (AQU-2503)", () => {
+  it("draws its dashed line, and no tab", () => {
+    const h = bookLine("h", { takeMs: 4_000, hidden: true } as LineOpts)
+    renderLane([bookLine("a", { takeMs: 5_000 }), bookLine("c", { takeMs: 6_000 })], {
+      hiddenMarkers: [{ cell: h, atPx: 200, tabLeftPx: 194, roomSec: 0, position: 2, kind: "hidden" }],
+    })
+    expect(screen.getByTestId("tl-line-marker-h-line")).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-line-marker-h-tab")).toBeNull()
+  })
+
+  it("a track made a layer has no seam: nothing there", () => {
+    const h = bookLine("h", { takeMs: 4_000, hidden: true } as LineOpts)
+    renderLane([bookLine("a", { takeMs: 5_000 }), bookLine("c", { takeMs: 6_000 })], {
+      lineMarkers: false,
+      hiddenMarkers: [{ cell: h, atPx: 200, tabLeftPx: 194, roomSec: 0, position: 2, kind: "hidden" }],
+    })
+    expect(screen.queryByTestId("tl-line-marker-h-line")).toBeNull()
+  })
+})

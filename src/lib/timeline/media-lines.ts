@@ -23,7 +23,7 @@
 // line is hidden.
 
 import type { CellData } from "@/hooks/useCells"
-import { isVisibleCell } from "@/lib/cells/hidden"
+import { isHiddenCell, isVisibleCell } from "@/lib/cells/hidden"
 
 /**
  * Every line but the hidden ones — THE SAME ARRAY when nothing is hidden: the
@@ -71,4 +71,24 @@ export function timelineBarLines(args: {
   if (timelineCells === mergedLines) return plainLines
   const ids = new Set(timelineCells.map((c) => c.id))
   return plainLines.filter((c) => ids.has(c.id))
+}
+
+const NO_LINES: readonly never[] = []
+
+/**
+ * AQU-2503 (Sam, Nov 9; drawing 6): the one exception — the hidden lines the
+ * timeline draws as markers where they live, so a lead can bring one back
+ * from there. Only for someone who may hide lines AND has "Show hidden cells"
+ * on; for everyone else, none: a contributor never learns hiding exists.
+ */
+export function leadHiddenLines<T extends { hidden?: boolean }>(args: {
+  /** The "Show hidden cells" preference. */
+  showHidden: boolean
+  /** May hide and show lines in this project (Project Lead and up). */
+  mayHide: boolean
+  lines: readonly T[]
+}): readonly T[] {
+  if (!args.showHidden || !args.mayHide) return NO_LINES
+  const hidden = args.lines.filter(isHiddenCell)
+  return hidden.length > 0 ? hidden : NO_LINES
 }

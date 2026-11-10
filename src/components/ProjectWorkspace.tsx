@@ -334,7 +334,7 @@ import { planQuoteSplits, quoteSplitCandidates, quoteSplitForRow } from "@/lib/c
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
 import type { QuoteSplitPiece } from "@/lib/cells/quote-split"
 import { isHiddenCell } from "@/lib/cells/hidden"
-import { textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
+import { leadHiddenLines, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
 import { SplitAtQuotesDialog } from "@/components/SplitAtQuotesDialog"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
@@ -14632,6 +14632,15 @@ export function ProjectWorkspace() {
     () => scopeCells(timelineLines, timelineChapter),
     [timelineLines, timelineChapter],
   )
+  // AQU-2503 (Sam, Nov 9; drawing 6): the one exception to "nothing of a
+  // hidden line reaches the media side" — for a lead with "Show hidden cells"
+  // on, the timeline marks where each hidden line of what it shows lives, and
+  // a click there offers "Show cell". Nobody else is handed any.
+  const timelineHiddenLines = useMemo(
+    () => scopeCells(leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: legacyCells }), timelineChapter),
+    [showHiddenCellsPref, mayParkCellsInProject, legacyCells, timelineChapter],
+  )
+  const handleShowHiddenLine = useCallback((cellId: string) => requestShowCellRef.current(cellId), [])
   // The bottom strip reads its own audio and merges it in; it gets the same
   // lines by id.
   // AQU-2503: never a hidden line — the whole file is `mediaPlainCells`.
@@ -18536,6 +18545,8 @@ export function ProjectWorkspace() {
                     onScrubEnd={handleTimelineScrubEnd}
                     tracks={timelineTracks}
                     textTrackCells={timelineTextTracks}
+                    hiddenLines={timelineHiddenLines}
+                    onShowHiddenLine={handleShowHiddenLine}
                     textTrackErrors={timelineText.errors}
                     onRetryTextTrack={timelineText.refresh}
                     onRetimeTextTrack={handleRetimeTextTrack}

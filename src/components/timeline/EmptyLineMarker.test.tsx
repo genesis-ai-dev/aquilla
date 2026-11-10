@@ -3,7 +3,7 @@
 // the lines the timeline happens to lay out (a book's chapter), and writes its
 // seconds in the reader's own number format.
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 
 let readerLocale = "en"
 vi.mock("@/lib/i18n/I18nProvider", async (importOriginal) => {
@@ -65,5 +65,45 @@ describe("the marker of a line the next take plays over (AQU-2503)", () => {
       </EditorActionsProvider>,
     )
     expect(said()).toBe("Line 3 has no room here: the next take plays over its take. Drag the next take later to give it room.")
+  })
+})
+
+// AQU-2503 (Sam, Nov 9; drawing 6, DECISIONS 8b): the lead's marker where a
+// hidden line lives — the existing marker, its 12 px tab solid with an
+// eye-off icon, the existing "Hidden" words, and a click that offers "Show
+// cell". The takes rows get just its dashed line.
+describe("the marker where a hidden line lives (AQU-2503)", () => {
+  const hiddenSpec = (): EmptyLineMarkerSpec => ({ ...spec(0), kind: "hidden" })
+
+  it("is named as hidden, with a solid tab and an eye-off icon", () => {
+    render(
+      <EditorActionsProvider value={{ lineNumberFor: () => "3" }}>
+        <EmptyLineMarker marker={hiddenSpec()} selected={false} onSelect={() => {}} onShowHidden={() => {}} />
+      </EditorActionsProvider>,
+    )
+    const tab = screen.getByTestId("tl-line-marker-b-tab")
+    expect(said()).toBe("Line 3 is hidden")
+    expect(tab.className).not.toContain("border-dashed")
+    expect(tab.querySelector("svg")).not.toBeNull()
+    // The existing 12 px tab (DECISIONS 8b), not the drawing's 18 × 14.
+    expect(screen.getByTestId("tl-line-marker-b").style.width).toBe("12px")
+  })
+
+  it("a click offers one thing, Show cell, and it shows the line", async () => {
+    const onShowHidden = vi.fn()
+    const onSelect = vi.fn()
+    render(<EmptyLineMarker marker={hiddenSpec()} selected={false} onSelect={onSelect} onShowHidden={onShowHidden} />)
+    fireEvent.click(screen.getByTestId("tl-line-marker-b-tab"))
+    const items = await screen.findAllByRole("menuitem")
+    expect(items.map((i) => i.textContent)).toEqual(["Show cell"])
+    fireEvent.click(items[0])
+    expect(onShowHidden).toHaveBeenCalledWith("b")
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it("in a takes row: just the dashed line, no tab", () => {
+    render(<EmptyLineMarker marker={hiddenSpec()} selected={false} onSelect={() => {}} lineOnly />)
+    expect(screen.getByTestId("tl-line-marker-b-line")).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-line-marker-b-tab")).toBeNull()
   })
 })

@@ -103,3 +103,33 @@ describe("a line with too little room, in its own rows (AQU-2432, Nov 9)", () =>
     expect(screen.getByTestId("tl-card-b")).toBeInTheDocument()
   })
 })
+
+// AQU-2503 (Sam, Nov 9; drawing 6): a lead's marker where a hidden line lives,
+// its tab in this row, beside any room marker at the same seam.
+describe("the Lines row: where a hidden line lives (AQU-2503)", () => {
+  const hiddenAt = (cell: CellData, atPx: number) => ({ cell, atPx, tabLeftPx: atPx - LINE_MARKER_TAB_PX / 2, roomSec: 0, position: 2, kind: "hidden" as const })
+
+  it("draws its tab, and a click there offers Show cell", async () => {
+    const onShowHidden = vi.fn()
+    const h = bookLine("h", { takeMs: 4_000, hidden: true })
+    renderLane([bookLine("a", { takeMs: 5_000 }), bookLine("c", { takeMs: 6_000 })], { hiddenMarkers: [hiddenAt(h, 200)], onShowHidden })
+    const tab = screen.getByTestId("tl-line-marker-h-tab")
+    expect(tab).toHaveAttribute("data-kind", "hidden")
+    fireEvent.click(tab)
+    fireEvent.click(await screen.findByTestId("tl-line-marker-h-show"))
+    expect(onShowHidden).toHaveBeenCalledWith("h")
+  })
+
+  it("beside a room marker at the same seam, the tabs sit side by side", () => {
+    const h = bookLine("h", { takeMs: 4_000, hidden: true })
+    renderLane(book({ roomMs: 0 }), { hiddenMarkers: [hiddenAt(h, 200)] })
+    const room = screen.getByTestId("tl-line-marker-b")
+    const hidden = screen.getByTestId("tl-line-marker-h")
+    expect(parseFloat(hidden.style.left)).toBe(parseFloat(room.style.left) + LINE_MARKER_TAB_PX)
+  })
+
+  it("without them (a contributor, or a lead with Show hidden cells off) there is nothing", () => {
+    renderLane([bookLine("a", { takeMs: 5_000 }), bookLine("c", { takeMs: 6_000 })])
+    expect(document.querySelector('[data-kind="hidden"]')).toBeNull()
+  })
+})

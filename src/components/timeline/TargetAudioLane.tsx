@@ -54,7 +54,7 @@ import {
 } from "@/lib/timeline/lane-timing"
 import { clampMoveStart, movedTakePlace, pieceLeadInTakeSec, placeAfterRoomMove, type TakePlace } from "@/lib/timeline/take-place"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
-import { emptyLineMarkers, LINE_MARKER_TAB_PX } from "@/lib/timeline/line-markers"
+import { emptyLineMarkers, LINE_MARKER_TAB_PX, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import { EmptyLineMarker } from "./EmptyLineMarker"
 import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { canCutAt } from "@/lib/audio/cut-take"
@@ -217,6 +217,10 @@ export interface TargetAudioLaneProps {
    *  default; off on a track made a layer, whose takes are not laid end to
    *  end, so it has no seam to mark. */
   lineMarkers?: boolean
+  /** AQU-2503 (drawing 6): where hidden lines live, for a lead with "Show
+   *  hidden cells" on — drawn here as the dashed line only; the tab is the
+   *  Lines row's. */
+  hiddenMarkers?: readonly EmptyLineMarkerSpec[]
   /** AQU-646: stretches of film with no cell at all. The mic here creates the
    *  blank line first and then opens the recorder. */
   emptySpans?: readonly { startSec: number; endSec: number }[]
@@ -2058,6 +2062,7 @@ export function TargetAudioLane({
   validationRequirementAudio,
   emptyCells,
   lineMarkers: showLineMarkers = true,
+  hiddenMarkers,
   emptySpans,
   onAddLineAndRecord,
   projectId,
@@ -2431,6 +2436,16 @@ export function TargetAudioLane({
           onSelect={onSelect}
           // Over every take at rest (their paint order counts down from the
           // number of takes); a hovered, selected or dragged take is 1000 up.
+          zIndex={chips.length + 1}
+        />
+      ))}
+      {showLineMarkers && hiddenMarkers?.map((marker) => (
+        <EmptyLineMarker
+          key={`hidden-${marker.cell.id}`}
+          marker={marker}
+          selected={false}
+          onSelect={onSelect}
+          lineOnly
           zIndex={chips.length + 1}
         />
       ))}

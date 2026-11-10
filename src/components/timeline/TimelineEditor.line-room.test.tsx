@@ -78,3 +78,42 @@ describe("a book following its recordings: an unrecorded line's room (AQU-2432, 
     expect(onMoveTakeRooms).toHaveBeenCalledWith({ cellId: "c", audioId: takeId("c"), rooms: [{ cellId: "b", roomMs: 0 }], take: null })
   })
 })
+
+// AQU-2503 (Sam, Nov 9; drawing 6): the whole timeline with a hidden line. The
+// workspace never hands it the hidden line; for a lead with "Show hidden
+// cells" on it hands the hidden lines apart, and each is marked where it
+// lives — its tab in the Lines row only, its dashed line through the takes.
+describe("a hidden line on the whole timeline (AQU-2503)", () => {
+  beforeEach(() => localStorage.clear())
+  // Lines carry their place in the file (`sequenceIndex`), which the timeline
+  // lays a book out by.
+  const at = (c: CellData, sequenceIndex: number) => ({ ...c, sequenceIndex }) as CellData
+  const visible = () => [at(bookLine("a", { takeMs: 4_000 }), 1), at(bookLine("c", { takeMs: 4_000 }), 3)]
+  const hidden = () => ({ ...at(bookLine("b", { takeMs: 4_000 }), 2), hidden: true }) as CellData
+
+  it("is not there at all for anyone else: no card, no take, no marker; the next line closes up", () => {
+    renderBook(visible())
+    expect(screen.queryByTestId("tl-card-b")).toBeNull()
+    expect(screen.queryByTestId("tl-target-b")).toBeNull()
+    expect(screen.queryAllByTestId("tl-line-marker-b")).toHaveLength(0)
+    const a = screen.getByTestId("tl-target-a")
+    const perSec = px(a, "width") / 4
+    expect(px(screen.getByTestId("tl-target-c"), "left")).toBeCloseTo(4 * perSec, 0)
+  })
+
+  it("for a lead with Show hidden cells on: the tab in the Lines row, the dashed line in the takes row, at the seam", async () => {
+    const onShowHiddenLine = vi.fn()
+    renderBook(visible(), { hiddenLines: [hidden()], onShowHiddenLine })
+    const tabs = screen.getAllByTestId("tl-line-marker-b-tab")
+    expect(tabs).toHaveLength(1)
+    expect(within(screen.getByTestId("tl-target-lane")).queryByTestId("tl-line-marker-b-tab")).toBeNull()
+    expect(within(screen.getByTestId("tl-target-lane")).getByTestId("tl-line-marker-b-line")).toBeInTheDocument()
+    const a = screen.getByTestId("tl-target-a")
+    const perSec = px(a, "width") / 4
+    const marker = screen.getAllByTestId("tl-line-marker-b")[0]
+    expect(px(marker, "left") + px(marker, "width") / 2).toBeCloseTo(4 * perSec, 0)
+    fireEvent.click(tabs[0])
+    fireEvent.click(await screen.findByTestId("tl-line-marker-b-show"))
+    expect(onShowHiddenLine).toHaveBeenCalledWith("b")
+  })
+})

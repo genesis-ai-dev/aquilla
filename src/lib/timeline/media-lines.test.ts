@@ -2,7 +2,7 @@
 // everyone. These are the pieces of the workspace's one filter.
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
-import { textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
+import { leadHiddenLines, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
 
 const line = (id: string, hidden = false): CellData =>
   ({ id, fileId: "f1", original: id, translated: "", ...(hidden ? { hidden: true } : {}) }) as unknown as CellData
@@ -49,5 +49,22 @@ describe("timelineBarLines — the bottom strip's lines", () => {
     const plain = [line("a"), line("c"), line("d")]
     const chapter = [{ ...line("c") }]
     expect(timelineBarLines({ timelineCells: chapter, mergedLines: plain, plainLines: plain }).map((c) => c.id)).toEqual(["c"])
+  })
+})
+
+describe("leadHiddenLines — the lead's markers (drawing 6)", () => {
+  const lines = [line("a"), line("b", true), line("c")]
+
+  it("a contributor gets none, whatever the preference says", () => {
+    expect(leadHiddenLines({ showHidden: true, mayHide: false, lines })).toEqual([])
+    expect(leadHiddenLines({ showHidden: false, mayHide: false, lines })).toEqual([])
+  })
+
+  it("a lead with Show hidden cells off gets none", () => {
+    expect(leadHiddenLines({ showHidden: false, mayHide: true, lines })).toEqual([])
+  })
+
+  it("a lead with Show hidden cells on gets the hidden lines, and only those", () => {
+    expect(leadHiddenLines({ showHidden: true, mayHide: true, lines }).map((c) => c.id)).toEqual(["b"])
   })
 })

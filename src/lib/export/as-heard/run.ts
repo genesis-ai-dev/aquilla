@@ -46,8 +46,8 @@ export type AsHeardShape =
        *  each starting at 0:00. Absent: one file. */
       parts?: readonly { name: string; lineIds: ReadonlySet<string> }[]
       /** AQU-2488 (second review, Nov 9): a file of one voice is that
-       *  voice's recordings (By chapter): guarded only where its own sound
-       *  would pass full scale (`WriteContext.oneVoiceAsRecorded`). */
+       *  voice's recordings (By chapter): turned down whole only if it would
+       *  pass full scale (`WriteContext.oneVoiceAsRecorded`). */
       oneVoiceAsRecorded?: boolean
     }
   | ({ shape: "stems" } & StemOptions)

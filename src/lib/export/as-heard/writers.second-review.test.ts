@@ -83,20 +83,24 @@ describe("finding 4: a file loud from its very first sample is limited from that
     expect(one[0]).toBe(Math.round(Math.fround(0.3) * 32767))
   })
 
+  // AQU-2488 (Sam, Nov 10): a Clip is one voice: turned down whole, from
+  // its first sample, by the amount its row states.
   it("a Clip of a 0.9 take raised by 6 dB", async () => {
     const cells = [withTake(timedLine("a", 10, 11), { ms: 1000, gainDb: 6 })]
     const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
     const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.9 } })
     const out = await writeClips(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], as: "encoded" })
     const samples = await pcm16(out.entries[0].data)
-    const raised = 0.9 * 10 ** (6 / 20)
-    expect(loudest(samples.subarray(0, 600))).toBeLessThanOrEqual(heldTo(raised))
+    // 1.80 is 5.09 dB over full scale: turned down 5.1 dB, every sample alike.
+    const raised = Math.fround(Math.fround(0.9) * 10 ** (6 / 20))
+    expect([...new Set(samples)]).toEqual([quantisePcm16(Math.fround(raised * 10 ** (-5.1 / 20)))])
     expect(loudest(samples)).toBeLessThan(32767)
     expect(samples.length).toBe(RATE)
+    expect(out.rows[0].note).toBe("turned down 5.1 dB to fit")
   })
 })
 
-describe("finding 5: a stem, a one-voice chapter file and a raised Clip are the recordings unless their own sound would pass full scale", () => {
+describe("finding 5: a stem, a one-voice chapter file and a Clip are the recordings unless their own sound would pass full scale", () => {
   const io = (recordings: Parameters<typeof fakeAudio>[0]) => {
     const audio = fakeAudio(recordings)
     return { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
@@ -129,23 +133,25 @@ describe("finding 5: a stem, a one-voice chapter file and a raised Clip are the 
     expect((await pcm16(mix.entries[0].data))[RATE / 2]).toBeLessThan(31129)
   })
 
-  it("two overlapping loud takes in one stem are guarded from where they would pass full scale, and the list says so", async () => {
+  // AQU-2488 (Sam, Nov 10): turned down whole, by one amount, never clipped.
+  it("two overlapping loud takes in one stem: the whole stem is turned down by one amount, and the list says how much", async () => {
     const cells = [withTake(timedLine("a", 0, 2), { ms: 2000 }), withTake(timedLine("b", 1, 3), { ms: 2000 })]
     const recordings = { [rec("a")]: { sec: 2, level: 0.95 }, [rec("b")]: { sec: 2, level: 0.3 } }
     const result = await exportAudioByCharacter({ cells, settings: undefined, timing: "source", tracks: [MAIN], fileBase: "ep", langCode: "en", ...io(recordings) })
     const zip = await zipped(result.blob)
     const stem = await zip.wav("ep_en_NO_CHARACTER.wav")
-    // Before the overlap it is the recording, hot as it is.
-    expect(stem[RATE / 2]).toBe(31129)
-    // Where they sum to 1.25 it is held to Play's curve, never clipped.
+    // They sum to 1.25, 1.94 dB over full scale: everything is 2.0 dB down,
+    // before, during and after the overlap, so the balance is the recordings'.
+    const down = 10 ** (-2 / 20)
+    expect(stem[RATE / 2]).toBe(atLevel(Math.fround(0.95) * down))
+    expect(stem[Math.round(1.5 * RATE)]).toBe(atLevel(Math.fround(Math.fround(0.95) + Math.fround(0.3)) * down))
+    expect(stem[Math.round(2.5 * RATE)]).toBe(atLevel(Math.fround(0.3) * down))
     expect(loudest(stem)).toBeLessThan(32767)
-    expect(stem[Math.round(1.5 * RATE)]).toBeLessThanOrEqual(heldTo(1.25))
     expect(stem.length).toBe(3 * RATE)
-    // Every row in that stem says it was turned down, and from when.
-    // (AQU-2488, third review, Nov 10: and to when, here the stem's end.)
+    // Every row in that stem says by how much.
     const rows = (await zip.text("manifest.csv")).trim().split("\n").slice(1)
     expect(rows).toHaveLength(2)
-    for (const row of rows) expect(row).toMatch(/turned down from 00:00:00\.99\d to 00:00:0\d\.\d{3}, where its sound would pass full scale/)
+    for (const row of rows) expect(row).toMatch(/,turned down 2\.0 dB to fit$/)
   })
 
   it("a By chapter file of one voice is its recordings; one of two voices is guarded as the Mix is", async () => {

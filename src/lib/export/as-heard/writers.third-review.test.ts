@@ -7,12 +7,14 @@ import { describe, expect, it } from "vitest"
 import JSZip from "jszip"
 import type { CellData } from "@/hooks/useCells"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
+import { exportAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { MAX_ENTRY_PART_BYTES, cutMiddle } from "@/lib/export/safe-names"
 import { quantisePcm16 } from "@/lib/audio/wav-encode"
-import { MAIN, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
-import { limitedNote } from "./write"
-import { encodeAudioFile, exportFormatOf } from "./encode"
+import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
+import { turnedDownNote } from "./write"
+import { encodeAudioFile, exportFormatOf, turnDownDb } from "./encode"
+import { guardedLevel } from "./peak-guard"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 const bytes = (s: string) => new TextEncoder().encode(s).byteLength
@@ -196,21 +198,21 @@ async function pcm16(bytes: Uint8Array): Promise<Int16Array> {
   throw new Error("no data chunk")
 }
 
-describe("finding 5: a stem is turned down only around each moment it would pass full scale", () => {
+describe("Sam, Nov 10: a file of one voice that would pass full scale is turned down whole, by one amount its rows state", () => {
   const RATE = 48_000
 
-  it("the note names one stretch, two or three, or how many there were and the first", () => {
-    const at = (fromSec: number, toSec: number) => ({ fromSec, toSec })
-    expect(limitedNote({ first: [at(0.994, 2.5)], count: 1 })).toBe("turned down from 00:00:00.994 to 00:00:02.500, where its sound would pass full scale")
-    expect(limitedNote({ first: [at(1, 2), at(5, 6), at(9, 10)], count: 3 })).toBe(
-      "turned down from 00:00:01.000 to 00:00:02.000 and from 00:00:05.000 to 00:00:06.000 and from 00:00:09.000 to 00:00:10.000, where its sound would pass full scale",
-    )
-    expect(limitedNote({ first: [at(1, 2), at(5, 6), at(9, 10)], count: 12 })).toBe(
-      "turned down in 12 places where its sound would pass full scale, the first from 00:00:01.000 to 00:00:02.000",
-    )
+  it("the amount is in dB, rounded up to a tenth; the note says it", () => {
+    expect(turnDownDb(1)).toBe(0)
+    expect(turnDownDb(0.5)).toBe(0)
+    expect(turnDownDb(1.0000001)).toBe(0.1)
+    // 1.25 is 1.94 dB over: 2.0, and the loudest sample lands just under full scale.
+    expect(turnDownDb(1.25)).toBe(2)
+    expect(1.25 * 10 ** (-2 / 20)).toBeLessThanOrEqual(1)
+    expect(1.25 * 10 ** (-2 / 20)).toBeGreaterThan(10 ** (-0.1 / 20))
+    expect(turnedDownNote(1.2)).toBe("turned down 1.2 dB to fit")
   })
 
-  it("a narrator at 0.95 for 10 s, overlapped by a short line twice: the rest of the stem is the recording, and its rows name both stretches", async () => {
+  it("a narrator at 0.95 for 10 s, overlapped twice by a short line: the whole stem by one amount, so adding it back gives the recordings", async () => {
     const cells = [
       withTake(timedLine("a", 0, 10), { ms: 10_000 }),
       withTake(timedLine("b", 2, 2.05), { ms: 50 }),
@@ -223,17 +225,47 @@ describe("finding 5: a stem is turned down only around each moment it would pass
     })
     const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
     const stem = await pcm16(await zip.file("ep_en_NO_CHARACTER.wav")!.async("uint8array"))
-    const recorded = quantisePcm16(Math.fround(0.95))
-    // As recorded before the first overlap, between the two once let go, and
-    // after the second to the end: the reviewer's "two hours guard-ridden" is gone.
-    for (const sec of [1, 5, 6.5, 9.5, 9.999]) expect(stem[Math.round(sec * RATE)]).toBe(recorded)
-    // Turned down where the two sum past full scale.
-    expect(stem[Math.round(2.02 * RATE)]).toBeLessThan(recorded)
+    const down = 10 ** (-2 / 20)
+    // One amount everywhere: the narrator alone, and where the short line is over it.
+    const alone = quantisePcm16(Math.fround(Math.fround(0.95) * down))
+    for (const sec of [0, 1, 5, 6.5, 9.5, 9.999]) expect(stem[Math.round(sec * RATE)]).toBe(alone)
+    expect(stem[Math.round(2.02 * RATE)]).toBe(quantisePcm16(Math.fround(Math.fround(Math.fround(0.95) + Math.fround(0.3)) * down)))
+    // Adding the 2.0 dB back gives the recording, to the 16-bit step.
+    expect(Math.abs((stem[RATE] / 32767) * 10 ** (2 / 20) - 0.95)).toBeLessThan(2 / 32767)
     const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1)
     expect(rows).toHaveLength(3)
-    for (const row of rows) {
-      expect(row).toMatch(/"turned down from 00:00:01\.99\d to 00:00:0[2-4]\.\d{3} and from 00:00:06\.99\d to 00:00:0[7-9]\.\d{3}, where its sound would pass full scale"/)
-    }
+    for (const row of rows) expect(row.endsWith(",turned down 2.0 dB to fit")).toBe(true)
+  })
+
+  it("a stem whose loudest sample is exactly full scale is written as it is, and says nothing", async () => {
+    const cells = [withTake(timedLine("a", 0, 1), { ms: 1000 })]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 1 } })
+    const result = await exportAudioByCharacter({
+      cells, settings: undefined, projectId: "p1", langCode: "en", fileBase: "ep", timing: "source", tracks: [MAIN],
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    expect([...new Set(await pcm16(await zip.file("ep_en_NO_CHARACTER.wav")!.async("uint8array")))]).toEqual([32767])
+    expect(await zip.file("manifest.csv")!.async("string")).not.toMatch(/turned down/)
+  })
+
+  it("a one-voice chapter file is turned down the same way; a Mix of two voices is still guarded as Play is", async () => {
+    const cells = [
+      withTake(bookLine("v1", { context: "GEN 1:1", group: "GEN 1:1" }), { ms: 1000, gainDb: 6 }),
+      withTake(withTake(bookLine("v2", { context: "GEN 2:1", group: "GEN 2:1" }), { ms: 1000, gainDb: 6 }), { ms: 1000, slot: MUSIC.slot }),
+    ]
+    const audio = fakeAudio({ [rec("v1")]: { sec: 1, level: 0.6 }, [rec("v2")]: { sec: 1, level: 0.6 }, [rec("v2", MUSIC.slot)]: { sec: 1, level: 0.1 } })
+    const result = await exportAudioByChapter({ cells, timing: "recordings", tracks: [MAIN, MUSIC], projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    // 0.6 raised 6 dB is 1.197, 1.57 dB over: 1.6 dB down, every sample alike.
+    const one = await pcm16(await zip.file("GEN_1.wav")!.async("uint8array"))
+    expect([...new Set(one)]).toEqual([quantisePcm16(Math.fround(Math.fround(Math.fround(0.6) * 10 ** (6 / 20)) * 10 ** (-1.6 / 20)))])
+    // Two voices: through Play's guard, held under full scale, no note.
+    const two = await pcm16(await zip.file("GEN_2.wav")!.async("uint8array"))
+    expect(two[RATE / 2] / 32767).toBeCloseTo(guardedLevel(Math.fround(Math.fround(0.6) * 10 ** (6 / 20)) + Math.fround(0.1)), 3)
+    const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1)
+    expect(rows.filter((r) => r.startsWith("GEN_1.wav")).every((r) => r.endsWith(",turned down 1.6 dB to fit"))).toBe(true)
+    expect(rows.filter((r) => r.startsWith("GEN_2.wav")).some((r) => /turned down/.test(r))).toBe(false)
   })
 })
 
@@ -242,20 +274,21 @@ describe("finding 7 (and fourth review, finding 6): one damaged sample costs tha
   const tone = () => Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / RATE))
 
   /** The tone through the guard and the format module, in pieces. */
-  async function encoded(samples: Float32Array, limit: boolean | "over-full-scale"): Promise<{ bytes: Uint8Array; silenced: number }> {
+  async function encoded(samples: Float32Array, level: "guard" | "fit"): Promise<{ bytes: Uint8Array; silenced: number }> {
     let silenced = 0
-    const blob = await encodeAudioFile({ format: exportFormatOf(undefined), limit, onSilenced: (n) => (silenced += n) }, async (write) => {
+    const blob = await encodeAudioFile({ format: exportFormatOf(undefined), level, onSilenced: (n) => (silenced += n) }, async (write) => {
       for (let at = 0; at < samples.length; at += 4096) await write(samples.slice(at, at + 4096))
     })
     return { bytes: new Uint8Array(await blob.arrayBuffer()), silenced }
   }
 
   // AQU-2488 (Sam, Nov 10; fourth review, finding 6): a huge finite number is
-  // damage too, past 16 times full scale (+24 dBFS).
-  const kinds = { true: "Mix (always guarded)", "over-full-scale": "stem (one voice)", false: "Clip at its own level" } as const
-  for (const limit of [true, "over-full-scale", false] as const) {
+  // damage too, past 16 times full scale (+24 dBFS). In a file of one voice
+  // it does not decide how far the file is turned down: the tone fits.
+  const kinds = { guard: "Mix (always guarded)", fit: "file of one voice (turned down only if it would pass full scale)" } as const
+  for (const limit of ["guard", "fit"] as const) {
     for (const bad of [Infinity, -Infinity, NaN, 3.4e38, 1e6, 50, -17]) {
-      it(`${String(bad)} in a ${kinds[String(limit) as keyof typeof kinds]}: silenced, counted, and nothing around it touched`, async () => {
+      it(`${String(bad)} in a ${kinds[limit]}: silenced, counted, and nothing around it touched`, async () => {
         const damaged = tone()
         damaged[RATE / 2] = bad
         const clean = tone()

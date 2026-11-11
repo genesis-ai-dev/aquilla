@@ -220,7 +220,7 @@ describe("finding 10: every writer writes through the format module, in floating
 
   it("a Cancel in the middle of an encoder's write reaches the encoder", async () => {
     const controller = new AbortController()
-    const run = encodeAudioFile({ format: exportFormatOf(undefined), signal: controller.signal }, async (write) => {
+    const run = encodeAudioFile({ format: exportFormatOf(undefined), level: "guard", signal: controller.signal }, async (write) => {
       await write(new Float32Array(48000))
       controller.abort()
       await write(new Float32Array(48000))
@@ -260,9 +260,10 @@ describe("finding 5: loud passages are limited the way Play limits them, not har
     const io = { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
     const mix = await readWav((await writeMix(list, { io, tracks: [MAIN], name: "m" })).entries[0].data)
     expect(mix.samples[0][24000] / 32767).toBeCloseTo(playCurve(0.7 * 10 ** (6 / 20)), 2)
-    // The same take among Clips is limited the same way.
+    // AQU-2488 (Sam, Nov 10): the same take among Clips is one voice: turned
+    // down whole (1.40 is 2.90 dB over, so 3.0 dB), never clipped.
     const clip = await readWav((await writeClips(buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] }), { io: { ...io }, tracks: [MAIN], as: "encoded" })).entries[0].data)
-    expect(clip.samples[0][24000] / 32767).toBeCloseTo(playCurve(0.7 * 10 ** (6 / 20)), 2)
+    expect(clip.samples[0][24000] / 32767).toBeCloseTo(0.7 * 10 ** (6 / 20) * 10 ** (-3 / 20), 4)
   })
 
   it("a clip at its recorded level is written as recorded, however loud", async () => {

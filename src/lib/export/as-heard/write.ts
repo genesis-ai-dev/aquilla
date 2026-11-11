@@ -31,7 +31,7 @@ import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/trac
 // AQU-2488 / AQU-2489 (Nov 9): what each file is called, typed and titled,
 // from the format module's own description of its format.
 import { audioFileType } from "@/lib/export/audio-format"
-import { encodeAudioFile, exportFormatOf, type ExportFormat, type LimitedStretches } from "./encode"
+import { encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
 import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack, type ExportTiming } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
@@ -198,19 +198,12 @@ export function sharedLineNote(lineNumber: number): string {
   return `${sharedNote(lineNumber)} and it has no file of its own`
 }
 
-/** AQU-2488 (second review, Nov 9): the note on every row of a stem, a
- *  one-voice chapter file or a raised Clip that went through the peak guard
- *  because its own sound would pass full scale.
- *
- *  AQU-2488 (third review, Nov 10): the guard lets go after each such
- *  moment, so the note names each stretch it turned down, from where to
- *  where; with more than three, how many and the first. */
-export function limitedNote(limited: LimitedStretches): string {
-  const span = (st: LimitedStretches["first"][number]) => `from ${timecode(st.fromSec)} to ${timecode(st.toSec)}`
-  if (limited.count > limited.first.length) {
-    return `turned down in ${limited.count} places where its sound would pass full scale, the first ${span(limited.first[0])}`
-  }
-  return `turned down ${limited.first.map(span).join(" and ")}, where its sound would pass full scale`
+/** AQU-2488 (Sam, Nov 10): the note on every row of a file of one voice
+ *  that was turned down whole so it would not pass full scale: by how much
+ *  (./encode, `turnDownDb`), which a studio adds back to have the recordings
+ *  at their own level. */
+export function turnedDownNote(db: number): string {
+  return `turned down ${db.toFixed(1)} dB to fit`
 }
 
 /** Two notes on one row, in the order given. */
@@ -225,16 +218,16 @@ export function silencedNote(samples: number): string {
   return `${samples} damaged sample${samples === 1 ? " was" : "s were"} written as silence`
 }
 
-/** What the list's rows say about the files they are in: where the guard
- *  turned a file down, and how many damaged samples a file had silenced. */
+/** What the list's rows say about the files they are in: how far a file
+ *  was turned down, and how many damaged samples a file had silenced. */
 class FileNotes {
-  private readonly limited = new Map<string, LimitedStretches>()
+  private readonly turnedDown = new Map<string, number>()
   private readonly silenced = new Map<string, number>()
   /** Damaged samples written as silence, in every file. */
   silencedSamples = 0
 
-  limitedIn(file: string, limited: LimitedStretches): void {
-    this.limited.set(file, limited)
+  turnedDownIn(file: string, db: number): void {
+    this.turnedDown.set(file, db)
   }
 
   silencedIn(file: string, samples: number): void {
@@ -244,13 +237,13 @@ class FileNotes {
 
   /** Each row in such a file says so. */
   apply(rows: ManifestRow[]): ManifestRow[] {
-    if (this.limited.size === 0 && this.silenced.size === 0) return rows
+    if (this.turnedDown.size === 0 && this.silenced.size === 0) return rows
     return rows.map((r) => {
       if (!r.file) return r
-      const from = this.limited.get(r.file)
+      const db = this.turnedDown.get(r.file)
       const silenced = this.silenced.get(r.file)
-      if (from == null && silenced == null) return r
-      return { ...r, note: joinNotes(r.note, from != null ? limitedNote(from) : "", silenced != null ? silencedNote(silenced) : "") }
+      if (db == null && silenced == null) return r
+      return { ...r, note: joinNotes(r.note, db != null ? turnedDownNote(db) : "", silenced != null ? silencedNote(silenced) : "") }
     })
   }
 }
@@ -433,8 +426,8 @@ interface WriteContext {
    *  several writers write into one zip. */
   claim?: (name: string) => string
   /** AQU-2488 (second review, Nov 9): Mix only. A file that holds one voice
-   *  (By chapter's files) is that voice's recordings, like a stem: guarded
-   *  only where its own sound would pass full scale. Absent: guarded as Play
+   *  (By chapter's files) is that voice's recordings, like a stem: turned
+   *  down whole only if it would pass full scale. Absent: guarded as Play
    *  is, always. */
   oneVoiceAsRecorded?: boolean
 }
@@ -535,17 +528,16 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   if (list.clips.some((c) => !c.withheld)) {
     // AQU-2488 (review, Nov 9): through Play's peak guard, as Play's own mix
     // is, so a loud passage is limited, not clipped.
-    // AQU-2488 (second review, Nov 9): …except a file of one voice, asked
-    // for as its recordings (By chapter): that is guarded only where its own
-    // sound would pass full scale, and its rows say so.
-    const asRecorded = ctx.oneVoiceAsRecorded === true && voicesIn(list, ctx) <= 1
+    // AQU-2488 (second review, Nov 9; Sam, Nov 10): …except a file of one
+    // voice, asked for as its recordings (By chapter): that is its
+    // recordings, turned down whole only if it would pass full scale.
+    const oneVoice = ctx.oneVoiceAsRecorded === true && voicesIn(list, ctx) <= 1
     data = await encodeAudioFile(
       {
-        format, limit: asRecorded ? "over-full-scale" : true, signal: ctx.io.signal, codecs: ctx.codecs,
-        title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
-        ...(asRecorded ? { onLimited: (limited: LimitedStretches) => notes.limitedIn(name, limited) } : {}),
+        format, level: oneVoice ? "fit" : "guard", signal: ctx.io.signal, codecs: ctx.codecs,
+        title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n), onTurnedDown: (db) => notes.turnedDownIn(name, db),
       },
-      (write) => mixInto(toMixClips(list), total, store, write, { onClip: tick, signal: ctx.io.signal }),
+      (write, pass) => mixInto(toMixClips(list), total, store, write, { onClip: pass.first ? tick : undefined, keep: !pass.last, signal: ctx.io.signal }),
     )
   } else {
     list.clips.forEach(() => tick())
@@ -651,23 +643,17 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
       stem.clips.forEach(() => tick())
       continue
     }
-    // AQU-2488 (review, Nov 9): each stem through Play's peak guard, so an
-    // overlap or a raised take within it is limited, not clipped.
-    // AQU-2488 (second review, Nov 9): …only where its own sound would pass
-    // full scale. A stem is a voice's recordings, handed to a studio to mix:
-    // a take recorded hot (a narrator normalised to -0.3 dBFS) is no longer
-    // turned down when nothing is over it. Where something would pass full
-    // scale, the guard works from 6 ms before that moment, and every row of
-    // the stem says so. (Decided as the stem is written, in one pass: nothing
-    // is mixed twice or held whole.) AQU-2488 (third review, Nov 10): and it
-    // lets go again after each such moment, so the rest of the stem is the
-    // recordings bit for bit; the rows name each stretch turned down.
+    // AQU-2488 (second review, Nov 9; Sam, Nov 10): a stem is a voice's
+    // recordings, handed to a studio to mix, untouched. If its own sound
+    // would pass full scale (two of its takes over each other, a raised
+    // take), the whole stem is turned down by one amount, and every row of
+    // it says by how much.
     const data = await encodeAudioFile({
-      format, limit: "over-full-scale", onLimited: (limited) => notes.limitedIn(name, limited), signal: ctx.io.signal, codecs: ctx.codecs,
+      format, level: "fit", onTurnedDown: (db) => notes.turnedDownIn(name, db), signal: ctx.io.signal, codecs: ctx.codecs,
       title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
-    }, async (write) => {
+    }, async (write, pass) => {
       if (!ctx.closeUpSilence) {
-        await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
+        await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: pass.first ? tick : undefined, keep: !pass.last, signal: ctx.io.signal })
         return
       }
       // Each clip after the one before it, in the order they are heard.
@@ -682,8 +668,8 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
           placeOfClip.set(i, { startSec: at / TARGET_RATE, endSec: (at + have) / TARGET_RATE })
           at += have
         }
-        store.drop(i)
-        tick()
+        if (pass.last) store.drop(i)
+        if (pass.first) tick()
       }
     })
     // A stem none of whose recordings could be read is left out: nothing of
@@ -748,7 +734,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   }
 
   const clipOrder = list.clips.map((_c, i) => i)
-  const limitedClip = new Map<number, LimitedStretches>()
+  const turnedDownClip = new Map<number, number>()
   const silencedClip = new Map<number, number>()
   const notes = new FileNotes()
   for (const [i, clip] of list.clips.entries()) {
@@ -816,15 +802,12 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       // the export's format: the time stamp for a WAV, none for an M4A.
       const ready = await store.get(i)
       if (ready) {
-        // AQU-2488 (review, Nov 9): a take whose volume was raised goes
-        // through Play's peak guard; one at its recorded level (or turned
-        // down) cannot pass full scale and is written as recorded.
-        // AQU-2488 (second review, Nov 9): …and a raised one only where the
-        // raise takes it past full scale; its row says so.
+        // AQU-2488 (Sam, Nov 10): a take of one voice, as it plays: turned
+        // down whole only if it would pass full scale (a raised take); its
+        // row says by how much.
         data = await encodeAudioFile(
           {
-            format, stamp, limit: (clip.gainDb ?? 0) > 0 ? "over-full-scale" : false,
-            onLimited: (limited) => limitedClip.set(i, limited), signal: ctx.io.signal, codecs: ctx.codecs,
+            format, stamp, level: "fit", onTurnedDown: (db) => turnedDownClip.set(i, db), signal: ctx.io.signal, codecs: ctx.codecs,
             title: stem, onSilenced: (n) => silencedClip.set(i, n),
           },
           (write) => streamClip(ready, write, ctx.io.signal),
@@ -839,8 +822,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     if (data) {
       const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
       fileOfClip.set(i, name)
-      const limitedAt = limitedClip.get(i)
-      if (limitedAt != null) notes.limitedIn(name, limitedAt)
+      const db = turnedDownClip.get(i)
+      if (db != null) notes.turnedDownIn(name, db)
       const silenced = silencedClip.get(i)
       if (silenced != null) notes.silencedIn(name, silenced)
       entries.push({ name, data })

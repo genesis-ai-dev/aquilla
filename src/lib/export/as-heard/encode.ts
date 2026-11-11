@@ -166,34 +166,46 @@ export function withoutDamage(block: Float32Array): { block: Float32Array; damag
   return { block: out, damaged }
 }
 
-/** AQU-2488 (third review, Nov 10): where a file was turned down. */
-export interface LimitedStretches {
-  /** The first stretches, in seconds of the file, in order. */
-  first: { fromSec: number; toSec: number }[]
-  /** How many stretches in all. */
-  count: number
+/**
+ * AQU-2488 (Sam, Nov 10): A FILE OF ONE VOICE THAT WOULD PASS FULL SCALE IS
+ * TURNED DOWN WHOLE, by one amount, as Logic's "Overload Protection Only"
+ * does. The amount is in dB, rounded UP to a tenth, so it is exactly what the
+ * list says: a studio that adds it back has the recordings at their own
+ * level, every take in the same balance. Its loudest sample then lands at
+ * full scale or up to 0.1 dB under it. 0 when the file fits as it is.
+ */
+export function turnDownDb(peak: number): number {
+  if (!(peak > 1)) return 0
+  // (The slack keeps a float's rounding from adding a tenth.)
+  return Math.max(1, Math.ceil(200 * Math.log10(peak) - 1e-9)) / 10
+}
+
+/** AQU-2488 (Sam, Nov 10): which time a file's samples are handed over. A
+ *  file of one voice is handed over twice, first to find its loudest
+ *  sample, then to be written; any other file once. */
+export interface RenderPass {
+  /** The first time (count progress then). */
+  first: boolean
+  /** The last time (let go of each clip once it is written). */
+  last: boolean
 }
 
 export interface EncodeArgs {
   format: AudioFileFormat
   /** Where the file sits on the export's clock. WAV only: an M4A gets none. */
   stamp?: BroadcastStamp
-  /** AQU-2488 (review, Nov 9): put the file through Play's peak guard
-   *  (./peak-guard) on its way to the encoder.
-   *
-   *  AQU-2488 (second review, Nov 9): "over-full-scale" leaves the file as it
-   *  is unless its own sound would pass full scale: up to 6 ms before the
-   *  first sample that would, it is handed on bit for bit; from there the
-   *  guard works as for `true`. A stem, a one-voice chapter file and a raised
-   *  Clip are guarded this way; a Mix, as Play is, always. AQU-2488 (third
-   *  review, Nov 10): and once the gain is back at 1 after each such moment,
-   *  the file is handed on bit for bit again (./peak-guard, `armAbove`). */
-  limit?: boolean | "over-full-scale"
-  /** Told where the guard turned the file down, in seconds from its start,
-   *  when it did. AQU-2488 (third review, Nov 10): each stretch it turned
-   *  down, from where to where (the first few, and how many in all), now
-   *  that a guard working only above full scale lets go after each one. */
-  onLimited?: (limited: LimitedStretches) => void
+  /**
+   * AQU-2488 (Sam, Nov 10): how its level is kept under full scale.
+   *   "guard": through Play's peak guard (./peak-guard), as Play's own mix
+   *            is. A Mix.
+   *   "fit":   the recordings, untouched, unless the file would pass full
+   *            scale; then the whole file is turned down by `turnDownDb` of
+   *            its loudest sample (`onTurnedDown`). A file of one voice: a
+   *            stem, a one-voice chapter file, a Clip.
+   */
+  level: "guard" | "fit"
+  /** Told how far a "fit" file was turned down, in dB, when it was. */
+  onTurnedDown?: (db: number) => void
   /** AQU-2488 / AQU-2489 (Nov 9): the file's own name, as the person sees
    *  it, for a format that can carry a title (an MP3's ID3 tag). */
   title?: string
@@ -208,14 +220,30 @@ export interface EncodeArgs {
 /**
  * Write one file. `render` hands the file's samples (48 kHz mono floats, any
  * size of piece) to `write`, awaiting each; nothing is kept here but the piece
- * in hand.
+ * in hand. A "fit" file's `render` is run twice (`RenderPass`), and hands over
+ * the same samples both times.
  */
 export async function encodeAudioFile(
   args: EncodeArgs,
-  render: (write: (chunk: Float32Array) => Promise<void>) => Promise<void>,
+  render: (write: (chunk: Float32Array) => Promise<void>, pass: RenderPass) => Promise<void>,
 ): Promise<Blob> {
   const { format, signal } = args
   if (signal?.aborted) throw abortReason(signal)
+  // A file of one voice: its loudest sample first, damage left out.
+  let turnedDownDb = 0
+  if (args.level === "fit") {
+    let peak = 0
+    await render(async (chunk) => {
+      if (signal?.aborted) throw abortReason(signal)
+      const { block } = withoutDamage(chunk)
+      for (let i = 0; i < block.length; i++) {
+        const v = block[i] < 0 ? -block[i] : block[i]
+        if (v > peak) peak = v
+      }
+    }, { first: true, last: false })
+    turnedDownDb = turnDownDb(peak)
+  }
+  const scale = 10 ** (-turnedDownDb / 20)
   const sink = silenceSharingSink()
   const encoder = await openAudioEncoder(format, sink, {
     ...(format.container === "wav" && args.stamp ? { broadcastStamp: args.stamp } : {}),
@@ -226,26 +254,22 @@ export async function encodeAudioFile(
   // the middle of a long write.
   const onAbort = (): void => encoder.abort()
   signal?.addEventListener("abort", onAbort)
-  const guard = args.limit ? new PeakGuard(TARGET_RATE, args.limit === "over-full-scale" ? { armAbove: 1 } : {}) : null
+  const guard = args.level === "guard" ? new PeakGuard(TARGET_RATE) : null
   let damaged = 0
   try {
     await render(async (chunk) => {
       if (signal?.aborted) throw abortReason(signal)
       const clean = withoutDamage(chunk)
       damaged += clean.damaged
-      const out = guard ? guard.process(clean.block) : clean.block
+      const block = scale === 1 ? clean.block : clean.block.map((v) => v * scale)
+      const out = guard ? guard.process(block) : block
       if (out.length > 0) await encoder.write([out])
-    })
+    }, { first: args.level !== "fit", last: true })
     if (signal?.aborted) throw abortReason(signal)
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
     const result = await encoder.close()
-    if (guard && guard.stretchCount > 0) {
-      args.onLimited?.({
-        first: guard.stretches.map((st) => ({ fromSec: st.from / TARGET_RATE, toSec: st.to / TARGET_RATE })),
-        count: guard.stretchCount,
-      })
-    }
+    if (turnedDownDb > 0) args.onTurnedDown?.(turnedDownDb)
     if (damaged + result.silencedSamples > 0) args.onSilenced?.(damaged + result.silencedSamples)
   } catch (err) {
     encoder.abort()

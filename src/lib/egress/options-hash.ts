@@ -18,8 +18,11 @@ import type { EgressOptions } from "./types"
  * they would pass full scale, a file loud from its first sample is no longer
  * clipped, a Clips list has one row per file (also_lines, shared-lines.csv),
  * and two files that share a name get a folder each.
+ * v5 — AQU-2488 (Sam, Nov 10): every manifest.csv has one clock (its four
+ * source_* columns are gone), and a file of one voice that would pass full
+ * scale is turned down whole, by one amount its rows state.
  */
-export const EGRESS_ENGINE_VERSION = 4
+export const EGRESS_ENGINE_VERSION = 5
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource)

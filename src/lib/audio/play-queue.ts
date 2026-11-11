@@ -26,7 +26,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
-import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
+import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
@@ -772,7 +772,8 @@ function seatKeptForNextTake(): number {
   if (progPrefetch || progIndex < 0) return 0
   // AQU-2501 (review 2, Nov 9): that player started early, in the pool already.
   if (overlayPool.some((e) => e.ahead)) return 0
-  return progNextTake() ? 1 : 0
+  // AQU-2501 (stage 1): and none for a take memory holds: it needs no player.
+  return progNextTakeOnPlayer() ? 1 : 0
 }
 
 /**
@@ -1926,9 +1927,11 @@ function progEnsureClock(sec: number, aheadSec = SCHEDULE_AHEAD_SEC): void {
 // is much the same every time in one browser (./player-start-delay, measured
 // as the run goes). So every player the clock will need at a known moment is
 // made ready ahead and told to play that long BEFORE its moment, and sounds on
-// it: the next line's own take on a player (one not on the device or not
-// decoded, one memory cannot hold, any speed but 1×) and the original under
-// the next line, on a second player of its own (`progSpare`). Nothing waits
+// it: the next line's own take on a player (AQU-2501, stage 1: only one memory
+// cannot hold — any speed but 1×, a clip that is not one of the app's, a long
+// one in a format memory cannot cut — since every other take plays from
+// memory) and the original under the next line, on a second player of its own
+// (`progSpare`). Nothing waits
 // for them. Where one really is late beyond PROG_TOLERANCE_SEC all the same
 // (a cold stream), the clock still follows it for that line, so takes never
 // overlap: that is now a few ms of jitter, not the whole start delay.
@@ -5178,9 +5181,11 @@ function executeFire(
     try {
       // AQU-2432: a split take's tail plays from its joined copy, the clock
       // its window is on.
+      // AQU-2501 (stage 1): not in memory by its moment — a download for
+      // memory on its way is taken if landed, else dropped (progCueTarget).
       resolved = plan.joinPieces
         ? await resolveJoinedSrc(plan.url, plan.joinPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(plan.url, ctx.projectId, cell.fileId, ctx.session, cell)
+        : await resolveAudioSrc(plan.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true, waitMs: 0 })
     } catch (e) {
       removeOverlayEntry(entry)
       // SUB-53: in audio-first this dub may have been the one clocking its
@@ -5280,7 +5285,9 @@ async function prepareDubClip(
 // however long, cut or whole, on the device or not — a cut take's pieces each
 // from the recording at their place (no joined copy), a recording over a
 // minute a window at a time, one not on the device fetched shortly before its
-// line.
+// line. A player is made ready ahead only for a take memory cannot hold
+// (`memoryHolds`); the early starts and the waiting rules for players are
+// still here, and are no longer reached for a take in memory.
 //
 // What stays on players, and why:
 //   - the source recording and the film, which are the masters, not the pool;
@@ -5385,6 +5392,20 @@ function memorySoundFor(plan: MemoryPlan, cell: CellData): MemorySound | null {
   // iPad after a phone call): "not ready", so nothing goes silent or late.
   if (!sound || !memoryPlaybackReady()) return null
   return sound
+}
+
+/**
+ * AQU-2501 (stage 1): will this clip play from memory — in memory now, or
+ * memory can hold it and it is on its way? Then no player is made ready for
+ * it ahead: the made-ready players, their early starts and their download
+ * race are for the clips memory cannot hold (another speed, a clip that is not
+ * one of the app's, one the browser will not decode, past the budget).
+ */
+function memoryHolds(plan: MemoryPlan, cell: CellData): boolean {
+  if ((progress.rate || 1) !== 1) return false
+  const clip = memoryClipFor(plan, cell)
+  if (!clip || !peekOutputContext()) return false
+  return memoryMayHold(clip.key, { ext: clip.ext, durationSec: clip.durationSec, ranged: !clip.swappable })
 }
 
 /** Decode this clip into memory ahead of its turn, if it qualifies. */
@@ -5666,9 +5687,10 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   // (progPrefetchNext); only a layer is made ready here (AQU-2252).
   if (timingMode === "audioFirst" && !next.layer) return
   // AQU-2471: a short clip is decoded into memory instead, and once it is
-  // there it needs no player made ready for it.
+  // there it needs no player made ready for it. AQU-2501 (stage 1): nor while
+  // it is on its way — a player is made ready only for a clip memory cannot hold.
   decodeAhead(next, cell, ctx)
-  if (memorySoundFor(next, cell)) return
+  if (memoryHolds(next, cell)) return
   const key = stashKey(next.cellId, next.slot, next.audioId)
   const had = dubStash.get(key)
   if (had && had.stopAtClipSec === next.stopAtClipSec) {
@@ -6276,13 +6298,24 @@ function progNextTake(): { slot: ProgrammeSlot; cell: CellData; target: TargetAu
   return slot && cell && target ? { slot, cell, target } : null
 }
 
+/** The next line's own take, when it is one memory cannot hold — the only
+ *  kind a player is made ready for ahead (AQU-2501, stage 1). */
+function progNextTakeOnPlayer(): ReturnType<typeof progNextTake> {
+  const next = progNextTake()
+  if (!next?.slot.targetWindow) return next
+  return memoryHolds(progOwnPlan(next.slot, next.target, next.slot.targetWindow.start), next.cell) ? null : next
+}
+
 /** Stock the stash with the NEXT playable verse's dub (no-op when it already
- *  holds it, or when the next verse has none). */
+ *  holds it, or when the next verse has none). AQU-2501 (stage 1): only for a
+ *  take memory cannot hold. One memory holds is decoded ahead (in memory, or
+ *  on its way) and starts on its sample from there; no player races it for
+ *  its bytes, and none is started early for it. */
 function progPrefetchNext(): void {
   if (timingMode !== "audioFirst") return
   const ctx = activeContext
   if (!ctx || !programme) return
-  const nextTake = progNextTake()
+  const nextTake = progNextTakeOnPlayer()
   if (!nextTake) {
     disposeProgPrefetch()
     return
@@ -6484,9 +6517,13 @@ function progCueTarget(
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
+      // AQU-2501 (stage 1): a take memory holds that is not in memory by its
+      // moment plays on a player, as before — and its download for memory, if
+      // one is on its way, is taken if it has landed and dropped if not, so it
+      // is downloaded once (the rule for a clip due now: `resolveAudioSrc`).
       resolved = slot.targetPieces
         ? await resolveJoinedSrc(target.url, slot.targetPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell)
+        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true, waitMs: 0 })
     } catch (e) {
       removeOverlayEntry(entry)
       // Routes to the gate while pending; the caught error rides along so a

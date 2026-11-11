@@ -1578,8 +1578,13 @@ function progLeaveOutOwnTake(cellId: string): void {
  */
 const progLayersHeardOut = new Set<string>()
 let progLayerTimer: ReturnType<typeof setTimeout> | null = null
-/** A timer this close to a layer's start fires it (DUE_EARLY_SEC's twin). */
-const LAYER_EARLY_SEC = 0.012
+/**
+ * A timer that wakes this close to its moment is at it — a clock read can
+ * trail the timer that was aimed at it. One figure for both timings: a layer's
+ * start or a line's end following the recordings, a take's start following
+ * the source (the master's clock).
+ */
+const TIMER_SLACK_SEC = 0.012
 
 const layerKey = (l: { cellId: string; slot: string; audioId: string }) => overlayPieceKey(l.cellId, l.slot, l.audioId)
 
@@ -2084,7 +2089,7 @@ function progLayersSync(atSec: number): void {
   if (timingMode !== "audioFirst" || !programme || !activeContext || !Number.isFinite(atSec)) return
   const playing = progLayersMayPlay()
   const due = new Map<string, ProgLayerRef>()
-  for (const l of layersDueAt(progLayers, atSec, LAYER_EARLY_SEC)) due.set(layerKey(l), l)
+  for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) due.set(layerKey(l), l)
   // (Review, Nov 9): one pushed out while heard and since over, or moved, is forgotten.
   for (const key of [...progLayersHeardOut]) if (!due.has(key)) progLayersHeardOut.delete(key)
   for (const entry of [...overlayPool]) {
@@ -2238,28 +2243,10 @@ function progLayerInThisLine(l: ProgLayerRef): boolean {
   if (!progClock) return false
   const next = progNextPlayable(progIndex + 1)
   const nextSlot = next >= 0 ? programme?.slots[next] : null
-  if (!nextSlot || Math.abs(nextSlot.startSec - endSec) >= 0.001 || l.startSec >= nextSlot.startSec + nextSlot.slotLenSec - 0.001) return false
-  // (Review, Nov 9, findings 2, 6 and 9): …only where that line itself starts
-  // on the clock. A player of its own that is only started at the line change
-  // sounds a moment late, and the clock waits for it; so does a take on
-  // another track due with it.
-  return progLineStartsOnTheClock(slot, nextSlot)
-}
-
-/** Does `next`, opening as `from` ends, open with nothing to wait for — so a
- *  layer due as it opens can be handed to the mixer ahead, on its sample?
- *  (Review 2, Nov 9): yes when its original runs straight on or its other
- *  player is ready at its piece (or it is muted, which nothing waits for), and
- *  its own take is in memory. (Stage 3: a take memory cannot hold is on a
- *  player, opened with its line: a layer due then comes in with that line.) */
-function progLineStartsOnTheClock(from: ProgrammeSlot, next: ProgrammeSlot): boolean {
-  const spareReady = progSpare?.cellId === next.cellId && progSpare.el.readyState >= 1
-  if (next.sourceWindow && next.sourceLenSec > 0 && audibility.source && !progPiecesRunOn(from, next) && !spareReady) return false
-  if (!next.targetWindow || progTakeAfterLine(next) || (next.targetLeadSec ?? 0) > 0) return true
-  const cell = activeContext?.cells.find((c) => c.id === next.cellId)
-  const take = cell ? progTargetFor(cell) : null
-  if (!cell || !take) return true
-  return memorySoundFor(progOwnPlan(next, take, next.targetWindow.start), cell) != null
+  // (Stage 3): every line ends on the clock; if that line holds as it opens,
+  // the hold lets go of what was handed over for it, unheard, and it comes in
+  // after the hold.
+  return Boolean(nextSlot && Math.abs(nextSlot.startSec - endSec) < 0.001 && l.startSec < nextSlot.startSec + nextSlot.slotLenSec - 0.001)
 }
 
 /** AQU-2471: is the layer `key` still placed at `startSec` in the programme? */
@@ -2278,19 +2265,18 @@ function progLayerInPool(l: ProgLayerRef): boolean {
   return overlayPool.some((e) => e.layer && Math.abs(e.layer.startSec - l.startSec) <= 0.001 && layerKey(e) === key)
 }
 
-/** The next layers to start, made and loaded ahead of their turn (the same
- *  stash dubbing keeps a line's next takes in); every other let go.
- *  AQU-2471: every short one starting in the next few seconds is decoded into
- *  memory instead, and needs no player made ready once it is there. */
+/** The next layers to start, decoded into memory ahead of their turn — every
+ *  one starting in the next DECODE_AHEAD_SEC (AQU-2471). (AQU-2501, stage 3:
+ *  one memory cannot hold gets no player made ready ahead either: like a line's
+ *  own take on a player, it starts when its player starts.) */
 function progStockLayers(atSec: number): void {
   const ctx = activeContext
   if (!ctx) return
   // AQU-2501: and the lines' own takes, so each plays from memory on its sample.
   progDecodeOwnTakesAhead(atSec)
   progFetchAhead(atSec, ctx) // AQU-2501 (stage 2): and further on, downloaded
-  const wanted = new Set<string>()
   const { layers } = progLayers
-  const from = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC)
+  const from = layerIndexAfter(progLayers, atSec + TIMER_SLACK_SEC)
   for (let i = from; i < layers.length && layers[i].startSec <= atSec + DECODE_AHEAD_SEC; i++) {
     // AQU-2432 + AQU-2471 (review, Nov 9): never a take's tail — it is its
     // line's own take, already sounding on its player when it is due, so its
@@ -2298,20 +2284,6 @@ function progStockLayers(atSec: number): void {
     if (layers[i].tail) continue
     if (!progLeftOut.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx, layers[i].startSec)
   }
-  for (let i = from, n = 0; i < layers.length && n < STOCK_AHEAD; i++) {
-    const l = layers[i]
-    // AQU-2432: a take's tail is its line's own take ringing on — already
-    // playing when it is due, unless a jump lands in it.
-    if (progLeftOut.has(layerKey(l)) || l.tail) continue
-    n++
-    if (memorySoundFor(layerFire(l, 0), l.cell)) continue
-    wanted.add(stashKey(l.cellId, l.slot, l.audioId))
-    stockDub({
-      cellId: l.cellId, slot: l.slot, audioId: l.audioId, url: l.url,
-      startAtClipSec: l.window.start, stopAtClipSec: l.window.end, dueSec: l.startSec, layer: true,
-    }, l.cell, ctx)
-  }
-  for (const key of [...dubStash.keys()]) if (!wanted.has(key)) disposeStashed(key)
 }
 
 /** Aim a timer at the next layer's start, so it sounds then and not on the
@@ -2323,7 +2295,7 @@ function progAimLayerTimer(atSec: number): void {
   if (!progLayersMayPlay()) return
   const { layers } = progLayers
   let next: ProgLayerRef | undefined
-  for (let i = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC); i < layers.length && !next; i++) {
+  for (let i = layerIndexAfter(progLayers, atSec + TIMER_SLACK_SEC); i < layers.length && !next; i++) {
     if (!progLeftOut.has(layerKey(layers[i])) && !layers[i].tail && !progLayerInPool(layers[i])) next = layers[i]
   }
   if (!next) return
@@ -2353,8 +2325,8 @@ function progAimLayerTimer(atSec: number): void {
  *  clock, handed to the mixer now to start on its own sample. */
 function progScheduleMemoryLayers(liveSec: number): void {
   const { layers } = progLayers
-  const until = liveSec + MEMORY_LEAD_SEC + LAYER_EARLY_SEC
-  for (let i = layerIndexAfter(progLayers, liveSec + LAYER_EARLY_SEC); i < layers.length && layers[i].startSec <= until; i++) {
+  const until = liveSec + MEMORY_LEAD_SEC + TIMER_SLACK_SEC
+  for (let i = layerIndexAfter(progLayers, liveSec + TIMER_SLACK_SEC); i < layers.length && layers[i].startSec <= until; i++) {
     const l = layers[i]
     // AQU-2432 + AQU-2471 (review, Nov 9): a take's tail is never handed to
     // the mixer ahead: its line's own player rings on into it (`progRingOn`),
@@ -2844,7 +2816,7 @@ function progClockNeed(cellId: string): HoldNeed | null {
  *  can hold and does not yet: each is fetched, and the moment waits for it. */
 function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
   const out: HoldNeed[] = []
-  for (const l of layersDueAt(progLayers, atSec, LAYER_EARLY_SEC)) {
+  for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) {
     // (The muted rule): a take on a muted track holds nothing.
     if (l.tail || progLeftOut.has(layerKey(l)) || !slotAudible(audibility, l.slot)) continue
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
@@ -3259,7 +3231,7 @@ function progRingOn(slot: ProgrammeSlot, entry: OverlayEntry, atSec: number): bo
   // programme's clock when it has one.
   const rate = progress.rate || 1
   const leftSec = (lineEndSec - atSec) / rate
-  if (leftSec > LAYER_EARLY_SEC) {
+  if (leftSec > TIMER_SLACK_SEC) {
     if (progRingOnTimer == null && leftSec < (PROG_ENDSTOP_MS * 1.5) / 1000) {
       progRingOnTimer = setTimeout(() => {
         progRingOnTimer = null
@@ -6131,12 +6103,12 @@ function scheduleMemoryAhead(): void {
   const keep: typeof memoryAhead = []
   for (const m of memoryAhead) {
     const leadSec = m.dueSec - clock.sec
-    if (leadSec > MEMORY_LEAD_SEC + DUE_EARLY_SEC) {
+    if (leadSec > MEMORY_LEAD_SEC + TIMER_SLACK_SEC) {
       keep.push(m)
       continue
     }
     // Already gone by: its own tick fires it, joined late, as it always did.
-    if (leadSec < -DUE_EARLY_SEC) continue
+    if (leadSec < -TIMER_SLACK_SEC) continue
     if (sounding.has(overlayPieceKey(m.plan.cellId, m.plan.slot, m.plan.audioId))) continue
     // AQU-2501 (stage 2): not ready a moment before its moment: the master
     // holds here, and it comes in on its moment when the master plays on.
@@ -6176,8 +6148,6 @@ interface DubStock {
   startAtClipSec: number
   stopAtClipSec: number | null
   dueSec?: number
-  /** AQU-2252: a layer made ready ahead of its turn, following the recordings. */
-  layer?: true
 }
 
 function stockNextPiece(plan: Extract<TargetOverlayPlan, { kind: "fire" }>, cell: CellData, ctx: PlayContext): void {
@@ -6186,9 +6156,9 @@ function stockNextPiece(plan: Extract<TargetOverlayPlan, { kind: "fire" }>, cell
 
 /** Resolve, make and load one dub's player, parked at its start, in the stash. */
 function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
-  // Following the recordings a line's own take is never made ready on a
-  // player ahead (stage 3); only a layer is (AQU-2252).
-  if (timingMode === "audioFirst" && !next.layer) return
+  // Following the recordings no player is made ready ahead (stage 3): a take
+  // memory cannot hold starts when its player starts.
+  if (timingMode === "audioFirst") return
   // AQU-2471: a short clip is decoded into memory instead, and once it is
   // there it needs no player made ready for it. AQU-2501 (stage 1): nor while
   // it is on its way — a player is made ready only for a clip memory cannot hold.
@@ -6402,8 +6372,6 @@ function replanUpcomingDubs(atSec: number | null, opts?: TargetOverlayOptions): 
 // the soonest made-ready take's start fires it then. Each tick re-aims it from
 // the live clock; a pause, a jump or a stop drops it.
 
-/** A timer this close to a take's start fires it (a clock read can trail the timer). */
-const DUE_EARLY_SEC = 0.012
 /** A picture's clock not heard from for this long is not running on: a stalled
  *  film must not have its dubs fired on by a guess. Its ticks are ~4Hz. */
 const EXTERNAL_TICK_STALE_MS = 600
@@ -6472,7 +6440,7 @@ function fireDueAt(dueSec: number): void {
   const clock = liveDubClock()
   const ctx = activeContext
   if (!clock || !ctx) return
-  if (dueSec - clock.sec > DUE_EARLY_SEC) {
+  if (dueSec - clock.sec > TIMER_SLACK_SEC) {
     aimDueTimer() // woke early against the live clock: aim again
     return
   }

@@ -84,10 +84,12 @@ class StubSource {
   onended: (() => void) | null = null
   started: { when: number; offset: number; duration: number } | null = null
   stopped = false
+  /** (Stage 3): where on the audio clock it was told to stop. */
+  stopsAt: number | null = null
   playbackRate = { value: 1 }
   constructor() { StubSource.all.push(this) }
   start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
-  stop() { this.stopped = true }
+  stop(when?: number) { this.stopped = true; this.stopsAt ??= when ?? ctx.currentTime }
   connect() {}
   disconnect() {}
   /** It played to the end of what it was given. */
@@ -354,9 +356,10 @@ describe("following the recordings, a clip on another track near a line change (
 
   // AQU-2501 (stage 3): line 2's own take is on a player, opened with its line
   // (nothing is started early, and no player is made ready ahead), so its
-  // line holds a moment while that player loads. An effect at its start comes
-  // in from memory as the line opens, on the clock: once, from its start, and
-  // never stopped and started again.
+  // line holds a moment while that player loads. An effect at its start,
+  // handed to the mixer ahead for its moment, is let go unheard by that hold
+  // and comes in after it, from memory, on the clock: heard once, from its
+  // start, and never stopped and started again.
   it("an effect at the start of a line whose own take is on a player: it comes in from memory as its line opens, on the clock, once, from its start", async () => {
     startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 0)]), 0)
     await settle()
@@ -365,14 +368,16 @@ describe("following the recordings, a clip on another track near a line change (
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    const made = everFor("b2")
+    /** The sources of it that sounded (not let go before their start). */
+    const heard = () => everFor("b2").filter((x) => x.stopsAt == null || x.stopsAt > x.started!.when)
+    const made = heard()
     expect(made).toHaveLength(1)
     expect(made[0].started!.offset).toBe(0)
     expect(made[0].started!.when).toBeGreaterThanOrEqual(ctx.currentTime)
     ctx.currentTime += 0.3
     el("b2").tick(0.3) // line 2 is 0.3 s in
     await beat()
-    expect(everFor("b2")).toHaveLength(1)
+    expect(heard()).toHaveLength(1)
     expect(made[0].stopped).toBe(false)
   })
 })

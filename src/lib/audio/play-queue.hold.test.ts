@@ -1125,19 +1125,26 @@ describe("following the source, the master holds — the source recording, or th
         await run(0.05)
       }
       expect(hold).not.toHaveBeenCalled()
-      // Held a moment (the hand-over's lead) before b's take is due at 13 s.
-      for (let t = 12.85; t < 13.05; t += 0.01) {
+      // Held a moment (the hand-over's lead) before b's take is due at 13 s —
+      // and a held film stops: its clock no longer moves.
+      let t = 12.85
+      for (; t < 13.05 && !hold.mock.calls.some((c) => c[0] === true); t += 0.01) {
         tickExternalDubs(t)
         await run(0.01)
       }
       expect(hold).toHaveBeenCalledWith(true)
+      expect(t).toBeLessThan(13)
+      await run(0.5)
       expect(sourcesOf("b")).toEqual([])
       release("b")
       await settle()
       await run(0.1)
       expect(hold).toHaveBeenLastCalledWith(false, true)
-      tickExternalDubs(13.01)
-      await run(0.05)
+      // The film plays on from where it stopped: b comes in on its moment, once.
+      for (; t < 13.3; t += 0.01) {
+        tickExternalDubs(t)
+        await run(0.01)
+      }
       expect(sourcesOf("b")).toHaveLength(1)
       expect(FakeAudio.instances.filter((a) => a.line === "b")).toEqual([])
     } finally {

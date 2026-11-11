@@ -455,15 +455,19 @@ describe("a context that is waking is given a moment before a player goes straig
 
 describe("with the context asleep and unable to wake, the master is heard too (review finding 2)", () => {
   const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
-  /** A section of an imported source recording (its bytes on the device) with its take. */
-  function section(id: string, start: number, end: number): CellData {
+  /** A section of an imported source recording (its bytes on the device) with its take.
+   *  (AQU-2501, stage 2 review, finding 9: a take memory can hold is waited for at
+   *  Play while the clock sleeps, as following the recordings is; these are about
+   *  the master's own player, so their takes are clips memory cannot hold — not
+   *  the app's — which play on players as before; `app`: one of the app's.) */
+  function section(id: string, start: number, end: number, app = false): CellData {
     const audioId = `audio-${id}-1700000000-take`
     lengths.set(audioId, 2)
     return {
       id, fileId: "f1", original: "", translated: "", medium: "media", startTime: start, endTime: end,
       selectedAudioId: `${audioId}.wav`,
       attachments: {
-        [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: 2000 },
+        [`${audioId}.wav`]: { type: "audio", url: app ? `frontier-audio://${audioId}.wav` : `https://audio.test/${audioId}.wav`, durationMs: 2000 },
         [SOURCE_ID]: { type: "audio", url: `frontier-audio://${SOURCE_ID}` },
       },
     } as unknown as CellData
@@ -575,7 +579,7 @@ describe("with the context asleep and unable to wake, the master is heard too (r
 
   it("following the source, the master made again keeps the clock: the playhead runs with it, and the next take fires off it", async () => {
     ctx.state = "running"
-    startQueueAtTime(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 4, { play: false })
+    startQueueAtTime(ctxFor([section("s1", 0, 5, true), section("s2", 5, 10, true)]), 4, { play: false })
     await waitOut()
     const was = master()
     ctx.state = "suspended"

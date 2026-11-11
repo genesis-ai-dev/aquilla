@@ -5469,7 +5469,7 @@ function executeFire(
   // not ready at its moment — not in memory, or the audio clock asleep —
   // holds the master; it never gets a cold player, or a silent start.
   if (dubMustHold(plan)) {
-    dubHoldFor(plan)
+    dubHoldFor(plan, opts?.aheadOfSec == null)
     return
   }
   const sound = memorySoundFor(plan, cell)
@@ -6215,6 +6215,10 @@ function handMemoryToPlayer(entry: OverlayEntry): void {
  *  yet, or the audio clock asleep. Null: not held. */
 interface DubHold {
   plans: FirePlan[]
+  /** (Stage 2 review, finding 9): the plans held at their own moment (a fire
+   *  due now: at Play, after a seek, at a tick) — fired from memory when the
+   *  hold ends; the rest come in through the hand-over ahead (`memoryAhead`). */
+  now: Set<FirePlan>
   /** (Stage 2 review, finding 6): does the person mean the master to play?
    *  A Pause during the hold sticks (false); a Play resumes into it (true). */
   wantPlay: boolean
@@ -6237,11 +6241,25 @@ function dubReady(plan: FirePlan): boolean {
   return memorySoundFor(plan, cell) != null && memoryPlaybackReady()
 }
 
-/** Should this fire hold the master rather than play late or on a player? */
+/** Should this fire hold the master rather than play late or on a player?
+ *  (Stage 2 review, finding 9): whatever the master is doing — playing,
+ *  about to start, or paused (a hold then waits for the person's Play). It
+ *  used to hold only a master already playing, so the take due at Play or
+ *  just after a seek started on a cold player. */
 function dubMustHold(plan: FirePlan): boolean {
   if (timingMode === "audioFirst" || plan.layer || dubSkipped.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return false
-  if (!(externalDubs?.playing || (currentAudio && !currentAudio.paused) || dubHold)) return false
   return !dubReady(plan)
+}
+
+/** (Finding 9): the queue's own recording is being started (Play, a seek
+ *  while it plays): the takes due there are fired while it is still paused. */
+let dubStarting = false
+
+/** Does the person mean the master to play — playing, held, or about to start? */
+function dubMeansPlay(): boolean {
+  if (dubHold) return dubHold.wantPlay
+  if (externalDubs) return externalDubs.playing
+  return Boolean(currentAudio && !currentAudio.paused) || dubStarting
 }
 
 /** The master stops for the hold — its own pause (a film's or the clock's
@@ -6322,21 +6340,31 @@ function dubHoldPatience(hold: DubHold): void {
   else hold.patience = setTimeout(() => dubHoldPatience(hold), next)
 }
 
-/** Hold the master for `plan`'s take. */
-function dubHoldFor(plan: FirePlan): void {
+/** Hold the master for `plan`'s take; `now`: a fire due at this moment. */
+function dubHoldFor(plan: FirePlan, now = false): void {
   const cell = activeContext?.cells.find((c) => c.id === plan.cellId)
   const ctx = activeContext
   if (cell && ctx) decodeAhead(plan, cell, ctx)
   if (dubHold) {
-    if (!dubHold.plans.some((p) => p.cellId === plan.cellId && p.audioId === plan.audioId)) dubHold.plans.push(plan)
+    const i = dubHold.plans.findIndex((p) => p.cellId === plan.cellId && p.audioId === plan.audioId)
+    if (i < 0) dubHold.plans.push(plan)
+    // Held ahead and now due at its moment: it is fired when the hold ends.
+    else if (now && !dubHold.now.has(dubHold.plans[i])) dubHold.plans[i] = plan
+    if (now) dubHold.now.add(plan)
     return
   }
-  const hold: DubHold = { plans: [plan], wantPlay: true, since: performance.now(), saidLoading: false, loadingTimer: null, patience: null, beat: null }
+  const hold: DubHold = {
+    plans: [plan], now: new Set(now ? [plan] : []), wantPlay: dubMeansPlay(), since: performance.now(),
+    saidLoading: false, loadingTimer: null, patience: null, beat: null,
+  }
   dubHold = hold
   // The person's Play and Pause on a film or the clock come here while it holds.
   setHeldIntentListener(dubHoldWant)
   dubHoldMaster()
-  dubHoldWait(hold)
+  // Paused (finding 9): it only waits for the person's Play — no "loading",
+  // no patience, until then.
+  if (hold.wantPlay) dubHoldWait(hold)
+  else dubHoldShow(hold)
   // The audio clock has no event of its own here: looked at on a beat.
   hold.beat = setInterval(dubRecheckHold, PROG_ENDSTOP_MS)
 }
@@ -6399,7 +6427,15 @@ function dubDropHold(): DubHold | null {
 
 /** The hold is over: the master plays on (`play`), or stays paused. */
 function dubEndHold(play: boolean): void {
-  if (!dubDropHold()) return
+  const hold = dubDropHold()
+  if (!hold) return
+  // (Finding 9): the takes it held at their own moment come in now, from
+  // memory, with the master — cued, and started with it.
+  const now = hold.plans.filter((p) => hold.now.has(p))
+  const key = (p: FirePlan) => overlayPieceKey(p.cellId, p.slot, p.audioId)
+  // …and are no longer handed over ahead as well (they would start twice).
+  if (now.length > 0) memoryAhead = memoryAhead.filter((m) => !now.some((p) => key(p) === key(m.plan)))
+  for (const p of now) executeFire({ ...p, exclusive: false })
   if (externalDubs) {
     getVideoController()?.hold?.(false, play)
     if (play) for (const e of [...overlayPool]) entryPlay(e)
@@ -7492,6 +7528,7 @@ function adoptCell(
  *  neighbour, which auto-advance is allowed to do. */
 async function playAt(index: number, opts: { atSeconds?: number; autoplay?: boolean; explicit?: boolean } = {}): Promise<void> {
   dubbingWantPlay = true // each open starts wanting to play; pause-mid-load clears it
+  dubLetGoHold() // AQU-2501 (stage 2 review, finding 9): a new place decides afresh
   const ctx = activeContext
   if (!ctx) return
   const cell = ctx.cells[index]
@@ -7522,12 +7559,16 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   if (currentAudio && currentAttachmentUrl === playable.url && !(autoplay && masterInSleepingMixer(currentAudio))) {
     // The element seek happens AFTER adoption — hand the overlay the intended
     // position so it doesn't plan off the pre-seek clock.
+    dubStarting = autoplay // (stage 2 review, finding 9)
     adoptCell(index, undefined, "seek", opts.atSeconds ?? masterWindowForCell(cell)?.start)
+    dubStarting = false
     const at = opts.atSeconds ?? currentTrim?.start
     if (at != null && currentAudio) {
       currentAudio.currentTime = at
       setProgress({ currentTime: at })
     }
+    // (Finding 9): a take due here not ready holds it; the hold starts it.
+    if (dubHold) return
     if (autoplay && currentAudio.paused) {
       try { await currentAudio.play() } catch { /* user-driven, ignore */ }
     } else if (!autoplay && !currentAudio.paused) {
@@ -7749,7 +7790,9 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   // Fresh element = everything reset (disposeCurrent killed any overlay) —
   // fire or arm this cell's dub. Cued-not-playing elements just cue it too
   // (the executor only starts it when the master is playing).
+  dubStarting = autoplay && dubbingWantPlay // (stage 2 review, finding 9)
   applyTargetOverlays(ctx.cells, index, "seek", opts.atSeconds ?? currentTrim?.start ?? 0)
+  dubStarting = false
   armEarlyDub()
 
   if (!autoplay || !dubbingWantPlay) {
@@ -7762,6 +7805,9 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     setState({ kind: "paused", cellIndex: index, cellId: cell.id })
     return
   }
+  // AQU-2501 (stage 2 review, finding 9): the take due here is not ready —
+  // Play holds for it like any other, and the hold starts the recording.
+  if (dubHold) return
   try {
     await audio.play()
   } catch (e) {
@@ -8003,14 +8049,18 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
     seekQueue(plan.seconds)
     // Same cell, new position — re-derive the dub for it (join mid-clip,
     // re-arm ahead of it, or cut).
+    dubStarting = wantPlay // AQU-2501 (stage 2 review, finding 9)
     applyTargetOverlays(ctx.cells, plan.index, "seek", plan.seconds)
+    dubStarting = false
     armEarlyDub()
     syncPlayState(wantPlay)
     return
   }
   if (plan.kind === "seamless") {
     // Adoption precedes the element seek — pass the intended seconds.
+    dubStarting = wantPlay // AQU-2501 (stage 2 review, finding 9)
     adoptCell(plan.index, undefined, "seek", plan.seconds)
+    dubStarting = false
     seekQueue(plan.seconds)
     syncPlayState(wantPlay)
     return
@@ -8579,6 +8629,7 @@ export function tickExternalDubs(sec: number): void {
     // due there and not ready holds it on; nothing, and it carries on.
     if (dubHold) {
       dubHold.plans = []
+      dubHold.now.clear()
       dubHold.since = performance.now()
     }
     dubSkipped.clear()

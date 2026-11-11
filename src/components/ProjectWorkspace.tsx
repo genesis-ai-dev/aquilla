@@ -475,7 +475,7 @@ import { LIVING_MEMORY_ICON } from "./LivingMemoryButton"
 import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
-import { hideLineResets, planShowLine, pressShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
+import { hideLineResets, planShowLine, pressShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowChoiceId, type ShowLinePlan } from "@/lib/timeline/show-line"
 import { changeVisibility, placeChangeOf, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
@@ -16098,6 +16098,8 @@ export function ProjectWorkspace() {
     fileId: string | null
     /** The plan changed while it was open, and these are the new choices. */
     changed?: boolean
+    /** The choice the person had made, when it asks again. */
+    choiceId?: ShowChoiceId | null
   } | null>(null)
   // Review (Nov 10), finding 10: another file is another file's lines.
   useEffect(() => { setPendingShowLine(null) }, [activeFileId])
@@ -19995,12 +19997,14 @@ export function ProjectWorkspace() {
           Cancel and Escape keep the line hidden. */}
       {pendingShowLine && (
         <ShowLineDialog
-          // A new plan is a new window: its first choice chosen again.
+          // A new plan is a new window, starting on the choice the person had
+          // made while it is still offered (question 33 (d)).
           key={JSON.stringify(pendingShowLine.plan)}
           plan={pendingShowLine.plan}
           name={showLineNameOf(pendingShowLine.cellId)}
           nameOf={showLineNameOf}
           changed={pendingShowLine.changed}
+          initialChoice={pendingShowLine.choiceId}
           onCancel={() => setPendingShowLine(null)}
           onShow={(id) => {
             const { cellId, plan, fileId } = pendingShowLine
@@ -20017,7 +20021,7 @@ export function ProjectWorkspace() {
             })
             if (settled.kind === "nothing") return
             if (settled.kind === "ask") {
-              setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true })
+              setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true, choiceId: id })
               return
             }
             void applyShowChoice(cellId, settled.choice)

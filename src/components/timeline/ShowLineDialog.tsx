@@ -162,11 +162,15 @@ function ChoiceRow({ choice, selected, recorded, says }: {
   )
 }
 
-export function ShowLineDialog({ plan, name, nameOf, changed = false, onShow, onCancel }: {
+export function ShowLineDialog({ plan, name, nameOf, changed = false, initialChoice, onShow, onCancel }: {
   plan: Plan
   /** Review (Nov 10), finding 10: the plan changed while the window was open
    *  (a collaborator moved something); these are the new choices. */
   changed?: boolean
+  /** Question 33 (d), Sam's pick: the choice the person had made, when the
+   *  window asks again. It starts on it while it is still offered, else on
+   *  the first choice. */
+  initialChoice?: ShowChoiceId | null
   /** The line being brought back. */
   name: ShowLineName
   nameOf(cellId: string): ShowLineName
@@ -178,7 +182,9 @@ export function ShowLineDialog({ plan, name, nameOf, changed = false, onShow, on
   const t = useT()
   const fmt = useFormat()
   const seconds = (sec: number) => fmt.isolate(fmt.number(sec, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))
-  const [pick, setPick] = useState<string>(plan.kind === "choose" ? plan.choices[0].id : "")
+  const [pick, setPick] = useState<string>(
+    plan.kind !== "choose" ? "" : (plan.choices.find((c) => c.id === initialChoice) ?? plan.choices[0]).id,
+  )
   const title = isNumber(name) ? t("editor.showLine.titleNumbered", { number: name.number }) : t("editor.showLine.title", { line: name.text })
   let why: string
   if (plan.kind === "over") {

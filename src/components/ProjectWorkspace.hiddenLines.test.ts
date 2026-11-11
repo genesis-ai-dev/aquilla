@@ -239,7 +239,14 @@ describe("under a film, the driver is handed every new list (review, finding 1)"
 describe("Show line plans again (review, finding 10)", () => {
   it("the window's Show line is pressShowLine, planning again from the lines read now", () => {
     has("const settled = pressShowLine({ shown: plan, choiceId: id, openedInFileId: fileId, openFileId: activeFileId ?? null, stillHidden: Boolean(getActiveCell(cellId)?.hidden), replan: () => planShowCell(cellId), })")
-    has('if (settled.kind === "nothing") return if (settled.kind === "ask") { setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true }) return } void applyShowChoice(cellId, settled.choice)')
+    has('if (settled.kind === "nothing") return if (settled.kind === "ask") { setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true, choiceId: id }) return } void applyShowChoice(cellId, settled.choice)')
+  })
+
+  // Question 33 (d), Sam's pick: asked again, the window starts on the
+  // person's choice while it is still offered — run in ShowLineDialog.test.tsx
+  // ("asked again"); pinned here, the workspace handing it on.
+  it("asked again, the window is handed the choice the person had made", () => {
+    has("initialChoice={pendingShowLine.choiceId}")
   })
 
   it("a file switch closes the window", () => {

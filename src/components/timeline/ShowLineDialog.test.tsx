@@ -173,6 +173,25 @@ describe("without room, the next line having no take", () => {
   })
 })
 
+// Question 33 (d), Sam's pick: when the window asks again because something
+// changed, it keeps the person's choice while that choice is still offered.
+describe("asked again", () => {
+  it("starts on the choice the person had made", () => {
+    const plan = planShowLine({ cellId: "3", timing: "audioFirst", lines: drawn() })
+    if (plan.kind === "show") throw new Error("no window")
+    render(<ShowLineDialog plan={plan} name={nameOf("3")} nameOf={nameOf} changed initialChoice="withoutRoom" onShow={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.getByTestId("show-line-choice-withoutRoom")).toHaveAttribute("data-selected", "true")
+    expect(screen.getByTestId("show-line-choice-makeRoom")).not.toHaveAttribute("data-selected")
+  })
+
+  it("starts on the first choice when the one made is no longer offered", () => {
+    const plan = planShowLine({ cellId: "3", timing: "source", lines: stretched })
+    if (plan.kind === "show") throw new Error("no window")
+    render(<ShowLineDialog plan={plan} name={nameOf("3")} nameOf={nameOf} changed initialChoice="withoutRoom" onShow={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.getByTestId("show-line-choice-oldTime")).toHaveAttribute("data-selected", "true")
+  })
+})
+
 // Third review (Nov 10), finding 7: every sentence true.
 describe("the sentences say what happens", () => {
   const NONE = { rooms: [], places: [], retimes: [] }

@@ -33,7 +33,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { __resetMemoryClipsForTests } from "./memory-clips"
-import { __resetMixerForTests } from "./mixer"
+import { __resetMixerForTests, EDGE_FADE_SEC } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { __resetStartDelaysForTests } from "./player-start-delay"
 import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
@@ -429,9 +429,15 @@ describe("a moment not ready holds everything, and everything carries on togethe
       const start = sourcesOf(id)[0].started!.when
       expect(takeAt("n0x", start)).toBeCloseTo(placeOf(cells, id), 6)
     }
-    // The music's own pieces join exactly where each was held.
+    // The music's own pieces join where each was held: nothing skipped, and at
+    // most the few ms of the fade out (stage 2 review, finding 12) heard again
+    // as it fades in.
     const bed = sourcesOf("n0x")
-    for (let i = 1; i < bed.length; i++) expect(bed[i].started!.offset).toBeCloseTo(bed[i - 1].started!.offset + (bed[i - 1].endsAt - bed[i - 1].started!.when), 6)
+    for (let i = 1; i < bed.length; i++) {
+      const soundedTo = bed[i - 1].started!.offset + (bed[i - 1].endsAt - bed[i - 1].started!.when)
+      expect(bed[i].started!.offset).toBeLessThanOrEqual(soundedTo + 1e-6)
+      expect(bed[i].started!.offset).toBeGreaterThanOrEqual(soundedTo - EDGE_FADE_SEC - 1e-6)
+    }
     // It held — the link is slower than the audio — and said so by the one rule.
     const holds = bed.length - 1
     expect(holds).toBeGreaterThanOrEqual(2)
@@ -896,7 +902,9 @@ describe("the audio clock asleep is a moment not ready (AQU-2501, stage 2)", () 
     await run(0.3)
     expect(cell()).toBe("a")
     const take = sourcesOf("a")[0]
-    expect(take.stopsAt).toBeCloseTo(stoppedAt, 6)
+    // Held where it stopped; its sound fades out over the next few ms (finding 12).
+    expect(take.stopsAt! - stoppedAt).toBeGreaterThanOrEqual(-1e-6)
+    expect(take.stopsAt! - stoppedAt).toBeLessThanOrEqual(EDGE_FADE_SEC + 1e-6)
     ctx.wakes = true
     ctx.state = "running"
     await run(0.3)

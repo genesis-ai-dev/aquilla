@@ -3795,6 +3795,7 @@ function progOwnMemoryVoice(
   dueSec: number,
 ): boolean {
   const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
+  const win = programme?.byCellId.get(entry.cellId)?.targetWindow
   const voice = createMemoryVoice({
     sound,
     trackKey: entry.slot,
@@ -3803,6 +3804,9 @@ function progOwnMemoryVoice(
     atSec: atClipSec,
     stopAtSec: plan.stopAtClipSec,
     muted: !slotAudible(audibility, entry.slot),
+    // (Stage 2 review, finding 12): opened partway into its take (a hold, a
+    // seek): it fades in, so the join does not click.
+    joins: win != null && atClipSec > win.start + 0.001,
   })
   if (!voice) return false
   const old = entry.memory?.voice
@@ -6202,6 +6206,9 @@ function startFromMemory(
   }
   if (plan.stopAtClipSec != null && clipSec >= plan.stopAtClipSec - DUB_ENDSTOP_EPS_SEC) return "over"
   const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
+  // (Stage 2 review, finding 12): joined partway into what it keeps — late, or
+  // where a hold or a seek put it — it fades in, so the join does not click.
+  const keptFrom = plan.layer ? plan.layer.clipStartSec : plan.joinPieces ? clipSec : (att?.trimStartMs ?? 0) / 1000
   const voice = createMemoryVoice({
     sound,
     trackKey: entry.slot,
@@ -6209,6 +6216,7 @@ function startFromMemory(
     atSec: clipSec,
     stopAtSec: plan.stopAtClipSec,
     muted: !slotAudible(audibility, entry.slot),
+    joins: clipSec > keptFrom + 0.001,
   })
   if (!voice) return "unavailable"
   entry.memory = { voice, plan, dueSec: when != null ? (aheadOfSec ?? (onClock != null ? plan.layer!.startSec : null)) : null }

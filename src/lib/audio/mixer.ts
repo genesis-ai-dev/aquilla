@@ -33,6 +33,17 @@ export interface ClipLevel {
 
 export const FLAT_LEVEL: ClipLevel = { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: null }
 
+/**
+ * AQU-2501 (stage 2 review, finding 12): a sound stopped or started in the
+ * middle of its waveform — a hold, a Pause, a join where a take is not at its
+ * own start — steps from one level to another in a single sample, which is
+ * heard as a click. Ramping over this long instead (a few milliseconds, far
+ * under anything heard as a fade) removes the click. It never moves a start:
+ * a start fades in from its own sample, and a stop fades out to its own
+ * sample (or, one asked for now, over the next few ms).
+ */
+export const EDGE_FADE_SEC = 0.005
+
 /** A take's stored level (CodexCellAttachment fields), or null when it has none. */
 export function clipLevelOf(att: {
   gainDb?: number | null

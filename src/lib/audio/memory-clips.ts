@@ -46,7 +46,7 @@
 import { isHandheldDevice } from "@/lib/platform"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
-import { mixerInput, scheduleClipLevel, type ClipLevel } from "./mixer"
+import { EDGE_FADE_SEC, mixerInput, scheduleClipLevel, type ClipLevel } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { mp3Windows, pcm16Bytes, pcm16Window, toPcm16, WAV_HEAD_BYTES, wavWindows, type Pcm16, type WindowCutter } from "./memory-windows"
 
@@ -867,6 +867,10 @@ export function createMemoryVoice(opts: {
   /** Its trim end on its clip's clock; null = its last sample. */
   stopAtSec: number | null
   muted: boolean
+  /** AQU-2501 (stage 2 review, finding 12): it starts partway into its take
+   *  (a hold or a seek opened its line mid-take, a layer joined late): its
+   *  first start fades in over EDGE_FADE_SEC, so the join does not click. */
+  joins?: boolean
 }): MemoryVoice | null {
   const ctx = peekOutputContext()
   if (!ctx || typeof ctx.createBufferSource !== "function") return null
@@ -876,6 +880,13 @@ export function createMemoryVoice(opts: {
   const end = Math.min(opts.stopAtSec ?? sound.endSec, sound.endSec)
   const gain = ctx.createGain()
   gain.connect(out)
+  // (Finding 12): its parts go through a gain of their own for its EDGES —
+  // the short fade out at a pause and in at a resume — so the take's own
+  // level and fades (`gain`) are never disturbed by them.
+  const edge = ctx.createGain()
+  edge.connect(gain)
+  /** Its next start fades in: it was paused, or it joins its take partway. */
+  let fadeInNext = opts.joins === true
 
   let pos = Math.max(0, Math.min(opts.atSec, end))
   let muted = opts.muted
@@ -908,6 +919,7 @@ export function createMemoryVoice(opts: {
   const quiet = (): void => {
     for (const src of sources.values()) release(src)
     sources.clear()
+    try { edge.disconnect() } catch { /* already gone */ }
     if (feedTimer != null) clearTimeout(feedTimer)
     feedTimer = null
     feeders.delete(feed)
@@ -962,7 +974,7 @@ export function createMemoryVoice(opts: {
       if (partEnd - at <= 0.001) continue
       const src = ctx!.createBufferSource()
       src.buffer = p.buffer
-      src.connect(gain)
+      src.connect(edge)
       src.onended = () => {
         if (sources.get(p.id) !== src) return
         sources.delete(p.id)
@@ -1021,6 +1033,14 @@ export function createMemoryVoice(opts: {
       playing = true
       startedAt = Math.max(when ?? 0, ctx.currentTime + SCHEDULE_AHEAD_SEC)
       startPos = pos
+      // (Finding 12): from its own sample, a fade in after a pause or at a join.
+      const g = edge.gain
+      g.cancelScheduledValues(startedAt)
+      if (fadeInNext) {
+        g.setValueAtTime(0, startedAt)
+        g.linearRampToValueAtTime(1, startedAt + EDGE_FADE_SEC)
+      } else g.setValueAtTime(1, startedAt)
+      fadeInNext = false
       reschedule()
       feed()
     },
@@ -1031,19 +1051,23 @@ export function createMemoryVoice(opts: {
       pos = Math.min(end, startPos + Math.max(0, at - startedAt))
       playing = false
       starvedAt = null
-      if (at > now) {
-        // Still to come: every part stops on that very sample, sounding until then.
-        for (const src of sources.values()) {
-          src.onended = null
-          try { src.stop(at) } catch { /* never started */ }
-        }
-        sources.clear()
-        if (feedTimer != null) clearTimeout(feedTimer)
-        feedTimer = null
-        feeders.delete(feed)
-        return
+      fadeInNext = true
+      // (Finding 12): every part fades out and stops — on the very sample of a
+      // moment still far enough ahead (the hold's), or over the next few ms
+      // (a Pause now, a hold noticed late). Where it is held stays `at`.
+      const silentAt = Math.max(at, now + EDGE_FADE_SEC)
+      const g = edge.gain
+      g.cancelScheduledValues(silentAt - EDGE_FADE_SEC)
+      g.setValueAtTime(1, silentAt - EDGE_FADE_SEC)
+      g.linearRampToValueAtTime(0, silentAt)
+      for (const src of sources.values()) {
+        src.onended = null
+        try { src.stop(silentAt) } catch { /* never started */ }
       }
-      quiet()
+      sources.clear()
+      if (feedTimer != null) clearTimeout(feedTimer)
+      feedTimer = null
+      feeders.delete(feed)
       reschedule()
     },
     stop() {

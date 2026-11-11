@@ -51,6 +51,9 @@ const net = vi.hoisted(() => ({
   missing: new Set<string>(),
   /** Every download asked for: its line, and when it landed (null: not yet). */
   log: [] as { line: string; landedAt: number | null }[],
+  /** How many are out at once now, and at most. */
+  out: 0,
+  maxOut: 0,
 }))
 const lineOf = (s: string): string => /(?:audio\.test\/|audio-)([a-z0-9]+)[.-]/.exec(s)?.[1] ?? ""
 
@@ -62,6 +65,8 @@ vi.mock("./upload", async (importOriginal) => {
       const line = lineOf(args.audioId + ".")
       const entry = { line, landedAt: null as number | null }
       net.log.push(entry)
+      net.out++
+      net.maxOut = Math.max(net.maxOut, net.out)
       if (net.missing.has(line)) {
         const err = new Error("audio not found (404): not found") as Error & { status: number }
         err.status = 404
@@ -86,6 +91,7 @@ vi.mock("./upload", async (importOriginal) => {
         })
       } finally {
         if (trickle != null) clearInterval(trickle)
+        net.out--
       }
       entry.landedAt = performance.now()
       return new TextEncoder().encode(args.audioId)
@@ -285,6 +291,8 @@ beforeEach(() => {
   net.waiting.clear()
   net.missing.clear()
   net.log = []
+  net.out = 0
+  net.maxOut = 0
   said.skipped = []
   said.tap = 0
   FakeAudio.instances = []
@@ -479,6 +487,30 @@ describe("a moment not ready holds everything, and everything carries on togethe
     await run(0.05)
     expect(kind()).toBe("playing")
     expect(sourcesOf("b")[0].started!.when).toBeCloseTo(sourcesOf("bx")[0].started!.when, 9)
+  })
+})
+
+// ── Looking ahead ───────────────────────────────────────────────────────────
+
+describe("takes are fetched a minute ahead, in the order they are needed, two at a time (AQU-2501, stage 2)", () => {
+  it("forty 2 s lines not on the device: at Play the first minute's takes are asked for, soonest first, never more than two out at once, and the run never holds after its first take", async () => {
+    // (The link here is quick: what is checked is what is asked for, when, in
+    // what order, and how many at once.)
+    const ids = Array.from({ length: 40 }, (_, i) => `f${i}`)
+    const cells = ids.map((id) => line(id))
+    net.perTakeMs = 0
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.1)
+    // The first minute's takes: thirty lines, in programme order.
+    const asked = net.log.map((l) => l.line)
+    expect(asked.slice(0, 30)).toEqual(ids.slice(0, 30))
+    expect(net.maxOut).toBeLessThanOrEqual(2)
+    await run(20)
+    // Twenty seconds on, the minute has moved with the run.
+    expect(net.log.map((l) => l.line)).toContain("f39")
+    expect(net.maxOut).toBeLessThanOrEqual(2)
+    expect(said.skipped).toEqual([])
   })
 })
 

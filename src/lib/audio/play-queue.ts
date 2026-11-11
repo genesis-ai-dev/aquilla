@@ -26,7 +26,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
-import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
+import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
@@ -1118,7 +1118,6 @@ async function resolveAudioSrc(
   fileId: string,
   session: FrontierSession,
   cell?: CellData,
-  opts?: { madeReady?: boolean; waitMs?: number },
 ): Promise<ResolvedAudioSrc> {
   const parsed = parseFrontierAudioUrl(attachmentUrl)
   if (!parsed) {
@@ -1126,26 +1125,10 @@ async function resolveAudioSrc(
     return { src: attachmentUrl, objectUrl: null, streaming: false, frontier: null, swapped: false }
   }
   if (!session.jwt) throw new Error("Sign in to play audio")
-  // AQU-2501 (review, Nov 9), finding 10: a player made READY ahead of its
-  // turn for a clip being downloaded whole for memory takes those very bytes
-  // when they arrive, rather than streaming the clip a second time. (A clip
-  // due NOW never waits for that download: it streams, as it always did.)
-  // (Review 2, Nov 9, finding 6): …but only while that download can land in
-  // time (`waitMs`): on a slow connection the player streams instead, a
-  // line ahead as before, and the download — which nothing needs then — is
-  // dropped, so the take is still downloaded once.
-  const inFlight = opts?.madeReady ? memoryBytesInFlight.get(attachmentUrl) : undefined
-  let shared: Uint8Array | null = null
-  if (inFlight) {
-    const waitMs = opts?.waitMs ?? Infinity
-    const late = Number.isFinite(waitMs) ? new Promise<"late">((r) => setTimeout(() => r("late"), Math.max(0, waitMs))) : null
-    const bytes = inFlight.load.catch(() => null)
-    const got = await (late ? Promise.race([bytes, late]) : bytes)
-    if (got === "late") dropMemoryDownload(attachmentUrl)
-    else shared = got
-  }
+  // (AQU-2501, stage 2: a player is made only for a take memory cannot hold,
+  // which is never downloaded for memory — so nothing is shared, or raced.)
   const { frontier, swapped } = await playbackFrontier(parsed, projectId, fileId, session, cell)
-  const cached = shared ?? (await audioCacheGet(frontier.audioId, frontier.ext))
+  const cached = await audioCacheGet(frontier.audioId, frontier.ext)
   if (cached) {
     const url = URL.createObjectURL(
       new Blob([cached as BlobPart], { type: audioMimeForExt(frontier.ext) }),
@@ -2731,6 +2714,7 @@ function progStockLayers(atSec: number): void {
   if (!ctx) return
   // AQU-2501: and the lines' own takes, so each plays from memory on its sample.
   progDecodeOwnTakesAhead(atSec)
+  progFetchAhead(atSec, ctx) // AQU-2501 (stage 2): and further on, downloaded
   const wanted = new Set<string>()
   const { layers } = progLayers
   const from = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC)
@@ -2739,7 +2723,7 @@ function progStockLayers(atSec: number): void {
     // line's own take, already sounding on its player when it is due, so its
     // recording in memory would only cost memory (and be heard twice).
     if (layers[i].tail) continue
-    if (!progLayerFailed.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx)
+    if (!progLayerFailed.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx, layers[i].startSec)
   }
   for (let i = from, n = 0; i < layers.length && n < STOCK_AHEAD; i++) {
     const l = layers[i]
@@ -3265,7 +3249,7 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
     out.push({
-      want: () => decodeAhead(plan, l.cell, ctx),
+      want: () => decodeAhead(plan, l.cell, ctx, l.startSec),
       cellId: l.cellId,
       // In memory, or memory cannot hold it after all (a player plays it).
       state: () => (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell) ? "ready" : "waiting"),
@@ -3928,6 +3912,27 @@ function progTakeAhead(next: ProgrammeSlot, dueSec: number, dueAt: number): numb
   return null
 }
 
+/** AQU-2501 (stage 2): the whole takes — every line's own, and every take on
+ *  another track — due in the next FETCH_AHEAD_SEC, downloaded in order. */
+function progFetchAhead(atSec: number, ctx: PlayContext): void {
+  const prog = programme
+  if (!prog || progIndex < 0) return
+  const wanted: { plan: MemoryPlan; cell: CellData; dueSec: number }[] = []
+  for (let i = progIndex; i < prog.slots.length && prog.slots[i].startSec <= atSec + FETCH_AHEAD_SEC; i++) {
+    const s = prog.slots[i]
+    const cell = s.targetWindow ? ctx.cells.find((c) => c.id === s.cellId) : undefined
+    const take = cell ? progTargetFor(cell) : null
+    if (cell && take && s.targetWindow) wanted.push({ plan: progOwnPlan(s, take, s.targetWindow.start), cell, dueSec: s.startSec })
+  }
+  const { layers } = progLayers
+  for (let i = layerIndexAfter(progLayers, atSec - progLayers.maxLenSec); i < layers.length && layers[i].startSec <= atSec + FETCH_AHEAD_SEC; i++) {
+    const l = layers[i]
+    if (l.tail || l.endSec <= atSec || progLayerFailed.has(layerKey(l))) continue
+    wanted.push({ plan: layerFire(l, 0), cell: l.cell, dueSec: l.startSec })
+  }
+  fetchWholeTakesAhead(wanted.sort((a, b) => a.dueSec - b.dueSec), ctx)
+}
+
 /** Decode into memory the own takes of the lines due in the next few seconds
  *  (and the one playing, for a pause or a seek back into it). */
 function progDecodeOwnTakesAhead(atSec: number): void {
@@ -3943,13 +3948,13 @@ function progDecodeOwnTakesAhead(atSec: number): void {
     if (!cell || !take) continue
     // AQU-2501 (stage 2): the line playing too — no take memory holds is on
     // a player any more, so nothing else fetches it.
-    decodeAhead(progOwnPlan(s, take, s.targetWindow.start), cell, ctx)
+    decodeAhead(progOwnPlan(s, take, s.targetWindow.start), cell, ctx, s.startSec)
   }
   // …and always the next take to HEAR, however far on it is laid: lines
   // stepped over bring it in as soon as this line ends.
   const next = progNextTake()
   if (next?.slot.targetWindow) {
-    decodeAhead(progOwnPlan(next.slot, next.target, next.slot.targetWindow.start), next.cell, ctx)
+    decodeAhead(progOwnPlan(next.slot, next.target, next.slot.targetWindow.start), next.cell, ctx, next.slot.startSec)
   }
 }
 
@@ -5413,7 +5418,7 @@ function executeFire(
       // memory on its way is taken if landed, else dropped (progCueTarget).
       resolved = plan.joinPieces
         ? await resolveJoinedSrc(plan.url, plan.joinPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(plan.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true, waitMs: 0 })
+        : await resolveAudioSrc(plan.url, ctx.projectId, cell.fileId, ctx.session, cell)
     } catch (e) {
       removeOverlayEntry(entry)
       // SUB-53: in audio-first this dub may have been the one clocking its
@@ -5600,11 +5605,11 @@ function spansOfPieces(pieces: readonly ProgrammePiece[]): SoundSpan[] {
 
 /** Where a clip's bytes come from for memory: the device's copy, else the
  *  network — whole, or (a long WAV) a window's range at a time. */
-function clipSourceFor(plan: MemoryPlan, clip: MemoryClip, cell: CellData, ctx: PlayContext): ClipSource {
+function clipSourceFor(plan: MemoryPlan, clip: MemoryClip, cell: CellData, ctx: PlayContext, dueSec?: number): ClipSource {
   return {
     ext: clip.ext,
     durationSec: clip.durationSec,
-    whole: () => loadMemoryBytesOnce(plan.url, cell, ctx),
+    whole: () => loadMemoryBytesOnce(plan.url, cell, ctx, dueSec),
     ...(clip.swappable ? {} : { range: (start: number, end: number) => loadMemoryRange(plan.url, cell, ctx, start, end) }),
   }
 }
@@ -5638,14 +5643,15 @@ function memoryHolds(plan: MemoryPlan, cell: CellData): boolean {
   return memoryMayHold(clip.key, { ext: clip.ext, durationSec: clip.durationSec, ranged: !clip.swappable })
 }
 
-/** Decode this clip into memory ahead of its turn, if it qualifies. */
-function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext): void {
+/** Decode this clip into memory ahead of its turn, if it qualifies. `dueSec`:
+ *  when it is first needed, so its download takes its turn (soonest first). */
+function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext, dueSec?: number): void {
   // AQU-2471 (review, Nov 9): at any other speed nothing plays from memory
   // (memorySoundFor), so nothing is decoded for it.
   if ((progress.rate || 1) !== 1) return
   const clip = memoryClipFor(plan, cell)
   if (!clip) return
-  void decodeSoundAhead(clip.key, clipSourceFor(plan, clip, cell, ctx), clip.spans, plan.startAtClipSec, {
+  void decodeSoundAhead(clip.key, clipSourceFor(plan, clip, cell, ctx, dueSec), clip.spans, plan.startAtClipSec, {
     stopSec: plan.stopAtClipSec,
     // In memory now: aim the timer that hands it to the mixer on time.
     onDecoded: () => { if (activeContext === ctx) memoryClipLanded() },
@@ -5653,49 +5659,108 @@ function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext): void {
 }
 
 /**
- * AQU-2501 (review, Nov 9), finding 10: the whole-file downloads in flight for
- * clips decoded into memory, by attachment url — shared with the player made
- * ready for the same clip (`resolveAudioSrc`'s `madeReady`), so a take not on
- * the device is downloaded once, not once for memory and again as a stream.
+ * AQU-2501 (stage 2): the whole-take downloads, ONE queue for the run, so each
+ * take is downloaded once and in the order it will be needed. Decoding asks
+ * for the takes due in the next DECODE_AHEAD_SEC; fetching asks further on
+ * (FETCH_AHEAD_SEC). At most FETCH_AT_ONCE run at a time, the soonest due
+ * first; one that lands waits, its bytes in hand, until its decode takes it.
  */
-const memoryBytesInFlight = new Map<string, { load: Promise<Uint8Array | null>; drop: AbortController; landed: boolean }>()
+interface WholeFetch {
+  /** The programme (or master's) second it is first needed at. */
+  dueSec: number
+  load: Promise<Uint8Array | null>
+  start: () => void
+  started: boolean
+  landed: boolean
+}
+const memoryBytesInFlight = new Map<string, WholeFetch>()
 
-/** How long a landed download stays shared: the player made ready for the
- *  next take is made within a line of its decode, and the device cache's own
- *  write of the same bytes may not have landed by then. */
-const MEMORY_BYTES_SHARED_MS = 30_000
+/**
+ * How far ahead of the playhead takes are downloaded — decoding stays
+ * DECODE_AHEAD_SEC ahead. A minute: a 10 s WAV take is about 1 MB, some 8 s on
+ * a 1 Mbit/s hotspot, so on a link barely as fast as the audio itself a minute
+ * ahead keeps several takes in hand and nothing waits; a hold is needed only
+ * where the link is slower than the audio. (Study, rule [e]; stage 1 review,
+ * finding 14: at 8 s ahead, such a take arrived after its line.)
+ */
+const FETCH_AHEAD_SEC = 60
+/** …at most this many at once: the browser allows six connections to the
+ *  sync worker, and the outbox and the editor need the others
+ *  (bulk-upload/engine.ts). */
+const FETCH_AT_ONCE = 2
 
-/** `loadMemoryBytes`, once per clip while its download is in flight (and a
- *  little after it lands). */
-function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext): Promise<Uint8Array | null> {
+/** Start the soonest-due downloads waiting, up to FETCH_AT_ONCE running. */
+function pumpFetches(): void {
+  let running = 0
+  for (const f of memoryBytesInFlight.values()) if (f.started && !f.landed) running++
+  const waiting = [...memoryBytesInFlight.values()].filter((f) => !f.started).sort((a, b) => a.dueSec - b.dueSec)
+  for (const f of waiting) {
+    if (running >= FETCH_AT_ONCE) break
+    f.started = true
+    running++
+    f.start()
+  }
+}
+
+/** `loadMemoryBytes` for a take due at `dueSec`, through the one queue; a
+ *  landed download is handed to the decode that asks for it, once. */
+function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext, dueSec = -Infinity): Promise<Uint8Array | null> {
   const had = memoryBytesInFlight.get(url)
-  if (had) return had.load
-  const drop = new AbortController()
-  // Aborted with the run (abortFetches), or dropped on its own.
-  fetchRun.signal.addEventListener("abort", () => drop.abort(), { once: true })
-  const load = loadMemoryBytes(url, cell, ctx, drop.signal)
-  const entry = { load, drop, landed: false }
+  if (had) {
+    had.dueSec = Math.min(had.dueSec, dueSec)
+    if (had.landed) memoryBytesInFlight.delete(url)
+    else pumpFetches()
+    return had.load
+  }
+  const run = fetchRun.signal
+  let start!: () => void
+  const turn = new Promise<void>((resolve) => { start = resolve })
+  const load = turn.then(() => (run.aborted ? null : loadMemoryBytes(url, cell, ctx, run)))
+  const entry: WholeFetch = { dueSec, load, start, started: false, landed: false }
   memoryBytesInFlight.set(url, entry)
-  const forget = () => { if (memoryBytesInFlight.get(url) === entry) memoryBytesInFlight.delete(url) }
-  load.then(() => {
+  const done = () => {
     entry.landed = true
-    setTimeout(forget, MEMORY_BYTES_SHARED_MS)
-  }, forget)
+    if (memoryBytesInFlight.get(url) !== entry) return
+    pumpFetches()
+  }
+  load.then(done, () => {
+    if (memoryBytesInFlight.get(url) === entry) memoryBytesInFlight.delete(url)
+    pumpFetches()
+  })
+  pumpFetches()
   return load
 }
 
 /**
- * AQU-2501 (review 2, Nov 9), finding 6: the player made ready for this clip
- * streams it after all (its whole-file download would not land in time), so
- * that download is dropped: the clip is downloaded once, as its stream, and
- * plays on that player. Its decode for memory fails with it, and is not tried
- * again for a while (memory-clips' retry): the player has it.
+ * AQU-2501 (stage 2): download ahead the whole takes due between `fromSec` and
+ * FETCH_AHEAD_SEC on (each at its second), through the one queue, so a slow
+ * connection gets ahead of the run. A long WAV read a window at a time is not
+ * here: its windows are read shortly before they play. Landed ones that are no
+ * longer wanted (the run jumped, a take was changed) are let go.
  */
-function dropMemoryDownload(url: string): void {
-  const had = memoryBytesInFlight.get(url)
-  if (!had || had.landed) return
-  memoryBytesInFlight.delete(url)
-  had.drop.abort()
+function fetchWholeTakesAhead(wanted: ReadonlyArray<{ plan: MemoryPlan; cell: CellData; dueSec: number }>, ctx: PlayContext): void {
+  if ((progress.rate || 1) !== 1) return
+  const keep = new Set<string>()
+  for (const w of wanted) {
+    const clip = memoryClipFor(w.plan, w.cell)
+    if (!clip || clip.swappable) continue
+    const kind = memoryHolds(w.plan, w.cell) ? memoryHoldingKind(clip) : null
+    // In memory already, or not a whole download (a long WAV, by its windows).
+    if (kind == null || memorySound(clip.key, clip.spans, w.plan.startAtClipSec)) continue
+    keep.add(w.plan.url)
+    const had = memoryBytesInFlight.get(w.plan.url)
+    if (had) had.dueSec = Math.min(had.dueSec, w.dueSec)
+    else void loadMemoryBytesOnce(w.plan.url, w.cell, ctx, w.dueSec).catch(() => null)
+  }
+  for (const [url, f] of memoryBytesInFlight) if (f.landed && !keep.has(url)) memoryBytesInFlight.delete(url)
+}
+
+/** How memory would hold this clip, when that is a whole download. */
+function memoryHoldingKind(clip: MemoryClip): "whole" | null {
+  if (clip.durationSec == null || clip.durationSec <= MEMORY_CLIP_MAX_SEC) return "whole"
+  // A long MP3 is cut by its bytes, and any other long format decoded whole;
+  // only a long WAV is read a window at a time.
+  return clip.ext.toLowerCase() === "wav" ? null : "whole"
 }
 
 /** The bytes a clip plays from: the device's cache, or a full download
@@ -5784,6 +5849,8 @@ let fetchRun = new AbortController()
 function abortFetches(): void {
   fetchRun.abort()
   fetchRun = new AbortController()
+  // Those still waiting their turn resolve to nothing (their run is over).
+  for (const f of memoryBytesInFlight.values()) if (!f.started) f.start()
   memoryBytesInFlight.clear()
 }
 
@@ -5965,7 +6032,7 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   // AQU-2471: a short clip is decoded into memory instead, and once it is
   // there it needs no player made ready for it. AQU-2501 (stage 1): nor while
   // it is on its way — a player is made ready only for a clip memory cannot hold.
-  decodeAhead(next, cell, ctx)
+  decodeAhead(next, cell, ctx, next.dueSec)
   if (memoryHolds(next, cell)) return
   const key = stashKey(next.cellId, next.slot, next.audioId)
   const had = dubStash.get(key)
@@ -5983,7 +6050,7 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
-      resolved = await resolveAudioSrc(next.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true })
+      resolved = await resolveAudioSrc(next.url, ctx.projectId, cell.fileId, ctx.session, cell)
       resolved = await prepareDubClip(resolved, next.startAtClipSec, next.stopAtClipSec, cell, ctx)
     } catch {
       if (dubStash.get(key) === stash) dubStash.delete(key)
@@ -6115,13 +6182,20 @@ function stockUpcomingDubs(cells: CellData[], atSec: number, opts?: TargetOverla
   const wanted = new Set<string>()
   const ahead: typeof memoryAhead = []
   const byId = new Map(cells.map((c) => [c.id, c]))
+  const fetch: { plan: MemoryPlan; cell: CellData; dueSec: number }[] = []
   for (const slot of targetSlots) {
     const upcoming = upcomingDubs(cells, atSec, { ...opts, slot })
+    // AQU-2501 (stage 2): downloaded a minute ahead, decoded a few seconds ahead.
+    for (const next of upcoming) {
+      if (next.dueSec - atSec > FETCH_AHEAD_SEC) break
+      const cell = byId.get(next.cellId)
+      if (cell && next.plan) fetch.push({ plan: next.plan, cell, dueSec: next.dueSec })
+    }
     for (const next of upcoming) {
       if (next.dueSec - atSec > DECODE_AHEAD_SEC) break
       const cell = byId.get(next.cellId)
       if (!cell || !next.plan) continue
-      decodeAhead(next.plan, cell, ctx)
+      decodeAhead(next.plan, cell, ctx, next.dueSec)
       ahead.push({ plan: next.plan, dueSec: next.dueSec })
     }
     for (const next of upcoming.slice(0, STOCK_AHEAD)) {
@@ -6132,6 +6206,7 @@ function stockUpcomingDubs(cells: CellData[], atSec: number, opts?: TargetOverla
     }
   }
   memoryAhead = ahead
+  fetchWholeTakesAhead(fetch.sort((a, b) => a.dueSec - b.dueSec), ctx)
   for (const key of [...dubStash.keys()]) if (!wanted.has(key)) disposeStashed(key)
 }
 
@@ -6534,11 +6609,6 @@ interface ProgPrefetch {
 
 let progPrefetch: ProgPrefetch | null = null
 
-/** AQU-2501 (review 2, Nov 9), finding 6: how long before its line the player
- *  made ready for the next take stops waiting for that take's whole-file
- *  download and streams it instead — what a stream needs to be playable
- *  over a phone hotspot (its first bytes, then enough to start). */
-const PROG_READY_STREAM_LEAD_SEC = 1.5
 /**
  * AQU-2471 (browser pass, Nov 9): the next line's take was due a made-ready
  * player and did not get one, because every player the ceiling allows was in
@@ -6638,18 +6708,12 @@ function progPrefetchNext(): void {
   }
   progPrefetch = stash
   const preSeekSec = slot.targetWindow?.start ?? 0
-  // (Review 2, Nov 9, finding 6): the whole-file download it may share is
-  // waited for only until PROG_READY_STREAM_LEAD_SEC before the line playing
-  // ends; past that it streams, in good time for its line.
-  const playing = progCurrentSlot()
-  const leftSec = playing ? (playing.startSec + playing.slotLenSec - progress.currentTime) / (progress.rate || 1) : 0
-  const waitMs = Math.max(0, leftSec - PROG_READY_STREAM_LEAD_SEC) * 1000
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
       resolved = slot.targetPieces
         ? await resolveJoinedSrc(target.url, slot.targetPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true, waitMs })
+        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell)
     } catch {
       if (progPrefetch === stash) progPrefetch = null
       return
@@ -6750,7 +6814,7 @@ function progCueTarget(
   {
     const plan = progOwnPlan(slot, target, win.start + into)
     if (mayWaitForMemory && !adopt && memoryHolds(plan, cell)) {
-      decodeAhead(plan, cell, ctx)
+      decodeAhead(plan, cell, ctx, slot.startSec + into)
       if (!gate) return
       const entry: OverlayEntry = {
         cellId: slot.cellId, slot: RECORDING_SLOT, audioId: target.audioId, element: null, url: null, stopAtClipSec: win.end,
@@ -6808,7 +6872,7 @@ function progCueTarget(
       // is downloaded once (the rule for a clip due now: `resolveAudioSrc`).
       resolved = slot.targetPieces
         ? await resolveJoinedSrc(target.url, slot.targetPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true, waitMs: 0 })
+        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell)
     } catch (e) {
       removeOverlayEntry(entry)
       // Routes to the gate while pending; the caught error rides along so a

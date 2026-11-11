@@ -4333,7 +4333,8 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
   // holds there, and its line opens again at that moment once it can play.
   audio.onwaiting = () => {
     // (Finding 8): a muted original's stall holds nothing.
-    if (!playing() || timingMode !== "audioFirst" || progGate || !audibility.source) return
+    // (Stage 2 fix review, finding 9): nor one still landing a seek of ours.
+    if (!playing() || timingMode !== "audioFirst" || progGate || !audibility.source || audio.seeking) return
     const slot = progCurrentSlot()
     if (slot?.sourceWindow && audio.currentTime < slot.sourceWindow.end) progHoldMidLine(progLiveSec())
   }
@@ -7564,7 +7565,10 @@ function progCueSource(cell: CellData, atClipSec: number, gate: ProgGate): void 
       progGateSideFailed(gate, "source")
       return
     }
-    if (el.readyState >= 3) {
+    // (Stage 2 fix review, finding 9): not while its seek is still landing —
+    // played then, a browser may say `waiting`, which would hold, seek again
+    // and start again, round and round.
+    if (el.readyState >= 3 && !el.seeking) {
       progGateSideReady(gate, "source")
       return
     }

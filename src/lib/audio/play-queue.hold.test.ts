@@ -234,6 +234,12 @@ class FakeAudio {
   }
   set currentTime(v: number) {
     this.pos = v
+    FakeAudio.seeks++
+    // (Stage 2 fix review, finding 9): a seek that lands a moment later.
+    if (FakeAudio.seekLagSec > 0) {
+      this.seeking = true
+      this.seekLandsAt = ctx.currentTime + FakeAudio.seekLagSec
+    }
     if (this.movingAt == null) return
     this.movingAt = Math.max(this.movingAt, ctx.currentTime)
     // Sought while it plays: a stretch of its own from here.
@@ -250,6 +256,12 @@ class FakeAudio {
   error = null
   preload = ""
   src: string
+  seeking = false
+  private seekLandsAt = 0
+  private onSeeked: (() => void)[] = []
+  /** How long a seek takes to land (0: at once); played meanwhile, it says `waiting`. */
+  static seekLagSec = 0
+  static seeks = 0
   private lastTick = 0
   onended: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -269,6 +281,7 @@ class FakeAudio {
   get line(): string { return lineOf(this.src) }
   async play(): Promise<void> {
     if (!this.paused || this.src === "") return
+    if (this.seeking) setTimeout(() => this.onwaiting?.(), 0)
     this.paused = false
     this.movingAt = ctx.currentTime + 0.09
     FakeAudio.starts.push({ line: this.line, pos: this.pos, heardAt: this.movingAt })
@@ -284,12 +297,17 @@ class FakeAudio {
     setTimeout(() => this.onpause?.(), 0)
   }
   pump(): void {
+    if (this.seeking && ctx.currentTime >= this.seekLandsAt) {
+      this.seeking = false
+      for (const fn of this.onSeeked.splice(0)) fn()
+    }
     if (this.paused || this.src === "") return
     if (this.currentTime >= this.duration) { this.pos = this.duration; this.movingAt = null; this.paused = true; this.ended = true; this.onended?.(); return }
     if (ctx.currentTime - this.lastTick >= 0.25) { this.lastTick = ctx.currentTime; this.ontimeupdate?.() }
   }
   addEventListener(type: string, fn: () => void): void {
-    if ((type === "canplay" || type === "seeked") && !FakeAudio.stuck.has(this.line)) queueMicrotask(fn)
+    if (type === "seeked" && this.seeking) this.onSeeked.push(fn)
+    else if ((type === "canplay" || type === "seeked") && !FakeAudio.stuck.has(this.line)) queueMicrotask(fn)
   }
   /** Recordings whose players never get ready (a stream that never comes), by line. */
   static stuck = new Set<string>()
@@ -383,6 +401,8 @@ beforeEach(() => {
   FakeAudio.starts = []
   FakeAudio.runs = []
   FakeAudio.stuck.clear()
+  FakeAudio.seekLagSec = 0
+  FakeAudio.seeks = 0
   StubSource.all = []
   lengths.clear()
   vi.stubGlobal("Audio", FakeAudio)
@@ -1052,6 +1072,19 @@ describe("the original under lines that follow on is put back in step with its t
     // Not accumulating: the last is no further behind than the first.
     expect(errs.at(-1)!).toBeGreaterThanOrEqual(errs[0] - 0.005)
     expect(said.skipped).toEqual([])
+  })
+
+  it("an original that says `waiting` when it is played before its seek has landed (stage 2 fix review, finding 9): Play waits for the seek, and the run plays through — no seek, wait, seek loop", async () => {
+    FakeAudio.seekLagSec = 0.03
+    const n = 6
+    const cells = Array.from({ length: n }, (_, i) => under(`t${i}`, 2 * i, 2 * i + 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    const from = ctx.currentTime
+    while (kind() !== "idle" && ctx.currentTime - from < 30) await run(0.05)
+    expect(kind()).toBe("idle")
+    for (let i = 0; i < n; i++) expect(sourcesOf(`t${i}`).some((x) => x.started!.offset === 0)).toBe(true)
+    expect(FakeAudio.seeks).toBeLessThan(20)
   })
 })
 

@@ -106,6 +106,40 @@ describe("a long MP3, a window at a time, on its frames", () => {
     expect(startFrame - first).toBeGreaterThanOrEqual(8)
   })
 
+  it("a file joined from parts, each behind its own ID3 tag, or with junk between frames, is read to its end, and a window holds only frames", async () => {
+    // (Stage 1 review, finding 6): a chapter MP3 made by joining verse files.
+    const part = buildMp3Fixture(FRAMES)
+    const junk = new Uint8Array(37).fill(0x41)
+    const joined = new Uint8Array(part.byteLength * 2 + junk.byteLength)
+    joined.set(part)
+    joined.set(junk, part.byteLength)
+    joined.set(part, part.byteLength + junk.byteLength)
+    const c = mp3Windows(joined)!
+    expect(c.durationSec).toBeCloseTo((2 * FRAMES * spf) / rate, 6)
+    // A window across the join: whole frames, the tag and the junk left out,
+    // the second part's frames following the first's.
+    const joinSec = (FRAMES * spf) / rate
+    const k = Math.floor(joinSec / W)
+    const clip = (await c.read(k, W)!.clip())!
+    expect(clip.byteLength % FIXTURE_FRAME_BYTES).toBe(0)
+    const ordinals = Array.from({ length: clip.byteLength / FIXTURE_FRAME_BYTES }, (_, i) => fixtureFrameOrdinal(clip.subarray(i * FIXTURE_FRAME_BYTES)))
+    const wrap = ordinals.findIndex((o, i) => i > 0 && o < ordinals[i - 1])
+    expect(wrap).toBeGreaterThan(0)
+    expect(ordinals[wrap - 1]).toBe(FRAMES - 1)
+    expect(ordinals[wrap]).toBe(0)
+    // The last window reaches the second part's last frame.
+    const last = (await c.read(Math.floor((c.durationSec - 0.001) / W), W)!.clip())!
+    expect(fixtureFrameOrdinal(last.subarray(last.byteLength - FIXTURE_FRAME_BYTES))).toBe(FRAMES - 1)
+  })
+
+  it("a trailing ID3v1 tag ends it, and is never read as audio", () => {
+    const part = buildMp3Fixture(FRAMES)
+    const withTag = new Uint8Array(part.byteLength + 128)
+    withTag.set(part)
+    withTag.set(new TextEncoder().encode("TAG"), part.byteLength)
+    expect(mp3Windows(withTag)!.durationSec).toBeCloseTo((FRAMES * spf) / rate, 6)
+  })
+
   it("keeps its bytes (it can only be cut by reading them) and counts them", () => {
     const bytes = buildMp3Fixture(FRAMES)
     expect(mp3Windows(bytes)!.heldBytes).toBe(bytes.byteLength)

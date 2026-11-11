@@ -152,19 +152,54 @@ export function mp3Windows(bytes: Uint8Array): WindowCutter | null {
     }
     at += first.length
   }
-  const offsets: number[] = []
+  // Every frame's bytes, [starts[i], ends[i]). (Stage 1 review, finding 6): a
+  // file joined from parts has a tag, or junk, between its frames: it is
+  // stepped over to the next frame that is followed by another, as a decoder
+  // resyncs, and a window is made of its frames alone.
+  const starts: number[] = []
+  const ends: number[] = []
+  const frameAt = (p: number) => {
+    const f = parseMp3FrameHeader(bytes, p)
+    return f && p + f.length <= bytes.length ? f : null
+  }
   while (at + 4 <= bytes.length) {
-    const f = parseMp3FrameHeader(bytes, at)
-    if (!f) break // a trailing tag or padding: no more audio
+    let f = frameAt(at)
+    if (!f) {
+      // A trailing ID3v1 tag (its last 128 bytes) carries no audio.
+      if (bytes.length - at === 128 && bytes[at] === 0x54 && bytes[at + 1] === 0x41 && bytes[at + 2] === 0x47) break
+      const tag = id3v2Length(bytes.subarray(at))
+      let next = tag > 0 ? at + tag : at + 1
+      for (; next + 4 <= bytes.length; next++) {
+        const g = frameAt(next)
+        if (!g) continue
+        const after = frameAt(next + g.length)
+        if ((after && after.sampleRate === g.sampleRate) || next + g.length === bytes.length) break
+      }
+      if (next + 4 > bytes.length) break // nothing more that is audio
+      at = next
+      f = frameAt(at)!
+    }
     if (f.sampleRate !== rate || f.samples !== spf) return null
-    if (at + f.length > bytes.length) break
-    offsets.push(at)
+    starts.push(at)
+    ends.push(at + f.length)
     at += f.length
   }
-  if (offsets.length === 0) return null
-  offsets.push(at)
-  const frames = offsets.length - 1
+  if (starts.length === 0) return null
+  const frames = starts.length
   const durationSec = Math.max(0, frames * spf - origin - tail) / rate
+  /** Frames [a, b) as one clip: a view where they touch, else joined. */
+  const clipOf = (a: number, b: number): Uint8Array => {
+    let size = 0
+    let touching = true
+    for (let i = a; i < b; i++) {
+      size += ends[i] - starts[i]
+      if (i > a && starts[i] !== ends[i - 1]) touching = false
+    }
+    if (touching) return bytes.subarray(starts[a], ends[b - 1])
+    const out = new Uint8Array(size)
+    for (let i = a, p = 0; i < b; p += ends[i] - starts[i], i++) out.set(bytes.subarray(starts[i], ends[i]), p)
+    return out
+  }
   const edge = Math.max(MP3_EDGE_FRAMES, Math.ceil((WINDOW_EDGE_SEC * rate) / spf))
   return {
     durationSec,
@@ -176,7 +211,7 @@ export function mp3Windows(bytes: Uint8Array): WindowCutter | null {
       if (b <= a) return null
       return {
         fromSec: (a * spf - origin) / rate,
-        clip: async () => bytes.subarray(offsets[a], offsets[b]),
+        clip: async () => clipOf(a, b),
       }
     },
   }

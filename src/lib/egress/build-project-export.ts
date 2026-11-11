@@ -123,8 +123,11 @@ export interface BuildProjectExportDeps {
 export class LinesReadOnce {
   private readonly byUnit = new Map<string, CellData[]>()
   private held = 0
+  private readonly maxCells: number
 
-  constructor(private readonly maxCells = HANDED_OVER_CELLS) {}
+  constructor(maxCells = HANDED_OVER_CELLS) {
+    this.maxCells = maxCells
+  }
 
   /** Kept for the build, while everything kept stays within `maxCells`. */
   keep(fileId: string, lane: string, cells: CellData[]): void {

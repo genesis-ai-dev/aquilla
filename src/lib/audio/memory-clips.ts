@@ -781,6 +781,18 @@ export function memorySound(key: string, spans: readonly SoundSpan[], fromSec: n
 }
 
 /**
+ * AQU-2501 (stage 2): has what this take plays from `fromSec` failed to come —
+ * its window's read failed (tried again later) or the browser would not
+ * decode it? Then a hold does not wait the patience for it: it is known.
+ */
+export function memoryFailedAt(key: string, spans: readonly SoundSpan[], fromSec: number): boolean {
+  const h = holdings.get(key)
+  if (!h || h.kind === "whole") return false
+  const sound = windowedSound(key, h, spans)
+  return sound != null && sound.failed(fromSec, Math.min(sound.endSec, fromSec + 0.001))
+}
+
+/**
  * Can memory hold this recording, as far as is known? False once it is known
  * it cannot — the browser would not decode it, a long file in a format that
  * cannot be cut is past the budget, its load failed and is not tried again

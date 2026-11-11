@@ -13,6 +13,7 @@ import {
   decodeClipAhead,
   decodedClip,
   memoryBudgetBytes,
+  memoryFailedAt,
   MEMORY_BUDGET_COMPUTER_BYTES,
   MEMORY_BUDGET_HANDHELD_BYTES,
   MEMORY_CLIP_MAX_SEC,
@@ -556,6 +557,22 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(sa.started!.when).toBe(T + 10)
       expect(sb.started!.when).toBe(T + 10)
       expect(sb.frame - sa.frame).toBe(2 * 48000)
+    })
+
+    it("a window whose read failed is known to have failed, so a hold does not wait the patience for it (stage 2)", async () => {
+      const failing: ClipSource = {
+        ext: "wav",
+        durationSec: SEC,
+        whole: vi.fn(async () => { throw new Error("never read whole") }),
+        range: async (a, b) => {
+          if (a > 0) throw new Error("audio fetch failed (500)")
+          return wavFixtureBytes("long", SEC, a, b)
+        },
+      }
+      expect(await decodeSoundAhead("long", failing, WHOLE_RECORDING, 20)).toBe(false)
+      expect(memorySound("long", WHOLE_RECORDING, 20)).toBeNull()
+      expect(memoryFailedAt("long", WHOLE_RECORDING, 20)).toBe(true)
+      expect(memoryFailedAt("long", WHOLE_RECORDING, 60)).toBe(false) // not asked for yet
     })
 
     it("under memory pressure its header goes last: the take stays ready while any of its windows is held, and goes with them", async () => {

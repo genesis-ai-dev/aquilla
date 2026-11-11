@@ -26,7 +26,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
-import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
+import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryFailedAt, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
@@ -3196,10 +3196,11 @@ function progGateRecheck(gate: ProgGate): void {
         removeOverlayEntry(m.entry)
         progCueTarget(slot, m.cell, m.target, m.into, gate, false)
       }
-    } else if (!memoryHolds(m.plan, m.cell)) {
+    } else if (!memoryHolds(m.plan, m.cell) || memoryFailedFor(m.plan, m.cell)) {
       // Memory cannot hold it after all (past the budget, a format the
-      // browser will not decode, its download failed): a player plays it, or
-      // says why it cannot.
+      // browser will not decode, its download — or the window it starts in —
+      // failed): known at once, not waited out; a player plays it, or says
+      // why it cannot.
       gate.memoryTake = undefined
       removeOverlayEntry(m.entry)
       progCueTarget(slot, m.cell, m.target, m.into, gate, false)
@@ -5679,6 +5680,12 @@ function memoryHolds(plan: MemoryPlan, cell: CellData): boolean {
   const clip = memoryClipFor(plan, cell)
   if (!clip || !peekOutputContext()) return false
   return memoryMayHold(clip.key, { ext: clip.ext, durationSec: clip.durationSec, ranged: !clip.swappable })
+}
+
+/** AQU-2501 (stage 2): what this clip plays from its start failed to come. */
+function memoryFailedFor(plan: MemoryPlan, cell: CellData): boolean {
+  const clip = memoryClipFor(plan, cell)
+  return clip != null && memoryFailedAt(clip.key, clip.spans, plan.startAtClipSec)
 }
 
 /** Decode this clip into memory ahead of its turn, if it qualifies. `dueSec`:

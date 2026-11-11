@@ -69,6 +69,25 @@ describe("a long WAV, a window at a time", () => {
   it("is not a WAV it can read: none", () => {
     expect(wavWindows(new TextEncoder().encode("not a wav at all"), SEC, range)).toBeNull()
   })
+
+  it("a compressed WAV (IMA ADPCM, MP3 inside a WAV) cannot be cut by its bytes: none, so it is decoded whole", () => {
+    // (Stage 1 review, finding 5): its block of samples was counted as one frame.
+    for (const [format, blockAlign] of [[0x11, 1024], [0x55, 1], [0x02, 512]]) {
+      const head = wavFixtureBytes("rec", SEC, 0, WAV_HEAD_BYTES)!
+      const dv = new DataView(head.buffer, head.byteOffset)
+      dv.setUint16(20, format, true)
+      dv.setUint16(32, blockAlign, true)
+      expect(wavWindows(head, SEC, range)).toBeNull()
+    }
+  })
+
+  it("µ-law, A-law and float WAVs are cut by their bytes like plain PCM", () => {
+    for (const format of [3, 6, 7]) {
+      const head = wavFixtureBytes("rec", SEC, 0, WAV_HEAD_BYTES)!
+      new DataView(head.buffer, head.byteOffset).setUint16(20, format, true)
+      expect(wavWindows(head, SEC, range)?.durationSec).toBeCloseTo(SEC, 6)
+    }
+  })
 })
 
 describe("a long MP3, a window at a time, on its frames", () => {

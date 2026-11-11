@@ -510,6 +510,21 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(started()[0].started).toEqual({ when: T, offset: expect.closeTo(30 - 24, 9), duration: expect.closeTo(2, 9) })
     })
 
+    it("a long compressed WAV (its header says ADPCM) is decoded whole as 16-bit, not cut by its bytes", async () => {
+      // (Stage 1 review, finding 5): read as 30 ms long, its line ended at once.
+      const SEC = 90
+      const adpcm = (a: number, b: number) => {
+        const bytes = wavFixtureBytes("adpcm", SEC, a, b)
+        if (bytes && a === 0) new DataView(bytes.buffer, bytes.byteOffset).setUint16(20, 0x11, true)
+        return bytes
+      }
+      const src: ClipSource = { ext: "wav", durationSec: SEC, whole: vi.fn(async () => adpcm(0, Infinity)), range: async (a, b) => adpcm(a, b) }
+      expect(await decodeSoundAhead("adpcm", src, WHOLE_RECORDING, 10)).toBe(true)
+      expect(src.whole).toHaveBeenCalledTimes(1)
+      expect(__decodedClipKeysForTests().filter((k) => k.startsWith("adpcm"))).toEqual(["adpcm\u0000pcm"])
+      expect(memorySound("adpcm", WHOLE_RECORDING, 10)?.endSec).toBeCloseTo(SEC, 3)
+    })
+
     it("too long to hold even so: a player plays it, known before a byte moves", () => {
       const threeHours = webm(3 * 3600)
       expect(memoryMayHold("w", { ext: "webm", durationSec: 3 * 3600, ranged: true })).toBe(false)

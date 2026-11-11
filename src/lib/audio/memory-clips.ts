@@ -365,8 +365,13 @@ function predictHolding(source: ClipKind): "whole" | "pcm16" | "windows" | null 
   if (!isLong(source.durationSec)) return "whole"
   const ext = source.ext.toLowerCase()
   if ((ext === "wav" && source.ranged) || ext === "mp3") return "windows"
+  return pcm16Fits(source) ? "pcm16" : null
+}
+
+/** Can a long recording decoded whole be kept as 16-bit, up to half the budget? */
+function pcm16Fits(source: Pick<ClipKind, "durationSec">): boolean {
   // Mono at the context's rate, as 16-bit: what a voice recording decodes to.
-  return source.durationSec * contextRate() * 2 <= memoryBudgetBytes() / 2 ? "pcm16" : null
+  return measured(source.durationSec) && source.durationSec * contextRate() * 2 <= memoryBudgetBytes() / 2
 }
 
 /** How memory holds `key`, worked out once (a long WAV's header, an MP3's frames). */
@@ -402,7 +407,9 @@ function holdingFor(key: string, source: ClipSource): Holding | null | Promise<H
     } finally {
       holdingTasks.delete(key)
     }
-    const h: Holding | null = cutter ? { kind: "windows", cutter } : null
+    // (Stage 1 review, finding 5): a WAV that cannot be cut by its bytes (a
+    // compressed one) is a format that cannot be windowed: decoded whole.
+    const h: Holding | null = cutter ? { kind: "windows", cutter } : ext === "wav" && pcm16Fits(source) ? { kind: "pcm16" } : null
     holdings.set(key, h)
     // What is kept to cut it counts against the budget; let go of, it is cut
     // again from the device's copy when next asked.

@@ -44,6 +44,10 @@ export const MP3_EDGE_FRAMES = 8
 /** How much of a WAV is read to find its header: every chunk before its audio. */
 export const WAV_HEAD_BYTES = 64 * 1024
 
+/** WAV format codes whose frames are plain samples: PCM, float, A-law, µ-law
+ *  (an extensible header's sub-format, as `wavLayout` reads it). */
+const WAV_SAMPLE_FORMATS: ReadonlySet<number> = new Set([1, 3, 6, 7, 0xfffe])
+
 /** One window of a recording, ready to be read. */
 export interface WindowRead {
   /** The recording second its decoded clip's first sample is. */
@@ -76,7 +80,11 @@ export function wavWindows(
   range: (start: number, end: number) => Promise<Uint8Array | null>,
 ): WindowCutter | null {
   const w = wavLayout(head, Infinity)
-  if (!w) return null
+  // (Stage 1 review, finding 5): only a WAV whose frames are its samples —
+  // PCM, float, A-law, µ-law — can be cut by its bytes. A compressed one
+  // (ADPCM, MP3 inside a WAV) packs many frames in a block: read as one frame
+  // a block, it was a few milliseconds long.
+  if (!w || !WAV_SAMPLE_FORMATS.has(w.format)) return null
   const declared = Number.isFinite(w.dataBytes) ? Math.floor(w.dataBytes / w.blockAlign) : null
   const frames = declared ?? (measuredSec != null && measuredSec > 0 ? Math.round(measuredSec * w.sampleRate) : null)
   if (!frames || frames <= 0) return null

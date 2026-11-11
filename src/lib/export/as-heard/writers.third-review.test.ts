@@ -11,7 +11,7 @@ import { exportAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { MAX_ENTRY_PART_BYTES, cutMiddle } from "@/lib/export/safe-names"
 import { quantisePcm16 } from "@/lib/audio/wav-encode"
-import { MAIN, MUSIC, bookLine, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
+import { MAIN, MUSIC, bookLine, fakeAudio, sectionLine, takeId, timedLine, withTake } from "./test-lines"
 import { turnedDownNote } from "./write"
 import { encodeAudioFile, exportFormatOf, turnDownDb } from "./encode"
 import { guardedLevel } from "./peak-guard"
@@ -145,13 +145,14 @@ describe("finding 6: names keep their script and are safe to unpack, and every r
     return { names: Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort(), table }
   }
 
-  it("(c) a line with no time in a file that follows its recordings is not blamed on the source", async () => {
+  // AQU-2488 (fourth review, Nov 10, finding 8): short, and true in either timing.
+  it("(c) a line with no time is said to have no time, in either timing", async () => {
     const { startTime: _s, endTime: _e, ...noTimes } = withTake(timedLine("b", 0, 0), { ms: 1000 })
     const cells = [withTake(timedLine("a", 1, 2), { ms: 1000 }), noTimes as CellData]
     const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("b")]: { sec: 1, level: 0.1 } })
     for (const [timing, reason] of [
-      ["recordings", "the line has no time and following its recordings this file plays only the lines that have times"],
-      ["source", "the line has no time and this file follows its source"],
+      ["recordings", "the line has no time"],
+      ["source", "the line has no time"],
     ] as const) {
       const result = await exportAudioPerLine({
         cells, settings: undefined, projectId: "p1", langCode: "ar", timing, tracks: [MAIN], format: "wav",
@@ -200,6 +201,34 @@ describe("finding 6: names keep their script and are safe to unpack, and every r
         "عربي/متى_٥_ar_L0002_هارون.wav",
       ])
     }
+  })
+
+  it("(c) a line with a time, in a file of a recording's sections that follows its recordings, is said not to be a section", async () => {
+    const cells = [
+      withTake(sectionLine("m1", 0, 2), { ms: 1000 }),
+      withTake(sectionLine("m2", 2, 4), { ms: 1000 }),
+      withTake(timedLine("t", 1, 2), { ms: 1000 }),
+    ]
+    const audio = fakeAudio({ [rec("m1")]: { sec: 1, level: 0.1 }, [rec("m2")]: { sec: 1, level: 0.1 }, [rec("t")]: { sec: 1, level: 0.1 } })
+    const result = await exportAudioPerLine({
+      cells, settings: undefined, projectId: "p1", langCode: "ar", timing: "recordings", tracks: [MAIN], format: "wav",
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await unzipped(result.blob)
+    expect((await zip.table("manifest.csv"))!.map((r) => r.cell_id)).toEqual(["m1", "m2"])
+    expect((await zip.table("not-exported.csv"))!.map((r) => [r.cell_id, r.reason])).toEqual([["t", "the line is not a section of this file's recording"]])
+  })
+
+  it("(c) a file with no times whose take nobody measured: the take is measured first, so every line is exported and none is left out", async () => {
+    const cells = [withTake(bookLine("a"), { ms: 1000 }), withTake(bookLine("b"), { ms: 1000, unmeasured: true })]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("b")]: { sec: 1.5, level: 0.1 } })
+    const result = await exportAudioPerLine({
+      cells, settings: undefined, projectId: "p1", langCode: "ar", timing: "recordings", tracks: [MAIN], format: "wav",
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await unzipped(result.blob)
+    expect((await zip.table("manifest.csv"))!.map((r) => [r.cell_id, r.end_seconds])).toEqual([["a", "1"], ["b", "2.5"]])
+    expect(zip.names).not.toContain("not-exported.csv")
   })
 
   it("(d) a line voiced together with another says in shared-lines.csv that it has no file of its own", async () => {

@@ -14,12 +14,13 @@ import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { checkExportLength, exportFormatOf, prepareExportFormat, type ExportFormat } from "./encode"
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
+import { hasTiming } from "@/lib/timeline/derive"
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
   MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, SHARED_LINES_NAME, hasNotExported, isNoPlaceReason, joinNotes, longestClosedUpStemSec,
-  manifestCsv, noPlaceReason, notExportedCsv, sharedLineNote, sharedLinesCsv, sharedNote, writeClips, writeMix, writeStems,
+  manifestCsv, notExportedCsv, sharedLineNote, sharedLinesCsv, sharedNote, writeClips, writeMix, writeStems,
   type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestLayout, type ManifestRow, type SharedLineRow, type StemOptions,
 } from "./write"
 import { uniqueEntryNames, zipStore } from "./zip-store"
@@ -289,8 +290,8 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
  *     together, a chapter recorded as one file: the list's "shared") gets a
  *     row of its own naming the file its sound is in, with a note saying so,
  *     right after that line's row.
- *   - A line whose recording is in no file (no time in a file that follows
- *     its source, hidden, unreadable) gets a row with no file and a plain
+ *   - A line whose recording is in no file (no place in the export, hidden,
+ *     unreadable) gets a row with no file and a plain
  *     reason; those rows are not-exported.csv, never manifest.csv.
  */
 function everyRecordedLine(
@@ -356,7 +357,8 @@ function everyRecordedLine(
       const pieces = resolveTargetPieces({ ...cell, hidden: false } as CellData, isDefaultTrackSlot(track.slot) ? undefined : track.slot)
       for (const piece of pieces) {
         if (!piece.url) continue
-        out.push(base(line, track.name, takeName(cell.id, piece.audioId), hidden ? NOT_EXPORTED.hidden : noPlaceReason(whole.timing)))
+        const why = hidden ? NOT_EXPORTED.hidden : hasTiming(cell) ? NOT_EXPORTED.notASection : NOT_EXPORTED.noTime
+        out.push(base(line, track.name, takeName(cell.id, piece.audioId), why))
       }
     }
   }
@@ -371,9 +373,9 @@ function everyRecordedLine(
   return { rows: out, shared }
 }
 
-/** AQU-2488 (review, Nov 9): recordings on a line with no place on the
- *  export's clock (no time, in a file that follows its source), on every
- *  exported track: in no file, and named in not-exported.csv. */
+/** AQU-2488 (review, Nov 9): recordings on a line with no place in the
+ *  export (`isNoPlaceReason`), on every exported track: in no file, and
+ *  named in not-exported.csv. */
 export function unplacedRecordings(exported: Pick<AsHeardExport, "rows">): number {
   return exported.rows.filter((r) => r.file === "" && isNoPlaceReason(r.note)).length
 }

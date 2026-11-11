@@ -366,7 +366,7 @@ describe("findings 6 and 7: every recorded line has a row in By line's lists", (
     // order with the line that has no time last.
     expect(left.rows.map((r) => [r.line, r.cell_id, r.reason])).toEqual([
       ["2", "c", "the line is hidden"],
-      ["3", "b", "the line has no time and this file follows its source"],
+      ["3", "b", "the line has no time"],
     ])
   })
 

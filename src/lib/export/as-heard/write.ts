@@ -32,7 +32,7 @@ import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/trac
 // from the format module's own description of its format.
 import { audioFileType } from "@/lib/export/audio-format"
 import { encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
-import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack, type ExportTiming } from "./list"
+import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
 
@@ -181,23 +181,20 @@ export const SHARED_LINES_NAME = "shared-lines.csv"
 export const NOT_EXPORTED = {
   notApproved: "not approved",
   unreadable: "the recording could not be read",
-  noPlace: "the line has no time and this file follows its source",
-  /** AQU-2488 (third review, Nov 10): the same, in a file that follows its
-   *  recordings: those are laid end to end from the lines that have times
-   *  (a line with none has no place among them). */
-  noPlaceFollowingRecordings: "the line has no time and following its recordings this file plays only the lines that have times",
+  /** AQU-2488 (fourth review, Nov 10): in either timing. Following the
+   *  source a line with no time has no place on the file's clock; following
+   *  its recordings the lines laid end to end are the ones with times. */
+  noTime: "the line has no time",
+  /** …a line with a time, in a file that follows its recordings and whose
+   *  lines are the sections of one recording: those sections are what it
+   *  plays, end to end (lib/timeline/programme, `programmeLines`). */
+  notASection: "the line is not a section of this file's recording",
   hidden: "the line is hidden",
 } as const
 
-/** AQU-2488 (third review, Nov 10): why a line with no time has no file, by
- *  the timing the file is exported in. */
-export function noPlaceReason(timing: ExportTiming): string {
-  return timing === "recordings" ? NOT_EXPORTED.noPlaceFollowingRecordings : NOT_EXPORTED.noPlace
-}
-
-/** Is this the reason a line with no time has no file, in either timing? */
+/** Is this the reason a line has no place in the export? */
 export function isNoPlaceReason(note: string): boolean {
-  return note === NOT_EXPORTED.noPlace || note === NOT_EXPORTED.noPlaceFollowingRecordings
+  return note === NOT_EXPORTED.noTime || note === NOT_EXPORTED.notASection
 }
 
 /** The note on a line whose sound is inside another line's file. */
@@ -338,7 +335,7 @@ export function hasNotExported(rows: readonly ManifestRow[]): boolean {
 /**
  * AQU-2488 (review, Nov 9): EVERY RECORDED LINE HAS A ROW. One whose
  * recording is in no file of the export (not approved, unreadable, with no
- * time in a file that follows its source, hidden) is listed here, with the
+ * place in it, hidden) is listed here, with the
  * reason in plain words, rather than as a row with an empty file name.
  */
 export function notExportedCsv(rows: readonly ManifestRow[]): string {

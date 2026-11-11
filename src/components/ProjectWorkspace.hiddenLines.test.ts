@@ -96,7 +96,7 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     // A refused Show or Hide puts back the reset and whatever the caller wrote
     // with it — `changeVisibility`, run in lib/history/show-line-steps.test.ts
     // with the real step handlers.
-    expect(apply).toContain("}, [reset, opts?.writtenWith])")
+    expect(apply).toContain("step: opts?.step, }, [reset, opts?.writtenWith])")
     expect(apply).toContain("const ok = await changeVisibility({")
     const plan = squash(source.slice(source.indexOf("hideResetsRef.current = {"), source.indexOf("requestShowCellRef.current = (cellId, opts) => {")))
     expect(plan).not.toContain("timingMode")
@@ -106,9 +106,12 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   it("Hide cell records the reset on its own step; the row step's hide resets and keeps what it moved", () => {
     const hide = bodyOf("const handleSetCellHidden = useCallback(")
     expect(hide).toContain("const heals = hidden ? hideResetsRef.current.plan(cellId) : []")
-    expect(hide).toContain("data: { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) },")
+    expect(hide).toContain("const data: RowHiddenData = { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) }")
+    // Fourth review (Nov 10), finding 7: the step is the one a later refusal
+    // takes off Undo and Redo.
+    expect(hide).toContain("const applying = applyCellHidden(cellId, hidden, { heals, step: data })")
     // Every step's Show or Hide is one function, for both kinds of step.
-    has("const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith) => { const heals = hidden ? hideResetsRef.current.plan(id) : [] const ok = await applyCellHidden(id, hidden, { heals, writtenWith }) return { ok, heals } }")
+    has("const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith, step?: object) => { const heals = hidden ? hideResetsRef.current.plan(id) : [] const ok = await applyCellHidden(id, hidden, { heals, writtenWith, step }) return { ok, heals } }")
     has("setHidden: setLineHidden, putBack: (heals) => placesPutBack({ readTake: readAtt, applyPlace: applyTakePlace }, heals),")
     has("setHidden: setLineHidden, })")
   })

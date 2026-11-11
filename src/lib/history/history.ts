@@ -759,6 +759,20 @@ export function recordStep<D>(
   pushRecord(record as StepRecord, key)
 }
 
+/**
+ * AQU-2503 (fourth review, finding 7): a step whose change the server refused
+ * after it was taken for done — its save had gone on in the background — is
+ * taken off whichever stack holds it, as a refusal at once takes it off, so a
+ * later Undo or Redo never skips it as "changed since". Found by its data,
+ * the object its handlers are handed; a step not held here is passed over.
+ */
+export function dropStepOf(data: unknown): void {
+  const key = activeScope
+  const s = key ? stacks.get(key) : undefined
+  const record = s ? [...s.undo, ...s.redo].find((r) => r.data === data) : undefined
+  if (key && record) dropRecord(key, record.id)
+}
+
 /** A recorded step whose action was refused: take it off whichever stack holds it. */
 function dropRecord(key: string, id: string): void {
   const s = stacks.get(key)

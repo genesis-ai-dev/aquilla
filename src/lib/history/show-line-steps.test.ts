@@ -62,7 +62,7 @@ const lineIs = (cellId: string, hidden: boolean) => {
  *  `changeVisibility`: a hide applies the line's resets; the change is
  *  painted, queued (logged) and settled by the world's server; refused, the
  *  line is read back from the server and what was written with it put back. */
-const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenWith) => {
+const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenWith, step?: object) => {
   const heals = hidden ? (world.resets.get(cellId) ?? []) : []
   const reset: WrittenWith | undefined = heals.length > 0
     ? {
@@ -94,6 +94,7 @@ const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenW
     },
     readBack: () => { world.hidden.set(cellId, world.server.get(cellId)!) },
     sayRefused: (forbidden) => world.said.push(`${forbidden ? "forbidden" : "failed"} ${hidden ? "hide" : "show"}`),
+    step,
   }, [reset, writtenWith])
   return { ok, heals }
 }
@@ -513,5 +514,50 @@ describe("a Show that cannot be queued says why truly", () => {
     expect(await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })).toBe(false)
     expect(world.said).toEqual(["failed show"])
     expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
+  })
+})
+
+// Fourth review (Nov 10), finding 7: a Show or Hide refused after it was taken
+// for done (its save had gone on in the background) is said once, when the
+// refusal comes, and its step is taken off Undo and Redo then — so Undo never
+// later says "it was changed since" of a change that never happened.
+describe("a change refused after it was taken for done leaves no step behind", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0))
+
+  it("the first Show: its step is taken off Undo", async () => {
+    world.answersLater = true
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    expect(historyView().undoSteps).toHaveLength(1)
+    world.refuseLater!()
+    await flush()
+    expect(historyView().undoSteps).toHaveLength(0)
+    expect(world.said).toEqual(["forbidden show"])
+  })
+
+  it("an Undo (its hide refused later): the step is taken off Redo, and the line is read back as shown", async () => {
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    world.answersLater = true
+    await undoLast()
+    expect(historyView().redoSteps).toHaveLength(1)
+    world.refuseLater!()
+    await flush()
+    expect(historyView().redoSteps).toHaveLength(0)
+    expect(historyView().undoSteps).toHaveLength(0)
+    expect(world.hidden.get("l3")).toBe(false)
+    expect(world.said).toEqual(["forbidden hide"])
+  })
+
+  it("a plain row step's Redo (Hide, refused later): taken off Undo", async () => {
+    lineIs("l3", false)
+    await setHidden("l3", true)
+    const data: RowHiddenData = { cellId: "l3", hidden: true }
+    recordStep<RowHiddenData>({ kind: "row.hidden", data, labelKey: "editor.history.stepHideRow" })
+    await undoLast()
+    world.answersLater = true
+    await redoLast()
+    expect(historyView().undoSteps).toHaveLength(1)
+    world.refuseLater!()
+    await flush()
+    expect(historyView().undoSteps).toHaveLength(0)
   })
 })

@@ -31,12 +31,14 @@
  * refusal of some other change sent with it decides nothing about it. One
  * place does that for every path, `changeWithWrites`, which the workspace's
  * one hide runs every change through; that hide also tells the person, once,
- * and the skipped step says nothing more (`reported`).
+ * and the skipped step says nothing more (`reported`). Refused after it was
+ * taken for done, its step is taken off Undo and Redo then (fourth review,
+ * finding 7), as a refusal at once leaves none.
  *
  * Undo of Hide never opens the window (DECISIONS 7): the row step handler
  * shows the line directly.
  */
-import { recordStep, type StepHandler, type StepOutcome } from "./history"
+import { dropStepOf, recordStep, type StepHandler, type StepOutcome } from "./history"
 import type { RowTiming } from "./row-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
@@ -66,21 +68,23 @@ export interface WrittenWith {
  * A Show or a Hide with what is written with it: the writes first, so they are
  * queued ahead of it, then the change. `change` is handed `refused`, to call
  * when the server refuses THIS change, now or whenever the refusal arrives
- * (it resolving false is a refusal too). Then `onRefused` runs and every
- * write is put back once it has landed, all once. Resolves whether the change
- * stands as far as is known now.
+ * (it resolving false is a refusal too). Then `onRefused` runs — told whether
+ * the change had already been taken for done (`late`) — and every write is
+ * put back once it has landed, all once. Resolves whether the change stands
+ * as far as is known now.
  */
 export async function changeWithWrites(
   change: (refused: (forbidden: boolean) => Promise<void>) => Promise<boolean>,
   writes: readonly (WrittenWith | undefined)[],
-  onRefused: (forbidden: boolean) => void = () => {},
+  onRefused: (forbidden: boolean, late: boolean) => void = () => {},
 ): Promise<boolean> {
   const all = writes.filter((w): w is WrittenWith => w != null)
   const writing = Promise.all(all.map((w) => w.write?.())).catch(() => undefined)
   let putting: Promise<void> | null = null
+  let answered = false
   const refused = (forbidden: boolean): Promise<void> => {
     putting ??= (async () => {
-      onRefused(forbidden)
+      onRefused(forbidden, answered)
       await writing
       await Promise.all(all.map((w) => w.putBack())).catch(() => undefined)
     })()
@@ -89,6 +93,8 @@ export async function changeWithWrites(
   const ok = await change(refused).catch(() => false)
   await writing
   if (!ok) await refused(false)
+  // From here on a refusal is a late one: the change was taken for done.
+  answered = true
   return ok && putting == null
 }
 
@@ -113,6 +119,10 @@ export interface VisibilityChange {
   readBack(eventId: string | null): void
   /** The one message a refusal gives: for want of the role, or otherwise. */
   sayRefused(forbidden: boolean): void
+  /** The Undo step that made it (its data), taken off Undo and Redo if the
+   *  change is refused after it was taken for done (fourth review, finding
+   *  7). A refusal at once already leaves no step. */
+  step?: object
 }
 
 /**
@@ -149,9 +159,10 @@ export async function changeVisibility(
     if (outcome.kind !== "refused") return true
     await refused(outcome.status === 403)
     return false
-  }, writes, (forbidden) => {
+  }, writes, (forbidden, late) => {
     change.readBack(eventId)
     change.sayRefused(forbidden)
+    if (late && change.step) dropStepOf(change.step)
   })
 }
 
@@ -186,9 +197,10 @@ export interface ShowLineStepContext {
    * Show or hide the line, through the workspace's one hide — which puts the
    * next line back on its own start when it came in over this one
    * (DECISIONS 9) — with `writtenWith` (`changeWithWrites`: put back if it is
-   * refused). Resolves whether it took, and the places that reset moved.
+   * refused), for the step `step` (`VisibilityChange.step`). Resolves whether
+   * it took, and the places that reset moved.
    */
-  setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith): Promise<{ ok: boolean; heals: TakePlaceData[] }>
+  setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith, step?: object): Promise<{ ok: boolean; heals: TakePlaceData[] }>
 }
 
 /** Whether a choice writes anything besides the Show. */
@@ -316,7 +328,7 @@ export async function showLineWithWrites(
   const ok = await ctx.setHidden(cellId, false, {
     write: () => writeParts(ctx, d, "after"),
     putBack: () => writeParts(ctx, d, "before", "after"),
-  }).then((r) => r.ok, () => false)
+  }, d).then((r) => r.ok, () => false)
   settle(ok)
   return ok
 }
@@ -337,7 +349,7 @@ export function showLineStepHandlers(ctx: ShowLineStepContext): Record<string, S
         }
         // Written before the hide, which plans its reset from where they are.
         await writeParts(ctx, d, "before")
-        const hid = await ctx.setHidden(d.cellId, true, { putBack: () => writeParts(ctx, d, "after", "before") })
+        const hid = await ctx.setHidden(d.cellId, true, { putBack: () => writeParts(ctx, d, "after", "before") }, d)
         if (!hid.ok) return REFUSED
         d.heals = hid.heals.length > 0 ? hid.heals : undefined
         return DONE
@@ -353,7 +365,7 @@ export function showLineStepHandlers(ctx: ShowLineStepContext): Record<string, S
             await writeParts(ctx, d, "before", "after")
             await back?.putBack()
           },
-        })
+        }, d)
         if (!shown.ok) return REFUSED
         d.heals = undefined
         return DONE

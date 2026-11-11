@@ -53,10 +53,11 @@ export interface RowRemoveData {
 export interface RowStepContext {
   readRow(cellId: string): RowState | null
   retime(cellId: string, mode: "text" | "media", timing: RowTiming): Promise<void>
-  /** Show or hide the row, with `writtenWith` (put back if it is refused).
+  /** Show or hide the row, with `writtenWith` (put back if it is refused),
+   *  for the step `step` (taken off Undo and Redo if it is refused later).
    *  A hide (DECISIONS 9) may put the next line back on its own start, and
    *  says which places it moved. Resolves whether it took. */
-  setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith): Promise<{ ok: boolean; heals?: TakePlaceData[] }>
+  setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith, step?: object): Promise<{ ok: boolean; heals?: TakePlaceData[] }>
   /** AQU-2503: a Show putting back places a hide moved, each only while
    *  still where it put it (show-line-steps `placesPutBack`). */
   putBack?(heals: readonly TakePlaceData[] | undefined): WrittenWith | undefined
@@ -85,7 +86,7 @@ export function rowStepHandlers(ctx: RowStepContext): Record<string, StepHandler
     if (row.hidden !== from) return CHANGED
     const hiding = !from
     // A Show puts back what the hide moved, with it: refused, nothing moves.
-    const result = await ctx.setHidden(d.cellId, hiding, hiding ? undefined : ctx.putBack?.(d.heals))
+    const result = await ctx.setHidden(d.cellId, hiding, hiding ? undefined : ctx.putBack?.(d.heals), d)
     if (!result.ok) return REFUSED
     const heals = hiding ? (result.heals ?? []) : []
     d.heals = heals.length > 0 ? heals : undefined

@@ -282,7 +282,7 @@ import { CastStepBuilder, castValueOf, filmNow, mediaStepHandlers, type CastValu
 import { cellLabelStepHandlers, recordCellLabelStep } from "@/lib/history/label-steps"
 import { sourceStepHandlers } from "@/lib/history/source-steps"
 import { recordingLinesStepHandlers } from "@/lib/history/recording-lines-steps"
-import { rowStepHandlers } from "@/lib/history/row-steps"
+import { rowStepHandlers, type RowHiddenData } from "@/lib/history/row-steps"
 import { HistoryPanel } from "./history/HistoryPanel"
 import { editStepHandlers } from "@/lib/history/edit-steps"
 import { trackStepHandlers, trackFieldsOf, type TrackFields, type TrackTake } from "@/lib/history/track-steps"
@@ -3890,7 +3890,7 @@ export function ProjectWorkspace() {
     apply(heals: readonly TakePlaceData[], side: "before" | "after"): Promise<unknown>
   }>({ plan: () => [], apply: async () => undefined })
   const applyCellHidden = useCallback(
-    async (cellId: string, hidden: boolean, opts?: { heals?: TakePlaceData[]; writtenWith?: WrittenWith }): Promise<boolean> => {
+    async (cellId: string, hidden: boolean, opts?: { heals?: TakePlaceData[]; writtenWith?: WrittenWith; step?: object }): Promise<boolean> => {
       if (!project?.id || !activeFileId) return false
       const projectId = project.id
       const fileId = activeFileId
@@ -3929,6 +3929,7 @@ export function ProjectWorkspace() {
             ? (hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast"))
             : (hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast")),
         }),
+        step: opts?.step,
       }, [reset, opts?.writtenWith])
       revalidateCells()
       return ok
@@ -3941,12 +3942,13 @@ export function ProjectWorkspace() {
       // AQU-2503 (DECISIONS 9): the step keeps what the hide moved, so its
       // Undo puts the next line back over the line.
       const heals = hidden ? hideResetsRef.current.plan(cellId) : []
-      const applying = applyCellHidden(cellId, hidden, { heals })
-      // Recorded as it starts; dropped if the change is refused.
+      const data: RowHiddenData = { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) }
+      const applying = applyCellHidden(cellId, hidden, { heals, step: data })
+      // Recorded as it starts; dropped if the change is refused, now or later.
       recordStep(
         {
           kind: "row.hidden",
-          data: { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) },
+          data,
           labelKey: hidden ? "editor.history.stepHideRow" : "editor.history.stepShowRow",
           fileId,
           fileName: activeFileNameRef.current,
@@ -15812,9 +15814,9 @@ export function ProjectWorkspace() {
   // The one Show or Hide every step makes (an Undo or Redo of a Hide or a
   // Show, the window's choices): the workspace's one hide, with what the step
   // writes with it — put back if it is refused (second review, finding 4).
-  const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith) => {
+  const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith, step?: object) => {
     const heals = hidden ? hideResetsRef.current.plan(id) : []
-    const ok = await applyCellHidden(id, hidden, { heals, writtenWith })
+    const ok = await applyCellHidden(id, hidden, { heals, writtenWith, step })
     return { ok, heals }
   }
   const showLineStepContext = (): ShowLineStepContext => ({

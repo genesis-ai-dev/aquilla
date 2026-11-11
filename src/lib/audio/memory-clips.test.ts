@@ -29,7 +29,7 @@ import {
 } from "./memory-clips"
 import { decodeWavFixture, wavFixtureBytes } from "./__fixtures__/wav-recording"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
-import { __resetMixerForTests } from "./mixer"
+import { __resetMixerForTests, EDGE_FADE_SEC } from "./mixer"
 
 const MB = 1024 * 1024
 /** Each fake clip's decoded size in MB, keyed by its bytes' first value. */
@@ -730,5 +730,97 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(memoryMayHold("b", { ext: "mp3", durationSec: 3 * 3600, ranged: false })).toBe(true)
       expect(memoryMayHold("c", { ext: "webm", durationSec: 12, ranged: true })).toBe(true)
     })
+  })
+})
+
+// AQU-2501 (stage 2 review, finding 12): a hold and a Pause cut every sound
+// mid-waveform, and started it again mid-waveform, with no fade: two clicks
+// per hold in music. A voice now fades out at a pause and in at a resume, or
+// at a start that joins its take partway, over EDGE_FADE_SEC — and moves no
+// start: a start fades in from its own sample, a stop fades out to its own.
+describe("a hold and a Pause fade a sound out and in over a few ms, and move no start (AQU-2501, stage 2 review, finding 12)", () => {
+  type Ev = { p: number; kind: "set" | "ramp"; value: number; time: number }
+  let log: Ev[] = []
+  let params = 0
+  const param = () => {
+    const p = ++params
+    return {
+      value: 1,
+      setValueAtTime(value: number, time: number) { log.push({ p, kind: "set", value, time }) },
+      linearRampToValueAtTime(value: number, time: number) { log.push({ p, kind: "ramp", value, time }) },
+      cancelScheduledValues() {},
+    }
+  }
+  class Src {
+    static all: Src[] = []
+    buffer: AudioBuffer | null = null
+    onended: (() => void) | null = null
+    started: { when: number; offset: number; duration: number } | null = null
+    stopAt: number | null = null
+    constructor() { Src.all.push(this) }
+    start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
+    stop(when?: number) { if (this.stopAt == null) this.stopAt = when ?? ac.currentTime }
+    connect() {}
+    disconnect() {}
+  }
+  class Ctx {
+    state = "running"
+    currentTime = 100
+    sampleRate = 48000
+    destination = {}
+    resume() { return Promise.resolve() }
+    createGain() { return { gain: param(), connect() {}, disconnect() {} } }
+    createBufferSource() { return new Src() }
+  }
+  let ac: Ctx
+  const buffer = { length: 10 * 48000, numberOfChannels: 1, duration: 10, sampleRate: 48000 } as AudioBuffer
+  const voice = (joins = false) =>
+    createMemoryVoice({ sound: wholeSound(buffer), trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false, joins })!
+  /** The edge gain's events at `time` (the voice's own level never ramps here: no level). */
+  const at = (kind: Ev["kind"], value: number, time: number) => log.some((e) => e.kind === kind && e.value === value && Math.abs(e.time - time) < 1e-9)
+
+  beforeEach(() => {
+    log = []
+    Src.all = []
+    vi.stubGlobal("AudioContext", function AC(this: unknown) { ac = new Ctx(); return ac } as unknown as typeof AudioContext)
+    getOutputContext()
+  })
+
+  it("a hold on a moment still ahead fades out to that very sample and stops there; where it is held is that sample", () => {
+    const v = voice()
+    v.play(101)
+    expect(Src.all[0].started!.when).toBe(101)
+    ac.currentTime = 101.5
+    v.pause(102)
+    expect(Src.all[0].stopAt).toBe(102)
+    expect(at("set", 1, 102 - EDGE_FADE_SEC)).toBe(true)
+    expect(at("ramp", 0, 102)).toBe(true)
+    expect(v.positionSec()).toBeCloseTo(1, 9)
+  })
+
+  it("a Pause now fades out over the next few ms; Play fades in from its own sample, starting where it is told, from where it was paused", () => {
+    const v = voice()
+    v.play(101)
+    ac.currentTime = 102
+    v.pause()
+    expect(Src.all[0].stopAt).toBeCloseTo(102 + EDGE_FADE_SEC, 9)
+    expect(at("ramp", 0, 102 + EDGE_FADE_SEC)).toBe(true)
+    expect(v.positionSec()).toBeCloseTo(1, 9)
+    v.play(103)
+    const again = Src.all[1]
+    expect(again.started!.when).toBe(103)
+    expect(again.started!.offset).toBeCloseTo(1, 9)
+    expect(at("set", 0, 103)).toBe(true)
+    expect(at("ramp", 1, 103 + EDGE_FADE_SEC)).toBe(true)
+  })
+
+  it("a take's own first sample is never faded; a start partway into it fades in", () => {
+    voice().play(101)
+    expect(at("set", 1, 101)).toBe(true)
+    expect(at("ramp", 1, 101 + EDGE_FADE_SEC)).toBe(false)
+    log = []
+    voice(true).play(101)
+    expect(at("set", 0, 101)).toBe(true)
+    expect(at("ramp", 1, 101 + EDGE_FADE_SEC)).toBe(true)
   })
 })

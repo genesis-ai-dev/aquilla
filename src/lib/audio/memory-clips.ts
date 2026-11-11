@@ -501,26 +501,24 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
   const recEnd = h.kind === "windows" ? h.cutter.durationSec : pcm!.length / pcm!.sampleRate
   const all = stretchesIn(spans, recEnd, Infinity, -Infinity, Infinity)
   const endSec = all.reduce((e, s) => Math.max(e, s.atSec + (s.recTo - s.recFrom)), 0)
-  const win = (k: number): Decoded | null => {
-    const had = touch(windowKey(key, k))
-    if (had || !pcm) return had
-    // From the 16-bit decode, made as it is needed (it stays the one copy).
+  /** Window `k` made from the 16-bit decode (it stays the one copy). */
+  const makeFromPcm = (k: number): boolean => {
     const ctx = peekOutputContext()
-    const rate = pcm.sampleRate
-    const buffer = ctx ? pcm16Window(ctx, pcm, Math.round(k * DECODE_AHEAD_SEC * rate), Math.round(DECODE_AHEAD_SEC * rate)) : null
-    if (!buffer) return null
-    touch(pcmKey(key))
-    const entry = { buffer, fromSec: k * DECODE_AHEAD_SEC, bytes: bufferBytes(buffer) }
-    keep(windowKey(key, k), entry)
-    return entry
+    const rate = pcm!.sampleRate
+    // (Stage 1 review, tests): frames from integer arithmetic, so a window
+    // starts on the very frame its second names.
+    const from = k * Math.round(DECODE_AHEAD_SEC * rate)
+    const buffer = ctx ? pcm16Window(ctx, pcm!, from, Math.round(DECODE_AHEAD_SEC * rate)) : null
+    if (!buffer) return false
+    keep(windowKey(key, k), { buffer, fromSec: from / rate, bytes: bufferBytes(buffer) })
+    return true
   }
-  const inMemory = (k: number) => decoded.has(windowKey(key, k)) || pcm != null
   return {
     endSec,
     parts(fromSec, toSec) {
       const out: MemoryPart[] = []
       for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) {
-        const w = win(s.k)
+        const w = touch(windowKey(key, s.k))
         if (!w?.buffer) continue
         out.push({ id: s.id, buffer: w.buffer, offsetSec: s.recFrom - (w.fromSec ?? 0), atSec: s.atSec, lenSec: s.recTo - s.recFrom })
       }
@@ -528,13 +526,19 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
     },
     missing(fromSec, toSec) {
       for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) {
-        if (!inMemory(s.k)) return { atSec: s.atSec, endSec: s.atSec + (s.recTo - s.recFrom) }
+        if (!decoded.has(windowKey(key, s.k))) return { atSec: s.atSec, endSec: s.atSec + (s.recTo - s.recFrom) }
       }
       return null
     },
     want(fromSec, toSec) {
-      if (h.kind !== "windows") return
-      for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) void decodeWindow(key, h.cutter, s.k)
+      // (Stage 1 review, finding 3): a 16-bit decode's windows are made as
+      // they are wanted, like any other window — never all of them at Play.
+      let made = false
+      for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) {
+        if (h.kind === "windows") void decodeWindow(key, h.cutter, s.k)
+        else if (!decoded.has(windowKey(key, s.k)) && makeFromPcm(s.k)) made = true
+      }
+      if (made) queueMicrotask(landed)
     },
   }
 }
@@ -582,6 +586,40 @@ function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boo
   return task
 }
 
+/**
+ * How many channels a file says it has, from its own header — Opus, Vorbis,
+ * an MP4's audio entry, FLAC, a WAV's format chunk — or 2 when it does not say
+ * where this looks: a guess that can only refuse a file, never overrun the
+ * budget. (Stage 1 review, finding 3: a check that assumed mono passed a
+ * stereo file, decoded it whole, and only then refused it.)
+ */
+export function channelsOf(bytes: Uint8Array): number {
+  const n = bytes.length
+  // Its first 64 KB, and its last 512 KB (an MP4 may keep its header at its end).
+  const tail = Math.max(1 << 16, n - (1 << 19))
+  const at = (s: string): number => {
+    outer: for (let i = 0; i + s.length <= n; i = i + 1 === 1 << 16 ? tail : i + 1) {
+      for (let j = 0; j < s.length; j++) if (bytes[i + j] !== s.charCodeAt(j)) continue outer
+      return i
+    }
+    return -1
+  }
+  const sane = (c: number) => (c >= 1 && c <= 8 ? c : 2)
+  if (n >= 12 && at("RIFF") === 0) {
+    const f = at("fmt ")
+    if (f >= 0 && f + 12 <= n) return sane(bytes[f + 10] | (bytes[f + 11] << 8))
+  }
+  let i = at("OpusHead")
+  if (i >= 0 && i + 10 <= n) return sane(bytes[i + 9])
+  i = at("\u0001vorbis")
+  if (i >= 0 && i + 12 <= n) return sane(bytes[i + 11])
+  i = at("mp4a")
+  if (i >= 0 && i + 22 <= n) return sane((bytes[i + 20] << 8) | bytes[i + 21])
+  i = at("fLaC")
+  if (i >= 0 && i + 21 <= n) return ((bytes[i + 20] >> 1) & 7) + 1
+  return 2
+}
+
 /** Decode a long recording in a format that cannot be cut WHOLE, and keep it
  *  as 16-bit — up to half the budget, as any one clip. */
 function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
@@ -603,6 +641,14 @@ function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
     }
     if (!bytes) {
       refused.set(pk, Infinity)
+      return false
+    }
+    // (Stage 1 review, finding 3): judged by its own channel count BEFORE it
+    // is decoded — decoding allocates the whole file as Float32, twice what
+    // its 16-bit copy costs, so one that will not be kept is never decoded.
+    if (measured(source.durationSec) && source.durationSec * contextRate() * channelsOf(bytes) * 2 > memoryBudgetBytes() / 2) {
+      refused.set(pk, Infinity)
+      holdings.set(key, null)
       return false
     }
     try {
@@ -682,6 +728,8 @@ export function memorySound(key: string, spans: readonly SoundSpan[], fromSec: n
   if (!h || h.kind === "whole") return null
   const sound = windowedSound(key, h, spans)
   if (!sound) return null
+  // A 16-bit decode in memory: the window it starts in is made now.
+  if (h.kind === "pcm16") sound.want(fromSec, fromSec + 0.001)
   // Ready when what it starts on is in memory: nothing missing until later.
   const gap = sound.missing(fromSec, sound.endSec)
   return gap == null || gap.atSec > fromSec + 0.001 ? sound : null
@@ -828,7 +876,11 @@ export function createMemoryVoice(opts: {
       finish()
       return
     }
-    for (const p of sound.parts(from, end)) {
+    // (Stage 1 review, finding 3): what sounds in the next two windows is
+    // handed over, never the whole rest of a long take — a source holds its
+    // buffer, so the take's memory is what it is playing and what comes next.
+    const horizon = Math.min(end, from + 2 * DECODE_AHEAD_SEC)
+    for (const p of sound.parts(from, horizon)) {
       if (sources.has(p.id)) continue
       const partEnd = Math.min(p.atSec + p.lenSec, end)
       let at = Math.max(p.atSec, startPos)
@@ -859,20 +911,21 @@ export function createMemoryVoice(opts: {
       // The duration is buffer time, so it stops ON its own end.
       src.start(when, p.offsetSec + (at - p.atSec), partEnd - at)
     }
+    // Looked at again a window on, to hand over the window after.
+    let wake = horizon < end ? from + DECODE_AHEAD_SEC : Infinity
     const gap = sound.missing(from, end)
-    if (!gap) {
-      feeders.delete(feed)
-      return
+    if (!gap) feeders.delete(feed)
+    else {
+      // A window still to come: asked for when it is DECODE_AHEAD_SEC away, and
+      // looked at again when it lands, or when its moment has passed.
+      feeders.add(feed)
+      if (gap.atSec - from > DECODE_AHEAD_SEC) wake = Math.min(wake, gap.atSec - DECODE_AHEAD_SEC)
+      else {
+        sound.want(gap.atSec, Math.min(end, Math.max(gap.endSec, from + DECODE_AHEAD_SEC)))
+        wake = Math.min(wake, gap.endSec)
+      }
     }
-    // A window still to come: asked for when it is DECODE_AHEAD_SEC away, and
-    // looked at again when it lands, or when its moment has passed.
-    feeders.add(feed)
-    if (gap.atSec - from > DECODE_AHEAD_SEC) {
-      wakeAt(gap.atSec - DECODE_AHEAD_SEC)
-      return
-    }
-    sound.want(gap.atSec, Math.min(end, Math.max(gap.endSec, from + DECODE_AHEAD_SEC)))
-    wakeAt(gap.endSec)
+    if (Number.isFinite(wake)) wakeAt(wake)
   }
 
   const voice: MemoryVoice = {

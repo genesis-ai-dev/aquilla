@@ -339,12 +339,19 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       const data = Array.from({ length: channels }, () => new Float32Array(frames))
       return { length: frames, numberOfChannels: channels, sampleRate, duration: frames / sampleRate, getChannelData: (ch: number) => data[ch] }
     }
+    static decodes = 0
     decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+      Ctx.decodes++
       const wav = decodeWavFixture(b)
       if (wav) return Promise.resolve(wav as unknown as AudioBuffer)
-      // Anything else: a fake webm of the length its bytes name, in seconds.
-      const sec = Number(new TextDecoder().decode(b))
-      return Promise.resolve({ length: sec * 48000, numberOfChannels: 1, duration: sec, sampleRate: 48000, getChannelData: () => new Float32Array(sec * 48000) } as unknown as AudioBuffer)
+      // Anything else: a fake webm (or m4a) of the length its bytes open
+      // with, in seconds, mono; each sample's value is its frame number, so
+      // a window made from its 16-bit copy shows which frames it holds.
+      const sec = parseFloat(new TextDecoder().decode(b))
+      const frames = Math.round(sec * 48000)
+      const data = new Float32Array(frames)
+      for (let i = 0; i < frames; i++) data[i] = (i % 32768) / 32767
+      return Promise.resolve({ length: frames, numberOfChannels: 1, duration: sec, sampleRate: 48000, getChannelData: () => data } as unknown as AudioBuffer)
     }
   }
   let ac: Ctx
@@ -497,7 +504,8 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
   })
 
   describe("a long file in a format that cannot be cut", () => {
-    const webm = (sec: number): ClipSource => ({ ext: "webm", durationSec: sec, whole: vi.fn(async () => new TextEncoder().encode(String(sec))) })
+    // Its length in seconds, then an Opus header that says it is mono.
+    const webm = (sec: number): ClipSource => ({ ext: "webm", durationSec: sec, whole: vi.fn(async () => new TextEncoder().encode(`${sec} OpusHead\u0001\u0001`)) })
 
     it("is decoded whole once and kept as 16-bit: half what its buffer costs", async () => {
       const src = webm(120)
@@ -523,6 +531,72 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(src.whole).toHaveBeenCalledTimes(1)
       expect(__decodedClipKeysForTests().filter((k) => k.startsWith("adpcm"))).toEqual(["adpcm\u0000pcm"])
       expect(memorySound("adpcm", WHOLE_RECORDING, 10)?.endSec).toBeCloseTo(SEC, 3)
+    })
+
+    it("its windows are its own frames: a window made from the 16-bit copy starts on the frame its second names", async () => {
+      // (Stage 1 review, tests): a 16-bit window one frame off went unnoticed.
+      await decodeSoundAhead("w", webm(120), WHOLE_RECORDING, 30)
+      const v = voiceOf(memorySound("w", WHOLE_RECORDING, 30)!, 30, 50)
+      v.play(T)
+      await Promise.resolve() // the next window, made as it is wanted
+      const [a, b] = started()
+      const frameOf = (s: Src) => Math.round(s.buffer!.getChannelData(0)[Math.round(s.started!.offset * 48000)] * 32767)
+      expect(frameOf(a)).toBe((30 * 48000) % 32768)
+      // The next window (from 32 s) joins on the very next frame.
+      expect(b.started!.when).toBeCloseTo(T + 2, 9)
+      expect(frameOf(b)).toBe((32 * 48000) % 32768)
+      expect(b.buffer!.getChannelData(0)[0]).toBeCloseTo(((32 * 48000) % 32768) / 32767, 6)
+    })
+
+    it("only the window it plays and the next are made from the 16-bit copy, so an iPad's budget holds a five-minute take", async () => {
+      // (Stage 1 review, finding 3): every window of the rest of the take was
+      // made at Play, 82 MB against an iPad's 64.
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)" })
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+      expect(await decodeSoundAhead("m4a", webm(300), WHOLE_RECORDING, 0)).toBe(true)
+      const v = voiceOf(memorySound("m4a", WHOLE_RECORDING, 0)!, 0, null)
+      v.play(T)
+      const windows = __decodedClipKeysForTests().filter((k) => k.startsWith("m4a\u0000w"))
+      expect(windows.length).toBeLessThanOrEqual(2)
+      expect(started().length).toBeLessThanOrEqual(2)
+      // A later window is made as the take comes near it.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        for (let i = 0; i < 2000; i++) {
+          ac.currentTime += 0.01
+          await vi.advanceTimersByTimeAsync(10)
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+      const fromSec = (s: Src) => s.buffer!.getChannelData(0).length && Math.round(s.started!.when - T)
+      expect(started().map(fromSec)).toContain(16)
+      expect(started().every((s) => s.started!.when <= T + 30)).toBe(true)
+    })
+
+    it("a stereo file too big as 16-bit is refused before it is decoded, judged by its own channel count", async () => {
+      // (Stage 1 review, finding 3): three minutes of stereo M4A passed a check
+      // that assumed mono, was decoded whole (66 MB on an iPad), then refused.
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)" })
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+      const m4a = (sec: number, channels: number): ClipSource => {
+        const head = new TextEncoder().encode(`${sec}`.padEnd(16, " "))
+        // An AudioSampleEntry: its size and type, 6 reserved, data ref, 8 reserved, then channelcount.
+        const entry = new Uint8Array(36)
+        entry.set(new TextEncoder().encode("mp4a"), 4)
+        entry[25] = channels
+        const out = new Uint8Array(head.byteLength + entry.byteLength)
+        out.set(head)
+        out.set(entry, head.byteLength)
+        return { ext: "m4a", durationSec: sec, whole: vi.fn(async () => out) }
+      }
+      Ctx.decodes = 0
+      expect(await decodeSoundAhead("st", m4a(180, 2), WHOLE_RECORDING, 0)).toBe(false)
+      expect(Ctx.decodes).toBe(0)
+      expect(memoryMayHold("st", { ext: "m4a", durationSec: 180, ranged: false })).toBe(false)
+      // The same length in mono fits, and is decoded.
+      expect(await decodeSoundAhead("mo", m4a(180, 1), WHOLE_RECORDING, 0)).toBe(true)
+      expect(Ctx.decodes).toBe(1)
     })
 
     it("too long to hold even so: a player plays it, known before a byte moves", () => {

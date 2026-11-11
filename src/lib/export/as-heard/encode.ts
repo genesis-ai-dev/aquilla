@@ -89,8 +89,16 @@ export class ExportTooLongError extends Error {
  * plain sentence for the reason (`cannotWriteMessage`), and it carries the
  * reason and the format's short name for the Export window.
  */
-export async function prepareExportFormat(format: AudioFileFormat, opts: { codecs?: AudioCodecs | null } = {}): Promise<void> {
-  const support = await prepareAudioFormat(format, opts.codecs)
+export async function prepareExportFormat(
+  format: AudioFileFormat,
+  /** AQU-2488 (third review, Nov 10): the export's Cancel. Pressed while an
+   *  MP3's encoder is still loading, the export stops at once rather than
+   *  waiting for the load to end (the load goes on, for the next export). */
+  opts: { codecs?: AudioCodecs | null; signal?: AbortSignal } = {},
+): Promise<void> {
+  const { signal } = opts
+  if (signal?.aborted) throw abortReason(signal)
+  const support = await untilAborted(prepareAudioFormat(format, opts.codecs), signal)
   if (!support.canWrite) {
     throw Object.assign(
       new AudioFormatError(support.reason === "encoder-unavailable" ? "cannot-load" : "cannot-write", cannotWriteMessage(support.reason)),
@@ -111,6 +119,25 @@ export function checkExportLength(format: AudioFileFormat, longestSec: number, o
 
 function abortReason(signal: AbortSignal): unknown {
   return (signal.reason as unknown) ?? new DOMException("Aborted", "AbortError")
+}
+
+/** `work`, or the signal's reason the moment it fires, whichever is first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(abortReason(signal))
+    signal.addEventListener("abort", onAbort, { once: true })
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(err)
+      },
+    )
+  })
 }
 
 /** AQU-2488 (third review, Nov 10): where a file was turned down. */

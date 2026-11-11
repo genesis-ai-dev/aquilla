@@ -217,7 +217,7 @@ describe("chapter audio export (AQU-1201)", () => {
   // silently from one opening of the window to the next.
   it("says plainly when a linked film's length is not known, so the files end at the last line", () => {
     const episode = { ...BASE, activeFileName: "ep1.vtt", activeFileType: "vtt", projectFiles: [{ id: "f1", name: "ep1.vtt", type: "vtt" }] }
-    const note = "This file's film is linked from the web, so its length is not known here. The tracks and chapter files end at the last line, not at the end of the film."
+    const note = "This file's film has no length stored, so the tracks and chapter files end at the last line, not at the end of the film."
     const first = render(<ExportDialog {...episode} timingMode="dubbing" filmLinked />)
     expect(screen.getByTestId("export-film-length-unknown").textContent).toBe(note)
     first.unmount()

@@ -736,10 +736,12 @@ export const importExport = defineNamespace({
       "the same length, so they drop onto a DAW already lined up with each other, and with the " +
       "film when the file follows its source. A second voice, and each music or effects track, " +
       "is a track of its own. For mixing.",
-    // AQU-2488 (second review, Nov 9): a film linked from the web stores no
-    // length, so the files cannot run to its end.
+    // AQU-2488 (second review, Nov 9): a film whose length is not stored, so
+    // the files cannot run to its end. AQU-2488 (third review, Nov 10): only
+    // what is known. It is not always a film linked from the web: an imported
+    // film whose length could not be measured stores none either.
     "importExport.dialog.audioFilmLengthUnknown":
-      "This file's film is linked from the web, so its length is not known here. The tracks and chapter files end at the last line, not at the end of the film.",
+      "This file's film has no length stored, so the tracks and chapter files end at the last line, not at the end of the film.",
     "importExport.dialog.audioLineModeHint":
       "One file per recording, numbered in playing order, each WAV carrying a timestamp a DAW can " +
       "place it from — plus a list of where each sits, and of any line with no file. For " +
@@ -2773,7 +2775,7 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.audioFilmLengthUnknown": {
         description:
-          "Note in the Export window's Audio card when the file's film is linked from a web address (not uploaded), so its length is not stored: the exported tracks and chapter files end at the file's last line instead of running to the end of the film.",
+          "Note in the Export window's Audio card when no length is stored for the file's film (a film linked from a web address, or one whose length could not be measured when it was imported): the exported tracks and chapter files end at the file's last line instead of running to the end of the film.",
       },
       "importExport.status.audioCannotWrite": {
         description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",

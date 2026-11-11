@@ -183,7 +183,8 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
   // A browser that cannot write the format is told so before anything is
   // fetched (AQU-2488 / AQU-2489, second review, Nov 9: the one place the
   // format is prepared; `prepareAudioFormat` goes here at the merge).
-  await prepareExportFormat(format, { codecs })
+  // AQU-2488 (third review, Nov 10): and Cancel stops it while it loads.
+  await prepareExportFormat(format, { codecs, signal: io.signal })
 
   // AQU-2488 (review, Nov 9): a Mix split at chapters is ONE mix of the whole
   // file, cut where each chapter starts (`splitAsHeardList`), so music or a

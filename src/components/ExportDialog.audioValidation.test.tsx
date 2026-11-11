@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event"
 
 import { ExportDialog } from "./ExportDialog"
 import { pickSelectOption } from "@/test-utils/select"
+import { DEFAULT_EXPORT_MEMORY, writeExportMemory } from "@/lib/export/export-dialog-memory"
 import type { CellData } from "@/hooks/useCells"
 
 vi.mock("@/lib/export/export-service", () => ({ downloadBlob: vi.fn() }))
@@ -164,6 +165,19 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     await userEvent.click(screen.getByRole("button", { name: "Show line L3" }))
     expect(onJumpToAudioLine).toHaveBeenCalledWith("c3")
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  // AQU-2488 (third review, Nov 10): the WAV box is By line's. Remembered
+  // ticked, it numbers By line's pills as its files are numbered (the hidden
+  // lines not counted), and leaves By character's and By chapter's alone:
+  // their lists count every line.
+  it("with the WAV box remembered ticked, By character's pills count every line, as its list does; By line's do not count the hidden one", async () => {
+    writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "audio", audioMode: "audio-by-character", lineAudioFormat: "wav" })
+    const withHidden = [{ ...heardLine("h0", 0, 0), hidden: true } as CellData, heardLine("c1", 1, 1), heardLine("c2", 0, 2)]
+    render(<ExportDialog {...BASE} audioCells={withHidden} onJumpToAudioLine={vi.fn()} />)
+    expect(screen.getAllByTestId("export-audio-unvalidated-line").map((b) => b.textContent)).toEqual(["L3"])
+    await chooseByLine()
+    expect(screen.getAllByTestId("export-audio-unvalidated-line").map((b) => b.textContent)).toEqual(["L2"])
   })
 
   it("names a line by its reference when it has one", () => {

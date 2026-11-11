@@ -915,9 +915,11 @@ export function ExportDialog({
   const exportTracks = useMemo(() => asHeardTracks(timelineTracks), [timelineTracks])
   // The film's length is the clock's, following the source only.
   const exportClockSec = exportTiming === "source" && filmLengthSec != null && filmLengthSec > 0 ? filmLengthSec : null
-  // AQU-2488 (second review, Nov 9): …and when its length is not stored (a
-  // film linked from the web), the window says the Mix and stems end at the
-  // last line, rather than differing silently from what it would be.
+  // AQU-2488 (second review, Nov 9): …and when its length is not stored, the
+  // window says the Mix and stems end at the last line, rather than differing
+  // silently from what it would be. (AQU-2488, third review, Nov 10: a film
+  // linked from the web stores none, and nor does an imported film whose
+  // length could not be measured; the note says only that none is stored.)
   const filmLengthUnknown = exportTiming === "source" && filmLinked && exportClockSec == null
 
   /**
@@ -1341,7 +1343,13 @@ export function ExportDialog({
   // ticked, By line numbers its files as it always did for its vendor, the
   // hidden lines not counted; the window names a line the way its file is
   // named either way.
-  const lineNumbering = useMemo(() => ({ shownOnly: lineAudioFormat === "wav" }), [lineAudioFormat])
+  // AQU-2488 (third review, Nov 10): …in By line only. The box is remembered
+  // when By character or By chapter is chosen, and their lists count every
+  // line, so there a pill is numbered as their manifest.csv numbers it.
+  const lineNumbering = useMemo(
+    () => ({ shownOnly: audioMode === "audio-by-line" && lineAudioFormat === "wav" }),
+    [audioMode, lineAudioFormat],
+  )
   const unvalidatedAudioPills = useMemo(() => {
     // AQU-2488: numbered over every line, hidden ones too, as the exported
     // files are — so the pill "L3" and the file "…_L0003_…" stay the same line

@@ -140,6 +140,32 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
   })
 }
 
+/**
+ * AQU-2488 (Sam, Nov 10): A DAMAGED SAMPLE COSTS THAT ONE SAMPLE, in every
+ * file kind. A sample that is not a number, or one more than 16 times full
+ * scale (+24 dBFS), is damage, not sound: the app raises a take by 6 dB at
+ * most, so a take at full scale reaches 2, and no file of speech sums its
+ * takes to 16. It is written as silence and counted before anything measures
+ * the file or guards it, so it neither ducks the sound around it nor decides
+ * how far a file is turned down.
+ */
+export const DAMAGED_ABOVE = 16
+
+/** `block` with each damaged sample silenced (a copy, when it has one), and how many there were. */
+export function withoutDamage(block: Float32Array): { block: Float32Array; damaged: number } {
+  let damaged = 0
+  let out = block
+  for (let i = 0; i < block.length; i++) {
+    const v = block[i]
+    // A NaN fails both.
+    if (v <= DAMAGED_ABOVE && v >= -DAMAGED_ABOVE) continue
+    if (out === block) out = block.slice()
+    out[i] = 0
+    damaged++
+  }
+  return { block: out, damaged }
+}
+
 /** AQU-2488 (third review, Nov 10): where a file was turned down. */
 export interface LimitedStretches {
   /** The first stretches, in seconds of the file, in order. */
@@ -171,8 +197,8 @@ export interface EncodeArgs {
   /** AQU-2488 / AQU-2489 (Nov 9): the file's own name, as the person sees
    *  it, for a format that can carry a title (an MP3's ID3 tag). */
   title?: string
-  /** Told how many samples were not numbers (a damaged recording) and were
-   *  written as silence, when there were any. */
+  /** Told how many damaged samples (`withoutDamage`) were written as
+   *  silence, when there were any. */
   onSilenced?: (samples: number) => void
   signal?: AbortSignal
   /** For tests: stand-ins for the browser's AAC encoder. */
@@ -201,10 +227,13 @@ export async function encodeAudioFile(
   const onAbort = (): void => encoder.abort()
   signal?.addEventListener("abort", onAbort)
   const guard = args.limit ? new PeakGuard(TARGET_RATE, args.limit === "over-full-scale" ? { armAbove: 1 } : {}) : null
+  let damaged = 0
   try {
     await render(async (chunk) => {
       if (signal?.aborted) throw abortReason(signal)
-      const out = guard ? guard.process(chunk) : chunk
+      const clean = withoutDamage(chunk)
+      damaged += clean.damaged
+      const out = guard ? guard.process(clean.block) : clean.block
       if (out.length > 0) await encoder.write([out])
     })
     if (signal?.aborted) throw abortReason(signal)
@@ -217,7 +246,7 @@ export async function encodeAudioFile(
         count: guard.stretchCount,
       })
     }
-    if (result.silencedSamples > 0) args.onSilenced?.(result.silencedSamples)
+    if (damaged + result.silencedSamples > 0) args.onSilenced?.(damaged + result.silencedSamples)
   } catch (err) {
     encoder.abort()
     // A cancel is a cancel, whatever the encoder was doing when it came.

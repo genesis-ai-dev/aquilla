@@ -219,8 +219,8 @@ export function joinNotes(...notes: readonly string[]): string {
 }
 
 /** AQU-2488 / AQU-2489 (Nov 9): the note on every row of a file in which
- *  samples that were not numbers (a damaged recording) were written as
- *  silence, one sample each, by the format module. */
+ *  damaged samples (not numbers, or past +24 dBFS: ./encode, `withoutDamage`)
+ *  were written as silence, one sample each. */
 export function silencedNote(samples: number): string {
   return `${samples} damaged sample${samples === 1 ? " was" : "s were"} written as silence`
 }

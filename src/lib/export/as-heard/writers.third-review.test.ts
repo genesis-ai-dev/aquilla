@@ -237,12 +237,12 @@ describe("finding 5: a stem is turned down only around each moment it would pass
   })
 })
 
-describe("finding 7: one damaged sample costs that one sample, with the guard in front of the format module", () => {
+describe("finding 7 (and fourth review, finding 6): one damaged sample costs that one sample, in every file kind", () => {
   const RATE = 48_000
   const tone = () => Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / RATE))
 
   /** The tone through the guard and the format module, in pieces. */
-  async function encoded(samples: Float32Array, limit: true | "over-full-scale"): Promise<{ bytes: Uint8Array; silenced: number }> {
+  async function encoded(samples: Float32Array, limit: boolean | "over-full-scale"): Promise<{ bytes: Uint8Array; silenced: number }> {
     let silenced = 0
     const blob = await encodeAudioFile({ format: exportFormatOf(undefined), limit, onSilenced: (n) => (silenced += n) }, async (write) => {
       for (let at = 0; at < samples.length; at += 4096) await write(samples.slice(at, at + 4096))
@@ -250,9 +250,12 @@ describe("finding 7: one damaged sample costs that one sample, with the guard in
     return { bytes: new Uint8Array(await blob.arrayBuffer()), silenced }
   }
 
-  for (const limit of [true, "over-full-scale"] as const) {
-    for (const bad of [Infinity, -Infinity, NaN]) {
-      it(`${String(bad)} in a ${limit === true ? "Mix (always guarded)" : "stem (guarded above full scale)"}: silenced, counted, and nothing around it touched`, async () => {
+  // AQU-2488 (Sam, Nov 10; fourth review, finding 6): a huge finite number is
+  // damage too, past 16 times full scale (+24 dBFS).
+  const kinds = { true: "Mix (always guarded)", "over-full-scale": "stem (one voice)", false: "Clip at its own level" } as const
+  for (const limit of [true, "over-full-scale", false] as const) {
+    for (const bad of [Infinity, -Infinity, NaN, 3.4e38, 1e6, 50, -17]) {
+      it(`${String(bad)} in a ${kinds[String(limit) as keyof typeof kinds]}: silenced, counted, and nothing around it touched`, async () => {
         const damaged = tone()
         damaged[RATE / 2] = bad
         const clean = tone()

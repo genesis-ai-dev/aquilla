@@ -19,7 +19,7 @@ import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
-  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, SHARED_LINES_NAME, hasNotExported, isNoPlaceReason, joinNotes, longestClosedUpStemSec,
+  MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, SHARED_LINES_NAME, hasNotExported, joinNotes, longestClosedUpStemSec,
   manifestCsv, notExportedCsv, sharedLineNote, sharedLinesCsv, sharedNote, writeClips, writeMix, writeStems,
   type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestLayout, type ManifestRow, type SharedLineRow, type StemOptions,
 } from "./write"
@@ -382,10 +382,13 @@ function everyRecordedLine(
 }
 
 /** AQU-2488 (review, Nov 9): recordings on a line with no place in the
- *  export (`isNoPlaceReason`), on every exported track: in no file, and
- *  named in not-exported.csv. */
-export function unplacedRecordings(exported: Pick<AsHeardExport, "rows">): number {
-  return exported.rows.filter((r) => r.file === "" && isNoPlaceReason(r.note)).length
+ *  export, on every exported track: in no file, and named in
+ *  not-exported.csv. AQU-2488 (fifth review, Nov 10): counted by why, as
+ *  that list says it: on a line with no time, or on a line that is not a
+ *  section of the file's recording. */
+export function unplacedRecordings(exported: Pick<AsHeardExport, "rows">): { untimed: number; notASection: number } {
+  const unplaced = (why: string) => exported.rows.filter((r) => r.file === "" && r.note === why).length
+  return { untimed: unplaced(NOT_EXPORTED.noTime), notASection: unplaced(NOT_EXPORTED.notASection) }
 }
 
 /** The lists of an export, as the writers handed them back. */

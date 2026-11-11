@@ -75,8 +75,13 @@ export interface ExportPerLineResult {
   /** Recordings that could not be read. */
   skipped: number
   skippedClips: SkippedClip[]
-  /** Recordings on lines with no place on the file's clock. */
+  /** Recordings on lines with no time, so with no place in the export. */
   untimed: number
+  /** AQU-2488 (fifth review, Nov 10): recordings on lines that are not
+   *  sections of the file's recording (a file of one recording's sections,
+   *  following its recordings), so with no place in it either. Optional only
+   *  so a stand-in result may leave it out. */
+  notASection?: number
   /** Takes with no file for want of approval. */
   silenced: number
   peakPcmBytes: number
@@ -119,14 +124,15 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix },
   )
   // On every exported track (AQU-2488, review, Nov 9).
-  const untimed = unplacedRecordings(exported)
+  const { untimed, notASection } = unplacedRecordings(exported)
   return {
     blob: await bundleAsHeard(exported, { signal: args.signal }),
     files: exported.entries.length,
-    clips: exported.clips + untimed,
+    clips: exported.clips + untimed + notASection,
     skipped: exported.skipped.length,
     skippedClips: exported.skipped,
     untimed,
+    notASection,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
     silencedSamples: exported.silencedSamples,

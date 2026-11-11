@@ -1354,16 +1354,32 @@ export function ExportDialog({
    * read" or "No recordings found". And when some were not approved and others
    * failed, the message blamed only the failures.
    */
-  const emptyAudioMessage = (r: { clips: number; silenced: number; skipped: number; untimed: number }): string => {
+  const emptyAudioMessage = (r: { clips: number; silenced: number; skipped: number; untimed: number; notASection?: number }): string => {
     if (r.clips === 0) return t("importExport.status.audioNoneFound")
-    const only = (n: number) => n > 0 && n === r.untimed + r.silenced + r.skipped && [r.untimed, r.silenced, r.skipped].filter((x) => x > 0).length === 1
+    // AQU-2488 (fifth review, Nov 10): the two reasons a line has no place,
+    // apart, as not-exported.csv says them, in either timing.
+    const notASection = r.notASection ?? 0
+    const reasons = [r.untimed, notASection, r.silenced, r.skipped]
+    const only = (n: number) => n > 0 && n === reasons.reduce((a, b) => a + b, 0)
     if (only(r.untimed)) return t("importExport.status.audioNonePlaced", { count: r.untimed })
+    if (only(notASection)) return t("importExport.status.audioNoneInSections", { count: notASection })
     if (only(r.silenced)) return t("importExport.status.audioNothingApproved", { count: r.silenced })
     if (only(r.skipped)) return t("importExport.status.audioNoneReadable", { count: r.skipped })
     return t("importExport.status.audioNoneExportable", {
-      count: r.clips, withheld: r.silenced, unreadable: r.skipped, unplaced: r.untimed,
+      count: r.clips, withheld: r.silenced, unreadable: r.skipped, unplaced: r.untimed + notASection,
     })
   }
+  /** AQU-2488 (fifth review, Nov 10): recordings left out for want of a
+   *  place, by why: on a line with no time, or on one that is not a section
+   *  of the file's recording. */
+  const unplacedNotes = (r: { untimed: number; notASection?: number }): string[] => [
+    ...(r.untimed > 0 ? [t("importExport.status.audioLeftOutNoTime", { count: r.untimed })] : []),
+    ...(r.notASection ? [t("importExport.status.audioLeftOutNotASection", { count: r.notASection })] : []),
+  ]
+  /** The result line of an audio export: what was exported, then what to
+   *  know about it, in one sentence after it. */
+  const exportedWithNotes = (exported: string, notes: readonly string[]): string =>
+    notes.length > 0 ? t("importExport.status.audioExportedWithNotes", { exported, notes: notes.join("; ") }) : exported
   /** AQU-2488 (review, Nov 9): recordings that could not be read, BY NAME:
    *  each line as its file and the pills name it ("JHN 6:5", "L3"). Nothing
    *  stands in for them, so the person knows which lines are silent. */
@@ -1749,21 +1765,14 @@ export function ExportDialog({
         const safe = buildExportStem(false) // AQU-437: user-chosen stem
         downloadBlob(result.blob, `${safe}_audio-by-character.zip`)
         // Say what did NOT make it, in words. An unplaceable take is not a
-        // failure to read the audio — it is a line with no time on it, and the
-        // fix is in the file rather than in the export.
+        // failure to read the audio — it is a line with no place in the file,
+        // and the fix is in the file rather than in the export.
         const notes: string[] = []
         if (result.skipped > 0) {
           notes.push(unreadableNote(result.skippedClips))
         }
-        if (result.untimed > 0) {
-          notes.push(
-            `${result.untimed} recording${result.untimed === 1 ? " has" : "s have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
-          )
-        }
-        notes.push(...levelNotes(result))
-        const doneMsg = notes.length
-          ? `Exported audio by character — ${notes.join("; ")}.`
-          : `Exported ${result.characters} character track${result.characters === 1 ? "" : "s"}.`
+        notes.push(...unplacedNotes(result), ...levelNotes(result))
+        const doneMsg = exportedWithNotes(t("importExport.status.exportedCharacterTracks", { count: result.characters }), notes)
         setStatus({ kind: "ok", msg: doneMsg })
         if (exportToastRef.current != null) {
           toast.update(exportToastRef.current, { type: "success", title: doneMsg })
@@ -1776,8 +1785,7 @@ export function ExportDialog({
         // recording? With timing data?"). By default the stored bytes are
         // copied straight across, losslessly. AQU-1575: the WAV choice writes
         // every take again as 16-bit / 48 kHz / mono.
-        const lineWav = lineAudioFormat === "wav"
-        setStatus({ kind: "busy", msg: lineWav ? t("importExport.status.decodingAudio") : "Collecting recordings…" })
+        setStatus({ kind: "busy", msg: t("importExport.status.decodingAudio") })
         const { exportAudioPerLine } = await import("@/lib/export/audio-per-line")
         const { fetchCellAudio } = await import("@/lib/audio/upload")
         // AQU-2327: the decoder goes along either way — a take at its own
@@ -1803,13 +1811,9 @@ export function ExportDialog({
             fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
           format: lineAudioFormat,
           decode,
-          onProgress: (d, tot) =>
-            setStatus({
-              kind: "busy",
-              msg: lineWav
-                ? t("importExport.status.decodingCount", { done: d, total: tot })
-                : `Collecting ${d}/${tot}…`,
-            }),
+          // Every take is decoded, the WAV box ticked or not (AQU-2488, fifth
+          // review, Nov 10): it is measured either way.
+          onProgress: (d, tot) => setStatus({ kind: "busy", msg: t("importExport.status.decodingCount", { done: d, total: tot }) }),
         })
         if (result.files === 0) {
           setStatus({
@@ -1824,18 +1828,8 @@ export function ExportDialog({
         if (result.skipped > 0) {
           lineNotes.push(unreadableNote(result.skippedClips))
         }
-        if (result.untimed > 0) {
-          lineNotes.push(
-            `${result.untimed} ${result.untimed === 1 ? "has" : "have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
-          )
-        }
-        lineNotes.push(...levelNotes(result))
-        setStatus({
-          kind: "ok",
-          msg: lineNotes.length
-            ? `Exported ${result.files} recordings — ${lineNotes.join("; ")}.`
-            : `Exported ${result.files} recordings`,
-        })
+        lineNotes.push(...unplacedNotes(result), ...levelNotes(result))
+        setStatus({ kind: "ok", msg: exportedWithNotes(t("importExport.status.exportedRecordings", { count: result.files }), lineNotes) })
       } else if (fmt === "audio-chapter") {
         // AQU-1201: concatenate verse takes in order into one file per chapter.
         // The other two audio exports stay exactly as they are.
@@ -1870,13 +1864,8 @@ export function ExportDialog({
         if (result.skipped > 0) {
           notes.push(unreadableNote(result.skippedClips))
         }
-        notes.push(...levelNotes(result))
-        setStatus({
-          kind: "ok",
-          msg: notes.length
-            ? `${t("importExport.status.exportedAudioChapters", { count: result.chapters })} — ${notes.join("; ")}.`
-            : t("importExport.status.exportedAudioChapters", { count: result.chapters }),
-        })
+        notes.push(...unplacedNotes(result), ...levelNotes(result))
+        setStatus({ kind: "ok", msg: exportedWithNotes(t("importExport.status.exportedAudioChapters", { count: result.chapters }), notes) })
       } else if (fmt === "character-sheets") {
         // HER OWN FILES, BACK, CORRECTED. She resolves the disagreements here
         // and her team keeps working from the spreadsheets that still contain

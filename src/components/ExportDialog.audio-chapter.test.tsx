@@ -207,7 +207,7 @@ describe("chapter audio export (AQU-1201)", () => {
     fireEvent.click(screen.getByText("Audio by character"))
     fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
     await waitFor(() =>
-      expect(screen.getAllByText(/All 2 recordings here are on lines with no time, and this file follows its source/).length).toBeGreaterThan(0),
+      expect(screen.getAllByText("All 2 recordings here are on lines with no time, so there is nothing to export.").length).toBeGreaterThan(0),
     )
   })
 
@@ -338,9 +338,9 @@ describe("the result line says when files were turned down or damaged samples si
     mockByLine.mockResolvedValueOnce({ ...(await mockByLine({} as never)), turnedDown: [2], silencedSamples: 0 })
     mockChapter.mockResolvedValueOnce({ ...(await mockChapter({} as never)), turnedDown: [], silencedSamples: 1 })
     for (const [shape, text] of [
-      ["Audio by character", `Exported audio by character — ${said}`],
-      ["Audio by line", "Exported 2 recordings — 1 file was turned down 2.0 dB so it would not pass full volume."],
-      ["Chapter audio", "— 1 damaged sample in a recording was silenced."],
+      ["Audio by character", `Exported 1 character track. ${said}`],
+      ["Audio by line", "Exported 2 recordings. 1 file was turned down 2.0 dB so it would not pass full volume."],
+      ["Chapter audio", "Exported 1 chapter as a continuous audio file. 1 damaged sample in a recording was silenced."],
     ] as const) {
       const { unmount } = render(<ExportDialog {...BASE} />)
       fireEvent.click(screen.getByText("Export to another format"))
@@ -354,8 +354,39 @@ describe("the result line says when files were turned down or damaged samples si
     fireEvent.click(screen.getByText("Export to another format"))
     fireEvent.click(screen.getByText("Audio by character"))
     fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
-    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/Exported 1 character track/))
-    expect(screen.getByRole("status").textContent).not.toMatch(/turned down|silenced/)
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Exported 1 character track."))
+  })
+})
+
+// AQU-2488 (fifth review, Nov 10): the window's words for a recording left
+// out for want of a place are the true ones, in either timing, and come from
+// the catalogue.
+describe("the result line says why a recording was left out, as the export's list says it", () => {
+  it("on a line with no time, and on a line that is not a section of the file's recording, apart", async () => {
+    mockByLine.mockResolvedValueOnce({ ...(await mockByLine({} as never)), untimed: 1, notASection: 2 })
+    render(<ExportDialog {...BASE} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Exported 2 recordings. 1 recording is on a line with no time, so it was left out; " +
+          "2 recordings are on lines that are not sections of this file's recording, so they were left out.",
+      ),
+    )
+  })
+
+  it("when every recording is on a line that is not a section, it says that, and names no timing", async () => {
+    mockByCharacter.mockResolvedValueOnce({ ...(await mockByCharacter({} as never)), characters: 0, untimed: 0, notASection: 2 })
+    render(<ExportDialog {...BASE} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by character"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "All 2 recordings here are on lines that are not sections of this file's recording, so there is nothing to export.",
+      ),
+    )
   })
 })
 

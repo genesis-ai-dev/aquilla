@@ -254,8 +254,13 @@ export interface ExportChapterResult {
   skippedClips: SkippedClip[]
   /** AQU-965: takes withheld for want of approval, written as silence. */
   silenced: number
-  /** Recordings on lines with no place on the file's clock. */
+  /** Recordings on lines with no time, so with no place in the export. */
   untimed: number
+  /** AQU-2488 (fifth review, Nov 10): recordings on lines that are not
+   *  sections of the file's recording (a file of one recording's sections,
+   *  following its recordings), so with no place in it either. Optional only
+   *  so a stand-in result may leave it out. */
+  notASection?: number
   /** The most decoded audio held at once, in bytes (review finding 14). */
   peakPcmBytes: number
   /** AQU-2488 / AQU-2489 (Nov 9): damaged samples (not numbers) written as
@@ -291,11 +296,12 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
   )
   // AQU-2488 (review, Nov 9): a recording on a line with no time, in a file
   // that follows its source, is a recording the file holds, with no place.
-  const untimed = unplacedRecordings(exported)
+  const { untimed, notASection } = unplacedRecordings(exported)
   const counts = {
     chapters: exported.entries.length,
-    clips: exported.clips + untimed,
+    clips: exported.clips + untimed + notASection,
     untimed,
+    notASection,
     skipped: exported.skipped.length,
     skippedClips: exported.skipped,
     silenced: exported.withheld,

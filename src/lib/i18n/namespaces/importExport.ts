@@ -762,6 +762,27 @@ export const importExport = defineNamespace({
       one: "Exported {count} chapter as a continuous audio file.",
       other: "Exported {count} chapters as continuous audio files.",
     }),
+    // AQU-2488 (fifth review, Nov 10): By character's and By line's result
+    // lines, which were written into the dialog, through the catalogue.
+    "importExport.status.exportedCharacterTracks": plural({
+      one: "Exported {count} character track.",
+      other: "Exported {count} character tracks.",
+    }),
+    "importExport.status.exportedRecordings": plural({
+      one: "Exported {count} recording.",
+      other: "Exported {count} recordings.",
+    }),
+    "importExport.status.audioExportedWithNotes": "{exported} {notes}.",
+    // …and the recordings an export left out for want of a place, by why, as
+    // its list (not-exported.csv) says it, true in either timing.
+    "importExport.status.audioLeftOutNoTime": plural({
+      one: "{count} recording is on a line with no time, so it was left out",
+      other: "{count} recordings are on lines with no time, so they were left out",
+    }),
+    "importExport.status.audioLeftOutNotASection": plural({
+      one: "{count} recording is on a line that is not a section of this file's recording, so it was left out",
+      other: "{count} recordings are on lines that are not sections of this file's recording, so they were left out",
+    }),
     // AQU-2488 / AQU-2489 (review, Nov 9): an audio export refused by its
     // file format, said plainly.
     "importExport.status.audioTooLong":
@@ -775,17 +796,23 @@ export const importExport = defineNamespace({
     // AQU-2488 (review, Nov 9): why an audio export has nothing to write, the
     // true reason each time.
     "importExport.status.audioNoneFound": "No recordings found in this file, so there is nothing to export.",
+    // AQU-2488 (fifth review, Nov 10): a line with no time has no place in
+    // either timing, so the timing is no longer named.
     "importExport.status.audioNonePlaced": plural({
-      one: "The {count} recording here is on a line with no time, and this file follows its source, so there is nothing to export.",
-      other: "All {count} recordings here are on lines with no time, and this file follows its source, so there is nothing to export.",
+      one: "The {count} recording here is on a line with no time, so there is nothing to export.",
+      other: "All {count} recordings here are on lines with no time, so there is nothing to export.",
+    }),
+    "importExport.status.audioNoneInSections": plural({
+      one: "The {count} recording here is on a line that is not a section of this file's recording, so there is nothing to export.",
+      other: "All {count} recordings here are on lines that are not sections of this file's recording, so there is nothing to export.",
     }),
     "importExport.status.audioNoneReadable": plural({
       one: "The {count} recording could not be read, so the export would be empty.",
       other: "None of the {count} recordings could be read, so the export would be empty.",
     }),
     "importExport.status.audioNoneExportable": plural({
-      one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. On a line with no time: {unplaced}.",
-      other: "None of the {count} recordings can be exported. Not approved: {withheld}. Could not be read: {unreadable}. On a line with no time: {unplaced}.",
+      one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
+      other: "None of the {count} recordings can be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
     }),
     // AQU-2488 (review, Nov 9): recordings that could not be read, by name.
     // Nothing is put in their place.
@@ -947,7 +974,7 @@ export const importExport = defineNamespace({
       other: "{count} lines",
     }),
     "importExport.dialog.stillToRecordCount": "{count} still to record",
-    "importExport.dialog.untimedClipCount": "{count} untimed",
+    "importExport.dialog.untimedClipCount": "{count} with no time",
     "importExport.dialog.nothingRecordedYet": "Nothing is recorded yet, so there is nothing to export.",
     // AQU-2488 (review, Nov 9): recorded lines this file cannot place.
     "importExport.dialog.nothingPlaced": plural({
@@ -981,8 +1008,8 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioUnvalidatedShowLine": "Show line {line}",
     "importExport.dialog.audioUnvalidatedMore": "+{count} more",
     "importExport.dialog.untimedRecordingsNote": plural({
-      one: "{count} recording has no timing and cannot be placed.",
-      other: "{count} recordings have no timing and cannot be placed.",
+      one: "{count} recording is on a line with no time, so it will be left out.",
+      other: "{count} recordings are on lines with no time, so they will be left out.",
     }),
 
     // — Export dialog: the per-section cards a dubbing file gets —
@@ -2587,8 +2614,8 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.untimedClipCount": {
         description:
-          "Trailing clause on a character's row in the Export dialog's list of who is recorded, after a bullet separator: how many of that character's recordings carry no timing. Reads in place as ' · 2 untimed'.",
-        placeholders: { count: "Number of this character's recordings that carry no timing." },
+          "Trailing clause on a character's row in the Export dialog's list of who is recorded, after a bullet separator: how many of that character's recordings are on lines with no time. Reads in place as ' · 2 with no time'.",
+        placeholders: { count: "Number of this character's recordings on lines with no time." },
       },
       "importExport.dialog.unrecordedCharacterCount": {
         description:
@@ -2622,8 +2649,8 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.untimedRecordingsNote": {
         description:
-          "Warning under the Export dialog's list of who is recorded: recordings with no timing cannot be positioned in the exported audio and will be left out.",
-        placeholders: { count: "Total number of recordings across all characters that carry no timing." },
+          "Warning under the Export dialog's list of who is recorded: recordings on lines with no time have no place in the exported audio and will be left out.",
+        placeholders: { count: "Total number of recordings across all characters on lines with no time." },
       },
       "importExport.dialog.audioShapeGroupAriaLabel": {
         description:
@@ -2763,6 +2790,33 @@ export const importExport = defineNamespace({
           chapters: "Number of chapter files the export will produce.",
         },
       },
+      "importExport.status.exportedCharacterTracks": {
+        description: "Success-status message after an Audio by character export: one file was written for each character (and each music or effects track). A full sentence; notes may follow it.",
+        placeholders: { count: "Number of audio files written." },
+      },
+      "importExport.status.exportedRecordings": {
+        description: "Success-status message after an Audio by line export: one file was written for each recording. A full sentence; notes may follow it.",
+        placeholders: { count: "Number of audio files written." },
+      },
+      "importExport.status.audioExportedWithNotes": {
+        description: "The status line after an audio export when there is something to know about it: the success sentence, then the notes, joined by semicolons, as one sentence after it.",
+        placeholders: {
+          exported: "The success sentence, already translated, ending with its full stop (e.g. \"Exported 3 character tracks.\").",
+          notes: "One or more notes, already translated, each starting with a number, joined by semicolons (e.g. \"2 recordings could not be read (L3, L4), so their lines are silent or have no file\").",
+        },
+      },
+      "importExport.status.audioLeftOutNoTime": {
+        description: "A note in the status line after an audio export: recordings on lines that have no time were left out of the export, because a line with no time has no place in it.",
+        placeholders: { count: "Number of recordings left out." },
+      },
+      "importExport.status.audioLeftOutNotASection": {
+        description: "A note in the status line after an audio export of a file made of the sections of one imported recording, played following its recordings: recordings on lines that are not one of those sections were left out, because the file plays only its sections, end to end.",
+        placeholders: { count: "Number of recordings left out." },
+      },
+      "importExport.status.audioNoneInSections": {
+        description: "Error-status message when an audio export has nothing to write because every recording is on a line that is not a section of the file's recording (a file made of the sections of one imported recording, played following its recordings), so none has a place.",
+        placeholders: { count: "Number of recordings." },
+      },
       "importExport.status.exportedAudioChapters": {
         description:
           "Success-status message after stitching verse recordings into one continuous file per chapter.",
@@ -2787,7 +2841,7 @@ export const importExport = defineNamespace({
       },
       "importExport.status.audioNonePlaced": {
         description:
-          "Error-status message when an audio export has nothing to write because every recording is on a line with no time, in a file that follows its source (subtitle times), so none has a place.",
+          "Error-status message when an audio export has nothing to write because every recording is on a line with no time, so none has a place in it.",
         placeholders: { count: "Number of recordings, all on lines with no time." },
       },
       "importExport.status.audioNoneReadable": {
@@ -2796,12 +2850,12 @@ export const importExport = defineNamespace({
       },
       "importExport.status.audioNoneExportable": {
         description:
-          "Error-status message when an audio export has nothing to write for more than one reason: some recordings are not approved, some could not be read, some are on lines with no time.",
+          "Error-status message when an audio export has nothing to write for more than one reason: some recordings are not approved, some could not be read, some are on lines that have no place in the file.",
         placeholders: {
           count: "Number of recordings in the file.",
           withheld: "How many are not approved (with Validated translations only chosen).",
           unreadable: "How many could not be read.",
-          unplaced: "How many are on lines with no time, in a file that follows its source.",
+          unplaced: "How many are on lines with no place in the file: lines with no time, or lines that are not sections of the file's recording.",
         },
       },
       "importExport.status.audioUnreadable": {

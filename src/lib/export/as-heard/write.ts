@@ -192,11 +192,6 @@ export const NOT_EXPORTED = {
   hidden: "the line is hidden",
 } as const
 
-/** Is this the reason a line has no place in the export? */
-export function isNoPlaceReason(note: string): boolean {
-  return note === NOT_EXPORTED.noTime || note === NOT_EXPORTED.notASection
-}
-
 /** The note on a line whose sound is inside another line's file. */
 export function sharedNote(lineNumber: number): string {
   return `recorded together with line ${lineNumber}: its sound is in this file`

@@ -414,7 +414,9 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
 // Third review (Nov 10), finding 1: "if there is none, the run ends the way a
 // run normally ends" — in a book during Play all, that is going on into the
 // next chapter, which the workspace does when the run tells it it ran out,
-// finding the chapter from the run's lines. A run that was paused just ends.
+// finding the chapter from the run's lines. Fourth review, finding 10: a run
+// that was paused follows the same rule — Play all is told, and that it was
+// paused, so the next chapter opens paused on its first line.
 describe.each(["recordings", "source"] as const)("the last line gone, following the %s: the run ends as any run ends", (t) => {
   async function playLast(ids: string[]) {
     timing = t
@@ -428,27 +430,27 @@ describe.each(["recordings", "source"] as const)("the last line gone, following 
   }
 
   it.each([["the only verse of its chapter", ["l1"]], ["the last verse", ["l1", "l2"]]])("%s hidden while it plays: Play all is told the run ran out, with the run's lines", async (_name, ids) => {
-    const ranOut: string[][] = []
-    const off = onQueueRanOut((ctx) => ranOut.push(ctx.cells.map((c) => c.id)))
+    const ranOut: [string[], boolean][] = []
+    const off = onQueueRanOut((ctx, run) => ranOut.push([ctx.cells.map((c) => c.id), run.playing]))
     await playLast(ids)
     act(() => publishGone([ids.at(-1)!]))
     await settle()
     off()
     expect(getQueueState().kind).toBe("idle")
-    expect(ranOut).toEqual([ids])
+    expect(ranOut).toEqual([[ids, true]])
   })
 
-  it("hidden while paused: the run just ends", async () => {
-    const ranOut: string[][] = []
-    const off = onQueueRanOut((ctx) => ranOut.push(ctx.cells.map((c) => c.id)))
-    await playLast(["l1", "l2"])
+  it.each([["the only verse of its chapter", ["l1"]], ["the last verse", ["l1", "l2"]]])("%s hidden while paused: Play all is told the run ran out, paused", async (_name, ids) => {
+    const ranOut: [string[], boolean][] = []
+    const off = onQueueRanOut((ctx, run) => ranOut.push([ctx.cells.map((c) => c.id), run.playing]))
+    await playLast(ids)
     fireEvent.keyDown(document.body, { key: " ", code: "Space" })
     await settle()
-    act(() => publishGone(["l2"]))
+    act(() => publishGone([ids.at(-1)!]))
     await settle()
     off()
     expect(getQueueState().kind).toBe("idle")
-    expect(ranOut).toEqual([])
+    expect(ranOut).toEqual([[ids, false]])
   })
 })
 

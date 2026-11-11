@@ -3863,17 +3863,21 @@ export function getQueueTimingMode(): AudioTimingMode {
 // starts, so this is where the workspace carries Play all on into the next
 // chapter. Listeners are told after the queue has gone idle, so starting a new
 // run from one is safe.
-const ranOutListeners = new Set<(ctx: PlayContext) => void>()
+/** How a run ran out: `playing` false when it was paused, and its lines that
+ *  were left all went (AQU-2503) — Play all then carries on paused. */
+export interface RanOut { playing: boolean }
+
+const ranOutListeners = new Set<(ctx: PlayContext, run: RanOut) => void>()
 
 /** Hear when a run plays to the end of its lines. Returns the unsubscribe. */
-export function onQueueRanOut(listener: (ctx: PlayContext) => void): () => void {
+export function onQueueRanOut(listener: (ctx: PlayContext, run: RanOut) => void): () => void {
   ranOutListeners.add(listener)
   return () => { ranOutListeners.delete(listener) }
 }
 
-function notifyRanOut(ctx: PlayContext | null): void {
+function notifyRanOut(ctx: PlayContext | null, playing = true): void {
   if (!ctx) return
-  for (const listener of [...ranOutListeners]) listener(ctx)
+  for (const listener of [...ranOutListeners]) listener(ctx, { playing })
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -6319,11 +6323,14 @@ function progStopFrom(cells: readonly CellData[], fromIndex: number): number {
   return -1
 }
 
-export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
+/** Start a run at line `fromIndex`, or the first after it with anything to
+ *  play. `play: false` opens it paused there (AQU-2503: Play all carrying a
+ *  paused run into the next chapter). */
+export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false, play = true): void {
   beginRun(ctx)
   // AQU-2471 (review, Nov 9): Play. A sleeping context is asked to wake now,
   // inside the tap; the first players wait a moment for it (wireWhenAwake).
-  wakeMixer()
+  if (play) wakeMixer()
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
     const start = progStartIndexFor(ctx.cells, fromIndex)
@@ -6335,7 +6342,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
       disposeCurrent()
       return
     }
-    void progPlaySlot(start, null, true, explicit)
+    void progPlaySlot(start, null, play, explicit)
     return
   }
   const start = findNextPlayable(ctx.cells, Math.max(0, fromIndex))
@@ -6344,7 +6351,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
     disposeCurrent()
     return
   }
-  void playAt(start, { explicit })
+  void playAt(start, { explicit, autoplay: play })
 }
 
 /**
@@ -6949,7 +6956,8 @@ function queueLinesChanged(cells: CellData[]): void {
  * (hidden, removed, merged, its time cleared). Play moves on to the first
  * line after it that is still laid out, playing or paused as it was; with
  * none, the run ends as any run ends — a layer running on past the last line
- * is played out first, and Play all carries on into the next chapter.
+ * is played out first, and Play all carries on into the next chapter, playing
+ * or paused as it was (fourth review, finding 10).
  */
 function progMoveOn(before: readonly CellData[], cells: readonly CellData[], cellId: string): void {
   const wantPlay = state.kind === "playing" || (state.kind === "loading" && progGate?.wantPlay !== false)
@@ -6965,7 +6973,7 @@ function progMoveOn(before: readonly CellData[], cells: readonly CellData[], cel
   if (wantPlay && last && progEnterTail(last.startSec + last.slotLenSec, true, false)) return
   const ctx = activeContext
   progFinish()
-  if (wantPlay && ctx) notifyRanOut({ ...ctx, cells: [...before] })
+  if (ctx) notifyRanOut({ ...ctx, cells: [...before] }, wantPlay)
 }
 
 /**
@@ -6974,7 +6982,7 @@ function progMoveOn(before: readonly CellData[], cells: readonly CellData[], cel
  * playing or paused as it was — over the same recording without a seek, so
  * the recording plays on through its time, which is a gap now — or, with
  * none, the run ends as any run ends, and Play all carries on into the next
- * chapter.
+ * chapter, playing or paused as it was.
  */
 function dubbingMoveOn(before: readonly CellData[], cells: CellData[], from: number): void {
   const ctx = activeContext
@@ -6997,7 +7005,8 @@ function dubbingMoveOn(before: readonly CellData[], cells: CellData[], from: num
 /**
  * Carry out what `planAdvance` decided: the same clip plays straight on into
  * the next line (rewinding only for a real overlap), another clip is opened,
- * or the run ends — and only a run that was playing tells Play all it ran out.
+ * or the run ends — and Play all is told it ran out, and whether it was
+ * playing.
  */
 function applyAdvancePlan(plan: AdvancePlan, atSec?: number, wantPlay = true, ranOut: PlayContext | null = activeContext): void {
   if (plan.kind === "seamless") {
@@ -7012,7 +7021,7 @@ function applyAdvancePlan(plan: AdvancePlan, atSec?: number, wantPlay = true, ra
   if (plan.kind === "stop") {
     setState(IDLE)
     disposeCurrent()
-    if (wantPlay) notifyRanOut(ranOut)
+    notifyRanOut(ranOut, wantPlay)
     return
   }
   void playAt(plan.index, { autoplay: wantPlay })

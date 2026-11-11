@@ -14739,7 +14739,10 @@ export function ProjectWorkspace() {
     return applyChapterPick(plan, { lines: run?.cells ?? [], ...chapterPickRunRef.current })
   }, [])
   // Play all carries on into the next chapter: when a run of this file's
-  // chapter plays out, the next chapter with anything to play starts.
+  // chapter plays out, the next chapter with anything to play starts — or,
+  // when the run was paused and its lines left all went (hidden or removed),
+  // opens paused on its first line, so Space carries on from there (AQU-2503,
+  // fourth review, finding 10: the rule a playing run follows).
   useLayoutEffect(() => {
     chapterRunRef.current = timelineScopes.length > 0 ? { chapters: timelineScopes, cells: timelineLines } : null
     showChapterOfCellRef.current = (cellId) => {
@@ -14750,7 +14753,7 @@ export function ProjectWorkspace() {
       if (rowEndsPlayback({ rowKey: chapter.key, playingKey: queueChapterKeyRef.current, queueKind: getQueueState().kind })) stopQueue()
     }
   })
-  useEffect(() => onQueueRanOut((ctx) => {
+  useEffect(() => onQueueRanOut((ctx, ran) => {
     const run = chapterRunRef.current
     if (!run || ctx.snapshot) return
     const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
@@ -14760,7 +14763,7 @@ export function ProjectWorkspace() {
     if (!next) return
     setChosenScopeKey(next.key)
     // After the queue's own bookkeeping for the run that ended.
-    queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0))
+    queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0, false, ran.playing))
   }), [])
 
   // A REMOTE mode change gets an acknowledged heads-up — deferred while the

@@ -8,6 +8,7 @@ import {
   getQueueState,
   onQueueRanOut,
   pauseQueue,
+  resumeQueue,
   setQueueTimingMode,
   startQueue,
   stopQueue,
@@ -221,5 +222,21 @@ describe("a run that plays to the end of its lines", () => {
     stopQueue()
     await settle()
     expect(ranOut).toEqual([])
+  })
+})
+
+// AQU-2503 (fourth review, finding 10): when a paused run's lines all go, Play
+// all carries the pause into the next chapter — the run starts there paused
+// on its first line, and Space (resume) carries on from it.
+describe("a run opened paused on its first line (Play all carrying a pause on)", () => {
+  it.each([["follows the source", "dubbing"], ["follows the recordings", "audioFirst"]] as const)("%s: paused on the first line, nothing sounding; resumed, it plays that line", async (_name, mode) => {
+    setQueueTimingMode(mode)
+    startQueue(ctxFor([bookVerse("a"), bookVerse("b")]), 0, false, false)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "a" })
+    expect(FakeAudio.instances.filter((el) => !el.paused)).toHaveLength(0)
+    await resumeQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
   })
 })

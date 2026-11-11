@@ -236,3 +236,13 @@ describe("the bulk audio actions leave hidden lines out (review, finding 3)", ()
     has("lineNumberFor={lineNumberFor}")
   })
 })
+
+// Review (Nov 10), finding 11 (Sam's call): the Station's placements are read
+// from every line, a hidden one flagged, so a save everywhere reaches it.
+describe("the Station's placements (review, finding 11)", () => {
+  it("are read from every line, hidden ones flagged; the Insert list stays without them", () => {
+    has("for (const cell of [...audioMergedAllCells, ...(audioCueCellsAll ?? [])]) {")
+    has("if (att) out.push({ fileId: fileOf(cell.id, fileId), cell, att, ...(isHiddenCell(cell) ? { hidden: true } : {}) })")
+    has("for (const cell of stationCells) { for (const att of Object.values(cell.attachments ?? {})) {")
+  })
+})

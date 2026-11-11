@@ -149,6 +149,29 @@ export function approvalState(att: StationTake["att"], needed: number): { approv
 }
 
 /** The kinds of change a version holds, each once, in the order they happened. */
+/**
+ * AQU-2503 (Sam's call, review Nov 10, finding 11): which placements a save
+ * reaches (`targets`) and which are named to the person (`shown`). A save
+ * that reaches every line the person can see — "Everywhere", or a recording
+ * they see used once — reaches the hidden lines that play it too, so a line
+ * shown again never plays an old version; those are never named or counted.
+ * "For this clip only", of several they can see, leaves the hidden ones alone.
+ */
+export function stationSaveReach(args: {
+  placements: readonly StationTake[]
+  /** The open take (its line's placement). */
+  take: StationTake
+  scope: SaveHow["scope"]
+}): { targets: StationTake[]; shown: StationTake[] } {
+  const { placements, take, scope } = args
+  const seen = placements.filter((p) => !p.hidden)
+  const hidden = placements.filter((p) => p.hidden && p.cell.id !== take.cell.id)
+  const everywhere = scope === "all" && seen.length > 1
+  const shown = everywhere ? seen.map((p) => (p.cell.id === take.cell.id ? take : p)) : [take]
+  const reachesAllSeen = everywhere || seen.length <= 1
+  return { targets: [...shown, ...(reachesAllSeen ? hidden : [])], shown }
+}
+
 export function versionKinds(ops: readonly EditOp[]): VersionChanges["kinds"] {
   return changedKinds(ops).filter((k): k is "deleted" | "inserted" => k === "deleted" || k === "inserted")
 }
@@ -186,7 +209,10 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   const calm = ed.sel == null && !hovering && !unsaved
   const tooLong = (ed.pcm?.duration ?? 0) > STATION_EDIT_MAX_SEC
   const line = host.lineName(target.cellId)
-  const places = host.placementsOf(take.fileId, take.att.url)
+  // AQU-2503 (finding 11): the places named and counted are the ones the
+  // person can see; a hidden line on the same recording only follows.
+  const allPlaces = host.placementsOf(take.fileId, take.att.url)
+  const places = allPlaces.filter((p) => !p.hidden)
   const placeLines = places.length > 1 ? places.map((p) => host.lineName(p.cell.id)) : [line]
 
   // Item 2 / slice 9: the ⋯ menu's Remove noise and Change the voice, each
@@ -282,7 +308,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       const samples = renderSegments(ed.placed, ed.lookup, ed.pcm.rate)
       const L = samples.length / ed.pcm.rate
       const everywhere = how.scope === "all" && places.length > 1
-      const targets = everywhere ? places.map((p) => (p.cell.id === target.cellId ? take : p)) : [take]
+      const { targets, shown } = stationSaveReach({ placements: allPlaces, take, scope: how.scope })
       // Q6: a piece of a split take is replaced in place, as a piece.
       const atts = take.cell.attachments ?? {}
       const isPiece = Boolean(take.att.pieceOf) || Object.values(atts).some((a) => !a.isDeleted && a.pieceOf === target.audioId)
@@ -327,7 +353,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         getSyncToken: host.getSyncToken,
         where: { fileId: take.fileId, fileName: host.fileName(take.fileId) },
         // Item 30: what changed and where it went, for its History row.
-        changes: { kinds: versionKinds(ed.ops), usedOn: targets.map((p) => p.cell.id) },
+        changes: { kinds: versionKinds(ed.ops), usedOn: shown.map((p) => p.cell.id) },
         mode: how.mode,
       })
       const n = versionOf(take) + 1

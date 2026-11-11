@@ -13693,16 +13693,18 @@ export function ProjectWorkspace() {
       placementsOf: (fileId, url) => {
         // One per LINE: the pieces of a split take share their recording on
         // one line, and that is one place, not several.
+        // AQU-2503 (Sam's call, review Nov 10, finding 11): from every line, a
+        // hidden one flagged — it follows a save made everywhere, unnamed.
         const out: StationTake[] = []
-        for (const cell of stationCells) {
+        for (const cell of [...audioMergedAllCells, ...(audioCueCellsAll ?? [])]) {
           const atts = Object.values(cell.attachments ?? {}).filter((att) => !att.isDeleted && att.url === url && att.role !== "source")
           const att = atts.find((a) => !a.pieceOf) ?? atts[0]
-          if (att) out.push({ fileId: fileOf(cell.id, fileId), cell, att })
+          if (att) out.push({ fileId: fileOf(cell.id, fileId), cell, att, ...(isHiddenCell(cell) ? { hidden: true } : {}) })
         }
         return out
       },
     }
-  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells])
+  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells, audioMergedAllCells, audioCueCellsAll])
   // AQU-2327 (Q1): open a take in the Station from the timeline's take menu,
   // and — while the Station's tab shows — follow the take you click.
   const handleEditInStation = useCallback((cellId: string, audioId: string) => {

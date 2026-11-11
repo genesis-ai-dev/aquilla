@@ -15,6 +15,13 @@ export interface StationTake {
   fileId: string
   cell: CellData
   att: CodexCellAttachment
+  /**
+   * AQU-2503 (Sam's call, review Nov 10, finding 11): a hidden line that plays
+   * the same recording. It follows a save that reaches every line the person
+   * can see — so, shown again, it never plays an old version — and is never
+   * listed or counted to them (`stationSaveReach`).
+   */
+  hidden?: boolean
 }
 
 export interface StationHost {

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import JSZip from "jszip"
 import type { CellData } from "@/hooks/useCells"
 import { assembleAudioEntries } from "@/lib/export/audio-assembly"
+import { wavPassesFullScale } from "@/lib/export/audio-bwf"
 import { exportAudioPerLine, type PerLineFormat } from "@/lib/export/audio-per-line"
 import { MAIN, bookLine, fakeAudio, takeId, timedLine, withCutTake, withTake, type FakeRecording } from "./test-lines"
 import { COPIED_UNREAD_NOTE, NOT_EXPORTED } from "./write"
@@ -187,5 +188,102 @@ describe("finding 1: a recording this browser cannot decode is never lost", () =
     const on = await egress("wav")
     expect(on.audio).toEqual(["L0001_NO_CHARACTER.wav"])
     expect(on.notExported.map((r) => [r.cell_id, r.reason])).toEqual([["note", NOT_EXPORTED.undecodable], ["gone", NOT_EXPORTED.unreadable]])
+  })
+})
+
+describe("finding 2: with the box off, a WAV is judged over full scale by its own samples, not by its sound resampled to 48 kHz", () => {
+  const STUDIO = 44_100
+  /** A mono WAV at `rate`: 16-bit whole numbers, or 32-bit floats. */
+  function wav(samples: readonly number[], rate: number, kind: "pcm16" | "float32"): Uint8Array {
+    const width = kind === "pcm16" ? 2 : 4
+    const bytes = new Uint8Array(44 + samples.length * width)
+    const view = new DataView(bytes.buffer)
+    const tag = (at: number, s: string) => [...s].forEach((c, k) => view.setUint8(at + k, c.charCodeAt(0)))
+    tag(0, "RIFF")
+    view.setUint32(4, bytes.length - 8, true)
+    tag(8, "WAVE")
+    tag(12, "fmt ")
+    view.setUint32(16, 16, true)
+    view.setUint16(20, kind === "pcm16" ? 1 : 3, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, rate, true)
+    view.setUint32(28, rate * width, true)
+    view.setUint16(32, width, true)
+    view.setUint16(34, width * 8, true)
+    tag(36, "data")
+    view.setUint32(40, samples.length * width, true)
+    samples.forEach((v, k) => (kind === "pcm16" ? view.setInt16(44 + k * 2, Math.round(Math.max(-1, Math.min(1, v)) * 32767), true) : view.setFloat32(44 + k * 4, v, true)))
+    return bytes
+  }
+  /** One second at the studio's rate, at full scale: what a normalised take is. */
+  const second = (peak: number) => Array.from({ length: STUDIO }, (_, k) => (k % 2 === 0 ? peak : -peak))
+  const url = "frontier-audio://audio-hot-1700000000-main-take.wav"
+
+  /** Exported By line with the box off. The decoder resamples to 48 kHz, so a
+   *  take at full scale decodes a little over it between its samples. */
+  async function byLine(stored: Uint8Array, trim: { trimStartMs?: number; trimEndMs?: number } = {}) {
+    const result = await exportAudioPerLine({
+      cells: [withTake(timedLine("hot", 0, 1), { ms: 1000, url, ...trim })], settings: undefined, projectId: "p1", langCode: "en",
+      timing: "source", tracks: [MAIN], format: "original",
+      fetchBytes: async () => stored,
+      decode: async () => {
+        const out = new Float32Array(48_000).fill(0.99)
+        out[24_000] = 1.03
+        return out
+      },
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const name = Object.keys(zip.files).find((n) => n.endsWith(".wav"))!
+    const file = await zip.file(name)!.async("uint8array")
+    const rows = csvRows(await zip.file("manifest.csv")!.async("string"))
+    return { result, name, rate: new DataView(file.buffer, file.byteOffset).getUint32(24, true), note: rows[0].note }
+  }
+
+  it("a 44.1 kHz 16-bit WAV normalised to full scale is copied as saved, not turned down", async () => {
+    const got = await byLine(wav(second(1), STUDIO, "pcm16"))
+    expect(got.name).toBe("en_L0001_NO_CHARACTER.wav")
+    expect(got.rate).toBe(STUDIO)
+    expect(got.note).toBe("")
+    expect(got.result.turnedDown).toEqual([])
+  })
+
+  it("…and so is one cut by byte range", async () => {
+    const got = await byLine(wav(second(1), STUDIO, "pcm16"), { trimStartMs: 100, trimEndMs: 900 })
+    expect(got.rate).toBe(STUDIO)
+    expect(got.note).toBe("")
+  })
+
+  it("a float WAV whose own samples pass full scale is still written again, turned down", async () => {
+    const got = await byLine(wav(second(1.2), STUDIO, "float32"))
+    expect(got.rate).toBe(48_000)
+    expect(got.note).toMatch(/^turned down 0\.3 dB to fit/)
+  })
+
+  it("whole-number samples never pass full scale, WAVE_FORMAT_EXTENSIBLE too; a compressed payload is left to the decoded sound", () => {
+    const pcm = wav(second(1), STUDIO, "pcm16")
+    expect(wavPassesFullScale(pcm)).toBe(false)
+    // The same, as WAVE_FORMAT_EXTENSIBLE: a 40-byte fmt naming PCM in its sub-format.
+    const ext = new Uint8Array(pcm.length + 24)
+    ext.set(pcm.subarray(0, 20))
+    const view = new DataView(ext.buffer)
+    view.setUint32(16, 40, true)
+    view.setUint16(20, 0xfffe, true)
+    ext.set(pcm.subarray(22, 36), 22)
+    view.setUint16(36, 22, true)
+    view.setUint16(44, 1, true)
+    ext.set(pcm.subarray(36), 60)
+    view.setUint32(4, ext.length - 8, true)
+    expect(wavPassesFullScale(ext)).toBe(false)
+    const adpcm = pcm.slice()
+    new DataView(adpcm.buffer).setUint16(20, 0x0011, true)
+    expect(wavPassesFullScale(adpcm)).toBeNull()
+    expect(wavPassesFullScale(new Uint8Array([0xfa, 1, 0]))).toBeNull()
+    expect(wavPassesFullScale(wav([0.5, -1.01], STUDIO, "float32"))).toBe(true)
+  })
+
+  it("a float WAV under full scale in its own samples is copied as saved", async () => {
+    const got = await byLine(wav(second(0.999), STUDIO, "float32"))
+    expect(got.rate).toBe(STUDIO)
+    expect(got.note).toBe("")
   })
 })

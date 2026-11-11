@@ -22,7 +22,7 @@
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import { audioMimeForExt } from "@/lib/audio/mime"
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
-import { readWavFormat, trimWav, withBwfTimestamp, type BextInfo } from "@/lib/export/audio-bwf"
+import { readWavFormat, trimWav, wavPassesFullScale, withBwfTimestamp, type BextInfo } from "@/lib/export/audio-bwf"
 import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
@@ -876,19 +876,26 @@ export async function writeClips(
       if (ready) {
         // Copied as it was saved only when that is the file it would be in
         // another format: the whole recording, or a WAV (cut by byte range),
-        // at its recorded level, nothing over full scale and nothing damaged.
-        // Anything else is written in the export's format either way.
+        // at its recorded level, nothing over full scale in its own file and
+        // nothing damaged. Anything else is written in the export's format
+        // either way.
         const whole = clip.window.start <= 0 && clip.openEnd
-        const copy = ctx.as === "original" && !hasClipLevel(clip) && (whole || store.storedExt(i) === "wav")
-          && ready.peak <= 1 && ready.damage.length === 0
+        const mayCopy = ctx.as === "original" && !hasClipLevel(clip) && (whole || store.storedExt(i) === "wav") && ready.damage.length === 0
         // Kept by the store since it was decoded (`keepStoredBytes`).
-        const stored = copy ? await store.storedBytes(i) : null
+        const stored = mayCopy ? await store.storedBytes(i) : null
         if (stored && stored.bytes.length > 0) {
           // A PCM WAV is cut to what plays by byte range, in its own format.
           const cut = whole
             ? stored.bytes
             : trimWav(stored.bytes, { trimStartMs: clip.window.start * 1000, trimEndMs: clip.openEnd ? null : clip.window.end * 1000 })
-          if (whole || cut !== stored.bytes) {
+          // AQU-2488 (sixth review, Nov 11): over full scale IN ITS OWN
+          // SAMPLES. The decoded sound is resampled to 48 kHz, so a WAV at
+          // another rate that peaks at full scale decodes a little over it,
+          // and was written again, turned down, though its file never passes
+          // full scale. A WAV is judged by what it holds (a whole-number one
+          // never passes); anything else by its decoded sound.
+          const overFullScale = wavPassesFullScale(cut) ?? ready.peak > 1
+          if ((whole || cut !== stored.bytes) && !overFullScale) {
             // The stamp counts THIS file's samples, so it is written at the
             // file's own rate (a stored WAV is not always 48 kHz).
             const wav = readWavFormat(cut)

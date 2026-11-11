@@ -61,7 +61,7 @@ describe("settleOwnEvent: a refusal that comes later", () => {
   it("is heard whenever it comes, once, when the flush gave up on the event", async () => {
     await enqueueOutboxEvent(event("show-3"))
     const offline = vi.fn(async () => { throw new TypeError("network down") })
-    const refusedLater = vi.fn()
+    const refusedLater = vi.fn(() => true)
     const outcome = await settleOwnEvent("show-3", { getTokenForFile: TOKEN, fetchImpl: offline as unknown as typeof fetch }, { refusedLater })
     expect(outcome).toEqual({ kind: "accepted" })
     expect(refusedLater).not.toHaveBeenCalled()
@@ -80,9 +80,73 @@ describe("settleOwnEvent: a refusal that comes later", () => {
 
   it("is not waited on once the event was settled in the flush", async () => {
     await enqueueOutboxEvent(event("show-3"))
-    const refusedLater = vi.fn()
+    const refusedLater = vi.fn(() => true)
     await settleOwnEvent("show-3", { getTokenForFile: TOKEN, fetchImpl: answer({ accepted: [{ id: "show-3" }], rejected: [] }) as unknown as typeof fetch }, { refusedLater })
     eventsRefusedLater([{ id: "show-3", status: 403 }])
     expect(refusedLater).not.toHaveBeenCalled()
+  })
+})
+
+// Fourth review (Nov 10), finding 1: a refusal is caught whichever send
+// carries it. The workspace's tab-wide listener hands every refusal it hears
+// to `eventsRefusedLater`, as here.
+describe("settleOwnEvent: a refusal in a send another flush made", () => {
+  const hearRefusals = () => subscribeRejected((entries) => { eventsRefusedLater(entries) })
+
+  it("the background flusher sends it first and the server refuses it: the outcome is that refusal", async () => {
+    await enqueueOutboxEvent(event("place-4", "cell.audio.place"))
+    await enqueueOutboxEvent(event("show-3"))
+    const off = hearRefusals()
+    const refusedLater = vi.fn(() => true)
+    const background = flushOutboxBatch({
+      getTokenForFile: TOKEN,
+      fetchImpl: answer({ accepted: [{ id: "place-4" }], rejected: [{ id: "show-3", status: 422, reason: "no such line" }] }) as unknown as typeof fetch,
+    })
+    const nothingLeft = answer({ accepted: [], rejected: [] })
+    const outcome = await settleOwnEvent("show-3", { getTokenForFile: TOKEN, fetchImpl: nothingLeft as unknown as typeof fetch }, { refusedLater })
+    await background
+    off()
+    expect(outcome).toEqual({ kind: "refused", status: 422, reason: "no such line" })
+    expect(refusedLater).not.toHaveBeenCalled()
+  })
+
+  it("a 403 there: its quarantined record is the outcome, before the banner reads it", async () => {
+    await enqueueOutboxEvent(event("show-3"))
+    const background = flushOutboxBatch({
+      getTokenForFile: TOKEN,
+      fetchImpl: answer({ accepted: [], rejected: [{ id: "show-3", status: 403, reason: "role" }] }) as unknown as typeof fetch,
+    })
+    const outcome = await settleOwnEvent("show-3", { getTokenForFile: TOKEN, fetchImpl: answer({ accepted: [], rejected: [] }) as unknown as typeof fetch }, { refusedLater: () => true })
+    await background
+    expect(outcome).toMatchObject({ kind: "refused", status: 403 })
+  })
+
+  it("two Shows refused in one send: each is refused", async () => {
+    await enqueueOutboxEvent(event("show-3"))
+    await enqueueOutboxEvent(event("show-5"))
+    const off = hearRefusals()
+    const both = answer({ accepted: [], rejected: [{ id: "show-3", status: 409, reason: "conflict" }, { id: "show-5", status: 409, reason: "conflict" }] })
+    const deps = { getTokenForFile: TOKEN, fetchImpl: both as unknown as typeof fetch }
+    const [first, second] = await Promise.all([
+      settleOwnEvent("show-3", deps, { refusedLater: () => true }),
+      settleOwnEvent("show-5", deps, { refusedLater: () => true }),
+    ])
+    off()
+    expect(first).toMatchObject({ kind: "refused", status: 409 })
+    expect(second).toMatchObject({ kind: "refused", status: 409 })
+  })
+
+  it("a later refusal the caller does not take is left for the tab-wide listeners to announce", async () => {
+    await enqueueOutboxEvent(event("show-3"))
+    const offline = vi.fn(async () => { throw new TypeError("network down") })
+    await settleOwnEvent("show-3", { getTokenForFile: TOKEN, fetchImpl: offline as unknown as typeof fetch }, { refusedLater: () => false })
+    expect(eventsRefusedLater([{ id: "show-3", status: 422 }])).toEqual([])
+  })
+
+  it("a later refusal the caller takes is not announced again", async () => {
+    await enqueueOutboxEvent(event("show-3"))
+    const offline = vi.fn(async () => { throw new TypeError("network down") })
+    await settleOwnEvent("show-3", { getTokenForFile: TOKEN, fetchImpl: offline as unknown as typeof fetch }, { refusedLater: () => true })
+    expect(eventsRefusedLater([{ id: "show-3", status: 422 }, { id: "other", status: 422 }])).toEqual(["show-3"])
   })
 })

@@ -3905,7 +3905,12 @@ export function ProjectWorkspace() {
         // Null ⇒ no source row to park: nothing done, nothing to say.
         paint: () => cellStore.applyOptimisticCellHidden(cellId, hidden),
         emit: () => emitSourceCellVisibilitySet({ projectId, fileId, cellId, hidden, author: currentUsername }),
-        settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, { refusedLater }),
+        settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, {
+          refusedLater: (r) => {
+            refusedLater(r)
+            return true
+          },
+        }),
         readBack: (eventId) => {
           readCellsBack(projectId, fileId, [cellId])
           if (eventId) void acknowledgeOutboxEvents([eventId])

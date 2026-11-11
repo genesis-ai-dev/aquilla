@@ -131,7 +131,7 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     lacks("onRejected: () => { refused = true restore() failed() },")
     const apply = bodyOf("const applyCellHidden = useCallback(")
     expect(apply).toContain("mayChange: mayParkCellsInProject,")
-    expect(apply).toContain("settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, { refusedLater }),")
+    expect(apply).toContain("settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, { refusedLater: (r) => { refusedLater(r) return true }, }),")
     expect(apply).toContain("readCellsBack(projectId, fileId, [cellId]) if (eventId) void acknowledgeOutboxEvents([eventId])")
     expect(apply).toContain('? (hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast")) : (hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast")),')
   })

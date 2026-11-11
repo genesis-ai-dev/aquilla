@@ -13609,8 +13609,10 @@ export function ProjectWorkspace() {
       const index = getActiveCells().findIndex((c) => c.id === cellId)
       return index >= 0 ? t("editor.station.lineNumber", { n: index + 1 }) : ""
     }
+    // A heard line's take lives in the cue file, hidden or not (second
+    // review, Nov 10, finding 8: a hidden one was saved under this file).
     const fileOf = (id: string, fallback: string) =>
-      audioCueCells?.some((c) => c.id === id) && audioCueSibling ? audioCueSibling.id : (activeFileId ?? fallback)
+      audioCueCellsAll?.some((c) => c.id === id) && audioCueSibling ? audioCueSibling.id : (activeFileId ?? fallback)
     return {
       project,
       username: currentUsername,
@@ -13711,7 +13713,7 @@ export function ProjectWorkspace() {
         return out
       },
     }
-  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells, audioMergedAllCells, audioCueCellsAll])
+  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueSibling, activeFileId, stationCells, audioMergedAllCells, audioCueCellsAll])
   // AQU-2327 (Q1): open a take in the Station from the timeline's take menu,
   // and — while the Station's tab shows — follow the take you click.
   const handleEditInStation = useCallback((cellId: string, audioId: string) => {

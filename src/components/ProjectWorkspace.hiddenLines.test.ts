@@ -261,4 +261,10 @@ describe("the Station's placements (review, finding 11)", () => {
     has("if (att) out.push({ fileId: fileOf(cell.id, fileId), cell, att, ...(isHiddenCell(cell) ? { hidden: true } : {}) })")
     has("for (const cell of stationCells) { for (const att of Object.values(cell.attachments ?? {})) {")
   })
+
+  // Second review (Nov 10), finding 8: a hidden heard line's placement is in
+  // the cue file, as a shown one's is.
+  it("name a heard line's file from every heard line, hidden ones too", () => {
+    has("audioCueCellsAll?.some((c) => c.id === id) && audioCueSibling ? audioCueSibling.id : (activeFileId ?? fallback)")
+  })
 })

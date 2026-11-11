@@ -92,3 +92,31 @@ export function leadHiddenLines<T extends { hidden?: boolean }>(args: {
   const hidden = args.lines.filter(isHiddenCell)
   return hidden.length > 0 ? hidden : NO_LINES
 }
+
+/**
+ * AQU-2503: what playback asks whenever the lines change — is this line gone
+ * from its file now, hidden or removed? (`setQueueLinesGone`, which finds the
+ * run's place again from the answer.) Read from what the workspace keeps in
+ * every view, so a hide, a show or a removal made in the Text view reaches a
+ * Play all run as one made on the timeline does:
+ *   - the open file's store: a hidden line, or one removed (`wasRemoved`), or
+ *     one of the file it holds that it holds no longer;
+ *   - the cue file's heard lines that are hidden there.
+ * A line it cannot tell about — another file's, or the open file's while it is
+ * being read again (no rows held) — is not gone, so a re-read changes nothing.
+ */
+export function linesGoneIn(
+  store: {
+    getLoadedRowsFileId(): string | null
+    findIndexByCellId(cellId: string): number
+    isCellHidden(cellId: string): boolean
+    wasRemoved(cellId: string): boolean
+  },
+  heardHidden: ReadonlySet<string>,
+): (line: { id: string; fileId?: string | null }) => boolean {
+  return ({ id, fileId }) =>
+    store.isCellHidden(id) ||
+    heardHidden.has(id) ||
+    store.wasRemoved(id) ||
+    (fileId != null && fileId === store.getLoadedRowsFileId() && store.findIndexByCellId(id) < 0)
+}

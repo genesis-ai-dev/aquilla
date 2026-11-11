@@ -1,0 +1,412 @@
+// AQU-2503 (third review, Nov 10): WHEN THE LIST OF LINES CHANGES WHILE A RUN
+// GOES, THE QUEUE FINDS ITS PLACE AGAIN BY THE LINE ITSELF — one routine for
+// every change (play-queue `placeInLines`). The line playing is known by its
+// id: if it is still there, that is where the run is; if it is gone, Play
+// moves on to the first line after it that is still there; with none, the run
+// ends as any run ends. Next, Previous, Space and the strip read that one
+// place.
+//
+// The whole table, run through the real queue and, in the Media view, the
+// real bottom strip:
+//   {hide, show, remove}
+//   × {a line above, the playing line, a line below, the last line, the only
+//      line, two at once}
+//   × {follows recordings, follows source (an imported recording)}
+//   × {playing, paused, loading}
+//   × {Media view (the strip hands the queue its new lines), Text view (no
+//      strip: only what the workspace publishes reaches the queue)}
+// For each cell: what the run is on straight after the change and what is
+// heard when that line ends; what Next does; what Previous does; what Space
+// does. A
+// Show of "the playing line" or of "the only line" cannot happen (a hidden
+// line is never the one playing), so those cells are not in the table.
+//
+// In the Media view the strip is handed the lines as the workspace hands them
+// (no hidden or removed line) before the workspace publishes which are gone,
+// the order the app runs them in (a child's effect runs before its parent's),
+// and Space, Previous and Next are the strip's. In the Text view the strip is
+// unmounted before the change, and Space, Previous and Next are the transport
+// calls its buttons make. Each of the four checks starts again from the
+// change, so none hides another (a press re-reads the place it lands on).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen } from "@testing-library/react"
+import { TooltipProvider } from "@/components/ui/tooltip"
+
+vi.mock("@/lib/audio/upload", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  probeCellAudioPresent: async () => "unknown",
+  getCellAudioStreamUrl: async () => null,
+}))
+vi.mock("@/lib/audio/bytes-cache", () => ({
+  audioCacheGet: async () => null,
+  audioCachePut: async () => undefined,
+}))
+vi.mock("@/hooks/useFrontierSession", () => ({
+  useFrontierSession: () => ({ session: null, loading: false }),
+}))
+// The lines arrive with their takes; nothing is fetched.
+vi.mock("@/hooks/useFileAudioAttachments", async (importActual) => {
+  const actual = await importActual<typeof import("@/hooks/useFileAudioAttachments")>()
+  return { ...actual, useFileAudioAttachments: () => ({ byCellId: new Map(), hasLoaded: true }) }
+})
+
+import { VoicePlaybackBar } from "@/components/voice/VoicePlaybackBar"
+import { getQueueState, pauseQueue, placeInLines, resumeQueue, setQueueAudibility, setQueueLinesGone, setQueueTimingMode, skipBack, skipForward, stopQueue } from "./play-queue"
+import type { CellData } from "@/hooks/useCells"
+import type { FrontierSession } from "@/lib/frontier/types"
+
+/** An audio element. `defer` holds a clip's bytes back — the queue says
+ *  "loading" until `makeReady`. */
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  static defer: (src: string) => boolean = () => false
+  src: string
+  paused = true
+  ended = false
+  muted = false
+  volume = 1
+  playbackRate = 1
+  currentTime = 0
+  duration = 600
+  readyState = 4
+  preload = ""
+  error = null
+  deferred: boolean
+  onended: null | (() => void) = null
+  onerror: null | (() => void) = null
+  ontimeupdate: null | (() => void) = null
+  onloadedmetadata: null | (() => void) = null
+  ondurationchange: null | (() => void) = null
+  onpause: null | (() => void) = null
+  onplay: null | (() => void) = null
+  onplaying: null | (() => void) = null
+  oncanplay: null | (() => void) = null
+  private held: (() => void)[] = []
+  private listeners = new Map<string, Set<() => void>>()
+  constructor(src = "") {
+    this.src = src
+    this.deferred = FakeAudio.defer(src)
+    if (this.deferred) this.readyState = 0
+    FakeAudio.instances.push(this)
+    if (!this.deferred) queueMicrotask(() => this.onloadedmetadata?.())
+  }
+  async play(): Promise<void> {
+    if (this.deferred) await new Promise<void>((resolve) => this.held.push(resolve))
+    if (this.src === "") return
+    this.paused = false
+    this.onplay?.()
+  }
+  pause(): void {
+    if (this.paused) return
+    this.paused = true
+    this.onpause?.()
+  }
+  makeReady(): void {
+    if (!this.deferred) return
+    this.deferred = false
+    this.readyState = 4
+    this.onloadedmetadata?.()
+    this.oncanplay?.()
+    this.emit("canplay")
+    for (const resolve of this.held.splice(0)) resolve()
+  }
+  addEventListener(type: string, fn: () => void): void {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+    this.listeners.get(type)!.add(fn)
+    if (!this.deferred && (type === "canplay" || type === "seeked")) queueMicrotask(() => this.emit(type))
+  }
+  removeEventListener(type: string, fn: () => void): void {
+    this.listeners.get(type)?.delete(fn)
+  }
+  private emit(type: string): void {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn()
+  }
+  tick(t: number): void {
+    this.currentTime = t
+    this.ontimeupdate?.()
+  }
+}
+
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0))
+  })
+}
+const SESSION = { jwt: "t", username: "dev", createdAt: "" } as unknown as FrontierSession
+const CLIP = "http://audio.test/clip.mp3"
+const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
+const takePlayers = (id: string) => FakeAudio.instances.filter((a) => a.src.includes(`take-${id}.`))
+const sounding = (id: string) => takePlayers(id).filter((a) => !a.paused)
+const clip = () => [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
+
+type Timing = "recordings" | "source"
+/** Following the source: 5 s sections of one imported recording, each line
+ *  with a 2 s take at its start. Following the recordings: lines laid end to
+ *  end, each its 2 s take. */
+function line(id: string, n: number, timing: Timing): CellData {
+  const takeId = `audio-${id}-1700000000-take.wav`
+  const source = timing === "source"
+  return {
+    id, fileId: "f1", original: "", translated: "", cellLabel: `Line ${id}`,
+    medium: source ? "media" : "text",
+    startTime: n * 5, endTime: n * 5 + 5,
+    selectedAudioId: takeId,
+    attachments: {
+      [takeId]: { type: "audio", url: `http://audio.test/take-${id}.wav`, durationMs: 2000 },
+      ...(source ? { [SOURCE_ID]: { type: "audio", url: CLIP } } : {}),
+    },
+  } as unknown as CellData
+}
+
+type Action = "hide" | "show" | "remove"
+type Which = "above" | "playing" | "below" | "last" | "only" | "two"
+type When = "playing" | "paused" | "loading"
+type View = "media" | "text"
+
+/** Each row: the run's lines, the line playing, and the lines changed. A Show
+ *  brings back lines hidden earlier in the same run. */
+const ROWS: Record<Action, Partial<Record<Which, { lines: string[]; playing: string; changed: string[] }>>> = {
+  hide: {
+    above: { lines: ["l1", "l2", "l3", "l4"], playing: "l3", changed: ["l1"] },
+    playing: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l2"] },
+    below: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l3"] },
+    last: { lines: ["l1", "l2", "l3", "l4"], playing: "l4", changed: ["l4"] },
+    only: { lines: ["l1"], playing: "l1", changed: ["l1"] },
+    two: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l2", "l3"] },
+  },
+  remove: {
+    above: { lines: ["l1", "l2", "l3", "l4"], playing: "l3", changed: ["l1"] },
+    playing: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l2"] },
+    below: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l3"] },
+    last: { lines: ["l1", "l2", "l3", "l4"], playing: "l4", changed: ["l4"] },
+    only: { lines: ["l1"], playing: "l1", changed: ["l1"] },
+    two: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l2", "l3"] },
+  },
+  show: {
+    above: { lines: ["l1", "l2", "l3", "l4"], playing: "l3", changed: ["l2"] },
+    below: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l3"] },
+    last: { lines: ["l1", "l2", "l3", "l4"], playing: "l3", changed: ["l4"] },
+    two: { lines: ["l1", "l2", "l3", "l4"], playing: "l2", changed: ["l3", "l4"] },
+  },
+}
+
+/** What the rule says, worked out from the row alone. */
+function expected(action: Action, row: { lines: string[]; playing: string; changed: string[] }) {
+  const left = action === "show" ? row.lines : row.lines.filter((id) => !row.changed.includes(id))
+  const at = row.lines.indexOf(row.playing)
+  const on = left.includes(row.playing) ? row.playing : (row.lines.slice(at + 1).find((id) => left.includes(id)) ?? null)
+  const i = on ? left.indexOf(on) : -1
+  return {
+    left,
+    on,
+    before: i > 0 ? left[i - 1] : null,
+    after: i >= 0 && i < left.length - 1 ? left[i + 1] : null,
+  }
+}
+
+const cells: { [id: string]: CellData } = {}
+let timing: Timing = "source"
+const linesOf = (ids: readonly string[]) => ids.map((id) => cells[id])
+
+/** The strip, with the app's tooltip provider on every render. */
+const strip = (ids: readonly string[], startCellId?: string) => (
+  <TooltipProvider delay={0}><VoicePlaybackBar
+    variant="strip"
+    cells={linesOf(ids)}
+    projectId="p1"
+    session={SESSION}
+    settings={undefined}
+    freeTiming={timing === "recordings"}
+    startCellId={startCellId ?? null}
+  /></TooltipProvider>
+)
+
+/** What the workspace publishes: these lines are gone from their file. */
+const publishGone = (gone: readonly string[]) => setQueueLinesGone(({ id }) => gone.includes(id))
+
+/** End what is on now: following the source, its section of the recording
+ *  (its take first comes in at the section's start); following the recordings,
+ *  its take. */
+async function playOut(id: string): Promise<void> {
+  const n = Number(id.slice(1)) - 1
+  if (timing === "source") {
+    if (clip()!.currentTime < n * 5) {
+      clip()!.tick(n * 5 + 0.01)
+      await settle()
+    }
+    expect(sounding(id), `${id}'s take comes in`).toHaveLength(1)
+    clip()!.tick(n * 5 + 5.01)
+    await settle()
+  } else {
+    const take = takePlayers(id).filter((a) => !a.paused).at(-1)
+    expect(take, `${id}'s take plays`).toBeDefined()
+    take!.tick(2)
+    await settle()
+  }
+}
+
+beforeEach(() => {
+  FakeAudio.instances = []
+  FakeAudio.defer = () => false
+  vi.stubGlobal("Audio", FakeAudio)
+  setQueueAudibility({ source: true, target: true })
+})
+afterEach(() => {
+  setQueueLinesGone(() => false)
+  stopQueue()
+  setQueueTimingMode("dubbing")
+  vi.unstubAllGlobals()
+})
+
+describe("placeInLines: the one answer", () => {
+  it("finds the line playing by its id, wherever it is now", () => {
+    expect(placeInLines([{ id: "a" }, { id: "b" }, { id: "c" }], [{ id: "b" }, { id: "c" }], "c")).toEqual({ index: 1, moved: false })
+  })
+  it("when it is gone, the first line after it that is still there", () => {
+    expect(placeInLines([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }], [{ id: "a" }, { id: "d" }], "b")).toEqual({ index: 1, moved: true })
+  })
+  it("with none after it, none", () => {
+    expect(placeInLines([{ id: "a" }, { id: "b" }], [{ id: "a" }], "b")).toEqual({ index: -1, moved: true })
+  })
+})
+
+const CELLS: [Action, Which, Timing, When, View][] = []
+for (const action of ["hide", "show", "remove"] as const) {
+  for (const which of ["above", "playing", "below", "last", "only", "two"] as const) {
+    if (!ROWS[action][which]) continue
+    for (const t of ["recordings", "source"] as const) {
+      for (const when of ["playing", "paused", "loading"] as const) {
+        for (const view of ["media", "text"] as const) CELLS.push([action, which, t, when, view])
+      }
+    }
+  }
+}
+
+describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, which, t, when, view) => {
+  const row = ROWS[action][which]!
+  const want = expected(action, row)
+
+  /** Start the run on the line playing, in the state the cell names, and
+   *  (for a Show) hide the lines to be shown, in the same view. Returns the
+   *  strip's rerender, or null in the Text view. */
+  async function arrange(): Promise<{ rerender: (ui: React.ReactElement) => void } | null> {
+    timing = t
+    setQueueTimingMode(t === "recordings" ? "audioFirst" : "dubbing")
+    for (const id of row.lines) cells[id] = line(id, Number(id.slice(1)) - 1, t)
+    if (when === "loading") {
+      // Following the source the recording is the master; following the
+      // recordings the line's own take is.
+      FakeAudio.defer = t === "source" ? (src) => src === CLIP : (src) => src.includes(`take-${row.playing}.`)
+    }
+    const { rerender, unmount } = render(strip(row.lines, row.playing))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    expect(getQueueState(), "the run starts on its line").toMatchObject({ kind: when === "loading" ? "loading" : "playing", cellId: row.playing })
+    if (when !== "loading" && t === "source") {
+      // A second into the line.
+      clip()!.tick((Number(row.playing.slice(1)) - 1) * 5 + 1)
+      await settle()
+    }
+    if (when === "paused") {
+      fireEvent.keyDown(document.body, { key: " ", code: "Space" })
+      await settle()
+      expect(getQueueState()).toMatchObject({ kind: "paused", cellId: row.playing })
+    }
+    if (view === "text") unmount()
+    if (action === "show") await change(view === "media" ? rerender : null, row.lines.filter((id) => !row.changed.includes(id)), row.changed)
+    return view === "media" ? { rerender } : null
+  }
+
+  /** The change, as the app makes it: the strip handed the lines as they are
+   *  now (Media view), then the workspace publishing which are gone. */
+  async function change(rerender: ((ui: React.ReactElement) => void) | null, now: readonly string[], gone: readonly string[]): Promise<void> {
+    act(() => {
+      if (rerender) rerender(strip(now, row.playing))
+      publishGone(gone)
+    })
+    await settle()
+  }
+
+  /** The cell's change. Then, for "loading", the bytes arrive. */
+  async function act_(media: { rerender: (ui: React.ReactElement) => void } | null): Promise<void> {
+    await change(media?.rerender ?? null, want.left, action === "show" ? [] : row.changed)
+    if (when === "loading") {
+      for (const a of FakeAudio.instances) a.makeReady()
+      FakeAudio.defer = () => false
+      await settle()
+    }
+  }
+
+  const kindAfter = when === "paused" ? "paused" : "playing"
+
+  /** Space, Previous and Next: the strip's own in the Media view; in the Text
+   *  view, where no strip is on screen, the transport calls its buttons make. */
+  const press = async (key: "space" | "previous" | "next") => {
+    if (view === "media") {
+      if (key === "space") fireEvent.keyDown(document.body, { key: " ", code: "Space" })
+      else fireEvent.click(screen.getByLabelText(key === "next" ? "Next line" : "Previous line"))
+    } else {
+      await act(async () => {
+        if (key === "next") skipForward()
+        else if (key === "previous") skipBack()
+        else if (getQueueState().kind === "playing") pauseQueue()
+        else await resumeQueue()
+      })
+    }
+    await settle()
+  }
+
+  it("the run is on the right line, and the right line is heard when it ends", async () => {
+    const media = await arrange()
+    await act_(media)
+    for (const id of row.changed) if (action !== "show") expect(sounding(id), `${id} is silent`).toHaveLength(0)
+    if (!want.on) {
+      expect(getQueueState().kind).toBe("idle")
+      expect(FakeAudio.instances.filter((a) => !a.paused)).toHaveLength(0)
+      return
+    }
+    expect(getQueueState()).toMatchObject({ kind: kindAfter, cellId: want.on })
+    if (when === "paused") {
+      await press("space")
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: want.on })
+    }
+    await playOut(want.on)
+    if (want.after) {
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: want.after })
+      if (t === "recordings") expect(sounding(want.after), `${want.after} is heard`).toHaveLength(1)
+      else {
+        clip()!.tick((Number(want.after.slice(1)) - 1) * 5 + 0.02)
+        await settle()
+        expect(sounding(want.after), `${want.after} is heard`).toHaveLength(1)
+      }
+    } else {
+      expect(getQueueState().kind).toBe("idle")
+    }
+  })
+
+  it("Next goes to the line after the right one", async () => {
+    await act_(await arrange())
+    if (!want.on) return expect(getQueueState().kind).toBe("idle")
+    await press("next")
+    if (want.after) expect(getQueueState()).toMatchObject({ kind: "playing", cellId: want.after })
+    else expect(getQueueState().kind, "Next from the last line ends the run").toBe("idle")
+  })
+
+  it("Previous goes to the line before the right one", async () => {
+    await act_(await arrange())
+    if (!want.on) return expect(getQueueState().kind).toBe("idle")
+    await press("previous")
+    // With no line before it, Previous stays where it is.
+    expect(getQueueState()).toMatchObject({ cellId: want.before ?? want.on })
+  })
+
+  it("Space pauses or resumes the right line, and never starts again from the top", async () => {
+    await act_(await arrange())
+    if (!want.on) return expect(getQueueState().kind).toBe("idle")
+    await press("space")
+    expect(getQueueState()).toMatchObject({ kind: kindAfter === "playing" ? "paused" : "playing", cellId: want.on })
+    await press("space")
+    expect(getQueueState()).toMatchObject({ kind: kindAfter, cellId: want.on })
+  })
+})

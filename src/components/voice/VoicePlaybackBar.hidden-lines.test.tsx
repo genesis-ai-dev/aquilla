@@ -5,7 +5,7 @@
 // from the top.
 //
 // The app's path when a line is hidden: the workspace hands the strip the
-// lines without it, and publishes which lines are hidden (setQueueHiddenLines)
+// lines without it, and publishes which lines are gone (setQueueLinesGone)
 // — here in both orders. The published list is what moves the queue on: the
 // strip hands the queue no lines while the line playing is not among them, so
 // a list that lacks it for any other reason (a removal, another chapter) never
@@ -33,7 +33,7 @@ vi.mock("@/hooks/useFileAudioAttachments", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
-import { getQueueState, setQueueHiddenLines, setQueueTimingMode, stopQueue, setQueueAudibility } from "@/lib/audio/play-queue"
+import { getQueueState, setQueueLinesGone, setQueueTimingMode, stopQueue, setQueueAudibility } from "@/lib/audio/play-queue"
 import { resolveTimelineChapter, scopeCells } from "@/lib/timeline/sequence-timeline"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -83,6 +83,8 @@ class FakeAudio {
   }
 }
 
+/** What the workspace publishes: these lines are gone from their file. */
+const goneLines = (ids: readonly string[]) => ({ id }: { id: string }) => ids.includes(id)
 const settle = async (): Promise<void> => {
   await act(async () => {
     for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0))
@@ -115,7 +117,7 @@ beforeEach(() => {
   setQueueAudibility({ source: true, target: true })
 })
 afterEach(() => {
-  setQueueHiddenLines(new Set())
+  setQueueLinesGone(() => false)
   stopQueue()
   setQueueTimingMode("dubbing")
   vi.unstubAllGlobals()
@@ -140,9 +142,9 @@ describe.each([
   /** The app hiding `id`: new lines to the strip, the hidden set published. */
   const hide = (rerender: (ui: React.ReactElement) => void, cells: CellData[], id: string, hiddenFirst: boolean, freeTiming = false) => {
     act(() => {
-      if (hiddenFirst) setQueueHiddenLines(new Set([id]))
+      if (hiddenFirst) setQueueLinesGone(goneLines([id]))
       rerender(bar(cells, freeTiming))
-      if (!hiddenFirst) setQueueHiddenLines(new Set([id]))
+      if (!hiddenFirst) setQueueLinesGone(goneLines([id]))
     })
   }
 
@@ -282,11 +284,11 @@ describe.each([
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v1" })
     unmount()
 
-    act(() => setQueueHiddenLines(new Set(["v1"])))
+    act(() => setQueueLinesGone(goneLines(["v1"])))
     await settle()
     expect(sounding("v1")).toHaveLength(0)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-    act(() => setQueueHiddenLines(new Set(["v1", "v3"])))
+    act(() => setQueueLinesGone(goneLines(["v1", "v3"])))
     await settle()
     takePlayers("v2")[0]!.tick(2)
     await settle()
@@ -306,7 +308,7 @@ describe.each([
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
     unmount()
 
-    act(() => setQueueHiddenLines(new Set(["s3"])))
+    act(() => setQueueLinesGone(goneLines(["s3"])))
     await settle()
     for (const t of [5.01, 6, 10.01, 11, 15.01, 16]) {
       clip.tick(t)

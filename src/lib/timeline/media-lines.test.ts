@@ -2,7 +2,9 @@
 // everyone. These are the pieces of the workspace's one filter.
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
-import { leadHiddenLines, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
+import { leadHiddenLines, linesGoneIn, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
+import { CellStore } from "@/hooks/useActiveCellStore"
+import type { CellRow } from "@/lib/sync/cells-read-types"
 
 const line = (id: string, hidden = false): CellData =>
   ({ id, fileId: "f1", original: id, translated: "", ...(hidden ? { hidden: true } : {}) }) as unknown as CellData
@@ -98,5 +100,76 @@ describe("the bulk audio actions over withoutHiddenLines", () => {
     const counted = (p: typeof all) => p.targets.length + Object.values(p.skipped).reduce((n, k) => n + k, 0)
     expect(counted(all)).toBe(2)
     expect(counted(visible)).toBe(1)
+  })
+})
+
+// AQU-2503 (third review, Nov 10): what playback is told whenever the lines
+// change, run against the real cell store the workspace hands it — the store
+// every view keeps, so a change made in the Text view reaches a Play all run.
+describe("linesGoneIn — which lines are gone from their file, as playback asks", () => {
+  const sourceRow = (cellId: string, sequenceIndex: number, over: Partial<CellRow> = {}): CellRow => ({
+    cellId, side: "source", targetLang: "", value: cellId, valueHtml: null, type: null, canonicalRef: null,
+    anchorCellId: null, eventId: `source-${cellId}`, sourceEventId: null, lastEditor: "alice", lastEditAt: 1,
+    validated: false, wordCount: 1, endorsementCount: 0, sequenceIndex, ...over,
+  }) as CellRow
+  const rows = () => [sourceRow("a", 0), sourceRow("b", 1), sourceRow("c", 2)]
+  const loaded = () => {
+    const store = new CellStore()
+    store.reset("p", "f1")
+    store.replaceRows(rows(), { full: true })
+    return store
+  }
+  const of = (id: string, fileId = "f1") => ({ id, fileId })
+
+  it("a line of the open file is not gone; a hidden one is, and is not once shown again", () => {
+    const store = loaded()
+    const gone = linesGoneIn(store, new Set())
+    expect(gone(of("b"))).toBe(false)
+    store.applyOptimisticCellHidden("b", true)
+    expect(gone(of("b"))).toBe(true)
+    store.applyOptimisticCellHidden("b", false)
+    expect(gone(of("b"))).toBe(false)
+  })
+
+  it("a line removed here, or by a collaborator, is gone", () => {
+    const store = loaded()
+    const gone = linesGoneIn(store, new Set())
+    store.applyOptimisticSourceRemove("b")
+    store.replaceChangedRows(["c"], [])
+    expect(gone(of("b"))).toBe(true)
+    expect(gone(of("c"))).toBe(true)
+    expect(gone(of("a"))).toBe(false)
+  })
+
+  it("a removed line stays gone after the file is read again, which forgets the removals", () => {
+    const store = loaded()
+    const gone = linesGoneIn(store, new Set())
+    store.applyOptimisticSourceRemove("b")
+    store.reset("p", "f1")
+    store.replaceRows([sourceRow("a", 0), sourceRow("c", 2)], { full: true })
+    expect(store.wasRemoved("b")).toBe(false)
+    expect(gone(of("b"))).toBe(true)
+  })
+
+  it("while the file is being read again nothing can be told, so nothing is gone", () => {
+    const store = loaded()
+    const gone = linesGoneIn(store, new Set())
+    store.reset("p", "f1")
+    expect(gone(of("a"))).toBe(false)
+  })
+
+  it("another file's lines are never gone, and a line whose file is not known is gone only if hidden or removed", () => {
+    const store = loaded()
+    const gone = linesGoneIn(store, new Set())
+    expect(gone(of("x", "f2"))).toBe(false)
+    expect(gone({ id: "x" })).toBe(false)
+    store.applyOptimisticCellHidden("a", true)
+    expect(gone({ id: "a" })).toBe(true)
+  })
+
+  it("a cue file's heard line hidden there is gone", () => {
+    const gone = linesGoneIn(loaded(), new Set(["h2"]))
+    expect(gone(of("h2", "cue"))).toBe(true)
+    expect(gone(of("h1", "cue"))).toBe(false)
   })
 })

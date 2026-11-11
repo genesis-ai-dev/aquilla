@@ -192,16 +192,20 @@ describe("the lead's marker (AQU-2503, drawing 6)", () => {
   })
 })
 
-// Review (Nov 10), finding 2: the queue and the film's driver stop a take, or
-// move on, only for a line that became HIDDEN — the workspace tells them which
-// lines are, so a re-read or any other change to the lists never reads as
-// "these lines are gone".
-describe("the hidden lines are published to playback (review, finding 2)", () => {
-  // Second review (Nov 10), finding 3: from the store's summaries, which every
-  // view keeps — not from the media lines, which the Text view leaves empty.
-  it("publishes the open file's hidden lines, and its heard lines', to the queue, in every view", () => {
-    has("[...cellSummaries, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join(\"\\u0000\")")
-    has("setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split(\"\\u0000\") : []))")
+// Third review (Nov 10): playback is told, whenever the lines change, which
+// are gone from their file — hidden or removed. What it is told is run against
+// the real cell store in lib/timeline/media-lines.test.ts (`linesGoneIn`), and
+// what the queue does with it is the case table in
+// lib/audio/play-queue.line-changes.test.tsx, through the real queue and strip.
+// Pinned here, because the workspace has no render harness: that the answer
+// is read from the store itself (which every view keeps, unlike the media
+// lines, which the Text view leaves empty) on every change of the store, and
+// is not published while the file is being read again.
+describe("playback is told which lines are gone, in every view", () => {
+  it("from the store, on every change of it, never while the file is read again", () => {
+    has("if (readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) == null) return")
+    has("setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split(\"\\u0000\") : [])))")
+    has("}, [cellStore, cellStoreVersion, heardHiddenKey])")
   })
 })
 

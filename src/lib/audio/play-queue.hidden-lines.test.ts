@@ -33,7 +33,7 @@ import {
   tickExternalDubs,
   updateExternalDubCells,
   updateQueueCells,
-  setQueueHiddenLines,
+  setQueueLinesGone,
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
@@ -89,6 +89,8 @@ class FakeAudio {
   }
 }
 
+/** What the workspace publishes: these lines are gone from their file. */
+const goneLines = (ids: readonly string[]) => ({ id }: { id: string }) => ids.includes(id)
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0))
 }
@@ -282,10 +284,10 @@ describe.each(["barFirst", "hiddenFirst"] as const)("someone else hides a line w
    *  order (a child's effect runs before its parent's). */
   let order: "barFirst" | "hiddenFirst" = "barFirst"
   const hideWhilePlaying = (lines: CellData[], hiddenId: string) => {
-    if (order === "barFirst") { updateQueueCells(lines); setQueueHiddenLines(new Set([hiddenId])) }
-    else { setQueueHiddenLines(new Set([hiddenId])); updateQueueCells(lines) }
+    if (order === "barFirst") { updateQueueCells(lines); setQueueLinesGone(goneLines([hiddenId])) }
+    else { setQueueLinesGone(goneLines([hiddenId])); updateQueueCells(lines) }
   }
-  afterEach(() => setQueueHiddenLines(new Set()))
+  afterEach(() => setQueueLinesGone(() => false))
 
   it("following the source with a recording: the queue re-anchors on the line the recording is in by time, and the recording plays on", async () => {
     const s1 = line("s1", 0, 5, { source: true }), s2 = line("s2", 5, 10, { source: true }), s3 = line("s3", 10, 15, { source: true })
@@ -334,7 +336,7 @@ describe.each(["barFirst", "hiddenFirst"] as const)("someone else hides a line w
     await settle()
     expect(sounding("take-a")).toHaveLength(1)
     updateExternalDubCells([b])
-    setQueueHiddenLines(new Set(["a"]))
+    setQueueLinesGone(goneLines(["a"]))
     tickExternalDubs(2.3)
     await settle()
     expect(sounding("take-a")).toHaveLength(0)

@@ -220,7 +220,7 @@ import { publishProjectApplied } from "@/lib/tools/project-applied-bus"
 import { CloneVoiceModalHost } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
-  setQueueTargetSlots, setQueueLayerTrackSlots, setQueueHiddenLines, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
+  setQueueTargetSlots, setQueueLayerTrackSlots, setQueueLinesGone, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
   hasAnyPlayableAudio, onQueueRanOut, stopQueue } from "@/lib/audio/play-queue"
 import {
   chapterOfCell, nextPlayableChapter, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
@@ -334,7 +334,7 @@ import { planQuoteSplits, quoteSplitCandidates, quoteSplitForRow } from "@/lib/c
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
 import type { QuoteSplitPiece } from "@/lib/cells/quote-split"
 import { isHiddenCell, isVisibleCell } from "@/lib/cells/hidden"
-import { leadHiddenLines, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
+import { leadHiddenLines, linesGoneIn, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
 import { SplitAtQuotesDialog } from "@/components/SplitAtQuotesDialog"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
@@ -13576,20 +13576,22 @@ export function ProjectWorkspace() {
     () => (mediaPlainCells === legacyCells ? audioMergedCells : mergeCellsWithAudio(legacyCells, workspaceAudioByCellId)),
     [mediaPlainCells, legacyCells, audioMergedCells, workspaceAudioByCellId],
   )
-  // AQU-2503: …and playback is told which lines are hidden, so a take whose
-  // line becomes hidden while it plays stops at once, and the queue moves on
-  // from it. Review (Nov 10), finding 2: only those lines — a list that merely
-  // lacks a line for a moment (a cue file's re-read) changes nothing. Read
-  // from the store's summaries, which every view keeps, so a hide made in the
-  // Text view reaches a Play all started in the Media view (second review,
-  // finding 3).
-  const hiddenLineKey = useMemo(
-    () => [...cellSummaries, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join("\u0000"),
-    [cellSummaries, audioCueCellsAll],
+  // AQU-2503: …and playback is told, whenever the lines change, which of
+  // them are gone from their file — hidden or removed — read from the store,
+  // which every view keeps, so a hide, a show or a removal made in the Text
+  // view reaches a Play all run as one made on the timeline does
+  // (lib/timeline/media-lines `linesGoneIn`). A take whose line is gone stops
+  // at once, and the queue finds its place again by the line playing. Not
+  // while the file is being read again: nothing can be told then, and nothing
+  // changes (a cue file's re-read hands nothing either).
+  const heardHiddenKey = useMemo(
+    () => (audioCueCellsAll ?? []).filter(isHiddenCell).map((c) => c.id).join("\u0000"),
+    [audioCueCellsAll],
   )
   useEffect(() => {
-    setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split("\u0000") : []))
-  }, [hiddenLineKey])
+    if (readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) == null) return
+    setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split("\u0000") : [])))
+  }, [cellStore, cellStoreVersion, heardHiddenKey])
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
   const cloneVoiceCells = useMemo(

@@ -3892,6 +3892,22 @@ export interface PlayContext {
 
 let activeContext: PlayContext | null = null
 
+/**
+ * AQU-2503: THE LINES A RUN WAS HANDED — by whatever started it, or the bottom
+ * strip keeping them fresh (`updateQueueCells`) — before the ones gone from
+ * their file are taken out (`linesNow`). A line hidden while the run goes is
+ * still here, so it is heard again if it is shown again before Play reaches
+ * it, in any view.
+ */
+let handedCells: CellData[] = []
+
+/** Whether a line is gone from its file now: hidden, or removed. `fileId` is
+ *  absent when the queue cannot tell which file the line is in. */
+export type LineGone = (line: { id: string; fileId?: string | null }) => boolean
+
+/** Published by the workspace (`setQueueLinesGone`). */
+let lineGone: LineGone = () => false
+
 /** Returns the next cell index (>= startIndex) that has playable audio. */
 function findNextPlayable(cells: CellData[], startIndex: number): number {
   for (let i = startIndex; i < cells.length; i++) {
@@ -4052,6 +4068,9 @@ export function planAdvance(
   currentIdx: number,
   attachmentUrl: string | null,
   currentTimeSeconds: number,
+  /** The line that played: the one at `currentIdx`, unless it has just left
+   *  the list (AQU-2503), when the lines after it start at `currentIdx + 1`. */
+  played: CellData | undefined = cells[currentIdx],
 ): AdvancePlan {
   let next = findNextPlayable(cells, currentIdx + 1)
   // AQU-981: one recording shared by several lines (a range uploaded as one
@@ -4059,7 +4078,7 @@ export function planAdvance(
   // played it through, the lines after it that play the SAME whole clip were
   // heard already — skip them instead of replaying it once per line. Only
   // whole clips: a line that plays its own slice of the clip still opens.
-  const playedWhole = cells[currentIdx] != null && masterWindowForCell(cells[currentIdx]) == null
+  const playedWhole = played != null && masterWindowForCell(played) == null
   while (next >= 0) {
     const url = masterAudioForCell(cells[next])?.url
     const w = trimWindowForCell(cells[next])
@@ -6087,11 +6106,14 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     }
   }
 
+  // AQU-2503: the line is found again by its id — its lines may have changed
+  // while it opened (a line above it hidden or removed).
+  const found = ctx.cells.findIndex((c) => c.id === cell.id)
   const audio = new Audio(resolved.src)
   currentAudio = audio
   currentUrl = resolved.objectUrl
   currentAttachmentUrl = playable.url
-  currentIndex = index
+  currentIndex = found >= 0 ? found : index
   currentTrim = masterWindowForCell(cell)
   pendingStartSeconds = openingSeek?.cellId === cell.id ? openingSeek.sec : (opts.atSeconds ?? null)
   openingSeek = null
@@ -6108,25 +6130,6 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     const c = activeContext?.cells[currentIndex]
     return { cellIndex: currentIndex, cellId: c?.id ?? cell.id }
   }
-  const applyAdvance = (plan: AdvancePlan, atSec?: number): void => {
-    if (plan.kind === "seamless") {
-      // Same clip: audio keeps playing straight through the boundary — just
-      // make the next cell current (and rewind only for a real overlap).
-      adoptCell(plan.index, plan.seekTo, "advance", plan.seekTo ?? atSec)
-      return
-    }
-    audio.onpause = null // don't let the pause handler flash a "paused" state
-    audio.pause()
-    if (plan.kind === "stop") {
-      const ctx = activeContext
-      setState(IDLE)
-      disposeCurrent()
-      notifyRanOut(ctx)
-      return
-    }
-    void playAt(plan.index)
-  }
-
   audio.onloadedmetadata = () => {
     if (seq !== currentSeq) return
     const target = pendingStartSeconds ?? currentTrim?.start
@@ -6157,7 +6160,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // reaching the window end as this cell's "ended" and advance. A line's own
     // take ends at its trim the same way.
     if (currentTrim && atSec >= currentTrim.end) {
-      applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec), atSec)
+      applyAdvancePlan(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec), atSec)
       aimDueTimer()
       return
     }
@@ -6198,7 +6201,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   audio.onended = () => {
     if (seq !== currentSeq) return
     const at = Number.isFinite(audio.duration) ? audio.duration : Number.POSITIVE_INFINITY
-    applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at))
+    applyAdvancePlan(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at))
   }
   let triedBlobFallback = false
   audio.onerror = () => {
@@ -6238,7 +6241,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   // Fresh element = everything reset (disposeCurrent killed any overlay) —
   // fire or arm this cell's dub. Cued-not-playing elements just cue it too
   // (the executor only starts it when the master is playing).
-  applyTargetOverlays(ctx.cells, index, "seek", opts.atSeconds ?? currentTrim?.start ?? 0)
+  applyTargetOverlays(ctx.cells, currentIndex, "seek", opts.atSeconds ?? currentTrim?.start ?? 0)
   armEarlyDub()
 
   if (!autoplay || !dubbingWantPlay) {
@@ -6248,7 +6251,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // FORTIFY: !dubbingWantPlay = the user pressed pause DURING this cold
     // load (there was no element to pause yet) — honor the cancellation by
     // cueing instead of blasting audio a second after they said stop.
-    setState({ kind: "paused", cellIndex: index, cellId: cell.id })
+    setState({ kind: "paused", cellIndex: currentIndex, cellId: cell.id })
     return
   }
   try {
@@ -6296,21 +6299,28 @@ function progEngageForContext(): boolean {
  *  subtitle/untimed cell starts playback at the nearest following verse, the
  *  same contract as the dubbing path's findNextPlayable). */
 function progStartIndexFor(cells: readonly CellData[], fromIndex: number): number {
+  if (!programme) return -1
+  const at = progStopFrom(cells, fromIndex)
+  return at >= 0 ? at : progNextPlayable(0)
+}
+
+/** The first verse playback stops at from the line `fromIndex` of `cells` on:
+ *  its own verse, or the next line's that is one. -1 when there is none. */
+function progStopFrom(cells: readonly CellData[], fromIndex: number): number {
   const prog = programme
   if (!prog) return -1
   for (let ci = Math.max(0, fromIndex); ci < cells.length; ci++) {
     const slot = prog.byCellId.get(cells[ci].id)
     if (slot) {
-      const idx = prog.slots.indexOf(slot)
-      const playable = progNextPlayable(idx)
+      const playable = progNextPlayable(prog.slots.indexOf(slot))
       if (playable >= 0) return playable
     }
   }
-  return progNextPlayable(0)
+  return -1
 }
 
 export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
-  activeContext = ctx
+  beginRun(ctx)
   // AQU-2471 (review, Nov 9): Play. A sleeping context is asked to wake now,
   // inside the tap; the first players wait a moment for it (wireWhenAwake).
   wakeMixer()
@@ -6349,7 +6359,7 @@ export function startQueueAtCell(
   index: number,
   opts: { atSeconds?: number; play?: boolean } = {},
 ): void {
-  activeContext = ctx
+  beginRun(ctx)
   if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
     // A file laid out as a programme has no per-clip second to aim at: start
@@ -6420,9 +6430,8 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
     progSeekTo(seconds, opts.play ?? (state.kind === "playing" || state.kind === "loading"))
     return
   }
-  const idx = state.cellIndex
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
-  const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
+  const plan = planSeek(ctx.cells, dubbingLineIndex(), currentAttachmentUrl, Math.max(0, seconds))
   if (plan.kind === "none") return
   if (!currentAudio) {
     // Still loading — reopen at the target instead of racing the resolve.
@@ -6466,7 +6475,7 @@ function syncPlayState(wantPlay: boolean): void {
  *  position — clicking a section / the ruler while the queue is idle. Falls
  *  back to the first playable cell when no window owns the time. */
 export function startQueueAtTime(ctx: PlayContext, seconds: number, opts: { play?: boolean } = {}): void {
-  activeContext = ctx
+  beginRun(ctx)
   if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progSeekTo(seconds, opts.play ?? true)
@@ -6707,20 +6716,21 @@ export function stopQueue(): void {
   progSuppressPause = 0
   setState(IDLE)
   activeContext = null
+  handedCells = []
 }
 
-/** FORTIFY: skips must continue from the errored cell too — AQU-660's
- *  missing-clip error state carries a cellId, and skipping "next" from it
- *  used to restart playback from the top of the file. */
-function dubbingSkipAnchor(): number {
-  if (state.kind === "playing" || state.kind === "paused" || state.kind === "loading") {
-    return state.cellIndex
-  }
-  if (state.kind === "error" && state.cellId && activeContext) {
-    const erroredCellId = state.cellId
-    return activeContext.cells.findIndex((c) => c.id === erroredCellId)
-  }
-  return -1
+/**
+ * Where the run is in its lines, following the source: the index of its line,
+ * looked up by the line's id. Next, Previous and a seek all read it here.
+ * AQU-2503 (third review, Nov 10, finding 2): a stored index went stale when a
+ * line above was hidden or removed, and Next skipped a line. FORTIFY: the
+ * errored line too — AQU-660's missing-clip error carries its line, and
+ * skipping "next" from it used to restart playback from the top of the file.
+ */
+function dubbingLineIndex(): number {
+  const id = "cellId" in state ? state.cellId : undefined
+  if (!id || !activeContext) return -1
+  return activeContext.cells.findIndex((c) => c.id === id)
 }
 
 export function skipForward(): void {
@@ -6735,7 +6745,7 @@ export function skipForward(): void {
     void progPlaySlot(next, null, true)
     return
   }
-  const next = findNextPlayable(activeContext.cells, dubbingSkipAnchor() + 1)
+  const next = findNextPlayable(activeContext.cells, dubbingLineIndex() + 1)
   if (next < 0) {
     stopQueue()
     return
@@ -6753,22 +6763,90 @@ export function skipBack(): void {
     void progPlaySlot(prev, null, true)
     return
   }
-  const cur = dubbingSkipAnchor()
+  const cur = dubbingLineIndex()
   const prev = findPrevPlayable(activeContext.cells, cur - 1)
   if (prev < 0) return
   void playAt(prev)
+}
+
+/** A run begins on these lines. */
+function beginRun(ctx: PlayContext): void {
+  activeContext = ctx
+  handedCells = ctx.cells
+}
+
+/** The run's lines now: the lines it was handed that are not gone from their file. */
+function linesNow(): CellData[] {
+  const kept = handedCells.filter((c) => !lineGone(c))
+  return kept.length === handedCells.length ? handedCells : kept
+}
+
+/**
+ * AQU-2503: WHERE THE RUN IS ONCE ITS LINES HAVE CHANGED — the one answer for
+ * every change made while a run goes: a line hidden, shown, removed, added,
+ * merged, split or moved, in any view, in either timing. The line playing is
+ * known by its id. Its index in the new list; or, when it is gone, the index
+ * of the first line after it (in the old list) that is still there (`moved`);
+ * -1 when there is none.
+ */
+export function placeInLines(
+  before: readonly { id: string }[],
+  after: readonly { id: string }[],
+  lineId: string,
+): { index: number; moved: boolean } {
+  const at = after.findIndex((c) => c.id === lineId)
+  if (at >= 0) return { index: at, moved: false }
+  const indexOf = new Map(after.map((c, i) => [c.id, i]))
+  const was = before.findIndex((c) => c.id === lineId)
+  for (const c of was >= 0 ? before.slice(was + 1) : []) {
+    const i = indexOf.get(c.id)
+    if (i != null) return { index: i, moved: true }
+  }
+  return { index: -1, moved: true }
 }
 
 /** Refresh the queue's snapshot of cells without restarting playback.
  *  Useful when the user generates voice mid-playback and we want the queue
  *  to reflect the new attachments on the next advance. */
 export function updateQueueCells(cells: CellData[]): void {
-  if (activeContext) {
-    // FORTIFY: a single-cell snapshot (a line's own play button) must NOT be
-    // clobbered with the full file list — that made "play this line" march on
-    // through the rest of the file and mislabel the now-playing line.
-    if (!activeContext.snapshot) activeContext.cells = cells
+  // FORTIFY: a single-cell snapshot (a line's own play button) must NOT be
+  // clobbered with the full file list — that made "play this line" march on
+  // through the rest of the file and mislabel the now-playing line.
+  const run = activeContext != null && !activeContext.snapshot
+  if (run) handedCells = cells
+  queueLinesChanged(run ? linesNow() : cells)
+}
+
+/**
+ * AQU-2503: the workspace publishes, whenever its lines change, which lines
+ * are gone from their file — hidden or removed — read from what it keeps in
+ * every view. A take whose line is gone stops now, under the queue and under
+ * a film alike. And the run's lines are what it was handed less those, so in
+ * the Text view too, where no strip hands the queue new lines, the line
+ * playing moves Play on, a later one is never reached, and one shown again is
+ * heard. A line the workspace cannot tell about is not gone, so a file being
+ * read again changes nothing.
+ */
+export function setQueueLinesGone(isGone: LineGone): void {
+  lineGone = isGone
+  if (overlayPool.length > 0) {
+    const fileOf = new Map([...handedCells, ...(activeContext?.cells ?? [])].map((c) => [c.id, c.fileId]))
+    for (const entry of [...overlayPool]) {
+      if (lineGone({ id: entry.cellId, fileId: fileOf.get(entry.cellId) })) removeOverlayEntry(entry)
+    }
   }
+  const ctx = activeContext
+  if (!ctx || ctx.snapshot || externalDubs || !("cellId" in state) || state.cellId == null) return
+  const next = linesNow()
+  if (next.length === ctx.cells.length && next.every((c, i) => c === ctx.cells[i])) return
+  queueLinesChanged(next)
+}
+
+/** The run's lines are now `cells`: the queue finds its place in them again
+ *  (`placeInLines`) and re-reads everything that hangs off them. */
+function queueLinesChanged(cells: CellData[]): void {
+  const before = activeContext?.cells ?? []
+  if (activeContext && !activeContext.snapshot) activeContext.cells = cells
   // A missing-clip badge lives only as long as its cell still points at the
   // same dead clip — a new take/generation/deletion clears it here.
   sweepMissingClips(cells)
@@ -6811,18 +6889,9 @@ export function updateQueueCells(cells: CellData[]): void {
         }
       }
     } else if (onCellId) {
-      // FORTIFY: the playing verse left the programme entirely (deleted /
-      // merged / timing zeroed). A dangling numeric index mapped the clock
-      // through the WRONG verse (or none — a dead-end stuck in "playing").
-      // Re-enter cleanly at the nearest surviving verse, or finish.
-      const from = Math.min(progIndex, Math.max(0, slots.length - 1))
-      const next = slots.length > 0 ? progNextPlayable(from) : -1
-      if (next >= 0) {
-        progLayersPurge() // AQU-2252: a jump
-        void progPlaySlot(next, null, state.kind === "playing")
-      } else {
-        progFinish()
-      }
+      // The line playing is no longer laid out: on to the first line after it
+      // that is, or the run ends as any run ends.
+      progMoveOn(before, cells, onCellId)
       return
     }
     // The re-flow may have changed what the NEXT verse's dub is — restock
@@ -6839,20 +6908,17 @@ export function updateQueueCells(cells: CellData[]): void {
     if (endsNow && progIndex >= 0 && state.kind === "playing") progCheckBoundary()
     return
   }
-  // FORTIFY (dubbing): the transport's identity is a raw index into a swapped
-  // array — re-anchor it by cellId so a collaborator's insert/delete above the
-  // playing section can't shift which cell is "current", and refresh the trim
-  // window so retiming the playing section applies to its end-stop.
+  // Following the source: the line playing found again by its id, and the
+  // trim window refreshed, so retiming the playing section applies to its
+  // end-stop.
   if (!activeContext?.snapshot && (state.kind === "playing" || state.kind === "paused" || state.kind === "loading")) {
-    const anchorCellId = state.cellId
-    const idx = cells.findIndex((c) => c.id === anchorCellId)
-    if (idx >= 0) {
-      currentIndex = idx
-      currentTrim = masterWindowForCell(cells[idx])
-    } else if (state.kind !== "loading" && hiddenLineIds.has(anchorCellId)) {
-      // AQU-2503: only for a line that was HIDDEN — any other change keeps
-      // the queue as it was before AQU-2503 (review, Nov 10, finding 2).
-      reanchorByTime(cells)
+    const at = placeInLines(before, cells, state.cellId)
+    if (!at.moved) {
+      currentIndex = at.index
+      currentTrim = masterWindowForCell(cells[at.index])
+      if (state.cellIndex !== at.index) setState({ ...state, cellIndex: at.index })
+    } else {
+      dubbingMoveOn(before, cells, at.index)
     }
   }
   // Round 6/7: an armed dub's due time is a snapshot — refresh it (trim-aware)
@@ -6879,56 +6945,76 @@ export function updateQueueCells(cells: CellData[]): void {
 }
 
 /**
- * AQU-2503 (Sam, Nov 9): THE LINES OF THE OPEN FILE THAT ARE HIDDEN, published
- * by the workspace (the queue and the film's driver are handed no hidden
- * line, so they cannot tell a hidden line from one that is not in a list for
- * any other reason). When a line becomes hidden while it plays — by this
- * person or another — its take stops now, rather than playing on to its end
- * over whatever comes next, under the queue and under a film alike; and when
- * it is the queue's line, the queue moves on (`updateQueueCells`).
- *
- * Review (Nov 10), finding 2: ONLY a line that became hidden. A take was
- * stopped whenever its line was missing from a new list, and a cue file's
- * re-read hands the film's driver an empty list while it reads — so every
- * re-read cut every voice. A file with nothing hidden now plays exactly as
- * before AQU-2503.
+ * AQU-2503, following the recordings: the line playing left the run's lines
+ * (hidden, removed, merged, its time cleared). Play moves on to the first
+ * line after it that is still laid out, playing or paused as it was; with
+ * none, the run ends as any run ends — a layer running on past the last line
+ * is played out first, and Play all carries on into the next chapter.
  */
-let hiddenLineIds: ReadonlySet<string> = new Set()
-
-export function setQueueHiddenLines(ids: ReadonlySet<string>): void {
-  const newly = [...ids].filter((id) => !hiddenLineIds.has(id))
-  hiddenLineIds = new Set(ids)
-  if (newly.length === 0) return
-  const gone = new Set(newly)
-  for (const entry of [...overlayPool]) if (gone.has(entry.cellId)) removeOverlayEntry(entry)
-  // A hidden line leaves the running queue's own list: the one playing moves
-  // Play on now, and a later one is never reached — also when no bar is on
-  // screen to hand the queue new lines (the Text view; second review,
-  // finding 3). (Nothing else moves the queue off its line: the bar hands it
-  // no lines while its line is not among them, so a list that lacks the line
-  // for another reason — a removal, another chapter shown — leaves the queue
-  // as it was. Second review, findings 1 and 2.)
-  const ctx = activeContext
-  if (!externalDubs && ctx && !ctx.snapshot && "cellId" in state && state.cellId != null) {
-    updateQueueCells(ctx.cells.filter((c) => !gone.has(c.id)))
+function progMoveOn(before: readonly CellData[], cells: readonly CellData[], cellId: string): void {
+  const wantPlay = state.kind === "playing" || (state.kind === "loading" && progGate?.wantPlay !== false)
+  const at = placeInLines(before, cells, cellId)
+  const next = at.index >= 0 ? progStopFrom(cells, at.index) : -1
+  if (next >= 0) {
+    progLayersPurge() // AQU-2252: a jump
+    void progPlaySlot(next, null, wantPlay)
+    return
   }
+  const slots = programme?.slots ?? []
+  const last = slots[slots.length - 1]
+  if (wantPlay && last && progEnterTail(last.startSec + last.slotLenSec, true, false)) return
+  const ctx = activeContext
+  progFinish()
+  if (wantPlay && ctx) notifyRanOut({ ...ctx, cells: [...before] })
 }
 
 /**
- * AQU-2503 (Sam, Nov 9): following the source with a recording, the line
- * playing was hidden (by this person or someone else). Its time is
- * a gap now, as after a Remove: the recording plays on through it, and the
- * line the recording is in by time (`findCellAtTime`: in a gap, the line
- * after it) becomes the line playing. Before, the queue kept its old index
- * into the new list, and named a line that was gone.
+ * AQU-2503, following the source: the line playing left the run's lines. As
+ * at the end of a line: on to the first line after it that is still there,
+ * playing or paused as it was — over the same recording without a seek, so
+ * the recording plays on through its time, which is a gap now — or, with
+ * none, the run ends as any run ends, and Play all carries on into the next
+ * chapter.
  */
-function reanchorByTime(cells: CellData[]): void {
+function dubbingMoveOn(before: readonly CellData[], cells: CellData[], from: number): void {
+  const ctx = activeContext
+  const ranOut = ctx ? { ...ctx, cells: [...before] } : null
+  const now = currentAudio?.currentTime ?? 0
+  // A line still opening has nothing playing to carry on with: the next line
+  // is opened in its place.
+  if (state.kind === "loading") {
+    const next = from < 0 ? -1 : findNextPlayable(cells, from)
+    if (next >= 0) void playAt(next, { autoplay: dubbingWantPlay })
+    else applyAdvancePlan({ kind: "stop" }, now, dubbingWantPlay, ranOut)
+    return
+  }
+  const gone = "cellId" in state ? before.find((c) => c.id === state.cellId) : undefined
+  const plan: AdvancePlan = from < 0 ? { kind: "stop" } : planAdvance(cells, from - 1, currentAttachmentUrl, now, gone)
+  applyAdvancePlan(plan, now, state.kind === "playing", ranOut)
+}
+
+/**
+ * Carry out what `planAdvance` decided: the same clip plays straight on into
+ * the next line (rewinding only for a real overlap), another clip is opened,
+ * or the run ends — and only a run that was playing tells Play all it ran out.
+ */
+function applyAdvancePlan(plan: AdvancePlan, atSec?: number, wantPlay = true, ranOut: PlayContext | null = activeContext): void {
+  if (plan.kind === "seamless") {
+    adoptCell(plan.index, plan.seekTo, "advance", plan.seekTo ?? atSec)
+    return
+  }
   const audio = currentAudio
-  if (!audio) return
-  const at = findCellAtTime(cells, audio.currentTime)
-  if (at < 0) return // it was the last: the recording runs out, and the run ends
-  if (masterAudioForCell(cells[at])?.url === currentAttachmentUrl) adoptCell(at, undefined, "advance", audio.currentTime)
-  else void playAt(at)
+  if (audio) {
+    audio.onpause = null // don't let the pause handler flash a "paused" state
+    audio.pause()
+  }
+  if (plan.kind === "stop") {
+    setState(IDLE)
+    disposeCurrent()
+    if (wantPlay) notifyRanOut(ranOut)
+    return
+  }
+  void playAt(plan.index, { autoplay: wantPlay })
 }
 
 /** Whether any cell in the list has playable audio. Drives the bar's
@@ -6973,7 +7059,7 @@ const EXTERNAL_SEEK_SLOP_SEC = 1.5
 
 /** Begin driving dubs from a picture. Idempotent; refreshes the cell list. */
 export function startExternalDubs(ctx: PlayContext): void {
-  activeContext = ctx
+  beginRun(ctx)
   if (!externalDubs) externalDubs = { playing: false, lastSec: 0, restock: true }
 }
 
@@ -6989,6 +7075,7 @@ export function stopExternalDubs(): void {
 export function updateExternalDubCells(cells: CellData[]): void {
   if (!externalDubs || !activeContext) return
   activeContext = { ...activeContext, cells }
+  handedCells = cells
   externalDubs.restock = true
   // AQU-2471 (review, Nov 9): the clips waiting in memory for their start are
   // planned again now — the timer that hands one to the mixer can come round

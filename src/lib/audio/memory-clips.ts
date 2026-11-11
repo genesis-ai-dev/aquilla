@@ -184,6 +184,13 @@ function touch(key: string): Decoded | null {
   return had
 }
 
+/** AQU-2501 (stage 2 review, finding 10): what is left of the budget — for
+ *  bytes held in memory for later (a take fetched ahead), which count against
+ *  it but never push out what is decoded. */
+export function memoryBytesFree(): number {
+  return Math.max(0, memoryBudgetBytes() - decodedBytes)
+}
+
 /** The clip's decoded audio, if it is in memory — touched, as the most recently used. */
 export function decodedClip(key: string): AudioBuffer | null {
   return touch(key)?.buffer ?? null

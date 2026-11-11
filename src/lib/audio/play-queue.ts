@@ -15,7 +15,7 @@ import { playedProgramme, slotAtProgrammeSec, slotHasNothingToPlay, type Program
 import { buildLayerSchedule, layerIndexAfter, layersDueAt, layersSoundIn, lineTailAt, NO_LAYERS, type LayerSchedule, type ProgLayerRef } from "./play-queue-layers"
 import type { AudioTimingMode } from "@/lib/parsers/types"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
-import { audioCacheGet, audioCacheGetRange, audioCachePut } from "./bytes-cache"
+import { audioCacheGet, audioCacheGetRange, audioCacheHas, audioCachePut } from "./bytes-cache"
 import { joinedClip, seekableClip, tailCutNow } from "./tail-cut"
 import { takePlayWindow } from "./kept-window"
 import { preferredPlaybackExt } from "./lossless-sibling"
@@ -26,7 +26,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
-import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryFailedAt, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
+import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryBytesFree, memoryFailedAt, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
@@ -5814,6 +5814,12 @@ interface WholeFetch {
   start: () => void
   started: boolean
   landed: boolean
+  /** (Stage 2 review, finding 10): its copy is on the device — once landed it
+   *  is let go, and its decode reads it back from there. */
+  onDevice?: true
+  /** Landed with no copy on the device: the bytes it holds, counted against
+   *  the memory budget (`memoryBytesFree`). */
+  heldBytes?: number
 }
 const memoryBytesInFlight = new Map<string, WholeFetch>()
 
@@ -5866,9 +5872,13 @@ function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext, dueS
   })
   const entry: WholeFetch = { dueSec, load, start, started: false, landed: false }
   memoryBytesInFlight.set(url, entry)
-  const done = () => {
+  const done = (bytes: Uint8Array | null) => {
     entry.landed = true
     if (memoryBytesInFlight.get(url) !== entry) return
+    // (Finding 10): fetched ahead and on the device — not held in memory as
+    // well; one that could not be written there is held, and counted.
+    if (entry.onDevice) memoryBytesInFlight.delete(url)
+    else entry.heldBytes = bytes?.byteLength ?? 0
     pumpFetches()
   }
   load.then(done, () => {
@@ -5898,7 +5908,14 @@ function fetchWholeTakesAhead(wanted: ReadonlyArray<{ plan: MemoryPlan; cell: Ce
     keep.add(w.plan.url)
     const had = memoryBytesInFlight.get(w.plan.url)
     if (had) had.dueSec = Math.min(had.dueSec, w.dueSec)
-    else void loadMemoryBytesOnce(w.plan.url, w.cell, ctx, w.dueSec).catch(() => null)
+    else {
+      // (Stage 2 review, finding 10): what fetching ahead holds in memory
+      // (only where the device could not keep a copy) counts against the
+      // memory budget: no more is fetched ahead once it would pass what is
+      // left of it. Decoded audio is never pushed out for it.
+      if (heldAheadBytes() >= memoryBytesFree()) break
+      void loadMemoryBytesOnce(w.plan.url, w.cell, ctx, w.dueSec).catch(() => null)
+    }
   }
   for (const [url, f] of memoryBytesInFlight) if (f.landed && !keep.has(url)) memoryBytesInFlight.delete(url)
 }
@@ -5934,8 +5951,34 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
     onBytes,
   })).catch((e: unknown) => noteMissing(url, e))
   // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
-  if (!swapped) void audioCachePut(frontier.audioId, frontier.ext, bytes)
+  // (Stage 2 review, finding 10): once its copy is there, a download fetched
+  // ahead lets go of its bytes (`wroteThrough`).
+  if (!swapped) {
+    void audioCachePut(frontier.audioId, frontier.ext, bytes)
+      .then(() => audioCacheHas(frontier.audioId, frontier.ext))
+      .then((has) => { if (has) wroteThrough(url) }, () => { /* not kept: held, and counted */ })
+  }
   return bytes
+}
+
+/** The device now has `url`'s bytes: a landed download fetched ahead lets them go. */
+function wroteThrough(url: string): void {
+  const f = memoryBytesInFlight.get(url)
+  if (!f) return
+  if (f.landed) memoryBytesInFlight.delete(url)
+  else f.onDevice = true
+}
+
+/** The bytes held by downloads fetched ahead that the device could not keep. */
+function heldAheadBytes(): number {
+  let n = 0
+  for (const f of memoryBytesInFlight.values()) n += f.heldBytes ?? 0
+  return n
+}
+
+/** @internal — what fetching ahead holds in memory (stage 2 review, finding 10). */
+export function __heldAheadBytesForTests(): number {
+  return heldAheadBytes()
 }
 
 /**

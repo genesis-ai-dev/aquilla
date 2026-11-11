@@ -218,10 +218,13 @@ describe("the lead's marker (AQU-2503, drawing 6)", () => {
 // lines, which the Text view leaves empty) on every change of the store, and
 // is not published while the file is being read again.
 describe("playback is told which lines are gone, in every view", () => {
-  it("from the store, on every change of it, never while the file is read again", () => {
+  // Fourth review (Nov 10), finding 2: not while the file is read or read
+  // again — page by page, the store holds only some lines.
+  it("from the store, on every change of it, never while the file is read or read again", () => {
+    has("if (cellsLoading || cellsRefreshing) return")
     has("if (readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) == null) return")
     has("setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split(\"\\u0000\") : [])))")
-    has("}, [cellStore, cellStoreVersion, heardHiddenKey])")
+    has("}, [cellStore, cellStoreVersion, heardHiddenKey, cellsLoading, cellsRefreshing])")
   })
 })
 

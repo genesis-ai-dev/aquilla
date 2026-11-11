@@ -141,14 +141,20 @@ describe("linesGoneIn — which lines are gone from their file, as playback asks
     expect(gone(of("a"))).toBe(false)
   })
 
-  it("a removed line stays gone after the file is read again, which forgets the removals", () => {
+  // Fourth review (Nov 10), finding 2: a full re-read paints page by page.
+  // After its first page the store names the file but holds only that page;
+  // a line not read yet is not gone, only one the store knows is hidden or
+  // removed.
+  it("a line not read yet, while the file streams in page by page, is not gone", () => {
     const store = loaded()
     const gone = linesGoneIn(store, new Set())
-    store.applyOptimisticSourceRemove("b")
     store.reset("p", "f1")
-    store.replaceRows([sourceRow("a", 0), sourceRow("c", 2)], { full: true })
-    expect(store.wasRemoved("b")).toBe(false)
+    store.replaceRows([sourceRow("a", 0)], { full: true })
+    expect(store.getLoadedRowsFileId()).toBe("f1")
+    expect(gone(of("c"))).toBe(false)
+    store.replaceRows([sourceRow("a", 0), sourceRow("b", 1, { hidden: true } as Partial<CellRow>)], { full: true })
     expect(gone(of("b"))).toBe(true)
+    expect(gone(of("c"))).toBe(false)
   })
 
   it("while the file is being read again nothing can be told, so nothing is gone", () => {

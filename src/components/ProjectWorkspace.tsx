@@ -13573,16 +13573,19 @@ export function ProjectWorkspace() {
   // view reaches a Play all run as one made on the timeline does
   // (lib/timeline/media-lines `linesGoneIn`). A take whose line is gone stops
   // at once, and the queue finds its place again by the line playing. Not
-  // while the file is being read again: nothing can be told then, and nothing
-  // changes (a cue file's re-read hands nothing either).
+  // while the file is being read, or read again (fourth review, finding 2): a
+  // page-by-page read holds only some lines, and forgets which were hidden or
+  // removed, so nothing can be told then, and nothing changes (a cue file's
+  // re-read hands nothing either).
   const heardHiddenKey = useMemo(
     () => (audioCueCellsAll ?? []).filter(isHiddenCell).map((c) => c.id).join("\u0000"),
     [audioCueCellsAll],
   )
   useEffect(() => {
+    if (cellsLoading || cellsRefreshing) return
     if (readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) == null) return
     setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split("\u0000") : [])))
-  }, [cellStore, cellStoreVersion, heardHiddenKey])
+  }, [cellStore, cellStoreVersion, heardHiddenKey, cellsLoading, cellsRefreshing])
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
   const cloneVoiceCells = useMemo(

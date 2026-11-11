@@ -1093,6 +1093,42 @@ describe("following the source, the master holds — the source recording, or th
     expect(FakeAudio.instances.filter((a) => a.line === "s2")).toEqual([])
   })
 
+  it("the take due at Play, not ready (stage 2 review, finding 9): Play holds for it like any other — the recording waits, then both start together, the take from memory, never a cold player", async () => {
+    net.perTakeMs = 1000
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6)]), 0)
+    await settle()
+    await run(0.4)
+    expect(master().paused).toBe(true)
+    expect(FakeAudio.instances.filter((a) => a.line === "s1")).toEqual([])
+    await run(1)
+    expect(master().paused).toBe(false)
+    expect(kind()).toBe("playing")
+    expect(sourcesOf("s1")).toHaveLength(1)
+    expect(sourcesOf("s1")[0].started!.offset).toBeLessThan(0.05)
+    expect(FakeAudio.instances.filter((a) => a.line === "s1")).toEqual([])
+  })
+
+  it("…and right after a seek into a take not in memory: held there, then the take from memory where the seek put it", async () => {
+    net.perTakeMs = 200
+    net.never.add("s3") // s3's take does not come until after the seek
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 8), section("s3", 8, 11)]), 0)
+    await settle()
+    await run(1)
+    expect(master().paused).toBe(false)
+    seekQueueToTime(9) // a second into s3's take
+    await settle()
+    await run(0.4)
+    expect(master().paused).toBe(true)
+    expect(FakeAudio.instances.filter((a) => a.line === "s3")).toEqual([])
+    release("s3")
+    await settle()
+    await run(0.3)
+    expect(master().paused).toBe(false)
+    const s3 = sourcesOf("s3")
+    expect(s3).toHaveLength(1)
+    expect(s3[0].started!.offset).toBeCloseTo(1, 1)
+  })
+
   it("…one that never comes: after the one patience the recording plays on without it, and the person is told which line", async () => {
     net.never.add("s2")
     startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)

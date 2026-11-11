@@ -453,7 +453,7 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(src.whole).not.toHaveBeenCalled()
       // The header, then windows 2 (16–24 s) and 3 (24–32 s), each with its edges.
       expect(asked).toHaveLength(3)
-      expect(__decodedClipKeysForTests().filter((k) => k.startsWith("long"))).toEqual(["long\u0000cut", "long\u0000w2", "long\u0000w3"])
+      expect(__decodedClipKeysForTests().filter((k) => k.startsWith("long"))).toEqual(["long\u0000w2", "long\u0000w3", "long\u0000cut"])
       expect(memorySound("long", WHOLE_RECORDING, 20)).not.toBeNull()
       expect(memorySound("long", WHOLE_RECORDING, 60)).toBeNull()
     })
@@ -500,6 +500,30 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(late.started!.when).toBeGreaterThan(T + 13)
       // Joined where the take is then: as many frames in as the clock has gone.
       expect(late.frame).toBe(Math.round((20 + (late.started!.when - T)) * 48000))
+    })
+
+    it("under memory pressure its header goes last: the take stays ready while any of its windows is held, and goes with them", async () => {
+      // (Stage 1 review, finding 7): the header was never touched, so it was
+      // the first thing evicted, and the take read "not in memory" while its
+      // windows were.
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)" })
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+      await decodeSoundAhead("long", source(), WHOLE_RECORDING, 20)
+      const v = voiceOf(memorySound("long", WHOLE_RECORDING, 20)!, 20, 40)
+      v.play(T)
+      const held = () => __decodedClipKeysForTests().filter((k) => k.startsWith("long"))
+      // Other takes decoded until the first part of the long one is let go.
+      for (let i = 0; held().length === 3 && i < 100; i++) {
+        await decodeClipAhead(`other${i}`, async () => new TextEncoder().encode("10"), { durationSec: 10 })
+      }
+      expect(held()).not.toContain("long\u0000w2")
+      expect(held()).toContain("long\u0000cut")
+      expect(memorySound("long", WHOLE_RECORDING, 24)).not.toBeNull()
+      // …and when the header goes, its windows go with it.
+      for (let i = 100; held().length > 0 && i < 200; i++) {
+        await decodeClipAhead(`other${i}`, async () => new TextEncoder().encode("10"), { durationSec: 10 })
+      }
+      expect(held()).toEqual([])
     })
   })
 

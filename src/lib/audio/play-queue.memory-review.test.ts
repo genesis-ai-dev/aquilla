@@ -490,7 +490,8 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
     longWavs.set("audio-a-1700000000-take", 110)
     await film([line("a", 10, 12, 110, { trimStartMs: 1000, trimEndMs: 2000 })])
     // Its header, and the 8 s window its second sounds in: nothing else.
-    expect(__decodedClipKeysForTests()).toEqual(["frontier-audio://audio-a-1700000000-take.wav\u0000cut", "frontier-audio://audio-a-1700000000-take.wav\u0000w0"])
+    // (Stage 1 review, finding 7): its header is kept after its windows.
+    expect(__decodedClipKeysForTests()).toEqual(["frontier-audio://audio-a-1700000000-take.wav\u0000w0", "frontier-audio://audio-a-1700000000-take.wav\u0000cut"])
     const asked = vi.mocked(fetchCellAudioRange).mock.calls.map(([a]) => a.end - a.start)
     expect(asked.reduce((a, b) => a + b, 0)).toBeLessThan(10 * 48000 * 4)
     expect(fetchCellAudio).not.toHaveBeenCalled()

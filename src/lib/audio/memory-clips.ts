@@ -413,7 +413,15 @@ function holdingFor(key: string, source: ClipSource): Holding | null | Promise<H
     holdings.set(key, h)
     // What is kept to cut it counts against the budget; let go of, it is cut
     // again from the device's copy when next asked.
-    if (cutter) keep(cutKey(key), { bytes: cutter.heldBytes, onForget: () => { if (holdings.get(key) === h) holdings.delete(key) } })
+    if (cutter) {
+      keep(cutKey(key), {
+        bytes: cutter.heldBytes,
+        onForget: () => {
+          if (holdings.get(key) === h) holdings.delete(key)
+          forgetWindows(key)
+        },
+      })
+    }
     return h
   })()
   holdingTasks.set(key, task)
@@ -511,6 +519,7 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
     const buffer = ctx ? pcm16Window(ctx, pcm!, from, Math.round(DECODE_AHEAD_SEC * rate)) : null
     if (!buffer) return false
     keep(windowKey(key, k), { buffer, fromSec: from / rate, bytes: bufferBytes(buffer) })
+    touchHolding(key)
     return true
   }
   return {
@@ -520,6 +529,7 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
       for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) {
         const w = touch(windowKey(key, s.k))
         if (!w?.buffer) continue
+        touchHolding(key)
         out.push({ id: s.id, buffer: w.buffer, offsetSec: s.recFrom - (w.fromSec ?? 0), atSec: s.atSec, lenSec: s.recTo - s.recFrom })
       }
       return out
@@ -541,6 +551,22 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
       if (made) queueMicrotask(landed)
     },
   }
+}
+
+/**
+ * (Stage 1 review, finding 7): a long take's parts are let go of together,
+ * its holding last — the header a WAV is cut with, an MP3's bytes, or its
+ * 16-bit decode. It is touched whenever one of its windows is, so it is never
+ * older than they are; and when it goes, they go with it (without it the take
+ * reads "not in memory" whatever windows are left).
+ */
+function touchHolding(key: string): void {
+  touch(cutKey(key)) ?? touch(pcmKey(key))
+}
+
+function forgetWindows(key: string): void {
+  const prefix = `${key}\u0000w`
+  for (const k of [...decoded.keys()]) if (k.startsWith(prefix)) forget(k)
 }
 
 /** Something landed in memory: every voice waiting for part of its sound looks again. */
@@ -575,7 +601,8 @@ function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boo
       copy.set(clip)
       const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
       keep(wk, { buffer, fromSec: read.fromSec, bytes: bufferBytes(buffer) })
-      return true
+      touchHolding(key)
+      return decoded.has(wk)
     } catch {
       refused.set(wk, Infinity)
       return false
@@ -662,7 +689,7 @@ function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
         return false
       }
       const pcm = toPcm16(buffer)
-      keep(pk, { pcm, bytes: pcm16Bytes(pcm) })
+      keep(pk, { pcm, bytes: pcm16Bytes(pcm), onForget: () => forgetWindows(key) })
       return true
     } catch {
       refused.set(pk, Infinity)

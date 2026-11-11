@@ -96,7 +96,8 @@ describe("finding 4: a file loud from its very first sample is limited from that
     expect([...new Set(samples)]).toEqual([quantisePcm16(Math.fround(raised * 10 ** (-5.1 / 20)))])
     expect(loudest(samples)).toBeLessThan(32767)
     expect(samples.length).toBe(RATE)
-    expect(out.rows[0].note).toBe("turned down 5.1 dB to fit")
+    // Its loudest moment where the take plays on the list's clock.
+    expect(out.rows[0].note).toBe("turned down 5.1 dB to fit; loudest at 00:00:10.000")
   })
 })
 
@@ -151,7 +152,7 @@ describe("finding 5: a stem, a one-voice chapter file and a Clip are the recordi
     // Every row in that stem says by how much.
     const rows = (await zip.text("manifest.csv")).trim().split("\n").slice(1)
     expect(rows).toHaveLength(2)
-    for (const row of rows) expect(row).toMatch(/,turned down 2\.0 dB to fit$/)
+    for (const row of rows) expect(row).toMatch(/,turned down 2\.0 dB to fit; loudest at 00:00:01\.000$/)
   })
 
   it("a By chapter file of one voice is its recordings; one of two voices is guarded as the Mix is", async () => {

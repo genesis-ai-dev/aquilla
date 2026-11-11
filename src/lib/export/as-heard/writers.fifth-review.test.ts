@@ -4,11 +4,14 @@
 // level.
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import JSZip from "jszip"
+import { quantisePcm16 } from "@/lib/audio/wav-encode"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
-import { ClipStore } from "./render"
-import { MAIN, bookLine, fakeAudio, takeId, timedLine, withCutTake, withTake, type FakeRecording } from "./test-lines"
-import { writeStems } from "./write"
+import { ClipStore, DAMAGED_ABOVE, mixInto } from "./render"
+import { exportAsHeard } from "./run"
+import { MAIN, bookLine, fakeAudio, takeId, timedLine, wavSamples, withCutTake, withTake, type FakeRecording } from "./test-lines"
+import { writeMix, writeStems } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 const RATE = 48_000
@@ -86,5 +89,126 @@ describe("finding 2: a file of one voice is written once, and nothing of it is h
       name: "AudioFormatError", code: "write-failed",
       message: "The browser ran out of memory or storage while writing the audio, so the export stopped.",
     })
+  })
+})
+
+/** `fakeAudio`, with one sample of some recordings set to a value of its own. */
+function withSamples(recordings: Record<string, FakeRecording>, set: Record<string, readonly [atSec: number, value: number]>) {
+  const audio = fakeAudio(recordings)
+  return {
+    ...audio,
+    decode: async (bytes: Uint8Array) => {
+      const out = await audio.decode(bytes)
+      const one = set[audio.decoded[audio.decoded.length - 1]]
+      if (one) out[Math.round(one[0] * RATE)] = one[1]
+      return out
+    },
+  }
+}
+
+/** A 16-bit mono WAV's samples, as stored. */
+async function pcm16(blob: Blob): Promise<Int16Array> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const view = new DataView(bytes.buffer)
+  let at = 12
+  while (at + 8 <= bytes.byteLength) {
+    const id = String.fromCharCode(...bytes.subarray(at, at + 4))
+    const size = view.getUint32(at + 4, true)
+    if (id === "data") return new Int16Array(bytes.slice(at + 8, at + 8 + size).buffer)
+    at += 8 + size + (size % 2)
+  }
+  throw new Error("no data chunk")
+}
+
+describe("finding 1: one bad sample never sets the level of a whole file", () => {
+  it("the bound is 4 times full scale (+12 dBFS), past anything one take can reach", () => {
+    // A take at full scale raised by the most the app allows, 6 dB, peaks at 2.
+    expect(10 ** (6 / 20)).toBeLessThan(DAMAGED_ABOVE / 2 + 0.01)
+    expect(DAMAGED_ABOVE).toBe(4)
+  })
+
+  // The values the third review tried at the sum, now in one take: each costs
+  // that one sample, in a Mix and in a file of one voice alike.
+  for (const shape of ["mix", "stems"] as const) {
+    for (const bad of [Infinity, -Infinity, NaN, 3.4e38, 1e6, 50, -17, 5]) {
+      it(`${String(bad)} in a take of a ${shape === "mix" ? "Mix" : "stem"}: silenced, counted, and nothing around it touched`, async () => {
+        const cells = [withTake(timedLine("a", 0, 1), { ms: 1000 })]
+        const tone = { [rec("a")]: { sec: 1, level: [0.5] } }
+        const written = async (value: number) => {
+          const audio = withSamples(tone, { [rec("a")]: [0.5, value] })
+          const out = await exportAsHeard(
+            { cells, timing: "source", tracks: [MAIN], io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode } },
+            shape === "mix" ? { shape: "mix", name: "m" } : { shape: "stems", by: "character" },
+          )
+          return { bytes: new Uint8Array(await out.entries[0].data.arrayBuffer()), silenced: out.silencedSamples, notes: out.rows.map((r) => r.note) }
+        }
+        const got = await written(bad)
+        const want = await written(0)
+        expect([got.silenced, want.silenced]).toEqual([1, 0])
+        expect(got.notes).toEqual(["1 damaged sample was written as silence"])
+        expect(got.bytes.length).toBe(want.bytes.length)
+        expect(got.bytes.every((v, i) => v === want.bytes[i])).toBe(true)
+      })
+    }
+  }
+
+  it("a 30 s narrator at 0.5 with one sample at 10: that sample is silenced and counted, and the stem is not turned down", async () => {
+    const cells = [withTake(timedLine("n", 0, 30), { ms: 30_000 })]
+    const audio = withSamples({ [rec("n")]: { sec: 30, level: 0.5 } }, { [rec("n")]: [10, 10] })
+    const result = await exportAudioByCharacter({
+      cells, settings: undefined, projectId: "p1", langCode: "en", fileBase: "ep", timing: "source", tracks: [MAIN],
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const stem = await pcm16(new Blob([(await zip.file("ep_en_NO_CHARACTER.wav")!.async("uint8array")) as BlobPart]))
+    expect(stem[10 * RATE]).toBe(0)
+    for (const sec of [0, 9.999, 10.001, 29.9]) expect(stem[Math.round(sec * RATE)]).toBe(quantisePcm16(0.5))
+    expect(result.silencedSamples).toBe(1)
+    const [, row] = (await zip.file("manifest.csv")!.async("string")).trim().split("\n")
+    expect(row.endsWith(",1 damaged sample was written as silence")).toBe(true)
+    expect(row).not.toMatch(/turned down/)
+  })
+
+  it("nine takes each at full scale raised 6 dB, over each other: sound, never damage; the stem is turned down to fit", async () => {
+    const cells = Array.from({ length: 9 }, (_, i) => withTake(timedLine(`v${i}`, 0, 1), { ms: 1000, gainDb: 6 }))
+    const { list, ctx } = setup(cells, Object.fromEntries(cells.map((c) => [rec(c.id), { sec: 1, level: 1 }])))
+    const out = await writeStems(list, { ...ctx, by: "character" })
+    expect(out.silencedSamples).toBe(0)
+    // Nine times 1.995 is 17.96, 25.09 dB over full scale.
+    expect(out.rows[0].note).toBe("turned down 25.1 dB to fit; loudest at 00:00:00.000")
+  })
+
+  it("in a Mix, a damaged sample of one take leaves the take under it sounding", async () => {
+    const cells = [withTake(timedLine("a", 0, 1), { ms: 1000 }), withTake(timedLine("b", 0, 1), { ms: 1000 })]
+    const audio = withSamples({ [rec("a")]: { sec: 1, level: 0.3 }, [rec("b")]: { sec: 1, level: 0.2 } }, { [rec("a")]: [0.5, Number.NaN] })
+    const list = buildAsHeardList({ cells, timing: "source", tracks: [MAIN] })
+    const out = await writeMix(list, { io: { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }, tracks: [MAIN], name: "m" })
+    const wav = await wavSamples(out.entries[0].data)
+    expect(Number(wav.at(0.5).toFixed(3))).toBe(0.2)
+    expect(Number(wav.at(0.4).toFixed(3))).toBe(0.5)
+    expect(out.silencedSamples).toBe(1)
+  })
+
+  it("a file counts only the damaged samples it holds: none in the part of a take cut off at its start", async () => {
+    const cells = [withTake(bookLine("v"), { ms: 1000 })]
+    const audio = withSamples({ [rec("v")]: { sec: 1, level: 0.1 } }, { [rec("v")]: [0.25, Number.POSITIVE_INFINITY] })
+    const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
+    const io = { projectId: "p1", fetchBytes: audio.fetchBytes, decode: audio.decode }
+    // The take's first half second is before the file's 0:00.
+    const head = await mixInto([{ index: 0, at: -RATE / 2 }], RATE / 2, new ClipStore(list.clips, io), async () => {})
+    const tail = await mixInto([{ index: 0, at: 0 }], RATE / 2, new ClipStore(list.clips, io), async () => {})
+    expect([head, tail]).toEqual([0, 1])
+  })
+
+  it("a Mix's turned-down file of one voice names its loudest moment, on its own clock", async () => {
+    const cells = [withTake(bookLine("v1"), { ms: 2000 }), withTake(bookLine("v2"), { ms: 2000, gainDb: 6 })]
+    const { list, ctx } = setup(cells, { [rec("v1")]: { sec: 2, level: 0.5 }, [rec("v2")]: { sec: 2, level: [0.5, 0.7] } }, { timing: "recordings" })
+    const out = await exportAsHeard(
+      { cells, timing: "recordings", tracks: [MAIN], io: ctx.io },
+      { shape: "mix", name: "ch", oneVoiceAsRecorded: true },
+    )
+    // v2's second second, 0.7 raised 6 dB: 1.397, 2.9 dB over (3.0 down), at 0:03.
+    expect(out.rows.map((r) => r.note)).toEqual(["turned down 3.0 dB to fit; loudest at 00:00:03.000", "turned down 3.0 dB to fit; loudest at 00:00:03.000"])
+    expect(list.totalSec).toBe(4)
   })
 })

@@ -13,7 +13,7 @@ import { MAX_ENTRY_PART_BYTES, cutMiddle } from "@/lib/export/safe-names"
 import { quantisePcm16 } from "@/lib/audio/wav-encode"
 import { MAIN, MUSIC, bookLine, fakeAudio, sectionLine, takeId, timedLine, withTake } from "./test-lines"
 import { turnedDownNote } from "./write"
-import { encodeAudioFile, exportFormatOf, turnDownDb } from "./encode"
+import { turnDownDb } from "./encode"
 import { guardedLevel } from "./peak-guard"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
@@ -274,7 +274,7 @@ describe("Sam, Nov 10: a file of one voice that would pass full scale is turned 
     expect(turnDownDb(1.25)).toBe(2)
     expect(1.25 * 10 ** (-2 / 20)).toBeLessThanOrEqual(1)
     expect(1.25 * 10 ** (-2 / 20)).toBeGreaterThan(10 ** (-0.1 / 20))
-    expect(turnedDownNote(1.2)).toBe("turned down 1.2 dB to fit")
+    expect(turnedDownNote(1.2, 41 * 60 + 7.25)).toBe("turned down 1.2 dB to fit; loudest at 00:41:07.250")
   })
 
   it("a narrator at 0.95 for 10 s, overlapped twice by a short line: the whole stem by one amount, so adding it back gives the recordings", async () => {
@@ -299,7 +299,7 @@ describe("Sam, Nov 10: a file of one voice that would pass full scale is turned 
     expect(Math.abs((stem[RATE] / 32767) * 10 ** (2 / 20) - 0.95)).toBeLessThan(2 / 32767)
     const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1)
     expect(rows).toHaveLength(3)
-    for (const row of rows) expect(row.endsWith(",turned down 2.0 dB to fit")).toBe(true)
+    for (const row of rows) expect(row.endsWith(",turned down 2.0 dB to fit; loudest at 00:00:02.000")).toBe(true)
   })
 
   it("a stem whose loudest sample is exactly full scale is written as it is, and says nothing", async () => {
@@ -329,44 +329,10 @@ describe("Sam, Nov 10: a file of one voice that would pass full scale is turned 
     const two = await pcm16(await zip.file("GEN_2.wav")!.async("uint8array"))
     expect(two[RATE / 2] / 32767).toBeCloseTo(guardedLevel(Math.fround(Math.fround(0.6) * 10 ** (6 / 20)) + Math.fround(0.1)), 3)
     const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1)
-    expect(rows.filter((r) => r.startsWith("GEN_1.wav")).every((r) => r.endsWith(",turned down 1.6 dB to fit"))).toBe(true)
+    expect(rows.filter((r) => r.startsWith("GEN_1.wav")).every((r) => r.endsWith(",turned down 1.6 dB to fit; loudest at 00:00:00.000"))).toBe(true)
     expect(rows.filter((r) => r.startsWith("GEN_2.wav")).some((r) => /turned down/.test(r))).toBe(false)
   })
 })
 
-describe("finding 7 (and fourth review, finding 6): one damaged sample costs that one sample, in every file kind", () => {
-  const RATE = 48_000
-  const tone = () => Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / RATE))
-
-  /** The tone through the guard and the format module, in pieces. */
-  async function encoded(samples: Float32Array, level: "guard" | "fit"): Promise<{ bytes: Uint8Array; silenced: number }> {
-    let silenced = 0
-    const blob = await encodeAudioFile({ format: exportFormatOf(undefined), level, onSilenced: (n) => (silenced += n) }, async (write) => {
-      for (let at = 0; at < samples.length; at += 4096) await write(samples.slice(at, at + 4096))
-    })
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), silenced }
-  }
-
-  // AQU-2488 (Sam, Nov 10; fourth review, finding 6): a huge finite number is
-  // damage too, past 16 times full scale (+24 dBFS). In a file of one voice
-  // it does not decide how far the file is turned down: the tone fits.
-  const kinds = { guard: "Mix (always guarded)", fit: "file of one voice (turned down only if it would pass full scale)" } as const
-  for (const limit of ["guard", "fit"] as const) {
-    for (const bad of [Infinity, -Infinity, NaN, 3.4e38, 1e6, 50, -17]) {
-      it(`${String(bad)} in a ${kinds[limit]}: silenced, counted, and nothing around it touched`, async () => {
-        const damaged = tone()
-        damaged[RATE / 2] = bad
-        const clean = tone()
-        clean[RATE / 2] = 0
-        const got = await encoded(damaged, limit)
-        const want = await encoded(clean, limit)
-        expect(got.silenced).toBe(1)
-        expect(want.silenced).toBe(0)
-        // Byte for byte the tone with that one sample silent: no duck before
-        // it, none after it.
-        expect(got.bytes.length).toBe(want.bytes.length)
-        expect(got.bytes.every((v, i) => v === want.bytes[i])).toBe(true)
-      })
-    }
-  }
-})
+// Finding 7 (one damaged sample costs that one sample): judged in its own take
+// now, writers.fifth-review.test.ts, finding 1.

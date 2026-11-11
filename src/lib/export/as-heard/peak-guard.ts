@@ -74,7 +74,7 @@ export function guardedLevel(level: number): number {
  *
  * AQU-2488 (Sam, Nov 10): only a Mix goes through it, always, as Play's mix
  * does. Its samples are numbers within +24 dBFS: a damaged one is silenced
- * before it gets here (./encode, `withoutDamage`).
+ * in its own take, before anything is summed (./render, `withoutDamage`).
  */
 export class PeakGuard {
   private readonly window: number

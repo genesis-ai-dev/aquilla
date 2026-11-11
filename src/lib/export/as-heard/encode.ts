@@ -141,32 +141,6 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
 }
 
 /**
- * AQU-2488 (Sam, Nov 10): A DAMAGED SAMPLE COSTS THAT ONE SAMPLE, in every
- * file kind. A sample that is not a number, or one more than 16 times full
- * scale (+24 dBFS), is damage, not sound: the app raises a take by 6 dB at
- * most, so a take at full scale reaches 2, and no file of speech sums its
- * takes to 16. It is written as silence and counted before anything measures
- * the file or guards it, so it neither ducks the sound around it nor decides
- * how far a file is turned down.
- */
-export const DAMAGED_ABOVE = 16
-
-/** `block` with each damaged sample silenced (a copy, when it has one), and how many there were. */
-export function withoutDamage(block: Float32Array): { block: Float32Array; damaged: number } {
-  let damaged = 0
-  let out = block
-  for (let i = 0; i < block.length; i++) {
-    const v = block[i]
-    // A NaN fails both.
-    if (v <= DAMAGED_ABOVE && v >= -DAMAGED_ABOVE) continue
-    if (out === block) out = block.slice()
-    out[i] = 0
-    damaged++
-  }
-  return { block: out, damaged }
-}
-
-/**
  * AQU-2488 (Sam, Nov 10): A FILE OF ONE VOICE THAT WOULD PASS FULL SCALE IS
  * TURNED DOWN WHOLE, by one amount, as Logic's "Overload Protection Only"
  * does. The amount is in dB, rounded UP to a tenth, so it is exactly what the
@@ -209,13 +183,14 @@ export interface EncodeArgs {
    *            stem, a one-voice chapter file, a Clip.
    */
   level: "guard" | "fit"
-  /** Told how far a "fit" file was turned down, in dB, when it was. */
-  onTurnedDown?: (db: number) => void
+  /** Told how far a "fit" file was turned down, in dB, when it was, and
+   *  where its loudest moment is, in seconds into the file. */
+  onTurnedDown?: (db: number, loudestSec: number) => void
   /** AQU-2488 / AQU-2489 (Nov 9): the file's own name, as the person sees
    *  it, for a format that can carry a title (an MP3's ID3 tag). */
   title?: string
-  /** Told how many damaged samples (`withoutDamage`) were written as
-   *  silence, when there were any. */
+  /** Told how many of its takes' damaged samples (./render,
+   *  `withoutDamage`) were written as silence, when there were any. */
   onSilenced?: (samples: number) => void
   signal?: AbortSignal
   /** For tests: stand-ins for the browser's AAC encoder. */
@@ -224,8 +199,9 @@ export interface EncodeArgs {
 
 /**
  * Write one file. `render` hands the file's samples (48 kHz mono floats, any
- * size of piece) to `write`, awaiting each; nothing is kept here but the piece
- * in hand.
+ * size of piece) to `write`, awaiting each, and resolves to how many of its
+ * takes' damaged samples it laid down as silence; nothing is kept here but
+ * the piece in hand.
  *
  * AQU-2488 (fifth review, Nov 10): A "FIT" FILE IS WRITTEN ONCE, AS IT IS, its
  * loudest sample found on the way. Most never pass full scale, and are done:
@@ -237,7 +213,7 @@ export interface EncodeArgs {
  */
 export async function encodeAudioFile(
   args: EncodeArgs,
-  render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<void>,
+  render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<number>,
 ): Promise<Blob> {
   if (args.signal?.aborted) throw abortReason(args.signal)
   try {
@@ -245,7 +221,7 @@ export async function encodeAudioFile(
     if (first.blob) return first.blob
     const db = turnDownDb(first.peak)
     const second = await writeOnce(args, db, render)
-    args.onTurnedDown?.(db)
+    args.onTurnedDown?.(db, first.peakAt / TARGET_RATE)
     return second.blob!
   } catch (err) {
     throw outOfRoom(err) ?? err
@@ -254,12 +230,12 @@ export async function encodeAudioFile(
 
 /** One pass of `encodeAudioFile`: the file turned down by `db`, or, for a
  *  "fit" file written as it is that passes full scale, no file (null) and
- *  its loudest sample. */
+ *  its loudest sample, and where it is. */
 async function writeOnce(
   args: EncodeArgs,
   db: number,
-  render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<void>,
-): Promise<{ blob: Blob | null; peak: number }> {
+  render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<number>,
+): Promise<{ blob: Blob | null; peak: number; peakAt: number }> {
   const { format, signal } = args
   const scale = 10 ** (-db / 20)
   const measuring = args.level === "fit" && db === 0
@@ -275,17 +251,20 @@ async function writeOnce(
   signal?.addEventListener("abort", onAbort)
   const guard = args.level === "guard" ? new PeakGuard(TARGET_RATE) : null
   let peak = 0
-  let damaged = 0
+  let peakAt = 0
+  let written = 0
   try {
-    await render(async (chunk) => {
+    const damaged = await render(async (chunk) => {
       if (signal?.aborted) throw abortReason(signal)
-      const clean = withoutDamage(chunk)
-      damaged += clean.damaged
       if (measuring) {
-        for (let i = 0; i < clean.block.length; i++) {
-          const v = clean.block[i] < 0 ? -clean.block[i] : clean.block[i]
-          if (v > peak) peak = v
+        for (let i = 0; i < chunk.length; i++) {
+          const v = chunk[i] < 0 ? -chunk[i] : chunk[i]
+          if (v > peak) {
+            peak = v
+            peakAt = written + i
+          }
         }
+        written += chunk.length
         // Too loud to be the file: what was written is let go now.
         if (peak > 1 && encoder) {
           encoder.abort()
@@ -293,12 +272,12 @@ async function writeOnce(
         }
       }
       if (!encoder) return
-      const block = scale === 1 ? clean.block : clean.block.map((v) => v * scale)
+      const block = scale === 1 ? chunk : chunk.map((v) => v * scale)
       const out = guard ? guard.process(block) : block
       if (out.length > 0) await encoder.write([out])
     }, !measuring && args.level === "fit")
     if (signal?.aborted) throw abortReason(signal)
-    if (!encoder) return { blob: null, peak }
+    if (!encoder) return { blob: null, peak, peakAt }
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
     const result = await encoder.close()
@@ -311,5 +290,5 @@ async function writeOnce(
   } finally {
     signal?.removeEventListener("abort", onAbort)
   }
-  return { blob: sink.toBlob(audioFileType(format).mimeType), peak }
+  return { blob: sink.toBlob(audioFileType(format).mimeType), peak, peakAt }
 }

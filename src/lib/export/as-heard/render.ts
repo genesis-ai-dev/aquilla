@@ -59,6 +59,52 @@ export interface SkippedClip {
 export interface ReadyClip {
   blob: Blob
   samples: number
+  /** AQU-2488 (fifth review, Nov 10): its loudest sample, at its own volume,
+   *  and where its damaged samples were silenced (`withoutDamage`), as runs
+   *  [from, to) of samples into it. */
+  peak: number
+  damage: readonly (readonly [number, number])[]
+}
+
+/**
+ * AQU-2488 (fifth review, Nov 10): A DAMAGED SAMPLE IS JUDGED IN ITS OWN
+ * TAKE, before anything is summed. A sample of a take, at the take's own
+ * volume, that is not a number or is more than 4 times full scale (+12 dBFS)
+ * is damage, not sound: the app raises a take by 6 dB at most, so a take at
+ * full scale reaches 2, and only a broken frame or a decoder's glitch reaches
+ * 4. It is written as silence and counted there, so it neither sets how far a
+ * file is turned down nor ducks the sound around it. Takes summed past 4 are
+ * sound, piled up, and are never judged.
+ */
+export const DAMAGED_ABOVE = 4
+
+/** `block` with each damaged sample silenced (a copy, when it has one), its
+ *  loudest sample, and where the damage was. */
+export function withoutDamage(block: Float32Array): { block: Float32Array; peak: number; damage: [number, number][] } {
+  let out = block
+  let peak = 0
+  const damage: [number, number][] = []
+  for (let i = 0; i < block.length; i++) {
+    const v = block[i] < 0 ? -block[i] : block[i]
+    // A NaN fails this.
+    if (v <= DAMAGED_ABOVE) {
+      if (v > peak) peak = v
+      continue
+    }
+    if (out === block) out = block.slice()
+    out[i] = 0
+    const last = damage[damage.length - 1]
+    if (last && last[1] === i) last[1] = i + 1
+    else damage.push([i, i + 1])
+  }
+  return { block: out, peak, damage }
+}
+
+/** How many of a clip's damaged samples lie in [from, to) of it. */
+export function damagedIn(ready: ReadyClip, from: number, to: number): number {
+  let n = 0
+  for (const [a, b] of ready.damage) n += Math.max(0, Math.min(b, to) - Math.max(a, from))
+  return n
 }
 
 /** Samples mixed and handed to the encoder at a time (about 2.7 s). */
@@ -330,9 +376,12 @@ export class ClipStore {
         // The kept part at its volume and fades, as the timeline plays it.
         // Kept as floats: nothing is rounded before it is mixed.
         const kept = applyClipLevelPcm(window, TARGET_RATE, clip)
-        const copied = kept !== window ? kept.byteLength : 0
+        // AQU-2488 (fifth review, Nov 10): its damage judged here, in this
+        // take alone, at its own volume.
+        const clean = withoutDamage(kept)
+        const copied = (kept !== window ? kept.byteLength : 0) + (clean.block !== kept ? clean.block.byteLength : 0)
         this.retain(copied)
-        this.hold(i, { blob: new Blob([kept as Float32Array<ArrayBuffer>]), samples: kept.length })
+        this.hold(i, { blob: new Blob([clean.block as Float32Array<ArrayBuffer>]), samples: kept.length, peak: clean.peak, damage: clean.damage })
         this.cutSamples.set(i, kept.length)
         this.release(copied)
       }
@@ -437,7 +486,8 @@ interface Sounding {
  * `write` a few seconds at a time as 48 kHz mono floats. Where several sound
  * at once they are summed, as a mixer does: no ducking, no cutting off
  * (AQU-2432, rule 7). Each clip is decoded when the file reaches it, and let
- * go once it has been written.
+ * go once it has been written. Resolves to how many of the clips' damaged
+ * samples (`withoutDamage`) were laid down as silence.
  */
 export async function mixInto(
   clips: readonly MixClip[],
@@ -445,8 +495,9 @@ export async function mixInto(
   store: ClipStore,
   write: (chunk: Float32Array) => Promise<void>,
   opts: { onClip?: (index: number) => void; signal?: AbortSignal } = {},
-): Promise<void> {
+): Promise<number> {
   const order = [...clips].sort((a, b) => a.at - b.at)
+  let damaged = 0
   const finished = (c: MixClip): void => {
     store.drop(c.index)
     opts.onClip?.(c.index)
@@ -466,8 +517,10 @@ export async function mixInto(
       // its decoded end and sized by its stored length, so Mix and Stems lost
       // or padded what Clips kept.) Only the end of the file stops it.
       const end = ready ? Math.min(totalSamples, clip.at + ready.samples) : t
-      if (ready && end > t) active.push({ clip, ready, end })
-      else finished(clip)
+      if (ready && end > t) {
+        active.push({ clip, ready, end })
+        damaged += damagedIn(ready, t - clip.at, end - clip.at)
+      } else finished(clip)
     }
     // The next stretch: up to the next clip that starts or stops.
     let to = Math.min(totalSamples, t + CHUNK_SAMPLES)
@@ -495,13 +548,16 @@ export async function mixInto(
   for (const a of active) finished(a.clip)
   // Clips that start at or after the end of the file never sound in it.
   while (next < order.length) finished(order[next++])
+  return damaged
 }
 
-/** A ready clip's samples, to `write`, a few seconds at a time. */
-export async function streamClip(ready: ReadyClip, write: (chunk: Float32Array) => Promise<void>, signal?: AbortSignal): Promise<void> {
+/** A ready clip's samples, to `write`, a few seconds at a time; resolves to
+ *  how many of its damaged samples were silenced. */
+export async function streamClip(ready: ReadyClip, write: (chunk: Float32Array) => Promise<void>, signal?: AbortSignal): Promise<number> {
   const total = ready.samples
   for (let at = 0; at < total; at += CHUNK_SAMPLES) {
     throwIfAborted(signal)
     await write(await readFloats(ready.blob, at, Math.min(CHUNK_SAMPLES, total - at)))
   }
+  return damagedIn(ready, 0, total)
 }

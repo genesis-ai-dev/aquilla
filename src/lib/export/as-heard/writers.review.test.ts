@@ -224,6 +224,7 @@ describe("finding 10: every writer writes through the format module, in floating
       await write(new Float32Array(48000))
       controller.abort()
       await write(new Float32Array(48000))
+      return 0
     })
     await expect(run).rejects.toMatchObject({ name: "AbortError" })
   })

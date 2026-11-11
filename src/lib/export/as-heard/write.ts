@@ -213,9 +213,11 @@ export function sharedLineNote(lineNumber: number): string {
 /** AQU-2488 (Sam, Nov 10): the note on every row of a file of one voice
  *  that was turned down whole so it would not pass full scale: by how much
  *  (./encode, `turnDownDb`), which a studio adds back to have the recordings
- *  at their own level. */
-export function turnedDownNote(db: number): string {
-  return `turned down ${db.toFixed(1)} dB to fit`
+ *  at their own level. AQU-2488 (fifth review, Nov 10): and where its loudest
+ *  moment is, on the same clock as the row's `start`, so a studio can find
+ *  what made it so. */
+export function turnedDownNote(db: number, loudestSec: number): string {
+  return `turned down ${db.toFixed(1)} dB to fit; loudest at ${timecode(loudestSec)}`
 }
 
 /** Two notes on one row, in the order given. */
@@ -224,8 +226,8 @@ export function joinNotes(...notes: readonly string[]): string {
 }
 
 /** AQU-2488 / AQU-2489 (Nov 9): the note on every row of a file in which
- *  damaged samples (not numbers, or past +24 dBFS: ./encode, `withoutDamage`)
- *  were written as silence, one sample each. */
+ *  damaged samples (not numbers, or past +12 dBFS in their own take:
+ *  ./render, `withoutDamage`) were written as silence, one sample each. */
 export function silencedNote(samples: number): string {
   return `${samples} damaged sample${samples === 1 ? " was" : "s were"} written as silence`
 }
@@ -233,13 +235,13 @@ export function silencedNote(samples: number): string {
 /** What the list's rows say about the files they are in: how far a file
  *  was turned down, and how many damaged samples a file had silenced. */
 class FileNotes {
-  private readonly turnedDown = new Map<string, number>()
+  private readonly turnedDown = new Map<string, string>()
   private readonly silenced = new Map<string, number>()
   /** Damaged samples written as silence, in every file. */
   silencedSamples = 0
 
-  turnedDownIn(file: string, db: number): void {
-    this.turnedDown.set(file, db)
+  turnedDownIn(file: string, db: number, loudestSec: number): void {
+    this.turnedDown.set(file, turnedDownNote(db, loudestSec))
   }
 
   silencedIn(file: string, samples: number): void {
@@ -252,10 +254,10 @@ class FileNotes {
     if (this.turnedDown.size === 0 && this.silenced.size === 0) return rows
     return rows.map((r) => {
       if (!r.file) return r
-      const db = this.turnedDown.get(r.file)
+      const down = this.turnedDown.get(r.file)
       const silenced = this.silenced.get(r.file)
-      if (db == null && silenced == null) return r
-      return { ...r, note: joinNotes(r.note, db != null ? turnedDownNote(db) : "", silenced != null ? silencedNote(silenced) : "") }
+      if (down == null && silenced == null) return r
+      return { ...r, note: joinNotes(r.note, down ?? "", silenced != null ? silencedNote(silenced) : "") }
     })
   }
 }
@@ -556,7 +558,7 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
       data = await encodeAudioFile(
         {
           format, level: oneVoice ? "fit" : "guard", signal: ctx.io.signal, codecs: ctx.codecs,
-          title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n), onTurnedDown: (db) => notes.turnedDownIn(name, db),
+          title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n), onTurnedDown: (db, at) => notes.turnedDownIn(name, db, at),
         },
         (write, again) => {
           if (again) store.again(clips.map((c) => c.index))
@@ -680,22 +682,20 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
       // take), the whole stem is turned down by one amount, and every row of
       // it says by how much.
       const data = await encodeAudioFile({
-        format, level: "fit", onTurnedDown: (db) => notes.turnedDownIn(name, db), signal: ctx.io.signal, codecs: ctx.codecs,
+        format, level: "fit", onTurnedDown: (db, at) => notes.turnedDownIn(name, db, at), signal: ctx.io.signal, codecs: ctx.codecs,
         title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
       }, async (write, again) => {
         if (again) store.again(stem.clips)
-        if (!ctx.closeUpSilence) {
-          await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
-          return
-        }
+        if (!ctx.closeUpSilence) return mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
         // Each clip after the one before it, in the order they are heard.
         let at = 0
+        let damaged = 0
         for (const [k, i] of stem.clips.entries()) {
           const ready = await store.get(i, upcomingOf(stem.clips, k + 1))
           if (ready) {
             // All of it, as far as it was cut (AQU-2488, review, Nov 9).
             const have = ready.samples
-            await streamClip(ready, write, ctx.io.signal)
+            damaged += await streamClip(ready, write, ctx.io.signal)
             // Where it sits in this file, for the list.
             placeOfClip.set(i, { startSec: at / TARGET_RATE, endSec: (at + have) / TARGET_RATE })
             at += have
@@ -703,6 +703,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
           store.drop(i)
           tick(i)
         }
+        return damaged
       })
       // A stem none of whose recordings could be read is left out: nothing of
       // it is in the export.
@@ -771,7 +772,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   const stemOf = (clip: AsHeardClip) => clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix)
   const fit = fitTitle(ctx.title, list.clips.filter((c) => !c.withheld).map(stemOf))
   const clipOrder = list.clips.map((_c, i) => i)
-  const turnedDownClip = new Map<number, number>()
+  const turnedDownClip = new Map<number, { db: number; at: number }>()
   const silencedClip = new Map<number, number>()
   const notes = new FileNotes()
   try {
@@ -845,7 +846,9 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           // row says by how much.
           data = await encodeAudioFile(
             {
-              format, stamp, level: "fit", onTurnedDown: (db) => turnedDownClip.set(i, db), signal: ctx.io.signal, codecs: ctx.codecs,
+              format, stamp, level: "fit", signal: ctx.io.signal, codecs: ctx.codecs,
+            // Its loudest moment on the list's clock, where the take plays.
+            onTurnedDown: (db, at) => turnedDownClip.set(i, { db, at: clip.startSec + at }),
               title: stem, onSilenced: (n) => silencedClip.set(i, n),
             },
             (write) => streamClip(ready, write, ctx.io.signal),
@@ -860,8 +863,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       if (data) {
         const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
         fileOfClip.set(i, name)
-        const db = turnedDownClip.get(i)
-        if (db != null) notes.turnedDownIn(name, db)
+        const down = turnedDownClip.get(i)
+        if (down) notes.turnedDownIn(name, down.db, down.at)
         const silenced = silencedClip.get(i)
         if (silenced != null) notes.silencedIn(name, silenced)
         entries.push({ name, data })

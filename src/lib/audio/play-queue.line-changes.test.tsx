@@ -51,7 +51,7 @@ vi.mock("@/hooks/useFileAudioAttachments", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "@/components/voice/VoicePlaybackBar"
-import { getQueueState, pauseQueue, placeInLines, resumeQueue, setQueueAudibility, setQueueLinesGone, setQueueTimingMode, skipBack, skipForward, stopQueue } from "./play-queue"
+import { getQueueState, onQueueRanOut, pauseQueue, placeInLines, resumeQueue, setQueueAudibility, setQueueLinesGone, setQueueTimingMode, skipBack, skipForward, stopQueue } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -408,5 +408,46 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
     expect(getQueueState()).toMatchObject({ kind: kindAfter === "playing" ? "paused" : "playing", cellId: want.on })
     await press("space")
     expect(getQueueState()).toMatchObject({ kind: kindAfter, cellId: want.on })
+  })
+})
+
+// Third review (Nov 10), finding 1: "if there is none, the run ends the way a
+// run normally ends" — in a book during Play all, that is going on into the
+// next chapter, which the workspace does when the run tells it it ran out,
+// finding the chapter from the run's lines. A run that was paused just ends.
+describe.each(["recordings", "source"] as const)("the last line gone, following the %s: the run ends as any run ends", (t) => {
+  async function playLast(ids: string[]) {
+    timing = t
+    setQueueTimingMode(t === "recordings" ? "audioFirst" : "dubbing")
+    for (const id of ids) cells[id] = line(id, Number(id.slice(1)) - 1, t)
+    render(strip(ids, ids.at(-1)))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: ids.at(-1) })
+  }
+
+  it.each([["the only verse of its chapter", ["l1"]], ["the last verse", ["l1", "l2"]]])("%s hidden while it plays: Play all is told the run ran out, with the run's lines", async (_name, ids) => {
+    const ranOut: string[][] = []
+    const off = onQueueRanOut((ctx) => ranOut.push(ctx.cells.map((c) => c.id)))
+    await playLast(ids)
+    act(() => publishGone([ids.at(-1)!]))
+    await settle()
+    off()
+    expect(getQueueState().kind).toBe("idle")
+    expect(ranOut).toEqual([ids])
+  })
+
+  it("hidden while paused: the run just ends", async () => {
+    const ranOut: string[][] = []
+    const off = onQueueRanOut((ctx) => ranOut.push(ctx.cells.map((c) => c.id)))
+    await playLast(["l1", "l2"])
+    fireEvent.keyDown(document.body, { key: " ", code: "Space" })
+    await settle()
+    act(() => publishGone(["l2"]))
+    await settle()
+    off()
+    expect(getQueueState().kind).toBe("idle")
+    expect(ranOut).toEqual([])
   })
 })

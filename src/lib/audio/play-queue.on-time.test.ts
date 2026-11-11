@@ -719,15 +719,16 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(Math.abs(heardAt("p4")! - heardAt("p3")! - 2)).toBeLessThanOrEqual(0.005)
   })
 
-  it("a take whose recording is shorter than its measured length: its line ends with its sound, and the next comes in right after", async () => {
+  // (Stage 3): every line ends on the clock, as the timeline draws it.
+  it("a take whose recording is shorter than its measured length: the rest of its line passes on the clock, and the next comes in at its place", async () => {
     decodedLengths.set("m2", 1.8) // measured 2 s, really 1.8 s
     startQueue(ctxFor(["m1", "m2", "m3", "m4"].map((id) => bookLine(id, 2))), 0)
     await settle()
     await run(7)
     const m2 = memStart("m2")!
     const m3 = memStart("m3")!
-    expect(m3.when - (m2.when + 1.8)).toBeGreaterThanOrEqual(0)
-    expect(m3.when - (m2.when + 1.8)).toBeLessThan(0.01)
+    expect(m3.when - m2.when).toBeCloseTo(2, 6)
+    expect(m3.offset).toBe(0)
     expect(memStart("m4")!.when - m3.when).toBeCloseTo(2, 6)
   })
 
@@ -951,7 +952,10 @@ function worstOverlapMs(spans: { from: number; to: number }[]): number {
 
 describe("review finding 7: after the page freezes, the run carries on from where the clock is (AQU-2501)", () => {
   // (Review 2, Nov 9, finding 3): judged against the line the clock is in.
-  it("a 6 s freeze: no take is played whole, late, over the next; the line that went by wholly is not played, and the one the clock is in is played from its start, the clock following it", async () => {
+  // (Stage 3, the freeze rule): every take within the decode horizon was
+  // handed to the mixer ahead, so it played on its own sample through the
+  // freeze; nothing is played late, and the run carries on where the clock is.
+  it("a 6 s freeze: no take is played late over the next — the takes handed over ahead played on their samples through it — and the run carries on where the clock is", async () => {
     const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
     startQueue(ctxFor(ids.map((id) => bookLine(id, 2))), 0)
     await settle()
@@ -964,20 +968,17 @@ describe("review finding 7: after the page freezes, the run carries on from wher
     await run(1)
     const spans = heardSpans(ids)
     expect(worstOverlapMs(spans)).toBeLessThanOrEqual(5)
-    // Line 3 had been handed over: it played on its sample, from its start.
-    expect(spans.filter((s) => s.line === "m3")).toEqual([{ line: "m3", from: expect.closeTo(zero + 4, 6), to: expect.closeTo(zero + 6, 6), offset: 0 }])
-    // Line 4 (6–8 s) went by wholly while the page was frozen: it is not played.
-    expect(spans.filter((s) => s.line === "m4")).toEqual([])
-    // Line 5 (8–10 s) is the line at the clock (8.4 s), 0.4 s in: played from its start.
+    // Lines 3, 4 and 5 had been handed over: each played on its sample, whole,
+    // from its start, the page frozen or not.
+    for (const [i, id] of ["m3", "m4", "m5"].entries()) {
+      expect(spans.filter((s) => s.line === id)).toEqual([{ line: id, from: expect.closeTo(zero + 4 + 2 * i, 6), to: expect.closeTo(zero + 6 + 2 * i, 6), offset: 0 }])
+    }
+    // The page woke 0.4 s into line 5: the run is there, on the clock.
     expect(wokeSec).toBeGreaterThan(8)
-    const m5 = spans.filter((s) => s.line === "m5")
-    expect(m5).toHaveLength(1)
-    expect(m5[0].offset).toBe(0)
-    expect(m5[0].from - (zero + wokeSec)).toBeLessThan(0.03)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m5" })
-    // …and the line after it on its sample from there.
+    // …and the line after it on its sample.
     await run(2.6)
-    expect(memStart("m6")).toEqual({ when: expect.closeTo(m5[0].from + 2, 6), offset: 0 })
+    expect(memStart("m6")).toEqual({ when: expect.closeTo(zero + 10, 6), offset: 0 })
   })
 
   it("a freeze that leaves the clock more than PROG_FROZEN_SEC into a line: that line is joined where the clock is, and the next is on its sample", async () => {
@@ -1011,11 +1012,10 @@ describe("review finding 8: a take on an added track keeps with its line's take 
     const own = memStart("m3")!
     const layer = memStart("m3x")!
     expect(own.offset).toBe(0)
-    // Line 3 came in right after line 2's sound ended, 50 ms early…
-    const shortEnd = memStart("m2")!.when + 1.95
-    expect(own.when - shortEnd).toBeGreaterThanOrEqual(0)
-    expect(own.when - shortEnd).toBeLessThan(0.012)
-    // …and its effect with it, not at the old moment.
+    // (Stage 3): line 3 came in at its place on the clock — 50 ms after line
+    // 2's sound ended, as the timeline draws it…
+    expect(own.when - memStart("m2")!.when).toBeCloseTo(2, 6)
+    // …and its effect with it, on the same sample.
     expect(layer).toEqual({ when: expect.closeTo(own.when, 6), offset: 0 })
     expect(heardSourcesOf("m3x")).toHaveLength(1)
   })
@@ -1512,14 +1512,19 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     ...heardSourcesOf(id).filter((x) => x.started!.offset < 0.01),
   ]
 
-  it("a 0.4 s long task at line 1's end, line 2's take on a player: line 2 is heard from its start, once", async () => {
+  // (Stage 3): a take on a player cannot be handed over ahead; one opened
+  // late by a long task is joined where the clock is (the freeze rule). The
+  // takes from memory after it were handed over, and play on their samples.
+  it("a 0.4 s long task at line 1's end, line 2's take on a player: line 2 is joined once, where the clock is, and line 3 from its start on its sample", async () => {
     startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2)]), 0)
     await settle()
     await toLineOneEnd()
     block(0.4)
     await run(5)
-    expect(heardFromStart("p2")).toHaveLength(1)
-    expect(FakeAudio.starts.filter((x) => x.line === "p2" && x.pos >= 0.01)).toEqual([])
+    const p2 = FakeAudio.starts.filter((x) => x.line === "p2")
+    expect(p2).toHaveLength(1)
+    expect(p2[0].pos).toBeGreaterThan(0.3)
+    expect(p2[0].pos).toBeLessThan(0.45)
     expect(heardFromStart("m3")).toHaveLength(1)
     expect(getQueueState().kind).toBe("idle")
   })

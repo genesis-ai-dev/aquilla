@@ -25,7 +25,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { advanceQueueAudioClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
@@ -46,6 +46,8 @@ async function expectSaysLoading(): Promise<void> {
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   /** Readiness gate tests: sources matching this predicate construct UNREADY
    *  (readyState 0, no metadata, play() held) until `makeReady()` is called —
@@ -101,6 +103,7 @@ class FakeAudio {
       await new Promise<void>((res) => this.pendingPlays.push(res))
     }
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -131,6 +134,7 @@ class FakeAudio {
   /** Drive a timeupdate tick, the way a real element would ~4×/second.
    *  Writes the backing field directly — playback progress is not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -250,8 +254,7 @@ describe("audio-first transport — both sides start together", () => {
     expect(dubEl("v1")!.paused).toBe(false)
 
     // …and the programme plays on, on its clock (stage 3: the audio clock,
-    // which nothing follows: it is moved here with the take).
-    advanceQueueAudioClock(8.005)
+    // which the take plays on).
     dubEl("v1")!.tick(8)
     expect(getQueueProgress().currentTime).toBeCloseTo(8, 2)
   })
@@ -328,8 +331,7 @@ describe("audio-first transport — pausing, seeking and re-flowing", () => {
     startQueue(ctxFor(cells), 0)
     await settle()
     // AQU-2501 (review, Nov 9), finding 9: both sides started together and
-    // play on together, on the audio clock (stage 3: moved here with them).
-    advanceQueueAudioClock(6.01)
+    // play on together, on the audio clock.
     dubEl("v1")!.tick(6)
     sourceEl()!.tick(6) // original quiet, dub still going
 
@@ -1037,7 +1039,7 @@ describe("audio-first transport — video-less subtitle import (AQU-1704)", () =
     dubEl("c1")!.tick(1)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c2" })
-    expect(getQueueProgress().currentTime).toBeCloseTo(1, 6)
+    expect(getQueueProgress().currentTime).toBeCloseTo(1, 2) // (on the clock, which runs)
 
     // The 5 s take is not cut off at the cue's 3 s.
     dubEl("c2")!.tick(3)
@@ -1045,7 +1047,7 @@ describe("audio-first transport — video-less subtitle import (AQU-1704)", () =
     dubEl("c2")!.tick(5)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c3" })
-    expect(getQueueProgress().currentTime).toBeCloseTo(6, 6)
+    expect(getQueueProgress().currentTime).toBeCloseTo(6, 2)
   })
 
   // AQU-1747. The takes played back to back correctly (the test above) while

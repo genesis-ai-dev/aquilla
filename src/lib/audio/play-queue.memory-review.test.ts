@@ -360,8 +360,8 @@ describe("following the recordings, a clip on another track near a line change (
   it("an effect at the start of a line whose own take is on a player: it comes in from memory as its line opens, on the clock, once, from its start", async () => {
     startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 0)]), 0)
     await settle()
-    const zero = ctx.currentTime // programme 0 is anchored a few ms ahead of here
-    ctx.currentTime = zero + 2.01 // the audio clock runs on to line 2
+    const zero = ctx.currentTime + 0.005 // programme 0, anchored a few ms ahead of Play
+    ctx.currentTime = zero + 2 // the audio clock runs on to line 2
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })

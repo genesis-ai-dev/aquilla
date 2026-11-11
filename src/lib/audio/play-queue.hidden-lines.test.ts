@@ -33,12 +33,14 @@ import {
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   src: string
   paused = true
@@ -66,6 +68,7 @@ class FakeAudio {
   }
   play(): Promise<void> {
     this.paused = false
+    this.onClock.played(this.currentTime)
     this.onplay?.()
     return Promise.resolve()
   }
@@ -78,6 +81,7 @@ class FakeAudio {
   }
   removeEventListener(): void {}
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this.currentTime = t
     this.ontimeupdate?.()
   }

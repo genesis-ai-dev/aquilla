@@ -363,8 +363,10 @@ const placeOf = (cells: CellData[], id: string): number => {
   return slot.startSec + (slot.targetLeadSec ?? 0)
 }
 const ctxFor = (cells: CellData[]): PlayContext => ({ cells, projectId: "p1", session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"] })
-/** Every buffer source started for `line`'s take, in order. */
-const sourcesOf = (id: string) => StubSource.all.filter((s) => s.buffer?.line === id && s.started)
+/** Every buffer source of `line`'s take that sounded, in order. (Stage 3: one
+ *  handed to the mixer ahead and let go before its start — a hold re-times
+ *  what was handed over for the lines after it — never sounded.) */
+const sourcesOf = (id: string) => StubSource.all.filter((s) => s.buffer?.line === id && s.started && (s.stopsAt == null || s.stopsAt > s.started.when))
 /** Where take `id` (from memory) is at audio-clock time `t`, on its own clock; null when silent then. */
 function takeAt(id: string, t: number): number | null {
   for (const s of sourcesOf(id)) {

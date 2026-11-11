@@ -42,7 +42,7 @@ import {
   type QueueState,
 } from "./play-queue"
 import { buildFrontierAudioUrl } from "./upload"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
@@ -53,6 +53,8 @@ const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
 
 /** Minimal fake element: ready by default, tickable, failable. */
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   src: string
   paused = true
@@ -78,6 +80,7 @@ class FakeAudio {
   }
   play(): Promise<void> {
     this.paused = false
+    this.onClock.played(this.currentTime)
     this.onplay?.()
     return Promise.resolve()
   }
@@ -101,6 +104,7 @@ class FakeAudio {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn()
   }
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this.currentTime = t
     this.ontimeupdate?.()
   }

@@ -27,12 +27,14 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { advanceQueueAudioClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   /** Sources matching this construct UNREADY until `makeReady()`. */
   static deferSrc: (src: string) => boolean = () => false
@@ -73,6 +75,7 @@ class FakeAudio {
   async play(): Promise<void> {
     if (this.deferred) await new Promise<void>((res) => this.pendingPlays.push(res))
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -91,6 +94,7 @@ class FakeAudio {
   }
   /** A timeupdate tick at clip second `t` — playback, not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -158,13 +162,6 @@ async function sounds(name: string): Promise<void> {
   await settle()
 }
 const layerEntries = () => getDubDebugSnapshot().pool.filter((e) => e.slot === TRACK)
-/** AQU-2501 (stage 3): a line's take plays on to clip second `t` — the audio
- *  clock, which keeps the programme's time (nothing follows a player), with it
- *  (and the few ms each start is anchored ahead by). */
-function playTo(a: FakeAudio, t: number): void {
-  advanceQueueAudioClock(t - a.currentTime + 0.01)
-  a.tick(t)
-}
 
 beforeEach(() => {
   FakeAudio.instances = []
@@ -195,7 +192,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     expect(layerEntries()).toHaveLength(0)
     expect(el("b2-layer")?.paused ?? true).toBe(true)
 
-    playTo(el("b2")!, 1) // programme 3.0 s
+    el("b2")!.tick(1) // programme 3.0 s
     await settle()
     const layer = el("b2-layer")!
     expect(layerEntries()).toHaveLength(1)
@@ -209,11 +206,11 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
   it("keeps ringing when the next line starts, and stops at its own end", async () => {
     startQueue(ctxFor(book()), 1)
     await settle()
-    playTo(el("b2")!, 1)
+    el("b2")!.tick(1)
     await settle()
     const layer = el("b2-layer")!
 
-    playTo(el("b2")!, 2) // b2's take is over — on to b3
+    el("b2")!.tick(2) // b2's take is over — on to b3
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
     expect(layer.paused).toBe(false)
@@ -226,7 +223,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     // still reads it as due (one clock ticked, the other not) is fired again
     // by the next 60 ms boundary beat, with a second of it left — which a
     // loaded CI runner saw whenever that beat landed inside settle().
-    playTo(el("b3")!, 1)
+    el("b3")!.tick(1)
     await settle()
     expect(layerEntries()).toHaveLength(0)
     expect(el("b3")!.paused).toBe(false)

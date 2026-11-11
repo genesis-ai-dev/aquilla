@@ -19,6 +19,7 @@
 // context: play-queue.memory-clips.test.ts and the rest).
 
 import { afterEach, beforeEach, vi } from "vitest"
+import { SCHEDULE_AHEAD_SEC } from "../clip-preview-window"
 import { __resetMixerForTests } from "../mixer"
 import { resetOutputContextForTests } from "../output-context"
 
@@ -32,6 +33,36 @@ export const queueAudioClock: { now: number; state: AudioContextState } = { now:
  */
 export function advanceQueueAudioClock(sec: number): void {
   queueAudioClock.now += sec
+}
+
+/** The stand-in's audio clock now, as the queue reads it. */
+export function queueAudioNow(): number {
+  return queueAudioClock.now + (performance.now() - perfAt) / 1000
+}
+
+/**
+ * AQU-2501 (stage 3): a suite's fake player, on the stand-in's audio clock.
+ * The programme's clock is the audio clock and follows no player, so a test
+ * that ticks a player to a second of its clip — "it has played to here" —
+ * means the audio clock has reached that point of it. Told to play, it sounds
+ * from the moment the queue anchors its clock to, SCHEDULE_AHEAD_SEC on; each
+ * tick while it plays moves the clock on (never back) to where it then is.
+ */
+export class OnQueueClock {
+  private at = 0
+  private pos = 0
+  /** It was told to play, from clip second `pos`. */
+  played(pos: number): void {
+    this.at = queueAudioNow() + SCHEDULE_AHEAD_SEC
+    this.pos = pos
+  }
+  /** It is at clip second `t`. */
+  ticked(t: number, playing: boolean): void {
+    if (!playing) return
+    const to = this.at + (t - this.pos)
+    const now = queueAudioNow()
+    if (to > now) queueAudioClock.now += to - now
+  }
 }
 
 function param() {

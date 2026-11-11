@@ -57,6 +57,10 @@ const net = vi.hoisted(() => ({
   missing: new Set<string>(),
   /** Takes whose next download fails at once (a network blip), by line: once each. */
   failOnce: new Set<string>(),
+  /** Takes whose every download fails at once (a server error, an outage), by line. */
+  failAlways: new Set<string>(),
+  /** Every download aborted, by line, in order. */
+  aborted: [] as string[],
   /** Long WAV recordings read a range at a time, by line: their length in seconds. */
   wavs: new Map<string, number>(),
   /** How long each range read takes, its bytes trickling in meanwhile (0: at once). */
@@ -88,7 +92,7 @@ vi.mock("./upload", async (importOriginal) => {
         err.status = 404
         throw err
       }
-      if (net.failOnce.delete(line)) {
+      if (net.failOnce.delete(line) || net.failAlways.has(line)) {
         net.out--
         throw new Error("audio fetch failed (503): try again")
       }
@@ -106,6 +110,7 @@ vi.mock("./upload", async (importOriginal) => {
           if (held) net.waiting.set(line, resolve)
           args.signal?.addEventListener("abort", () => {
             if (t != null) clearTimeout(t)
+            net.aborted.push(line)
             reject(new DOMException("aborted", "AbortError"))
           })
         })
@@ -361,6 +366,8 @@ beforeEach(() => {
   net.waiting.clear()
   net.missing.clear()
   net.failOnce.clear()
+  net.failAlways.clear()
+  net.aborted = []
   device.keeps = false
   device.files.clear()
   net.wavs.clear()
@@ -655,6 +662,62 @@ describe("a download aborted or failed leaves nothing behind: the next need fetc
     await toEnd()
     expect(said.skipped).toEqual([])
     allFromMemory(ids)
+  })
+})
+
+// ── A download that fails is not asked for again on every beat (stage 2 fix review, finding 1) ──
+
+describe("a download that fails at once is asked for again only when its own line opens, or after a jump or Stop: never on every beat (AQU-2501, stage 2 fix review, finding 1)", () => {
+  const asked = (id: string): number => net.log.filter((l) => l.line === id).length
+
+  it("one take whose every download fails at once, held for it: a couple of requests in its whole patience, then the run goes on without it", async () => {
+    net.failAlways.add("b")
+    const cells = [line("a"), line("b"), line("c")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (kind() !== "idle" && ctx.currentTime - 100 < 30) await run(0.05)
+    expect(said.skipped).toEqual(["line 2"])
+    // Once fetched ahead, once when its line opened: never on every 60 ms beat.
+    expect(asked("b")).toBeLessThanOrEqual(2)
+    expect(sourcesOf("c").map((s) => s.started!.offset)).toEqual([0])
+  })
+
+  it("every take after line 1 failing at once (a server outage) during a 20 s line 1: each is asked for once, not hundreds of times a second", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `o${i}`)
+    const cells = ids.map((id, i) => line(id, i === 0 ? 20 : 2))
+    for (const id of ids.slice(1)) net.failAlways.add(id)
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10)
+    for (const id of ids.slice(1)) expect(asked(id)).toBeLessThanOrEqual(1)
+  })
+
+  it("a take whose download fails at once does not start and abort a later take's download over and over: the later one comes in once", async () => {
+    net.perTakeMs = 1500
+    net.failAlways.add("b")
+    const ids = ["a", "b", "c", "d", "e", "f"]
+    startQueue(ctxFor(ids.map((id) => line(id))), 0)
+    await settle()
+    while (kind() !== "idle" && ctx.currentTime - 100 < 60) await run(0.05)
+    expect(said.skipped).toEqual(["line 2"])
+    for (const id of ["c", "d", "e", "f"]) {
+      expect(net.aborted.filter((l) => l === id).length).toBeLessThanOrEqual(1)
+      expect(sourcesOf(id).map((s) => s.started!.offset)).toEqual([0])
+    }
+  })
+
+  it("…and after a jump it is asked for again (once): a seek back onto its line", async () => {
+    net.failAlways.add("b")
+    const cells = [line("a"), line("b"), line("c")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "b") await run(0.01)
+    await run(0.5)
+    const before = asked("b")
+    seekQueueToTime(placeOf(cells, "b") + 0.2)
+    await settle()
+    await run(1)
+    expect(asked("b")).toBe(before + 1)
   })
 })
 
@@ -1179,6 +1242,16 @@ describe("following the source, the master holds — the source recording, or th
     expect(master().paused).toBe(false)
     await run(4)
     expect(sourcesOf("s3")).toHaveLength(1)
+  })
+
+  it("…one whose every download fails at once (stage 2 fix review, finding 1): held for it, it is asked for a couple of times in its whole patience, not on every beat", async () => {
+    net.failAlways.add("s2")
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)
+    await settle()
+    while (!master().paused && ctx.currentTime < 110) await run(0.01)
+    await run(HOLD_PATIENCE_MS / 1000 + 0.5)
+    expect(said.skipped).toEqual(["line 2"])
+    expect(net.log.filter((l) => l.line === "s2").length).toBeLessThanOrEqual(2)
   })
 
   it("under a film: the film is held through its own controller's hold, and let go when the take lands", async () => {

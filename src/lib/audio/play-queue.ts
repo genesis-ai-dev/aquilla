@@ -3001,8 +3001,9 @@ interface HoldNeed {
   skip(): void
   /** The audio clock itself, which cannot be moved past (`progClockNeed`). */
   clock?: true
-  /** Ask for it: fetched and decoded (after the line's own take, which comes first). */
-  want?: () => void
+  /** Ask for it: fetched and decoded (after the line's own take, which comes
+   *  first). `fresh`: as its line opens — one whose read failed is asked again. */
+  want?: (fresh?: boolean) => void
   /** The address it is read from: its progress is its patience (findings 2, 3). */
   url?: string
 }
@@ -3298,7 +3299,7 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
     out.push({
-      want: () => decodeAhead(plan, l.cell, ctx, l.startSec),
+      want: (fresh) => decodeAhead(plan, l.cell, ctx, l.startSec, fresh),
       url: plan.url,
       cellId: l.cellId,
       // In memory, or memory cannot hold it after all (a player plays it).
@@ -4659,7 +4660,7 @@ async function progPlaySlot(
   progGate = gate
 
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
-  for (const n of [...gate.needs]) n.want?.()
+  for (const n of [...gate.needs]) n.want?.(true)
   if (sourceDue && slot.sourceWindow) {
     // Seamless: never progCueSource — progOpenSource's same-clip branch is an
     // unconditional seek (backward by the overshoot: an audible replay) plus
@@ -5787,11 +5788,14 @@ function memoryFailedFor(plan: MemoryPlan, cell: CellData): boolean {
 }
 
 /** Decode this clip into memory ahead of its turn, if it qualifies. `dueSec`:
- *  when it is first needed, so its download takes its turn (soonest first). */
-function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext, dueSec?: number): void {
+ *  when it is first needed, so its download takes its turn (soonest first).
+ *  `fresh`: asked as its own line opens — one whose read failed is asked for
+ *  again (once); any other ask leaves it be (`failedUrls`). */
+function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext, dueSec?: number, fresh = false): void {
+  if (fresh) failedUrls.delete(plan.url)
   // AQU-2471 (review, Nov 9): at any other speed nothing plays from memory
   // (memorySoundFor), so nothing is decoded for it.
-  if ((progress.rate || 1) !== 1 || missingUrls.has(plan.url)) return
+  if ((progress.rate || 1) !== 1 || missingUrls.has(plan.url) || failedUrls.has(plan.url)) return
   const clip = memoryClipFor(plan, cell)
   if (!clip) return
   void decodeSoundAhead(clip.key, clipSourceFor(plan, clip, cell, ctx, dueSec), clip.spans, plan.startAtClipSec, {
@@ -5924,7 +5928,8 @@ function fetchWholeTakesAhead(wanted: ReadonlyArray<{ plan: MemoryPlan; cell: Ce
   const keep = new Set<string>()
   for (const w of wanted) {
     const clip = memoryClipFor(w.plan, w.cell)
-    if (!clip || clip.swappable) continue
+    // (Stage 2 fix review, finding 1): fetching ahead never asks again for one that failed.
+    if (!clip || clip.swappable || failedUrls.has(w.plan.url)) continue
     const kind = memoryHolds(w.plan, w.cell) ? memoryHoldingKind(clip) : null
     // In memory already, or not a whole download (a long WAV, by its windows),
     // or (finding 10) on the device already: nothing to fetch ahead.
@@ -6108,6 +6113,11 @@ async function withPatience<T>(url: string, run: AbortSignal, go: (signal: Abort
     const got = await go(own.signal, () => noteProgress(url))
     noteProgress(url) // complete: a decode's patience is counted from here
     return got
+  } catch (e) {
+    // (Stage 2 fix review, finding 1): FAILED, not aborted — not asked for
+    // again until its own line opens, or the run jumps (`failedUrls`).
+    if (!own.signal.aborted && !(e instanceof WholeFileAnswer)) failedUrls.add(url)
+    throw e
   } finally {
     run.removeEventListener("abort", onRun)
     out.delete(own)
@@ -6133,6 +6143,18 @@ const servedWhole = new Set<string>()
  */
 const missingUrls = new Set<string>()
 
+/**
+ * AQU-2501 (stage 2 fix review, finding 1): the clips whose read FAILED this
+ * run (a server error, a dropped connection — not an abort, which is asked for
+ * again at once). Each is asked for again only when its own line opens
+ * (`decodeAhead`'s `fresh`), or after a jump or Stop (`abortFetches`) — never
+ * by fetching ahead, nor on every beat while a hold waits for it, which sent
+ * hundreds of requests a second at a server that was failing. Not read by
+ * `memoryHolds`: the take is still memory's, waited for, and given up on by
+ * the hold's one patience.
+ */
+const failedUrls = new Set<string>()
+
 /** A read of `url` failed: a 404 is noted for the run; any failure rethrown. */
 function noteMissing(url: string, e: unknown): never {
   if (isMissingAudioError(e)) missingUrls.add(url)
@@ -6151,6 +6173,7 @@ function abortFetches(): void {
   fetchRun.abort()
   fetchRun = new AbortController()
   missingUrls.clear() // (finding 1): asked again from the new place
+  failedUrls.clear()
   onDeviceUrls.clear()
   // Those still waiting their turn resolve to nothing (their run is over).
   for (const f of memoryBytesInFlight.values()) if (!f.started) f.start()
@@ -6415,7 +6438,10 @@ function dubHoldPatience(hold: DubHold): void {
 function dubHoldFor(plan: FirePlan, now = false): void {
   const cell = activeContext?.cells.find((c) => c.id === plan.cellId)
   const ctx = activeContext
-  if (cell && ctx) decodeAhead(plan, cell, ctx)
+  // (Stage 2 fix review, finding 1): its moment come — one whose read failed
+  // is asked for again, once; asked ahead, or again while held, it is not.
+  const fresh = now && !dubHold?.plans.some((p) => p.cellId === plan.cellId && p.audioId === plan.audioId && dubHold!.now.has(p))
+  if (cell && ctx) decodeAhead(plan, cell, ctx, undefined, fresh)
   if (dubHold) {
     const i = dubHold.plans.findIndex((p) => p.cellId === plan.cellId && p.audioId === plan.audioId)
     if (i < 0) dubHold.plans.push(plan)
@@ -7405,7 +7431,8 @@ function progCueTarget(
   {
     const plan = progOwnPlan(slot, target, win.start + into)
     if (mayWaitForMemory && !adopt && memoryHolds(plan, cell)) {
-      decodeAhead(plan, cell, ctx, slot.startSec + into)
+      // Its line opens: one whose read failed is asked for again, once.
+      decodeAhead(plan, cell, ctx, slot.startSec + into, true)
       if (!gate) return
       const entry: OverlayEntry = {
         cellId: slot.cellId, slot: RECORDING_SLOT, audioId: target.audioId, element: null, url: null, stopAtClipSec: win.end,
@@ -8107,6 +8134,7 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
   dubLetGoHold() // (stage 2): the new place decides afresh
   dubSkipped.clear()
+  progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
   const idx = state.cellIndex
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
   const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
@@ -8402,6 +8430,7 @@ export function stopQueue(): void {
   releaseMediaKeys() // (stage 2)
   dubLetGoHold()
   dubSkipped.clear()
+  progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
   servedWhole.clear()
   progressAt.clear()
   progClearGate()
@@ -8637,6 +8666,7 @@ export function stopExternalDubs(): void {
   abortFetches() // AQU-2501 (stage 1 review, finding 8): the film going away
   dubLetGoHold()
   dubSkipped.clear()
+  progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
   externalDubs = null
   pendingDubs = []
   disposeAllOverlays()
@@ -8704,6 +8734,7 @@ export function tickExternalDubs(sec: number): void {
       dubHold.since = performance.now()
     }
     dubSkipped.clear()
+    progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
     disposeAllOverlays()
   }
 

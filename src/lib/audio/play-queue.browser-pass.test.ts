@@ -34,6 +34,7 @@ import { fetchCellAudio } from "./upload"
 import { __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests, MIXER_WAKE_WAIT_MS } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
+import { HOLD_PATIENCE_MS } from "./hold-rules"
 import type { CellData } from "@/hooks/useCells"
 
 /** Decoded length of each clip, by its audio id. */
@@ -229,7 +230,10 @@ afterEach(() => {
 // the thing that is asleep: the player said "playing" for 4.6 s, its position
 // never left 0 s, and nothing was heard.
 
-describe("with the audio context asleep, a take's player goes straight to the output (browser pass, check 7b)", () => {
+describe("with the audio context asleep, a take's player goes straight to the output (browser pass, check 7b) — a take memory cannot hold; one it can holds the master (stage 2)", () => {
+  /** A take memory cannot hold (a part of a three-hour webm): it plays on a player. */
+  const uncut = (id: string, start: number, end: number, sec: number, att: Record<string, number> = {}): CellData =>
+    line(id, start, end, sec, { durationMs: 3 * 3600 * 1000, trimEndMs: sec * 1000, ...att }, "webm")
   /** Under a film: decode what is due (which opens the context), then go on. */
   async function film(cells: CellData[]): Promise<void> {
     startExternalDubs(ctxFor(cells))
@@ -262,9 +266,10 @@ describe("with the audio context asleep, a take's player goes straight to the ou
   // Safari keeps a context made outside a tap suspended; iOS reports one cut
   // off by a phone call (or the tab going away) as "interrupted".
   for (const state of ["suspended", "interrupted"]) {
-    it(`${state}: the player made for a take in memory is not wired through the mixer, so it is heard`, async () => {
-      await film([line("a", 10, 12, 2)])
+    it(`${state}: the player made for a take memory cannot hold is not wired through the mixer, so it is heard`, async () => {
+      getOutputContext() // the page decoded something earlier: its context exists
       ctx.state = state
+      await film([uncut("a", 10, 12, 2)])
       tickExternalDubs(10.05)
       await wakeWaitOver()
       expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
@@ -279,8 +284,9 @@ describe("with the audio context asleep, a take's player goes straight to the ou
 
   it("asleep: the main volume, the track's mute and the take's own volume still apply to it", async () => {
     setQueueVolume(0.8)
-    await film([line("a", 10, 12, 2, { gainDb: -6 })])
+    getOutputContext()
     ctx.state = "suspended"
+    await film([uncut("a", 10, 12, 2, { gainDb: -6 })])
     tickExternalDubs(10.05)
     await wakeWaitOver()
     const player = playersSounding()[0]
@@ -294,8 +300,9 @@ describe("with the audio context asleep, a take's player goes straight to the ou
   })
 
   it("asleep: a take turned UP plays as recorded (a player cannot go above that), and its fades still shape it", async () => {
-    await film([line("a", 10, 14, 4, { gainDb: 6, fadeInMs: 1000 })])
+    getOutputContext()
     ctx.state = "suspended"
+    await film([uncut("a", 10, 14, 4, { gainDb: 6, fadeInMs: 1000 })])
     tickExternalDubs(10.05)
     await wakeWaitOver()
     const player = playersSounding()[0]
@@ -308,9 +315,25 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     expect(player.volume).toBe(1)
   })
 
-  it("once the context wakes, the next takes go through the mixer again; the one playing direct finishes direct", async () => {
-    await film([line("a", 10, 12, 2), playerLine("bed", 20, 120, 90)])
+  it("a take memory can hold, the context asleep: no player at all — the film is held for it — and it plays from memory once the context wakes (stage 2)", async () => {
+    await film([line("a", 10, 12, 2)])
     ctx.state = "suspended"
+    tickExternalDubs(10.05)
+    await wakeWaitOver()
+    expect(playersSounding()).toEqual([])
+    expect(pool()).toEqual([])
+    ctx.state = "running"
+    await new Promise((r) => setTimeout(r, 100)) // the hold's beat sees it run
+    tickExternalDubs(10.1)
+    await settle()
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
+    expect(playersSounding()).toEqual([])
+  })
+
+  it("once the context wakes, the next takes go through the mixer again; the one playing direct finishes direct", async () => {
+    getOutputContext()
+    ctx.state = "suspended"
+    await film([uncut("a", 10, 12, 2), playerLine("bed", 20, 120, 90)])
     tickExternalDubs(10.05)
     await wakeWaitOver()
     const direct = playersSounding()[0]
@@ -367,21 +390,22 @@ describe("a context that is waking is given a moment before a player goes straig
     asleep(wakeAfterMs)
   }
 
-  it("under a film, Play asks the context to wake at once, and a take due 100 ms before it wakes goes through the mixer", async () => {
+  it("under a film, Play asks the context to wake at once, and a take due 100 ms before it wakes waits for it (stage 2: held), then plays from memory", async () => {
     await filmCued([line("a", 10, 12, 2)], 100)
     const before = ctx.resumes
     setExternalDubsPlaying(true) // Play: inside the tap, where Safari lets a context wake
-    expect(ctx.resumes).toBe(before + 1)
+    expect(ctx.resumes).toBeGreaterThanOrEqual(before + 1)
     tickExternalDubs(10.05)
     await flush()
-    // Waiting for the context: nothing has gone direct.
-    expect(playersSounding().filter((p) => !ctx.routed.includes(p))).toEqual([])
-    await vi.advanceTimersByTimeAsync(100)
+    // Waiting for the context: nothing has gone direct, nothing started.
+    expect(playersSounding()).toEqual([])
+    expect(pool()).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
     await flush()
-    const player = playersSounding()[0]
-    expect(player).toBeTruthy()
-    expect(ctx.routed).toContain(player)
-    expect(player.volume).toBe(1)
+    tickExternalDubs(10.1)
+    await flush()
+    expect(playersSounding()).toEqual([])
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
   })
 
   it("following the recordings, Play holds until the context wakes, and the first line's own take then starts from memory, through the mixer (stage 2)", async () => {
@@ -408,26 +432,19 @@ describe("a context that is waking is given a moment before a player goes straig
     setQueueTimingMode("dubbing")
   })
 
-  it("a context that will not wake: the take plays straight to the output once the wait is over — never later — and the next take does not wait", async () => {
+  it("a context that will not wake: the film is held, nothing plays on a player or silently, and after the one patience the hold is let go and the person told Play carries on (stage 2)", async () => {
     await filmCued([line("a", 10, 12, 2), line("b", 11, 13, 2)], null)
     setExternalDubsPlaying(true)
     tickExternalDubs(10.05)
     await flush()
-    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(1000)
     await flush()
-    const a = playersSounding()[0]
-    expect(a).toBeTruthy()
-    expect(ctx.routed).not.toContain(a)
-    // It will not wake: the next take is not kept waiting for it.
-    tickExternalDubs(11.05)
+    expect(playersSounding()).toEqual([])
+    expect(pool()).toEqual([])
+    await vi.advanceTimersByTimeAsync(HOLD_PATIENCE_MS)
     await flush()
-    expect(playersSounding()).toHaveLength(2)
-    expect(ctx.routed).toEqual([])
-    // A new Play asks again.
-    const asked = ctx.resumes
-    setExternalDubsPlaying(false)
-    setExternalDubsPlaying(true)
-    expect(ctx.resumes).toBe(asked + 1)
+    expect(playersSounding()).toEqual([])
+    expect(pool()).toEqual([])
   })
 })
 
@@ -572,8 +589,9 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     fresh.tick(5.01)
     await settle()
     await waitOut()
-    // s2's take, on a player (nothing plays from memory while the context sleeps).
-    expect(pool().filter((e) => e.cellId === "s2").map((e) => e.memory)).toEqual([false])
+    // s2's take: never on a player, and never silently into the sleeping
+    // context — the master holds for it (stage 2).
+    expect(pool().filter((e) => e.cellId === "s2")).toEqual([])
   })
 
   // (Stage 2: following the recordings, the original no longer plays
@@ -603,7 +621,11 @@ describe("the main volume at 0 mutes a player straight to the output, so an iPad
   }
 
   it("a direct player is muted at 0 and heard again above it, and its own track's mute is kept through both", async () => {
-    await film([line("a", 10, 14, 4)])
+    // (Stage 2: a player only for a take memory cannot hold — a part of a
+    // long webm; the page's context made, and asleep, before it is cued.)
+    getOutputContext()
+    ctx.state = "suspended"
+    await film([line("a", 10, 14, 4, { durationMs: 3 * 3600 * 1000, trimEndMs: 4000 }, "webm")], true)
     tickExternalDubs(10.05)
     await waitOut()
     const player = playersSounding()[0]

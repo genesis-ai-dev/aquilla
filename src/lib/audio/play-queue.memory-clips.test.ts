@@ -260,13 +260,14 @@ describe("short clips play from memory (AQU-2471)", () => {
     expect(playersSounding().map((p) => p.src)).toEqual(["http://stream.test/audio-tape-1700000000-take.webm"])
   })
 
-  it("a clip not in memory by its moment plays on a player — nothing goes silent", async () => {
+  it("a clip not in memory by its moment holds the film for it — no player, nothing silent (AQU-2501, stage 2)", async () => {
     decodeMode = "hang"
     await film([line("a", 10, 12, 2)])
     tickExternalDubs(10.05)
     await settle()
-    expect(onPlayers()).toEqual(["a"])
-    expect(playersSounding()).toHaveLength(1)
+    expect(onPlayers()).toEqual([])
+    expect(playersSounding()).toHaveLength(0)
+    expect(fromMemory()).toHaveLength(0)
   })
 
   it("…and so does one the browser will not decode", async () => {

@@ -432,32 +432,35 @@ describe("an audio context that is not running (review finding 9)", () => {
 
   // Safari keeps a context made outside a tap suspended; iOS reports one cut
   // off by a phone call (or the tab going away) as "interrupted".
+  // AQU-2501 (stage 2): "not ready" — the film is held for the clock; a take
+  // memory can hold is never given a player, nor started into silence.
   for (const state of ["suspended", "interrupted"]) {
-    it(`${state}: a take in memory plays on a player, so it is heard — and the context is asked to wake`, async () => {
+    it(`${state}: a take in memory holds the film until the context runs — no player, no silent start — and the context is asked to wake`, async () => {
       await film([line("a", 10, 12, 2)])
       ctx.state = state
       tickExternalDubs(10.05)
       await settle()
       expect(sourceFor("a")).toBeUndefined()
-      expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
-      expect(playersSounding()).toHaveLength(1)
+      expect(pool()).toEqual([])
+      expect(playersSounding()).toHaveLength(0)
       expect(ctx.resumes).toBeGreaterThan(0)
     })
   }
 
-  it("once it runs again, the next take plays from memory", async () => {
+  it("once it runs again, the take plays from memory", async () => {
     await film([line("a", 10, 12, 2), line("b", 20, 22, 2)])
     ctx.state = "suspended"
     tickExternalDubs(10.05)
     await settle()
-    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
+    expect(pool()).toEqual([])
     ctx.state = "running"
-    tickExternalDubs(20.05) // a scrub on to line b
+    await new Promise((r) => setTimeout(r, 100)) // the hold's beat sees it run
+    tickExternalDubs(10.1)
     await settle()
-    expect(pool()).toMatchObject([{ cellId: "b", memory: true }])
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
   })
 
-  it("a take paused in memory, resumed after the context was interrupted, carries on from its place on a player", async () => {
+  it("a take paused in memory, resumed after the context was interrupted, waits for it — then carries on from its place, from memory", async () => {
     await film([line("a", 10, 20, 4)])
     tickExternalDubs(10.05)
     await settle()
@@ -468,10 +471,14 @@ describe("an audio context that is not running (review finding 9)", () => {
     setExternalDubsPlaying(true)
     await settle()
     expect(sourcesFor("a")).toHaveLength(0)
-    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
-    const player = playersSounding()[0]
-    expect(player).toBeTruthy()
-    expect(player.currentTime).toBeCloseTo(1.05, 2)
+    expect(playersSounding()).toHaveLength(0)
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
+    ctx.state = "running"
+    await new Promise((r) => setTimeout(r, 100))
+    await settle()
+    const again = sourcesFor("a")
+    expect(again).toHaveLength(1)
+    expect(again[0].started!.offset).toBeCloseTo(1.05, 2) // it started 0.05 s in
   })
 })
 

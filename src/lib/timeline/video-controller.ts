@@ -24,6 +24,15 @@ export interface VideoController {
   seek: (sec: number) => void
   setRate: (rate: number) => void
   setVolume: (volume: number) => void
+  /**
+   * AQU-2501 (stage 2): HOLD the transport — the play queue asks while a take
+   * due over it is not ready ("Play never runs ahead of what it has to play").
+   * On: pause as for a readiness wait, keeping the intent to play, and say
+   * "loading" by the hold's one rule (hold-rules.ts). Off: carry on if the
+   * intent is still to play (`play`), or stay paused. A Pause meanwhile ends
+   * the hold and the intent, as it ends a readiness wait.
+   */
+  hold?: (on: boolean, play?: boolean) => void
 }
 
 let current: VideoController | null = null

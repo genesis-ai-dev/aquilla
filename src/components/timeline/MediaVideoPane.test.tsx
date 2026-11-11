@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import { HOLD_PATIENCE_MS } from "@/lib/audio/hold-rules"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -631,7 +632,7 @@ describe("MediaVideoPane", () => {
       try {
         const { play } = pressPlay({ readyState: 0 })
         expect(play).not.toHaveBeenCalled()
-        vi.advanceTimersByTime(4000)
+        vi.advanceTimersByTime(HOLD_PATIENCE_MS) // AQU-2501 (stage 2): the hold's one patience
         expect(play).toHaveBeenCalledTimes(1)
         expect(getVideoBuffering()).toBe(false)
       } finally {

@@ -19,13 +19,17 @@ import {
   pauseQueue,
   resumeQueue,
   seekQueueToTime,
+  setExternalDubsPlaying,
   setQueueAudibility,
   setQueueLayerTrackSlots,
   setQueueTargetSlots,
   setQueueTimingMode,
   skipForward,
+  startExternalDubs,
   startQueue,
+  stopExternalDubs,
   stopQueue,
+  tickExternalDubs,
   type PlayContext,
 } from "./play-queue"
 import { __resetMemoryClipsForTests } from "./memory-clips"
@@ -34,6 +38,7 @@ import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { __resetStartDelaysForTests } from "./player-start-delay"
 import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { playedProgramme } from "@/lib/timeline/programme"
+import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
 import type { CellData } from "@/hooks/useCells"
 
 // ── The network: one slow link, one download at a time ──────────────────────
@@ -601,6 +606,108 @@ describe("the audio clock asleep is a moment not ready (AQU-2501, stage 2)", () 
     expect(again).not.toBe(take)
     expect(again.started!.offset).toBeCloseTo(stoppedAt - take.started!.when, 6)
     expect(takeAt("ax", again.started!.when)).toBeCloseTo(again.started!.offset, 6)
+  })
+})
+
+// ── Following the source ────────────────────────────────────────────────────
+
+describe("following the source, the master holds — the source recording, or the film through its own controller (AQU-2501, stage 2)", () => {
+  // (A source recording's id is seeded with its file's.)
+  const SOURCE = "audio-f1-1690000000-src.mp3"
+  /** A section of the imported recording with its line's 2 s take. */
+  const section = (id: string, start: number, end: number): CellData => {
+    lengths.set(id, 2)
+    const takeId = `audio-${id}-1700000000-main.wav`
+    return {
+      id, fileId: "f1", original: "", translated: "", medium: "media", startTime: start, endTime: end,
+      selectedAudioId: takeId,
+      attachments: {
+        [takeId]: { type: "audio", url: `frontier-audio://${takeId}`, durationMs: 2000 },
+        [SOURCE]: { type: "audio", url: `frontier-audio://${SOURCE}` },
+      },
+    } as unknown as CellData
+  }
+  const master = () => FakeAudio.instances.find((a) => a.line === "f1")!
+  beforeEach(() => setQueueTimingMode("dubbing"))
+
+  it("a take not ready by its moment: the recording pauses a moment before it, says \"loading\" by the one rule, and plays on when it lands — the take then from memory on its moment, never a player", async () => {
+    net.never.add("s2")
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6)]), 0)
+    await settle()
+    await run(0.2)
+    expect(master().paused).toBe(false)
+    while (!master().paused && ctx.currentTime < 110) await run(0.01)
+    // Held a moment before s2's take, never past it.
+    const heldAt = master().currentTime
+    expect(heldAt).toBeLessThanOrEqual(3)
+    expect(heldAt).toBeGreaterThan(2.8)
+    await run(0.05)
+    expect(kind()).toBe("playing")
+    await run(HOLD_SAYS_LOADING_MS / 1000)
+    expect(kind()).toBe("loading")
+    expect(FakeAudio.instances.filter((a) => a.line === "s2")).toEqual([])
+    release("s2")
+    await settle()
+    await run(0.4)
+    expect(master().paused).toBe(false)
+    expect(kind()).toBe("playing")
+    const take = sourcesOf("s2")
+    expect(take).toHaveLength(1)
+    expect(take[0].started!.offset).toBeLessThan(0.02)
+    expect(FakeAudio.instances.filter((a) => a.line === "s2")).toEqual([])
+  })
+
+  it("…one that never comes: after the one patience the recording plays on without it, and the person is told which line", async () => {
+    net.never.add("s2")
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)
+    await settle()
+    while (!master().paused && ctx.currentTime < 110) await run(0.01)
+    await run(HOLD_PATIENCE_MS / 1000 + 0.2)
+    expect(said.skipped).toEqual(["line 2"])
+    expect(master().paused).toBe(false)
+    await run(4)
+    expect(sourcesOf("s3")).toHaveLength(1)
+  })
+
+  it("under a film: the film is held through its own controller's hold, and let go when the take lands", async () => {
+    const hold = vi.fn()
+    const controller: VideoController = { play() {}, pause() {}, isPaused: () => false, seek() {}, setRate() {}, setVolume() {}, hold }
+    setVideoController(controller)
+    try {
+      net.never.add("b")
+      const cells = [section("a", 10, 12), section("b", 13, 15)]
+      startExternalDubs(ctxFor(cells))
+      setExternalDubsPlaying(true)
+      tickExternalDubs(5) // the film plays from 5 s: the next takes are fetched and decoded
+      await run(0.1)
+      for (let t = 5.1; t < 10; t += 0.25) {
+        tickExternalDubs(t)
+        await run(0.25)
+      }
+      for (let t = 10; t < 12.85; t += 0.05) {
+        tickExternalDubs(t)
+        await run(0.05)
+      }
+      expect(hold).not.toHaveBeenCalled()
+      // Held a moment (the hand-over's lead) before b's take is due at 13 s.
+      for (let t = 12.85; t < 13.05; t += 0.01) {
+        tickExternalDubs(t)
+        await run(0.01)
+      }
+      expect(hold).toHaveBeenCalledWith(true)
+      expect(sourcesOf("b")).toEqual([])
+      release("b")
+      await settle()
+      await run(0.1)
+      expect(hold).toHaveBeenLastCalledWith(false, true)
+      tickExternalDubs(13.01)
+      await run(0.05)
+      expect(sourcesOf("b")).toHaveLength(1)
+      expect(FakeAudio.instances.filter((a) => a.line === "b")).toEqual([])
+    } finally {
+      stopExternalDubs()
+      clearVideoControllerIf(controller)
+    }
   })
 })
 

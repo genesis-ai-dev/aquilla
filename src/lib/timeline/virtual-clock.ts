@@ -341,13 +341,36 @@ export function getVirtualClockPlaying(): boolean {
  * register would keep playing underneath a take.
  */
 export const virtualClockController: VideoController = {
-  play: virtualClockPlay,
-  pause: virtualClockPause,
-  isPaused: () => !getVirtualClockPlaying(),
+  play: () => {
+    held = false
+    virtualClockPlay()
+  },
+  pause: () => {
+    held = false
+    virtualClockPause()
+  },
+  // Held for the queue it is still playing, as far as the bar is concerned.
+  isPaused: () => !held && !getVirtualClockPlaying(),
   seek: virtualClockSeek,
   setRate: setVirtualClockRate,
   setVolume: setVirtualClockVolume,
+  // AQU-2501 (stage 2): the play queue's hold — the clock stops, the intent
+  // to play kept; it carries on when the hold is over, unless paused since.
+  hold: (on, play = true) => {
+    if (on) {
+      if (!getVirtualClockPlaying()) return
+      held = true
+      virtualClockPause()
+      return
+    }
+    if (!held) return
+    held = false
+    if (play) virtualClockPlay()
+  },
 }
+
+/** AQU-2501 (stage 2): stopped for the queue's hold, the intent kept. */
+let held = false
 
 export function useVirtualClockSec(): number | null {
   return useSyncExternalStore(subscribe, getVirtualClockSec, () => null)

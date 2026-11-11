@@ -40,6 +40,7 @@ import {
   useVideoSoundingCellId,
 } from "@/lib/timeline/video-clock"
 import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
+import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "@/lib/audio/hold-rules"
 import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
 import { youTubeVideoId } from "@/lib/video/youtube"
 import { YouTubePicture } from "./YouTubePicture"
@@ -96,7 +97,7 @@ const VIDEO_READY_STATE = 3
 /** How long to wait for the picture before starting it anyway. Long enough for
  *  an ordinary seek into an unbuffered range over a slow link, short enough
  *  that a stream which will never report ready is not a dead button. */
-const VIDEO_READY_TIMEOUT_MS = 4000
+const VIDEO_READY_TIMEOUT_MS = HOLD_PATIENCE_MS
 
 /** The stall watchdog's grace, its ladder and its arithmetic all live in
  *  `./video-stall`; only the sampling interval is needed here. */
@@ -507,6 +508,10 @@ export function MediaVideoPane({
    * a different decoder. Then stop, and offer the click that does work.
    */
   const stallRef = useRef<StallState>(IDLE_STALL_STATE)
+  /** AQU-2501 (stage 2): paused for the play queue's hold, the intent to play
+   *  kept (`VideoController.hold`); and the timer for its "loading". */
+  const heldRef = useRef(false)
+  const holdLoadingRef = useRef<number | null>(null)
   /** Where to put the picture back after a reload or a rebuild. */
   const resumeAtRef = useRef<number | null>(null)
   /** Props reached from inside the interval, which must not re-arm on every
@@ -533,8 +538,8 @@ export function MediaVideoPane({
       const step = stallStep(stallRef.current, {
         sec: video.currentTime,
         // What the TRANSPORT wants. The element's own flag is the thing that
-        // lies here.
-        wantPlay: wantPlayRef.current,
+        // lies here. (Held for the queue: paused on purpose, not stalled.)
+        wantPlay: wantPlayRef.current && !heldRef.current,
         paused: video.paused,
         ended: video.ended,
         seeking: video.seeking,
@@ -881,12 +886,39 @@ export function MediaVideoPane({
       pause: () => {
         wantPlayRef.current = false
         stallRef.current = IDLE_STALL_STATE
+        // AQU-2501 (stage 2): …and a hold the queue asked for, likewise.
+        heldRef.current = false
+        if (holdLoadingRef.current != null) window.clearTimeout(holdLoadingRef.current)
+        holdLoadingRef.current = null
         // Also abandons a readiness wait: a press during the spinner has to
         // mean "stop waiting", or the only way out of it is to sit through it.
         cancelPendingPlay()
         videoRef.current?.pause()
       },
-      isPaused: () => videoRef.current?.paused ?? true,
+      // Held for the queue it is still playing, as far as the bar is concerned.
+      isPaused: () => (heldRef.current ? !wantPlayRef.current : (videoRef.current?.paused ?? true)),
+      // AQU-2501 (stage 2): the queue's hold — a readiness wait it asks for.
+      hold: (on, play = true) => {
+        const video = videoRef.current
+        if (!video) return
+        if (on) {
+          if (!wantPlayRef.current || heldRef.current) return
+          heldRef.current = true
+          cancelPendingPlay()
+          video.pause()
+          holdLoadingRef.current = window.setTimeout(() => {
+            holdLoadingRef.current = null
+            if (heldRef.current) setVideoBuffering(true)
+          }, HOLD_SAYS_LOADING_MS)
+          return
+        }
+        if (!heldRef.current) return
+        heldRef.current = false
+        if (holdLoadingRef.current != null) window.clearTimeout(holdLoadingRef.current)
+        holdLoadingRef.current = null
+        setVideoBuffering(false)
+        if (play && wantPlayRef.current) requestPlayWhenReady(video)
+      },
       seek: (sec) => {
         const video = videoRef.current
         if (!video) return

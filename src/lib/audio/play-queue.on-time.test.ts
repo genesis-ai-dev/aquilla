@@ -1522,3 +1522,54 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 6, 6), offset: 0 })
   })
 })
+
+describe("review 2, finding 11: a tab in the background, its timers held to once a second (AQU-2501)", () => {
+  /** The audio clock and the players run on; the page's timers fire once a second, in a burst. */
+  async function runThrottled(sec: number): Promise<void> {
+    const steps = Math.round(sec * 1000)
+    for (let i = 0; i < steps; i++) {
+      ctx.currentTime += 0.001
+      for (const a of [...FakeAudio.instances]) a.pump()
+      for (const x of [...StubSource.all]) x.pump(ctx.currentTime)
+      await Promise.resolve()
+      await Promise.resolve()
+      if ((i + 1) % 1000 === 0) await vi.advanceTimersByTimeAsync(1000)
+    }
+  }
+
+  // It used to take a take under an imported recording up to a second late:
+  // the take waited for its original, and only a timer let it go.
+  it("lines from memory under an original with gaps: every take and every original on its moment, and the run plays to its end", async () => {
+    const windows = [0, 2.5, 5, 7.5, 10, 12.5, 15]
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(1)
+    await runThrottled(16)
+    const z = zeroAt()
+    for (const [i, c] of cells.entries()) {
+      const m = memStart(c.id)
+      const takeAt = m ? m.when - m.offset : heardAt(c.id)! // line 1: on a player at Play
+      expect(Math.abs(takeAt - z - placeOf(cells, c.id))).toBeLessThanOrEqual(0.002)
+      expect(Math.abs(originalHeardAt(windows[i])! - z - placeOf(cells, c.id))).toBeLessThanOrEqual(0.002)
+    }
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  // Started at the first event after its moment (a player's own time updates,
+  // four a second, are not held back): a moment late at worst, never over the
+  // take before, never skipped, and the freeze rule (2 s) is never tripped.
+  it("lines on players: none skipped, none over the one before, none more than a quarter second late, and the run plays to its end", async () => {
+    const ids = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 2, { player: true }))), 0)
+    await settle()
+    await run(1)
+    await runThrottled(18)
+    const spans = playerSpans(ids)
+    expect(spans.map((x) => x.line)).toEqual(ids)
+    expect(FakeAudio.starts.every((x) => x.pos < 0.01)).toBe(true)
+    expect(worstOverlapMs(spans)).toBeLessThanOrEqual(20)
+    for (let i = 1; i < spans.length; i++) expect(spans[i].from - spans[i - 1].to).toBeLessThanOrEqual(0.25)
+    expect(getQueueState().kind).toBe("idle")
+  })
+})

@@ -1007,8 +1007,10 @@ export const editor = defineNamespace({
     "editor.showLine.overNumbered": "Nothing moves. Its take plays over line {number}'s.",
     "editor.showLine.marker": "Nothing moves. It shows as a marker between the lines.",
     "editor.showLine.narrows": "{line} gets {seconds} s less room. Nothing else moves.",
-    "editor.showLine.trimsEnd": "{line} is trimmed to end where it starts.",
-    "editor.showLine.trimsStart": "{line} is trimmed to start where it ends.",
+    "editor.showLine.trimsEnd": "{line} is trimmed to end where {returning} starts.",
+    "editor.showLine.trimsEndNumbered": "{line} is trimmed to end where line {number} starts.",
+    "editor.showLine.trimsStart": "{line} is trimmed to start where {returning} ends.",
+    "editor.showLine.trimsStartNumbered": "{line} is trimmed to start where line {number} ends.",
     "editor.showLine.trimsBoth": "The lines across its time are trimmed to make room for it.",
     "editor.showLine.shorter": "It comes back shorter: {seconds} s instead of {oldSeconds} s.",
     "editor.showLine.comesBackOver": "It comes back over {line}.",
@@ -7869,16 +7871,34 @@ export const editor = defineNamespace({
       },
       "editor.showLine.trimsEnd": {
         description:
-          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what giving it its old time back does: this line, which now runs into its time, is shortened to end where the returning line starts.",
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what giving it its old time back does: the first line named, which now runs into the returning line's time, is shortened to end where the returning line starts. Both lines are named, so no 'it' can be misread.",
         placeholders: {
-          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          line: "The name of the line that is shortened: its reference ('Genesis 1:2'), its label, or 'Line 12'. It starts the sentence.",
+          returning: "The name of the line being brought back (the one in the title): its reference ('Genesis 1:3') or its label.",
+        },
+      },
+      "editor.showLine.trimsEndNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, when the line being brought back is known by its number.",
+        placeholders: {
+          line: "The name of the line that is shortened: its reference ('Genesis 1:2'), its label, or 'Line 12'. It starts the sentence.",
+          number: "The number, in the text table, of the line being brought back (the one in the title), e.g. '3'.",
         },
       },
       "editor.showLine.trimsStart": {
         description:
-          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line after it: shortened to start where the returning line ends.",
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line after it: the first line named is shortened to start where the returning line ends. Both lines are named, so no 'it' can be misread.",
         placeholders: {
-          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          line: "The name of the line that is shortened: its reference ('Genesis 1:4'), its label, or 'Line 12'. It starts the sentence.",
+          returning: "The name of the line being brought back (the one in the title): its reference ('Genesis 1:3') or its label.",
+        },
+      },
+      "editor.showLine.trimsStartNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, when the line being brought back is known by its number.",
+        placeholders: {
+          line: "The name of the line that is shortened: its reference ('Genesis 1:4'), its label, or 'Line 12'. It starts the sentence.",
+          number: "The number, in the text table, of the line being brought back (the one in the title), e.g. '3'.",
         },
       },
       "editor.showLine.trimsBoth": {

@@ -98,7 +98,7 @@ describe("following the source (drawing 4)", () => {
     const { onShow } = open(planShowLine({ cellId: "3", timing: "dubbing", lines: stretched }))
     expect(screen.getByTestId("show-line-why")).toHaveTextContent("Line 2 now runs across its time.")
     expect(screen.getByTestId("show-line-choice-oldTime")).toHaveTextContent("Give it its old time back")
-    expect(says("oldTime")).toBe("Line 2 is trimmed to end where it starts.")
+    expect(says("oldTime")).toBe("Line 2 is trimmed to end where line 3 starts.")
     expect(screen.getByTestId("show-line-choice-fit")).toHaveTextContent("Fit it into the space that's left")
     expect(says("fit")).toBe("It comes back shorter: 2.0 s instead of 3.5 s.")
     fireEvent.click(screen.getByTestId("show-line-confirm"))
@@ -125,6 +125,22 @@ describe("a line known by its name", () => {
     expect(screen.getByText("Show Ruth 1:3 again")).toBeInTheDocument()
     expect(says("makeRoom")).toBe("Ruth 1:4 and Ruth 1:5 move 4.0 s later.")
     expect(says("withoutRoom")).toBe("Nothing moves. Its take plays over Ruth 1:4's.")
+  })
+
+  // Fifth review (Nov 10): "Line 2 is trimmed to end where it starts" could
+  // be read as line 2's own start. The line brought back is named instead.
+  it("a trimmed line and the line brought back are both named", () => {
+    const plan = planShowLine({ cellId: "3", timing: "dubbing", lines: stretched })
+    if (plan.kind === "show") throw new Error("no window")
+    const named = (id: string): ShowLineName => ({ text: `Ruth 1:${id}` })
+    render(<ShowLineDialog plan={plan} name={named("3")} nameOf={named} onShow={vi.fn()} onCancel={vi.fn()} />)
+    expect(says("oldTime")).toBe("Ruth 1:2 is trimmed to end where Ruth 1:3 starts.")
+  })
+
+  it("a later line trimmed to start where the line brought back ends: both named, by number too", () => {
+    const later = [cue("1", 0, 4), cue("2", 4.5, 8), cue("3", 8.5, 12, { hidden: true }), cue("4", 11, 16), cue("5", 16.5, 20)]
+    open(planShowLine({ cellId: "3", timing: "dubbing", lines: later }))
+    expect(says("oldTime")).toBe("Line 4 is trimmed to start where line 3 ends.")
   })
 })
 
@@ -257,7 +273,7 @@ describe("one way to bring it back: the confirmation", () => {
 
   it("following the source, Give it its old time back the one way (only the neighbour may be retimed)", () => {
     const { onShow } = confirmOf(planShowLine({ cellId: "3", timing: "dubbing", lines: stretched, mayRetime: (id) => id !== "3" }))
-    expect(why()).toBe("It comes back at its own time. Line 2 is trimmed to end where it starts.")
+    expect(why()).toBe("It comes back at its own time. Line 2 is trimmed to end where line 3 starts.")
     fireEvent.click(screen.getByTestId("show-line-confirm"))
     expect(onShow).toHaveBeenCalledWith("oldTime")
   })

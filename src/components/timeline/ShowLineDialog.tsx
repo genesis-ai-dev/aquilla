@@ -62,12 +62,13 @@ function full(t: T, n: ShowLineName): string {
   return isNumber(n) ? t("editor.row.lineAria", { number: n.number }) : n.text
 }
 
-/** One short line: what a choice does. */
+/** One short line: what a choice does. `returning` is the line being brought back. */
 export function consequenceText(
   t: T,
   seconds: (sec: number) => string,
   c: ShowConsequence,
   nameOf: (cellId: string) => ShowLineName,
+  returning: ShowLineName,
 ): string {
   switch (c.kind) {
     case "moves": {
@@ -107,10 +108,15 @@ export function consequenceText(
       return t("editor.showLine.marker")
     case "narrows":
       return t("editor.showLine.narrows", { line: full(t, nameOf(c.cellId)), seconds: seconds(c.bySec) })
-    case "trims":
-      if (c.cellIds.length === 1 && c.side === "end") return t("editor.showLine.trimsEnd", { line: full(t, nameOf(c.cellIds[0])) })
-      if (c.cellIds.length === 1 && c.side === "start") return t("editor.showLine.trimsStart", { line: full(t, nameOf(c.cellIds[0])) })
-      return t("editor.showLine.trimsBoth")
+    case "trims": {
+      if (c.cellIds.length !== 1 || c.side === "both") return t("editor.showLine.trimsBoth")
+      // Fifth review (Nov 10): both lines named, so no "it" can be misread.
+      const line = full(t, nameOf(c.cellIds[0]))
+      const end = c.side === "end"
+      return isNumber(returning)
+        ? t(end ? "editor.showLine.trimsEndNumbered" : "editor.showLine.trimsStartNumbered", { line, number: returning.number })
+        : t(end ? "editor.showLine.trimsEnd" : "editor.showLine.trimsStart", { line, returning: returning.text })
+    }
     case "shorter":
       return t("editor.showLine.shorter", { seconds: seconds(c.toSec), oldSeconds: seconds(c.fromSec) })
   }
@@ -212,7 +218,7 @@ export function ShowLineDialog({ plan, name, nameOf, changed = false, initialCho
     const n = nameOf(plan.cellId)
     why = isNumber(n) ? t("editor.showLine.comesBackOverNumbered", { number: n.number }) : t("editor.showLine.comesBackOver", { line: n.text })
   } else if (only) {
-    why = [comesBackText(t, only.id), consequenceText(t, seconds, only.consequence, nameOf)].filter(Boolean).join(" ")
+    why = [comesBackText(t, only.id), consequenceText(t, seconds, only.consequence, nameOf, name)].filter(Boolean).join(" ")
   } else if (plan.reason.kind === "closedUp") {
     why = t("editor.showLine.closedUp")
   } else {
@@ -238,7 +244,7 @@ export function ShowLineDialog({ plan, name, nameOf, changed = false, initialCho
                 choice={choice}
                 selected={pick === choice.id}
                 recorded={plan.recorded}
-                says={consequenceText(t, seconds, choice.consequence, nameOf)}
+                says={consequenceText(t, seconds, choice.consequence, nameOf, name)}
               />
             ))}
           </RadioGroup>

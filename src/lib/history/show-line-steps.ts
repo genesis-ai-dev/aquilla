@@ -21,12 +21,14 @@
  * so the outbox sends them ahead of it, in the same flush, and another device
  * never draws the line back with no room arranged for it.
  *
- * A REFUSED SHOW TAKES ITS WRITES BACK (review, Nov 10, finding 9). If the
- * server refuses the Show after the writes have landed (the person's role
- * changed, the source was locked), the writes are put back — or the next line
- * would be left pulled over the line before it, saved, for good — and the
- * person is told the line could not be shown and nothing around it was
- * changed.
+ * A REFUSED SHOW OR HIDE CHANGES NOTHING AROUND THE LINE (review, Nov 10,
+ * finding 9; second review, finding 4), whichever path asked for it: the
+ * first Show, a Redo, an Undo of a Hide or of a Show. If the server refuses
+ * it (the person's role changed, the source was locked), what was written
+ * with it is put back — or the next line would be left pulled over the line
+ * before it, saved, for good — and the step is skipped. One place does that
+ * for every path, `changeWithWrites`, which the workspace's one hide runs
+ * every change through.
  *
  * Undo of Hide never opens the window (DECISIONS 7): the row step handler
  * shows the line directly.
@@ -41,6 +43,35 @@ import type { ShowLineWrites, ShowTakeMove } from "@/lib/timeline/show-line"
 const DONE: StepOutcome = { kind: "done" }
 const GONE: StepOutcome = { kind: "skipped", reason: "gone" }
 const CHANGED: StepOutcome = { kind: "skipped", reason: "changed" }
+const REFUSED: StepOutcome = { kind: "skipped", reason: "notAllowed" }
+
+/**
+ * What is written with a Show or a Hide: a Hide's reset of the next line
+ * (DECISIONS 9), a Show's choice, the places an Undo or Redo puts back.
+ * `write` is started before the change, so it is queued ahead of it (absent:
+ * the caller wrote it already); `putBack` undoes it.
+ */
+export interface WrittenWith {
+  write?(): Promise<unknown>
+  putBack(): Promise<unknown>
+}
+
+/**
+ * A Show or a Hide with what is written with it: the writes first, then the
+ * change; if the change is refused, every write is put back once it has
+ * landed. A refused Show or Hide changes nothing around the line.
+ */
+export async function changeWithWrites(
+  change: () => Promise<boolean>,
+  writes: readonly (WrittenWith | undefined)[],
+): Promise<boolean> {
+  const all = writes.filter((w): w is WrittenWith => w != null)
+  const writing = Promise.all(all.map((w) => w.write?.()))
+  const ok = await change().catch(() => false)
+  await writing.catch(() => undefined)
+  if (!ok) await Promise.all(all.map((w) => w.putBack())).catch(() => undefined)
+  return ok
+}
 
 /** One `row.showWith` step: the Show and everything written with it. */
 export interface ShowStepData {
@@ -69,9 +100,10 @@ export interface ShowLineStepContext {
   /**
    * Show or hide the line, through the workspace's one hide — which puts the
    * next line back on its own start when it came in over this one
-   * (DECISIONS 9). Resolves whether it took, and the places that reset moved.
+   * (DECISIONS 9) — with `writtenWith` (`changeWithWrites`: put back if it is
+   * refused). Resolves whether it took, and the places that reset moved.
    */
-  setHidden(cellId: string, hidden: boolean): Promise<{ ok: boolean; heals: TakePlaceData[] }>
+  setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith): Promise<{ ok: boolean; heals: TakePlaceData[] }>
   /** Tell the person the line could not be shown, and nothing around it changed. */
   refused?(): void
 }
@@ -138,6 +170,32 @@ export async function putBackPlaces(
   await Promise.all((heals ?? []).filter((h) => placeIsAt(ctx, h, "after")).map((h) => ctx.applyPlace(h.cellId, h.audioId, placeOf(h, "before"))))
 }
 
+const reversed = (p: TakePlaceData): TakePlaceData => ({
+  ...p,
+  before: p.after,
+  after: p.before,
+  recordingsBefore: p.recordingsAfter,
+  recordingsAfter: p.recordingsBefore,
+})
+
+/** A Show putting back places its line's Hide reset moved (`putBackPlaces`),
+ *  as written with the Show: if it is refused, the ones it moved go back
+ *  where the reset put them. */
+export function placesPutBack(
+  ctx: Pick<ShowLineStepContext, "readTake" | "applyPlace">,
+  heals: readonly TakePlaceData[] | undefined,
+): WrittenWith | undefined {
+  if (!heals?.length) return undefined
+  let moved: TakePlaceData[] = []
+  return {
+    write: () => {
+      moved = heals.filter((h) => placeIsAt(ctx, h, "after"))
+      return putBackPlaces(ctx, moved)
+    },
+    putBack: () => putBackPlaces(ctx, moved.map(reversed)),
+  }
+}
+
 export async function showLineWithWrites(
   ctx: ShowLineStepContext,
   args: { cellId: string; writes: ShowLineWrites; fileId: string | null; fileName?: string | null },
@@ -161,20 +219,13 @@ export async function showLineWithWrites(
     undefined,
     { pending: done },
   )
-  // The writes first, then the Show, so they are queued ahead of it.
-  const writing = writeParts(ctx, d, "after")
-  const showing = ctx.setHidden(cellId, false).then((r) => r.ok, () => false)
-  let ok = false
-  try {
-    ;[, ok] = await Promise.all([writing, showing])
-  } catch {
-    ok = false
-  }
-  if (!ok) {
-    // Finding 9: the line stays hidden, so nothing may stay arranged for it.
-    await writeParts(ctx, d, "before").catch(() => undefined)
-    ctx.refused?.()
-  }
+  // The writes first, then the Show, so they are queued ahead of it; refused,
+  // the line stays hidden and nothing stays arranged for it (finding 9).
+  const ok = await ctx.setHidden(cellId, false, {
+    write: () => writeParts(ctx, d, "after"),
+    putBack: () => writeParts(ctx, d, "before"),
+  }).then((r) => r.ok, () => false)
+  if (!ok) ctx.refused?.()
   settle(ok)
   return ok
 }
@@ -186,8 +237,10 @@ export function showLineStepHandlers(ctx: ShowLineStepContext): Record<string, S
         const hidden = ctx.readHidden(d.cellId)
         if (hidden == null) return GONE
         if (hidden || !partsAt(ctx, d, "after")) return CHANGED
+        // Written before the hide, which plans its reset from where they are.
         await writeParts(ctx, d, "before")
-        const hid = await ctx.setHidden(d.cellId, true)
+        const hid = await ctx.setHidden(d.cellId, true, { putBack: () => writeParts(ctx, d, "after") })
+        if (!hid.ok) return REFUSED
         d.heals = hid.heals.length > 0 ? hid.heals : undefined
         return DONE
       },
@@ -195,10 +248,16 @@ export function showLineStepHandlers(ctx: ShowLineStepContext): Record<string, S
         const hidden = ctx.readHidden(d.cellId)
         if (hidden == null) return GONE
         if (!hidden || !partsAt(ctx, d, "before")) return CHANGED
-        await ctx.setHidden(d.cellId, false)
-        await putBackPlaces(ctx, d.heals)
+        const back = placesPutBack(ctx, d.heals)
+        const shown = await ctx.setHidden(d.cellId, false, {
+          write: () => Promise.all([back?.write?.(), writeParts(ctx, d, "after")]),
+          putBack: async () => {
+            await writeParts(ctx, d, "before")
+            await back?.putBack()
+          },
+        })
+        if (!shown.ok) return REFUSED
         d.heals = undefined
-        await writeParts(ctx, d, "after")
         return DONE
       },
     } as StepHandler<never>,

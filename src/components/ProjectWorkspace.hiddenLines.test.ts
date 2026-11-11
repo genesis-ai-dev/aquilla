@@ -92,9 +92,12 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   it("every hide puts the next line back on its own start, in either timing", () => {
     const apply = bodyOf("const applyCellHidden = useCallback(")
     expect(apply).toContain("const heals = hidden ? (opts?.heals ?? hideResetsRef.current.plan(cellId)) : []")
-    expect(apply).toContain('const resetting = hideResetsRef.current.apply(heals, "after")')
-    // A refused hide puts them back.
-    expect(apply).toContain('void hideResetsRef.current.apply(heals, "before")')
+    expect(apply).toContain('{ write: () => hideResetsRef.current.apply(heals, "after"), putBack: () => hideResetsRef.current.apply(heals, "before") }')
+    // Second review (Nov 10), finding 4: a refused Show or Hide puts back the
+    // reset and whatever the caller wrote with it — the one rule, tested in
+    // lib/history/show-line-steps.test.ts with the real step handlers.
+    expect(apply).toContain("}, [reset, opts?.writtenWith])")
+    expect(apply).toContain("const ok = await changeWithWrites(async () => {")
     const plan = squash(source.slice(source.indexOf("hideResetsRef.current = {"), source.indexOf("requestShowCellRef.current = (cellId, opts) => {")))
     expect(plan).not.toContain("timingMode")
     expect(plan).toContain("hideLineResets({")
@@ -104,8 +107,10 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     const hide = bodyOf("const handleSetCellHidden = useCallback(")
     expect(hide).toContain("const heals = hidden ? hideResetsRef.current.plan(cellId) : []")
     expect(hide).toContain("data: { cellId, hidden, ...(heals.length > 0 ? { heals } : {}) },")
-    has("setHidden: async (cellId, hidden) => { const heals = hidden ? hideResetsRef.current.plan(cellId) : [] await applyCellHidden(cellId, hidden, { heals }) return { heals } },")
-    has("putBackPlaces: (heals) => putBackPlaces({ readTake: readAtt, applyPlace: applyTakePlace }, heals),")
+    // Every step's Show or Hide is one function, for both kinds of step.
+    has("const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith) => { const heals = hidden ? hideResetsRef.current.plan(id) : [] const ok = await applyCellHidden(id, hidden, { heals, writtenWith }) return { ok, heals } }")
+    has("setHidden: setLineHidden, putBack: (heals) => placesPutBack({ readTake: readAtt, applyPlace: applyTakePlace }, heals),")
+    has("setHidden: setLineHidden, refused:")
   })
 
   it("a Show with writes is one all-or-nothing step, and a refused one says so", () => {
@@ -157,7 +162,7 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   })
 
   it("Undo of Hide never opens the window (DECISIONS 7): the row step shows the line directly", () => {
-    has("setHidden: async (cellId, hidden) => { const heals = hidden ? hideResetsRef.current.plan(cellId) : [] await applyCellHidden(cellId, hidden, { heals }) return { heals } },")
+    has("setHidden: setLineHidden, putBack:")
     const rowSteps = bodyOf("      ...rowStepHandlers({")
     expect(rowSteps).not.toContain("requestShowCell")
   })

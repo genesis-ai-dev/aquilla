@@ -13,11 +13,13 @@
  * undo restores it, so its id never changes.
  */
 import type { StepHandler, StepOutcome } from "./history"
+import type { WrittenWith } from "./show-line-steps"
 import type { TakePlaceData } from "./take-steps"
 
 const DONE: StepOutcome = { kind: "done" }
 const GONE: StepOutcome = { kind: "skipped", reason: "gone" }
 const CHANGED: StepOutcome = { kind: "skipped", reason: "changed" }
+const REFUSED: StepOutcome = { kind: "skipped", reason: "notAllowed" }
 
 export interface RowTiming { startMs: number; endMs: number }
 
@@ -52,11 +54,13 @@ export interface RowRemoveData {
 export interface RowStepContext {
   readRow(cellId: string): RowState | null
   retime(cellId: string, mode: "text" | "media", timing: RowTiming): Promise<void>
-  /** Show or hide the row. A hide (DECISIONS 9) may put the next line back
-   *  on its own start, and says which places it moved. */
-  setHidden(cellId: string, hidden: boolean): Promise<void | { heals?: TakePlaceData[] }>
-  /** AQU-2503: put back places a hide moved, each only while still where it put it. */
-  putBackPlaces?(heals: readonly TakePlaceData[]): Promise<void>
+  /** Show or hide the row, with `writtenWith` (put back if it is refused).
+   *  A hide (DECISIONS 9) may put the next line back on its own start, and
+   *  says which places it moved. Resolves whether it took. */
+  setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith): Promise<{ ok: boolean; heals?: TakePlaceData[] }>
+  /** AQU-2503: a Show putting back places a hide moved, each only while
+   *  still where it put it (show-line-steps `placesPutBack`). */
+  putBack?(heals: readonly TakePlaceData[] | undefined): WrittenWith | undefined
   /** Remove a row (no confirmation — the user already confirmed once).
    *  Resolves false when it was refused, else the row the removal re-pointed. */
   remove(cellId: string): Promise<false | { successor: RowRemoveData["successor"] }>
@@ -81,14 +85,11 @@ export function rowStepHandlers(ctx: RowStepContext): Record<string, StepHandler
     if (!row) return GONE
     if (row.hidden !== from) return CHANGED
     const hiding = !from
-    const result = await ctx.setHidden(d.cellId, hiding)
-    if (hiding) {
-      const heals = result?.heals ?? []
-      d.heals = heals.length > 0 ? heals : undefined
-    } else if (d.heals?.length) {
-      await ctx.putBackPlaces?.(d.heals)
-      d.heals = undefined
-    }
+    // A Show puts back what the hide moved, with it: refused, nothing moves.
+    const result = await ctx.setHidden(d.cellId, hiding, hiding ? undefined : ctx.putBack?.(d.heals))
+    if (!result.ok) return REFUSED
+    const heals = hiding ? (result.heals ?? []) : []
+    d.heals = heals.length > 0 ? heals : undefined
     return DONE
   }
   const restoreRow = async (d: RowRemoveData | RowAddData): Promise<StepOutcome> => {

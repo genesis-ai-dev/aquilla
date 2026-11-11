@@ -14,7 +14,7 @@ describe("rows", () => {
     const ctx: RowStepContext = {
       readRow: (id) => state[id] ?? null,
       retime: vi.fn(async (id, _m, timing) => { state[id] = { ...state[id], timing } }),
-      setHidden: vi.fn(async (id, hidden) => { state[id] = { ...state[id], hidden } }),
+      setHidden: vi.fn(async (id, hidden) => { state[id] = { ...state[id], hidden }; return { ok: true } }),
       remove: vi.fn(async (id) => {
         delete state[id]
         return { successor: { cellId: "next", anchorAfter: "prev" } }

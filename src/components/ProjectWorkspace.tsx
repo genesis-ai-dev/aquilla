@@ -476,7 +476,7 @@ import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
 import { confirmShowPlan, hideLineResets, planShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
-import { placeChangeOf, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext } from "@/lib/history/show-line-steps"
+import { changeWithWrites, placeChangeOf, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
 import { ImportAudioVttDialog } from "./timeline/ImportAudioVttDialog"
@@ -3872,7 +3872,7 @@ export function ProjectWorkspace() {
     apply(heals: readonly TakePlaceData[], side: "before" | "after"): Promise<unknown>
   }>({ plan: () => [], apply: async () => undefined })
   const applyCellHidden = useCallback(
-    async (cellId: string, hidden: boolean, opts?: { heals?: TakePlaceData[] }): Promise<boolean> => {
+    async (cellId: string, hidden: boolean, opts?: { heals?: TakePlaceData[]; writtenWith?: WrittenWith }): Promise<boolean> => {
       if (!project?.id || !activeFileId) return false
       // AQU-2503 (DECISIONS 9): every hide — "Hide cell", an Undo of a Show, a
       // Redo of a Hide, the extension API, in either timing — puts the next
@@ -3883,52 +3883,57 @@ export function ProjectWorkspace() {
       // Null ⇒ no source row to park. Nothing was done, so there is nothing to
       // say and nothing to roll back.
       if (previous === null) return false
-      const resetting = hideResetsRef.current.apply(heals, "after")
+      const reset: WrittenWith | undefined = heals.length > 0
+        ? { write: () => hideResetsRef.current.apply(heals, "after"), putBack: () => hideResetsRef.current.apply(heals, "before") }
+        : undefined
       const restore = () => {
         cellStore.applyOptimisticCellHidden(cellId, previous)
-        // …and a refused hide leaves the next line where it was.
-        void hideResetsRef.current.apply(heals, "before")
         revalidateCells()
       }
-      try {
-        await emitSourceCellVisibilitySet({
-          projectId: project.id,
-          fileId: activeFileId,
-          cellId,
-          hidden,
-          author: currentUsername,
-        })
-      } catch (err) {
-        // `enqueueEvent` mirrors the role floor and throws BEFORE writing, so
-        // nothing is queued and no flush callback can fire. Without this the row
-        // would stay parked on screen behind a freshness floor no refetch can
-        // clear, with no message — see the same note in handleRemoveLine.
-        console.error("[handleSetCellHidden] refused before enqueue:", err)
-        restore()
-        toast.add({
-          type: "error",
-          title: hidden
-            ? t("editor.hideCell.failedToast")
-            : t("editor.showCell.failedToast"),
-        })
-        return false
-      }
-      let refused = false
-      await flushOutboxBatch({
-        getTokenForFile: getTokenForProjectFile,
-        onRejected: () => {
-          refused = true
+      // …and a refused Show or Hide changes nothing around the line: that
+      // reset, and whatever the caller writes with it (a Show's choice, what
+      // an Undo or Redo puts back), are put back (second review, finding 4).
+      const ok = await changeWithWrites(async () => {
+        try {
+          await emitSourceCellVisibilitySet({
+            projectId: project.id,
+            fileId: activeFileId,
+            cellId,
+            hidden,
+            author: currentUsername,
+          })
+        } catch (err) {
+          // `enqueueEvent` mirrors the role floor and throws BEFORE writing, so
+          // nothing is queued and no flush callback can fire. Without this the row
+          // would stay parked on screen behind a freshness floor no refetch can
+          // clear, with no message — see the same note in handleRemoveLine.
+          console.error("[handleSetCellHidden] refused before enqueue:", err)
           restore()
-        },
-        onForbidden: () => {
-          refused = true
-          restore()
-          toast.add({ type: "error", title: t("editor.hideCell.forbiddenToast") })
-        },
-      })
-      await resetting
+          toast.add({
+            type: "error",
+            title: hidden
+              ? t("editor.hideCell.failedToast")
+              : t("editor.showCell.failedToast"),
+          })
+          return false
+        }
+        let refused = false
+        await flushOutboxBatch({
+          getTokenForFile: getTokenForProjectFile,
+          onRejected: () => {
+            refused = true
+            restore()
+          },
+          onForbidden: () => {
+            refused = true
+            restore()
+            toast.add({ type: "error", title: t("editor.hideCell.forbiddenToast") })
+          },
+        })
+        return !refused
+      }, [reset, opts?.writtenWith])
       revalidateCells()
-      return !refused
+      return ok
     },
     [project?.id, activeFileId, currentUsername, cellStore, getTokenForProjectFile, revalidateCells, toast, t],
   )
@@ -15798,6 +15803,15 @@ export function ProjectWorkspace() {
   // AQU-2503: what a Show with writes reads and writes (lib/history/
   // show-line-steps) — the same writes the timeline and Undo use, the hide
   // with DECISIONS 9's reset.
+  //
+  // The one Show or Hide every step makes (an Undo or Redo of a Hide or a
+  // Show, the window's choices): the workspace's one hide, with what the step
+  // writes with it — put back if it is refused (second review, finding 4).
+  const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith) => {
+    const heals = hidden ? hideResetsRef.current.plan(id) : []
+    const ok = await applyCellHidden(id, hidden, { heals, writtenWith })
+    return { ok, heals }
+  }
   const showLineStepContext = (): ShowLineStepContext => ({
     readHidden: (id) => {
       const cell = getActiveCell(id)
@@ -15810,11 +15824,7 @@ export function ProjectWorkspace() {
     applyRooms: applyLineRooms,
     applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
     applyRetime: (id, startSec, endSec) => applyRetimeSubtitle(id, startSec, endSec),
-    setHidden: async (id, hidden) => {
-      const heals = hidden ? hideResetsRef.current.plan(id) : []
-      const ok = await applyCellHidden(id, hidden, { heals })
-      return { ok, heals }
-    },
+    setHidden: setLineHidden,
     refused: () => toast.add({ type: "error", title: t("editor.showLine.refusedToast") }),
   })
   useEffect(() => {
@@ -15891,12 +15901,8 @@ export function ProjectWorkspace() {
         },
         // AQU-2503 (DECISIONS 9): a hide here (an Undo of a Show, a Redo of
         // a Hide) puts the next line back too, and the step keeps what it moved.
-        setHidden: async (cellId, hidden) => {
-          const heals = hidden ? hideResetsRef.current.plan(cellId) : []
-          await applyCellHidden(cellId, hidden, { heals })
-          return { heals }
-        },
-        putBackPlaces: (heals) => putBackPlaces({ readTake: readAtt, applyPlace: applyTakePlace }, heals),
+        setHidden: setLineHidden,
+        putBack: (heals) => placesPutBack({ readTake: readAtt, applyPlace: applyTakePlace }, heals),
         remove: (cellId) => removeLineCore(cellId),
         restore: (cellId) => applyRestoreRow(cellId),
         repoint: (cellId, anchor) => applyRepoint(cellId, anchor),

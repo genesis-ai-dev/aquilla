@@ -36,7 +36,7 @@ import { isHandheldDevice } from "@/lib/platform"
 import { noteStartDelay, startDelaySec, type PlayerKind } from "./player-start-delay"
 import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { lineName, sayLineSkipped, sayTapToHear } from "./hold-notice"
-import { getVideoController } from "@/lib/timeline/video-controller"
+import { getVideoController, setHeldIntentListener, setTransportHeld } from "@/lib/timeline/video-controller"
 
 export type { QueueForFile }
 
@@ -6199,8 +6199,11 @@ function handMemoryToPlayer(entry: OverlayEntry): void {
  *  yet, or the audio clock asleep. Null: not held. */
 interface DubHold {
   plans: FirePlan[]
-  /** When it began to wait: each take's patience is counted from here, or from
-   *  its own last progress (`patienceLeftMs`, findings 2 and 3). */
+  /** (Stage 2 review, finding 6): does the person mean the master to play?
+   *  A Pause during the hold sticks (false); a Play resumes into it (true). */
+  wantPlay: boolean
+  /** When it began to wait (or was played again): each take's patience is
+   *  counted from here, or from its own last progress (findings 2 and 3). */
   since: number
   saidLoading: boolean
   loadingTimer: ReturnType<typeof setTimeout> | null
@@ -6225,6 +6228,84 @@ function dubMustHold(plan: FirePlan): boolean {
   return !dubReady(plan)
 }
 
+/** The master stops for the hold — its own pause (a film's or the clock's
+ *  through its controller) — and everything sounding over it with it. */
+function dubHoldMaster(): void {
+  clearDueTimer()
+  if (externalDubs) {
+    getVideoController()?.hold?.(true)
+    for (const e of [...overlayPool]) entryPause(e)
+  } else if (currentAudio && !currentAudio.paused) currentAudio.pause()
+}
+
+/** What the person sees (finding 6): while they mean it to play, "playing"
+ *  and then "loading" by the one rule — never "paused"; once they paused it,
+ *  "paused". The same for the queue's own recording, a film and the clock. */
+function dubHoldShow(hold: DubHold): void {
+  const shown = hold.wantPlay ? (hold.saidLoading ? "loading" : "playing") : null
+  if (externalDubs) {
+    setTransportHeld(shown)
+    return
+  }
+  const cellId = activeContext?.cells[currentIndex]?.id ?? hold.plans[0]?.cellId
+  if (cellId) setState({ kind: shown ?? "paused", cellIndex: currentIndex, cellId })
+}
+
+function dubHoldStopWaiting(hold: DubHold): void {
+  if (hold.loadingTimer != null) clearTimeout(hold.loadingTimer)
+  if (hold.patience != null) clearTimeout(hold.patience)
+  hold.loadingTimer = null
+  hold.patience = null
+}
+
+/** The hold waits, from now: the one "loading" rule and the one patience. */
+function dubHoldWait(hold: DubHold): void {
+  dubHoldStopWaiting(hold)
+  hold.since = performance.now()
+  hold.saidLoading = false
+  hold.loadingTimer = setTimeout(() => {
+    if (dubHold !== hold) return
+    hold.loadingTimer = null
+    hold.saidLoading = true
+    dubHoldShow(hold)
+  }, HOLD_SAYS_LOADING_MS)
+  hold.patience = setTimeout(() => dubHoldPatience(hold), HOLD_PATIENCE_MS)
+  dubHoldShow(hold)
+}
+
+/** The one patience, per take (stage 2 review, findings 2 and 3): each one
+ *  not ready is moved past once IT has made no progress for HOLD_PATIENCE_MS. */
+function dubHoldPatience(hold: DubHold): void {
+  if (dubHold !== hold || !hold.wantPlay) return
+  hold.patience = null
+  // The clock still asleep: paused, and the person told Play carries on.
+  if (!memoryPlaybackReady()) {
+    const left = patienceLeftMs(hold.since, null)
+    if (left > 0) {
+      hold.patience = setTimeout(() => dubHoldPatience(hold), left)
+      return
+    }
+    dubEndHold(false)
+    sayTapToHear()
+    return
+  }
+  let next = Infinity
+  for (const p of [...hold.plans]) {
+    if (dubReady(p)) continue
+    const left = patienceLeftMs(hold.since, p.url)
+    if (left > 0) {
+      next = Math.min(next, left)
+      continue
+    }
+    hold.plans.splice(hold.plans.indexOf(p), 1)
+    dubSkipped.add(overlayPieceKey(p.cellId, p.slot, p.audioId))
+    abortLoadsOf(p.url)
+    progSaySkipped(p.cellId)
+  }
+  if (hold.plans.every(dubReady)) dubEndHold(true)
+  else hold.patience = setTimeout(() => dubHoldPatience(hold), next)
+}
+
 /** Hold the master for `plan`'s take. */
 function dubHoldFor(plan: FirePlan): void {
   const cell = activeContext?.cells.find((c) => c.id === plan.cellId)
@@ -6234,62 +6315,48 @@ function dubHoldFor(plan: FirePlan): void {
     if (!dubHold.plans.some((p) => p.cellId === plan.cellId && p.audioId === plan.audioId)) dubHold.plans.push(plan)
     return
   }
-  const hold: DubHold = { plans: [plan], since: performance.now(), saidLoading: false, loadingTimer: null, patience: null, beat: null }
+  const hold: DubHold = { plans: [plan], wantPlay: true, since: performance.now(), saidLoading: false, loadingTimer: null, patience: null, beat: null }
   dubHold = hold
-  clearDueTimer()
-  // The master's own pause: everything over it pauses with it.
-  if (externalDubs) {
-    getVideoController()?.hold?.(true)
-    for (const e of [...overlayPool]) entryPause(e)
-  } else if (currentAudio) currentAudio.pause()
-  hold.loadingTimer = setTimeout(() => {
-    if (dubHold !== hold) return
-    hold.saidLoading = true
-    if (!externalDubs) setState({ kind: "loading", cellIndex: currentIndex, cellId: activeContext?.cells[currentIndex]?.id ?? plan.cellId })
-  }, HOLD_SAYS_LOADING_MS)
-  // The one patience, per take (stage 2 review, findings 2 and 3): each one
-  // not ready is moved past once IT has made no progress for HOLD_PATIENCE_MS.
-  const patience = (): void => {
-    if (dubHold !== hold) return
-    hold.patience = null
-    // The clock still asleep: paused, and the person told Play carries on.
-    if (!memoryPlaybackReady()) {
-      const left = patienceLeftMs(hold.since, null)
-      if (left > 0) {
-        hold.patience = setTimeout(patience, left)
-        return
-      }
-      dubEndHold(false)
-      sayTapToHear()
-      return
-    }
-    let next = Infinity
-    for (const p of [...hold.plans]) {
-      if (dubReady(p)) continue
-      const left = patienceLeftMs(hold.since, p.url)
-      if (left > 0) {
-        next = Math.min(next, left)
-        continue
-      }
-      hold.plans.splice(hold.plans.indexOf(p), 1)
-      dubSkipped.add(overlayPieceKey(p.cellId, p.slot, p.audioId))
-      abortLoadsOf(p.url)
-      progSaySkipped(p.cellId)
-    }
-    if (hold.plans.every(dubReady)) dubEndHold(true)
-    else hold.patience = setTimeout(patience, next)
-  }
-  hold.patience = setTimeout(patience, HOLD_PATIENCE_MS)
+  // The person's Play and Pause on a film or the clock come here while it holds.
+  setHeldIntentListener(dubHoldWant)
+  dubHoldMaster()
+  dubHoldWait(hold)
   // The audio clock has no event of its own here: looked at on a beat.
   hold.beat = setInterval(dubRecheckHold, PROG_ENDSTOP_MS)
 }
 
-/** Everything the master was held for is ready: it plays on. */
+/**
+ * (Stage 2 review, finding 6): the person's Pause (false) or Play (true)
+ * while held — the bar, Space, a media key, the film's own controls. A Pause
+ * sticks: the patience stops, and the bar says "paused". A Play carries on
+ * if what the hold waits for is here by now, or holds on — the master
+ * stopped again if it was started another way — and waits by the one rule.
+ */
+function dubHoldWant(play: boolean): void {
+  const hold = dubHold
+  if (!hold) return
+  const was = hold.wantPlay
+  hold.wantPlay = play
+  if (!play) {
+    dubHoldStopWaiting(hold)
+    dubHoldShow(hold)
+    return
+  }
+  if (hold.plans.every(dubReady)) {
+    dubEndHold(true)
+    return
+  }
+  dubHoldMaster()
+  if (!was) dubHoldWait(hold)
+}
+
+/** Everything the master was held for is ready: it plays on (if the person
+ *  still means it to). */
 function dubRecheckHold(): void {
   const hold = dubHold
   if (!hold) return
   if (hold.plans.every(dubReady)) {
-    dubEndHold(true)
+    dubEndHold(hold.wantPlay)
     return
   }
   // (Stage 2 review, finding 1): what is still to come is asked for again —
@@ -6302,14 +6369,21 @@ function dubRecheckHold(): void {
   }
 }
 
+/** Let go of the hold's timers and channels; the caller says what plays. */
+function dubDropHold(): DubHold | null {
+  const hold = dubHold
+  if (!hold) return null
+  dubHold = null
+  dubHoldStopWaiting(hold)
+  if (hold.beat != null) clearInterval(hold.beat)
+  setHeldIntentListener(null)
+  if (externalDubs) setTransportHeld(null)
+  return hold
+}
+
 /** The hold is over: the master plays on (`play`), or stays paused. */
 function dubEndHold(play: boolean): void {
-  const hold = dubHold
-  if (!hold) return
-  dubHold = null
-  if (hold.loadingTimer != null) clearTimeout(hold.loadingTimer)
-  if (hold.patience != null) clearTimeout(hold.patience)
-  if (hold.beat != null) clearInterval(hold.beat)
+  if (!dubDropHold()) return
   if (externalDubs) {
     getVideoController()?.hold?.(false, play)
     if (play) for (const e of [...overlayPool]) entryPlay(e)
@@ -6338,15 +6412,10 @@ function dubPlayPool(): void {
   for (const e of [...overlayPool]) entryPlay(e)
 }
 
-/** A person's Pause, a seek, a jump or a stop while held: the hold is let go
- *  (what they asked for decides what plays). */
+/** A jump, a stop, a file switch or the film going away while held: the hold
+ *  is let go (what comes next decides what plays). */
 function dubLetGoHold(): void {
-  if (!dubHold) return
-  const hold = dubHold
-  dubHold = null
-  if (hold.loadingTimer != null) clearTimeout(hold.loadingTimer)
-  if (hold.patience != null) clearTimeout(hold.patience)
-  if (hold.beat != null) clearInterval(hold.beat)
+  if (!dubDropHold()) return
   if (externalDubs) getVideoController()?.hold?.(false, false)
 }
 
@@ -7596,6 +7665,12 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // preview that is sounding — it used to only record itself, and a take
     // playing in an expanded line's Recording tab went on over the timeline.
     claimActiveAudio(coordinatorController)
+    // AQU-2501 (stage 2 review, finding 6): played while held (a key, the
+    // system): Play resumes into the hold — stopped again unless it is ready.
+    if (dubHold) {
+      dubHoldWant(true)
+      if (dubHold) return
+    }
     // The dub overlays ride the master's transport (rounds 5-7).
     // (AQU-2501, stage 2: or the master holds for a sleeping clock.)
     dubPlayPool()
@@ -7904,6 +7979,12 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
 function syncPlayState(wantPlay: boolean): void {
   const audio = currentAudio
   if (!audio) return
+  // AQU-2501 (stage 2 review, finding 6): the new place holds it (a take due
+  // there not ready): the hold decides when it plays, with the person's intent.
+  if (dubHold) {
+    dubHoldWant(wantPlay)
+    return
+  }
   // AQU-2471 (browser pass 2, Nov 9), 7c: made again where it was.
   if (wantPlay && audio.paused && masterInSleepingMixer(audio)) {
     void playAt(currentIndex, { atSeconds: audio.currentTime, autoplay: true, explicit: true })
@@ -7986,12 +8067,10 @@ export function pauseQueue(): void {
     return
   }
   // Dubbing (or audio-first playing plain content through the dubbing path).
-  // AQU-2501 (stage 2): held, the master is already paused: Pause lets the
-  // hold go, and it stays paused.
+  // AQU-2501 (stage 2 review, finding 6): held, the master is already
+  // paused: the Pause sticks, and Play resumes into the hold.
   if (dubHold) {
-    dubLetGoHold()
-    const id = activeContext?.cells[currentIndex]?.id
-    if (id) setState({ kind: "paused", cellIndex: currentIndex, cellId: id })
+    dubHoldWant(false)
     return
   }
   // FORTIFY: during a cold "loading" there is no element yet — remember the
@@ -8123,6 +8202,12 @@ export async function resumeQueue(): Promise<void> {
     setState({ kind: "playing", ...progStateCell() })
     progLayersSync(progLiveSec())
     progScheduleNextTake()
+    return
+  }
+  // AQU-2501 (stage 2 review, finding 6): held, Play carries on if what the
+  // hold waits for is here, or holds on by the one rule.
+  if (dubHold) {
+    dubHoldWant(true)
     return
   }
   // Dubbing: a resume during a cancelled cold load re-arms the autoplay the
@@ -8413,6 +8498,12 @@ export function setExternalDubsPlaying(playing: boolean): void {
     externalDubs.restock = true
     wakeMixer() // AQU-2471 (review, Nov 9): Play on the film; see startQueue
   } else clearDueTimer()
+  // AQU-2501 (stage 2 review, finding 6): started while held (its own
+  // controls): Play resumes into the hold — stopped again unless it is ready.
+  if (playing && dubHold) {
+    dubHoldWant(true)
+    if (dubHold) return
+  }
   if (playing) dubPlayPool() // AQU-2501 (stage 2)
   else for (const entry of [...overlayPool]) entryPause(entry)
 }
@@ -8438,7 +8529,13 @@ export function tickExternalDubs(sec: number): void {
   externalDubs.lastTickMs = performance.now()
   if (seeked) {
     abortFetches() // AQU-2501 (stage 1 review, finding 8): a scrub
-    dubLetGoHold()
+    // AQU-2501 (stage 2 review, finding 6): a scrub while held keeps the hold
+    // and the person's intent, and decides afresh at the new place: what is
+    // due there and not ready holds it on; nothing, and it carries on.
+    if (dubHold) {
+      dubHold.plans = []
+      dubHold.since = performance.now()
+    }
     dubSkipped.clear()
     disposeAllOverlays()
   }
@@ -8468,6 +8565,7 @@ export function tickExternalDubs(sec: number): void {
     externalDubs.restock = false
     stockUpcomingDubs(ctx.cells, sec, { masterIsExternal: true })
   }
+  if (seeked) dubRecheckHold()
   aimDueTimer()
 }
 

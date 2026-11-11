@@ -33,6 +33,7 @@ import { __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { audioCacheGet } from "./bytes-cache"
+import { __resetStartDelaysForTests } from "./player-start-delay"
 import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { playedProgramme } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
@@ -49,6 +50,17 @@ vi.mock("./bytes-cache", () => ({
 
 /** How long a fake player takes to make a sound after `play()`. */
 const PLAYER_START_SEC = 0.09
+/** (Review 2, Nov 9): each start is PLAYER_START_SEC ± this, from a seeded
+ *  draw, as a browser's starts vary a little; 0: exactly. */
+let startJitterSec = 0
+let jitterSeed = 1
+/** A seek on the original takes this long to land (0: at once). */
+let seekDelaySec = 0
+function startDelay(): number {
+  if (!startJitterSec) return PLAYER_START_SEC
+  jitterSeed = (jitterSeed * 1103515245 + 12345) & 0x7fffffff
+  return PLAYER_START_SEC + ((jitterSeed / 0x7fffffff) * 2 - 1) * startJitterSec
+}
 /** Each step of time the tests move: the timers and the audio clock together. */
 const STEP_MS = 1
 
@@ -121,8 +133,11 @@ class FakeAudio {
   }
   set currentTime(v: number) {
     this.pos = v
-    if (this.movingAt != null) this.movingAt = Math.max(this.movingAt, ctx.currentTime)
+    // (Review 2, Nov 9): a seek on the original that takes a while (a stream).
+    if (seekDelaySec > 0 && this.line === "clip") this.seekingUntil = ctx.currentTime + seekDelaySec
+    if (this.movingAt != null) this.movingAt = Math.max(this.movingAt, ctx.currentTime, this.seekingUntil)
   }
+  private seekingUntil = -Infinity
   duration: number
   paused = true
   ended = false
@@ -153,7 +168,7 @@ class FakeAudio {
     if (!this.paused || this.src === "") return
     this.paused = false
     this.ended = false
-    this.movingAt = ctx.currentTime + PLAYER_START_SEC / this.playbackRate
+    this.movingAt = Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
     this.lastStart = { line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, el: this }
     FakeAudio.starts.push(this.lastStart)
     this.onplay?.()
@@ -284,6 +299,9 @@ const pool = () => getDubDebugSnapshot().pool
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] })
+  startJitterSec = 0
+  jitterSeed = 1
+  seekDelaySec = 0
   FakeAudio.instances = []
   FakeAudio.starts = []
   StubSource.all = []
@@ -315,15 +333,18 @@ afterEach(() => {
   __resetMemoryClipsForTests()
   __resetMixerForTests()
   resetOutputContextForTests()
+  __resetStartDelaysForTests()
 })
 
 describe("each line's own take starts where the programme says, and the error never adds up (AQU-2501)", () => {
   // AQU-2501 (review, Nov 9), finding 2, option (a): a take never overlaps the
   // next unless someone dragged it to, so the clock follows a late player and
-  // each line ends with its take. On players only, then, each take is late by
-  // its own player's start and nothing else: 90 ms each here, never the 60 ms
-  // beat and the hand-over on top of it that used to add up.
-  it("five lines on players that each take 90 ms to start: each take starts as the one before ends, adding its own player's start and nothing more", async () => {
+  // each line ends with its take. (Review 2, Nov 9, finding 4): and each
+  // player is told to play its measured start delay BEFORE its line's moment,
+  // so it is heard on that moment and nothing adds up. Only the first one
+  // started early, before any start was measured, is late: the first guess
+  // (40 ms) is short of these players' 90 ms, and the clock follows it once.
+  it("five lines on players that each take 90 ms to start: each is started that long ahead of its moment and heard on it; only the first started early, before a start was measured, is late, and nothing adds up", async () => {
     const cells = ["p1", "p2", "p3", "p4", "p5"].map((id) => bookLine(id, 2, { player: true }))
     startQueue(ctxFor(cells), 0)
     await settle()
@@ -331,16 +352,28 @@ describe("each line's own take starts where the programme says, and the error ne
     const first = heardAt("p1")!
     // Each take's start against where the timeline draws it, take 1 the reference.
     const errorsMs = cells.map((c, i) => Math.round((heardAt(c.id)! - first - i * 2) * 1000))
-    expect(errorsMs).toEqual([0, 88, 176, 264, 352])
-    // Each is told to play as the one before ends (the clock's 3 ms end step
-    // early), and is heard its 90 ms later: never over it.
+    expect(errorsMs).toEqual([0, 49, 48, 48, 48])
+    // Each comes in as the one before ends: never over it by more than the
+    // tolerance, and (once a start was measured) never a gap either.
     const spans = playerSpans(cells.map((c) => c.id))
     expect(spans.map((x) => x.line)).toEqual(["p1", "p2", "p3", "p4", "p5"])
     for (let i = 1; i < spans.length; i++) {
-      expect(spans[i].from - spans[i - 1].to).toBeGreaterThan(PLAYER_START_SEC - 0.005)
-      expect(spans[i].from - spans[i - 1].to).toBeLessThanOrEqual(PLAYER_START_SEC + 1e-6)
+      expect(spans[i].from - spans[i - 1].to).toBeGreaterThanOrEqual(-0.02)
+      expect(spans[i].from - spans[i - 1].to).toBeLessThanOrEqual(i === 1 ? 0.06 : 0.005)
     }
     for (const x of spans) expect(x.to - x.from).toBeCloseTo(2, 2)
+  })
+
+  it("…and with starts that vary, 90 ms ± 15 ms: the lines after the first early start stay where they are, never overlapping by more than the tolerance", async () => {
+    startJitterSec = 0.015
+    const ids = ["p1", "p2", "p3", "p4", "p5"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 2, { player: true }))), 0)
+    await settle()
+    await run(11)
+    const first = heardAt("p1")!
+    const errorsMs = ids.map((id, i) => Math.round((heardAt(id)! - first - i * 2) * 1000))
+    expect(errorsMs).toEqual(JITTERED_FIVE_PLAYERS_MS)
+    expect(worstOverlapMs(playerSpans(ids))).toBeLessThanOrEqual(20)
   })
 
   it("…and one line on a player followed by four from memory: the player's start is passed on once, the four after it are exact", async () => {
@@ -383,6 +416,12 @@ const memStart = (id: string) => {
   const s = sourcesOf(id).find((x) => x.stoppedAt == null) ?? sourcesOf(id)[0]
   return s ? { when: s.started!.when, offset: s.started!.offset } : null
 }
+/** (Review 2, Nov 9): five player takes at 90 ± 15 ms, each take against
+ *  where the timeline draws it, take 1 the reference. */
+const JITTERED_FIVE_PLAYERS_MS = [0, 40, 38, 39, 43]
+/** …and ten lines over an original with gaps, takes from memory. */
+const JITTERED_TEN_UNDER_ORIGINAL_MS = { takes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], originals: [-10, -1, -1, 4, 22, -5, 21, -5, -3, 1] }
+
 /** Programme 0 on the audio clock. Line 1's take is on a player (it was not
  *  in memory yet when Play was pressed), and (review, Nov 9, finding 2) the
  *  clock waits for that player to sound: programme 0 is when it did. */
@@ -618,27 +657,27 @@ describe("takes that must stay on a player keep time too, and the clock survives
     return ids.map((id, i) => Math.round((heardAt(id)! - first - i * lineSec) * 1000)).map((e) => (Math.abs(e) <= 5 ? 0 : e))
   }
 
-  // AQU-2501 (review, Nov 9), finding 2: on players only each take adds its
-  // own player's start (90 ms here), as above, and nothing else.
-  it("with the audio context asleep: the page's clock keeps the programme, and each take adds only its own player's start", async () => {
+  // AQU-2501 (review 2, Nov 9), finding 4: on players only, each started
+  // early on the clock, as above: only the first early start is late.
+  it("with the audio context asleep: the page's clock keeps the programme, each player is started early on it, and nothing adds up", async () => {
     ctx.state = "suspended" // Safari outside a tap: it never wakes here
     const ids = ["p1", "p2", "p3", "p4"]
     startQueue(ctxFor(ids.map((id) => bookLine(id, 2, { player: true }))), 0)
     await settle()
     await run(8.6)
-    expect(errorsMs(ids, 2)).toEqual([0, 89, 178, 267])
+    expect(errorsMs(ids, 2)).toEqual([0, 49, 48, 48])
     expect(worstOverlapMs(playerSpans(ids))).toBeLessThanOrEqual(20)
   })
 
-  it("at 1.5×, on players only: each line lasts its take at that speed, and each adds only its own player's start", async () => {
+  it("at 1.5×, on players only: each line lasts its take at that speed, each player is started early, and nothing adds up", async () => {
     setQueueRate(1.5)
     const ids = ["m1", "m2", "m3", "m4"]
     startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
     await settle()
     await run(8.4)
     expect(StubSource.all).toEqual([])
-    // A player at 1.5× starts in 60 ms.
-    expect(errorsMs(ids, 2)).toEqual([0, 59, 117, 175])
+    // A player at 1.5× starts in 60 ms here: the first guess is 20 ms short.
+    expect(errorsMs(ids, 2)).toEqual([0, 19, 18, 18])
     expect(worstOverlapMs(playerSpans(ids))).toBeLessThanOrEqual(20)
   })
 
@@ -655,9 +694,8 @@ describe("takes that must stay on a player keep time too, and the clock survives
     const cutAt = ctx.currentTime
     await run(4.2)
     expect(heardAt("p3")! - cutAt).toBeCloseTo(PLAYER_START_SEC, 2)
-    // Line 4 as line 3's take ends, its own player's start later (finding 2).
-    expect(heardAt("p4")! - heardAt("p3")! - 2).toBeGreaterThan(PLAYER_START_SEC - 0.005)
-    expect(heardAt("p4")! - heardAt("p3")! - 2).toBeLessThanOrEqual(PLAYER_START_SEC + 1e-6)
+    // Line 4 as line 3's take ends: started early, on its moment (review 2, Nov 9).
+    expect(Math.abs(heardAt("p4")! - heardAt("p3")! - 2)).toBeLessThanOrEqual(0.005)
   })
 
   it("a take whose recording is shorter than its measured length: its line ends with its sound, and the next comes in right after", async () => {
@@ -959,24 +997,25 @@ describe("review finding 4: a change to the lines while a take plays on a player
     await run(5)
     const first = heardAt("p1")!
     const errorsMs = cells.map((c, i) => Math.round((heardAt(c.id)! - first - i * 2) * 1000))
-    // The same as with no change at all (finding 2's measure).
-    expect(errorsMs).toEqual([0, 88, 176, 264, 352])
+    // The same as with no change at all (the first test's measure).
+    expect(errorsMs).toEqual([0, 49, 48, 48, 48])
   })
 
-  it("the lines sent again just as a line's take is told to play: the take on its track waits for it all the same, and starts with it", async () => {
-    const cells = [bookLine("m1", 2), bookLine("p2", 2, { player: true, layerAtMs: 0, layerSec: 1 }), bookLine("m3", 2)]
+  // (Review 2, Nov 9): the take's player is started early for its moment,
+  // and the take on its track is on that moment too, from memory: the two
+  // start together (once a start has been measured, as here after two lines).
+  it("the lines sent again just as a line's take is told to play: the take on its track still starts with it", async () => {
+    const cells = [bookLine("p1", 2, { player: true }), bookLine("p2", 2, { player: true }), bookLine("p3", 2, { player: true, layerAtMs: 0, layerSec: 1 }), bookLine("m4", 2)]
     startQueue(ctxFor(cells), 0)
     await settle()
-    while (!FakeAudio.starts.some((x) => x.line === "p2")) await run(0.001)
+    while (!FakeAudio.starts.some((x) => x.line === "p3")) await run(0.001)
     updateQueueCells(cells.map((c) => ({ ...c })))
     await settle()
     await run(0.5)
-    const p2 = FakeAudio.starts.find((x) => x.line === "p2")!
-    const layer = memStart("p2x")!
-    // Joined at most a few ms in (the moment it takes to see the player move,
-    // and to hand a clip to the mixer), on the take's own clock.
+    const p3 = FakeAudio.starts.find((x) => x.line === "p3")!
+    const layer = memStart("p3x")!
     expect(layer.offset).toBeLessThan(0.012)
-    expect(Math.abs(layer.when - layer.offset - p2.heardAt)).toBeLessThanOrEqual(0.002)
+    expect(Math.abs(layer.when - layer.offset - p3.heardAt)).toBeLessThanOrEqual(0.005)
   })
 
   it("a text edit on another line while a take plays from memory after a player: the next take keeps its sample", async () => {
@@ -1016,7 +1055,7 @@ const originalHeardAt = (clipSec: number) =>
   FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - clipSec) < 0.002)?.heardAt ?? null
 
 describe("review finding 3: lines only the original plays never add their lateness up (AQU-2501)", () => {
-  it("with gaps between its lines in the recording: each original comes in its player's start late, never more, and the take after them where the timeline draws it", async () => {
+  it("with gaps between its lines in the recording: each original comes in on its line's moment, and the take after them where the timeline draws it", async () => {
     // Line 1 with a take; lines 2-4 not recorded yet; line 5 with a take.
     // Each window is 2 s, 0.5 s apart in the recording: the original is cued
     // again at every line. Laid end to end (an unrecorded line at its text's
@@ -1030,14 +1069,13 @@ describe("review finding 3: lines only the original plays never add their latene
     await run(at[4] + 2.5)
     const zero = zeroAt()
     const lateMs = [2.5, 5, 7.5].map((clip, i) => Math.round((originalHeardAt(clip)! - zero - at[i + 1]) * 1000))
-    // Each its own player's 90 ms, and not 89, 185, 305 as they added up.
-    for (const ms of lateMs) {
-      expect(ms).toBeGreaterThanOrEqual(85)
-      expect(ms).toBeLessThanOrEqual(95)
-    }
-    // Line 5's take: no later than its own original's player makes it.
+    // (Review 2, Nov 9): each original's other player was started early for
+    // its moment: on it, not 89, 185, 305 ms as they added up, nor its own
+    // player's start late as the last round had it.
+    for (const ms of lateMs) expect(Math.abs(ms)).toBeLessThanOrEqual(5)
+    // Line 5's take: where the timeline draws it.
     const r5 = memStart("r5") ?? { when: heardAt("r5")!, offset: 0 }
-    expect(r5.when - (zero + at[4])).toBeLessThanOrEqual(PLAYER_START_SEC + 0.01)
+    expect(Math.abs(r5.when - (zero + at[4]))).toBeLessThanOrEqual(0.005)
   })
 
   it("with lines that touch in the recording: one player runs on through them, and nothing is added at all", async () => {
@@ -1071,10 +1109,9 @@ describe("review finding 3 (cont.): an original a little behind the clock runs s
     // Started at Play, after the first gap and after the next — never where
     // line 3 touches line 2.
     expect(FakeAudio.starts.filter((x) => x.line === "clip").map((x) => +x.pos.toFixed(3))).toEqual([0, 2.5, +r4At.toFixed(3)])
-    // Line 3 does not add its lateness: line 4's original is its own start late, no more.
+    // Nothing added: line 4's original, started early, on its moment.
     const late = originalHeardAt(r4At)! - zero - at[3]
-    expect(late).toBeGreaterThan(PLAYER_START_SEC - 0.005)
-    expect(late).toBeLessThan(PLAYER_START_SEC + 0.01)
+    expect(Math.abs(late)).toBeLessThanOrEqual(0.005)
   })
 })
 
@@ -1146,5 +1183,121 @@ describe("review finding 10: a take not on the device is downloaded once (AQU-25
     await run(2)
     expect(memStart("m2")).toEqual({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
     expect([fetched("m2"), streamed("m2")]).toEqual([1, 0])
+  })
+})
+
+// ── Review 2 (on-time-fixes-findings.md, Nov 9): players started early ──────
+
+describe("review 2, findings 1, 4 and 5: every player the clock needs is started early for its moment, and nothing waits for one (AQU-2501)", () => {
+  /** Each line's take against where the timeline draws it, in ms (programme 0
+   *  is when line 1 was first heard). */
+  const takeLateMs = (cells: CellData[]) => {
+    const z = zeroAt()
+    return cells.map((c) => {
+      const m = memStart(c.id)
+      const t = m ? m.when - m.offset : heardAt(c.id)
+      return t == null ? null : Math.round((t - z - placeOf(cells, c.id)) * 1000)
+    })
+  }
+  /** Each line's original against where its line starts, in ms. */
+  const originalLateMs = (cells: CellData[], windows: number[]) => {
+    const z = zeroAt()
+    return cells.map((c, i) => {
+      const h = originalHeardAt(windows[i])
+      return h == null ? null : Math.round((h - z - placeOf(cells, c.id)) * 1000)
+    })
+  }
+
+  // Finding 1: under an imported recording the take no longer waits for its
+  // original (which put the original's start delay into the clock at every
+  // line: 0, 88, 177, … 800 ms by line 10). The original's other player is
+  // made ready at the next line's piece and started early for it.
+  it("ten lines from memory under an original with gaps in the recording: every take where the timeline draws it, every original with it", async () => {
+    const windows = Array.from({ length: 10 }, (_, i) => i * 2.5)
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(placeOf(cells, "r10") + 3)
+    expect(takeLateMs(cells).every((ms) => ms != null && Math.abs(ms) <= 2)).toBe(true)
+    expect(originalLateMs(cells, windows).every((ms) => ms != null && Math.abs(ms) <= 2)).toBe(true)
+  })
+
+  it("…the same with the original muted: nothing waits for an original nobody hears", async () => {
+    setQueueAudibility({ source: false, target: true })
+    const windows = Array.from({ length: 10 }, (_, i) => i * 2.5)
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(placeOf(cells, "r10") + 3)
+    expect(takeLateMs(cells).every((ms) => ms != null && Math.abs(ms) <= 2)).toBe(true)
+  })
+
+  for (const takeSec of [2.5, 1.5]) {
+    it(`eight lines whose pieces touch in the recording, each take ${takeSec} s against a 2 s piece: every take where the timeline draws it`, async () => {
+      const cells = Array.from({ length: 8 }, (_, i) => recLine(`r${i + 1}`, i * 2, i * 2 + 2, takeSec))
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      await run(placeOf(cells, "r8") + takeSec + 1)
+      expect(takeLateMs(cells).every((ms) => ms != null && Math.abs(ms) <= 2)).toBe(true)
+      // The original from its own piece's start on every line.
+      expect(originalLateMs(cells, cells.map((_, i) => i * 2)).every((ms) => ms != null && Math.abs(ms) <= 2)).toBe(true)
+    })
+  }
+
+  it("…and with starts that vary, 90 ms ± 15 ms: ten lines over an original with gaps stay where the timeline draws them", async () => {
+    startJitterSec = 0.015
+    const windows = Array.from({ length: 10 }, (_, i) => i * 2.5)
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(placeOf(cells, "r10") + 3)
+    expect(takeLateMs(cells)).toEqual(JITTERED_TEN_UNDER_ORIGINAL_MS.takes)
+    expect(originalLateMs(cells, windows)).toEqual(JITTERED_TEN_UNDER_ORIGINAL_MS.originals)
+  })
+
+  it("…and one take on a player followed by takes from memory: the player's own start is passed on once, the rest exact", async () => {
+    startJitterSec = 0.015
+    const cells = [bookLine("p1", 2, { player: true }), ...["m2", "m3", "m4", "m5"].map((id) => bookLine(id, 2))]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10.6)
+    expect(takeLateMs(cells)).toEqual([0, 0, 0, 0, 0])
+  })
+
+  // Finding 5: a line only the original plays loses nothing at either end:
+  // its player, started early, sounds on the moment, and one late beyond the
+  // tolerance all the same (a slow seek) is waited for, not cut at its end.
+  for (const seekSec of [0, 0.15]) {
+    it(`lines only the original plays, with gaps (seeks taking ${seekSec * 1000} ms): each original is heard for its whole line, and the take after them is on its place`, async () => {
+      seekDelaySec = seekSec
+      const windows = [0, 2.5, 5, 7.5, 10, 12.5]
+      const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, i === 0 || i === 5 ? 2 : undefined))
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      await run(placeOf(cells, "r6") + 3)
+      for (const [i, w] of windows.slice(1, 5).entries()) {
+        const start = FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - w) < 0.002)!
+        const lineSec = placeOf(cells, cells[i + 2].id) - placeOf(cells, cells[i + 1].id)
+        expect((start.endAt ?? Infinity) - start.heardAt).toBeGreaterThanOrEqual(lineSec - 0.005)
+      }
+      expect(Math.abs(takeLateMs(cells)[5]!)).toBeLessThanOrEqual(5)
+    })
+  }
+
+  it("an original that stalls for 2 s on a line only it plays: the playhead waits with it, never running ahead and snapping back", async () => {
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5), recLine("r3", 5, 7, 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3)
+    FakeAudio.instances.find((a) => a.line === "clip" && !a.paused)!.stall(2)
+    let worstBack = 0
+    let last = getQueueProgress().currentTime
+    for (let i = 0; i < 200; i++) {
+      await run(0.02)
+      const now = getQueueProgress().currentTime
+      worstBack = Math.max(worstBack, last - now)
+      last = now
+    }
+    expect(worstBack).toBeLessThanOrEqual(0.07)
   })
 })

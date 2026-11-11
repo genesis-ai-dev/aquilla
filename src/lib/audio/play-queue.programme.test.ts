@@ -184,9 +184,14 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
   session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
 })
 
-/** The element playing the imported file (the original side). */
-const sourceEl = (): FakeAudio | undefined =>
-  [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
+/** The element playing the imported file (the original side). AQU-2501
+ *  (review 2, Nov 9): the original has two players taking turns — the one
+ *  playing, and one made ready at the next line's piece — so the one playing,
+ *  else the newest. */
+const sourceEl = (): FakeAudio | undefined => {
+  const all = [...FakeAudio.instances].reverse().filter((a) => a.src === CLIP)
+  return all.find((a) => !a.paused) ?? all[0]
+}
 /** The element playing a verse's dub. */
 const dubEl = (id: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src.includes(`/${id}.webm`))
@@ -940,8 +945,14 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
     // Playing on from 5.02 would sound the hole — the engine must seek to 6.
-    expect(el.seekLog.length).toBeGreaterThan(seeksBefore)
-    expect(el.seekLog[el.seekLog.length - 1]).toBe(6)
+    // (Review 2, Nov 9): on the original's other player, made ready there
+    // while v1 played and started for v2; the one that played v1 stops.
+    const next = sourceEl()!
+    expect(next).not.toBe(el)
+    expect(next.seekLog[next.seekLog.length - 1]).toBe(6)
+    expect(next.paused).toBe(false)
+    expect(el.paused).toBe(true)
+    void seeksBefore
   })
 })
 

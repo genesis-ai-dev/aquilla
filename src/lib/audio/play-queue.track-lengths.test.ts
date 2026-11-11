@@ -171,7 +171,13 @@ async function sounds(name: string): Promise<void> {
   a.tick(a.currentTime + 0.001)
   await settle()
 }
-const sourceEl = (): FakeAudio | undefined => [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
+// AQU-2501 (review 2, Nov 9): the original has two players taking turns — the
+// one playing, and one made ready at the next line's piece — so the one
+// playing, else the newest.
+const sourceEl = (): FakeAudio | undefined => {
+  const all = [...FakeAudio.instances].reverse().filter((a) => a.src === CLIP)
+  return all.find((a) => !a.paused) ?? all[0]
+}
 const trackEntries = () => getDubDebugSnapshot().pool.filter((e) => e.slot === TRACK)
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -239,6 +245,10 @@ describe("following the recordings, every track's takes set their lines' lengths
     startQueue(ctxFor(cells), 0)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
+    // (Review 2, Nov 9): at Play the clock starts with the line's only sound,
+    // its original, and the take on Track 1 due with it starts with it.
+    sourceEl()!.tick(0.001)
+    await settle()
     expect(el("s1-track")!.paused).toBe(false)
 
     sourceEl()!.tick(0.3) // the original's part of s1 is over…

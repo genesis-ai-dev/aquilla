@@ -10,7 +10,8 @@
 //   dev-io 19  By line writes each piece of a cut MP3 as the whole recording, all at one time
 //   overlap 6  an overlap heard following the recordings is not in the export of a file with times
 //
-// (dev-io 7, exporting from the Text view, is export-cells.test.ts.)
+// (dev-io 7, exporting from the Text view, is ProjectWorkspace.textViewAudio.test.ts:
+// the film branch's fix of the same bug, kept at the merge.)
 
 import { describe, expect, it } from "vitest"
 import JSZip from "jszip"

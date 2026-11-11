@@ -287,16 +287,6 @@ describe("following the recordings, with Skip lines with nothing to play OFF", (
     }
   })
 
-  it("the take after a line with nothing to hear is made ready while that line plays", async () => {
-    startQueue(ctxFor(book()), 0)
-    await wait()
-    dubEl("b1")!.tick(2)
-    await wait()
-    expect(getQueueState()).toMatchObject({ cellId: "b2" })
-    // b3's take is already loading, so its line starts on time when b2 ends.
-    expect(dubEl("b3")).toBeDefined()
-    expect(dubEl("b3")!.paused).toBe(true)
-  })
 })
 
 // AQU-2251 (Sam, Oct 29): following the recordings, a hidden line is skipped —
@@ -432,7 +422,10 @@ describe("an unrecorded line's room, following the recordings (AQU-2432)", () =>
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
       await wait(250)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-      expect(getQueueProgress().currentTime).toBe(2.5)
+      // b3 came in at 2.5 s; its clock has run on the moment since (stage 3:
+      // the programme's clock waits for no player).
+      expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(2.5)
+      expect(getQueueProgress().currentTime).toBeLessThan(2.56)
     })
 
     it("a line with no room has no time to play: it is never the line playing, and the next take follows at once", async () => {

@@ -415,9 +415,8 @@ describe("following the recordings, layers play from memory too (AQU-2471)", () 
     seekQueueToTime(3.95)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b40" })
-    // AQU-2501 (review, Nov 9), finding 2: the layers start with their line's
-    // own take, once its player sounds.
-    FakeAudio.instances.find((a) => a.src === "http://audio.test/b40.webm" && !a.paused)!.tick(0.051)
+    // (AQU-2501, stage 3): the layers start on the clock, with the line — a
+    // line's own take on a player is waited for only until it can play.
     await new Promise((r) => setTimeout(r, 10))
     await settle()
     const sounding = layers()
@@ -425,9 +424,7 @@ describe("following the recordings, layers play from memory too (AQU-2471)", () 
     // The first was due at once, before anything was in memory: Play waited
     // for it (AQU-2501, stage 2), so it too needs no player.
     expect(sounding.filter((e) => !e.memory).map((e) => e.cellId)).toEqual([])
-    // The last one started 0.05 s ago: it joins that far into its clip (and
-    // the moment it is handed to the mixer ahead).
-    expect(sourceFor("b40")?.started?.offset).toBeGreaterThan(0.05)
-    expect(sourceFor("b40")?.started?.offset).toBeLessThan(0.06)
+    // The last one started 0.05 s before the seek: it joins that far into its clip.
+    expect(sourceFor("b40")?.started?.offset).toBeCloseTo(0.05, 3)
   })
 })

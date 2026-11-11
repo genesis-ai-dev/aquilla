@@ -309,6 +309,8 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
     startQueue(ctxFor(scene(true)), 0)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    // (Stage 3): the audio clock, which keeps the programme's time, with it.
+    ;(peekOutputContext() as unknown as { currentTime: number }).currentTime += 1.885
     mia().tick(1.88)
     await wait(200)
     await settle()

@@ -29,6 +29,15 @@ import { __resetStartDelaysForTests } from "../player-start-delay"
 /** The stand-in context's clock and state, for a test that moves them. */
 export const queueAudioClock: { now: number; state: AudioContextState } = { now: 100, state: "running" }
 
+/**
+ * AQU-2501 (stage 3): move the audio clock on by `sec`, as playing does. The
+ * programme's clock is the audio clock, and nothing follows a player: a test
+ * that ticks a line's player to a second of its take moves this clock with it.
+ */
+export function advanceQueueAudioClock(sec: number): void {
+  queueAudioClock.now += sec
+}
+
 function param() {
   return { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} }
 }

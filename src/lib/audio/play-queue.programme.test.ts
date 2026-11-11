@@ -25,7 +25,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { advanceQueueAudioClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
@@ -249,9 +249,10 @@ describe("audio-first transport — both sides start together", () => {
     expect(getQueueState().kind).toBe("playing") // still going — the dub carries on
     expect(dubEl("v1")!.paused).toBe(false)
 
-    // …and the dub is now the clock.
+    // …and the programme plays on, on its clock (stage 3: the audio clock,
+    // which nothing follows: it is moved here with the take).
+    advanceQueueAudioClock(8.005)
     dubEl("v1")!.tick(8)
-    // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
     expect(getQueueProgress().currentTime).toBeCloseTo(8, 2)
   })
 
@@ -327,7 +328,8 @@ describe("audio-first transport — pausing, seeking and re-flowing", () => {
     startQueue(ctxFor(cells), 0)
     await settle()
     // AQU-2501 (review, Nov 9), finding 9: both sides started together and
-    // play on together (with an audio context, the clock is the take's).
+    // play on together, on the audio clock (stage 3: moved here with them).
+    advanceQueueAudioClock(6.01)
     dubEl("v1")!.tick(6)
     sourceEl()!.tick(6) // original quiet, dub still going
 
@@ -927,7 +929,9 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
     expect(el.paused).toBe(false)
     expect(el.seekLog.length).toBe(seeksBefore) // resume was a bare play()
-    expect(dubEl("v2")!.currentTime).toBeCloseTo(0.05, 6)
+    // (Stage 3: its player opened cold with its line — a join this small, the
+    // boundary's 50 ms, is not sought.)
+    expect(dubEl("v2")!.currentTime).toBeLessThanOrEqual(0.05)
   })
 
   it("explicit navigation still seeks (skip mid-verse)", async () => {

@@ -352,69 +352,28 @@ describe("following the recordings, a clip on another track near a line change (
     setQueueLayerTrackSlots([])
   })
 
-  // AQU-2501 (review 2, Nov 9): line 2's own take is on a player, which sounds
-  // a moment after it is told to play — so it is told to play that long
-  // BEFORE the line change (the first guess, 40 ms, before any start is
-  // measured), and sounds on it. An effect of line 2 is handed to the mixer
-  // ahead, during line 1, for its own moment on the same clock: once, from
-  // its start, never stopped and started again, and never waiting for the
-  // player (which put that player's start delay into the clock at every line).
-  it("one that starts just after the line change is handed over for its moment during line 1, and plays once, from its start", async () => {
-    startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 50)]), 0)
-    await settle()
-    el("b1").tick(1.96) // 90 ms before the effect, 40 ms before the line change
-    await beat()
-    const made = everFor("b2")
-    expect(made).toHaveLength(1)
-    expect(made[0].started!.offset).toBe(0)
-    const lineChangeAt = made[0].started!.when - 0.05
-    ctx.currentTime = lineChangeAt // the audio clock runs on to the line change
-    el("b1").tick(2)
-    await beat()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    ctx.currentTime += 0.06
-    el("b2").tick(0.06) // line 2 is 60 ms in: the effect has started
-    await beat()
-    expect(everFor("b2")).toHaveLength(1)
-    expect(made[0].stopped).toBe(false)
-  })
-
-  it("one that starts ON the line change is handed over for that moment, and that line's own take's player is told to play its start delay before it", async () => {
+  // AQU-2501 (stage 3): line 2's own take is on a player, opened with its line
+  // (nothing is started early, and no player is made ready ahead), so its
+  // line holds a moment while that player loads. An effect at its start comes
+  // in from memory as the line opens, on the clock: once, from its start, and
+  // never stopped and started again.
+  it("an effect at the start of a line whose own take is on a player: it comes in from memory as its line opens, on the clock, once, from its start", async () => {
     startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 0)]), 0)
     await settle()
-    el("b1").tick(1.92) // inside the hand-over window of the effect's start
-    await beat()
-    const made = everFor("b2")
-    expect(made).toHaveLength(1)
-    expect(made[0].started!.offset).toBe(0)
-    const lineChangeAt = made[0].started!.when
-    // Not yet: line 2's player is told to play 40 ms before the line change.
-    expect(el("b2").paused).toBe(true)
-    ctx.currentTime = lineChangeAt - 0.04
-    el("b1").tick(1.96) // line 1's player runs on with the clock
-    await beat()
-    expect(el("b2").paused).toBe(false)
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    ctx.currentTime = lineChangeAt
+    const zero = ctx.currentTime // programme 0 is anchored a few ms ahead of here
+    ctx.currentTime = zero + 2.01 // the audio clock runs on to line 2
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    expect(made[0].stopped).toBe(false)
+    const made = everFor("b2")
+    expect(made).toHaveLength(1)
+    expect(made[0].started!.offset).toBe(0)
+    expect(made[0].started!.when).toBeGreaterThanOrEqual(ctx.currentTime)
+    ctx.currentTime += 0.3
+    el("b2").tick(0.3) // line 2 is 0.3 s in
+    await beat()
     expect(everFor("b2")).toHaveLength(1)
-  })
-
-  it("one handed to the mixer inside its own line is kept when the line's clock reads a little behind", async () => {
-    startQueue(ctxFor([bookLine("b1", 3, 1000)]), 0)
-    await settle()
-    el("b1").tick(0.92)
-    await beat()
-    const made = everFor("b1")
-    expect(made).toHaveLength(1) // handed over, to start at 1.0
-    ctx.currentTime = made[0].started!.when + 0.02 // it has started…
-    el("b1").tick(0.96) // …while the line's player still reads 40 ms short of it
-    await beat()
     expect(made[0].stopped).toBe(false)
-    expect(everFor("b1")).toHaveLength(1)
   })
 })
 

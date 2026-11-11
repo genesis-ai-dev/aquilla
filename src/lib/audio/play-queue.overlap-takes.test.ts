@@ -21,7 +21,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { advanceQueueAudioClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
@@ -124,6 +124,13 @@ async function sounds(name: string): Promise<void> {
   await settle()
 }
 const sounding = () => getDubDebugSnapshot().pool.map((e) => e.cellId).sort()
+/** AQU-2501 (stage 3): a take plays on to clip second `t` — the audio clock,
+ *  which keeps the programme's time (nothing follows a player), with it (and
+ *  the few ms each start is anchored ahead by). */
+function playTo(a: FakeAudio, t: number): void {
+  advanceQueueAudioClock(t - a.currentTime + 0.01)
+  a.tick(t)
+}
 
 beforeEach(() => {
   FakeAudio.instances = []
@@ -146,7 +153,7 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
     const mia = el("b1")!
-    mia.tick(2) // b1's line ends at 2 s; its take has a second left
+    playTo(mia, 2) // b1's line ends at 2 s; its take has a second left
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
     expect(el("b2")!.paused).toBe(false)
@@ -159,9 +166,9 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
     startQueue(ctxFor(scene()), 0)
     await settle()
     const mia = el("b1")!
-    mia.tick(2)
+    playTo(mia, 2)
     await settle()
-    el("b2")!.tick(0.5)
+    playTo(el("b2")!, 0.5)
     mia.tick(3)
     await settle()
     expect(sounding()).toEqual(["b2"])
@@ -172,9 +179,9 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
   it("the later take clocks its line: at its end the next line follows", async () => {
     startQueue(ctxFor(scene()), 0)
     await settle()
-    el("b1")!.tick(2)
+    playTo(el("b1")!, 2)
     await settle()
-    el("b2")!.tick(2)
+    playTo(el("b2")!, 2)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
   })
@@ -195,7 +202,7 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
     startQueue(ctxFor(scene()), 0)
     await settle()
     const mia = el("b1")!
-    mia.tick(2)
+    playTo(mia, 2)
     await settle()
     pauseQueue()
     expect(mia.paused).toBe(true)

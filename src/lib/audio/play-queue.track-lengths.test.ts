@@ -30,7 +30,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { advanceQueueAudioClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
@@ -268,14 +268,14 @@ describe("following the recordings, every track's takes set their lines' lengths
     const cells = [sourceLine("s1", 0, 1, { durationMs: 500, targetOffsetMs: 0 }, 200), sourceLine("s2", 1, 2)]
     startQueue(ctxFor(cells), 0)
     await settle()
+    advanceQueueAudioClock(0.205) // (stage 3: the clock moves with what plays)
     el("s1")!.tick(0.2) // the main take is over
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
     expect(sourceEl()!.paused).toBe(false)
     sourceEl()!.tick(0.3)
     // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
-    // (AQU-2501, stage 2): nothing follows the original — the clock, where the
-    // take left it, keeps the line.
+    // (AQU-2501, stage 2): nothing follows the original — the clock keeps the line.
     expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(0.2)
     expect(getQueueProgress().currentTime).toBeLessThan(0.25)
     sourceEl()!.tick(0.5) // the original's share of s1 is over, and so is s1
@@ -467,6 +467,7 @@ describe("a line's own take that stops short, under another track's take (AQU-22
   it("a take that fails partway holds the line from where it stopped, not from where it was meant to end", async () => {
     startQueue(ctxFor(book()), 1)
     await settle()
+    advanceQueueAudioClock(0.505) // (stage 3: the clock moves with what plays)
     el("b2")!.tick(0.5)
     // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
     expect(getQueueProgress().currentTime).toBeCloseTo(0.9, 2)

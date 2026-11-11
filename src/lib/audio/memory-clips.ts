@@ -110,6 +110,15 @@ export const MEMORY_BUDGET_HANDHELD_BYTES = 64 * 1024 * 1024
  *  never tried again. */
 const RETRY_AFTER_MS = 30_000
 
+/** A read for `key` failed: tried again after RETRY_AFTER_MS — unless it was
+ *  aborted (AQU-2501, stage 1 review, finding 8: Stop, a jump or a file switch
+ *  abort what is out), which says nothing about the clip, and leaves it free
+ *  to be asked for again at once. */
+function failedRead(key: string, e: unknown): void {
+  if ((e as { name?: unknown } | null)?.name === "AbortError") return
+  refused.set(key, Date.now() + RETRY_AFTER_MS)
+}
+
 /** What one decoded clip costs: `length × channels × 4` (Float32). */
 export function bufferBytes(buffer: Pick<AudioBuffer, "length" | "numberOfChannels">): number {
   return buffer.length * buffer.numberOfChannels * 4
@@ -258,8 +267,8 @@ export function decodeClipAhead(
     let bytes: Uint8Array | null
     try {
       bytes = await load()
-    } catch {
-      refused.set(key, Date.now() + RETRY_AFTER_MS)
+    } catch (e) {
+      failedRead(key, e)
       return null
     }
     if (!bytes || !mayDecode(opts.durationSec, bytes.byteLength)) {
@@ -401,8 +410,8 @@ function holdingFor(key: string, source: ClipSource): Holding | null | Promise<H
         const bytes = await source.whole()
         cutter = bytes && bytes.byteLength <= memoryBudgetBytes() / 2 ? mp3Windows(bytes) : null
       }
-    } catch {
-      refused.set(cutKey(key), Date.now() + RETRY_AFTER_MS)
+    } catch (e) {
+      failedRead(cutKey(key), e)
       return null
     } finally {
       holdingTasks.delete(key)
@@ -589,8 +598,9 @@ function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boo
     let clip: Uint8Array | null
     try {
       clip = await read.clip()
-    } catch {
-      clip = null
+    } catch (e) {
+      failedRead(wk, e)
+      return false
     }
     if (!clip) {
       refused.set(wk, Date.now() + RETRY_AFTER_MS)
@@ -662,8 +672,8 @@ function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
     let bytes: Uint8Array | null
     try {
       bytes = await source.whole()
-    } catch {
-      refused.set(pk, Date.now() + RETRY_AFTER_MS)
+    } catch (e) {
+      failedRead(pk, e)
       return false
     }
     if (!bytes) {

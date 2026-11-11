@@ -321,7 +321,20 @@ export async function fetchCellAudioRange(args: FetchCellAudioArgs & { start: nu
     throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
   }
   const bytes = new Uint8Array(await res.arrayBuffer())
-  return res.status === 206 ? bytes : bytes.slice(start, end)
+  if (res.status === 206) return bytes
+  // AQU-2501 (stage 1 review, finding 13): the whole file came back (a 200).
+  // Cutting it down and asking again for the next window would download the
+  // whole file for every window — 690 MB every 8 s for a two-hour WAV — so it
+  // is handed back whole, for the caller to keep.
+  throw new WholeFileAnswer(bytes)
+}
+
+/** A range was asked for and the whole file came back; `bytes` is that file. */
+export class WholeFileAnswer extends Error {
+  constructor(readonly bytes: Uint8Array) {
+    super("audio fetch: a range was answered with the whole file")
+    this.name = "WholeFileAnswer"
+  }
 }
 
 export type CellAudioPresence = "present" | "missing" | "unknown"

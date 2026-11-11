@@ -6,7 +6,7 @@
 
 import { useMemo, useSyncExternalStore } from "react"
 import type { CellData } from "@/hooks/useCells"
-import { fetchCellAudio, fetchCellAudioRange, getCellAudioStreamUrl, parseFrontierAudioUrl, audioIdSeededWith, probeCellAudioPresent } from "./upload"
+import { fetchCellAudio, fetchCellAudioRange, getCellAudioStreamUrl, parseFrontierAudioUrl, audioIdSeededWith, probeCellAudioPresent, WholeFileAnswer } from "./upload"
 import { activeTargetForCell, resolveTargetAudio, resolveTargetPieces, sourceClipAudioForCell, type TargetAudioRef } from "./track-audio"
 import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
@@ -2512,6 +2512,7 @@ function progClearLayerTimer(): void {
 /** A JUMP — a seek, a skip, a fresh start: every sounding layer goes, and the
  *  next sync starts what belongs where the transport landed, at its place. */
 function progLayersPurge(): void {
+  abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
   progClearLayerTimer()
   progLayerFailed.clear()
   progLayersHeardOut.clear()
@@ -5441,6 +5442,8 @@ function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext): Pro
   const had = memoryBytesInFlight.get(url)
   if (had) return had.load
   const drop = new AbortController()
+  // Aborted with the run (abortFetches), or dropped on its own.
+  fetchRun.signal.addEventListener("abort", () => drop.abort(), { once: true })
   const load = loadMemoryBytes(url, cell, ctx, drop.signal)
   const entry = { load, drop, landed: false }
   memoryBytesInFlight.set(url, entry)
@@ -5503,16 +5506,46 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
     here = await audioCacheGetRange(parsed.audioId, parsed.ext, start, end)
   } catch { /* no cache to read: the network */ }
   if (here) return here
-  const bytes = await fetchCellAudioRange({
-    projectId: ctx.projectId,
-    fileId: cell.fileId,
-    audioId: parsed.audioId,
-    ext: parsed.ext,
-    getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
-    start,
-    end,
-  })
-  return bytes.byteLength > 0 ? bytes : null
+  // (Stage 1 review, finding 13): answered whole once, and not kept on the
+  // device: it is not read a range at a time from the network again.
+  if (servedWhole.has(url)) throw new Error("audio fetch: this file is not served a range at a time")
+  try {
+    const bytes = await fetchCellAudioRange({
+      projectId: ctx.projectId,
+      fileId: cell.fileId,
+      audioId: parsed.audioId,
+      ext: parsed.ext,
+      getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
+      start,
+      end,
+      signal: fetchRun.signal,
+    })
+    return bytes.byteLength > 0 ? bytes : null
+  } catch (e) {
+    if (!(e instanceof WholeFileAnswer)) throw e
+    // The whole file came back: that is its one download. It is kept on the
+    // device, and every window after this one is read from there.
+    servedWhole.add(url)
+    await audioCachePut(parsed.audioId, parsed.ext, e.bytes)
+    return start < e.bytes.byteLength ? e.bytes.slice(start, end) : null
+  }
+}
+
+/** Files a range request was answered whole for (a 200): kept on the device. */
+const servedWhole = new Set<string>()
+
+/**
+ * AQU-2501 (stage 1 review, finding 8): the downloads and range reads this run
+ * has out. Stop, a jump and a file switch abort them all — a long download
+ * used to carry on after Stop, and a window fetched after a seek landed, and
+ * was decoded, for nothing.
+ */
+let fetchRun = new AbortController()
+
+function abortFetches(): void {
+  fetchRun.abort()
+  fetchRun = new AbortController()
+  memoryBytesInFlight.clear()
 }
 
 /** A clip just landed in memory: re-aim whichever timer schedules clips. */
@@ -7050,6 +7083,7 @@ function progStartIndexFor(cells: readonly CellData[], fromIndex: number): numbe
 }
 
 export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
+  if (activeContext && activeContext !== ctx) abortFetches() // AQU-2501 (stage 1 review, finding 8): a file switch
   activeContext = ctx
   // AQU-2471 (review, Nov 9): Play. A sleeping context is asked to wake now,
   // inside the tap; the first players wait a moment for it (wireWhenAwake).
@@ -7160,6 +7194,7 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
     progSeekTo(seconds, opts.play ?? (state.kind === "playing" || state.kind === "loading"))
     return
   }
+  abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
   const idx = state.cellIndex
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
   const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
@@ -7453,7 +7488,8 @@ export function stopQueue(): void {
   progClock = null // AQU-2501
   progStopStartWatches() // (review 2, Nov 9)
   progClearAheadTimer()
-  memoryBytesInFlight.clear() // AQU-2501 (review, Nov 9), finding 10
+  abortFetches() // AQU-2501 (stage 1 review, finding 8): and what is out is aborted
+  servedWhole.clear()
   progClearGate()
   progClearLead()
   progClearLayerTimer()
@@ -7683,6 +7719,7 @@ export function startExternalDubs(ctx: PlayContext): void {
 /** Hand playback back (file switch, the picture going away, unmount). */
 export function stopExternalDubs(): void {
   if (!externalDubs) return
+  abortFetches() // AQU-2501 (stage 1 review, finding 8): the film going away
   externalDubs = null
   pendingDubs = []
   disposeAllOverlays()
@@ -7735,7 +7772,10 @@ export function tickExternalDubs(sec: number): void {
   const seeked = drift < 0 || drift > EXTERNAL_SEEK_SLOP_SEC
   externalDubs.lastSec = sec
   externalDubs.lastTickMs = performance.now()
-  if (seeked) disposeAllOverlays()
+  if (seeked) {
+    abortFetches() // AQU-2501 (stage 1 review, finding 8): a scrub
+    disposeAllOverlays()
+  }
 
   // Stage 3: every cell × every TRACK. Still one stateless sweep — the driver
   // needed no state of its own, so the fan-out is the whole change here.

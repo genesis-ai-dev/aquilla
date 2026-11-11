@@ -25,7 +25,8 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { __decodedClipKeysForTests, __resetMemoryClipsForTests } from "./memory-clips"
-import { fetchCellAudio, fetchCellAudioRange } from "./upload"
+import { fetchCellAudio, fetchCellAudioRange, WholeFileAnswer } from "./upload"
+import { audioCacheGet, audioCachePut } from "./bytes-cache"
 import { decodeWavFixture, type FixtureBuffer } from "./__fixtures__/wav-recording"
 import { __resetMixerForTests } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
@@ -502,6 +503,62 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
     const src = StubSource.all.find((x) => x.started)!
     expect((src.buffer as unknown as FixtureBuffer).frameAt(Math.round(src.started!.offset * 48000))).toBe(Math.round(1.05 * 48000))
     expect(src.started!.duration).toBeCloseTo(0.95, 6)
+  })
+
+  it("a range answered with the whole file (a 200, not a 206) is that file's one download: kept on the device, every window after it read from there", async () => {
+    // (Stage 1 review, finding 13): cut down and asked again, it downloaded
+    // the whole file for every window.
+    const id = "audio-a-1700000000-take"
+    longWavs.set(id, 110)
+    const device = new Map<string, Uint8Array>()
+    vi.mocked(audioCachePut).mockImplementation(async (audioId: string, _ext: string, bytes: Uint8Array) => { device.set(audioId, bytes) })
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => device.get(audioId) ?? null)
+    vi.mocked(fetchCellAudioRange).mockImplementationOnce(async () => {
+      const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
+      throw new WholeFileAnswer(wavFixtureBytes(id, 110, 0, Infinity)!)
+    })
+    try {
+      await film([line("a", 10, 40, 110, { trimStartMs: 1000, trimEndMs: 30000 })])
+      expect(fetchCellAudioRange).toHaveBeenCalledTimes(1)
+      expect(device.has(id)).toBe(true)
+      // The windows it plays across are read from the device, not fetched.
+      tickExternalDubs(11.05)
+      for (let t = 11.1; t < 30; t += 0.25) {
+        ctx.currentTime += 0.25
+        tickExternalDubs(t)
+        await settle()
+      }
+      expect(fetchCellAudioRange).toHaveBeenCalledTimes(1)
+      expect(fetchCellAudio).not.toHaveBeenCalled()
+      expect(__decodedClipKeysForTests().filter((k) => k.includes(`${id}.wav\u0000w`)).length).toBeGreaterThan(1)
+    } finally {
+      vi.mocked(audioCachePut).mockImplementation(async () => {})
+      vi.mocked(audioCacheGet).mockImplementation(async () => null)
+    }
+  })
+
+  it("Stop aborts the reads still out, and leaves the take free to be read again at once", async () => {
+    // (Stage 1 review, finding 8): a long download carried on after Stop, and
+    // a window fetched after a seek landed and was decoded for nothing.
+    const id = "audio-a-1700000000-take"
+    longWavs.set(id, 110)
+    const signals: AbortSignal[] = []
+    vi.mocked(fetchCellAudioRange).mockImplementationOnce(async (args: { signal?: AbortSignal }) => {
+      signals.push(args.signal!)
+      return new Promise<Uint8Array>((_, reject) => args.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
+    })
+    await film([line("a", 10, 40, 110, { trimStartMs: 1000, trimEndMs: 30000 })])
+    expect(signals).toHaveLength(1)
+    expect(signals[0].aborted).toBe(false)
+    stopExternalDubs()
+    stopQueue()
+    await settle()
+    expect(signals[0].aborted).toBe(true)
+    // Not refused for having been aborted: played again, it is read again.
+    await film([line("a", 10, 40, 110, { trimStartMs: 1000, trimEndMs: 30000 })])
+    // The header again, then the windows its first seconds need.
+    expect(vi.mocked(fetchCellAudioRange).mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(__decodedClipKeysForTests().some((k) => k.includes(`${id}.wav\u0000w`))).toBe(true)
   })
 
   it("at a speed other than 1×, where nothing plays from memory, nothing is decoded", async () => {

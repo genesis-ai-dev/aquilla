@@ -3179,7 +3179,7 @@ function progGateSideFailed(gate: ProgGate, side: "source" | "target"): void {
   else gate.dueTarget = false
   // AQU-2501 (stage 2): moved past, and said — only when the run was meant
   // to have it (a take that failed while it held, or after the patience).
-  if (gate.wantPlay) progSaySkipped(gate.cellId)
+  if (gate.wantPlay && (side === "target" || audibility.source)) progSaySkipped(gate.cellId)
   // Start without the dead side once nothing else is pending — the same
   // degrade-to-what-plays rule progEffectiveClock encodes for a vanished dub.
   progGateMaybeOpen(gate)
@@ -4304,7 +4304,8 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
   // slow network) while its line plays: a moment not ready — everything
   // holds there, and its line opens again at that moment once it can play.
   audio.onwaiting = () => {
-    if (!playing() || timingMode !== "audioFirst" || progGate) return
+    // (Finding 8): a muted original's stall holds nothing.
+    if (!playing() || timingMode !== "audioFirst" || progGate || !audibility.source) return
     const slot = progCurrentSlot()
     if (slot?.sourceWindow && audio.currentTime < slot.sourceWindow.end) progHoldMidLine(progLiveSec())
   }
@@ -4647,7 +4648,10 @@ async function progPlaySlot(
   // A seamless source is NOT pending — the element is already in position
   // (playing or parked). It stays `dueSource` so progStartSides' bare play()
   // is the wake, and strike bookkeeping stays coherent for dub-only gates.
-  if (sourceDue && !seamlessSrc) gate.pending.add("source")
+  // (Stage 2 review, finding 8): a MUTED original holds nothing — it keeps no
+  // time (the study's rule [q]). It is cued and started with the line, so it
+  // is where it should be if it is unmuted, but nothing waits for it.
+  if (sourceDue && !seamlessSrc && audibility.source) gate.pending.add("source")
   progGate = gate
 
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
@@ -4708,8 +4712,12 @@ function progHoldAll(atSec: number, gate: ProgGate): void {
     place != null && cell && currentAudio && gate.dueSource && !gate.pending.has("source") &&
     into < slot!.sourceLenSec && currentAudio.currentTime !== place
   ) {
-    gate.pending.add("source")
-    progCueSource(cell, place, gate)
+    // Muted, it is put there and not waited for (finding 8).
+    if (!audibility.source) currentAudio.currentTime = place
+    else {
+      gate.pending.add("source")
+      progCueSource(cell, place, gate)
+    }
   }
 }
 
@@ -8190,7 +8198,7 @@ export async function resumeQueue(): Promise<void> {
           currentAudio.currentTime < slot.sourceWindow.end &&
           currentAudio.readyState >= 3,
       )
-      if ((dubDue && !dubReady) || (sourceDue && !sourceReady)) {
+      if ((dubDue && !dubReady) || (sourceDue && audibility.source && !sourceReady)) {
         // Carry the cue's user-chosen flag: play after clicking a verse whose
         // dub 404s must SURFACE the missing clip (AQU-660 parity), not treat
         // the failure as a silent auto-advance.

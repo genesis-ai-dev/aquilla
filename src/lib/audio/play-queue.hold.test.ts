@@ -254,6 +254,7 @@ class FakeAudio {
   onwaiting: (() => void) | null = null
   constructor(src: string) {
     this.src = src
+    if (FakeAudio.stuck.has(lineOf(src))) this.readyState = 0
     FakeAudio.instances.push(this)
     queueMicrotask(() => this.onloadedmetadata?.())
   }
@@ -279,7 +280,11 @@ class FakeAudio {
     if (this.currentTime >= this.duration) { this.pos = this.duration; this.movingAt = null; this.paused = true; this.ended = true; this.onended?.(); return }
     if (ctx.currentTime - this.lastTick >= 0.25) { this.lastTick = ctx.currentTime; this.ontimeupdate?.() }
   }
-  addEventListener(type: string, fn: () => void): void { if (type === "canplay" || type === "seeked") queueMicrotask(fn) }
+  addEventListener(type: string, fn: () => void): void {
+    if ((type === "canplay" || type === "seeked") && !FakeAudio.stuck.has(this.line)) queueMicrotask(fn)
+  }
+  /** Recordings whose players never get ready (a stream that never comes), by line. */
+  static stuck = new Set<string>()
   removeEventListener(): void {}
 }
 
@@ -365,6 +370,7 @@ beforeEach(() => {
   FakeAudio.instances = []
   FakeAudio.starts = []
   FakeAudio.runs = []
+  FakeAudio.stuck.clear()
   StubSource.all = []
   lengths.clear()
   vi.stubGlobal("Audio", FakeAudio)
@@ -975,6 +981,24 @@ describe("a headphone or media-key Pause and Play are the person's Pause and Pla
     stopQueue()
     expect(handlers.get("play")).toBeNull()
     expect(handlers.get("pause")).toBeNull()
+  })
+
+  it("a muted original holds nothing (stage 2 review, finding 8): its player never ready, or stalling, the takes play on time", async () => {
+    setQueueAudibility({ source: false, target: true })
+    FakeAudio.stuck.add("f1")
+    startQueue(ctxFor([under("r1", 0, 2), under("r2", 2.5, 4.5)]), 0)
+    await settle()
+    await run(0.3)
+    expect(kind()).toBe("playing")
+    expect(sourcesOf("r1").map((x) => x.started!.offset)).toEqual([0])
+    // Its stall mid-line holds nothing either.
+    FakeAudio.instances.find((a) => a.line === "f1" && a.src !== "")!.onwaiting?.()
+    await run(0.3)
+    expect(kind()).toBe("playing")
+    expect(sourcesOf("r1")[0].stopsAt).toBeNull()
+    await run(2.5)
+    expect(sourcesOf("r2").map((x) => x.started!.offset)).toEqual([0])
+    expect(said.skipped).toEqual([])
   })
 
   it("the media keys after a run ends (stage 2 review, finding 7): let go, and nothing is left that plays the original on alone past the last line", async () => {

@@ -74,7 +74,7 @@ import type { CellData } from "@/hooks/useCells"
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
 import { isVisibleCell } from "@/lib/cells/hidden"
 import type { AudioTimingMode } from "@/lib/parsers/types"
-import { subtitleSpanSec, type SpanSec } from "./lane-timing"
+import { OVERLAP_EPS_SEC, subtitleSpanSec, targetChipGeom, type SpanSec } from "./lane-timing"
 import { roomMsToStore, type LineRoomChange } from "./line-room"
 import {
   isUnrecordedSlot,
@@ -86,6 +86,7 @@ import {
   type ProgrammeSlot,
 } from "./programme"
 import { chapterOfCell, sequenceTimelineCells, type TimelineChapter } from "./sequence-timeline"
+import { isDefaultTrackSlot, RECORDING_SLOT } from "./track-slots"
 
 /** Following the recordings: a move under this is no move — no window. */
 export const SHOW_MOVE_MIN_SEC = 0.05
@@ -138,8 +139,9 @@ export type ShowConsequence =
   | { kind: "narrows"; cellId: string; bySec: number }
   /** These lines are trimmed: an earlier one's end ("end"), a later one's start ("start"), or both. */
   | { kind: "trims"; cellIds: string[]; side: "end" | "start" | "both" }
-  /** It comes back shorter. */
-  | { kind: "shorter"; fromSec: number; toSec: number }
+  /** It comes back shorter — and, `over`, its take, which goes with its
+   *  start and keeps its length, plays `bySec` over this line's. */
+  | { kind: "shorter"; fromSec: number; toSec: number; over?: { cellId: string; bySec: number } }
 
 export type ShowChoiceId = "makeRoom" | "withoutRoom" | "oldTime" | "fit"
 
@@ -591,6 +593,44 @@ function largestFree(span: SpanSec, others: readonly SpanSec[]): SpanSec | null 
   return best
 }
 
+/** The line's takes as the timeline draws them, by track: each track's
+ *  chosen take (or its pieces). */
+function takeSpans(cell: CellData): { slot: string; span: SpanSec }[] {
+  const slots = [undefined, ...Object.keys(cell.selectedBySlot ?? {}).filter((slot) => !isDefaultTrackSlot(slot))]
+  const out: { slot: string; span: SpanSec }[] = []
+  for (const slot of slots) {
+    for (const piece of resolveTargetPieces(cell, slot)) {
+      const geom = targetChipGeom(cell, cell.attachments?.[piece.audioId])
+      if (geom && !geom.usingFallback) out.push({ slot: slot ?? RECORDING_SLOT, span: { start: geom.start, end: geom.end } })
+    }
+  }
+  return out
+}
+
+/**
+ * Browser pass (Nov 10), 3b: fitted into the space that's left, the line's
+ * takes go with its start and keep their length (SPEC Part 4), so a take
+ * longer than the space plays on over the next take on its track, drawn red.
+ * How far, and whose: the take on the same track that starts next after it.
+ * Null when none plays over another by more than the timeline shows.
+ */
+function fitTakeOver(cell: CellData, to: SpanSec, others: readonly CellData[]): { cellId: string; bySec: number } | null {
+  // A text line's times are where its takes hang from; a media line's
+  // subtitle span is not, so its takes stay where they are.
+  const moved = cell.medium === "media" ? cell : ({ ...cell, startTime: to.start, endTime: to.end } as CellData)
+  const theirs = others.flatMap((other) => takeSpans(other).map((t) => ({ ...t, cellId: other.id })))
+  let worst: { cellId: string; bySec: number } | null = null
+  for (const own of takeSpans(moved)) {
+    const next = theirs
+      .filter((t) => t.slot === own.slot && t.span.start >= own.span.start - SAME_SEC)
+      .sort((a, b) => a.span.start - b.span.start)[0]
+    if (!next) continue
+    const bySec = own.span.end - next.span.start
+    if (bySec > OVERLAP_EPS_SEC && (!worst || bySec > worst.bySec)) worst = { cellId: next.cellId, bySec }
+  }
+  return worst
+}
+
 function planFollowingSource(input: ShowLineInput): ShowLinePlan {
   const { cellId, lines } = input
   const mayRetime = input.mayRetime ?? (() => true)
@@ -619,11 +659,12 @@ function planFollowingSource(input: ShowLineInput): ShowLinePlan {
   const restricted = across.some((o) => !trimmable(o))
 
   const free = largestFree(span, others.map((o) => o.span))
+  const takeOver = free ? fitTakeOver(lines[order], free, others.map((o) => o.cell)) : null
   const fit: ShowChoice | null = free && free.end - free.start >= SHOW_FIT_MIN_SEC - SAME_SEC && mayRetime(cellId)
     ? {
         id: "fit",
         writes: { ...NO_WRITES, retimes: [{ cellId, before: span, after: free }] },
-        consequence: { kind: "shorter", fromSec: span.end - span.start, toSec: free.end - free.start },
+        consequence: { kind: "shorter", fromSec: span.end - span.start, toSec: free.end - free.start, ...(takeOver ? { over: takeOver } : {}) },
       }
     : null
   const reason = { kind: "across" as const, cellIds: across.map((o) => o.cell.id) }

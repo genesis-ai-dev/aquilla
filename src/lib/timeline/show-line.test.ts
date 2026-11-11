@@ -307,6 +307,19 @@ describe("following the source: the window (drawing 4: line 2 stretched across w
     expect(fit.consequence).toEqual({ kind: "shorter", fromSec: 3.5, toSec: 2 })
   })
 
+  // Browser pass (Nov 10), 3b: its takes go with its start and keep their
+  // length (SPEC Part 4), so a 3 s take fitted into 2 s plays 0.5 s over line
+  // 4's, which the timeline draws red. The choice says so.
+  it("Fit it into the space that's left, with a take longer than the space: says whose take it plays over, and by how much", () => {
+    const withTake = (c: CellData) => ({ ...c, selectedAudioId: takeId(c.id), attachments: { [takeId(c.id)]: { type: "audio", url: `x-${c.id}`, slot: "recording", durationMs: 3_000 } } }) as unknown as CellData
+    const fit = choice(fs(film(10).map(withTake)), "fit")
+    expect(fit.consequence).toMatchObject({ kind: "shorter", fromSec: 3.5, toSec: 2, over: { cellId: "l4" } })
+    expect(fit.consequence.kind === "shorter" && fit.consequence.over?.bySec).toBeCloseTo(0.5, 6)
+    // A take that fits says nothing more.
+    const short = (c: CellData) => (c.id === "l3" ? ({ ...withTake(c), attachments: { [takeId("l3")]: { type: "audio", url: "x", slot: "recording", durationMs: 2_000 } } } as unknown as CellData) : withTake(c))
+    expect(choice(fs(film(10).map(short)), "fit").consequence).toEqual({ kind: "shorter", fromSec: 3.5, toSec: 2 })
+  })
+
   it("a later line moved earlier into its time is trimmed to start where it ends", () => {
     const plan = fs(film(8, [], 11))
     expect(choice(plan, "oldTime").writes.retimes).toEqual([{ cellId: "l4", before: { start: 11, end: 16 }, after: { start: 12, end: 16 } }])

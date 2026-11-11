@@ -55,7 +55,8 @@ import {
 import { clampMoveStart, movedTakePlace, pieceLeadInTakeSec, placeAfterRoomMove, type TakePlace } from "@/lib/timeline/take-place"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
 import { emptyLineMarkers, LINE_MARKER_TAB_PX, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
-import { EmptyLineMarker } from "./EmptyLineMarker"
+import { EmptyLineMarker, markerLineName } from "./EmptyLineMarker"
+import { useEditorActions } from "@/context/EditorActionsContext"
 import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { canCutAt } from "@/lib/audio/cut-take"
 import { pieceTrimLimitsMs } from "@/lib/sync/cell-audio-read-types"
@@ -396,10 +397,14 @@ function TargetAudioChip({
   muted = false,
   getOtherLayout,
   track,
+  lineName,
 }: {
   chip: ChipGeometry
   /** AQU-2235: the take's track is muted — drawn at half strength. */
   muted?: boolean
+  /** AQU-2503 (browser pass, Nov 10, 2a): its line's name, as the line's
+   *  marker names it ("Line 4", a verse's reference, or its label). */
+  lineName?: string
   /** AQU-2215: the lane's layout, for the one question only it can answer —
    *  what a MOVE on this chip means, and what to store for it. Absent outside
    *  a timeline (this lane's own tests), which is dubbing's own behaviour. */
@@ -1300,6 +1305,11 @@ function TargetAudioChip({
       data-spacebar-transport=""
       data-kind={chip.item.kind}
       data-overflow={overflow}
+      // AQU-2503 (browser pass, Nov 10, 2a): which take, of which line, on a
+      // hover. A take brought back without room sits under the next line's
+      // box, and the next line's take, drawn red from where it ends, can be
+      // too narrow for its name.
+      {...(lineName ? { title: t("editor.timeline.takeOfLine", { take: barName, line: lineName }) } : {})}
       {...(geom.usingFallback ? { "data-unknown-length": "true" } : {})}
       {...(pendingSync ? { "data-pending-sync": "true" } : {})}
       {...(syncFailed ? { "data-sync-failed": "true" } : {})}
@@ -2075,6 +2085,7 @@ export function TargetAudioLane({
   muted = false,
 }: TargetAudioLaneProps) {
   const t = useT()
+  const { lineNumberFor } = useEditorActions()
   const audioFirst = layout?.mode === "audioFirst"
   // Resolve every chip first — overflow needs the NEXT chip's start, and
   // snapping needs neighbors' effective edges.
@@ -2208,6 +2219,13 @@ export function TargetAudioLane({
   // draw — down to none — is drawn as a marker at the seam instead, so it is
   // always possible to see that a line sits there (lib/timeline/line-markers).
   // It shows to everyone, whether or not they can record.
+  // AQU-2503: each line's place, for a line the Text table has no number for
+  // (`lineNumberFor`), as its marker names it: in the laid-out run, else in
+  // the order its takes come.
+  const linePositions = new Map<string, number>()
+  for (const id of layout?.programme ? layout.programme.slots.map((slot) => slot.cellId) : items.map((item) => item.cell.id)) {
+    if (!linePositions.has(id)) linePositions.set(id, linePositions.size + 1)
+  }
   const lineMarkers = emptyLineMarkers({
     cells: showLineMarkers ? (emptyCells ?? []) : [],
     programme: layout?.programme,
@@ -2421,6 +2439,7 @@ export function TargetAudioLane({
             peaks={peaksFor.get(chip.item.audioId)}
             preview={makePreview(chip.item.cell, chip.item.audioId, chip.geom.durationSec)}
             muted={muted}
+            lineName={markerLineName(chip.item.cell, linePositions.get(chip.item.cell.id) ?? 0, t, lineNumberFor?.(chip.item.cell.id))}
           />
         ) : null,
       )}

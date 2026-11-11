@@ -117,8 +117,17 @@ export function consequenceText(
         ? t(end ? "editor.showLine.trimsEndNumbered" : "editor.showLine.trimsStartNumbered", { line, number: returning.number })
         : t(end ? "editor.showLine.trimsEnd" : "editor.showLine.trimsStart", { line, returning: returning.text })
     }
-    case "shorter":
-      return t("editor.showLine.shorter", { seconds: seconds(c.toSec), oldSeconds: seconds(c.fromSec) })
+    case "shorter": {
+      const shorter = t("editor.showLine.shorter", { seconds: seconds(c.toSec), oldSeconds: seconds(c.fromSec) })
+      if (!c.over) return shorter
+      // Browser pass (Nov 10), 3b: its take keeps its length, so it plays on
+      // over the next line's — said, in one short sentence.
+      const n = nameOf(c.over.cellId)
+      const over = isNumber(n)
+        ? t("editor.showLine.shorterTakeOverNumbered", { seconds: seconds(c.over.bySec), number: n.number })
+        : t("editor.showLine.shorterTakeOver", { seconds: seconds(c.over.bySec), line: n.text })
+      return `${shorter} ${over}`
+    }
   }
 }
 

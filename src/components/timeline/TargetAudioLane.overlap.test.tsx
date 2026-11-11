@@ -89,6 +89,24 @@ describe("a take pulled back over the take before it, following the recordings (
     expect(width(lee)).toBeCloseTo(3, 2)
   })
 
+  // Browser pass (Nov 10), 2a: after "Bring it back without room" the
+  // returning line has no box of its own — the next line's box sits over its
+  // take — and the next line's take is a red tab too narrow for its name.
+  // Each says, on a hover, which take it is and whose.
+  it("each take, the narrow one too, says on a hover which take it is and which line it is of", () => {
+    const named = (c: CellData, label: string, cellLabel: string) =>
+      ({ ...c, cellLabel, attachments: { ...c.attachments, [takeId(c.id)]: { ...c.attachments![takeId(c.id)], label } } }) as CellData
+    renderScene([
+      named(line("l3", 0, 3, { durationMs: 3_000 }), "Take 3", "Line 3"),
+      named(line("l4", 3, 6, { durationMs: 3_000, recordingsOffsetMs: -3_000 }), "Take 4", "Line 4"),
+    ])
+    const narrow = screen.getByTestId("tl-target-l4")
+    expect(parseFloat(narrow.style.width)).toBeLessThan(20)
+    expect(screen.queryByTestId("tl-target-l4-name")).toBeNull()
+    expect(narrow).toHaveAttribute("title", "Take 4, Line 4")
+    expect(screen.getByTestId("tl-target-l3")).toHaveAttribute("title", "Take 3, Line 3")
+  })
+
   it("is red and drawn from where the earlier take ends, with the arrow strip at its start; the earlier one is drawn whole", () => {
     renderScene(scene(-600))
     const lee = screen.getByTestId("tl-target-l5")

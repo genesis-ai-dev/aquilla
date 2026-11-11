@@ -975,6 +975,8 @@ export const editor = defineNamespace({
     // next take plays over its take — drawn as the same marker.
     "editor.timeline.lineMarkerOverlapped":
       "{line} has no room here: the next take plays over its take. Drag the next take later to give it room.",
+    // AQU-2503 (browser pass, Nov 10): which take, of which line, on a hover.
+    "editor.timeline.takeOfLine": "{take}, {line}",
     // AQU-2503 (Sam, Nov 9): the window "Show cell" opens when bringing a hidden
     // line back needs a choice of what happens around it.
     "editor.showLine.title": "Show {line} again",
@@ -1013,6 +1015,8 @@ export const editor = defineNamespace({
     "editor.showLine.trimsStartNumbered": "{line} is trimmed to start where line {number} ends.",
     "editor.showLine.trimsBoth": "The lines across its time are trimmed to make room for it.",
     "editor.showLine.shorter": "It comes back shorter: {seconds} s instead of {oldSeconds} s.",
+    "editor.showLine.shorterTakeOver": "Its take plays {seconds} s over {line}'s.",
+    "editor.showLine.shorterTakeOverNumbered": "Its take plays {seconds} s over line {number}'s.",
     "editor.showLine.comesBackOver": "It comes back over {line}.",
     "editor.showLine.comesBackOverNumbered": "It comes back over line {number}.",
     // AQU-2503 (Sam, Nov 10): with one way to bring it back, the confirmation
@@ -1112,8 +1116,9 @@ export const editor = defineNamespace({
     "editor.history.stepRemoveRow": "Remove row",
     "editor.history.stepAddRow": "Add row",
     "editor.history.stepRetimeRow": "Change row timing",
-    "editor.history.stepHideRow": "Hide row",
-    "editor.history.stepShowRow": "Show row",
+    // AQU-2503 (browser pass, Nov 10): the menu's own words.
+    "editor.history.stepHideRow": "Hide cell",
+    "editor.history.stepShowRow": "Show cell",
     "editor.history.stepEditText": "Edit translation",
     "editor.history.stepValidate": "Validate line",
     "editor.history.stepUnvalidate": "Remove your validation",
@@ -7688,6 +7693,14 @@ export const editor = defineNamespace({
           line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
         },
       },
+      "editor.timeline.takeOfLine": {
+        description:
+          "Tooltip of a recording (a 'take') on the timeline: the take's name, then the line it belongs to, so a take too narrow to show its name, or one sitting under another line's box, can be told apart. A short label, not a sentence.",
+        placeholders: {
+          take: "The take's name, e.g. 'Take 3', or a part of a cut take, e.g. 'Take 3 (2 of 3)'.",
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
       "editor.showLine.title": {
         description:
           "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: its title, naming the line. Imperative.",
@@ -7911,6 +7924,22 @@ export const editor = defineNamespace({
         placeholders: {
           seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
           oldSeconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.shorterTakeOver": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: said after 'It comes back shorter…' when the line's recording keeps its length and so plays on over the next line's recording for this long.",
+        placeholders: {
+          seconds: "Seconds, to one decimal, e.g. '0.5'. 's' after it is the unit, seconds.",
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.shorterTakeOverNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a next line known by its number.",
+        placeholders: {
+          seconds: "Seconds, to one decimal, e.g. '0.5'. 's' after it is the unit, seconds.",
+          number: "The line's number in the text table, e.g. '3'.",
         },
       },
       "editor.showLine.comesBackOver": {
@@ -8225,8 +8254,8 @@ export const editor = defineNamespace({
       "editor.history.stepRemoveRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line (row) was removed from the file. Undo puts it back with its translations, recordings and comments. A short verb phrase.", maxLength: 40 },
       "editor.history.stepAddRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a new empty line (row) was added to the file. A short verb phrase.", maxLength: 40 },
       "editor.history.stepRetimeRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line's start or end time was changed on the timeline. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepHideRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line was hidden (parked) with 'Hide cell'. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepShowRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a hidden line was shown again. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepHideRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line was hidden (parked) with 'Hide cell'. The same words as that menu entry. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepShowRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a hidden line was shown again with 'Show cell'. The same words as that menu entry. A short verb phrase.", maxLength: 40 },
       "editor.history.stepEditText": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user edited the translation of a line (one editing session). A short verb phrase.", maxLength: 40 },
       "editor.history.stepValidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated (approved) one line's translation. A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnvalidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user took back their own validation of one line's translation. A short verb phrase.", maxLength: 40 },
@@ -8261,7 +8290,7 @@ export const editor = defineNamespace({
       "editor.history.skippedSection": { description: "Heading over recent undos/redos that did not happen, each with the reason." },
       "editor.history.empty": { description: "Shown in the History panel when there is nothing to undo yet." },
       "editor.history.emptyAllUndone": { description: "Shown in the History panel's undo list when every step has been undone and some can still be redone (they are listed above it)." },
-      "editor.history.notRedone": { description: "In the History panel's \"Not undone\" list, names a REDO that did not happen (an undo shows just the step's name).", placeholders: { step: "The step's name, e.g. 'Hide row'." } },
+      "editor.history.notRedone": { description: "In the History panel's \"Not undone\" list, names a REDO that did not happen (an undo shows just the step's name).", placeholders: { step: "The step's name, e.g. 'Hide cell'." } },
       "editor.history.undoThis": { description: "Button on the newest step in the History panel: undo just this step." },
       "editor.history.undoToHere": { description: "Button on an older step in the History panel: undo every step down to and including this one, newest first." },
       "editor.history.reasonChanged": { description: "Why an undo did not happen: a collaborator (or the user, another way) changed the same thing after the step." },

@@ -25,4 +25,14 @@ describe("useHistoryReporter", () => {
     result.current("redo", { step, outcome: { kind: "skipped", reason: "notAllowed" } })
     expect(add).toHaveBeenCalledTimes(1)
   })
+
+  // Browser pass (Nov 10): the toasts read "Undid: Show row" while the menu
+  // says "Show cell". The menu's words, in both directions.
+  it("names a Show or a Hide in the menu's words", () => {
+    const add = vi.spyOn(toast, "add").mockImplementation(() => "")
+    const { result } = renderHook(() => useHistoryReporter())
+    result.current("undo", { step, outcome: { kind: "done" } })
+    result.current("redo", { step: { labelKey: "editor.history.stepHideRow" }, outcome: { kind: "done" } })
+    expect(add.mock.calls.map(([arg]) => (arg as { title: string }).title)).toEqual(["Undid: Show cell", "Redid: Hide cell"])
+  })
 })

@@ -105,6 +105,14 @@ describe("following the source (drawing 4)", () => {
     expect(onShow).toHaveBeenCalledWith("oldTime")
   })
 
+  // Browser pass (Nov 10), 3b: a 3 s take on every line. Fitted into 2 s,
+  // line 3's take plays 0.5 s over line 4's, and the choice says so.
+  it("fit, with a take longer than the space: one more short sentence says whose take it plays over", () => {
+    const taken = stretched.map((c) => ({ ...c, selectedAudioId: `audio-${c.id}-take.webm`, attachments: take(c.id, 3_000) }) as unknown as CellData)
+    open(planShowLine({ cellId: "3", timing: "dubbing", lines: taken }))
+    expect(says("fit")).toBe("It comes back shorter: 2.0 s instead of 3.5 s. Its take plays 0.5 s over line 4's.")
+  })
+
   it("nothing can make room: one line, Cancel and Show line (DECISIONS 3)", () => {
     const lines = [...stretched.map((c) => (c.id === "2" ? cue("2", 4.5, 8) : c)), cue("x", 8.6, 11.9)]
     const plan = planShowLine({ cellId: "3", timing: "dubbing", lines })

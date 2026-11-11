@@ -26,7 +26,9 @@
 //   - Instant when the line is not laid out at all (a line with no times on
 //     a timed file, a heading the project does not count, a cue file's
 //     subtitle — laid out from the heard lines), when it is the last line of
-//     its run, or when the line after it would move less than 0.05 s.
+//     its run, when the line after it would move less than 0.05 s, or when
+//     nothing of it is heard, nor of any line that would move (a text-only
+//     file: the owner, Nov 10, question 38).
 //   - "Make room for it" (the default) writes nothing but the Show: the line
 //     takes its room back and the lines after it move later — exactly where
 //     they were before it was hidden, music included.
@@ -438,11 +440,18 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
   const was = before.byCellId.get(next.cellId)
   const delta = was ? next.startSec - was.startSec : 0
   if (delta < SHOW_MOVE_MIN_SEC) return { kind: "show", why: "noMove" }
+  const moves = movesAfter(before, after.programme, at)
+  // The owner (Nov 10, question 38): the window says what you will HEAR
+  // move. When nothing of the line is heard, nor of any line "Make room for
+  // it" moves (a text-only file: every line a stand-in), nothing you can hear
+  // moves, and it is shown at once.
+  const heard = (s: ProgrammeSlot | undefined) => s != null && soundStartSec(s) != null
+  if (!heard(slot) && !moves.cellIds.some((id) => heard(after.programme.byCellId.get(id)))) return { kind: "show", why: "noMove" }
 
   const makeRoom: ShowChoice = {
     id: "makeRoom",
     writes: NO_WRITES,
-    consequence: { kind: "moves", ...movesAfter(before, after.programme, at) },
+    consequence: { kind: "moves", ...moves },
   }
   const recorded = !isUnrecordedSlot(slot)
   const trialOf = (cells: CellData[]) => layOutProgramme(cells, tracks).programme

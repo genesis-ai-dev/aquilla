@@ -91,6 +91,43 @@ describe("following the recordings: no window (Part 4)", () => {
   })
 })
 
+// The owner (Nov 10, question 38): on a file with no audio at all, "Show cell"
+// opens no window. Following the recordings such a file's lines are stand-ins
+// laid out at reading pace, so the lines after a returning line do move on the
+// timeline, but nothing anyone can hear moves, and the window says what you
+// will hear move.
+describe("following the recordings: nothing heard moves, so no window (question 38)", () => {
+  const textOnly = (): CellData[] => [bookLine("l1"), bookLine("l2"), hide(bookLine("l3")), bookLine("l4"), bookLine("l5")]
+
+  it("a text-only file: the lines after it move, but nothing of them is heard, so it is shown at once", () => {
+    const lines = textOnly()
+    const before = layOutProgramme(lines, TRACKS).programme
+    const back = layOutProgramme(lines.map((c) => ({ ...c, hidden: false }) as CellData), TRACKS).programme
+    // The stand-ins do move.
+    expect(back.byCellId.get("l4")!.startSec - before.byCellId.get("l4")!.startSec).toBeGreaterThan(0.05)
+    expect(fr(lines)).toEqual({ kind: "show", why: "noMove" })
+  })
+
+  it("the same file with one take anywhere among the lines that move: the window, as before", () => {
+    for (const at of [3, 4]) {
+      const lines = textOnly()
+      lines[at] = bookLine(lines[at].id, [{ ms: 4_000 }])
+      const plan = fr(lines)
+      expect(plan, `a take on ${lines[at].id}`).toMatchObject({ kind: "choose", reason: { kind: "closedUp" }, recorded: false })
+      expect(choice(plan, "makeRoom").consequence).toMatchObject({ kind: "moves", cellIds: ["l4", "l5"] })
+    }
+  })
+
+  it("the same file with music on a line that moves, or a take on the returning line: it still asks", () => {
+    const music = textOnly()
+    music[4] = bookLine("l5", [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }])
+    expect(fr(music)).toMatchObject({ kind: "choose" })
+    const take = textOnly()
+    take[2] = hide(bookLine("l3", [{ ms: 4_000 }]))
+    expect(fr(take)).toMatchObject({ kind: "choose", recorded: true })
+  })
+})
+
 describe("following the recordings: the window (sections 3 and 5)", () => {
   it("offers Make room for it, then Bring it back without room — the first is the default", () => {
     const plan = fr(drawn())

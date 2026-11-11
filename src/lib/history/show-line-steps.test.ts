@@ -11,8 +11,9 @@ import { rowStepHandlers, type RowHiddenData, type RowTiming } from "./row-steps
 import { changeVisibility, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "./show-line-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
+import type { CellData } from "@/hooks/useCells"
 import { InsufficientRoleError } from "@/lib/sync/events-emit"
-import type { ShowLineWrites } from "@/lib/timeline/show-line"
+import { planShowLine, type ShowLineWrites } from "@/lib/timeline/show-line"
 
 interface World {
   hidden: Map<string, boolean>
@@ -305,6 +306,25 @@ describe("the plain row step puts the next line back whichever way the line is h
     await undoLast()
     expect(world.hidden.get("l3")).toBe(false)
     expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(300)
+  })
+})
+
+// The owner (Nov 10, question 38): on a file with no audio at all, "Show cell"
+// opens no window. It is the plain show step, as any Show with nothing to
+// move, and Undo takes the line away again.
+describe("a text-only file's Show (question 38)", () => {
+  it("is instant, by the real planner: the plain show step, and Undo hides the line again", async () => {
+    const line = (id: string, hidden = false) =>
+      ({ id, fileId: "f1", original: `${id} words`, translated: "", medium: "text", attachments: {}, ...(hidden ? { hidden: true } : {}) }) as unknown as CellData
+    const plan = planShowLine({ cellId: "l3", timing: "audioFirst", lines: [line("l1"), line("l2"), line("l3", true), line("l4"), line("l5")] })
+    expect(plan).toEqual({ kind: "show", why: "noMove" })
+    // What the workspace does with it (`applyShowChoice` with no choice).
+    await setHidden("l3", false)
+    recordStep<RowHiddenData>({ kind: "row.hidden", data: { cellId: "l3", hidden: false }, labelKey: "editor.history.stepShowRow" })
+    expect(world.hidden.get("l3")).toBe(false)
+    await undoLast()
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(world.server.get("l3")).toBe(true)
   })
 })
 

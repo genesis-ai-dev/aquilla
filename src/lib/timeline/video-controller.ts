@@ -27,12 +27,58 @@ export interface VideoController {
   /**
    * AQU-2501 (stage 2): HOLD the transport — the play queue asks while a take
    * due over it is not ready ("Play never runs ahead of what it has to play").
-   * On: pause as for a readiness wait, keeping the intent to play, and say
-   * "loading" by the hold's one rule (hold-rules.ts). Off: carry on if the
-   * intent is still to play (`play`), or stay paused. A Pause meanwhile ends
-   * the hold and the intent, as it ends a readiness wait.
+   * On: stop (or stay stopped), keeping the person's intent. While held, the
+   * person's Pause and Play only change that intent, and are told to the queue
+   * (`tellHeldIntent`), which decides — the transport is never started here.
+   * Off: carry on if the intent is to play and `play` says so, or stay stopped.
+   * What the bar shows meanwhile is `useTransportHeld` (stage 2 review,
+   * finding 6).
    */
   hold?: (on: boolean, play?: boolean) => void
+}
+
+// ── AQU-2501 (stage 2 review, finding 6): the hold, as the person sees it ──
+// ONE state for the person whatever the transport is (a film, or the clock of
+// a file with neither): while the queue holds it and the person means it to
+// play, the bar shows "playing" and then, by the hold's one rule, "loading" —
+// never "paused" — and its button means Pause. The queue sets this; the bar's
+// transport reads it (transport.ts).
+
+export type TransportHeld = "playing" | "loading" | null
+let held: TransportHeld = null
+const heldListeners = new Set<() => void>()
+
+export function setTransportHeld(next: TransportHeld): void {
+  if (held === next) return
+  held = next
+  for (const l of heldListeners) l()
+}
+
+export function getTransportHeld(): TransportHeld {
+  return held
+}
+
+export function useTransportHeld(): TransportHeld {
+  return useSyncExternalStore(
+    (l) => {
+      heldListeners.add(l)
+      return () => { heldListeners.delete(l) }
+    },
+    () => held,
+    () => null,
+  )
+}
+
+/** The queue, while it holds the transport: told the person's Play (true) and Pause (false). */
+let heldIntent: ((play: boolean) => void) | null = null
+
+export function setHeldIntentListener(listener: ((play: boolean) => void) | null): void {
+  heldIntent = listener
+}
+
+/** A controller, held: the person pressed Play or Pause (any of its ways). */
+export function tellHeldIntent(play: boolean): void {
+  heldIntent?.(play)
 }
 
 let current: VideoController | null = null

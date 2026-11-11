@@ -217,12 +217,21 @@ let ctx: StubCtx
 class FakeAudio {
   static instances: FakeAudio[] = []
   static starts: { line: string; pos: number; heardAt: number }[] = []
+  /** Every stretch a player played: from `pos`, told at `calledAt`, heard from `heardAt`, until `endAt`. */
+  static runs: { el: FakeAudio; pos: number; calledAt: number; heardAt: number; endAt: number | null }[] = []
   private pos = 0
   private movingAt: number | null = null
   get currentTime(): number {
     return this.movingAt == null ? this.pos : Math.min(this.duration, this.pos + Math.max(0, ctx.currentTime - this.movingAt))
   }
-  set currentTime(v: number) { this.pos = v; if (this.movingAt != null) this.movingAt = Math.max(this.movingAt, ctx.currentTime) }
+  set currentTime(v: number) {
+    this.pos = v
+    if (this.movingAt == null) return
+    this.movingAt = Math.max(this.movingAt, ctx.currentTime)
+    // Sought while it plays: a stretch of its own from here.
+    for (const r of FakeAudio.runs) if (r.el === this && r.endAt == null) r.endAt = ctx.currentTime
+    FakeAudio.runs.push({ el: this, pos: v, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
+  }
   duration = 600
   paused = true
   ended = false
@@ -254,10 +263,12 @@ class FakeAudio {
     this.paused = false
     this.movingAt = ctx.currentTime + 0.09
     FakeAudio.starts.push({ line: this.line, pos: this.pos, heardAt: this.movingAt })
+    FakeAudio.runs.push({ el: this, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
     setTimeout(() => { if (!this.paused) this.onplay?.() }, 0)
   }
   pause(): void {
     if (this.paused) return
+    for (const r of FakeAudio.runs) if (r.el === this && r.endAt == null) r.endAt = ctx.currentTime
     this.pos = this.currentTime
     this.movingAt = null
     this.paused = true
@@ -353,6 +364,7 @@ beforeEach(() => {
   said.tap = 0
   FakeAudio.instances = []
   FakeAudio.starts = []
+  FakeAudio.runs = []
   StubSource.all = []
   lengths.clear()
   vi.stubGlobal("Audio", FakeAudio)
@@ -808,6 +820,54 @@ describe("the audio clock asleep is a moment not ready (AQU-2501, stage 2)", () 
     expect(again).not.toBe(take)
     expect(again.started!.offset).toBeCloseTo(stoppedAt - take.started!.when, 6)
     expect(takeAt("ax", again.started!.when)).toBeCloseTo(again.started!.offset, 6)
+  })
+})
+
+// ── The original across holds (stage 2 review, finding 4) ───────────────────
+
+describe("the original under lines that follow on is put back in step with its take at every hold (AQU-2501, stage 2 review, finding 4)", () => {
+  const SOURCE = "audio-f1-1690000000-src.mp3"
+  /** A line under the imported recording, its window [start, end), its 2 s take. */
+  const under = (id: string, start: number, end: number): CellData => {
+    lengths.set(id, 2)
+    const takeId = `audio-${id}-1700000000-main.wav`
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "media", startTime: start, endTime: end,
+      selectedAudioId: takeId,
+      attachments: {
+        [takeId]: { type: "audio", url: `frontier-audio://${takeId}`, slot: "recording", durationMs: 2000 },
+        [SOURCE]: { type: "audio", url: `frontier-audio://${SOURCE}` },
+      },
+    } as unknown as CellData
+  }
+  /** Where the original is, on the recording's clock, at audio-clock time `t`. */
+  const originalAt = (t: number): number | null => {
+    const r = [...FakeAudio.runs].reverse().find((x) => x.el.line === "f1" && x.calledAt <= t && (x.endAt == null || t < x.endAt))
+    return r ? r.pos + Math.max(0, t - r.heardAt) : null
+  }
+
+  it("ten holds over touching originals: at each take's first sample the original is within the accepted tenth of a second of it, and the error does not grow", async () => {
+    // Ten 2 s lines, each under the next 2 s of the recording; every take's
+    // download slower than its line, so the run holds at every line.
+    net.perTakeMs = 2500
+    const n = 10
+    const cells = Array.from({ length: n }, (_, i) => under(`t${i}`, 2 * i, 2 * i + 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    const from = ctx.currentTime
+    while (kind() !== "idle" && ctx.currentTime - from < 90) await run(0.05)
+    const errs: number[] = []
+    for (let i = 1; i < n; i++) {
+      const take = sourcesOf(`t${i}`).find((x) => x.started!.offset === 0)!
+      const at = originalAt(take.started!.when)
+      expect(at).not.toBeNull()
+      errs.push(at! - 2 * i)
+    }
+    note("ten holds over touching originals: original minus take at each take's start (ms)", errs.map((e) => Math.round(e * 1000)))
+    for (const e of errs) expect(Math.abs(e)).toBeLessThanOrEqual(0.1)
+    // Not accumulating: the last is no further behind than the first.
+    expect(errs.at(-1)!).toBeGreaterThanOrEqual(errs[0] - 0.005)
+    expect(said.skipped).toEqual([])
   })
 })
 

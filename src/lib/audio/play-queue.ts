@@ -4665,6 +4665,25 @@ function progHoldAll(atSec: number, gate: ProgGate): void {
   }
   progPauseEverything(audioAt)
   setProgress({ currentTime: atSec })
+  // (Stage 2 review, finding 4): the original running on into this line (its
+  // pieces touch) or under a take's pause is sought to the hold's own place,
+  // and waited for like any side: it carries on from there, in step with its
+  // take, rather than from where its player had got to — a start delay behind,
+  // plus however late the hold was noticed, which each hold added to again.
+  // The hold pays for a start anyway, so the seek costs nothing audible.
+  // (Already exactly there — parked on its place — it is left alone: during
+  // continuous playback the original is never sought for nothing.)
+  const slot = programme?.byCellId.get(gate.cellId)
+  const cell = activeContext?.cells.find((c) => c.id === gate.cellId)
+  const into = slot ? atSec - slot.startSec : 0
+  const place = slot?.sourceWindow ? slot.sourceWindow.start + into : null
+  if (
+    place != null && cell && currentAudio && gate.dueSource && !gate.pending.has("source") &&
+    into < slot!.sourceLenSec && currentAudio.currentTime !== place
+  ) {
+    gate.pending.add("source")
+    progCueSource(cell, place, gate)
+  }
 }
 
 /**

@@ -56,6 +56,9 @@ let startJitterSec = 0
 let jitterSeed = 1
 /** A seek on the original takes this long to land (0: at once). */
 let seekDelaySec = 0
+/** (Review 2, Nov 9, finding 7): a browser fires `play` a task after play()
+ *  is called, never inside it; true: at once, as the fakes used to. */
+let playEventAtOnce = false
 function startDelay(): number {
   if (!startJitterSec) return PLAYER_START_SEC
   jitterSeed = (jitterSeed * 1103515245 + 12345) & 0x7fffffff
@@ -176,7 +179,8 @@ class FakeAudio {
     this.movingAt = FakeAudio.stuck.has(this.line) ? Infinity : Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
     this.lastStart = { line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, el: this }
     FakeAudio.starts.push(this.lastStart)
-    this.onplay?.()
+    if (playEventAtOnce) this.onplay?.()
+    else setTimeout(() => { if (!this.paused) this.onplay?.() }, 0)
   }
   private lastStart: (typeof FakeAudio.starts)[number] | null = null
   pause(): void {
@@ -307,6 +311,7 @@ beforeEach(() => {
   startJitterSec = 0
   jitterSeed = 1
   seekDelaySec = 0
+  playEventAtOnce = false
   FakeAudio.refuse.clear()
   FakeAudio.stuck.clear()
   FakeAudio.instances = []
@@ -1657,4 +1662,84 @@ describe("review 2, finding 10: a line change that waits for its take names the 
       restore()
     }
   })
+})
+
+describe("review 2, finding 7: entering a line under an original, its take in memory, hears the take on its clock whichever way the play event comes (AQU-2501)", () => {
+  const four = () => [recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5, 2), recLine("r3", 5, 7, 2), recLine("r4", 7.5, 9.5, 2)]
+  /** The take's buffers heard since `t0`: where they started on the clock, and where in the take. */
+  const heardSince = (id: string, t0: number) => heardSpans([id]).filter((x) => x.to > t0)
+  /** When the original was heard from clip second `clip`, after `t0`. */
+  const originalSince = (clip: number, t0: number) =>
+    FakeAudio.starts.find((x) => x.line === "clip" && x.calledAt >= t0 - 1e-9 && Math.abs(x.pos - clip) < 0.002)?.heardAt ?? null
+
+  for (const atOnce of [false, true]) {
+    describe(atOnce ? "the play event at once (the fakes' old order)" : "the play event a task later (a browser's order)", () => {
+      beforeEach(() => { playEventAtOnce = atOnce })
+
+      it("a seek into the middle of line 3 while line 2 plays: line 3's take from there, starting with its original", async () => {
+        const cells = four()
+        startQueue(ctxFor(cells), 0)
+        await settle()
+        await run(3)
+        const t0 = ctx.currentTime
+        seekQueueToTime(placeOf(cells, "r3") + 0.5)
+        await settle()
+        await run(1)
+        const r3 = heardSince("r3", t0)
+        expect(r3).toHaveLength(1)
+        expect(r3[0].offset).toBeCloseTo(0.5, 2)
+        expect(Math.abs(r3[0].from - originalSince(5.5, t0)!)).toBeLessThanOrEqual(0.02)
+      })
+
+      it("Next from line 2: line 3's take from its start, with its original", async () => {
+        const cells = four()
+        startQueue(ctxFor(cells), 0)
+        await settle()
+        await run(3)
+        const t0 = ctx.currentTime
+        skipForward()
+        await settle()
+        await run(1)
+        const r3 = heardSince("r3", t0)
+        expect(r3).toHaveLength(1)
+        expect(r3[0].offset).toBeLessThan(0.01)
+        expect(Math.abs(r3[0].from - originalSince(5, t0)!)).toBeLessThanOrEqual(0.02)
+      })
+
+      it("Previous from line 3: line 2's take from its start, with its original", async () => {
+        const cells = four()
+        startQueue(ctxFor(cells), 0)
+        await settle()
+        await run(4.8)
+        const t0 = ctx.currentTime
+        skipBack()
+        await settle()
+        await run(1)
+        const r2 = heardSince("r2", t0)
+        expect(r2).toHaveLength(1)
+        expect(r2[0].offset).toBeLessThan(0.01)
+        expect(Math.abs(r2[0].from - originalSince(2.5, t0)!)).toBeLessThanOrEqual(0.02)
+      })
+
+      it("pause and resume mid line 2: its take carries on from its place, with its original", async () => {
+        const cells = four()
+        startQueue(ctxFor(cells), 0)
+        await settle()
+        await run(3)
+        pauseQueue()
+        await settle()
+        const pausedAt = getQueueProgress().currentTime
+        await run(0.5)
+        const t0 = ctx.currentTime
+        void resumeQueue()
+        await settle()
+        await run(1)
+        const r2 = heardSince("r2", t0)
+        expect(r2).toHaveLength(1)
+        expect(r2[0].offset).toBeCloseTo(pausedAt - 2, 2)
+        const orig = FakeAudio.starts.find((x) => x.line === "clip" && x.calledAt >= t0 - 1e-9)!
+        expect(Math.abs(r2[0].from - orig.heardAt)).toBeLessThanOrEqual(0.02)
+      })
+    })
+  }
 })

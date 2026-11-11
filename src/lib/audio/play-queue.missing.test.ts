@@ -7,6 +7,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review 2, Nov 9), finding 7: with an audio context, as in the app.
+withQueueAudioContext()
 
 const fetchCellAudio = vi.fn()
 vi.mock("./upload", async () => {

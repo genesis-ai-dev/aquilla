@@ -273,7 +273,8 @@ describe("following the recordings, every track's takes set their lines' lengths
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
     expect(sourceEl()!.paused).toBe(false)
     sourceEl()!.tick(0.3)
-    expect(getQueueProgress().currentTime).toBeCloseTo(0.3, 5)
+    // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
+    expect(getQueueProgress().currentTime).toBeCloseTo(0.3, 2)
     sourceEl()!.tick(0.5) // the original's share of s1 is over, and so is s1
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
@@ -464,7 +465,8 @@ describe("a line's own take that stops short, under another track's take (AQU-22
     startQueue(ctxFor(book()), 1)
     await settle()
     el("b2")!.tick(0.5)
-    expect(getQueueProgress().currentTime).toBeCloseTo(0.9, 5)
+    // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
+    expect(getQueueProgress().currentTime).toBeCloseTo(0.9, 2)
     el("b2")!.onerror?.() // an expired stream token, half a second in
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })

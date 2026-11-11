@@ -3,6 +3,10 @@
 // the page was busy, and a cut falls mid-speech.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { encodeWavPcm16 } from "./wav-encode"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review 2, Nov 9), finding 7: with an audio context, as in the app.
+withQueueAudioContext()
 
 const cached = vi.hoisted(() => ({ bytes: null as Uint8Array | null }))
 vi.mock("./bytes-cache", () => ({

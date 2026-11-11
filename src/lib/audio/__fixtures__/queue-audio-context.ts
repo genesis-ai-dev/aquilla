@@ -5,13 +5,18 @@
 // clock") and tested a path no real browser takes any more.
 //
 // The stand-in is the least a context needs to be for that: running, with a
-// clock, and gain nodes for the mixer. Its clock stands still unless a test
-// moves it (`queueAudioClock.now`): the suites' fake players move only when a
-// test ticks them, and the programme's clock follows a line's own take, or an
-// original, that reads ahead of it, so each suite keeps its own time model. A
-// player told to play holds the clock until it moves (finding 2), so a test
-// that wants the layers or the next take after a line has opened ticks that
-// line's player first. It has no buffer sources and no decoder, and it cannot
+// clock, and gain nodes for the mixer. (Review 2, Nov 9, finding 7): its clock
+// RUNS, with the timers the suite uses — exactly with fake timers that fake
+// `performance`, in real time with real ones — plus whatever a test adds by
+// hand (`queueAudioClock.now`). Standing still, it hid everything the clock
+// does by itself: a line ended on the clock, a held player's patience, the
+// line-change wait, the next take handed over ahead. The suites' fake players
+// still move only when a test ticks them, and the programme's clock follows a
+// line's own take, or an original, that reads ahead of it or falls behind, so
+// a test that reads the playhead right after a tick reads it to within the
+// time that has passed. A player told to play holds the clock until it moves
+// (finding 2), so a test that wants the layers or the next take after a line
+// has opened ticks that line's player first. It has no buffer sources and no decoder, and it cannot
 // take a player into the mixer, so nothing plays from memory and every player
 // plays straight to the output, as before (the memory suites have their own
 // context: play-queue.memory-clips.test.ts and the rest).
@@ -19,6 +24,7 @@
 import { afterEach, beforeEach, vi } from "vitest"
 import { __resetMixerForTests } from "../mixer"
 import { resetOutputContextForTests } from "../output-context"
+import { __resetStartDelaysForTests } from "../player-start-delay"
 
 /** The stand-in context's clock and state, for a test that moves them. */
 export const queueAudioClock: { now: number; state: AudioContextState } = { now: 100, state: "running" }
@@ -27,11 +33,12 @@ function param() {
   return { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} }
 }
 
+let perfAt = 0
 class QueueAudioContextStub {
   readonly destination = {}
   readonly sampleRate = 48000
   get currentTime(): number {
-    return queueAudioClock.now
+    return queueAudioClock.now + (performance.now() - perfAt) / 1000
   }
   get state(): AudioContextState {
     return queueAudioClock.state
@@ -51,6 +58,8 @@ export function withQueueAudioContext(): void {
   beforeEach(() => {
     queueAudioClock.now = 100
     queueAudioClock.state = "running"
+    perfAt = performance.now()
+    __resetStartDelaysForTests() // (review 2, Nov 9): no test inherits another's start delays
     resetOutputContextForTests()
     __resetMixerForTests()
     vi.stubGlobal("AudioContext", QueueAudioContextStub)

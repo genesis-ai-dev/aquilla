@@ -5,6 +5,10 @@
 // partway through (its first words never heard); under a source recording its
 // arm was dropped and it might not play at all.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review 2, Nov 9), finding 7: with an audio context, as in the app.
+withQueueAudioContext()
 
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

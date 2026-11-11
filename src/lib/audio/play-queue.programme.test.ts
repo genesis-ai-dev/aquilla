@@ -238,7 +238,8 @@ describe("audio-first transport — both sides start together", () => {
 
     // …and the dub is now the clock.
     dubEl("v1")!.tick(8)
-    expect(getQueueProgress().currentTime).toBeCloseTo(8, 6)
+    // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
+    expect(getQueueProgress().currentTime).toBeCloseTo(8, 2)
   })
 
   it("the LONGER side clocks the verse and hands on to the next", async () => {

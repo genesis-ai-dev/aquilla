@@ -55,6 +55,11 @@ function notify(): void { for (const l of listeners) l() }
 
 function setState(next: QueueState): void {
   state = next
+  // AQU-2501 (stage 2 review, finding 7): the browser is told whether the run
+  // plays (a hold counts as playing) while the queue holds the media keys, and
+  // the keys are let go when the run is over.
+  if (next.kind === "idle") releaseMediaKeys()
+  else mediaKeysShow()
   notify()
 }
 
@@ -1492,7 +1497,10 @@ function progFinish(): void {
   progStopEndStop()
   disposeProgPrefetch()
   progDropSpare() // AQU-2501 (review 2, Nov 9): the original's other player, for a line that will not come
-  progQuiet(currentAudio)
+  // AQU-2501 (stage 2 review, finding 7): the run is over, and so is its
+  // original's player: nothing is left that a media key (or the browser's own
+  // default, once the keys are let go) could play on alone past the last line.
+  disposeCurrentSourceOnly()
   disposeAllOverlays()
   progIndex = -1
   setState(IDLE)
@@ -7811,22 +7819,50 @@ function progStartIndexFor(cells: readonly CellData[], fromIndex: number): numbe
  * element for the system to pause or play; these handlers route the keys here.
  * Let go when the queue stops, so a film driving its own file keeps its keys.
  */
-function claimMediaKeys(): void {
+// (Stage 2 review, finding 7): held only for a run — claimed when one starts,
+// let go when it ends (`setState` to idle: the last line played out, Stop, a
+// file switch) or when a film or the clock takes the file
+// (`startExternalDubs`) — and a key acts only while the run is there to act
+// on. The browser is told whether it plays (`mediaKeysShow`), so a single
+// Play/Pause key, or an AirPods tap, is sent as the one that is meant.
+let mediaKeysHeld = false
+
+function mediaSession(): MediaSession | null {
   const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined
-  if (!ms || typeof ms.setActionHandler !== "function") return
+  return ms && typeof ms.setActionHandler === "function" ? ms : null
+}
+
+function claimMediaKeys(): void {
+  const ms = mediaSession()
+  if (!ms) return
   try {
-    ms.setActionHandler("play", () => { void resumeQueue() })
-    ms.setActionHandler("pause", () => { pauseQueue() })
+    ms.setActionHandler("play", () => { if (mediaKeysHeld && state.kind !== "idle") void resumeQueue() })
+    ms.setActionHandler("pause", () => { if (mediaKeysHeld && state.kind !== "idle") pauseQueue() })
+    mediaKeysHeld = true
   } catch { /* an action this browser does not know */ }
+  mediaKeysShow()
 }
 
 function releaseMediaKeys(): void {
-  const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined
-  if (!ms || typeof ms.setActionHandler !== "function") return
+  if (!mediaKeysHeld) return
+  mediaKeysHeld = false
+  const ms = mediaSession()
+  if (!ms) return
   try {
     ms.setActionHandler("play", null)
     ms.setActionHandler("pause", null)
+    ms.playbackState = "none"
   } catch { /* as above */ }
+}
+
+/** Playing (a hold is playing: the person means it to), paused, or neither. */
+function mediaKeysShow(): void {
+  const ms = mediaSession()
+  if (!ms || !mediaKeysHeld) return
+  const k = state.kind
+  try {
+    ms.playbackState = k === "playing" || k === "loading" ? "playing" : k === "paused" ? "paused" : "none"
+  } catch { /* a browser without it */ }
 }
 
 export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
@@ -8461,6 +8497,7 @@ const EXTERNAL_SEEK_SLOP_SEC = 1.5
 
 /** Begin driving dubs from a picture. Idempotent; refreshes the cell list. */
 export function startExternalDubs(ctx: PlayContext): void {
+  releaseMediaKeys() // (stage 2 review, finding 7): the film's or the clock's file now
   activeContext = ctx
   if (!externalDubs) externalDubs = { playing: false, lastSec: 0, restock: true }
 }

@@ -218,7 +218,7 @@ class FakeAudio {
   static instances: FakeAudio[] = []
   static starts: { line: string; pos: number; heardAt: number }[] = []
   /** Every stretch a player played: from `pos`, told at `calledAt`, heard from `heardAt`, until `endAt`. */
-  static runs: { el: FakeAudio; pos: number; calledAt: number; heardAt: number; endAt: number | null }[] = []
+  static runs: { el: FakeAudio; line: string; pos: number; calledAt: number; heardAt: number; endAt: number | null }[] = []
   private pos = 0
   private movingAt: number | null = null
   get currentTime(): number {
@@ -230,7 +230,7 @@ class FakeAudio {
     this.movingAt = Math.max(this.movingAt, ctx.currentTime)
     // Sought while it plays: a stretch of its own from here.
     for (const r of FakeAudio.runs) if (r.el === this && r.endAt == null) r.endAt = ctx.currentTime
-    FakeAudio.runs.push({ el: this, pos: v, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
+    FakeAudio.runs.push({ el: this, line: this.line, pos: v, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
   }
   duration = 600
   paused = true
@@ -263,7 +263,7 @@ class FakeAudio {
     this.paused = false
     this.movingAt = ctx.currentTime + 0.09
     FakeAudio.starts.push({ line: this.line, pos: this.pos, heardAt: this.movingAt })
-    FakeAudio.runs.push({ el: this, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
+    FakeAudio.runs.push({ el: this, line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
     setTimeout(() => { if (!this.paused) this.onplay?.() }, 0)
   }
   pause(): void {
@@ -889,7 +889,7 @@ describe("the original under lines that follow on is put back in step with its t
   }
   /** Where the original is, on the recording's clock, at audio-clock time `t`. */
   const originalAt = (t: number): number | null => {
-    const r = [...FakeAudio.runs].reverse().find((x) => x.el.line === "f1" && x.calledAt <= t && (x.endAt == null || t < x.endAt))
+    const r = [...FakeAudio.runs].reverse().find((x) => x.line === "f1" && x.calledAt <= t && (x.endAt == null || t < x.endAt))
     return r ? r.pos + Math.max(0, t - r.heardAt) : null
   }
 

@@ -26,6 +26,9 @@ import { alignChunks, tokenizeWords } from "@/lib/audio/timings"
 import {
   emitCellAudioAttach, emitCellAudioTrim, emitCellRetime, emitSourceCellCreate, emitSourceCellReorder,
 } from "@/lib/sync/events-emit"
+import type { CellData } from "@/hooks/useCells"
+import type { WordTiming } from "@/lib/codex-editor/types"
+import type { SplitLinesData } from "@/lib/history/recording-lines-steps"
 
 /** A source line of shared recording, as the split needs it. */
 export interface RecordingLine {
@@ -214,7 +217,7 @@ export function textsForSplit(args: {
   kept: { words: readonly { text: string; start: number; end: number }[]; text: string } | null
   /** The transcript's stored word timings (seconds from the stretch's start). */
   timings: readonly { word: string; t0: number; t1: number }[] | undefined
-}): { texts: string[] | null; stayed: boolean } {
+}): { texts: string[] | null; stayed: TextStayed } {
   const { pieces, lo } = args
   const text = args.lineText.trim()
   if (args.kept && args.kept.words.length > 0) {
@@ -227,7 +230,174 @@ export function textsForSplit(args: {
     const shared = shareTextByWordTimes(pieces, lo, text, args.timings.map((w) => ({ text: w.word, start: w.t0, end: w.t1 })))
     if (shared) return { texts: shared, stayed: false }
   }
-  return { texts: null, stayed: true }
+  // AQU-2426 (browser pass, Nov 9): why it stayed, so the toast tells the
+  // truth. Word times that were there but no longer fit the text are not "no
+  // word times".
+  const hadTimes = Boolean((args.kept && args.kept.words.length > 0) || (args.timings && args.timings.length > 0))
+  return { texts: null, stayed: hadTimes ? "noMatch" : "noTimes" }
+}
+
+/**
+ * Whether a line's text stayed whole on the first line of a split, and why:
+ * `noTimes`, it has no word times to share it out by; `noMatch`, it has them,
+ * but the text has changed too much since for them to say where its words are.
+ */
+export type TextStayed = false | "noTimes" | "noMatch"
+
+/**
+ * AQU-2426 (browser pass, Nov 9): what goes with a line's text: its word
+ * times (seconds from the start of its stretch of the recording) and what the
+ * transcription heard. Undo and Redo of a split write these back with the
+ * text, so the line can be split again with the same result.
+ */
+export interface LineWordsMeta {
+  /** [] means none. Absent: not known, left as they are. */
+  timings?: WordTiming[]
+  asr?: { text: string; model: string }
+  transcriptAi?: { model: string; at: number; changes: number }
+}
+
+/** What a split will write, worked out from the line as it is now. */
+export interface SplitPlan {
+  /** The pieces, each with its text when the line's text is shared out. */
+  pieces: LinePiece[]
+  /** The words those texts were made from. */
+  heard?: LineHeard
+  /** The text stayed whole on the first line, and why (the toast says so). */
+  stayed: TextStayed
+  /** The line's words before the split, for Undo. */
+  before: { text: string } & LineWordsMeta
+}
+
+/**
+ * AQU-2426 (browser pass, Nov 9): what Split into lines… and the notice's
+ * Split at pauses write, from the line as the page has it now.
+ *
+ * `cell` must have the line's recordings merged in (lineWithRecordings):
+ * its stored word times ride the recording, not the line. Read from a map the
+ * Text view never loads, a split there found no word times and left the whole
+ * transcript on the first line; see project-workspace-helpers.ts.
+ */
+export function planLineSplit(args: {
+  line: RecordingLine
+  pieces: readonly LinePiece[]
+  /** The line now, with its recordings merged in. */
+  cell: Pick<CellData, "transcription" | "audioTimings" | "attachments"> | null
+  /** Words a words run found for this stretch and kept in this browser. */
+  kept: { words: TimedWord[]; text: string; model?: string } | null
+  /** The words the pieces' texts were made from (a split by words). */
+  given?: LineHeard
+}): SplitPlan {
+  const { line, cell } = args
+  const lo = line.trimStartMs ?? 0
+  const att = cell?.attachments?.[line.audioId]
+  const stored = cell?.audioTimings?.[line.audioId]
+  const textBefore = cell?.transcription ?? ""
+  // Known when the recording itself was read (then none stored means none),
+  // or when there is no text (no words, no times).
+  const timingsBefore = stored ?? (att || !textBefore.trim() ? [] : undefined)
+  const before: SplitPlan["before"] = {
+    text: textBefore,
+    ...(timingsBefore ? { timings: timingsBefore } : {}),
+    ...(att?.asrText && att.asrModel ? { asr: { text: att.asrText, model: att.asrModel } } : {}),
+    ...(att?.transcriptAi ? { transcriptAi: att.transcriptAi } : {}),
+  }
+  // A split at pauses on a line that already has its words: each new line
+  // gets the text in its own stretch, never the first line all of it (from a
+  // kept words run, or else the transcript's own stored word times).
+  if (!args.pieces.every((p) => p.text === undefined)) {
+    return { pieces: [...args.pieces], ...(args.given ? { heard: args.given } : {}), stayed: false, before }
+  }
+  const kept = args.kept && args.kept.words.length > 0 ? args.kept : null
+  const shared = textsForSplit({ pieces: args.pieces, lo, lineText: before.text, kept, timings: stored })
+  if (!shared.texts) return { pieces: [...args.pieces], stayed: shared.stayed, before }
+  const texts = shared.texts
+  // The times the text was shared out by go with it to each line.
+  const heard: LineHeard | undefined = kept
+    ? kept
+    : stored?.length ? { words: stored.map((w) => ({ text: w.word, start: w.t0, end: w.t1 })) } : undefined
+  return {
+    pieces: args.pieces.map((p, i) => ({ ...p, text: texts[i] ?? "" })),
+    ...(heard ? { heard } : {}),
+    stayed: false,
+    before,
+  }
+}
+
+/**
+ * AQU-2426 (browser pass, Nov 9): the Undo step of a split. It carries the
+ * recording's address and the words that went with each text, so Undo and
+ * Redo need nothing looked up: in the Text view the line's recording was not
+ * found, and Undo gave up on the text after it had removed the new lines.
+ */
+export function splitStepData(line: RecordingLine, plan: SplitPlan, result: SplitResult): SplitLinesData {
+  const first = result.first
+  return {
+    fileId: line.fileId, cellId: line.cellId, audioId: line.audioId, url: line.url,
+    before: result.before,
+    after: { startMs: first.startMs, endMs: first.endMs, trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs },
+    lines: result.created,
+    ...(first.text !== undefined
+      ? {
+          text: { before: plan.before.text, after: first.text },
+          words: { before: metaOf(plan.before), after: result.firstWords ?? {} },
+        }
+      : {}),
+  }
+}
+
+const metaOf = (w: LineWordsMeta): LineWordsMeta => ({
+  ...(w.timings ? { timings: w.timings } : {}),
+  ...(w.asr ? { asr: w.asr } : {}),
+  ...(w.transcriptAi ? { transcriptAi: w.transcriptAi } : {}),
+})
+
+/**
+ * AQU-2426 (browser pass, Nov 9): Undo's and Redo's write of a split line's
+ * text and its words. False when the line's recording can't be named, before
+ * anything is written.
+ */
+export async function writeSplitLineWords(args: {
+  projectId: string
+  d: { fileId: string; cellId: string; audioId: string; url?: string }
+  /** For a step kept without its url: the line now, recordings merged in. */
+  cell: Pick<CellData, "attachments"> | null
+  text: string
+  words?: LineWordsMeta
+  author: string
+}): Promise<boolean> {
+  const { d } = args
+  const url = d.url ?? args.cell?.attachments?.[d.audioId]?.url
+  if (!url) return false
+  await writeLineWords({
+    line: { projectId: args.projectId, fileId: d.fileId, cellId: d.cellId, audioId: d.audioId, url },
+    text: args.text,
+    author: args.author,
+    words: args.words ?? {},
+  })
+  return true
+}
+
+/**
+ * AQU-2426 (browser pass, Nov 9): resolves once the page shows every line a
+ * split made, or after `timeoutMs` either way (always true: the split itself
+ * was queued). The server can take several seconds, on a slow line half a
+ * minute, to have them all back; Undo waits for this, because pressed sooner
+ * it found lines still missing and gave the split up as "changed since".
+ */
+export function untilSplitShows(shows: () => boolean, opts: { timeoutMs?: number; everyMs?: number } = {}): Promise<boolean> {
+  const timeoutMs = opts.timeoutMs ?? 60_000
+  const everyMs = opts.everyMs ?? 250
+  const startedAt = Date.now()
+  return new Promise((resolve) => {
+    const look = () => {
+      let done = true
+      try { done = shows() || Date.now() - startedAt >= timeoutMs } catch { done = true }
+      if (done) resolve(true)
+      else setTimeout(look, everyMs)
+    }
+    look()
+  })
 }
 
 /** What the line was before the split, for Undo. */
@@ -244,6 +414,8 @@ export interface SplitResult {
   before: LineBefore
   /** The first piece, for Redo. */
   first: LinePiece
+  /** AQU-2426 (browser pass, Nov 9): the words written with its text, for Redo. */
+  firstWords?: LineWordsMeta
   /** The line that now follows the last piece (re-pointed), if any. */
   successorCellId: string | null
 }
@@ -301,8 +473,14 @@ export async function writeLineWords(args: {
   /** The line's stretch and the heard words' zero, when it is one piece of a
    *  split; absent, every heard word is the line's. */
   stretch?: { trimStartMs: number; trimEndMs: number; lo: number }
-}): Promise<void> {
+  /** AQU-2426 (browser pass, Nov 9): exactly these words instead (Undo and
+   *  Redo of a split put back what the line had). */
+  words?: LineWordsMeta
+}): Promise<LineWordsMeta> {
   const { line } = args
+  const words: LineWordsMeta = args.words
+    ? metaOf(args.words)
+    : heardFor(args.text, args.stretch ?? null, args.stretch?.lo ?? 0, args.heard)
   await emitCellAudioAttach({
     projectId: line.projectId,
     fileId: line.fileId,
@@ -313,10 +491,11 @@ export async function writeLineWords(args: {
     ...(line.mimeType ? { mimeType: line.mimeType } : {}),
     ...(line.durationMs !== undefined ? { durationMs: Math.round(line.durationMs) } : {}),
     transcription: args.text,
-    ...heardFor(args.text, args.stretch ?? null, args.stretch?.lo ?? 0, args.heard),
+    ...words,
     wordsOnly: true,
     author: args.author,
   })
+  return words
 }
 
 /**
@@ -354,10 +533,11 @@ export async function splitRecordingLine(args: {
   const [first, ...rest] = pieces
   await emitCellRetime({ ...base, cellId: line.cellId, startMs: first.startMs, endMs: first.endMs })
   await emitCellAudioTrim({ ...base, cellId: line.cellId, audioId: line.audioId, trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs })
+  let firstWords: LineWordsMeta | undefined
   if (first.text !== undefined) {
     // The words land on the line's own source text, as transcription writes them
     // ("" clears words the whole line had kept, when none fall in this piece).
-    await writeLineWords({ line, text: first.text, author, heard, stretch: { trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs, lo } })
+    firstWords = await writeLineWords({ line, text: first.text, author, heard, stretch: { trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs, lo } })
   }
 
   const created: SplitResult["created"] = []
@@ -401,7 +581,7 @@ export async function splitRecordingLine(args: {
       anchorCellId: prev,
     })
   }
-  return { created, before, first, successorCellId: line.successor?.cellId ?? null }
+  return { created, before, first, ...(firstWords ? { firstWords } : {}), successorCellId: line.successor?.cellId ?? null }
 }
 
 /** Put the first line's timing and trim back (Undo), or forward again (Redo). */

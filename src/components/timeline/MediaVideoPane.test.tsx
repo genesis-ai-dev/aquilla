@@ -39,9 +39,21 @@ vi.mock("@/lib/audio/play-queue", () => ({
   getQueueAudibility: () => mockAudibility,
   setQueueAudibility: () => {},
   stopQueue: () => stopQueue(),
+  // AQU-2253 (review, Nov 9): where the film is the clock the pane reports the
+  // film's second to the queue, and pauses and resumes it around a film the
+  // browser will not start.
+  getQueueProgress: () => mockQueue.progress,
+  tickProgrammeFilm: (...args: [number, boolean?]) => tickProgrammeFilm(...args),
+  pauseQueue: () => pauseQueue(),
+  resumeQueue: () => resumeQueue(),
 }))
 // Hoisted with the mock above, so the factory can reach it.
-const { stopQueue } = vi.hoisted(() => ({ stopQueue: vi.fn() }))
+const { stopQueue, tickProgrammeFilm, pauseQueue, resumeQueue } = vi.hoisted(() => ({
+  stopQueue: vi.fn(),
+  tickProgrammeFilm: vi.fn(),
+  pauseQueue: vi.fn(),
+  resumeQueue: vi.fn(async () => {}),
+}))
 
 // AQU-1565 follow-up: the sound menu stops both players before it hands the
 // transport over. Spied, so a test can see the pause without real audio.
@@ -339,6 +351,378 @@ describe("MediaVideoPane", () => {
       sounding("s1", { progress: { currentTime: 12.5, duration: 20, rate: 1, volume: 1, programmeClock: true } })
       view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} followsRecordings />)
       expect(video.currentTime).toBe(12.5)
+    })
+
+    // AQU-2253 (Sam, Nov 9): a linked film plays on its own clock, so Play
+    // runs on past the last line to the film's end. The queue keeps its clock
+    // running there (still "playing", still on the last line, which is how it
+    // stays this file's), and the picture simply carries on.
+    describe("over the film's tail, after the last line", () => {
+      // A new element each time: the queue here is a mock the pane reads on render.
+      const following = () => <MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} followsRecordings />
+      const at = (sec: number, filmTail: boolean) =>
+        sounding("s2", { progress: { currentTime: sec, duration: 27, rate: 1, volume: 1, programmeClock: true, filmTail } })
+
+      it("the picture is left running: not stopped, not sent anywhere, as the clock runs on", () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(1_000_000)
+          const view = render(following())
+          const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+          Object.defineProperty(video, "duration", { value: 27, configurable: true })
+          video.play = vi.fn(() => Promise.resolve())
+          video.pause = vi.fn()
+          // The last line plays to its end at 9 s…
+          at(8.9, false)
+          view.rerender(following())
+          expect(video.currentTime).toBe(8.9)
+          // …and the clock runs on over the film, a beat at a time.
+          let seeks = 0
+          let sec = 8.9
+          Object.defineProperty(video, "currentTime", {
+            configurable: true,
+            get: () => sec,
+            set: (v: number) => { seeks++; sec = v },
+          })
+          for (const tick of [9.0, 9.1, 9.2, 9.3]) {
+            vi.setSystemTime(1_000_000 + Math.round((tick - 8.9) * 1000))
+            sec = tick // the film, playing on by itself
+            at(tick, true)
+            view.rerender(following())
+          }
+          expect(seeks).toBe(0)
+          expect(video.pause).not.toHaveBeenCalled()
+          expect(video.muted).toBe(false)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it("the last line's caption does not stay on the picture", () => {
+        const view = render(following())
+        at(8, false)
+        view.rerender(following())
+        expect(screen.getByTestId("video-pane-caption-target")).toHaveTextContent("Ligne deux")
+        at(9.2, true)
+        view.rerender(following())
+        expect(screen.queryByTestId("video-pane-caption")).toBeNull()
+      })
+    })
+
+    // AQU-2253 (review, Nov 9), finding 4: following the recordings the bottom
+    // strip's volume and mute are the queue's, and they did nothing to the
+    // film's own sound, which is part of what plays under the lines and all
+    // there is over the tail. The film takes the queue's volume, and is muted
+    // at zero (the strip's mute, and the part iPhone and iPad honour).
+    describe("the bottom strip's volume and mute reach the film's own sound", () => {
+      const following = (over: Partial<React.ComponentProps<typeof MediaVideoPane>> = {}) => (
+        <MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} followsRecordings {...over} />
+      )
+      const volumeAt = (volume: number, filmTail = false) =>
+        sounding("s2", { progress: { currentTime: filmTail ? 12 : 6, duration: 27, rate: 1, volume, programmeClock: true, filmTail, filmClock: filmTail } })
+      const media = () => screen.getByTestId("video-pane-media") as HTMLVideoElement
+
+      it("under a line, the film's sound is at the strip's volume", () => {
+        volumeAt(0.4)
+        render(following())
+        expect(media().volume).toBeCloseTo(0.4, 5)
+        expect(media().muted).toBe(false)
+      })
+
+      it("over the film's tail too, and it follows the slider as it is dragged", () => {
+        volumeAt(0.4, true)
+        const view = render(following())
+        expect(media().volume).toBeCloseTo(0.4, 5)
+        volumeAt(0.15, true)
+        view.rerender(following())
+        expect(media().volume).toBeCloseTo(0.15, 5)
+      })
+
+      it("the strip's mute (volume zero) mutes the film, and unmuting brings it back", () => {
+        volumeAt(0, true)
+        const view = render(following())
+        expect(media().muted).toBe(true)
+        volumeAt(1, true)
+        view.rerender(following())
+        expect(media().muted).toBe(false)
+        expect(media().volume).toBe(1)
+      })
+
+      it("before anything plays, the volume already set on the strip is the film's", () => {
+        mockQueue = { ...mockQueue, progress: { ...mockQueue.progress, volume: 0.25 } }
+        render(following())
+        expect(media().volume).toBeCloseTo(0.25, 5)
+      })
+
+      it("the Source audio row's speaker still mutes it, whatever the volume", () => {
+        mockAudibility = { source: false, target: true }
+        volumeAt(0.8)
+        render(following())
+        expect(media().muted).toBe(true)
+      })
+
+      it("back following the source, the film has its own volume again", () => {
+        volumeAt(0.4)
+        const view = render(following())
+        expect(media().volume).toBeCloseTo(0.4, 5)
+        mockQueue = { ...mockQueue, active: false, playing: false, running: false, cellId: null, kind: "idle" }
+        view.rerender(following({ followsRecordings: false }))
+        expect(media().volume).toBe(1)
+      })
+
+      it("following the source, the queue's volume is not the film's", () => {
+        mockQueue = { ...mockQueue, progress: { ...mockQueue.progress, volume: 0.4 } }
+        render(following({ followsRecordings: false }))
+        expect(media().volume).toBe(1)
+        expect(media().muted).toBe(false)
+      })
+    })
+
+    // AQU-2253 (review, Nov 9), finding 2: over the film's tail, and for the
+    // whole run when nothing is recorded, only the film plays, so the film is
+    // the clock (the queue says so: `filmClock`). The pane reports the film's
+    // own second, keeps the film wanted while the transport waits on it, and
+    // recovers it the way it does following the source.
+    describe("where only the film plays, the film is the clock", () => {
+      const following = () => <MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} followsRecordings />
+      type Kind = "playing" | "loading" | "paused"
+      const clockAt = (sec: number, kind: Kind = "playing", filmClock = true) =>
+        sounding("s2", {
+          kind,
+          playing: kind === "playing",
+          running: kind !== "paused",
+          progress: { currentTime: sec, duration: 27, rate: 1, volume: 1, programmeClock: true, filmTail: filmClock, filmClock },
+        })
+      /** The pane over a film at `filmSec`, with the queue's clock at `clockSec`. */
+      const mount = (filmSec: number, clockSec: number, kind: Kind = "playing", filmClock = true) => {
+        const view = render(following())
+        const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        const film = { sec: filmSec, seeks: [] as number[] }
+        Object.defineProperty(video, "duration", { value: 27, configurable: true })
+        Object.defineProperty(video, "currentTime", {
+          configurable: true,
+          get: () => film.sec,
+          set: (v: number) => { film.seeks.push(v); film.sec = v },
+        })
+        video.play = vi.fn(() => Promise.resolve())
+        video.pause = vi.fn()
+        clockAt(clockSec, kind, filmClock)
+        view.rerender(following())
+        return { view, video, film }
+      }
+      beforeEach(() => {
+        tickProgrammeFilm.mockClear()
+        pauseQueue.mockClear()
+        resumeQueue.mockClear()
+      })
+
+      it("reports the film's own second to the queue as the film plays", () => {
+        const { video, film } = mount(9.2, 9.0)
+        film.sec = 9.45
+        fireEvent.timeUpdate(video)
+        expect(tickProgrammeFilm).toHaveBeenCalledWith(9.45)
+      })
+
+      it("reports nothing under a line the queue plays: there the film follows the queue", () => {
+        const { video, film } = mount(4.0, 4.0, "playing", false)
+        film.sec = 4.25
+        fireEvent.timeUpdate(video)
+        expect(tickProgrammeFilm).not.toHaveBeenCalled()
+      })
+
+      it("does not report a film that is somewhere else, or still on its way to a seek", () => {
+        const { video, film } = mount(9.0, 9.0)
+        // Where it was before a seek that has not landed yet.
+        film.sec = 20
+        fireEvent.timeUpdate(video)
+        Object.defineProperty(video, "seeking", { value: true, configurable: true })
+        film.sec = 9.2
+        fireEvent.timeUpdate(video)
+        expect(tickProgrammeFilm).not.toHaveBeenCalled()
+      })
+
+      it("put back a little (Previous line on a short line), it goes back, and does not report from where it was first", () => {
+        const { video, film, view } = mount(10.2, 10.25)
+        // The queue's clock has gone back half a second; the pane has not rendered it yet.
+        clockAt(9.75)
+        film.sec = 10.45
+        fireEvent.timeUpdate(video)
+        expect(tickProgrammeFilm).not.toHaveBeenCalled()
+        view.rerender(following())
+        expect(film.seeks).toEqual([9.75])
+      })
+
+      it("is not sent anywhere while it is near the clock, ahead or behind, from the first beat", () => {
+        const { film, view } = mount(8.4, 9.0)
+        clockAt(9.0, "loading")
+        view.rerender(following())
+        film.sec = 9.6
+        clockAt(9.0, "playing")
+        view.rerender(following())
+        expect(film.seeks).toEqual([])
+      })
+
+      it("is sent to the playhead when the playhead is put somewhere else", () => {
+        const { film, view, video } = mount(9.0, 9.0)
+        clockAt(20, "playing")
+        view.rerender(following())
+        expect(film.seeks).toEqual([20])
+        expect(video.pause).not.toHaveBeenCalled()
+      })
+
+      it("is kept playing, not paused, while the transport waits for it", () => {
+        const { video } = mount(9.0, 9.0, "loading")
+        expect(video.pause).not.toHaveBeenCalled()
+        expect(video.play).toHaveBeenCalled()
+      })
+
+      it("under a line that is still loading the film is paused, as before", () => {
+        const { video } = mount(4.0, 4.0, "loading", false)
+        expect(video.pause).toHaveBeenCalled()
+        expect(video.play).not.toHaveBeenCalled()
+      })
+
+      it("a film the browser will not start pauses the transport behind Click to start, and the click starts both", async () => {
+        const view = render(following())
+        const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        Object.defineProperty(video, "duration", { value: 27, configurable: true })
+        video.pause = vi.fn()
+        video.play = vi.fn(() => Promise.reject(new Error("NotAllowedError")))
+        clockAt(9.0)
+        view.rerender(following())
+        const overlay = await screen.findByTestId("video-pane-play-gesture")
+        expect(pauseQueue).toHaveBeenCalled()
+
+        // The queue paused, as asked. The click is the gesture: the film is
+        // started inside it, and the transport with it.
+        clockAt(9.0, "paused")
+        view.rerender(following())
+        video.play = vi.fn(() => Promise.resolve())
+        fireEvent.click(overlay)
+        expect(video.play).toHaveBeenCalled()
+        expect(resumeQueue).toHaveBeenCalled()
+      })
+
+      it("under a line, a film the browser will not start does not stop the lines", async () => {
+        const view = render(following())
+        const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        Object.defineProperty(video, "duration", { value: 27, configurable: true })
+        video.pause = vi.fn()
+        video.play = vi.fn(() => Promise.reject(new Error("NotAllowedError")))
+        clockAt(4.0, "playing", false)
+        view.rerender(following())
+        await screen.findByTestId("video-pane-play-gesture")
+        expect(pauseQueue).not.toHaveBeenCalled()
+      })
+
+      // AQU-2253 (review 2, Nov 9), finding 2: the transport waits for the
+      // film where it is the clock, so a film whose length has not come in
+      // must still be asked to play there, or the wait never ends.
+      it("a film whose length has not come in yet is asked to play where it is the clock", () => {
+        for (const kind of ["loading", "playing"] as const) {
+          const view = render(following())
+          const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+          Object.defineProperty(video, "duration", { value: Number.NaN, configurable: true })
+          video.play = vi.fn(() => Promise.resolve())
+          video.pause = vi.fn()
+          clockAt(9.0, kind)
+          view.rerender(following())
+          expect(video.play, kind).toHaveBeenCalled()
+          expect(video.pause, kind).not.toHaveBeenCalled()
+          view.unmount()
+        }
+      })
+
+      it("a YouTube film, its length not reported yet, is asked to play there too", () => {
+        const youTube = () => <MediaVideoPane src="https://youtu.be/dQw4w9WgXcQ" fileId="f1" cells={subs} followsRecordings />
+        const view = render(youTube())
+        const media = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        expect(media.tagName.toLowerCase()).toBe("youtube-video")
+        Object.defineProperty(media, "duration", { value: Number.NaN, configurable: true })
+        media.play = vi.fn(() => Promise.resolve())
+        media.pause = vi.fn()
+        clockAt(9.0, "loading")
+        view.rerender(youTube())
+        expect(media.play).toHaveBeenCalled()
+        expect(media.pause).not.toHaveBeenCalled()
+      })
+
+      it("under a line the queue plays, a film with no length yet is paused, as before", () => {
+        const view = render(following())
+        const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        Object.defineProperty(video, "duration", { value: Number.NaN, configurable: true })
+        video.play = vi.fn(() => Promise.resolve())
+        video.pause = vi.fn()
+        clockAt(4.0, "playing", false)
+        view.rerender(following())
+        expect(video.pause).toHaveBeenCalled()
+        expect(video.play).not.toHaveBeenCalled()
+      })
+
+      it("while the queue listens for a film it gave up waiting on, the film's second is reported as it follows the playhead", () => {
+        const { video, film, view } = mount(4.0, 4.0, "playing", false)
+        sounding("s2", { progress: { currentTime: 4.0, duration: 27, rate: 1, volume: 1, programmeClock: true, filmClock: false, filmQuiet: true } })
+        view.rerender(following())
+        film.sec = 4.25
+        fireEvent.timeUpdate(video)
+        expect(tickProgrammeFilm).toHaveBeenCalledWith(4.25)
+      })
+
+      it("tells the queue the film is over when the clock is at the film's own last frame", () => {
+        // The stored length said more than the 27 s the film really has.
+        // The picture is put on its last frame, and says so.
+        mount(26.5, 26.9)
+        expect(tickProgrammeFilm).toHaveBeenCalledWith(26.75, true)
+      })
+
+      describe("a film that has stopped without saying so", () => {
+        beforeEach(() => vi.useFakeTimers())
+        afterEach(() => vi.useRealTimers())
+        const tick = (n = 1) => act(() => { vi.advanceTimersByTime(1000 * n) })
+        /** A film that claims to be running and whose clock does not move. */
+        const wedge = (video: HTMLVideoElement) => {
+          Object.defineProperty(video, "duration", { value: 27, configurable: true })
+          Object.defineProperty(video, "readyState", { value: 4, configurable: true })
+          Object.defineProperty(video, "seeking", { value: false, configurable: true })
+          Object.defineProperty(video, "paused", { value: false, configurable: true })
+          Object.defineProperty(video, "ended", { value: false, configurable: true })
+          Object.defineProperty(video, "currentTime", { value: 9, writable: true, configurable: true })
+          video.play = vi.fn(() => Promise.resolve())
+          video.pause = vi.fn()
+          video.load = vi.fn()
+          return video
+        }
+
+        it("is put through the recovery it gets following the source, and the transport pauses when that runs out", () => {
+          const view = render(following())
+          const video = wedge(screen.getByTestId("video-pane-media") as HTMLVideoElement)
+          clockAt(9.0, "loading")
+          view.rerender(following())
+          ;(video.play as ReturnType<typeof vi.fn>).mockClear()
+          tick(3) // a baseline, two frozen samples: the nudge
+          expect(video.play).toHaveBeenCalled()
+          tick(2) // reopen the source
+          expect(video.load).toHaveBeenCalled()
+          tick(3) // rebuild the element
+          const rebuilt = wedge(screen.getByTestId("video-pane-media") as HTMLVideoElement)
+          expect(rebuilt).not.toBe(video)
+          expect(pauseQueue).not.toHaveBeenCalled()
+          tick(3) // still stuck: out of ideas
+          expect(screen.getByTestId("video-pane-play-gesture")).toBeInTheDocument()
+          expect(pauseQueue).toHaveBeenCalled()
+          // The bar's spinner is the queue's here, not the picture's own.
+          expect(getVideoBuffering()).toBe(false)
+        })
+
+        it("is left alone under a line the queue plays, as before", () => {
+          const view = render(following())
+          const video = wedge(screen.getByTestId("video-pane-media") as HTMLVideoElement)
+          clockAt(4.0, "playing", false)
+          view.rerender(following())
+          tick(10)
+          expect(video.load).not.toHaveBeenCalled()
+        })
+      })
     })
 
     // AQU-2253 (review, Nov 9): the sound pick counts following the recordings
@@ -1165,6 +1549,43 @@ describe("a stalled picture is noticed, and gets out of it", () => {
     Object.defineProperty(video, "seeking", { value: true, configurable: true })
     tick(10)
     expect(getVideoBuffering()).toBe(false)
+  })
+
+  /** What the element says it has loaded, as `TimeRanges`. */
+  const loaded = (...ranges: Array<[number, number]>) => ({
+    length: ranges.length,
+    start: (i: number) => ranges[i]![0],
+    end: (i: number) => ranges[i]![1],
+  })
+
+  // AQU-2253 (browser pass, Nov 9; review, Nov 9): in WebKit, a click ahead of
+  // what the film had loaded and then Play left the seek unfinished for good
+  // while the film went on to load all of it: seeking, not paused, enough
+  // data, a still clock. Read as a seek still landing, the watchdog never
+  // looked. After SEEK_STUCK_MS over loaded film it is a stall, and its ladder
+  // starts at reopening the film, never a second seek on top of the first
+  // (MediaVideoPane.stuckSeek.test.tsx has the rest).
+  it("treats a seek that never lands, though the film has loaded where it was sent, as a stall after five seconds", () => {
+    const { video, press } = mount()
+    press(1)
+    Object.defineProperty(video, "seeking", { value: true, configurable: true })
+    Object.defineProperty(video, "buffered", { value: loaded([0, 40]), configurable: true })
+    tick(STALL_TICKS)
+    expect(getVideoBuffering()).toBe(false)
+    tick(5)
+    expect(getVideoBuffering()).toBe(true)
+    expect(video.load).toHaveBeenCalled()
+    expect(video.currentTime).toBe(12)
+  })
+
+  it("still waits on a seek whose place in the film has not loaded yet", () => {
+    const { video, press } = mount()
+    press(1)
+    Object.defineProperty(video, "seeking", { value: true, configurable: true })
+    Object.defineProperty(video, "buffered", { value: loaded([0, 5]), configurable: true })
+    tick(10)
+    expect(getVideoBuffering()).toBe(false)
+    expect(video.load).not.toHaveBeenCalled()
   })
 
   it("says nothing at the end of the film", () => {

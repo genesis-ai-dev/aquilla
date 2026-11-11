@@ -9,6 +9,9 @@ import {
   filmMomentAt,
   filmPiecesFor,
   filmVoicesProgramme,
+  linkedFilmBehindLines,
+  programmeFilmFor,
+  stripLinesFor,
   pieceHeldSec,
   visibleFilmPieceStrips,
   type FilmPiece,
@@ -120,6 +123,53 @@ describe("filmVoicesProgramme — whose sound plays following the recordings", (
         kind: "linked", paneOnScreen: true, followsRecordings: true, recordingIsTheSound: false, filmFailed: false,
       }),
     ).toBe(true)
+  })
+})
+
+// AQU-2253 (Sam, Nov 9): following the recordings a LINKED film plays on its
+// own clock, so Play runs to whichever ends later: the lines or the film.
+describe("linkedFilmBehindLines: the film behind the lines, following the recordings", () => {
+  const linked = { kind: "linked", paneOnScreen: true, followsRecordings: true, durationSec: 2700 } as const
+
+  it("a linked film on screen: its length, and Play runs on past the lines to it", () => {
+    expect(linkedFilmBehindLines(linked)).toEqual({ endSec: 2700, runsOn: true })
+  })
+
+  it("following the source: nothing, the film or the recording is the transport there", () => {
+    expect(linkedFilmBehindLines({ ...linked, followsRecordings: false })).toBeNull()
+  })
+
+  it("an imported film: nothing, it is cut into its lines and its sound is their originals", () => {
+    expect(linkedFilmBehindLines({ ...linked, kind: "imported" })).toBeNull()
+  })
+
+  it("a film that could not be loaded: nothing, it is not something to play", () => {
+    expect(linkedFilmBehindLines({ ...linked, filmFailed: true })).toBeNull()
+  })
+
+  it("no film, or none on screen: nothing", () => {
+    expect(linkedFilmBehindLines({ ...linked, kind: null })).toBeNull()
+    expect(linkedFilmBehindLines({ ...linked, paneOnScreen: false })).toBeNull()
+  })
+
+  // AQU-2253 (Sam, Nov 9): these two said "nothing" while Play only ran on
+  // past the lines. The film is the lines' source too, so it is behind them
+  // before its length is known, and on one chapter of a book.
+  it("a length not known yet, or not a length: still behind the lines, its length unknown", () => {
+    expect(linkedFilmBehindLines({ ...linked, durationSec: null })).toEqual({ endSec: null, runsOn: true })
+    expect(linkedFilmBehindLines({ ...linked, durationSec: 0 })).toEqual({ endSec: null, runsOn: true })
+    expect(linkedFilmBehindLines({ ...linked, durationSec: Number.NaN })).toEqual({ endSec: null, runsOn: true })
+  })
+
+  it("one chapter of a book on the timeline: behind its lines, but Play does not run on (Play all goes on into the next chapter)", () => {
+    expect(linkedFilmBehindLines({ ...linked, chapterOfABook: true })).toEqual({ endSec: 2700, runsOn: false })
+  })
+
+  it("a film whose sound is not what plays is still behind the lines: its picture is running", () => {
+    // The uploaded recording picked as the sound: the film is the quiet one…
+    expect(filmVoicesProgramme({ kind: "linked", paneOnScreen: true, followsRecordings: true, recordingIsTheSound: true })).toBe(false)
+    // …and still the lines' source.
+    expect(linkedFilmBehindLines(linked)).toEqual({ endSec: 2700, runsOn: true })
   })
 })
 
@@ -264,5 +314,51 @@ describe("visibleFilmPieceStrips — the strip's frames come from each piece's o
     const tiles = strips[0].tiles
     expect(Math.min(...tiles.map((t) => t.leftPx))).toBeGreaterThanOrEqual(Math.floor((5 * 40 - 140) / 58) * 58)
     expect(Math.max(...tiles.map((t) => t.leftPx))).toBeLessThan(7 * 40 - 140)
+  })
+})
+
+// AQU-2253 (review, Nov 9): the film's lines and the bottom strip's lines are
+// the lines Play plays, by id (the queue-side proof is in
+// components/ProjectWorkspace.filmRunLines.test.ts).
+describe("programmeFilmFor and stripLinesFor: one list of lines, by id", () => {
+  const ids = (lines: readonly { id: string }[]) => lines.map((c) => c.id)
+  const plain = [{ id: "a" }, { id: "b" }, { id: "c" }]
+  const merged = plain.map((c) => ({ ...c }))
+
+  it("no film to run on over: nothing is named", () => {
+    expect(programmeFilmFor(null, plain)).toBeNull()
+  })
+
+  it("names the film's length, whether Play runs on, and exactly the lines Play plays", () => {
+    const film = programmeFilmFor({ endSec: 2700, runsOn: true }, merged)
+    expect(film?.endSec).toBe(2700)
+    expect(film?.runsOn).toBe(true)
+    expect([...(film?.cellIds ?? [])]).toEqual(["a", "b", "c"])
+    expect(programmeFilmFor({ endSec: null, runsOn: false }, merged)).toMatchObject({ endSec: null, runsOn: false })
+  })
+
+  it("the strip gets the file's lines plain when the timeline draws them all", () => {
+    expect(stripLinesFor(merged, merged, merged, plain)).toBe(plain)
+  })
+
+  it("only the timeline's lines when it draws fewer (a book's chapter)", () => {
+    const chapter = [merged[0], merged[2]]
+    const strip = stripLinesFor(chapter, chapter, merged, plain)
+    expect(ids(strip)).toEqual(["a", "c"])
+    expect(strip[0]).toBe(plain[0])
+  })
+
+  it("the heard lines themselves where the file plays those", () => {
+    const heard = [{ id: "h1" }, { id: "h2" }]
+    expect(stripLinesFor(heard, merged, merged, plain)).toBe(heard)
+  })
+
+  it("whichever it is, the strip's ids are the film's ids", () => {
+    const chapter = [merged[1]]
+    const cases: [{ id: string }[], { id: string }[]][] = [[merged, merged], [chapter, chapter], [[{ id: "h1" }], merged]]
+    for (const [playback, timeline] of cases) {
+      const film = programmeFilmFor({ endSec: 60, runsOn: true }, playback)
+      expect(ids(stripLinesFor(playback, timeline, merged, plain)).sort()).toEqual([...(film?.cellIds ?? [])].sort())
+    }
   })
 })

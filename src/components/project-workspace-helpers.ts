@@ -625,6 +625,78 @@ export function resolveTakeLine(args: {
 }
 
 /**
+ * AQU-2426 (browser pass, Nov 9): the line Split into lines… (and the notice's
+ * Split at pauses, and their Undo) reads, with its recordings merged in, by
+ * the same fallback as `resolveTakeLine` above.
+ *
+ * It merged only the workspace's audio map, which is not fetched in the Text
+ * view unless the person may restructure lines, and by default nobody may. So
+ * in the Text view a split found none of the word times stored with the
+ * recording: Split at pauses left the whole transcript on the first line and
+ * said there were no word times, and its Undo could not find the recording to
+ * write the text back to.
+ */
+export function lineWithRecordings(
+  raw: CellData | null | undefined,
+  workspaceAudio: Map<string, CellAudioEntry>,
+  laneAudio: Map<string, CellAudioEntry>,
+): CellData | null {
+  if (!raw) return null
+  const audio = workspaceAudio.has(raw.id) ? workspaceAudio : laneAudio
+  return mergeCellsWithAudio([raw], audio)[0] ?? raw
+}
+
+/**
+ * AQU-2426 (browser pass, Nov 9): a file's lines with their recordings merged
+ * in, line by line by `lineWithRecordings`'s fallback, for a reader that runs
+ * in the Text view too, where the workspace's audio map is not fetched unless
+ * the person may restructure lines.
+ */
+export function linesWithRecordings(
+  lines: CellData[],
+  workspaceAudio: Map<string, CellAudioEntry>,
+  laneAudio: Map<string, CellAudioEntry>,
+): CellData[] {
+  if (laneAudio.size === 0) return mergeCellsWithAudio(lines, workspaceAudio)
+  return lines.map((c) => lineWithRecordings(c, workspaceAudio, laneAudio) ?? c)
+}
+
+/**
+ * AQU-2426 (browser pass, Nov 9): the rows a transcription run a reload stopped
+ * still has to do, and the rows that failed before the reload, as this page has
+ * them: the file's heard lines where its takes live on those, else its own
+ * lines with their recordings merged in (`lineWithRecordings`).
+ *
+ * The page carrying a run on built its rows from the workspace's audio map
+ * alone, which the Text view does not fetch unless the person may restructure
+ * lines (by default nobody may). There every row came without its recording,
+ * nothing needed transcribing, and the run was ended and forgotten with no
+ * request sent: a take recorded over the hourly limit was never transcribed.
+ */
+export function carryOnRunCells(
+  run: { cellIds: readonly string[]; doneIds: readonly string[]; failed: ReadonlyArray<{ cellId: string }> },
+  from: {
+    heardLines: CellData[] | null
+    lines: CellData[]
+    workspaceAudio: Map<string, CellAudioEntry>
+    laneAudio: Map<string, CellAudioEntry>
+  },
+): { cells: CellData[]; failedCells: CellData[] } {
+  const pool = from.heardLines ?? linesWithRecordings(from.lines, from.workspaceAudio, from.laneAudio)
+  const byId = new Map(pool.map((c) => [c.id, c]))
+  const settled = new Set([...run.doneIds, ...run.failed.map((f) => f.cellId)])
+  const cells = run.cellIds.filter((id) => !settled.has(id)).flatMap((id) => {
+    const cell = byId.get(id)
+    return cell ? [cell] : []
+  })
+  const failedCells = run.failed.flatMap((f) => {
+    const cell = byId.get(f.cellId)
+    return cell ? [cell] : []
+  })
+  return { cells, failedCells }
+}
+
+/**
  * AQU-2079: the sync-token fetcher a project-scoped read mints through when it
  * must not wait for the project-details response.
  *
@@ -673,4 +745,54 @@ export function historyFileName(
   if (!file) return null
   if (!isHiddenTimelineFile(file)) return file.name
   return file.anchorFileId ? files.find((f) => f.id === file.anchorFileId)?.name ?? null : null
+}
+
+/** What the archived-project screen says and offers, for one reader. */
+export interface ArchivedProjectNotice {
+  /** True when this reader may restore the project themselves. */
+  canRestore: boolean
+  /** The sentence naming the state — with who archived it, when that is known. */
+  bodyKey:
+    | "workspace.archivedProject.archivedMessage"
+    | "workspace.archivedProject.archivedByMessage"
+  /** The follow-on sentence: restore it yourself, or ask someone who can. */
+  hintKey: "workspace.archivedProject.restoreHint" | "workspace.archivedProject.askHint"
+}
+
+/**
+ * AQU-2453: what a reader who opens an archived project is told.
+ *
+ * Two rules the old screen broke. It called the state "Trash" although the
+ * only action that reaches it is Project settings → Archive project, and it
+ * told every reader to "restore it to continue editing" — including the
+ * Contributor who has no Restore button, because restoring is Maintainer+.
+ * So the hint is chosen by the same predicate that draws the button: whoever
+ * cannot restore is pointed at someone who can instead of at an action they
+ * do not have.
+ *
+ * `ROLE.MAINTAINER` is the floor auth-worker itself enforces on
+ * `DELETE /api/v2/projects/:id/archive` (AQU-1070), not the owner-only one
+ * this screen used to guess — a Maintainer was shown "ask someone else" for
+ * a call that would have succeeded. The two escape hatches stay: a purely
+ * local project (no server row, so no role to read) and a session-less
+ * local-first runtime both restore from IDB alone.
+ */
+export function archivedProjectNotice(args: {
+  project: Pick<ProjectRecord, "syncRole" | "origin" | "deletedBy">
+  hasSession: boolean
+}): ArchivedProjectNotice {
+  const { project, hasSession } = args
+  const canRestore =
+    (project.syncRole?.level ?? 0) >= ROLE.MAINTAINER ||
+    (!project.origin && !project.syncRole) ||
+    !hasSession
+  return {
+    canRestore,
+    bodyKey: project.deletedBy
+      ? "workspace.archivedProject.archivedByMessage"
+      : "workspace.archivedProject.archivedMessage",
+    hintKey: canRestore
+      ? "workspace.archivedProject.restoreHint"
+      : "workspace.archivedProject.askHint",
+  }
 }

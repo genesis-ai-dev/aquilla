@@ -239,6 +239,62 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     await waitFor(() => expect(screen.getByText(/1 recording could not be read \(L2\), so its line is silent or has no file/)).toBeTruthy())
   })
 
+  // AQU-2488 (sixth review, Nov 11): a recording this browser cannot decode
+  // is counted apart from one that is truly missing, in one sentence.
+  it("the WAV box off: a recording this browser could not read was copied as saved, said apart from the one that is missing", async () => {
+    mockByLine.mockResolvedValueOnce({
+      blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
+      files: 2, clips: 3, skipped: 1, skippedClips: [{ cellId: "c3", audioId: "take-c3", reason: "audio failed: 404" }],
+      copiedUnread: [{ cellId: "c2", audioId: "take-c2", reason: "audio failed: Unable to decode audio data", undecodable: true }],
+      untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
+    })
+    render(<ExportDialog {...BASE} />)
+    await chooseByLine()
+    fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
+    await waitFor(() => expect(screen.getByText(
+      "Exported 2 recordings. 1 recording could not be read (L3), so its line is silent or has no file; "
+        + "1 recording this browser could not read (L2) was copied as it was saved, not measured.",
+    )).toBeTruthy())
+  })
+
+  it("the WAV box ticked: a recording this browser could not read has no file, and the window says how to get it", async () => {
+    writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "audio", audioMode: "audio-by-line", lineAudioFormat: "wav" })
+    mockByLine.mockResolvedValueOnce({
+      blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
+      files: 1, clips: 3, skipped: 2,
+      skippedClips: [
+        { cellId: "c2", audioId: "take-c2", reason: "audio failed: Unable to decode audio data", undecodable: true },
+        { cellId: "c3", audioId: "take-c3", reason: "audio failed: Unable to decode audio data", undecodable: true },
+      ],
+      untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
+    })
+    render(<ExportDialog {...BASE} />)
+    await chooseByLine()
+    expect(screen.getByTestId("export-line-audio-wav")).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
+    await waitFor(() => expect(screen.getByText(
+      "Exported 1 recording. 2 recordings could not be read by this browser (L2, L3), so they have no file: "
+        + "untick Convert to WAV to get them as they were saved, or try another browser.",
+    )).toBeTruthy())
+    expect(screen.queryByText(/so their lines are silent or have no file/)).toBeNull()
+  })
+
+  it("the WAV box ticked and nothing this browser can read: the window says so, and how to get them", async () => {
+    writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "audio", audioMode: "audio-by-line", lineAudioFormat: "wav" })
+    mockByLine.mockResolvedValueOnce({
+      blob: new Blob([], { type: "application/zip" }),
+      files: 0, clips: 1, skipped: 1,
+      skippedClips: [{ cellId: "c2", audioId: "take-c2", reason: "audio failed: Unable to decode audio data", undecodable: true }],
+      untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
+    })
+    render(<ExportDialog {...BASE} />)
+    await chooseByLine()
+    fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
+    await waitFor(() => expect(screen.getByText(
+      "This browser could not read the 1 recording. Untick Convert to WAV to get it as it was saved, or try another browser.",
+    )).toBeTruthy())
+  })
+
   it("withdraws the unvalidated takes once 'Validated only' is chosen", async () => {
     render(<ExportDialog {...BASE} />)
     await chooseByLine()

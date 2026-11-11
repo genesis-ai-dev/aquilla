@@ -89,7 +89,8 @@ describe("Mix", () => {
     const out = await writeMix(list, { ...ctx, name: "m" })
     const wav = await wavSamples(out.entries[0].data)
     expect([0.5, 1.5].map((s) => Number(wav.at(s).toFixed(2)))).toEqual([0, 0.3])
-    expect(out.skipped).toEqual([{ cellId: "v1", audioId: rec("v1"), reason: "audio failed: Unable to decode audio data" }])
+    // AQU-2488 (sixth review, Nov 11): said to be one this browser could not decode.
+    expect(out.skipped).toEqual([{ cellId: "v1", audioId: rec("v1"), reason: "audio failed: Unable to decode audio data", undecodable: true }])
     expect(out.rows[0]).toMatchObject({ file: "", note: "the recording could not be read" })
   })
 

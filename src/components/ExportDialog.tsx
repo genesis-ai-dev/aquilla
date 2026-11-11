@@ -66,6 +66,7 @@ import {
 } from "@/lib/export/validation-scope"
 import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { audioLineLabels } from "@/lib/export/audio-line-labels"
+import type { SkippedClip } from "@/lib/export/as-heard/render"
 import { downloadSourceFile, downloadProjectZip, fetchSourceSidecar, fetchRemovedCells } from "@/lib/sync/source-export"
 import { exportPlainTextStructured } from "@/lib/export/exporters/plaintext"
 import { exportMarkdownStructured } from "@/lib/export/exporters/markdown"
@@ -1354,7 +1355,7 @@ export function ExportDialog({
    * read" or "No recordings found". And when some were not approved and others
    * failed, the message blamed only the failures.
    */
-  const emptyAudioMessage = (r: { clips: number; silenced: number; skipped: number; untimed: number; notASection?: number }): string => {
+  const emptyAudioMessage = (r: { clips: number; silenced: number; skipped: number; untimed: number; notASection?: number; unreadHere?: number }): string => {
     if (r.clips === 0) return t("importExport.status.audioNoneFound")
     // AQU-2488 (fifth review, Nov 10): the two reasons a line has no place,
     // apart, as not-exported.csv says them, in either timing.
@@ -1364,6 +1365,9 @@ export function ExportDialog({
     if (only(r.untimed)) return t("importExport.status.audioNonePlaced", { count: r.untimed })
     if (only(notASection)) return t("importExport.status.audioNoneInSections", { count: notASection })
     if (only(r.silenced)) return t("importExport.status.audioNothingApproved", { count: r.silenced })
+    // AQU-2488 (sixth review, Nov 11): By line with the WAV box ticked, when
+    // every one is a recording this browser could not decode: how to get them.
+    if (only(r.skipped) && r.unreadHere === r.skipped) return t("importExport.status.audioNoneReadableHere", { count: r.skipped })
     if (only(r.skipped)) return t("importExport.status.audioNoneReadable", { count: r.skipped })
     return t("importExport.status.audioNoneExportable", {
       count: r.clips, withheld: r.silenced, unreadable: r.skipped, unplaced: r.untimed + notASection,
@@ -1383,11 +1387,27 @@ export function ExportDialog({
   /** AQU-2488 (review, Nov 9): recordings that could not be read, BY NAME:
    *  each line as its file and the pills name it ("JHN 6:5", "L3"). Nothing
    *  stands in for them, so the person knows which lines are silent. */
-  const unreadableNote = (skipped: readonly { cellId: string }[]): string => {
+  const namedLines = (clips: readonly { cellId: string }[]): string => {
     const labels = audioLineLabels(audioLineCells)
-    const named =[...new Set(skipped.map((s) => labels.get(s.cellId) ?? s.cellId))]
-    const lines = named.length > 8 ? `${named.slice(0, 8).join(", ")}, …` : named.join(", ")
-    return t("importExport.status.audioUnreadable", { count: skipped.length, lines })
+    const named = [...new Set(clips.map((s) => labels.get(s.cellId) ?? s.cellId))]
+    return named.length > 8 ? `${named.slice(0, 8).join(", ")}, …` : named.join(", ")
+  }
+  const unreadableNote = (skipped: readonly { cellId: string }[]): string =>
+    t("importExport.status.audioUnreadable", { count: skipped.length, lines: namedLines(skipped) })
+  /** AQU-2488 (sixth review, Nov 11): By line. Recordings this browser could
+   *  not decode, apart from those truly missing: with the WAV box off, copied
+   *  as they were saved; with it ticked, not written, and how to get them. */
+  const unreadHereNotes = (r: { skippedClips: readonly SkippedClip[]; copiedUnread?: readonly SkippedClip[] }): string[] => {
+    const missing = r.skippedClips.filter((s) => !s.undecodable)
+    const notConverted = r.skippedClips.filter((s) => s.undecodable)
+    const copied = r.copiedUnread ?? []
+    return [
+      ...(missing.length > 0 ? [unreadableNote(missing)] : []),
+      ...(notConverted.length > 0
+        ? [t("importExport.status.audioUnreadHereNotConverted", { count: notConverted.length, lines: namedLines(notConverted) })]
+        : []),
+      ...(copied.length > 0 ? [t("importExport.status.audioUnreadHereCopied", { count: copied.length, lines: namedLines(copied) })] : []),
+    ]
   }
   /** AQU-2488 (fifth review, Nov 10): what an export did to its sound, said
    *  here so nobody has to open manifest.csv to learn it: files of one voice
@@ -1818,16 +1838,13 @@ export function ExportDialog({
         if (result.files === 0) {
           setStatus({
             kind: "error",
-            msg: emptyAudioMessage(result),
+            msg: emptyAudioMessage({ ...result, unreadHere: result.skippedClips.filter((s) => s.undecodable).length }),
           })
           return
         }
         const safeLine = buildExportStem(false)
         downloadBlob(result.blob, `${safeLine}_audio-by-line.zip`)
-        const lineNotes: string[] = []
-        if (result.skipped > 0) {
-          lineNotes.push(unreadableNote(result.skippedClips))
-        }
+        const lineNotes = unreadHereNotes(result)
         lineNotes.push(...unplacedNotes(result), ...levelNotes(result))
         setStatus({ kind: "ok", msg: exportedWithNotes(t("importExport.status.exportedRecordings", { count: result.files }), lineNotes) })
       } else if (fmt === "audio-chapter") {

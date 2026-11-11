@@ -52,6 +52,10 @@ export interface SkippedClip {
   cellId: string
   audioId: string
   reason: string
+  /** AQU-2488 (sixth review, Nov 11): it was fetched, and this browser could
+   *  not decode it. Its bytes are stored, and another browser may read them:
+   *  it is not missing. */
+  undecodable?: true
 }
 
 /** A clip's sound, ready to mix: 32-bit float samples (48 kHz, mono) in blob
@@ -155,6 +159,9 @@ interface Recording {
   cut?: Promise<void>
   /** AQU-2488 (second review, Nov 9): its one fetch failed; why. */
   fetchFailed?: string
+  /** AQU-2488 (sixth review, Nov 11): it was fetched, and this browser could
+   *  not decode it. */
+  decodeFailed?: true
 }
 
 /**
@@ -163,6 +170,10 @@ interface Recording {
  */
 export class ClipStore {
   readonly skipped: SkippedClip[] = []
+  /** AQU-2488 (sixth review, Nov 11): clips whose recording this browser
+   *  could not decode, put in the zip as they were saved after all
+   *  (`copiedAsSaved`): no longer among `skipped`. */
+  readonly copiedUnread: SkippedClip[] = []
   peakPcmBytes = 0
   /** AQU-2488 (review, Nov 9): the most STORED bytes (recordings as fetched,
    *  before decoding) the run held at once. Counted apart from the decoded
@@ -185,8 +196,8 @@ export class ClipStore {
   private readonly clips: readonly AsHeardClip[]
   private readonly io: AsHeardIo
   /** Clips that may be copied as they were saved (By line, the WAV box off):
-   *  each recording's stored bytes are kept, once it is decoded, until its
-   *  last clip is written. */
+   *  each recording's stored bytes are kept, once it is decoded (or found not
+   *  to be decodable), until its last clip is written. */
   private readonly keepStoredBytes: boolean
 
   constructor(clips: readonly AsHeardClip[], io: AsHeardIo, opts: { keepStoredBytes?: boolean } = {}) {
@@ -296,6 +307,32 @@ export class ClipStore {
     return this.cutSamples.get(index) ?? null
   }
 
+  /** AQU-2488 (sixth review, Nov 11): the clip's recording was fetched, and
+   *  this browser could not decode it. */
+  couldNotDecode(index: number): boolean {
+    return this.recordingOf[index]?.decodeFailed === true
+  }
+
+  /** One key for every clip that plays the same recording; null for a clip
+   *  never read. */
+  recordingKey(index: number): string | null {
+    return this.recordingOf[index]?.key ?? null
+  }
+
+  /**
+   * AQU-2488 (sixth review, Nov 11): a clip whose recording this browser
+   * could not decode is in the zip after all, as it was saved: it is moved
+   * from `skipped` to `copiedUnread`, and counts as read.
+   */
+  copiedAsSaved(index: number): void {
+    const clip = this.clips[index]
+    const at = this.skipped.findIndex((s) => s.cellId === clip.cellId && s.audioId === clip.audioId)
+    if (at < 0) return
+    this.copiedUnread.push(...this.skipped.splice(at, 1))
+    // `wasRead` reads `skipped` again.
+    this.unreadCount = -1
+  }
+
   /** What the clip's recording is stored as ("wav" where a generated voice
    *  keeps a lossless copy). */
   storedExt(index: number): string | null {
@@ -325,10 +362,10 @@ export class ClipStore {
     }
   }
 
-  private fail(rec: Recording, reason: string): void {
+  private fail(rec: Recording, reason: string, undecodable = false): void {
     for (const i of rec.uses) {
       this.ready.set(i, null)
-      this.skipped.push({ cellId: this.clips[i].cellId, audioId: this.clips[i].audioId, reason })
+      this.skipped.push({ cellId: this.clips[i].cellId, audioId: this.clips[i].audioId, reason, ...(undecodable ? { undecodable: true as const } : {}) })
     }
   }
 
@@ -353,10 +390,14 @@ export class ClipStore {
       } catch (err) {
         // AQU-2488 (fifth review, Nov 10): fetched, but not decodable: every
         // clip of it fails, in every export kind, the WAV box ticked or not.
-        // It has no length anyone measured, so no place on the list's clock,
-        // and nothing of it is in the zip (its stored bytes are untouched).
-        this.fail(rec, `audio failed: ${err instanceof Error ? err.message : String(err)}`)
-        this.letGo(rec)
+        // It has no length anyone measured, so no place on the list's clock.
+        // AQU-2488 (sixth review, Nov 11): NEVER LOST. Its stored bytes are
+        // kept where a clip may be copied from them (By line and Data
+        // egress's Clips, the WAV box off), and it is copied into the zip as
+        // it was saved (./write, `writeClips`); anywhere else it is left out.
+        rec.decodeFailed = true
+        this.fail(rec, `audio failed: ${err instanceof Error ? err.message : String(err)}`, true)
+        if (!this.keepStoredBytes) this.letGo(rec)
         return
       }
       if (!pcm || pcm.length === 0) {

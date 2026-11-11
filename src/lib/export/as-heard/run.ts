@@ -17,12 +17,14 @@ import { checkExportLength, exportFormatOf, prepareExportFormat, type ExportForm
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
 import { hasTiming } from "@/lib/timeline/derive"
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
+import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
 import {
   MANIFEST_NAME, NOT_EXPORTED, NOT_EXPORTED_NAME, SHARED_LINES_NAME, hasNotExported, joinNotes, longestClosedUpStemSec,
   manifestCsv, notExportedCsv, sharedLineNote, sharedLinesCsv, sharedNote, writeClips, writeMix, writeStems,
   type AsHeardEntry, type AsHeardWritten, type ClipOptions, type ManifestLayout, type ManifestRow, type SharedLineRow, type StemOptions,
+  type UnreadTake,
 } from "./write"
 import { uniqueEntryNames, zipStore } from "./zip-store"
 
@@ -74,36 +76,45 @@ export interface AsHeardExport extends AsHeardWritten {
  * length is its line's length, and following the source Play lets it run to an
  * end nobody can name. So it is measured here, by decoding it, before the list
  * is made. One that cannot be read is not a take the export can ship: it is
- * taken off its line and reported.
+ * taken off its line and reported. (AQU-2488, sixth review, Nov 11: one this
+ * browser could not decode is said so, `undecodable`, with its track's slot,
+ * and the Clips writer may still copy it as saved: `unreadTakesToCopy`.)
  */
 export async function measureTakes(
   args: Pick<AsHeardArgs, "cells" | "tracks" | "includeHiddenLines">,
   io: AsHeardIo,
-): Promise<{ cells: CellData[]; unreadable: SkippedClip[] }> {
+): Promise<{ cells: CellData[]; unreadable: MeasuredUnread[] }> {
   const { unmeasured } = buildAsHeardList({ ...args, timing: "source" })
   if (unmeasured.length === 0) return { cells: [...args.cells], unreadable: [] }
   const byCell = new Map<string, string[]>()
   for (const u of unmeasured) byCell.set(u.cellId, [...(byCell.get(u.cellId) ?? []), u.audioId])
-  const lengthByUrl = new Map<string, Promise<number | string>>()
-  const measure = (cell: CellData, url: string): Promise<number | string> => {
+  type Unread = { reason: string; undecodable?: true }
+  const lengthByUrl = new Map<string, Promise<number | Unread>>()
+  const measure = (cell: CellData, url: string): Promise<number | Unread> => {
     let length = lengthByUrl.get(url)
     if (!length) {
       length = (async () => {
         const parsed = parseFrontierAudioUrl(url)
-        if (!parsed) return "unsupported audio URL (legacy clip)"
+        if (!parsed) return { reason: "unsupported audio URL (legacy clip)" }
+        const failed = (err: unknown) => `audio failed: ${err instanceof Error ? err.message : String(err)}`
+        let bytes: Uint8Array
         try {
-          const bytes = await io.fetchBytes({ projectId: io.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: parsed.ext })
-          const pcm = bytes.length > 0 ? await io.decode(bytes) : null
-          return pcm && pcm.length > 0 ? Math.max(1, Math.round((pcm.length / TARGET_RATE) * 1000)) : "empty audio clip"
+          bytes = await io.fetchBytes({ projectId: io.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: parsed.ext })
         } catch (err) {
-          return `audio failed: ${err instanceof Error ? err.message : String(err)}`
+          return { reason: failed(err) }
+        }
+        try {
+          const pcm = bytes.length > 0 ? await io.decode(bytes) : null
+          return pcm && pcm.length > 0 ? Math.max(1, Math.round((pcm.length / TARGET_RATE) * 1000)) : { reason: "empty audio clip" }
+        } catch (err) {
+          return { reason: failed(err), undecodable: true as const }
         }
       })()
       lengthByUrl.set(url, length)
     }
     return length
   }
-  const unreadable: SkippedClip[] = []
+  const unreadable: MeasuredUnread[] = []
   const cells: CellData[] = []
   const slotOf = new Map(unmeasured.map((u) => [`${u.cellId}\u0000${u.audioId}`, u.slot]))
   for (const cell of args.cells) {
@@ -122,13 +133,42 @@ export async function measureTakes(
       if (typeof measured === "number") attachments[audioId] = { ...att, durationMs: measured }
       else {
         attachments[audioId] = { ...att, isDeleted: true }
-        failedSlots.add(slotOf.get(`${cell.id}\u0000${audioId}`) ?? RECORDING_SLOT)
-        unreadable.push({ cellId: cell.id, audioId, reason: measured })
+        const slot = slotOf.get(`${cell.id}\u0000${audioId}`) ?? RECORDING_SLOT
+        failedSlots.add(slot)
+        unreadable.push({ cellId: cell.id, audioId, reason: measured.reason, ...(measured.undecodable ? { undecodable: true as const } : {}), slot })
       }
     }
     cells.push(withoutFailedTakes({ ...cell, attachments }, failedSlots))
   }
   return { cells, unreadable }
+}
+
+/** A take `measureTakes` could not measure, and the slot of its track. */
+export type MeasuredUnread = SkippedClip & { slot: string }
+
+/**
+ * AQU-2488 (sixth review, Nov 11): THE TAKES NOBODY HAD MEASURED THAT THIS
+ * BROWSER CANNOT DECODE, which the Clips writer copies as saved with the WAV
+ * box off: those the list would have exported. Each is on a line the export
+ * holds (not one with no place, hidden, or not asked for), on a track asked
+ * for, and approved when only approved recordings are asked for.
+ */
+function unreadTakesToCopy(unreadable: readonly MeasuredUnread[], whole: AsHeardList, args: AsHeardArgs): UnreadTake[] {
+  const lineOf = new Map(whole.lines.map((l) => [l.cellId, l]))
+  const cellById = new Map(args.cells.map((c) => [c.id, c]))
+  return unreadable.flatMap((u) => {
+    if (!u.undecodable) return []
+    const line = lineOf.get(u.cellId)
+    if (!line || !(line.state === "plays" || line.state === "silent" || line.state === "left-out")) return []
+    const track = args.tracks.find((tr) => tr.slot === u.slot)
+    if (!track || (args.exportSlots && !args.exportSlots.has(track.slot))) return []
+    const cell = cellById.get(u.cellId)
+    const att = cell?.attachments?.[u.audioId]
+    if (!cell || !att?.url) return []
+    const approved = isTakeValidated(att, args.approvalsNeeded ?? 1)
+    if (args.onlyApproved && !approved) return []
+    return [{ cellId: u.cellId, audioId: u.audioId, reason: u.reason, fileId: cell.fileId, url: att.url, trackId: track.id, line, label: att.label ?? null, approved }]
+  })
 }
 
 /**
@@ -256,12 +296,13 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
 
   const out: AsHeardExport = {
     entries: [], rows: [], sharedRows: [], layout: {},
-    skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, peakCutBytes: 0, silencedSamples: 0, turnedDown: [], lists, whole, clips,
+    skipped: measured.unreadable.map(({ slot: _slot, ...u }) => u), copiedUnread: [], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, peakCutBytes: 0, silencedSamples: 0, turnedDown: [], lists, whole, clips,
   }
   const add = (written: AsHeardWritten): void => {
     out.entries.push(...written.entries)
     out.rows.push(...written.rows)
     out.skipped.push(...written.skipped)
+    out.copiedUnread.push(...written.copiedUnread)
     out.withheld += written.withheld
     out.written += written.written
     out.totalSec += written.totalSec
@@ -293,15 +334,26 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   } else if (shape.shape === "stems") {
     add(await writeStems(lists[0], { ...ctx, ...shape, onProgress: progressFor(lists[0]) }))
   } else {
-    const written = await writeClips(lists[0], { ...ctx, ...shape, onProgress: progressFor(lists[0]) })
+    // AQU-2488 (sixth review, Nov 11): with the WAV box off, a take nobody
+    // had measured that this browser cannot decode is copied as saved too.
+    const unreadToCopy = shape.as === "original" ? unreadTakesToCopy(measured.unreadable, whole, listArgs) : []
+    const written = await writeClips(lists[0], { ...ctx, ...shape, unreadToCopy, onProgress: progressFor(lists[0]) })
     add(written)
+    // …and is no longer among those that could not be read.
+    const copied = new Set(written.copiedUnread.map((c) => `${c.cellId}\u0000${c.audioId}`))
+    out.skipped = out.skipped.filter((c) => !copied.has(`${c.cellId}\u0000${c.audioId}`))
     out.files = written.files
     // AQU-2488 (second review, Nov 9): the list describes the zip — a track
     // column when the files are in a folder per track — and has one row per
     // file.
     out.layout = { trackColumn: written.foldered === true, alsoLines: true }
   }
-  const everyRow = everyRecordedLine(out.rows, whole, args, measured.unreadable, { onePerFile: shape.shape === "clips" })
+  const everyRow = everyRecordedLine(out.rows, whole, args, measured.unreadable, {
+    onePerFile: shape.shape === "clips",
+    // AQU-2488 (sixth review, Nov 11): Clips in the export's format cannot
+    // write a recording this browser cannot decode; said so, and the way out.
+    undecodableNote: shape.shape === "clips" && shape.as === "encoded" ? NOT_EXPORTED.undecodable : NOT_EXPORTED.unreadable,
+  })
   out.rows = everyRow.rows
   out.sharedRows = everyRow.shared
   return out
@@ -323,7 +375,7 @@ function everyRecordedLine(
   whole: AsHeardList,
   args: AsHeardArgs,
   unreadable: readonly SkippedClip[],
-  opts: { onePerFile: boolean },
+  opts: { onePerFile: boolean; undecodableNote: string },
 ): { rows: ManifestRow[]; shared: SharedLineRow[] } {
   const cellById = new Map(args.cells.map((c) => [c.id, c]))
   const exported = args.tracks.filter((tr) => !args.exportSlots || args.exportSlots.has(tr.slot))
@@ -392,7 +444,7 @@ function everyRecordedLine(
     if (!line || out.some((r) => r.lineId === u.cellId && r.take === takeName(u.cellId, u.audioId))) continue
     const slot = cellById.get(u.cellId)?.attachments?.[u.audioId]?.slot
     const track = args.tracks.find((tr) => tr.slot === slot) ?? args.tracks[0]
-    out.push(base(line, track?.name ?? "", takeName(u.cellId, u.audioId), NOT_EXPORTED.unreadable))
+    out.push(base(line, track?.name ?? "", takeName(u.cellId, u.audioId), u.undecodable ? opts.undecodableNote : NOT_EXPORTED.unreadable))
   }
   // AQU-2488 (fifth review, Nov 10): each line's own times in its source,
   // beside where it plays.

@@ -21,6 +21,7 @@
 
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import { audioMimeForExt } from "@/lib/audio/mime"
+import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { readWavFormat, trimWav, withBwfTimestamp, type BextInfo } from "@/lib/export/audio-bwf"
 import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
@@ -32,7 +33,7 @@ import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/trac
 // from the format module's own description of its format.
 import { audioFileType } from "@/lib/export/audio-format"
 import { encodeAudioFile, exportFormatOf, type ExportFormat } from "./encode"
-import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardList, type AsHeardTrack } from "./list"
+import { NO_CHARACTER, ORIGINAL_TRACK_ID, type AsHeardClip, type AsHeardLine, type AsHeardList, type AsHeardTrack } from "./list"
 import { ClipStore, mixInto, samplesOf, streamClip, throwIfAborted, upcomingOf, type AsHeardIo, type MixClip, type SkippedClip } from "./render"
 import { uniqueEntryNames } from "./zip-store"
 
@@ -181,6 +182,10 @@ export const SHARED_LINES_NAME = "shared-lines.csv"
 export const NOT_EXPORTED = {
   notApproved: "not approved",
   unreadable: "the recording could not be read",
+  /** AQU-2488 (sixth review, Nov 11): fetched, but this browser could not
+   *  decode it, so it could not be converted (the WAV box ticked). Unticked,
+   *  it is copied as it was saved (`COPIED_UNREAD_NOTE`). */
+  undecodable: "this browser could not read the recording; untick Convert to WAV to get it as it was saved, or try another browser",
   /** AQU-2488 (fourth review, Nov 10): in either timing. Following the
    *  source a line with no time has no place on the file's clock; following
    *  its recordings the lines laid end to end are the ones with times. */
@@ -191,6 +196,12 @@ export const NOT_EXPORTED = {
   notASection: "the line is not a section of this file's recording",
   hidden: "the line is hidden",
 } as const
+
+/** AQU-2488 (sixth review, Nov 11): the note on the row of a recording this
+ *  browser could not decode, copied into the zip as it was saved (the WAV box
+ *  off) so it is never lost. Nothing measured it: its `end` is empty, and so
+ *  is its `start` unless the file begins where the take plays. */
+export const COPIED_UNREAD_NOTE = "this browser could not read it: copied as saved, not measured"
 
 /** The note on a line whose sound is inside another line's file. */
 export function sharedNote(lineNumber: number): string {
@@ -289,7 +300,9 @@ const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFi
  *   reference, piece, take, approved, note, [also_lines — Clips only]
  *
  * No byte-order mark. Every row names a file; a recorded line that has none
- * is in not-exported.csv instead.
+ * is in not-exported.csv instead. AQU-2488 (sixth review, Nov 11): a
+ * recording this browser could not decode, copied as it was saved, has no
+ * `end` (`COPIED_UNREAD_NOTE`).
  */
 export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout = {}): string {
   const inFiles = rows.filter((r) => r.file !== "")
@@ -413,6 +426,10 @@ export interface AsHeardWritten {
   rows: ManifestRow[]
   /** Recordings that could not be read. */
   skipped: SkippedClip[]
+  /** AQU-2488 (sixth review, Nov 11): Clips with the WAV box off: recordings
+   *  this browser could not decode, copied into the zip as they were saved
+   *  (each piece of one listed). Not among `skipped`. */
+  copiedUnread: SkippedClip[]
   /** Recordings left silent (or with no file) for want of approval. */
   withheld: number
   /** Recordings written. */
@@ -434,7 +451,9 @@ export interface AsHeardWritten {
   /** AQU-2488 (fifth review, Nov 10): how far each file of one voice that
    *  would have passed full scale was turned down, in dB. */
   turnedDown: number[]
-  /** Clips only: every audio file written, as plain data (`ClipFileRecord`). */
+  /** Clips only: every audio file written, as plain data (`ClipFileRecord`).
+   *  AQU-2488 (sixth review, Nov 11): all but a recording copied unmeasured
+   *  (`copiedUnread`), whose length nothing here knows. */
   files?: ClipFileRecord[]
   /** Clips only: the files are in a folder per track. */
   foldered?: boolean
@@ -490,12 +509,16 @@ function rowsFor(
   fileOf: (clip: AsHeardClip, index: number) => string,
   store: ClipStore,
   place: (clip: AsHeardClip, index: number) => { startSec: number; endSec: number } = heardPlace(store, list.totalSec),
+  /** AQU-2488 (sixth review, Nov 11): why a clip whose recording this
+   *  browser could not decode is in no file. */
+  undecodableNote: string = NOT_EXPORTED.unreadable,
 ): ManifestRow[] {
   const trackName = trackNameOf(ctx)
   const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
   return list.clips.map((clip, i) => {
     const failed = !clip.withheld && !store.wasRead(i)
     const at = place(clip, i)
+    const unread = failed && store.couldNotDecode(i) ? undecodableNote : NOT_EXPORTED.unreadable
     return {
       file: clip.withheld || failed ? "" : fileOf(clip, i),
       line: clip.lineNumber || null,
@@ -507,7 +530,7 @@ function rowsFor(
       endSec: at.endSec,
       take: clip.original ? "" : (clip.label ?? clip.audioId),
       approved: clip.approved,
-      note: clip.withheld ? NOT_EXPORTED.notApproved : failed ? NOT_EXPORTED.unreadable : "",
+      note: clip.withheld ? NOT_EXPORTED.notApproved : failed ? unread : "",
       lineId: clip.cellId,
     }
   })
@@ -533,10 +556,11 @@ function toMixClips(list: AsHeardList, pick: (index: number) => boolean = () => 
   return out
 }
 
-function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "skipped" | "withheld" | "written" | "peakPcmBytes" | "peakStoredBytes" | "peakCutBytes"> {
+function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "skipped" | "copiedUnread" | "withheld" | "written" | "peakPcmBytes" | "peakStoredBytes" | "peakCutBytes"> {
   const withheld = list.clips.filter((c) => c.withheld).length
   return {
     skipped: store.skipped,
+    copiedUnread: store.copiedUnread,
     withheld,
     written: list.clips.length - withheld - store.skipped.length,
     peakPcmBytes: store.peakPcmBytes,
@@ -739,7 +763,10 @@ export interface ClipOptions {
    *  passing full scale or damaged. Anything else is written in the export's
    *  format either way: an export contains what you hear. "encoded" writes
    *  every clip in that format. Either way every take is decoded and
-   *  measured, so the list is the same. */
+   *  measured, so the list is the same. AQU-2488 (sixth review, Nov 11):
+   *  except a recording this browser cannot decode, which "original" copies
+   *  as it was saved (`COPIED_UNREAD_NOTE`), and "encoded" cannot write
+   *  (`NOT_EXPORTED.undecodable`). */
   as: "original" | "encoded"
   /** Written before each file's name (the file and the language). */
   prefix?: string
@@ -747,7 +774,7 @@ export interface ClipOptions {
 
 /** `…L0047p2_JHN_6_5_JESUS`: the line's number among every line of the file
  *  (hidden or not), its piece, its own reference, its character. */
-export function clipFileStem(clip: AsHeardClip, reference: string | null, prefix = ""): string {
+export function clipFileStem(clip: Pick<AsHeardClip, "lineNumber" | "piece" | "original" | "character">, reference: string | null, prefix = ""): string {
   const line = String(clip.lineNumber).padStart(4, "0")
   const piece = clip.piece != null ? `p${clip.piece}` : ""
   const ref = reference ? `_${fileNamePart(reference, "")}`.replace(/_$/, "") : ""
@@ -755,7 +782,30 @@ export function clipFileStem(clip: AsHeardClip, reference: string | null, prefix
   return `${prefix}L${line}${piece}${ref}_${who}`
 }
 
-export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOptions): Promise<AsHeardWritten> {
+/**
+ * AQU-2488 (sixth review, Nov 11): A TAKE NOBODY HAD MEASURED whose recording
+ * this browser could not decode (./run, `measureTakes`). The list cannot place
+ * what nobody measured, so it is in no list; with the WAV box off the Clips
+ * writer copies it as it was saved all the same, as the take on its line.
+ */
+export interface UnreadTake {
+  cellId: string
+  audioId: string
+  /** Why it could not be read, in the decoder's words. */
+  reason: string
+  fileId: string
+  url: string
+  trackId: string
+  /** Its line, as the list has it. */
+  line: Pick<AsHeardLine, "lineNumber" | "reference" | "character">
+  label: string | null
+  approved: boolean
+}
+
+export async function writeClips(
+  list: AsHeardList,
+  ctx: WriteContext & ClipOptions & { unreadToCopy?: readonly UnreadTake[] },
+): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io, { keepStoredBytes: ctx.as === "original" })
   const tick = progressOf(ctx, list.clips.length)
@@ -763,13 +813,19 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   const entries: AsHeardEntry[] = []
   const fileOfClip = new Map<number, string>()
   const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
+  // AQU-2488 (sixth review, Nov 11): takes nobody had measured that this
+  // browser cannot decode, copied as saved (the WAV box off).
+  const unreadToCopy = ctx.as === "original" ? (ctx.unreadToCopy ?? []) : []
   // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when more than one track
   // has something in the export.
-  const contributing = [...new Set(list.clips.filter((c) => !c.withheld).map((c) => c.trackId))]
+  const contributing = [...new Set([...list.clips.filter((c) => !c.withheld).map((c) => c.trackId), ...unreadToCopy.map((t) => t.trackId)])]
   const folders = new Map<string, string>()
   const trackName = trackNameOf(ctx)
   const files: ClipFileRecord[] = []
-  const trackNameById = (trackId: string) => trackName(list.clips.find((c) => c.trackId === trackId)!)
+  const trackNameById = (trackId: string) => {
+    const clip = list.clips.find((c) => c.trackId === trackId)
+    return clip ? trackName(clip) : (ctx.tracks.find((tr) => tr.id === trackId)?.name ?? trackId)
+  }
   if (contributing.length > 1) {
     const claimFolder = uniqueEntryNames()
     for (const trackId of contributing) folders.set(trackId, claimFolder(fileNamePart(trackNameById(trackId), "track")))
@@ -780,6 +836,12 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   const turnedDownClip = new Map<number, { db: number; at: number }>()
   const silencedClip = new Map<number, number>()
   const notes = new FileNotes()
+  /** AQU-2488 (sixth review, Nov 11): the file each recording this browser
+   *  could not decode was copied into, once for all its clips. */
+  const copiedRecording = new Map<string, string>()
+  /** …and the clips of it: where its file begins, when that is where the
+   *  clip plays. */
+  const copiedClip = new Map<number, { startSec: number | null }>()
   try {
     for (const [i, clip] of list.clips.entries()) {
       throwIfAborted(ctx.io.signal)
@@ -807,8 +869,9 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       // AQU-2488 (fifth review, Nov 10): EVERY TAKE IS MEASURED THE SAME WAY,
       // the WAV box ticked or not: decoded and cut to what plays. So its end
       // in the list is its decoded length (what Play plays, not the length
-      // stored for it), its notes are the same, and one that cannot be
-      // decoded is listed as unreadable either way. Only the bytes differ.
+      // stored for it), and its notes are the same. Only the bytes differ.
+      // (AQU-2488, sixth review, Nov 11: and one this browser cannot decode
+      // is copied as saved with the box off, below, and left out with it on.)
       const ready = await store.get(i)
       if (ready) {
         // Copied as it was saved only when that is the file it would be in
@@ -852,6 +915,32 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           )
           shape = { sampleRate: format.sampleRate, channels: format.channels, copied: false, stamped: format.container === "wav" }
         }
+      } else if (ctx.as === "original" && store.couldNotDecode(i)) {
+        // AQU-2488 (sixth review, Nov 11): A RECORDING THIS BROWSER CANNOT
+        // DECODE IS NEVER LOST. "Never lose someone's audio" beats "the box
+        // changes only the bytes" here: there is no other way to get a take's
+        // file out of the app. With the box off its stored bytes go into the
+        // zip exactly as they were saved (no stamp, no cut: nothing here can
+        // read them), once for every clip of it, under the name the take
+        // would have had (a cut take's without its piece: the file is the
+        // whole recording). Its rows say so, with no end: nothing measured it.
+        const key = store.recordingKey(i)
+        let name = key != null ? copiedRecording.get(key) : undefined
+        const first = name == null
+        if (name == null) {
+          const stored = await store.storedBytes(i)?.catch(() => null)
+          if (stored && stored.bytes.length > 0) {
+            name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ ...clip, piece: undefined }, referenceOf.get(clip.cellId) ?? null, ctx.prefix)}.${stored.ext}`)
+            entries.push({ name, data: new Blob([stored.bytes as BlobPart], { type: audioMimeForExt(stored.ext) }) })
+            if (key != null) copiedRecording.set(key, name)
+          }
+        }
+        if (name != null) {
+          fileOfClip.set(i, name)
+          store.copiedAsSaved(i)
+          // Its start, when the file begins where it plays.
+          copiedClip.set(i, { startSec: first && clip.window.start <= 0 ? clip.startSec : null })
+        }
       }
       store.drop(i)
       if (data) {
@@ -886,10 +975,52 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   } finally {
     store.dispose()
   }
+  // AQU-2488 (sixth review, Nov 11): …and a take nobody had measured that
+  // this browser cannot decode, in no list: copied the same way, with
+  // neither time (where it plays depends on how long it is).
+  const unreadRows: ManifestRow[] = []
+  const unreadCopied: SkippedClip[] = []
+  for (const take of unreadToCopy) {
+    throwIfAborted(ctx.io.signal)
+    const parsed = parseFrontierAudioUrl(take.url)
+    if (!parsed) continue
+    const key = `${take.fileId}\u0000${parsed.audioId}.${parsed.ext}`
+    let name = copiedRecording.get(key)
+    if (name == null) {
+      // Read through the export's reader, which reads what the device holds
+      // first: it was fetched once already, to be measured.
+      const bytes = await ctx.io
+        .fetchBytes({ projectId: ctx.io.projectId, fileId: take.fileId, audioId: parsed.audioId, ext: parsed.ext })
+        .catch(() => {
+          throwIfAborted(ctx.io.signal)
+          return null
+        })
+      // Not read this time: it stays unreadable.
+      if (!bytes || bytes.length === 0) continue
+      const folder = folders.get(take.trackId)
+      name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ lineNumber: take.line.lineNumber, character: take.line.character }, take.line.reference, ctx.prefix)}.${parsed.ext}`)
+      entries.push({ name, data: new Blob([bytes as BlobPart], { type: audioMimeForExt(parsed.ext) }) })
+      copiedRecording.set(key, name)
+    }
+    unreadRows.push({
+      file: name, line: take.line.lineNumber || null, reference: take.line.reference, character: take.line.character.name,
+      track: trackNameById(take.trackId), piece: null, startSec: null, endSec: null, take: take.label ?? take.audioId,
+      approved: take.approved, note: COPIED_UNREAD_NOTE, lineId: take.cellId,
+    })
+    unreadCopied.push({ cellId: take.cellId, audioId: take.audioId, reason: take.reason, undecodable: true })
+  }
   // A clip's file is the whole of what was cut: never stopped by the end of the list.
-  const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))
+  const rows = rowsFor(
+    list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store),
+    ctx.as === "encoded" ? NOT_EXPORTED.undecodable : NOT_EXPORTED.unreadable,
+  ).map((r, i) => {
+    const copied = copiedClip.get(i)
+    return copied ? { ...r, startSec: copied.startSec, endSec: null, note: COPIED_UNREAD_NOTE } : r
+  })
+  const done = summary(list, store)
   return {
-    entries, rows: notes.apply(rows), files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb, ...summary(list, store),
+    entries, rows: [...notes.apply(rows), ...unreadRows], files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb,
+    ...done, copiedUnread: [...done.copiedUnread, ...unreadCopied], written: done.written + unreadCopied.length,
   }
 }
 

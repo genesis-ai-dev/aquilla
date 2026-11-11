@@ -13,7 +13,10 @@
 // whole, at its recorded level, is copied as it was saved (and only when the
 // WAV box is off, and, AQU-2488 fifth review, Nov 10, when it passes neither
 // full scale nor holds a damaged sample). Every take is decoded to be
-// measured either way, so the list is the same with the box or without it. Files are named by the line's own number among every line
+// measured either way, so the list is the same with the box or without it,
+// but for one this browser cannot decode (AQU-2488, sixth review, Nov 11):
+// with the box off it is copied as saved, unmeasured, so it is never lost;
+// with the box on it is left out, and its reason says how to get it. Files are named by the line's own number among every line
 // of the file, hidden or not, and its reference, so hiding a line renames
 // nothing.
 
@@ -75,6 +78,10 @@ export interface ExportPerLineResult extends AsHeardReport {
   /** Recordings that could not be read. */
   skipped: number
   skippedClips: SkippedClip[]
+  /** AQU-2488 (sixth review, Nov 11): the WAV box off: recordings this
+   *  browser could not decode, copied into the zip as they were saved. Not
+   *  among `skippedClips`. (Optional where a stand-in result leaves it out.) */
+  copiedUnread?: SkippedClip[]
   /** Takes with no file for want of approval. */
   silenced: number
   peakPcmBytes: number
@@ -116,6 +123,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     clips: exported.clips + report.untimed + report.notASection,
     skipped: exported.skipped.length,
     skippedClips: exported.skipped,
+    copiedUnread: exported.copiedUnread,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
     ...report,

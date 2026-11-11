@@ -812,6 +812,12 @@ export const importExport = defineNamespace({
       one: "The {count} recording could not be read, so the export would be empty.",
       other: "None of the {count} recordings could be read, so the export would be empty.",
     }),
+    // AQU-2488 (sixth review, Nov 11): By line with the WAV box ticked, when
+    // this browser could decode none of them.
+    "importExport.status.audioNoneReadableHere": plural({
+      one: "This browser could not read the {count} recording. Untick Convert to WAV to get it as it was saved, or try another browser.",
+      other: "This browser could not read any of the {count} recordings. Untick Convert to WAV to get them as they were saved, or try another browser.",
+    }),
     "importExport.status.audioNoneExportable": plural({
       one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
       other: "None of the {count} recordings can be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
@@ -821,6 +827,17 @@ export const importExport = defineNamespace({
     "importExport.status.audioUnreadable": plural({
       one: "{count} recording could not be read ({lines}), so its line is silent or has no file",
       other: "{count} recordings could not be read ({lines}), so their lines are silent or have no file",
+    }),
+    // AQU-2488 (sixth review, Nov 11): By line. Recordings this browser could
+    // not decode, apart from those truly missing: copied as saved with the
+    // WAV box off, not written with it ticked.
+    "importExport.status.audioUnreadHereCopied": plural({
+      one: "{count} recording this browser could not read ({lines}) was copied as it was saved, not measured",
+      other: "{count} recordings this browser could not read ({lines}) were copied as they were saved, not measured",
+    }),
+    "importExport.status.audioUnreadHereNotConverted": plural({
+      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Convert to WAV to get it as it was saved, or try another browser",
+      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Convert to WAV to get them as they were saved, or try another browser",
     }),
     // AQU-2488 (fifth review, Nov 10): what an audio export did to its sound,
     // after it finishes, so nobody has to open its list to learn it.
@@ -2892,6 +2909,35 @@ export const importExport = defineNamespace({
           count: "Number of recordings that could not be read.",
           lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
         },
+      },
+      "importExport.status.audioUnreadHereCopied": {
+        description:
+          "Part of the status message after an Audio by line export with \"Convert every recording to WAV\" unticked, only when it happened: " +
+          "recordings this browser could not decode (an audio format it does not support, such as a phone voice note in some browsers) " +
+          "were put in the zip exactly as they were saved, so none is lost, but the export could not measure how long they are. " +
+          "Said apart from recordings that are missing.",
+        placeholders: {
+          count: "Number of recordings copied this way.",
+          lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
+        },
+      },
+      "importExport.status.audioUnreadHereNotConverted": {
+        description:
+          "Part of the status message after an Audio by line export with \"Convert every recording to WAV\" ticked, only when it happened: " +
+          "recordings this browser could not decode could not be converted, so they are not in the zip. It names the two ways out: " +
+          "untick the box (its label, \"Convert every recording to WAV\", shortened to \"Convert to WAV\") to get them as they were saved, " +
+          "or export from another browser. Said apart from recordings that are missing.",
+        placeholders: {
+          count: "Number of recordings this browser could not read.",
+          lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
+        },
+      },
+      "importExport.status.audioNoneReadableHere": {
+        description:
+          "Error-status message when an Audio by line export with \"Convert every recording to WAV\" ticked has nothing to write because " +
+          "this browser could decode none of the recordings, so none could be converted. It names the two ways out: untick the box (its label " +
+          "shortened to \"Convert to WAV\") to get them as they were saved, or export from another browser.",
+        placeholders: { count: "Number of recordings, none of which this browser could read." },
       },
       "importExport.status.audioTurnedDown": {
         description:

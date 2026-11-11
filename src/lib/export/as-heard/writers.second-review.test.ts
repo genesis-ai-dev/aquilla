@@ -222,25 +222,37 @@ describe("finding 8: By line, a cut take one of whose pieces fails — the zip, 
 
   // AQU-2488 (fifth review, Nov 10): a recording that cannot be decoded has
   // the same rows the WAV box ticked or not: every piece of it unreadable.
-  it("the recording is fetched but cannot be decoded: both pieces are listed as unreadable, and nothing of it is in the zip", async () => {
-    let fetches = 0
-    const result = await exportAudioPerLine({
-      cells: [cutWav()], settings: undefined, projectId: "p1", langCode: "en", timing: "source", tracks: [MAIN], format: "original",
-      fetchBytes: async () => {
-        fetches += 1
-        return stored()
-      },
-      decode: async () => {
-        throw new Error("Unable to decode audio data")
-      },
-    })
-    const got = await lists(result.blob)
-    expect(fetches).toBe(1)
-    expect(got.audio).toEqual([])
-    expect(got.manifest).toEqual([])
-    expect(got.notExported).toHaveLength(2)
-    for (const row of got.notExported) expect(row).toMatch(/the recording could not be read/)
-    expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 0, skipped: 2 })
+  // AQU-2488 (sixth review, Nov 11): CHANGED BY DECISION. With the box off it
+  // is never lost: copied once, as it was saved, and both pieces name that
+  // file; with the box ticked it is left out, and says how to get it.
+  it("the recording is fetched but cannot be decoded: the box off, it is copied once as saved and both pieces name it; ticked, nothing of it is in the zip", async () => {
+    const run = async (format: "original" | "wav") => {
+      let fetches = 0
+      const result = await exportAudioPerLine({
+        cells: [cutWav()], settings: undefined, projectId: "p1", langCode: "en", timing: "source", tracks: [MAIN], format,
+        fetchBytes: async () => {
+          fetches += 1
+          return stored()
+        },
+        decode: async () => {
+          throw new Error("Unable to decode audio data")
+        },
+      })
+      return { fetches, result, got: await lists(result.blob) }
+    }
+    const off = await run("original")
+    expect(off.fetches).toBe(1)
+    expect(off.got.audio).toEqual(["en_L0001_NO_CHARACTER.wav"])
+    expect(off.got.manifest).toHaveLength(2)
+    for (const row of off.got.manifest) expect(row).toMatch(/^en_L0001_NO_CHARACTER\.wav,.*,"this browser could not read it: copied as saved, not measured",$/)
+    expect(off.got.notExported).toEqual([])
+    expect({ files: off.result.files, skipped: off.result.skipped, copied: off.result.copiedUnread?.length }).toEqual({ files: 1, skipped: 0, copied: 2 })
+    const ticked = await run("wav")
+    expect(ticked.got.audio).toEqual([])
+    expect(ticked.got.manifest).toEqual([])
+    expect(ticked.got.notExported).toHaveLength(2)
+    for (const row of ticked.got.notExported) expect(row).toMatch(/this browser could not read the recording; untick Convert to WAV/)
+    expect({ files: ticked.result.files, skipped: ticked.result.skipped }).toEqual({ files: 0, skipped: 2 })
   })
 })
 

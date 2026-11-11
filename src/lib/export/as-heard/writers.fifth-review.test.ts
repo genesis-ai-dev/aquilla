@@ -300,12 +300,17 @@ describe("finding 6: the WAV box ticked or not, the lists are made from the same
     }
   }
 
-  it("the same rows, ends, notes and reasons, apart from the file endings", async () => {
+  // AQU-2488 (sixth review, Nov 11): but for the one this browser cannot
+  // decode: never lost, it is copied as saved with the box off, and left out
+  // with it ticked (writers.sixth-review.test.ts).
+  it("the same rows, ends, notes and reasons, apart from the file endings and the one this browser cannot decode", async () => {
     const ticked = await exported("wav")
     const off = await exported("original")
-    expect(off.manifest).toBe(ticked.manifest)
-    expect(off.notExported).toBe(ticked.notExported)
-    expect(off.skipped).toEqual(ticked.skipped)
+    const others = (csv: string) => csv.split("\n").filter((r) => !r.includes(",broken,")).join("\n")
+    expect(others(off.manifest)).toBe(ticked.manifest)
+    expect(off.manifest).toMatch(/,broken,.*,"this browser could not read it: copied as saved, not measured",$/m)
+    expect(off.notExported).toBe("")
+    expect([off.skipped, ticked.skipped]).toEqual([0, 1])
     const rows = ticked.manifest.trim().split("\n").map((r) => r.split(","))
     const col = (name: string) => rows[0].indexOf(name)
     const row = (id: string) => rows.find((r) => r[col("cell_id")] === id)!
@@ -313,12 +318,14 @@ describe("finding 6: the WAV box ticked or not, the lists are made from the same
     expect(row("long")[col("end_seconds")]).toBe("4.3")
     expect(row("hot")[col("note")]).toBe("turned down 0.5 dB to fit; loudest at 00:00:06.000")
     expect(row("nan")[col("note")]).toBe("1 damaged sample was written as silence")
-    expect(ticked.notExported).toMatch(/^5,NO_CHARACTER,the recording could not be read,.*,broken$/m)
+    expect(ticked.notExported).toMatch(/^5,NO_CHARACTER,"this browser could not read the recording; untick Convert to WAV to get it as it was saved, or try another browser",.*,broken$/m)
   })
 
-  it("off, a take is copied as saved only when that is the file it would be; the others are written, and the broken one is in neither zip", async () => {
+  it("off, a take is copied as saved only when that is the file it would be; the others are written, and the broken one is copied as saved off and left out ticked", async () => {
     const off = await exported("original")
-    expect(off.names).toEqual(["en_L0001_NO_CHARACTER.webm", "en_L0002_NO_CHARACTER.webm", "en_L0003_NO_CHARACTER.wav", "en_L0004_NO_CHARACTER.wav"])
+    expect(off.names).toEqual([
+      "en_L0001_NO_CHARACTER.webm", "en_L0002_NO_CHARACTER.webm", "en_L0003_NO_CHARACTER.wav", "en_L0004_NO_CHARACTER.wav", "en_L0005_NO_CHARACTER.webm",
+    ])
     // The copies are the stored bytes.
     expect([...(await off.bytes("en_L0002_NO_CHARACTER.webm"))][0]).toBe(0xfa)
     expect((await exported("wav")).names).toEqual([

@@ -384,7 +384,7 @@ import {
 } from "@/lib/sync/presence-store"
 import { flushOutboxBatch, flushOutboxUntilSettled, subscribeStaleSiblings, subscribeAppliedEvents, subscribeRejected, type ForbiddenEntry } from "@/lib/sync/outbox-flush"
 import { laneWriteRejections } from "@/lib/sync/lane-write-rejections"
-import { settleOwnEvent } from "@/lib/sync/settle-own-event"
+import { eventsRefusedLater, settleOwnEvent } from "@/lib/sync/settle-own-event"
 import { createLiveApplier } from "@/lib/sync/live-apply"
 import { createFlushAppliedTracker } from "@/lib/sync/flush-applied"
 import { acknowledgeOutboxEvents, getOutboxRecords } from "@/lib/sync/outbox"
@@ -476,7 +476,7 @@ import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
 import { hideLineResets, planShowLine, pressShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
-import { changeWithWrites, placeChangeOf, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "@/lib/history/show-line-steps"
+import { changeVisibility, placeChangeOf, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
 import { ImportAudioVttDialog } from "./timeline/ImportAudioVttDialog"
@@ -1908,6 +1908,12 @@ export function ProjectWorkspace() {
     [forbiddenRecords],
   )
   const showForbiddenBanner = forbiddenEntries.length > 0
+  // AQU-2503: a change of this device's that waits on its own refusal (a Show
+  // or Hide whose flush gave up on it) hears a permission refusal here,
+  // whichever flush quarantined it.
+  useEffect(() => {
+    eventsRefusedLater(forbiddenRecords.map((r) => ({ id: r.id, status: r.lastError?.status ?? 403, reason: r.lastError?.reason })))
+  }, [forbiddenRecords])
   // SUB-8: Dismiss = persistent acknowledgment (stamped on the IDB record, so
   // the banner stays gone across reloads). The hook's subscription re-derives
   // the list after the write, which hides the banner — no local state needed.
@@ -2458,11 +2464,35 @@ export function ProjectWorkspace() {
   // back here and install the server's rows directly — unless the reader has
   // edited one again since (its freshness floor moved past the read).
   const refusedEditProjectId = project?.id
+  // The refused cells read back from the server and installed directly —
+  // unless this reader has edited one again since (its freshness floor moved
+  // past the read), so a refusal never puts an old value over a newer edit.
+  // AQU-2503: a refused Show or Hide reads its line back the same way.
+  const readCellsBack = useCallback((projectId: string, fileId: string, cellIds: readonly string[]) => {
+    void (async () => {
+      const startSeq = cellStore.getWriteSeq()
+      const mint = await getTokenForProjectFile(projectId, fileId)
+      if (!mint.token) return
+      const rows = await fetchCellsByIds(projectId, fileId, [...cellIds], mint.token)
+      if (cellStore.getFileId() !== fileId) return
+      for (const cellId of cellIds) {
+        const floor = cellStore.getFreshnessFloor(cellId)
+        if (floor !== undefined && floor > startSeq) continue
+        cellStore.replaceRowsForCell(cellId, rows.filter((row) => row.cellId === cellId))
+      }
+    })().catch((err) => {
+      console.warn("[refused-edit] could not read the refused cells back:", err)
+      for (const cellId of cellIds) revalidateCell(cellId)
+    })
+  }, [cellStore, getTokenForProjectFile, revalidateCell])
   useEffect(() => {
     if (!refusedEditProjectId || !activeFileId) return
     const projectId = refusedEditProjectId
     const fileId = activeFileId
     return subscribeRejected((entries) => {
+      // AQU-2503: a change of this device's that waits on its own refusal
+      // (a Show or Hide whose flush gave up on it) hears it here.
+      eventsRefusedLater(entries)
       const refused = laneWriteRejections(entries)
       if (refused.length === 0) return
       const restore = new Set<string>()
@@ -2475,23 +2505,7 @@ export function ProjectWorkspace() {
         cellStore.clearOptimisticForCell(entry.cellId)
         restore.add(entry.cellId)
       }
-      if (restore.size > 0) {
-        const cellIds = [...restore]
-        void (async () => {
-          const startSeq = cellStore.getWriteSeq()
-          const mint = await getTokenForProjectFile(projectId, fileId)
-          if (!mint.token) return
-          const rows = await fetchCellsByIds(projectId, fileId, cellIds, mint.token)
-          for (const cellId of cellIds) {
-            const floor = cellStore.getFreshnessFloor(cellId)
-            if (floor !== undefined && floor > startSeq) continue
-            cellStore.replaceRowsForCell(cellId, rows.filter((row) => row.cellId === cellId))
-          }
-        })().catch((err) => {
-          console.warn("[refused-edit] could not read the refused cells back:", err)
-          for (const cellId of cellIds) revalidateCell(cellId)
-        })
-      }
+      if (restore.size > 0) readCellsBack(projectId, fileId, [...restore])
       const first = refused[0]
       const label = first.fileId === fileId
         ? (cellStore.getCellSummary(first.cellId)?.cellLabel || first.cellId)
@@ -2502,7 +2516,7 @@ export function ProjectWorkspace() {
         description: t("editor.write.refusedDetail", { cell: label, reason: first.reason }),
       })
     })
-  }, [refusedEditProjectId, activeFileId, cellStore, laneCellKey, revalidateCell, getTokenForProjectFile, t])
+  }, [refusedEditProjectId, activeFileId, cellStore, laneCellKey, readCellsBack, t])
 
   useEffect(() => {
     if (pendingTargetCommitHeadsRef.current.size === 0) return
@@ -3874,67 +3888,39 @@ export function ProjectWorkspace() {
   const applyCellHidden = useCallback(
     async (cellId: string, hidden: boolean, opts?: { heals?: TakePlaceData[]; writtenWith?: WrittenWith }): Promise<boolean> => {
       if (!project?.id || !activeFileId) return false
+      const projectId = project.id
+      const fileId = activeFileId
       // AQU-2503 (DECISIONS 9): every hide — "Hide cell", an Undo of a Show, a
       // Redo of a Hide, the extension API, in either timing — puts the next
       // line back on its own start when it came in over this one, started
       // (painted, queued) before the hide itself.
       const heals = hidden ? (opts?.heals ?? hideResetsRef.current.plan(cellId)) : []
-      const previous = cellStore.applyOptimisticCellHidden(cellId, hidden)
-      // Null ⇒ no source row to park. Nothing was done, so there is nothing to
-      // say and nothing to roll back.
-      if (previous === null) return false
       const reset: WrittenWith | undefined = heals.length > 0
         ? { write: () => hideResetsRef.current.apply(heals, "after"), putBack: () => hideResetsRef.current.apply(heals, "before") }
         : undefined
-      const restore = () => {
-        cellStore.applyOptimisticCellHidden(cellId, previous)
-        revalidateCells()
-      }
-      // …and a refused Show or Hide changes nothing around the line: that
-      // reset, and whatever the caller writes with it (a Show's choice, what
-      // an Undo or Redo puts back), are put back (second review, finding 4).
-      // It says so here, once, whichever way it was refused and whichever
-      // path asked (second review, finding 10).
-      const failed = () => toast.add({ type: "error", title: hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast") })
-      const ok = await changeWithWrites(async () => {
-        try {
-          await emitSourceCellVisibilitySet({
-            projectId: project.id,
-            fileId: activeFileId,
-            cellId,
-            hidden,
-            author: currentUsername,
-          })
-        } catch (err) {
-          // `enqueueEvent` mirrors the role floor and throws BEFORE writing, so
-          // nothing is queued and no flush callback can fire. Without this the row
-          // would stay parked on screen behind a freshness floor no refetch can
-          // clear, with no message — see the same note in handleRemoveLine.
-          console.error("[handleSetCellHidden] refused before enqueue:", err)
-          restore()
-          failed()
-          return false
-        }
-        let refused = false
-        await flushOutboxBatch({
-          getTokenForFile: getTokenForProjectFile,
-          onRejected: () => {
-            refused = true
-            restore()
-            failed()
-          },
-          onForbidden: () => {
-            refused = true
-            restore()
-            toast.add({ type: "error", title: hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast") })
-          },
-        })
-        return !refused
+      // Whole or nothing, decided by its own refusal, now or whenever it
+      // arrives; one message (lib/history/show-line-steps `changeVisibility`).
+      const ok = await changeVisibility({
+        mayChange: mayParkCellsInProject,
+        // Null ⇒ no source row to park: nothing done, nothing to say.
+        paint: () => cellStore.applyOptimisticCellHidden(cellId, hidden),
+        emit: () => emitSourceCellVisibilitySet({ projectId, fileId, cellId, hidden, author: currentUsername }),
+        settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, { refusedLater }),
+        readBack: (eventId) => {
+          readCellsBack(projectId, fileId, [cellId])
+          if (eventId) void acknowledgeOutboxEvents([eventId])
+        },
+        sayRefused: (forbidden) => toast.add({
+          type: "error",
+          title: forbidden
+            ? (hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast"))
+            : (hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast")),
+        }),
       }, [reset, opts?.writtenWith])
       revalidateCells()
       return ok
     },
-    [project?.id, activeFileId, currentUsername, cellStore, getTokenForProjectFile, revalidateCells, toast, t],
+    [project?.id, activeFileId, currentUsername, cellStore, getTokenForProjectFile, readCellsBack, revalidateCells, mayParkCellsInProject, toast, t],
   )
   const handleSetCellHidden = useCallback(
     async (cellId: string, hidden: boolean) => {

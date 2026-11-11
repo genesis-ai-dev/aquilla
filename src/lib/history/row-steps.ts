@@ -13,13 +13,12 @@
  * undo restores it, so its id never changes.
  */
 import type { StepHandler, StepOutcome } from "./history"
-import type { WrittenWith } from "./show-line-steps"
+import { REFUSED, type WrittenWith } from "./show-line-steps"
 import type { TakePlaceData } from "./take-steps"
 
 const DONE: StepOutcome = { kind: "done" }
 const GONE: StepOutcome = { kind: "skipped", reason: "gone" }
 const CHANGED: StepOutcome = { kind: "skipped", reason: "changed" }
-const REFUSED: StepOutcome = { kind: "skipped", reason: "notAllowed" }
 
 export interface RowTiming { startMs: number; endMs: number }
 

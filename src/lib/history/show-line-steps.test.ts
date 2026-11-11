@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { historyReady, historyView, recordStep, redoLast, registerStepKinds, resetHistoryForTests, setHistoryScope, undoLast } from "./history"
 import { clearHistoryStoreForTests } from "./history-store"
 import { rowStepHandlers, type RowHiddenData, type RowTiming } from "./row-steps"
-import { changeWithWrites, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "./show-line-steps"
+import { changeVisibility, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "./show-line-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { ShowLineWrites } from "@/lib/timeline/show-line"
@@ -25,6 +25,17 @@ interface World {
   /** Whether the server takes the next Show, and the next Hide. */
   showOk: boolean
   hideOk: boolean
+  /** What the server has: whether each line is hidden (`hidden` is what this
+   *  device shows). */
+  server: Map<string, boolean>
+  /** Whether this person may show and hide lines (the menus' role check). */
+  mayChange: boolean
+  /** The flush gave up before the next change was sent (offline, or older
+   *  changes first): its refusal comes later, through `refuseLater`. */
+  answersLater: boolean
+  refuseLater: (() => void) | null
+  /** Every message said, in order. */
+  said: string[]
 }
 
 let world: World
@@ -38,9 +49,16 @@ const applyPlace = async (cellId: string, audioId: string, place: StoredTakePlac
   world.log.push(`place ${cellId}=${place.recordingsOffsetMs}`)
   world.places.set(key(cellId, audioId), place)
 }
-/** The workspace's one hide and show (`applyCellHidden`): a hide applies
- *  the line's resets, and what is written with the change is put back if it
- *  is refused — through the real `changeWithWrites`. */
+/** A line hidden or shown, here and on the server alike. */
+const lineIs = (cellId: string, hidden: boolean) => {
+  world.hidden.set(cellId, hidden)
+  world.server.set(cellId, hidden)
+}
+
+/** The workspace's one hide and show (`applyCellHidden`), through the real
+ *  `changeVisibility`: a hide applies the line's resets; the change is
+ *  painted, queued (logged) and settled by the world's server; refused, the
+ *  line is read back from the server and what was written with it put back. */
 const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenWith) => {
   const heals = hidden ? (world.resets.get(cellId) ?? []) : []
   const reset: WrittenWith | undefined = heals.length > 0
@@ -49,11 +67,29 @@ const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenW
         putBack: () => putBackPlaces({ readTake: att, applyPlace }, heals),
       }
     : undefined
-  const ok = await changeWithWrites(async () => {
-    world.log.push(`${hidden ? "hide" : "show"} ${cellId}`)
-    const took = hidden ? world.hideOk : world.showOk
-    if (took) world.hidden.set(cellId, hidden)
-    return took
+  const ok = await changeVisibility({
+    mayChange: world.mayChange,
+    paint: () => {
+      const was = world.hidden.get(cellId)
+      if (was === undefined) return null
+      world.hidden.set(cellId, hidden)
+      return was
+    },
+    emit: async () => {
+      world.log.push(`${hidden ? "hide" : "show"} ${cellId}`)
+      return `ev-${world.log.length}`
+    },
+    settle: async (_eventId, refusedLater) => {
+      if (world.answersLater) {
+        world.refuseLater = () => refusedLater({ status: 403, reason: "role" })
+        return { kind: "accepted" }
+      }
+      if (!(hidden ? world.hideOk : world.showOk)) return { kind: "refused", status: 403, reason: "role" }
+      world.server.set(cellId, hidden)
+      return { kind: "accepted" }
+    },
+    readBack: () => { world.hidden.set(cellId, world.server.get(cellId)!) },
+    sayRefused: (forbidden) => world.said.push(`${forbidden ? "forbidden" : "failed"} ${hidden ? "hide" : "show"}`),
   }, [reset, writtenWith])
   return { ok, heals }
 }
@@ -89,7 +125,13 @@ beforeEach(async () => {
     resets: new Map(),
     showOk: true,
     hideOk: true,
+    server: new Map(),
+    mayChange: true,
+    answersLater: false,
+    refuseLater: null,
+    said: [],
   }
+  world.server = new Map(world.hidden)
   registerStepKinds({
     ...rowStepHandlers({
       readRow: (cellId) => world.hidden.has(cellId)
@@ -211,7 +253,7 @@ describe("showLineWithWrites", () => {
 // Review (Nov 10), finding 6: DECISIONS 9 on every way a line becomes hidden.
 describe("the plain row step puts the next line back whichever way the line is hidden", () => {
   beforeEach(() => {
-    world.hidden.set("l3", false)
+    lineIs("l3", false)
     world.places.set(key("l4", "t4"), { targetOffsetMs: null, recordingsOffsetMs: -1500 })
     world.resets.set("l3", [l4Reset])
   })
@@ -226,7 +268,7 @@ describe("the plain row step puts the next line back whichever way the line is h
   })
 
   it("Undo of a Show (Make room): the hide resets the next line; Redo of the Show puts it back", async () => {
-    world.hidden.set("l3", true)
+    lineIs("l3", true)
     await setHidden("l3", false)
     recordStep<RowHiddenData>({ kind: "row.hidden", data: { cellId: "l3", hidden: false }, labelKey: "editor.history.stepShowRow" })
     // A contributor then drags line 4 over line 3 (-1500, as set above).
@@ -269,11 +311,11 @@ describe("a refused Show during Undo or Redo changes nothing around the line", (
     const r = await redoLast()
     expect(world.hidden.get("l3")).toBe(true)
     expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
-    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed" })
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
   })
 
   it("Undo of a Hide that put the next line back: it stays on its own start, and the step is skipped", async () => {
-    world.hidden.set("l3", false)
+    lineIs("l3", false)
     world.places.set(key("l4", "t4"), { targetOffsetMs: null, recordingsOffsetMs: -1500 })
     world.resets.set("l3", [l4Reset])
     await setHidden("l3", true)
@@ -282,7 +324,7 @@ describe("a refused Show during Undo or Redo changes nothing around the line", (
     const r = await undoLast()
     expect(world.hidden.get("l3")).toBe(true)
     expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(0)
-    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed" })
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
   })
 
   it("Redo of a Show whose Undo put the next line back: refused, it stays where the Undo's hide put it", async () => {
@@ -307,11 +349,11 @@ describe("a refused Show during Undo or Redo changes nothing around the line", (
     const r = await undoLast()
     expect(world.hidden.get("l3")).toBe(false)
     expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(-4000)
-    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed" })
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
   })
 
   it("a refused Hide puts its reset of the next line back", async () => {
-    world.hidden.set("l3", true)
+    lineIs("l3", true)
     await setHidden("l3", false)
     recordStep<RowHiddenData>({ kind: "row.hidden", data: { cellId: "l3", hidden: false }, labelKey: "editor.history.stepShowRow" })
     world.places.set(key("l4", "t4"), { targetOffsetMs: null, recordingsOffsetMs: -1500 })
@@ -320,6 +362,86 @@ describe("a refused Show during Undo or Redo changes nothing around the line", (
     const r = await undoLast()
     expect(world.hidden.get("l3")).toBe(false)
     expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(-1500)
-    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed" })
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
+  })
+})
+
+// Third review (Nov 10): a Show or a Hide happens whole or changes nothing,
+// decided by its own refusal whenever that arrives, and a refusal never fights
+// a newer edit. Someone who cannot make it never starts it. One message. (That
+// a refusal is matched to the change it names, never to another change in the
+// same send, is lib/sync/settle-own-event.test.ts, through the real outbox.)
+describe("a Show or a Hide happens whole or changes nothing (third review)", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0))
+
+  it("someone who may not show or hide lines never starts it: nothing is painted, written or sent, and one message says why", async () => {
+    world.mayChange = false
+    const ok = await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    expect(ok).toBe(false)
+    expect(world.log).toEqual([])
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
+    expect(world.said).toEqual(["forbidden show"])
+    await flush()
+    expect(historyView().undoSteps).toHaveLength(0)
+  })
+
+  it("a refusal heard after the flush gave up on it puts the writes back then, and the line is read back as the server has it", async () => {
+    world.answersLater = true
+    expect(await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })).toBe(true)
+    expect(world.hidden.get("l3")).toBe(false)
+    expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(-4000)
+    world.refuseLater!()
+    await flush()
+    expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(world.said).toEqual(["forbidden show"])
+  })
+
+  // Finding 5.
+  it("a late refusal never puts the next line back over a drag made since", async () => {
+    world.answersLater = true
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    world.places.set(key("l4", "t4"), { targetOffsetMs: null, recordingsOffsetMs: -2500 })
+    world.refuseLater!()
+    await flush()
+    expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(-2500)
+    expect(world.hidden.get("l3")).toBe(true)
+  })
+
+  it("nor a neighbour retimed since back to its old time, while the parts nobody touched go back", async () => {
+    world.answersLater = true
+    const writes: ShowLineWrites = {
+      ...NONE,
+      rooms: [{ cellId: "l3", roomMs: 0 }],
+      retimes: [{ cellId: "l2", before: { start: 4.5, end: 10 }, after: { start: 4.5, end: 8.5 } }],
+    }
+    await showLineWithWrites(ctx(), { cellId: "l3", writes, fileId: "f1" })
+    world.timing.set("l2", { startMs: 4500, endMs: 7000 })
+    world.refuseLater!()
+    await flush()
+    expect(world.timing.get("l2")).toEqual({ startMs: 4500, endMs: 7000 })
+    expect(world.rooms.get("l3")).toBeNull()
+  })
+
+  it("a refusal heard twice is acted on and said once", async () => {
+    world.answersLater = true
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    const refuse = world.refuseLater!
+    refuse()
+    refuse()
+    await flush()
+    expect(world.said).toEqual(["forbidden show"])
+    expect(world.log.filter((l) => l === "place l4=null")).toHaveLength(1)
+  })
+
+  // Finding 8.
+  it("a refused Undo or Redo is said once: the skipped step is marked as said", async () => {
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+    await undoLast()
+    world.showOk = false
+    const r = await redoLast()
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
+    expect(world.said).toEqual(["forbidden show"])
   })
 })

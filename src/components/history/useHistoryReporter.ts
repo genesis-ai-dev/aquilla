@@ -41,6 +41,8 @@ export function useHistoryReporter(
       } else if (o.kind === "moved") {
         // Decision 11: another of this person's devices got there first.
         toast.add({ type: "info", title: t(which === "undo" ? "editor.history.movedUndo" : "editor.history.movedRedo", { step: name }) })
+      } else if (o.kind === "skipped" && o.reported) {
+        // Already said, by the change itself (a refused Show or Hide).
       } else if (o.kind === "skipped" && o.reason === "approved") {
         toast.add({ type: "warning", title: t("editor.history.skippedApproved", { step: name, name: o.by ?? "" }) })
       } else if (o.kind === "skipped") {

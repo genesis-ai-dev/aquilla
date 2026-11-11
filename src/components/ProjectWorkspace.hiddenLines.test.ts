@@ -93,11 +93,11 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     const apply = bodyOf("const applyCellHidden = useCallback(")
     expect(apply).toContain("const heals = hidden ? (opts?.heals ?? hideResetsRef.current.plan(cellId)) : []")
     expect(apply).toContain('{ write: () => hideResetsRef.current.apply(heals, "after"), putBack: () => hideResetsRef.current.apply(heals, "before") }')
-    // Second review (Nov 10), finding 4: a refused Show or Hide puts back the
-    // reset and whatever the caller wrote with it — the one rule, tested in
-    // lib/history/show-line-steps.test.ts with the real step handlers.
+    // A refused Show or Hide puts back the reset and whatever the caller wrote
+    // with it — `changeVisibility`, run in lib/history/show-line-steps.test.ts
+    // with the real step handlers.
     expect(apply).toContain("}, [reset, opts?.writtenWith])")
-    expect(apply).toContain("const ok = await changeWithWrites(async () => {")
+    expect(apply).toContain("const ok = await changeVisibility({")
     const plan = squash(source.slice(source.indexOf("hideResetsRef.current = {"), source.indexOf("requestShowCellRef.current = (cellId, opts) => {")))
     expect(plan).not.toContain("timingMode")
     expect(plan).toContain("hideLineResets({")
@@ -117,14 +117,30 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     has("...showLineStepHandlers(showLineStepContext()),")
   })
 
-  // Second review (Nov 10), finding 10: one message, from the one hide,
-  // however it was refused — and a refused Show says "show".
-  it("a refused Show or Hide says so once, from the workspace's one hide", () => {
+  // Third review (Nov 10), Rule 2. What a Show or Hide does — the role check
+  // before anything is painted, a refusal matched to its own event and heard
+  // whenever it comes, the exact put-back, one message — is `changeVisibility`
+  // and `settleOwnEvent`, run in lib/history/show-line-steps.test.ts and
+  // lib/sync/settle-own-event.test.ts (through the real outbox). Pinned here,
+  // because the workspace has no render harness: that the one hide wires them
+  // — the menus' own role check, its own event settled with a later refusal
+  // heard, the line read back as every refused edit is, the outbox's banner
+  // not raised for it too, and the message by kind, saying "show" for a Show.
+  it("the one hide wires changeVisibility: the role check, its own event, the read-back, one message", () => {
     lacks("editor.showLine.refusedToast")
+    lacks("onRejected: () => { refused = true restore() failed() },")
     const apply = bodyOf("const applyCellHidden = useCallback(")
-    expect(apply).toContain('const failed = () => toast.add({ type: "error", title: hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast") })')
-    expect(apply).toContain("onRejected: () => { refused = true restore() failed() },")
-    expect(apply).toContain('title: hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast")')
+    expect(apply).toContain("mayChange: mayParkCellsInProject,")
+    expect(apply).toContain("settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, { refusedLater }),")
+    expect(apply).toContain("readCellsBack(projectId, fileId, [cellId]) if (eventId) void acknowledgeOutboxEvents([eventId])")
+    expect(apply).toContain('? (hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast")) : (hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast")),')
+  })
+
+  // A refusal that comes in a later send is heard from both tab-wide sources:
+  // a 4xx through the refused-edit listener, a 403 from the quarantined records.
+  it("later refusals reach the change waiting on them, from both tab-wide sources", () => {
+    has("return subscribeRejected((entries) => { // AQU-2503: a change of this device's that waits on its own refusal // (a Show or Hide whose flush gave up on it) hears it here. eventsRefusedLater(entries)")
+    has("eventsRefusedLater(forbiddenRecords.map((r) => ({ id: r.id, status: r.lastError?.status ?? 403, reason: r.lastError?.reason })))")
   })
 
   it("plans from the lines read on demand, so the window opens from the Text view with no timeline on screen", () => {

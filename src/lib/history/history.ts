@@ -52,10 +52,12 @@ import { tabConnId } from "@/lib/sync/ws-reconciler"
  */
 export type SkipReason = "changed" | "gone" | "unavailable" | "approved" | "notAllowed" | "linesChanged" | "otherDevice"
 
-/** What an undo or redo did. `skipped` is not an error: it is the guard working. */
+/** What an undo or redo did. `skipped` is not an error: it is the guard working.
+ *  `reported`: the change itself has told the person why (AQU-2503: a refused
+ *  Show or Hide says so once, wherever it was asked for), so nothing more is said. */
 export type StepOutcome =
   | { kind: "done"; partial?: { skipped: number } }
-  | { kind: "skipped"; reason: SkipReason; by?: string }
+  | { kind: "skipped"; reason: SkipReason; by?: string; reported?: true }
   // `elsewhere`: its file is not open. `language`: its language could not be opened.
   | { kind: "blocked"; reason: "elsewhere" | "language" }
   // Another device of the same person undid or redid it first (decision 11):

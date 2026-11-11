@@ -1493,23 +1493,36 @@ function progAdvance(): void {
     notifyRanOut(ctx)
     return
   }
-  progClockHandOver(programme!.slots[next]) // AQU-2501
-  // AQU-2501 (review, Nov 9), finding 7: the line change was noticed long
-  // after the clock reached it — the page was frozen (a long task, timers
-  // held back in a background tab) while the audio clock ran on. The run
-  // carries on from where the clock is now: the line sounding there, from
-  // that point in its take; the lines that went by meanwhile are not played.
+  const nextSlot = programme!.slots[next]
+  progClockHandOver(nextSlot) // AQU-2501
+  // AQU-2501 (review, Nov 9), finding 7: the line change was noticed after
+  // the clock reached it — a long task, timers held back in a background
+  // tab — while the audio clock ran on. (Review 2, Nov 9, finding 3): judged
+  // against the line the clock is IN now, not the one being left. Lines whose
+  // whole time went by meanwhile are over (a take handed over ahead played on
+  // its sample all the same); the line the clock is in is played from its
+  // start, a little late, the clock following it — and joined where the
+  // clock is only when the page was frozen for longer than PROG_FROZEN_SEC.
   const now = progClockSec()
-  if (now != null && now - programme!.slots[next].startSec > PROG_WOKE_LATE_SEC) {
+  if (now != null && (now >= nextSlot.startSec + nextSlot.slotLenSec - PROG_END_EPS_SEC || now - nextSlot.startSec > PROG_FROZEN_SEC)) {
     progLandAtClock(now)
     return
   }
   void progPlaySlot(next, null, true, false, /* seamless */ true)
 }
 
-/** A line change noticed this long after the clock reached it is a page that
- *  was frozen, not a late beat (those are tens of ms). */
-const PROG_WOKE_LATE_SEC = 0.3
+/**
+ * AQU-2501 (review 2, Nov 9), finding 3: a line entered this long after the
+ * clock reached it was behind a FROZEN page, and is joined where the clock
+ * is; anything shorter is a late beat and the line is played from its start,
+ * the clock following it. Two seconds: above the 0.3-1 s long tasks of a
+ * slow phone (a render of a big timeline, a collaborator's update, garbage
+ * collection) and the once-a-second timers of a tab in the background, which
+ * the last round's 0.3 s caught (cutting a take's first words, or dropping a
+ * short line unheard); well below the 6 s freeze the rule was made for, where
+ * starting the line from its start would put everything after it that late.
+ */
+const PROG_FROZEN_SEC = 2
 
 /** Finding 7: carry the run on from programme second `sec`, where the clock
  *  is, keeping the clock (it is the truth: the takes handed to the mixer
@@ -1527,7 +1540,9 @@ function progLandAtClock(sec: number): void {
   }
   const index = prog.slots.indexOf(slot)
   if (progIsStop(slot)) {
-    void progPlaySlot(index, sec, true, false)
+    // (Review 2, Nov 9, finding 3): from its start when it is not that late.
+    if (sec - slot.startSec <= PROG_FROZEN_SEC) void progPlaySlot(index, null, true, false, /* seamless */ true)
+    else void progPlaySlot(index, sec, true, false)
     return
   }
   // A line with nothing to play there: on to the next one that has, from its start.
@@ -2072,6 +2087,7 @@ function progOriginalAhead(next: ProgrammeSlot, lineAt: number): number | null {
   const now = progClockNow()
   if (now == null) return null
   if (playAt > now + 0.001) return playAt
+  if (lineAt < now - PROG_TOLERANCE_SEC) return null // as for a take, above
   if (spare.el.readyState < 1) return null // not loaded yet: it starts as its line opens
   spare.started = true
   progPlayTimed(spare.el, "original")
@@ -2119,6 +2135,9 @@ function progTakeAheadOnPlayer(next: ProgrammeSlot, take: { audioId: string; url
   if (now == null) return null
   const playAt = dueAt - startDelaySec("take")
   if (playAt > now + 0.001) return playAt
+  // Its moment already gone by (a busy page): not an early start any more —
+  // its line cues it as it opens, by the rule for a late line (finding 3).
+  if (dueAt < now - PROG_TOLERANCE_SEC) return null
   progPrefetch = null
   const entry: OverlayEntry = {
     cellId: next.cellId,
@@ -3550,8 +3569,9 @@ function progOwnMemoryStart(
     // (Review, Nov 9, findings 1 and 2): later than the tolerance — it was not
     // handed over in time — it starts where its line starts it, its first
     // words heard, and the clock follows it, as it does a late player. A page
-    // that was frozen far longer (finding 7) joins it where the clock is.
-    if (lateSec > PROG_TOLERANCE_SEC && lateSec <= PROG_WOKE_LATE_SEC) follow = true
+    // that was frozen far longer (finding 7; review 2, finding 3: past
+    // PROG_FROZEN_SEC) joins it where the clock is.
+    if (lateSec > PROG_TOLERANCE_SEC && lateSec <= PROG_FROZEN_SEC) follow = true
     else clipSec += lateSec * (progress.rate || 1)
     when = soonest
   }
@@ -4186,9 +4206,14 @@ async function progPlaySlot(
   for (const e of [...overlayPool]) {
     if (e.layer || (seamless && e.ringOut)) continue
     if (e.cellId === slot.cellId && target && progAheadFits(e, slot, target)) continue
-    // A take started early for a line that is not this one goes back to waiting.
+    // A take started early for a line that is not this one goes back to
+    // waiting — or, already sounding (its line went by behind a busy page),
+    // plays out to its end, as a take rings out.
     if (e.ahead) {
-      progRecallAheadTake(e)
+      if (e.element && !e.element.paused && e.element.currentTime > e.ahead.clipSec + 0.001) {
+        e.ahead = undefined
+        progRingOut(e)
+      } else progRecallAheadTake(e)
       continue
     }
     removeOverlayEntry(e)

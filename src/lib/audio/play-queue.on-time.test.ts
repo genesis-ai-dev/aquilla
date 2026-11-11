@@ -887,7 +887,8 @@ function worstOverlapMs(spans: { from: number; to: number }[]): number {
 }
 
 describe("review finding 7: after the page freezes, the run carries on from where the clock is (AQU-2501)", () => {
-  it("a 6 s freeze: no take is played whole, late, over the next; the lines that went by are not played, and the one due is joined where it is", async () => {
+  // (Review 2, Nov 9, finding 3): judged against the line the clock is in.
+  it("a 6 s freeze: no take is played whole, late, over the next; the line that went by wholly is not played, and the one the clock is in is played from its start, the clock following it", async () => {
     const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
     startQueue(ctxFor(ids.map((id) => bookLine(id, 2))), 0)
     await settle()
@@ -902,19 +903,36 @@ describe("review finding 7: after the page freezes, the run carries on from wher
     expect(worstOverlapMs(spans)).toBeLessThanOrEqual(5)
     // Line 3 had been handed over: it played on its sample, from its start.
     expect(spans.filter((s) => s.line === "m3")).toEqual([{ line: "m3", from: expect.closeTo(zero + 4, 6), to: expect.closeTo(zero + 6, 6), offset: 0 }])
-    // Line 4 (6–8 s) went by while the page was frozen: it is not played.
+    // Line 4 (6–8 s) went by wholly while the page was frozen: it is not played.
     expect(spans.filter((s) => s.line === "m4")).toEqual([])
-    // Line 5 (8–10 s) is the line at the clock (8.4 s): joined that far in.
+    // Line 5 (8–10 s) is the line at the clock (8.4 s), 0.4 s in: played from its start.
     expect(wokeSec).toBeGreaterThan(8)
     const m5 = spans.filter((s) => s.line === "m5")
     expect(m5).toHaveLength(1)
-    expect(m5[0].offset).toBeGreaterThan(wokeSec - 8 - 0.001)
-    expect(m5[0].offset).toBeLessThan(wokeSec - 8 + 0.03)
-    expect(m5[0].from - m5[0].offset).toBeCloseTo(zero + 8, 2)
+    expect(m5[0].offset).toBe(0)
+    expect(m5[0].from - (zero + wokeSec)).toBeLessThan(0.03)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m5" })
-    // …and the line after it is on its sample.
-    await run(1.6)
-    expect(memStart("m6")).toEqual({ when: expect.closeTo(zero + 10, 6), offset: 0 })
+    // …and the line after it on its sample from there.
+    await run(2.6)
+    expect(memStart("m6")).toEqual({ when: expect.closeTo(m5[0].from + 2, 6), offset: 0 })
+  })
+
+  it("a freeze that leaves the clock more than PROG_FROZEN_SEC into a line: that line is joined where the clock is, and the next is on its sample", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 6, { player: true }), bookLine("m3", 2)]), 0)
+    await settle()
+    await run(1)
+    const zero = zeroAt()
+    ctx.currentTime += 5 // the clock wakes 4 s into line 2 (2-8 s)
+    for (const a of [...FakeAudio.instances]) a.pump()
+    for (const s of [...StubSource.all]) s.pump(ctx.currentTime)
+    await run(0.5)
+    const p2 = FakeAudio.starts.filter((x) => x.line === "p2")
+    expect(p2).toHaveLength(1)
+    expect(p2[0].pos).toBeGreaterThan(3.9)
+    expect(p2[0].pos).toBeLessThan(4.1)
+    await run(4)
+    expect(Math.abs(memStart("m3")!.when - (p2[0].heardAt + 6 - p2[0].pos))).toBeLessThanOrEqual(0.005)
+    void zero
   })
 })
 
@@ -1425,5 +1443,82 @@ describe("review 2, finding 2: a player that will not start, is paused by the sy
     expect(seen.some((x) => x.kind === "loading" && x.cell === "r2")).toBe(true)
     expect(seen.some((x) => x.kind === "playing" && x.cell === "r3")).toBe(true)
     expect(getQueueState().kind).toBe("idle")
+  })
+})
+
+describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or drops a short line; only a long freeze is a frozen page (AQU-2501)", () => {
+  /** The page's main thread is blocked for `sec`: the audio clock and the
+   *  players run on, no timer fires, the events queued meanwhile run after. */
+  const block = (sec: number) => {
+    ctx.currentTime += sec
+    for (const a of [...FakeAudio.instances]) a.pump()
+    for (const x of [...StubSource.all]) x.pump(ctx.currentTime)
+  }
+  /** Run on to 20 ms before line 1's end (programme 0 is line 1's first sound). */
+  const toLineOneEnd = async () => {
+    while (FakeAudio.starts.length === 0 || ctx.currentTime < zeroAt() + 1.98) await run(0.001)
+  }
+  /** Every start of a line's take from (all but) its first sample, by line. */
+  const heardFromStart = (id: string) => [
+    ...FakeAudio.starts.filter((x) => x.line === id && x.pos < 0.01 && (x.endAt ?? Infinity) > x.heardAt),
+    ...heardSourcesOf(id).filter((x) => x.started!.offset < 0.01),
+  ]
+
+  it("a 0.4 s long task at line 1's end, line 2's take on a player: line 2 is heard from its start, once", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2)]), 0)
+    await settle()
+    await toLineOneEnd()
+    block(0.4)
+    await run(5)
+    expect(heardFromStart("p2")).toHaveLength(1)
+    expect(FakeAudio.starts.filter((x) => x.line === "p2" && x.pos >= 0.01)).toEqual([])
+    expect(heardFromStart("m3")).toHaveLength(1)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("…line 2 a 0.25 s \"Yes\" on a player: it is heard, once, and line 3 from its start", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 0.25, { player: true }), bookLine("m3", 2)]), 0)
+    await settle()
+    await toLineOneEnd()
+    block(0.4)
+    await run(4)
+    expect(heardFromStart("p2")).toHaveLength(1)
+    expect(heardFromStart("m3")).toHaveLength(1)
+    expect(heardSourcesOf("m3").every((x) => x.started!.offset < 0.01)).toBe(true)
+  })
+
+  it("…line 2 a 0.25 s \"Yes\" from memory: heard whole, and line 3 from its start", async () => {
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("m2", 0.25), bookLine("m3", 2)]), 0)
+    await settle()
+    await toLineOneEnd()
+    block(0.4)
+    await run(4)
+    expect(heardFromStart("m2")).toHaveLength(1)
+    expect(heardFromStart("m3")).toHaveLength(1)
+    expect(worstOverlapMs(heardSpans(["m2", "m3"]))).toBeLessThanOrEqual(20)
+  })
+
+  it("…under an original with gaps: line 2's take and its original from their starts", async () => {
+    startQueue(ctxFor([recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5, 2), recLine("r3", 5, 7, 2)]), 0)
+    await settle()
+    await toLineOneEnd()
+    block(0.4)
+    await run(5)
+    expect(heardFromStart("r2")).toHaveLength(1)
+    expect(heardSourcesOf("r2").every((x) => x.started!.offset < 0.01)).toBe(true)
+    expect(FakeAudio.starts.filter((x) => x.line === "clip" && Math.abs(x.pos - 2.5) < 0.002)).toHaveLength(1)
+  })
+
+  it("a 1.5 s stall (a slow phone): still not a frozen page — the line due is played from its start, and the line after it on its sample from there", async () => {
+    startQueue(ctxFor(["m1", "m2", "m3", "m4"].map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(2.5) // line 2 from memory; line 3 handed over for 4.0
+    block(1.8) // past line 3's start: it plays on its sample, handed over
+    await run(0.01)
+    block(0) // nothing
+    await run(4)
+    const zero = zeroAt()
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 4, 6), offset: 0 })
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 6, 6), offset: 0 })
   })
 })

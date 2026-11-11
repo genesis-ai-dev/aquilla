@@ -35,6 +35,10 @@
 //         lines after it that much later; the consequence says so.
 //       · A line with a take whose next line has none: the next line's room
 //         is closed by as much instead.
+//       · It cuts nothing: where it would cut a line's original (its part of
+//         an imported recording) — the next line's, or the returning line's,
+//         which no room leaves unheard — it is not offered, and the window
+//         offers "Make room for it" alone.
 //
 // FOLLOWING THE SOURCE (the line's subtitle span):
 //   - No window when nothing else on its row overlaps its span by 0.2 s or
@@ -367,6 +371,18 @@ function withPlaces(lines: readonly CellData[], places: readonly ShowTakeMove[])
   })
 }
 
+/**
+ * Second review (Nov 10), finding 6: whether `trial` plays any line's
+ * original (its own part of an imported recording) shorter than `ref` does.
+ * "Bring it back without room" moves and cuts nothing, so where it would cut
+ * an original it is not offered — the returning line's, which no room leaves
+ * unheard, as the next line's (finding 4).
+ */
+function cutsAnOriginal(ref: Programme, trial: Programme): boolean {
+  const len = (s: ProgrammeSlot | undefined) => (s?.sourceWindow ? s.sourceWindow.end - s.sourceWindow.start : 0)
+  return trial.slots.some((s) => len(s) < len(ref.byCellId.get(s.cellId)) - SAME_SEC)
+}
+
 function withRooms(lines: readonly CellData[], rooms: readonly LineRoomChange[]): CellData[] {
   return lines.map((c) => {
     const r = rooms.find((x) => x.cellId === c.id)
@@ -403,8 +419,9 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
   if (!recorded) {
     // No take here: no room at all, drawn as the marker at the seam.
     const rooms = [{ cellId, roomMs: 0 }]
-    const moved = movesAfter(before, trialOf(withRooms(back, rooms)), at)
-    withoutRoom = {
+    const trial = trialOf(withRooms(back, rooms))
+    const moved = movesAfter(before, trial, at)
+    withoutRoom = cutsAnOriginal(after.programme, trial) ? null : {
       id: "withoutRoom",
       writes: { ...NO_WRITES, rooms },
       consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "marker" },
@@ -448,8 +465,9 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
         after: { targetOffsetMs, recordingsOffsetMs: placeMs - pullMs },
       })
     }
-    const moved = movesAfter(before, trialOf(withPlaces(back, places)), at)
-    withoutRoom = {
+    const trial = trialOf(withPlaces(back, places))
+    const moved = movesAfter(before, trial, at)
+    withoutRoom = cutsAnOriginal(after.programme, trial) ? null : {
       id: "withoutRoom",
       writes: { ...NO_WRITES, places },
       consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "over", cellId: next.cellId },

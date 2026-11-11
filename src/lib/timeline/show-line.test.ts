@@ -545,3 +545,40 @@ describe("without room when the next line has no take (review, finding 4)", () =
     expect(choice(plan, "withoutRoom").consequence).toMatchObject({ kind: "narrows", cellId: "l4" })
   })
 })
+
+// Second review (Nov 10), finding 6: on a file with an imported recording,
+// following the recordings, every line has its original (its own part of the
+// recording). "Bring it back without room" leaves the returning line no room,
+// which cuts its original to nothing, while the window said "Nothing moves".
+// The rule finding 4 set for the next line holds for the returning line too:
+// without room moves and cuts nothing, so where it would cut an original it
+// is not offered.
+describe("without room never cuts an original (second review, finding 6)", () => {
+  const SRC = "audio-f1-1690000000-shared.mp3"
+  const ids = (plan: ShowLinePlan) => (plan.kind === "choose" ? plan.choices.map((c) => c.id) : plan.kind)
+  /** The drawn lines as media lines of one imported recording, each with its section. */
+  const withOriginals = (lines: CellData[]) => lines.map((c, i) => ({
+    ...c, medium: "media", startTime: i * 4, endTime: i * 4 + 4,
+    attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } },
+  }) as unknown as CellData)
+
+  it("the returning line has its original and a take: only Make room for it", () => {
+    const lines = withOriginals(drawn())
+    // What without room would do: line 3's original is left no time at all.
+    const pulled = lines.map((c) => (c.id === "l4"
+      ? { ...c, attachments: { ...c.attachments, [takeId("l4")]: { ...c.attachments![takeId("l4")], recordingsOffsetMs: -4_000 } } }
+      : c.id === "l3" ? { ...c, hidden: false } : c) as CellData)
+    const l3 = layOutProgramme(pulled, TRACKS).programme.byCellId.get("l3")!
+    expect(l3.sourceWindow!.end - l3.sourceWindow!.start).toBe(0)
+    expect(ids(fr(lines))).toEqual(["makeRoom"])
+  })
+
+  it("the returning line has its original and no take: only Make room for it", () => {
+    expect(ids(fr(withOriginals(drawn([]))))).toEqual(["makeRoom"])
+  })
+
+  it("with no originals (a book, a subtitle file), both are offered, as drawn", () => {
+    expect(ids(fr(drawn()))).toEqual(["makeRoom", "withoutRoom"])
+    expect(ids(fr(drawn([])))).toEqual(["makeRoom", "withoutRoom"])
+  })
+})

@@ -12,14 +12,18 @@
 // does by itself: a line ended on the clock, the hold's patience, the next
 // take handed over ahead. The suites' fake players move only when a test ticks
 // them, and (AQU-2501, stage 3) nothing follows a player: the programme's
-// clock is this one, so a test that ticks a line's player to a second of its
-// take moves this clock with it (`advanceQueueAudioClock`). It has no buffer sources and no decoder, and it cannot
-// take a player into the mixer, so nothing plays from memory and every player
-// plays straight to the output, as before (the memory suites have their own
-// context: play-queue.memory-clips.test.ts and the rest).
+// clock is this one, and a suite's fake player plays on it (`OnQueueClock`),
+// so ticking a line's player to a second of its take moves this clock there.
+// By default it has no buffer sources and no decoder, and it cannot take a
+// player into the mixer, so nothing plays from memory and every player plays
+// straight to the output — the path that still carries what memory cannot
+// hold (the original, a clip that is not the app's, the master following the
+// source). With `decode` it plays the app's own takes from memory, as the app
+// does (stage 3; the memory suites also have contexts of their own).
 
 import { afterEach, beforeEach, vi } from "vitest"
 import { SCHEDULE_AHEAD_SEC } from "../clip-preview-window"
+import { __resetMemoryClipsForTests } from "../memory-clips"
 import { __resetMixerForTests } from "../mixer"
 import { resetOutputContextForTests } from "../output-context"
 
@@ -33,6 +37,7 @@ export const queueAudioClock: { now: number; state: AudioContextState } = { now:
  */
 export function advanceQueueAudioClock(sec: number): void {
   queueAudioClock.now += sec
+  pumpQueueSources()
 }
 
 /** The stand-in's audio clock now, as the queue reads it. */
@@ -61,8 +66,50 @@ export class OnQueueClock {
     if (!playing) return
     const to = this.at + (t - this.pos)
     const now = queueAudioNow()
-    if (to > now) queueAudioClock.now += to - now
+    if (to > now) advanceQueueAudioClock(to - now)
   }
+}
+
+// ── AQU-2501 (stage 3): the memory path, for a suite that asks for it ──────
+// `withQueueAudioContext({ decode })`: the stand-in also decodes a clip's bytes
+// and plays buffers, so the app's own clips play from memory, on this clock,
+// as nearly every take does in the app. (A suite about what stays on players —
+// the original, a clip that is not the app's, the master following the source
+// — leaves it out.) The suite mocks the bytes (`./upload`, `./bytes-cache`).
+
+/** What a clip's bytes decode to: its length, and the line it is for. */
+export type QueueDecode = (bytes: Uint8Array) => { duration: number; line: string }
+
+/** A buffer source the stand-in made: where it was told to start, and to stop. */
+export class QueueSource {
+  buffer: { duration: number; line: string } | null = null
+  onended: (() => void) | null = null
+  started: { when: number; offset: number; duration: number } | null = null
+  stopsAt: number | null = null
+  private endedFired = false
+  constructor() { queueSources.push(this) }
+  start(when: number, offset: number, duration: number): void { this.started = { when, offset, duration } }
+  stop(when?: number): void { if (this.stopsAt == null) this.stopsAt = Math.max(when ?? 0, queueAudioNow()) }
+  connect(): void {}
+  disconnect(): void {}
+  /** Did it sound at all (not let go before its start)? */
+  get sounded(): boolean { return this.started != null && (this.stopsAt == null || this.stopsAt > this.started.when) }
+  /** The audio thread: it ends at its own end. */
+  pump(now: number): void {
+    if (!this.started || this.endedFired) return
+    const end = this.started.when + this.started.duration
+    if (this.stopsAt != null && this.stopsAt < end) return
+    if (now >= end) { this.endedFired = true; this.onended?.() }
+  }
+}
+/** Every buffer source made in this test, in order. */
+export const queueSources: QueueSource[] = []
+/** The sources of `line`'s clips that sounded. */
+export const heardQueueSources = (line: string): QueueSource[] => queueSources.filter((s) => s.buffer?.line === line && s.sounded)
+
+function pumpQueueSources(): void {
+  const now = queueAudioNow()
+  for (const s of [...queueSources]) s.pump(now)
 }
 
 function param() {
@@ -89,15 +136,26 @@ class QueueAudioContextStub {
   }
 }
 
-/** Call at the top of a suite: every test in it runs with an audio context. */
-export function withQueueAudioContext(): void {
+/** Call at the top of a suite: every test in it runs with an audio context.
+ *  `decode` (AQU-2501, stage 3): it plays the app's clips from memory too. */
+export function withQueueAudioContext(opts: { decode?: QueueDecode } = {}): void {
+  const decode = opts.decode
+  class MemoryStub extends QueueAudioContextStub {
+    createBufferSource() { return new QueueSource() }
+    decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+      const { duration, line } = decode!(new Uint8Array(b))
+      return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer)
+    }
+  }
   beforeEach(() => {
     queueAudioClock.now = 100
     queueAudioClock.state = "running"
     perfAt = performance.now()
+    queueSources.length = 0
+    if (decode) __resetMemoryClipsForTests()
     resetOutputContextForTests()
     __resetMixerForTests()
-    vi.stubGlobal("AudioContext", QueueAudioContextStub)
+    vi.stubGlobal("AudioContext", decode ? MemoryStub : QueueAudioContextStub)
   })
   afterEach(() => {
     resetOutputContextForTests()

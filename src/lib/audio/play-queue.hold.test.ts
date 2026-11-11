@@ -40,7 +40,7 @@ import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { playedProgramme } from "@/lib/timeline/programme"
 import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
 import type { CellData } from "@/hooks/useCells"
-import { decodeWavFixture, wavFixtureBytes } from "./__fixtures__/wav-recording"
+import { decodeWavFixture } from "./__fixtures__/wav-recording"
 
 // ── The network: one slow link, one download at a time ──────────────────────
 

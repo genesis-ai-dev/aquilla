@@ -381,6 +381,26 @@ function pauseOwn(el: HTMLMediaElement): void {
   el.pause()
 }
 
+/** AQU-2501 (stage 2): the plays the queue itself asked a player for, not yet
+ *  heard back from as its `play` event — so a play the system makes (a
+ *  headphone or media-key Play, AirPods put back in) can be told from ours. */
+const ownPlays = new WeakMap<HTMLMediaElement, number>()
+
+/** Play a player for the queue's own reasons. */
+function playOwn(el: HTMLMediaElement): Promise<void> {
+  ownPlays.set(el, (ownPlays.get(el) ?? 0) + 1)
+  return el.play()
+}
+
+/** Its `play` event: true when it was one the queue asked for. */
+function tookOwnPlay(el: HTMLMediaElement): boolean {
+  const n = ownPlays.get(el) ?? 0
+  if (n <= 0) return false
+  if (n === 1) ownPlays.delete(el)
+  else ownPlays.set(el, n - 1)
+  return true
+}
+
 /** Its `pause` event: true when it was one the queue asked for. */
 function tookOwnPause(el: HTMLMediaElement): boolean {
   const n = ownPauses.get(el) ?? 0
@@ -695,7 +715,7 @@ function entryMuted(e: OverlayEntry): boolean | null {
  *  audio clock a take in memory carries on at (AQU-2501, stage 2: with the
  *  programme's clock, after a hold), as soon as it can when absent. */
 function entryPlay(e: OverlayEntry, when?: number): void {
-  if (e.element) void e.element.play().catch(() => { /* user-driven, ignore */ })
+  if (e.element) void playOwn(e.element).catch(() => { /* user-driven, ignore */ })
   else if (e.memory) {
     // AQU-2471 (review, Nov 9): the audio context stopped running while it was
     // paused (a phone call, the tab gone away): it carries on from its place
@@ -1958,7 +1978,7 @@ function progPlayTimed(el: HTMLAudioElement, kind: PlayerKind, onRefused?: (e: u
     progStartWatches.push({ el, kind, base, calledAt: now, clipSec: el.currentTime, rate: el.playbackRate || 1, sinceMs: performance.now() })
     progWatchStarts()
   }
-  void el.play().catch((e: unknown) => onRefused?.(e))
+  void playOwn(el).catch((e: unknown) => onRefused?.(e))
 }
 
 function progStopStartWatches(): void {
@@ -4222,7 +4242,17 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     if (slot?.sourceWindow && audio.currentTime < slot.sourceWindow.end) progHoldMidLine(progLiveSec())
   }
   audio.onplay = () => {
+    const ours = tookOwnPlay(audio)
     if (!playing()) return
+    // AQU-2501 (stage 2; round 3, finding 2): a play the queue did not ask for
+    // — a headphone or media-key Play, AirPods put back in — while the run is
+    // paused is the person's Play: everything carries on together, as from
+    // the Play button. (It used to play the original alone, the take from
+    // memory silent, and the run sat "playing" at that line's end for ever.)
+    if (!ours && timingMode === "audioFirst" && state.kind === "paused") {
+      void resumeQueue()
+      return
+    }
     // CLAIM (2026-09-29): starting the timeline silences a waveform or a chip
     // preview that is sounding — it used to only record itself, and a take
     // playing in an expanded line's Recording tab went on over the timeline.
@@ -4287,7 +4317,7 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
           pendingStartSeconds = slot?.sourceWindow
             ? Math.min(Math.max(slot.sourceWindow.start, slot.sourceWindow.start + (progress.currentTime - slot.startSec)), slot.sourceWindow.end)
             : 0
-          if (state.kind === "playing") void audio.play().catch(() => { /* user-driven */ })
+          if (state.kind === "playing") void playOwn(audio).catch(() => { /* user-driven */ })
         } catch {
           if (!playing()) return
           const slot = progCurrentSlot()
@@ -6668,6 +6698,12 @@ function wireOverlayElement(
       if (tookOwnPause(audio)) return
       progSystemPaused(audio, () => entry.element === audio && overlayPool.includes(entry))
     }
+    // AQU-2501 (stage 2): …and a play the queue did not ask for, while the
+    // run is paused, is the person's Play (round 3, finding 2).
+    audio.onplay = () => {
+      if (tookOwnPlay(audio) || entry.element !== audio || state.kind !== "paused") return
+      void resumeQueue()
+    }
   }
   if (entry.stopAtClipSec != null) {
     audio.ontimeupdate = () => {
@@ -6695,7 +6731,7 @@ function wireOverlayElement(
     // AQU-2252: a layer only while the programme is PLAYING — never during a
     // readiness gate's wait, which would start it ahead of its line.
     if (entry.layer ? progLayersMayPlay() : progRunning() || (currentAudio && !currentAudio.paused) || externalDubsRunning()) {
-      void audio.play().catch(() => { /* user-driven, ignore */ })
+      void playOwn(audio).catch(() => { /* user-driven, ignore */ })
     }
   }
   if (opts.onReady) {
@@ -7480,7 +7516,33 @@ function progStartIndexFor(cells: readonly CellData[], fromIndex: number): numbe
   return progNextPlayable(0)
 }
 
+/**
+ * AQU-2501 (stage 2): media keys, headset buttons and the system's Now Playing
+ * controls are the person's Play and Pause while the queue is the transport.
+ * A book's takes play from memory with no player at all, so there is no
+ * element for the system to pause or play; these handlers route the keys here.
+ * Let go when the queue stops, so a film driving its own file keeps its keys.
+ */
+function claimMediaKeys(): void {
+  const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined
+  if (!ms || typeof ms.setActionHandler !== "function") return
+  try {
+    ms.setActionHandler("play", () => { void resumeQueue() })
+    ms.setActionHandler("pause", () => { pauseQueue() })
+  } catch { /* an action this browser does not know */ }
+}
+
+function releaseMediaKeys(): void {
+  const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined
+  if (!ms || typeof ms.setActionHandler !== "function") return
+  try {
+    ms.setActionHandler("play", null)
+    ms.setActionHandler("pause", null)
+  } catch { /* as above */ }
+}
+
 export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
+  claimMediaKeys()
   if (activeContext && activeContext !== ctx) abortFetches() // AQU-2501 (stage 1 review, finding 8): a file switch
   activeContext = ctx
   // AQU-2471 (review, Nov 9): Play. A sleeping context is asked to wake now,
@@ -7523,6 +7585,7 @@ export function startQueueAtCell(
 ): void {
   activeContext = ctx
   if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
+  claimMediaKeys() // AQU-2501 (stage 2)
   if (timingMode === "audioFirst" && progEngageForContext()) {
     // A file laid out as a programme has no per-clip second to aim at: start
     // the line, as the bar would.
@@ -7641,6 +7704,7 @@ function syncPlayState(wantPlay: boolean): void {
  *  position — clicking a section / the ruler while the queue is idle. Falls
  *  back to the first playable cell when no window owns the time. */
 export function startQueueAtTime(ctx: PlayContext, seconds: number, opts: { play?: boolean } = {}): void {
+  claimMediaKeys() // AQU-2501 (stage 2)
   activeContext = ctx
   if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
@@ -7821,7 +7885,7 @@ export async function resumeQueue(): Promise<void> {
     let started = 0
     if (currentAudio && slot.sourceWindow && currentAudio.currentTime < slot.sourceWindow.end) {
       started++
-      try { await currentAudio.play() } catch { /* user-driven, ignore */ }
+      try { await playOwn(currentAudio) } catch { /* user-driven, ignore */ }
     }
     // AQU-2252: the line's own take only — a layer never carries a line, and
     // the sync below brings the layers back.
@@ -7872,6 +7936,7 @@ export function stopQueue(): void {
   progStopStartWatches() // (review 2, Nov 9)
   progClearAheadTimer()
   abortFetches() // AQU-2501 (stage 1 review, finding 8): and what is out is aborted
+  releaseMediaKeys() // (stage 2)
   dubLetGoHold()
   dubSkipped.clear()
   servedWhole.clear()

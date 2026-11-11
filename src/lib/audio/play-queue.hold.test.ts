@@ -609,6 +609,66 @@ describe("the audio clock asleep is a moment not ready (AQU-2501, stage 2)", () 
   })
 })
 
+// ── Headphones and media keys ───────────────────────────────────────────────
+
+describe("a headphone or media-key Pause and Play are the person's Pause and Play (AQU-2501, stage 2; round 3, finding 2)", () => {
+  const SOURCE = "audio-f1-1690000000-src.mp3"
+  /** A line under the imported recording, its window [start, end), its 2 s take from memory. */
+  const under = (id: string, start: number, end: number): CellData => {
+    lengths.set(id, 2)
+    const takeId = `audio-${id}-1700000000-main.wav`
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "media", startTime: start, endTime: end,
+      selectedAudioId: takeId,
+      attachments: {
+        [takeId]: { type: "audio", url: `frontier-audio://${takeId}`, slot: "recording", durationMs: 2000 },
+        [SOURCE]: { type: "audio", url: `frontier-audio://${SOURCE}` },
+      },
+    } as unknown as CellData
+  }
+  const original = () => FakeAudio.instances.find((a) => a.line === "f1" && a.src !== "")!
+
+  it("AirPods out, then back in: the system pauses the original — the whole run pauses — and plays it again — the whole run carries on, the take from memory with it", async () => {
+    const cells = [under("r1", 0, 2), under("r2", 2.5, 4.5)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(1)
+    expect(kind()).toBe("playing")
+    original().pause() // the system's, not the queue's
+    await run(0.05)
+    expect(kind()).toBe("paused")
+    const heard = sourcesOf("r1").length
+    original().play() // the system's again
+    await run(0.1)
+    expect(kind()).toBe("playing")
+    // The take from memory came back with it, where it was.
+    expect(sourcesOf("r1").length).toBeGreaterThan(heard)
+    await run(2.5)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2" })
+    // Heard once, from its start (one handed over ahead and let go unheard is not heard).
+    const heardR2 = sourcesOf("r2").filter((x) => x.stopsAt == null || x.stopsAt > x.started!.when)
+    expect(heardR2.map((x) => x.started!.offset)).toEqual([0])
+  })
+
+  it("the keyboard's or headset's Pause and Play keys reach the queue while it is the transport, and are let go when it stops", async () => {
+    const handlers = new Map<string, (() => void) | null>()
+    vi.stubGlobal("navigator", { ...navigator, mediaSession: { setActionHandler: (a: string, h: (() => void) | null) => handlers.set(a, h) } })
+    startQueue(ctxFor([line("a", 3), line("b")]), 0)
+    await settle()
+    await run(0.5)
+    handlers.get("pause")!()
+    await settle()
+    expect(kind()).toBe("paused")
+    handlers.get("play")!()
+    await settle()
+    await run(0.05)
+    expect(kind()).toBe("playing")
+    stopQueue()
+    expect(handlers.get("play")).toBeNull()
+    expect(handlers.get("pause")).toBeNull()
+  })
+})
+
 // ── Following the source ────────────────────────────────────────────────────
 
 describe("following the source, the master holds — the source recording, or the film through its own controller (AQU-2501, stage 2)", () => {

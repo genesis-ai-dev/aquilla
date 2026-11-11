@@ -329,13 +329,27 @@ describe("TranscribeEditor — hidden lines (AQU-2503)", () => {
     const boxes = screen.getAllByTestId("transcribe-select")
     fireEvent.click(boxes[0])
     fireEvent.click(boxes[2], { shiftKey: true })
+    // Third review (Nov 10), finding 9: it counts what it runs.
+    expect(screen.getByTestId("transcribe-clean-selected")).toHaveTextContent("2")
     fireEvent.click(screen.getByTestId("transcribe-clean-selected"))
     await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
     expect(runCalls.sort()).toEqual(["a", "c"])
     runCalls.length = 0
+    // With only the hidden row ticked there is nothing to clean up, and it is not offered.
     fireEvent.click(screen.getAllByTestId("transcribe-select")[1])
-    fireEvent.click(screen.getByTestId("transcribe-clean-selected"))
-    await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
+    expect(screen.queryByTestId("transcribe-clean-selected")).toBeNull()
     expect(runCalls).toEqual([])
+  })
+
+  it("Clean up counts only the ticked rows it will run: not one already validated", () => {
+    const cells = [
+      take("a", { heard: "x", transcript: "x" }),
+      take("b", { heard: "x", transcript: "x", validated: true }),
+    ]
+    render(<TranscribeEditor project={project} cells={cells} session={session} concepts={[]} editable />)
+    const boxes = screen.getAllByTestId("transcribe-select")
+    fireEvent.click(boxes[0])
+    fireEvent.click(boxes[1])
+    expect(screen.getByTestId("transcribe-clean-selected")).toHaveTextContent("1")
   })
 })

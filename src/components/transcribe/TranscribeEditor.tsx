@@ -225,14 +225,17 @@ export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(functi
     })
   }, [session, workRows, project, targetLang, runBatch, setStatus, finish, waitOutLimit])
 
+  // What "Clean up N lines" counts and what it runs: the ticked rows it can
+  // work on — not a hidden one (a Shift-click range can tick one), nor one
+  // already validated (third review, Nov 10, finding 9).
+  const cleanUpRows = useMemo(() => workRows.filter((r) => selected.has(r.cell.id) && !r.validated), [workRows, selected])
   const cleanUpSelected = useCallback(async () => {
     const learned = loadTranscriptCorrections(project.id)
-    const todo = workRows.filter((r) => selected.has(r.cell.id) && !r.validated)
-    const corrected = todo.filter((r) => isHumanCorrected(r, learned)).length
+    const corrected = cleanUpRows.filter((r) => isHumanCorrected(r, learned)).length
     if (corrected > 0 && !window.confirm(t("transcribe.confirmReplaceSelected", { count: corrected }))) return
-    await runBatch(todo, (row) => cleanUp(row, false))
+    await runBatch(cleanUpRows, (row) => cleanUp(row, false))
     setSelected(new Set())
-  }, [project.id, workRows, selected, runBatch, cleanUp, t])
+  }, [project.id, cleanUpRows, runBatch, cleanUp, t])
 
   const toggleSelect = useCallback((row: TranscriptRow, range: boolean) => {
     const anchor = range ? rows.findIndex((r) => r.cell.id === anchorRef.current) : -1
@@ -351,10 +354,12 @@ export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(functi
               <X />
               {t("transcribe.selectNone")}
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => void cleanUpSelected()} data-testid="transcribe-clean-selected">
-              <Sparkles />
-              {t("transcribe.cleanSelected", { count: selected.size })}
-            </Button>
+            {cleanUpRows.length > 0 && (
+              <Button type="button" variant="outline" size="sm" onClick={() => void cleanUpSelected()} data-testid="transcribe-clean-selected">
+                <Sparkles />
+                {t("transcribe.cleanSelected", { count: cleanUpRows.length })}
+              </Button>
+            )}
           </>
         )}
         {canRun && !batch && (

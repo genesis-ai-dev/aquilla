@@ -22,8 +22,9 @@ import {
   stopQueue,
   type PlayContext,
   type QueueState,
+  type RanOut,
 } from "@/lib/audio/play-queue"
-import { scopeCells, type TimelineChapter } from "./sequence-timeline"
+import { chapterOfCell, nextPlayableChapter, scopeCells, type TimelineChapter } from "./sequence-timeline"
 
 export type ChapterPickPlan =
   | { kind: "show" }
@@ -83,4 +84,40 @@ export function rowEndsPlayback({
   queueKind: QueueState["kind"]
 }): boolean {
   return playingKey != null && rowKey !== playingKey && queueKind === "paused"
+}
+
+/** The book open in the workspace: its id, its chapters and the lines its
+ *  timeline may draw, before any chapter. */
+export interface OpenBook {
+  fileId: string | null
+  chapters: readonly TimelineChapter[]
+  cells: readonly CellData[]
+}
+
+/**
+ * AQU-1758: Play all carries on into the next chapter. When a run of a
+ * chapter of the book that is open plays out, the next chapter with anything
+ * to play starts — or, when the run was paused and its lines left all went
+ * (hidden or removed), opens paused on its first line, so Space carries on
+ * from there (AQU-2503, fourth review, finding 10: the rule a playing run
+ * follows). Returns the chapter it carries on into, or null.
+ *
+ * AQU-2503 (browser pass, Nov 10, 11b and 11d): only a run of the book that
+ * is open. While another file opens, the workspace still has the book's
+ * chapters to hand for a moment; a run of the book that ended then started
+ * its next chapter, which played for a fifth of a second before the new
+ * file's timing stopped it, and left an error on the strip.
+ */
+export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: RanOut): TimelineChapter | null {
+  if (!book || ctx.snapshot) return null
+  const first = ctx.cells[0]
+  if (!first || first.fileId !== book.fileId) return null
+  const played = chapterOfCell(book.chapters, first.id)
+  if (!played) return null
+  const linesOf = (chapter: TimelineChapter) => scopeCells(book.cells, chapter)
+  const next = nextPlayableChapter(book.chapters, played.key, (chapter) => hasAnyPlayableAudio(linesOf(chapter)))
+  if (!next) return null
+  // After the queue's own bookkeeping for the run that ended.
+  queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0, false, ran.playing))
+  return next
 }

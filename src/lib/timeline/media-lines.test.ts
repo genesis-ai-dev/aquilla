@@ -108,7 +108,7 @@ describe("the bulk audio actions over withoutHiddenLines", () => {
 // AQU-2503 (third review, Nov 10): what playback is told whenever the lines
 // change, run against the real cell store the workspace hands it — the store
 // every view keeps, so a change made in the Text view reaches a Play all run.
-describe("linesGoneIn — which lines are gone from their file, as playback asks", () => {
+describe("linesGoneIn — which lines are gone from their file, as playback is told", () => {
   const sourceRow = (cellId: string, sequenceIndex: number, over: Partial<CellRow> = {}): CellRow => ({
     cellId, side: "source", targetLang: "", value: cellId, valueHtml: null, type: null, canonicalRef: null,
     anchorCellId: null, eventId: `source-${cellId}`, sourceEventId: null, lastEditor: "alice", lastEditAt: 1,
@@ -122,23 +122,29 @@ describe("linesGoneIn — which lines are gone from their file, as playback asks
     return store
   }
   const of = (id: string, fileId = "f1") => ({ id, fileId })
+  /** What the workspace tells, with f1 open. */
+  const told = (store: CellStore, heardHidden: ReadonlySet<string> = new Set(), heardFileId: string | null = null) =>
+    linesGoneIn(store, { openFileId: "f1", heardHidden, heardFileId })
+  const gone = (store: CellStore, heardHidden?: ReadonlySet<string>, heardFileId?: string | null) => {
+    const answer = told(store, heardHidden, heardFileId)
+    expect(answer, "the store holds the open file, so it is told").not.toBeNull()
+    return answer!.isGone
+  }
 
   it("a line of the open file is not gone; a hidden one is, and is not once shown again", () => {
     const store = loaded()
-    const gone = linesGoneIn(store, new Set())
-    expect(gone(of("b"))).toBe(false)
+    expect(gone(store)(of("b"))).toBe(false)
     store.applyOptimisticCellHidden("b", true)
-    expect(gone(of("b"))).toBe(true)
+    expect(gone(store)(of("b"))).toBe(true)
     store.applyOptimisticCellHidden("b", false)
-    expect(gone(of("b"))).toBe(false)
+    expect(gone(store)(of("b"))).toBe(false)
   })
 
   it("a line removed here is gone", () => {
     const store = loaded()
-    const gone = linesGoneIn(store, new Set())
     store.applyOptimisticSourceRemove("b")
-    expect(gone(of("b"))).toBe(true)
-    expect(gone(of("a"))).toBe(false)
+    expect(gone(store)(of("b"))).toBe(true)
+    expect(gone(store)(of("a"))).toBe(false)
   })
 
   // Fifth review (Nov 10), finding 1: a collaborator's removal reaches the
@@ -147,56 +153,84 @@ describe("linesGoneIn — which lines are gone from their file, as playback asks
   // file no longer holds it.
   it("a line a collaborator removes is gone, through a live frame and through a refetch delta", () => {
     const store = loaded()
-    const gone = linesGoneIn(store, new Set())
     // A live frame carrying the cell's rows: none (live-apply).
     createLiveApplier({ store, revalidateCell: () => {} }).apply({
       t: "event.applied", id: "ev-1", kind: "source.cell.delete", project: "p", file: "f1", cell: "b", by: "bob", serverSeq: 7, rows: [],
     } as unknown as AppliedEventFrame)
     expect(store.wasRemoved("b")).toBe(false)
-    expect(gone(of("b"))).toBe(true)
+    expect(gone(store)(of("b"))).toBe(true)
     // A refetch delta naming the cell, with no rows for it (useActiveCellStore's delta path).
     const deltaStartSeq = store.getWriteSeq()
     const merged = mergeCellsDelta(store.toRows(), ["c"], [])
     store.replaceRows(store.mergeProtectedRows(merged, deltaStartSeq).rows, { changedCellIds: ["c"] })
     expect(store.wasRemoved("c")).toBe(false)
-    expect(gone(of("c"))).toBe(true)
-    expect(gone(of("a"))).toBe(false)
+    expect(gone(store)(of("c"))).toBe(true)
+    expect(gone(store)(of("a"))).toBe(false)
   })
 
-  // Fourth review (Nov 10), finding 2: a full re-read paints page by page.
-  // After its first page the store names the file but holds only that page,
-  // and a line not read yet reads as gone — which is why the workspace
-  // publishes nothing while the file is read (ProjectWorkspace.hiddenLines.test.ts).
-  it("a line not read yet, while the file streams in page by page, reads as gone, so nothing is published then", () => {
+  // Browser pass (Nov 10), 11b and 11d. A line is gone only when its file is
+  // the one the store positively holds: pointed at it, with that file's rows.
+  // Each step a store passes through when another file opens (as the store
+  // hook does it: `setRuntime`, then `reset`, then the new file's rows) is
+  // asked, with the other file open.
+  it("while another file opens, nothing is told until the store holds it, and then nothing about the first file's lines", () => {
     const store = loaded()
-    const gone = linesGoneIn(store, new Set())
+    store.applyOptimisticCellHidden("b", true)
+    const ask = () => linesGoneIn(store, { openFileId: "f2", heardHidden: new Set(), heardFileId: null })
+    // Pointed at the new file, still holding the first file's rows (AQU-1442).
+    store.setRuntime({ projectId: "p", fileId: "f2" } as never)
+    expect(store.getLoadedRowsFileId()).toBe("f1")
+    expect(ask()).toBeNull()
+    // Emptied for the read.
+    store.reset("p", "f2")
+    expect(ask()).toBeNull()
+    // The new file's rows.
+    store.replaceRows([sourceRow("m1", 0), sourceRow("m2", 1)], { full: true })
+    const answer = ask()!
+    expect(answer.files).toEqual(["f2"])
+    expect(answer.isGone(of("m1", "f2"))).toBe(false)
+  })
+
+  it("with another file open, nothing is told from a store still holding the first one", () => {
+    expect(linesGoneIn(loaded(), { openFileId: "f2", heardHidden: new Set(), heardFileId: null })).toBeNull()
+  })
+
+  // The answer is taken once, where it is told; it never reads the store
+  // again, so whatever the store passes through afterwards — the file read
+  // again page by page, another file opened — changes nothing about it.
+  it("is taken once: the store read again page by page, or holding another file, changes nothing it said", () => {
+    const store = loaded()
+    store.applyOptimisticCellHidden("b", true)
+    const isGone = gone(store)
     store.reset("p", "f1")
     store.replaceRows([sourceRow("a", 0)], { full: true })
-    expect(store.getLoadedRowsFileId()).toBe("f1")
-    expect(gone(of("c"))).toBe(true)
-    store.replaceRows(rows(), { full: true })
-    expect(gone(of("c"))).toBe(false)
+    expect(isGone(of("c"))).toBe(false)
+    expect(isGone(of("b"))).toBe(true)
+    store.reset("p", "f2")
+    store.replaceRows([sourceRow("m1", 0)], { full: true })
+    expect(isGone(of("a"))).toBe(false)
+    expect(isGone(of("b"))).toBe(true)
   })
 
-  it("while the file is being read again nothing can be told, so nothing is gone", () => {
-    const store = loaded()
-    const gone = linesGoneIn(store, new Set())
-    store.reset("p", "f1")
-    expect(gone(of("a"))).toBe(false)
+  it("is about the open file and its heard lines' file", () => {
+    expect(told(loaded())!.files).toEqual(["f1"])
+    expect(told(loaded(), new Set(), "cue")!.files).toEqual(["f1", "cue"])
   })
 
   it("another file's lines are never gone, and a line whose file is not known is gone only if hidden or removed", () => {
     const store = loaded()
-    const gone = linesGoneIn(store, new Set())
-    expect(gone(of("x", "f2"))).toBe(false)
-    expect(gone({ id: "x" })).toBe(false)
     store.applyOptimisticCellHidden("a", true)
-    expect(gone({ id: "a" })).toBe(true)
+    store.applyOptimisticSourceRemove("c")
+    const isGone = gone(store)
+    expect(isGone(of("x", "f2"))).toBe(false)
+    expect(isGone({ id: "x" })).toBe(false)
+    expect(isGone({ id: "a" })).toBe(true)
+    expect(isGone({ id: "c" })).toBe(true)
   })
 
   it("a cue file's heard line hidden there is gone", () => {
-    const gone = linesGoneIn(loaded(), new Set(["h2"]))
-    expect(gone(of("h2", "cue"))).toBe(true)
-    expect(gone(of("h1", "cue"))).toBe(false)
+    const isGone = gone(loaded(), new Set(["h2"]), "cue")
+    expect(isGone(of("h2", "cue"))).toBe(true)
+    expect(isGone(of("h1", "cue"))).toBe(false)
   })
 })

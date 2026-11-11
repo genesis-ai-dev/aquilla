@@ -93,34 +93,58 @@ export function leadHiddenLines<T extends { hidden?: boolean }>(args: {
   return hidden.length > 0 ? hidden : NO_LINES
 }
 
+/** What the workspace tells playback (`setQueueLinesGone`) about which lines
+ *  are gone from their file, and which files that answer is about. */
+export interface LinesGoneAnswer {
+  isGone: (line: { id: string; fileId?: string | null }) => boolean
+  /** The open file, and its heard lines' file when it has one. */
+  files: string[]
+}
+
 /**
- * AQU-2503: what playback asks whenever the lines change — is this line gone
- * from its file now, hidden or removed? (`setQueueLinesGone`, which finds the
- * run's place again from the answer.) Read from what the workspace keeps in
- * every view, so a hide, a show or a removal made in the Text view reaches a
- * Play all run as one made on the timeline does:
- *   - the open file's store: a hidden line, or one removed here
- *     (`wasRemoved`), or one of the file it holds that it holds no longer —
- *     which is how a collaborator's removal arrives (a live frame or a
- *     refetch delta drops the cell's rows and records nothing);
+ * AQU-2503: what playback is told whenever the lines change — which lines are
+ * gone from their file, hidden or removed. (`setQueueLinesGone`, which finds
+ * the run's place again from the answer.) Read from the store every view
+ * keeps, so a hide, a show or a removal made in the Text view reaches a Play
+ * all run as one made on the timeline does.
+ *
+ * A line is gone only when its file is the one the store positively holds and
+ * that file no longer has it, or has it hidden:
+ *   - the open file: a hidden line, or one the store no longer holds — how a
+ *     removal here and a collaborator's removal both arrive (a live frame or a
+ *     refetch delta drops the cell's rows);
  *   - the cue file's heard lines that are hidden there.
- * Another file's line is not gone. While the file is read, page by page, the
- * store holds only some of its lines, so the workspace publishes nothing
- * then, nor while that read has failed (fourth review, finding 2; fifth
- * review, finding 1).
+ * The store positively holds the open file when it is pointed at it and its
+ * rows are that file's. While it is switching files, or holds another one,
+ * nothing can be told (null), and the caller tells nothing while the file is
+ * read, read again, or its read has failed (fourth review, finding 2; fifth
+ * review, finding 1). Browser pass (Nov 10), 11b and 11d: the answer is taken
+ * here, once — it never reads the store again — so whatever the store passes
+ * through afterwards (another file opened, a re-read page by page) changes
+ * nothing about the lines it was asked about.
  */
 export function linesGoneIn(
   store: {
+    getFileId(): string | null
     getLoadedRowsFileId(): string | null
-    findIndexByCellId(cellId: string): number
+    getCellIds(): readonly string[]
     isCellHidden(cellId: string): boolean
-    wasRemoved(cellId: string): boolean
+    getRemovedCellIds(): readonly string[]
   },
-  heardHidden: ReadonlySet<string>,
-): (line: { id: string; fileId?: string | null }) => boolean {
-  return ({ id, fileId }) =>
-    store.isCellHidden(id) ||
-    heardHidden.has(id) ||
-    store.wasRemoved(id) ||
-    (fileId != null && fileId === store.getLoadedRowsFileId() && store.findIndexByCellId(id) < 0)
+  opts: { openFileId: string | null; heardHidden: ReadonlySet<string>; heardFileId: string | null },
+): LinesGoneAnswer | null {
+  const fileId = opts.openFileId
+  if (!fileId || store.getFileId() !== fileId || store.getLoadedRowsFileId() !== fileId) return null
+  const held = new Set(store.getCellIds())
+  const hidden = new Set([...held].filter((id) => store.isCellHidden(id)))
+  const removed = new Set(store.getRemovedCellIds())
+  const heardHidden = new Set(opts.heardHidden)
+  return {
+    files: opts.heardFileId ? [fileId, opts.heardFileId] : [fileId],
+    isGone: ({ id, fileId: lineFileId }) => {
+      if (lineFileId === fileId) return hidden.has(id) || !held.has(id)
+      if (lineFileId == null) return hidden.has(id) || removed.has(id) || heardHidden.has(id)
+      return heardHidden.has(id)
+    },
+  }
 }

@@ -221,13 +221,13 @@ import { CloneVoiceModalHost } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   setQueueTargetSlots, setQueueLayerTrackSlots, setQueueLinesGone, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
-  hasAnyPlayableAudio, onQueueRanOut, stopQueue } from "@/lib/audio/play-queue"
+  onQueueRanOut, stopQueue } from "@/lib/audio/play-queue"
 import {
-  chapterOfCell, nextPlayableChapter, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
+  chapterOfCell, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
   timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
-import { applyChapterPick, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
+import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback, type OpenBook } from "@/lib/timeline/chapter-pick"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
 import { useTransportForFile } from "@/hooks/useTransportForFile"
 import { usePauseAudioWhenHidden } from "@/hooks/usePauseAudioWhenHidden"
@@ -13587,10 +13587,13 @@ export function ProjectWorkspace() {
   // failed (fourth review, finding 2; fifth review, finding 1): a
   // page-by-page read holds only some lines, and a line the open file does
   // not hold counts as gone, so nothing can be told then, and nothing changes
-  // (a cue file's re-read hands nothing either). The answer is about the file
-  // the store holds and its heard lines' file only; a line of another file,
-  // which Play all may go on playing, keeps the answer it last had (fifth
-  // review, finding 2).
+  // (a cue file's re-read hands nothing either). The answer is about the open
+  // file and its heard lines' file only; a line of another file, which Play
+  // all may go on playing, keeps the answer it last had (fifth review,
+  // finding 2). Browser pass (Nov 10), 11b and 11d: it is told only while the
+  // store positively holds the open file, and it is taken then, once, so
+  // nothing the store passes through while another file opens reaches the
+  // lines playing.
   const heardHiddenKey = useMemo(
     () => (audioCueCellsAll ?? []).filter(isHiddenCell).map((c) => c.id).join("\u0000"),
     [audioCueCellsAll],
@@ -13598,10 +13601,13 @@ export function ProjectWorkspace() {
   const heardFileId = audioCueSibling?.id ?? null
   useEffect(() => {
     if (cellsLoading || cellsRefreshing || cellsError) return
-    const heldFileId = readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId())
-    if (heldFileId == null) return
-    setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split("\u0000") : [])), [heldFileId, heardFileId])
-  }, [cellStore, cellStoreVersion, heardHiddenKey, heardFileId, cellsLoading, cellsRefreshing, cellsError])
+    const told = readAtVersion(cellStoreVersion, () => linesGoneIn(cellStore, {
+      openFileId: activeFileId ?? null,
+      heardHidden: new Set(heardHiddenKey ? heardHiddenKey.split("\u0000") : []),
+      heardFileId,
+    }))
+    if (told) setQueueLinesGone(told.isGone, told.files)
+  }, [activeFileId, cellStore, cellStoreVersion, heardHiddenKey, heardFileId, cellsLoading, cellsRefreshing, cellsError])
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
   const cloneVoiceCells = useMemo(
@@ -14731,7 +14737,7 @@ export function ProjectWorkspace() {
   // The file's chapters and lines, for the chapter pick below and for Play
   // all's run into the next chapter. Declared before both read it: the React
   // Compiler only treats it as a ref when it sees the useRef first.
-  const chapterRunRef = useRef<{ chapters: readonly TimelineChapter[]; cells: readonly CellData[] } | null>(null)
+  const chapterRunRef = useRef<OpenBook | null>(null)
   const handleChapterPicked = useCallback((key: string): boolean => {
     setChosenScopeKey(key)
     const run = chapterRunRef.current
@@ -14744,13 +14750,10 @@ export function ProjectWorkspace() {
     })
     return applyChapterPick(plan, { lines: run?.cells ?? [], ...chapterPickRunRef.current })
   }, [])
-  // Play all carries on into the next chapter: when a run of this file's
-  // chapter plays out, the next chapter with anything to play starts — or,
-  // when the run was paused and its lines left all went (hidden or removed),
-  // opens paused on its first line, so Space carries on from there (AQU-2503,
-  // fourth review, finding 10: the rule a playing run follows).
+  // Play all carries on into the next chapter of the book that is open
+  // (lib/timeline/chapter-pick `carryPlayAllOn`).
   useLayoutEffect(() => {
-    chapterRunRef.current = timelineScopes.length > 0 ? { chapters: timelineScopes, cells: timelineLines } : null
+    chapterRunRef.current = timelineScopes.length > 0 ? { fileId: activeFileId ?? null, chapters: timelineScopes, cells: timelineLines } : null
     showChapterOfCellRef.current = (cellId) => {
       const chapter = chapterOfCell(timelineScopes, cellId)
       if (!chapter) return
@@ -14760,16 +14763,8 @@ export function ProjectWorkspace() {
     }
   })
   useEffect(() => onQueueRanOut((ctx, ran) => {
-    const run = chapterRunRef.current
-    if (!run || ctx.snapshot) return
-    const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
-    if (!played) return
-    const linesOf = (chapter: TimelineChapter) => scopeCells(run.cells, chapter)
-    const next = nextPlayableChapter(run.chapters, played.key, (chapter) => hasAnyPlayableAudio(linesOf(chapter)))
-    if (!next) return
-    setChosenScopeKey(next.key)
-    // After the queue's own bookkeeping for the run that ended.
-    queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0, false, ran.playing))
+    const next = carryPlayAllOn(chapterRunRef.current, ctx, ran)
+    if (next) setChosenScopeKey(next.key)
   }), [])
 
   // A REMOTE mode change gets an acknowledged heads-up — deferred while the

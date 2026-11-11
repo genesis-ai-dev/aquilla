@@ -1605,6 +1605,11 @@ export class CellStore {
     return this.removedCellIds.has(cellId)
   }
 
+  /** AQU-2503: the cells `wasRemoved` answers for, as they are now. */
+  getRemovedCellIds(): readonly string[] {
+    return [...this.removedCellIds]
+  }
+
   /**
    * AQU-1767 phase 2: a removal was undone (`source.cell.restore`), so the
    * cell is back in the file. Forget that it left — or writes made to it from

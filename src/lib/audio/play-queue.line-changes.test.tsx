@@ -60,6 +60,7 @@ import { mergeCellsDelta } from "@/lib/sync/cells-cache"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { createLiveApplier, type AppliedEventFrame } from "@/lib/sync/live-apply"
 import { linesGoneIn } from "@/lib/timeline/media-lines"
+import { carryPlayAllOn } from "@/lib/timeline/chapter-pick"
 
 /** An audio element. `defer` holds a clip's bytes back — the queue says
  *  "loading" until `makeReady`. */
@@ -478,6 +479,43 @@ describe.each(["recordings", "source"] as const)("the last line gone, following 
   })
 })
 
+// Browser pass (Nov 10), 11b and 11d: while another file opens, the workspace
+// still has the book's chapters to hand for a moment. A run of the book that
+// ended then went on into its next chapter, which played for a fifth of a
+// second before the new file's timing stopped it. Play all carries on into
+// the next chapter of the book that is open (the workspace's own call,
+// lib/timeline/chapter-pick `carryPlayAllOn`).
+describe("Play all carries on into the next chapter of the book that is open", () => {
+  const CHAPTERS = [{ key: "1", cellIds: ["l1", "l2"] }, { key: "2", cellIds: ["l3", "l4"] }]
+
+  async function playOutChapterOne(openFileId: string) {
+    timing = "recordings"
+    setQueueTimingMode("audioFirst")
+    for (const id of ["l1", "l2", "l3", "l4"]) cells[id] = line(id, Number(id.slice(1)) - 1, "recordings")
+    const book = { fileId: openFileId, chapters: CHAPTERS, cells: linesOf(["l1", "l2", "l3", "l4"]) }
+    const off = onQueueRanOut((ctx, ran) => { carryPlayAllOn(book, ctx, ran) })
+    render(strip(["l1", "l2"], "l1"))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    await playOut("l1")
+    await playOut("l2")
+    off()
+  }
+
+  it("the book open: chapter 2 plays", async () => {
+    await playOutChapterOne("f1")
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l3" })
+    expect(sounding("l3")).toHaveLength(1)
+  })
+
+  it("another file open: the run ends there, and nothing of chapter 2 plays", async () => {
+    await playOutChapterOne("f2")
+    expect(getQueueState().kind).toBe("idle")
+    expect(sounding("l3")).toHaveLength(0)
+  })
+})
+
 // The run's lines are what it was handed less those gone, and a re-flow that
 // changes no line (a track added, or made a layer, while Play runs) keeps what
 // it was handed: a line hidden meanwhile is still heard once shown again.
@@ -529,8 +567,13 @@ describe("fed through the real cell store, following the source, playing, in the
     const store = new CellStore()
     store.reset("p1", "f1")
     store.replaceRows(rowsOf(ids), { full: true })
-    // As the workspace publishes: the answer is about the file the store holds.
-    const publish = () => act(() => setQueueLinesGone(linesGoneIn(store, new Set()), [store.getLoadedRowsFileId()]))
+    // As the workspace publishes, with `open` the file open in it: only while
+    // the store positively holds that file, about it.
+    let open = "f1"
+    const publish = () => act(() => {
+      const told = linesGoneIn(store, { openFileId: open, heardHidden: new Set(), heardFileId: null })
+      if (told) setQueueLinesGone(told.isGone, told.files)
+    })
     const { unmount } = render(strip(ids, "l2"))
     await settle()
     fireEvent.click(screen.getByLabelText("Play all"))
@@ -542,7 +585,7 @@ describe("fed through the real cell store, following the source, playing, in the
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
     expect(sounding("l2")).toHaveLength(1)
-    return { store, publish }
+    return { store, publish, openFile: (fileId: string) => { open = fileId } }
   }
 
   it("hide the line playing: a re-read changes nothing; once the store knows line 2 is hidden, Play moves on", async () => {
@@ -597,16 +640,24 @@ describe("fed through the real cell store, following the source, playing, in the
   // Fifth review (Nov 10), finding 2: Play all goes on playing the file after
   // the person opens another, and the store then holds the other file, which
   // knows nothing of this one's lines. A line hidden here keeps its answer.
+  // Browser pass (Nov 10), 11b: the store goes through another file opening
+  // as the store hook takes it (pointed at the new file while it still holds
+  // this one's rows, then emptied, then the new file's rows), and the
+  // workspace is asked at every step.
   it("the playing file's line hidden, then another file opened: the hidden line is not heard", async () => {
     const ALL = ["l1", "l2", "l3", "l4"]
-    const { store, publish } = await playLine2(ALL)
+    const { store, publish, openFile } = await playLine2(ALL)
     store.applyOptimisticCellHidden("l3", true)
     publish()
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
 
     // Another file is opened; Play all plays on.
+    openFile("f2")
+    store.setRuntime({ projectId: "p1", fileId: "f2" } as never)
+    publish()
     store.reset("p1", "f2")
+    publish()
     store.replaceRows([sourceRow("m1", 0), sourceRow("m2", 1)], { full: true })
     publish()
     await settle()

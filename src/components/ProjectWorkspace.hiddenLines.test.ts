@@ -232,16 +232,25 @@ describe("playback is told which lines are gone, in every view", () => {
   // finding 1: nor while that read has failed half way.
   it("from the store, on every change of it, never while the file is read, read again, or its read failed", () => {
     has("if (cellsLoading || cellsRefreshing || cellsError) return")
-    has("const heldFileId = readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) if (heldFileId == null) return")
-    has("}, [cellStore, cellStoreVersion, heardHiddenKey, heardFileId, cellsLoading, cellsRefreshing, cellsError])")
+    has("}, [activeFileId, cellStore, cellStoreVersion, heardHiddenKey, heardFileId, cellsLoading, cellsRefreshing, cellsError])")
   })
 
-  // Fifth review (Nov 10), finding 2: the answer is about the file the store
-  // holds and its heard lines' file, so a line of the file Play all plays on
-  // after another is opened keeps its answer (play-queue.line-changes.test.tsx).
-  it("saying which files the answer is about", () => {
+  // Fifth review (Nov 10), finding 2, and the browser pass (Nov 10), 11b and
+  // 11d: told only while the store positively holds the open file, about it
+  // and its heard lines' file, so a line of the file Play all plays on after
+  // another is opened keeps its answer (lib/timeline/media-lines.test.ts,
+  // play-queue.line-changes.test.tsx, play-queue.file-switch.test.tsx).
+  it("about the open file, saying which files the answer is about", () => {
     has("const heardFileId = audioCueSibling?.id ?? null")
-    has("setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split(\"\\u0000\") : [])), [heldFileId, heardFileId])")
+    has("const told = readAtVersion(cellStoreVersion, () => linesGoneIn(cellStore, { openFileId: activeFileId ?? null, heardHidden: new Set(heardHiddenKey ? heardHiddenKey.split(\"\\u0000\") : []), heardFileId, })) if (told) setQueueLinesGone(told.isGone, told.files)")
+  })
+
+  // Browser pass (Nov 10), 11b and 11d: Play all carries on into the next
+  // chapter of the book that is open only (run with the real queue in
+  // play-queue.line-changes.test.tsx).
+  it("Play all carries on into the next chapter of the book that is open", () => {
+    has("chapterRunRef.current = timelineScopes.length > 0 ? { fileId: activeFileId ?? null, chapters: timelineScopes, cells: timelineLines } : null")
+    has("const next = carryPlayAllOn(chapterRunRef.current, ctx, ran) if (next) setChosenScopeKey(next.key)")
   })
 })
 

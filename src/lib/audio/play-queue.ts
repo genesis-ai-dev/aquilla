@@ -1492,7 +1492,7 @@ function progFinish(): void {
   progClearGate()
   progClearLead()
   progClearLayerTimer()
-  progLayerFailed.clear()
+  progLeftOut.clear()
   progLayersHeardOut.clear()
   progStopEndStop()
   disposeProgPrefetch()
@@ -1612,8 +1612,27 @@ function progLandAtClock(sec: number): void {
 
 /** Every playable layer of the programme, soonest first. Rebuilt with it. */
 let progLayers: LayerSchedule = NO_LAYERS
-/** Layers whose clip failed to load — not fired again until the next jump. */
-const progLayerFailed = new Set<string>()
+/**
+ * Takes LEFT OUT of the run until the next jump (or Stop), by `layerKey`:
+ * a layer whose clip failed to load, and (AQU-2501, stage 2 fix review,
+ * finding 2) any take — a line's own too — given up on after the patience, or
+ * failed as it played. One left out is not fetched, decoded, cued or held for
+ * again: asked for again under the music it starved every later take of a
+ * download slot, and the person had already been told it was left out.
+ */
+const progLeftOut = new Set<string>()
+
+/** A line's own take, as `progLeftOut` keys it. */
+function progOwnTakeKey(cellId: string, take: { audioId: string }): string {
+  return overlayPieceKey(cellId, RECORDING_SLOT, take.audioId)
+}
+
+/** Leave line `cellId`'s own take out of the run (`progLeftOut`). */
+function progLeaveOutOwnTake(cellId: string): void {
+  const cell = activeContext?.cells.find((c) => c.id === cellId)
+  const take = cell ? progTargetFor(cell) : null
+  if (take) progLeftOut.add(progOwnTakeKey(cellId, take))
+}
 /**
  * AQU-2471 (review, Nov 9): layers a line's own take pushed out at the ceiling
  * WHILE THEY WERE SOUNDING (makeRoomForLineTake). Each is the one the person
@@ -2493,7 +2512,7 @@ function progLayersPurge(): void {
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
   progSaidSkipped.clear()
   progClearLayerTimer()
-  progLayerFailed.clear()
+  progLeftOut.clear()
   progLayersHeardOut.clear()
   for (const e of [...overlayPool]) if (e.layer) removeOverlayEntry(e)
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
@@ -2594,7 +2613,7 @@ function progLayersSync(atSec: number): void {
     // (progLayersHeardOut); the rest keep their order, soonest due first.
     const waiting = [...due.values()].sort((a, b) => Number(progLayersHeardOut.has(layerKey(b))) - Number(progLayersHeardOut.has(layerKey(a))))
     for (const l of waiting) {
-      if (progLayerFailed.has(layerKey(l))) continue
+      if (progLeftOut.has(layerKey(l))) continue
       // AQU-2432: a line's own take is never fired as its own tail while it
       // is still its line's — it rings on from its line's end (`progRingOn`).
       if (l.tail && progMainEntry(l.cellId)) continue
@@ -2752,13 +2771,13 @@ function progStockLayers(atSec: number): void {
     // line's own take, already sounding on its player when it is due, so its
     // recording in memory would only cost memory (and be heard twice).
     if (layers[i].tail) continue
-    if (!progLayerFailed.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx, layers[i].startSec)
+    if (!progLeftOut.has(layerKey(layers[i]))) decodeAhead(layerFire(layers[i], 0), layers[i].cell, ctx, layers[i].startSec)
   }
   for (let i = from, n = 0; i < layers.length && n < STOCK_AHEAD; i++) {
     const l = layers[i]
     // AQU-2432: a take's tail is its line's own take ringing on — already
     // playing when it is due, unless a jump lands in it.
-    if (progLayerFailed.has(layerKey(l)) || l.tail) continue
+    if (progLeftOut.has(layerKey(l)) || l.tail) continue
     n++
     if (memorySoundFor(layerFire(l, 0), l.cell)) continue
     wanted.add(stashKey(l.cellId, l.slot, l.audioId))
@@ -2780,7 +2799,7 @@ function progAimLayerTimer(atSec: number): void {
   const { layers } = progLayers
   let next: ProgLayerRef | undefined
   for (let i = layerIndexAfter(progLayers, atSec + LAYER_EARLY_SEC); i < layers.length && !next; i++) {
-    if (!progLayerFailed.has(layerKey(layers[i])) && !layers[i].tail && !progLayerInPool(layers[i])) next = layers[i]
+    if (!progLeftOut.has(layerKey(layers[i])) && !layers[i].tail && !progLayerInPool(layers[i])) next = layers[i]
   }
   if (!next) return
   const target = next
@@ -2818,7 +2837,7 @@ function progScheduleMemoryLayers(liveSec: number): void {
     if (l.tail) continue
     // (review, Nov 9): nor one of a later line — and every one after it is too.
     if (!progLayerInThisLine(l)) break
-    if (progLayerFailed.has(layerKey(l)) || progLayerInPool(l)) continue
+    if (progLeftOut.has(layerKey(l)) || progLayerInPool(l)) continue
     executeFire(layerFire(l, 0), { aheadOfSec: l.startSec })
   }
 }
@@ -3179,8 +3198,11 @@ function progGateSideFailed(gate: ProgGate, side: "source" | "target"): void {
   if (side === "source") gate.dueSource = false
   else gate.dueTarget = false
   // AQU-2501 (stage 2): moved past, and said — only when the run was meant
-  // to have it (a take that failed while it held, or after the patience).
+  // to have it (a take that failed while it held, or after the patience) —
+  // and (stage 2 fix review, finding 2) a take said to be left out is left
+  // out until a jump. (One that failed while paused is tried again by Play.)
   if (gate.wantPlay && (side === "target" || audibility.source)) progSaySkipped(gate.cellId)
+  if (gate.wantPlay && side === "target") progLeaveOutOwnTake(gate.cellId)
   // Start without the dead side once nothing else is pending — the same
   // degrade-to-what-plays rule progEffectiveClock encodes for a vanished dub.
   progGateMaybeOpen(gate)
@@ -3295,7 +3317,7 @@ function progClockNeed(cellId: string): HoldNeed | null {
 function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
   const out: HoldNeed[] = []
   for (const l of layersDueAt(progLayers, atSec, LAYER_EARLY_SEC)) {
-    if (l.tail || progLayerFailed.has(layerKey(l))) continue
+    if (l.tail || progLeftOut.has(layerKey(l))) continue
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
     out.push({
@@ -3304,7 +3326,7 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
       cellId: l.cellId,
       // In memory, or memory cannot hold it after all (a player plays it).
       state: () => (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell) ? "ready" : "waiting"),
-      skip: () => { progLayerFailed.add(layerKey(l)) },
+      skip: () => { progLeftOut.add(layerKey(l)) },
     })
   }
   return out
@@ -3504,7 +3526,7 @@ function progStartSides(gate: ProgGate): void {
     // rest of the run.)
     const at = slot.startSec + into
     const endSec = slot.startSec + slot.slotLenSec
-    if (endSec - at > HOLD_MIN_SEC && layersSoundIn(progLayers, at, endSec, (l) => progLayerFailed.has(layerKey(l)))) {
+    if (endSec - at > HOLD_MIN_SEC && layersSoundIn(progLayers, at, endSec, (l) => progLeftOut.has(layerKey(l)))) {
       progEnsureClock(at)
       setState({ kind: "playing", ...progStateCell() })
       progArmHold(slot, at, gate.explicit)
@@ -3968,7 +3990,7 @@ function progTakeAhead(next: ProgrammeSlot, dueSec: number, dueAt: number): numb
   if (!ctx || !win || progTakeAfterLine(next)) return null
   const cell = ctx.cells.find((c) => c.id === next.cellId)
   const take = cell ? progTargetFor(cell) : null
-  if (!cell || !take) return null
+  if (!cell || !take || progLeftOut.has(progOwnTakeKey(next.cellId, take))) return null
   const had = overlayPool.find((e) => e.cellId === next.cellId && !e.layer && !e.ringOut)
   const plan = progOwnPlan(next, take, win.start)
   const sound = memorySoundFor(plan, cell)
@@ -4015,12 +4037,13 @@ function progFetchAhead(atSec: number, ctx: PlayContext): void {
     const s = prog.slots[i]
     const cell = s.targetWindow ? ctx.cells.find((c) => c.id === s.cellId) : undefined
     const take = cell ? progTargetFor(cell) : null
-    if (cell && take && s.targetWindow) wanted.push({ plan: progOwnPlan(s, take, s.targetWindow.start), cell, dueSec: s.startSec })
+    if (!cell || !take || !s.targetWindow || progLeftOut.has(progOwnTakeKey(s.cellId, take))) continue
+    wanted.push({ plan: progOwnPlan(s, take, s.targetWindow.start), cell, dueSec: s.startSec })
   }
   const { layers } = progLayers
   for (let i = layerIndexAfter(progLayers, atSec - progLayers.maxLenSec); i < layers.length && layers[i].startSec <= atSec + FETCH_AHEAD_SEC; i++) {
     const l = layers[i]
-    if (l.tail || l.endSec <= atSec || progLayerFailed.has(layerKey(l))) continue
+    if (l.tail || l.endSec <= atSec || progLeftOut.has(layerKey(l))) continue
     wanted.push({ plan: layerFire(l, 0), cell: l.cell, dueSec: l.startSec })
   }
   fetchWholeTakesAhead(wanted.sort((a, b) => a.dueSec - b.dueSec), ctx)
@@ -4038,7 +4061,7 @@ function progDecodeOwnTakesAhead(atSec: number): void {
     if (!s.targetWindow) continue
     const cell = ctx.cells.find((c) => c.id === s.cellId)
     const take = cell ? progTargetFor(cell) : null
-    if (!cell || !take) continue
+    if (!cell || !take || progLeftOut.has(progOwnTakeKey(s.cellId, take))) continue
     // AQU-2501 (stage 2): the line playing too — no take memory holds is on
     // a player any more, so nothing else fetches it.
     decodeAhead(progOwnPlan(s, take, s.targetWindow.start), cell, ctx, s.startSec)
@@ -4046,7 +4069,7 @@ function progDecodeOwnTakesAhead(atSec: number): void {
   // …and always the next take to HEAR, however far on it is laid: lines
   // stepped over bring it in as soon as this line ends.
   const next = progNextTake()
-  if (next?.slot.targetWindow) {
+  if (next?.slot.targetWindow && !progLeftOut.has(progOwnTakeKey(next.slot.cellId, next.target))) {
     decodeAhead(progOwnPlan(next.slot, next.target, next.slot.targetWindow.start), next.cell, ctx, next.slot.startSec)
   }
 }
@@ -4057,7 +4080,7 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // fired again until the next jump, or it would be re-fetched every beat.
   if (entry.layer) {
     if (reason === "error") {
-      progLayerFailed.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
+      progLeftOut.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
       // AQU-2501 (stage 2): known never to come: gone past at once, and said.
       if (timingMode === "audioFirst") progSaySkipped(entry.cellId)
     }
@@ -4115,8 +4138,11 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // tick delivered just before the pause) must not auto-start the next verse.
   if (state.kind !== "playing") return
   // AQU-2501 (stage 2): a take that failed as it played is gone past at once,
-  // as the patience would have — and said, once.
-  if (reason === "error") progSaySkipped(entry.cellId)
+  // as the patience would have — and said, once; and left out until a jump.
+  if (reason === "error") {
+    progSaySkipped(entry.cellId)
+    progLeftOut.add(layerKey(entry))
+  }
   const slot = progCurrentSlot()
   if (!slot || slot.cellId !== entry.cellId) return
   // Can the original still carry this verse? (Playing, with window left.)
@@ -4553,7 +4579,11 @@ async function progPlaySlot(
   pendingDubs = []
   pendingEarlyDubs = [] // belt-and-braces: dubbing-only state, dead in audio-first
 
-  const dubDue = Boolean(takeHere && target && !leadAhead && into < leadSec + slot.targetLenSec)
+  // (Stage 2 fix review, finding 2): a take left out of the run is not cued,
+  // nor held for, again until a jump.
+  const dubDue = Boolean(
+    takeHere && target && !leadAhead && into < leadSec + slot.targetLenSec && !progLeftOut.has(progOwnTakeKey(slot.cellId, target)),
+  )
   const sourceDue = Boolean(slot.sourceWindow && into < slot.sourceLenSec)
 
   // Park the clock at the landing position. Under a gate this is where the
@@ -8436,7 +8466,7 @@ export function stopQueue(): void {
   progClearGate()
   progClearLead()
   progClearLayerTimer()
-  progLayerFailed.clear()
+  progLeftOut.clear()
   progLayersHeardOut.clear()
   progStopEndStop()
   disposeProgPrefetch()

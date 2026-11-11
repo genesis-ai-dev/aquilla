@@ -721,6 +721,34 @@ describe("a download that fails at once is asked for again only when its own lin
   })
 })
 
+// ── A take given up on is left out for the run (stage 2 fix review, finding 2) ──
+
+describe("a take given up on is left out of the run until a jump: never downloaded again, never keeping a slot (AQU-2501, stage 2 fix review, finding 2)", () => {
+  for (const bed of [true, false]) {
+    it(`eight 3 s lines${bed ? " under a 24 s music bed" : ""}, the takes of lines 2 and 4 never coming: only lines 2 and 4 are left out, and every other line plays from memory on its moment`, async () => {
+      net.perTakeMs = 200
+      net.never.add("b")
+      net.never.add("d")
+      const ids = ["a", "b", "c", "d", "e", "f", "g", "h"]
+      const cells = ids.map((id, i) => line(id, 3, bed && i === 0 ? { bedSec: 24 } : {}))
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      while (kind() !== "idle" && ctx.currentTime - 100 < 120) await run(0.05)
+      expect(said.skipped).toEqual(["line 2", "line 4"])
+      for (const id of ["c", "e", "f", "g", "h"]) expect(sourcesOf(id).map((s) => s.started!.offset)).toEqual([0])
+      // A take given up on was asked for once — never again for the rest of the run.
+      expect(net.log.filter((l) => l.line === "b")).toHaveLength(1)
+      expect(net.log.filter((l) => l.line === "d")).toHaveLength(1)
+      if (bed) {
+        for (const id of ["c", "e", "f", "g", "h"]) {
+          const start = sourcesOf(id)[0].started!.when
+          expect(takeAt("ax", start)).toBeCloseTo(placeOf(cells, id), 3)
+        }
+      }
+    })
+  }
+})
+
 // ── The patience counts each thing's own progress (review, findings 2, 3) ───
 
 describe("the patience is six seconds in which THAT thing made no progress (AQU-2501, stage 2 review, findings 2 and 3)", () => {

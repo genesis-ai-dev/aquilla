@@ -98,19 +98,29 @@ export function leadHiddenLines<T extends { hidden?: boolean }>(args: {
  * from its file now, hidden or removed? (`setQueueLinesGone`, which finds the
  * run's place again from the answer.) Read from what the workspace keeps in
  * every view, so a hide, a show or a removal made in the Text view reaches a
- * Play all run as one made on the timeline does. A line is gone only when it
- * is KNOWN to be: hidden or removed in the open file's store (`wasRemoved`:
- * here, or by a collaborator), or hidden among the cue file's heard lines.
- * A line merely not there — not read yet while the file streams in page by
- * page, or another file's — is not gone (fourth review, finding 2), and the
- * workspace publishes nothing while the file is being read.
+ * Play all run as one made on the timeline does:
+ *   - the open file's store: a hidden line, or one removed here
+ *     (`wasRemoved`), or one of the file it holds that it holds no longer —
+ *     which is how a collaborator's removal arrives (a live frame or a
+ *     refetch delta drops the cell's rows and records nothing);
+ *   - the cue file's heard lines that are hidden there.
+ * Another file's line is not gone. While the file is read, page by page, the
+ * store holds only some of its lines, so the workspace publishes nothing
+ * then, nor while that read has failed (fourth review, finding 2; fifth
+ * review, finding 1).
  */
 export function linesGoneIn(
   store: {
+    getLoadedRowsFileId(): string | null
+    findIndexByCellId(cellId: string): number
     isCellHidden(cellId: string): boolean
     wasRemoved(cellId: string): boolean
   },
   heardHidden: ReadonlySet<string>,
 ): (line: { id: string; fileId?: string | null }) => boolean {
-  return ({ id }) => store.isCellHidden(id) || heardHidden.has(id) || store.wasRemoved(id)
+  return ({ id, fileId }) =>
+    store.isCellHidden(id) ||
+    heardHidden.has(id) ||
+    store.wasRemoved(id) ||
+    (fileId != null && fileId === store.getLoadedRowsFileId() && store.findIndexByCellId(id) < 0)
 }

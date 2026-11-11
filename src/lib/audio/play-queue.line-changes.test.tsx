@@ -56,7 +56,9 @@ import { getQueueState, onQueueRanOut, pauseQueue, placeInLines, resumeQueue, se
 import type { CellData } from "@/hooks/useCells"
 import { CellStore } from "@/hooks/useActiveCellStore"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { mergeCellsDelta } from "@/lib/sync/cells-cache"
 import type { CellRow } from "@/lib/sync/cells-read-types"
+import { createLiveApplier, type AppliedEventFrame } from "@/lib/sync/live-apply"
 import { linesGoneIn } from "@/lib/timeline/media-lines"
 
 /** An audio element. `defer` holds a clip's bytes back — the queue says
@@ -507,27 +509,28 @@ describe("following the recordings, a track change while a line is hidden (Text 
 
 // Fourth review (Nov 10), finding 6: one cell with the change fed through the
 // real cell store, as the workspace feeds it (lib/timeline/media-lines
-// `linesGoneIn`), not a stand-in — and finding 2 at the queue: while the file
-// streams in page by page, a line not read yet is not gone, so the line
-// playing plays on.
-describe("fed through the real cell store: hide the line playing, following the source, playing, in the Text view", () => {
+// `linesGoneIn`), not a stand-in. While the file is read again the workspace
+// publishes nothing (finding 2; pinned in ProjectWorkspace.hiddenLines.test.ts),
+// so the line playing plays on until the read is done.
+describe("fed through the real cell store, following the source, playing, in the Text view", () => {
   const sourceRow = (cellId: string, sequenceIndex: number): CellRow => ({
     cellId, side: "source", targetLang: "", value: cellId, valueHtml: null, type: null, canonicalRef: null,
     anchorCellId: null, eventId: `source-${cellId}`, sourceEventId: null, lastEditor: "alice", lastEditAt: 1,
     validated: false, wordCount: 1, endorsementCount: 0, sequenceIndex,
   }) as CellRow
-  const ALL = ["l1", "l2", "l3"]
-  const allRows = () => ALL.map((id, i) => sourceRow(id, i))
+  const rowsOf = (ids: readonly string[]) => ids.map((id) => sourceRow(id, Number(id.slice(1)) - 1))
 
-  it("a re-read holding only the first line changes nothing; once the store knows line 2 is hidden, Play moves on", async () => {
+  /** Play all on line 2 of `ids`, a second in, the strip gone (the Text view),
+   *  with the store holding the file and the workspace's answer published. */
+  async function playLine2(ids: readonly string[]) {
     timing = "source"
     setQueueTimingMode("dubbing")
-    for (const id of ALL) cells[id] = line(id, Number(id.slice(1)) - 1, "source")
+    for (const id of ids) cells[id] = line(id, Number(id.slice(1)) - 1, "source")
     const store = new CellStore()
     store.reset("p1", "f1")
-    store.replaceRows(allRows(), { full: true })
+    store.replaceRows(rowsOf(ids), { full: true })
     const publish = () => act(() => setQueueLinesGone(linesGoneIn(store, new Set())))
-    const { unmount } = render(strip(ALL, "l2"))
+    const { unmount } = render(strip(ids, "l2"))
     await settle()
     fireEvent.click(screen.getByLabelText("Play all"))
     await settle()
@@ -538,21 +541,55 @@ describe("fed through the real cell store: hide the line playing, following the 
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
     expect(sounding("l2")).toHaveLength(1)
+    return { store, publish }
+  }
 
-    // The file is read again; after its first page the store holds line 1 only.
+  it("hide the line playing: a re-read changes nothing; once the store knows line 2 is hidden, Play moves on", async () => {
+    const ALL = ["l1", "l2", "l3"]
+    const { store, publish } = await playLine2(ALL)
+
+    // The file is read again, page by page; nothing is published until it is done.
     store.reset("p1", "f1")
-    store.replaceRows([sourceRow("l1", 0)], { full: true })
+    store.replaceRows(rowsOf(["l1"]), { full: true })
+    store.replaceRows(rowsOf(ALL), { full: true })
     publish()
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
     expect(sounding("l2")).toHaveLength(1)
 
-    // The read completes, and line 2 is hidden here.
-    store.replaceRows(allRows(), { full: true })
+    // Line 2 is hidden here.
     store.applyOptimisticCellHidden("l2", true)
     publish()
     await settle()
     expect(sounding("l2")).toHaveLength(0)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l3" })
+  })
+
+  // Fifth review (Nov 10), finding 1: a collaborator's removal arrives as a
+  // live frame carrying no rows for the cell, or a refetch delta naming it
+  // with none, and the store records neither as removed. The line is gone
+  // because the open file no longer holds it.
+  it("a collaborator removes the line playing, then a later line: the take stops at once, and the later line is never heard", async () => {
+    const ALL = ["l1", "l2", "l3", "l4"]
+    const { store, publish } = await playLine2(ALL)
+
+    // A live frame: line 2's rows, none.
+    createLiveApplier({ store, revalidateCell: () => {} }).apply({
+      t: "event.applied", id: "ev-1", kind: "source.cell.delete", project: "p1", file: "f1", cell: "l2", by: "bob", serverSeq: 7, rows: [],
+    } as unknown as AppliedEventFrame)
+    publish()
+    await settle()
+    expect(sounding("l2")).toHaveLength(0)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l3" })
+
+    // A refetch delta: line 4 changed, with no rows.
+    const deltaStartSeq = store.getWriteSeq()
+    store.replaceRows(store.mergeProtectedRows(mergeCellsDelta(store.toRows(), ["l4"], []), deltaStartSeq).rows, { changedCellIds: ["l4"] })
+    publish()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l3" })
+    await playOut("l3")
+    expect(getQueueState().kind).toBe("idle")
+    expect(sounding("l4")).toHaveLength(0)
   })
 })

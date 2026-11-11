@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { leadHiddenLines, linesGoneIn, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
 import { CellStore } from "@/hooks/useActiveCellStore"
+import { mergeCellsDelta } from "@/lib/sync/cells-cache"
 import type { CellRow } from "@/lib/sync/cells-read-types"
+import { createLiveApplier, type AppliedEventFrame } from "@/lib/sync/live-apply"
 
 const line = (id: string, hidden = false): CellData =>
   ({ id, fileId: "f1", original: id, translated: "", ...(hidden ? { hidden: true } : {}) }) as unknown as CellData
@@ -131,29 +133,48 @@ describe("linesGoneIn — which lines are gone from their file, as playback asks
     expect(gone(of("b"))).toBe(false)
   })
 
-  it("a line removed here, or by a collaborator, is gone", () => {
+  it("a line removed here is gone", () => {
     const store = loaded()
     const gone = linesGoneIn(store, new Set())
     store.applyOptimisticSourceRemove("b")
-    store.replaceChangedRows(["c"], [])
     expect(gone(of("b"))).toBe(true)
+    expect(gone(of("a"))).toBe(false)
+  })
+
+  // Fifth review (Nov 10), finding 1: a collaborator's removal reaches the
+  // store by the two paths production runs, and neither records it as
+  // removed (`wasRemoved` stays false); the line is gone because the open
+  // file no longer holds it.
+  it("a line a collaborator removes is gone, through a live frame and through a refetch delta", () => {
+    const store = loaded()
+    const gone = linesGoneIn(store, new Set())
+    // A live frame carrying the cell's rows: none (live-apply).
+    createLiveApplier({ store, revalidateCell: () => {} }).apply({
+      t: "event.applied", id: "ev-1", kind: "source.cell.delete", project: "p", file: "f1", cell: "b", by: "bob", serverSeq: 7, rows: [],
+    } as unknown as AppliedEventFrame)
+    expect(store.wasRemoved("b")).toBe(false)
+    expect(gone(of("b"))).toBe(true)
+    // A refetch delta naming the cell, with no rows for it (useActiveCellStore's delta path).
+    const deltaStartSeq = store.getWriteSeq()
+    const merged = mergeCellsDelta(store.toRows(), ["c"], [])
+    store.replaceRows(store.mergeProtectedRows(merged, deltaStartSeq).rows, { changedCellIds: ["c"] })
+    expect(store.wasRemoved("c")).toBe(false)
     expect(gone(of("c"))).toBe(true)
     expect(gone(of("a"))).toBe(false)
   })
 
   // Fourth review (Nov 10), finding 2: a full re-read paints page by page.
-  // After its first page the store names the file but holds only that page;
-  // a line not read yet is not gone, only one the store knows is hidden or
-  // removed.
-  it("a line not read yet, while the file streams in page by page, is not gone", () => {
+  // After its first page the store names the file but holds only that page,
+  // and a line not read yet reads as gone — which is why the workspace
+  // publishes nothing while the file is read (ProjectWorkspace.hiddenLines.test.ts).
+  it("a line not read yet, while the file streams in page by page, reads as gone, so nothing is published then", () => {
     const store = loaded()
     const gone = linesGoneIn(store, new Set())
     store.reset("p", "f1")
     store.replaceRows([sourceRow("a", 0)], { full: true })
     expect(store.getLoadedRowsFileId()).toBe("f1")
-    expect(gone(of("c"))).toBe(false)
-    store.replaceRows([sourceRow("a", 0), sourceRow("b", 1, { hidden: true } as Partial<CellRow>)], { full: true })
-    expect(gone(of("b"))).toBe(true)
+    expect(gone(of("c"))).toBe(true)
+    store.replaceRows(rows(), { full: true })
     expect(gone(of("c"))).toBe(false)
   })
 

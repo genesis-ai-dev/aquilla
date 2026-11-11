@@ -389,3 +389,33 @@ describe("with the session tick on", () => {
     expect(readme).toContain("in the track folders at the top of the export, beside\nthis folder:\n  Target_audio\n  Voices_2\n")
   })
 })
+
+// AQU-2488 / AQU-2502 (fifth review, Nov 10, finding 4): a long title is cut
+// once, by its own length, where the prefix is made, so the session files'
+// names carry the same cut and the same code as the audio files', and keep
+// their frame rates and track names.
+describe("a long title: the session files are named with the audio files' cut", () => {
+  const HINDI = (part: string) => `${"यह एक बहुत लंबी कहानी है जो चलती रहती है ".repeat(3)}भाग ${part} ${"और फिर कहानी आगे बढ़ती है ".repeat(2)}अंत`
+  const bytes = (s: string) => new TextEncoder().encode(s).byteLength
+  const names = async (title: string) =>
+    (await unzip((await exportAudioPerLine({ ...base, ...episode(), langCode: "hi", fileBase: title, sessionFiles: true })).blob)).names
+
+  it("keeps every session file's frame rate and track name, and shares no name with another episode's", async () => {
+    expect(bytes(HINDI("एक"))).toBeGreaterThan(400)
+    const one = await names(HINDI("एक"))
+    const two = await names(HINDI("दो"))
+    const session = one.filter((n) => n.startsWith("session/") && n !== "session/README.txt")
+    const ends = session.map((n) => n.replace(/^.*~[0-9a-f]{6}_hi_/, "…_hi_")).sort()
+    expect(ends).toEqual([
+      "…_hi_Target_audio_labels.txt", "…_hi_Voices_2_labels.txt", "…_hi_session.rpp",
+      "…_hi_session_24fps.xml", "…_hi_session_25fps.xml", "…_hi_session_30fps.xml", "…_hi_session_60fps.xml",
+    ])
+    // The same cut and code as the audio files.
+    const code = (n: string) => n.match(/~[0-9a-f]{6}_hi_/)?.[0]
+    expect(new Set(one.filter((n) => /\.(wav|rpp|xml|txt)$/.test(n) && n !== "session/README.txt").map(code))).toEqual(new Set([code(one[0])]))
+    for (const n of one) for (const part of n.split("/")) expect(bytes(part)).toBeLessThanOrEqual(200)
+    // Unpacked into one folder, only the lists and the README meet: their
+    // names are fixed, as manifest.csv's is.
+    expect(two.filter((n) => one.includes(n))).toEqual(["manifest.csv", "shared-lines.csv", "session/README.txt"].filter((n) => one.includes(n)))
+  })
+})

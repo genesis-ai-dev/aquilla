@@ -78,7 +78,10 @@ export interface SessionFile {
 
 /**
  * The session folder's files for a Clips export, or none when it has no
- * clips. `prefix` is what every clip's name starts with (`<file>_<lang>_`);
+ * clips. `prefix` is what every clip's name starts with (`<file>_<lang>_`),
+ * a long title in it already cut, with its code, as the clips' are
+ * (AQU-2488, fifth review, Nov 10: `fileTitlePart`), so each session file
+ * keeps its own ending (`_session_24fps.xml`, `_<track>_labels.txt`);
  * `claim` makes each name safe and unique among everything in the zip.
  */
 export function sessionFiles(

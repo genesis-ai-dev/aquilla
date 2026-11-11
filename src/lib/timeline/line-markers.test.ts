@@ -198,3 +198,22 @@ describe("hiddenLineMarkers — where a hidden line lives", () => {
     ])
   })
 })
+
+// For the film merge (merge-recipes/hidden-lines-with-film-bundle-and-exports):
+// a file laid out, following the recordings, from OTHER lines (a cue file's
+// heard lines) — a hidden subtitle line is not among them, and its marker sits
+// where its card would, never at 0:00.
+describe("hiddenLineMarkers — a line laid out on its file's clock", () => {
+  it("sits where its card would sit, not at the start", () => {
+    const SRC = "audio-f1-1690000000-shared.mp3"
+    const heard = (id: string, s: number, e: number) =>
+      ({ id, fileId: "f1", original: id, translated: "", medium: "media", startTime: s, endTime: e, attachments: { [SRC]: { type: "audio", url: "frontier-audio://src" } } }) as unknown as CellData
+    const lines = [heard("h1", 0, 4), heard("h2", 4, 8), heard("h3", 8, 12)]
+    const sub = { id: "s2", fileId: "f1", original: "s2", translated: "", medium: "text", startTime: 4.5, endTime: 7.5, hidden: true, attachments: {} } as unknown as CellData
+    const layout = buildTimelineLayout("audioFirst", lines, lines, null, { standInLenSec: () => 4 })
+    const marks = hiddenLineMarkers({ hidden: [sub], lines: [...lines, sub], layout, pxPerSec: 40, viewStartSec: 0, viewEndSec: 100 })
+    expect(marks).toHaveLength(1)
+    expect(marks[0].atPx).toBeGreaterThan(0)
+    expect(marks[0].atPx).toBeCloseTo(4.5 * 40, 0)
+  })
+})

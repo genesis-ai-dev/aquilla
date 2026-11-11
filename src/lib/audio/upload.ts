@@ -331,9 +331,11 @@ export async function fetchCellAudioRange(args: FetchCellAudioArgs & { start: nu
 
 /** A range was asked for and the whole file came back; `bytes` is that file. */
 export class WholeFileAnswer extends Error {
-  constructor(readonly bytes: Uint8Array) {
+  readonly bytes: Uint8Array
+  constructor(bytes: Uint8Array) {
     super("audio fetch: a range was answered with the whole file")
     this.name = "WholeFileAnswer"
+    this.bytes = bytes
   }
 }
 

@@ -274,7 +274,10 @@ describe("following the recordings, every track's takes set their lines' lengths
     expect(sourceEl()!.paused).toBe(false)
     sourceEl()!.tick(0.3)
     // (Review 2, Nov 9, finding 7): read off the programme's clock, which runs.
-    expect(getQueueProgress().currentTime).toBeCloseTo(0.3, 2)
+    // (AQU-2501, stage 2): nothing follows the original — the clock, where the
+    // take left it, keeps the line.
+    expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(0.2)
+    expect(getQueueProgress().currentTime).toBeLessThan(0.25)
     sourceEl()!.tick(0.5) // the original's share of s1 is over, and so is s1
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })

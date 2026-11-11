@@ -384,7 +384,7 @@ describe("a context that is waking is given a moment before a player goes straig
     expect(player.volume).toBe(1)
   })
 
-  it("following the recordings, the first line's own take after Play goes through the mixer once the context wakes", async () => {
+  it("following the recordings, Play holds until the context wakes, and the first line's own take then starts from memory, through the mixer (stage 2)", async () => {
     const book = (id: string): CellData => ({
       id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
       selectedAudioId: `audio-${id}-1700000000-main.wav`,
@@ -397,11 +397,13 @@ describe("a context that is waking is given a moment before a player goes straig
     startQueue(ctxFor([book("b1"), book("b2")]), 0)
     expect(ctx.resumes).toBeGreaterThan(0)
     await flush()
-    await vi.advanceTimersByTimeAsync(120)
+    // Holding for the clock: nothing sounds, on a player or from memory.
+    expect(playersSounding()).toEqual([])
+    expect(StubSource.all.filter((x) => x.started)).toEqual([])
+    await vi.advanceTimersByTimeAsync(200) // it wakes; the next beat sees it
     await flush()
-    const take = playersSounding().find((p) => p.src.startsWith("blob:"))
-    expect(take).toBeTruthy()
-    expect(ctx.routed).toContain(take)
+    expect(playersSounding()).toEqual([])
+    expect(StubSource.all.filter((x) => x.started).length).toBeGreaterThan(0)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
     setQueueTimingMode("dubbing")
   })
@@ -506,9 +508,10 @@ describe("with the context asleep and unable to wake, the master is heard too (r
   // the same player, still in the sleeping mixer: in Chromium it sat at 0.05 s
   // and the playhead never moved; in WebKit it ran, into a context that plays
   // nothing.
-  for (const mode of ["dubbing", "audioFirst"] as const) {
+  // (AQU-2501, stage 2: following the recordings the run holds for the
+  // clock instead — the test after these.)
+  for (const mode of ["dubbing"] as const) {
     it(`${mode === "dubbing" ? "following the source" : "following the recordings"}: a master already in the mixer when the context falls asleep is made again where it was, straight to the output, and heard`, async () => {
-      if (mode === "audioFirst") setQueueTimingMode("audioFirst")
       ctx.state = "running"
       startQueueAtTime(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 1, { play: false })
       await waitOut()
@@ -530,17 +533,17 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     })
   }
 
-  // AQU-2501 (review 2, Nov 9), finding 9: the same for a line's OWN take on
-  // a player (a cut take, one over 60 s): resumed into the sleeping mixer it
-  // was silent and still, and the run said "playing" with its playhead parked.
-  it("following the recordings, a line's own take on a player already in the mixer when the context falls asleep is made again where it was, straight to the output, and heard", async () => {
+  // AQU-2501 (review 2, Nov 9), finding 9, and stage 2: following the
+  // recordings nothing is played into a sleeping mixer, or around it straight
+  // to the output: Resume holds for the clock — a take on a player, the
+  // original, and the takes from memory alike — and then plays them through it.
+  it("following the recordings, Resume with the context asleep holds everything, the transport waiting on that line; nothing plays straight to the output", async () => {
     setQueueTimingMode("audioFirst")
     ctx.state = "running"
-    // A take on a player, never from memory.
+    // A take on a player (never from memory), and the original under it.
     startQueue(ctxFor([playerLine("a", 0, 90, 90), line("b", 90, 92, 2)]), 0)
     await waitOut()
     const was = FakeAudio.instances.find((x) => x.src.startsWith("blob:") && !x.paused)!
-    expect(ctx.routed).toContain(was)
     was.tick(5)
     await settle()
     pauseQueue()
@@ -548,12 +551,9 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     ctx.state = "suspended" // a phone call: it will not wake
     void resumeQueue()
     await waitOut()
-    expect(was.src).toBe("") // let go: a player once in the mixer cannot leave it
-    const now = FakeAudio.instances.filter((x) => x.src.startsWith("blob:") && !x.paused)
-    expect(now).toHaveLength(1)
-    expect(now[0].currentTime).toBeCloseTo(5, 2)
-    expect(ctx.routed).not.toContain(now[0])
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+    expect(FakeAudio.instances.filter((x) => !x.paused && x.src !== "")).toEqual([])
+    expect(getQueueState()).toMatchObject({ cellId: "a" })
+    expect(getQueueState().kind === "playing" || getQueueState().kind === "loading").toBe(true)
     setQueueTimingMode("dubbing")
   })
 
@@ -576,16 +576,8 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     expect(pool().filter((e) => e.cellId === "s2").map((e) => e.memory)).toEqual([false])
   })
 
-  it("following the recordings, a line's original plays straight to the output, and the line ends", async () => {
-    setQueueTimingMode("audioFirst")
-    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6)]), 0)
-    await waitOut()
-    const original = master()
-    expect(original.paused).toBe(false)
-    expect(ctx.routed).not.toContain(original)
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
-    setQueueTimingMode("dubbing")
-  })
+  // (Stage 2: following the recordings, the original no longer plays
+  // straight to the output with the context asleep — the run holds for it.)
 })
 
 // ── Review finding 6 ────────────────────────────────────────────────────────
@@ -896,6 +888,10 @@ describe("following the recordings, a layer waiting for a player gets the first 
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
     expect(el("b3")!.paused).toBe(false)
+    // (AQU-2501, stage 2): its take was loaded cold, so everything held for it
+    // and carries on with it, as it sounds.
+    el("b3")!.tick(0.01)
+    await beat()
     // The two earlier lines' takes ring on; the oldest layer gave up its seat.
     expect(el("b1")!.paused).toBe(false)
     expect(el("b2")!.paused).toBe(false)
@@ -934,7 +930,7 @@ describe("following the recordings, a layer waiting for a player gets the first 
 // takes paused at 5.16 s, the queue said "loading", the mix was silent for
 // about 100 ms, and it all came back 0.2 s later.
 
-describe("following the recordings, a line that opens with no seat stops nothing while its take loads (browser pass 2, check 6c)", () => {
+describe("following the recordings, a line that opens with no seat gives up only the oldest layer's seat, and everything holds together while its take loads (browser pass 2, check 6c; stage 2)", () => {
   const TRACKS = Array.from({ length: 18 }, (_, i) => `trk-${i + 1}`)
   /** A line with a take of `takeSec` on the main track, pulled `pullBackMs` back
    *  over the take before; with `layers`, eighteen 12 s layers 0.1 s apart from 0.1 s. */
@@ -980,7 +976,7 @@ describe("following the recordings, a line that opens with no seat stops nothing
     __resetPlayerCeilingForTests()
   })
 
-  it("only the oldest layer gives up its seat; nothing else pauses, and the queue never says loading", async () => {
+  it("only the oldest layer gives up its seat; everything else holds together while the take loads, a moment, and carries on together — never saying loading for it", async () => {
     // b1 0–3 s (its take rings on to 6 s), b2 3–5 s (to 6 s), b3 from 5 s.
     startQueue(ctxFor([bookLine("b1", 6, 0, true), bookLine("b2", 3, 3000), bookLine("b3", 3, 1000)]), 0)
     await settle()
@@ -1012,11 +1008,14 @@ describe("following the recordings, a line that opens with no seat stops nothing
     clearInterval(watch)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
     expect(el("b3")!.paused).toBe(false)
+    el("b3")!.tick(0.01) // its player sounds: everything carries on with it
+    await beat()
     // The oldest layer gave up its seat…
     expect(oldest.src).toBe("")
     expect(layersSounding()).toEqual(TRACKS.slice(1, 14))
-    // …and nothing else paused, even for a moment, nor did the queue say "loading".
-    expect(others.map((p) => p.pauses)).toEqual(pausesBefore)
+    // …and everything else held for the take once, together, and plays again
+    // (stage 2: a hold pauses everything); a hold this short never says "loading".
+    expect(others.map((p) => p.pauses)).toEqual(pausesBefore.map((n) => n + 1))
     expect(others.every((p) => !p.paused)).toBe(true)
     expect(states).not.toContain("loading")
   })

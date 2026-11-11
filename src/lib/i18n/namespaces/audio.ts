@@ -702,6 +702,11 @@ export const audio = defineNamespace({
 
     // play-queue — multi-cell playback queue error, shown in VoicePlaybackBar.
     "audio.error.queueLoadFailed": "Audio failed to load",
+    // play-queue — AQU-2501: playback waited for part of a line that never
+    // arrived (or will not play), and carried on without it.
+    "audio.hold.skipped": "Part of {line} didn't load in time, so playback went on without it.",
+    "audio.hold.lineNumber": "line {n}",
+    "audio.hold.tapToHear": "Your device paused the sound. Press Play to carry on.",
 
     // transcribe.ts — guard-clause errors before a per-cell transcription
     // attempt starts, categorized and shown via CellTranscribeBadge.
@@ -3218,6 +3223,26 @@ export const audio = defineNamespace({
         description:
           "Internal error message on a thrown AudioError when both the streamed " +
           "playback URL and the full-bytes fallback fail to play.",
+      },
+      "audio.hold.skipped": {
+        description:
+          "Toast after timeline playback waited about six seconds for part of a line " +
+          "(its take, a take on another track, or the original recording under it) " +
+          "that did not arrive, and then carried on without it. {line} is the line's " +
+          "own label (for example a verse reference) or audio.hold.lineNumber.",
+        placeholders: { line: "The line's own label, e.g. 'Ruth 1:8', or 'line 12' (audio.hold.lineNumber)." },
+      },
+      "audio.hold.lineNumber": {
+        description:
+          "How a line is named inside audio.hold.skipped when it has no label of its " +
+          "own: its position in the file, counting from 1. Lowercase, mid-sentence.",
+        placeholders: { n: "The line's position in the file, counting from 1, e.g. '12'." },
+      },
+      "audio.hold.tapToHear": {
+        description:
+          "Toast when the device stopped the app's sound (a phone call, the tab " +
+          "sent to the background) and timeline playback is waiting: pressing Play " +
+          "lets the browser start the sound again.",
       },
       "audio.error.queueLoadFailed": {
         description:

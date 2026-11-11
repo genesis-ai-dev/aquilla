@@ -263,7 +263,9 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     FakeAudio.deferSrc = (src) => src.endsWith("/b3.webm")
     startQueueAtTime(ctxFor(book()), 4.5)
     await settle()
-    expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "b3" })
+    // (AQU-2501, stage 2: it says "loading" once the wait has lasted the one
+    // quarter second; meanwhile it names the line it waits for.)
+    expect(getQueueState()).toMatchObject({ cellId: "b3" })
     expect(el("b2-layer")?.paused ?? true).toBe(true)
 
     el("b3")!.makeReady()

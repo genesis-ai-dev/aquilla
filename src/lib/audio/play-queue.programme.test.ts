@@ -26,9 +26,22 @@ import {
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
+
+/**
+ * AQU-2501 (stage 2): the one "loading" rule — a wait says "playing" (never a
+ * flash of "loading" for a hold of a few ms), then "loading" once it has
+ * lasted HOLD_SAYS_LOADING_MS, with real timers or fake ones.
+ */
+async function expectSaysLoading(): Promise<void> {
+  expect(getQueueState().kind).toBe("playing")
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(HOLD_SAYS_LOADING_MS)
+  else await new Promise((r) => setTimeout(r, HOLD_SAYS_LOADING_MS + 20))
+  expect(getQueueState().kind).toBe("loading")
+}
 
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 
@@ -475,7 +488,7 @@ describe("audio-first readiness gate", () => {
 
     pauseQueue()
     await resumeQueue()
-    expect(getQueueState().kind).toBe("loading")
+    await expectSaysLoading()
     dubEl("v2")!.makeReady()
     await settle()
     expect(getQueueState().kind).toBe("playing")
@@ -615,7 +628,7 @@ describe("audio-first readiness gate", () => {
     setQueueTimingMode("audioFirst")
     startQueue(ctxFor([dubOnly]), 0)
     await settle()
-    expect(getQueueState().kind).toBe("loading")
+    await expectSaysLoading()
 
     dubEl("v1")!.makeReady()
     await settle()
@@ -714,7 +727,7 @@ describe("audio-first fortify — transport can never wedge", () => {
     // The dub element exists but is UNREADY — resume must not report
     // "playing" with a clock that can't tick (the playhead would extrapolate
     // ahead and snap back on the first real tick). It re-enters the gate.
-    expect(getQueueState().kind).toBe("loading")
+    await expectSaysLoading()
     dubEl("v1")?.makeReady()
     await settle()
     expect(getQueueState().kind).toBe("playing")
@@ -740,7 +753,7 @@ describe("audio-first fortify — transport can never wedge", () => {
       expect(dubEl("v2")).toBeDefined()
 
       await resumeQueue()
-      expect(getQueueState().kind).toBe("loading")
+      await expectSaysLoading()
       dubEl("v2")!.makeReady()
       await vi.advanceTimersByTimeAsync(0)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
@@ -765,7 +778,7 @@ describe("audio-first fortify — transport can never wedge", () => {
       setQueueTimingMode("audioFirst")
       startQueue(ctxFor(cells), 0)
       await vi.advanceTimersByTimeAsync(0)
-      expect(getQueueState().kind).toBe("loading")
+      await expectSaysLoading()
 
       pauseQueue()
       dubEl("v1")!.failLoad() // the only side of the verse dies while paused
@@ -775,7 +788,8 @@ describe("audio-first fortify — transport can never wedge", () => {
       // Resume re-enters through progPlaySlot: the dead dub is RE-CUED (a
       // user-driven retry with the gate's bounded patience) instead of the
       // verse being skipped on a possibly-transient failure. Honest state.
-      expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "v1" })
+      expect(getQueueState()).toMatchObject({ cellId: "v1" })
+      await expectSaysLoading()
 
       // The retry dies too — NOW the verse has nothing left and we advance.
       dubEl("v1")!.failLoad()

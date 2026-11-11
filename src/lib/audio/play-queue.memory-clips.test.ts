@@ -421,8 +421,9 @@ describe("following the recordings, layers play from memory too (AQU-2471)", () 
     await settle()
     const sounding = layers()
     expect(sounding).toHaveLength(40)
-    // The first was due at once, before anything was in memory: it took a player.
-    expect(sounding.filter((e) => !e.memory).map((e) => e.cellId)).toEqual(["b1"])
+    // The first was due at once, before anything was in memory: Play waited
+    // for it (AQU-2501, stage 2), so it too needs no player.
+    expect(sounding.filter((e) => !e.memory).map((e) => e.cellId)).toEqual([])
     // The last one started 0.05 s ago: it joins that far into its clip (and
     // the moment it is handed to the mixer ahead).
     expect(sourceFor("b40")?.started?.offset).toBeGreaterThan(0.05)

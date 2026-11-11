@@ -277,7 +277,7 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
    *  under b2 — and a half-second effect on Track 1 starts 50 ms before that,
    *  at 1.95 s: the timer that hands the effect to the mixer wakes with the
    *  tail's start inside its reach. */
-  const scene = (): CellData[] => {
+  const scene = (onPlayer = false): CellData[] => {
     lengths.set(MAIN, 3)
     lengths.set(FX, 0.5)
     return [
@@ -286,7 +286,9 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
         selectedAudioId: `${MAIN}.wav`,
         selectedBySlot: { [TRACK]: `${FX}.wav` },
         attachments: {
-          [`${MAIN}.wav`]: { type: "audio", url: MAIN_URL, slot: "recording", durationMs: 3000 },
+          // (AQU-2501, stage 2: on a player only where memory cannot hold it —
+          // a clip that is not one of the app's.)
+          [`${MAIN}.wav`]: { type: "audio", url: onPlayer ? `http://audio.test/${MAIN}.wav` : MAIN_URL, slot: "recording", durationMs: 3000 },
           [`${FX}.wav`]: { type: "audio", url: `frontier-audio://${FX}.wav`, slot: TRACK, durationMs: 500, recordingsOffsetMs: 1950 },
         },
       } as unknown as CellData,
@@ -304,7 +306,7 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
   /** Play b1 to just before its line's end, and let the timer that hands the
    *  effect to the mixer (0.1 s ahead of its start) come round. */
   async function playToTheOverlap(): Promise<void> {
-    startQueue(ctxFor(scene()), 0)
+    startQueue(ctxFor(scene(true)), 0)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
     mia().tick(1.88)
@@ -343,13 +345,15 @@ describe("a tail beside a memory clip that starts a moment before it", () => {
     expect(FakeAudio.instances.filter((a) => a.src.includes(MAIN))).toEqual([])
   })
 
-  it("…and its recording, streamed for its line, is not downloaded again for memory — and the tail never plays it a second time", async () => {
-    await playToTheOverlap()
-    // AQU-2501 (review, Nov 9), finding 10: the line playing streams its take
-    // (it was not on the device); downloading it whole for memory as well
-    // would fetch it twice. Only the effect is decoded.
-    expect(__decodedClipKeysForTests()).toEqual([`frontier-audio://${FX}.wav`])
-    expect(pool().filter((e) => e.cellId === "b1" && e.slot === "recording").map((e) => e.memory)).toEqual([false])
-    expect(fromMemory()).toHaveLength(1) // the effect only
+  it("…and its recording, not on the device, is downloaded once, for memory — Play waits for it, nothing streams it — and the tail never plays it a second time (stage 2)", async () => {
+    startQueue(ctxFor(scene()), 0)
+    await settle()
+    ;(peekOutputContext() as unknown as { currentTime: number }).currentTime += 1.88
+    await wait(200)
+    await settle()
+    expect(__decodedClipKeysForTests().filter((k) => k === MAIN_URL)).toHaveLength(1)
+    expect(pool().filter((e) => e.cellId === "b1" && e.slot === "recording").map((e) => e.memory)).toEqual([true])
+    expect(fromMemory()).toHaveLength(2) // her take and the effect
+    expect(FakeAudio.instances.filter((a) => a.src.includes(MAIN))).toEqual([])
   })
 })

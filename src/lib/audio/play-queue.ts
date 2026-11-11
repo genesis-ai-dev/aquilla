@@ -1480,6 +1480,7 @@ function progFinish(): void {
   progLayersHeardOut.clear()
   progStopEndStop()
   disposeProgPrefetch()
+  progDropSpare() // AQU-2501 (review 2, Nov 9): the original's other player, for a line that will not come
   progQuiet(currentAudio)
   disposeAllOverlays()
   progIndex = -1

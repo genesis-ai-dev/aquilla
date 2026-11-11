@@ -11,6 +11,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { AudioLines, Sparkles, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { CellData } from "@/hooks/useCells"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { ProjectRecord } from "@/lib/parsers/types"
@@ -90,6 +91,10 @@ export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(functi
     () => cells.map(transcriptRowOf).filter((r): r is TranscriptRow => r !== null),
     [cells],
   )
+  // AQU-2503 (second review, finding 5): the rows the bulk actions work on —
+  // never a hidden one, which only a lead with "Show hidden cells" on sees
+  // here, as in the Text table, where a hidden row in a selection is left out.
+  const workRows = useMemo(() => rows.filter((r) => isVisibleCell(r.cell)), [rows])
   const [statusById, setStatusById] = useState<Record<string, RowStatus>>({})
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null)
   const stopRef = useRef(false)
@@ -211,23 +216,23 @@ export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(functi
   // ASR only, on rows with nothing transcribed yet.
   const runAll = useCallback(async () => {
     if (!session) return
-    const todo = rows.filter((r) => !r.validated && !r.heard && !r.transcript)
+    const todo = workRows.filter((r) => !r.validated && !r.heard && !r.transcript)
     await runBatch(todo, async (row) => {
       setStatus(row.cell.id, { kind: "working" })
       await finish(row, await transcribeRow({
         row, project, session, ...(targetLang ? { targetLang } : {}), onRateLimited: waitOutLimit,
       }))
     })
-  }, [session, rows, project, targetLang, runBatch, setStatus, finish, waitOutLimit])
+  }, [session, workRows, project, targetLang, runBatch, setStatus, finish, waitOutLimit])
 
   const cleanUpSelected = useCallback(async () => {
     const learned = loadTranscriptCorrections(project.id)
-    const todo = rows.filter((r) => selected.has(r.cell.id) && !r.validated)
+    const todo = workRows.filter((r) => selected.has(r.cell.id) && !r.validated)
     const corrected = todo.filter((r) => isHumanCorrected(r, learned)).length
     if (corrected > 0 && !window.confirm(t("transcribe.confirmReplaceSelected", { count: corrected }))) return
     await runBatch(todo, (row) => cleanUp(row, false))
     setSelected(new Set())
-  }, [project.id, rows, selected, runBatch, cleanUp, t])
+  }, [project.id, workRows, selected, runBatch, cleanUp, t])
 
   const toggleSelect = useCallback((row: TranscriptRow, range: boolean) => {
     const anchor = range ? rows.findIndex((r) => r.cell.id === anchorRef.current) : -1

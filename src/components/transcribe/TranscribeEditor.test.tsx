@@ -308,4 +308,34 @@ describe("TranscribeEditor — hidden lines (AQU-2503)", () => {
     expect(rows[0].closest("[data-hidden-row]")).toBeNull()
     expect(rows[1].closest("[data-hidden-row]")?.className).toContain("opacity-60")
   })
+
+  // Second review (Nov 10), finding 5: a bulk action never touches a hidden
+  // line, whoever runs it and wherever it is run from — as in the Text table,
+  // where a hidden row in a selection is left out of the bulk run.
+  it("Transcribe all leaves a hidden row out", async () => {
+    render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
+    fireEvent.click(screen.getByTestId("transcribe-run-all"))
+    await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
+    expect(asrCalls).toEqual(["a"])
+  })
+
+  it("Clean up selected leaves a hidden row out, ticked by a Shift-click range or on its own", async () => {
+    const cells = [
+      take("a", { heard: "x", transcript: "x" }),
+      { ...take("b", { heard: "x", transcript: "x" }), hidden: true } as CellData,
+      take("c", { heard: "x", transcript: "x" }),
+    ]
+    render(<TranscribeEditor project={project} cells={cells} session={session} concepts={[]} editable />)
+    const boxes = screen.getAllByTestId("transcribe-select")
+    fireEvent.click(boxes[0])
+    fireEvent.click(boxes[2], { shiftKey: true })
+    fireEvent.click(screen.getByTestId("transcribe-clean-selected"))
+    await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
+    expect(runCalls.sort()).toEqual(["a", "c"])
+    runCalls.length = 0
+    fireEvent.click(screen.getAllByTestId("transcribe-select")[1])
+    fireEvent.click(screen.getByTestId("transcribe-clean-selected"))
+    await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
+    expect(runCalls).toEqual([])
+  })
 })

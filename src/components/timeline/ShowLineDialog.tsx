@@ -12,6 +12,11 @@
 // longer explanation in place on a click, never a hover (ui/info-tip). No
 // pills, chips or badges.
 //
+// With ONE way to bring the line back it is a plain confirmation (Sam, Nov
+// 10: "it's important that the user sees how it's going to come back and that
+// they confirm"): the title, how it comes back and what that does around it —
+// at most two short sentences — and Cancel / Show line. No radio button.
+//
 // It describes the consequences in words, so it works with no timeline on
 // screen: "Show cell" is most often pressed in the Text table. What it
 // offers, and what each choice says, comes from lib/timeline/show-line.
@@ -66,20 +71,22 @@ export function consequenceText(
 ): string {
   switch (c.kind) {
     case "moves": {
+      if (c.cellIds.length === 0) return ""
       const later = c.bySec >= 0
       const s = seconds(Math.abs(c.bySec))
       const first = nameOf(c.cellIds[0])
-      const one = (n: ShowLineName) => later ? t("editor.showLine.movesOneLater", { line: full(t, n), seconds: s }) : t("editor.showLine.movesOneEarlier", { line: full(t, n), seconds: s })
-      if (c.cellIds.length === 1) return one(first)
+      if (c.cellIds.length === 1) {
+        const args = { line: full(t, first), seconds: s }
+        return later ? t("editor.showLine.movesOneLater", args) : t("editor.showLine.movesOneEarlier", args)
+      }
       const last = nameOf(c.cellIds[c.cellIds.length - 1])
       const two = c.cellIds.length === 2
-      // Third review (Nov 10), finding 7: not every line moves by as much, so
-      // the seconds are said of the one line they are (the first heard).
-      if (c.measuredOn) {
-        const lines = isNumber(first) && isNumber(last)
+      // Not every line moves by as much: no one number is said of them, in
+      // one sentence (third review, finding 7; fourth review, finding 9).
+      if (c.uneven) {
+        return isNumber(first) && isNumber(last)
           ? t(two ? "editor.showLine.movesUnevenTwoNumbered" : "editor.showLine.movesUnevenManyNumbered", { first: first.number, last: last.number })
           : t(two ? "editor.showLine.movesUnevenTwo" : "editor.showLine.movesUnevenMany", { first: full(t, first), last: full(t, last) })
-        return `${lines} ${one(nameOf(c.measuredOn))}`
       }
       if (isNumber(first) && isNumber(last)) {
         const args = { first: first.number, last: last.number, seconds: s }
@@ -106,6 +113,18 @@ export function consequenceText(
       return t("editor.showLine.trimsBoth")
     case "shorter":
       return t("editor.showLine.shorter", { seconds: seconds(c.toSec), oldSeconds: seconds(c.fromSec) })
+  }
+}
+
+/** With one way: how it comes back, the sentence before what that does around
+ *  it. Null for "Bring it back without room", which is never the only way
+ *  and whose own line says it whole. */
+function comesBackText(t: T, id: ShowChoiceId): string | null {
+  switch (id) {
+    case "makeRoom": return t("editor.showLine.backWithRoom")
+    case "oldTime": return t("editor.showLine.backAtOwnTime")
+    case "fit": return t("editor.showLine.backInSpaceLeft")
+    case "withoutRoom": return null
   }
 }
 
@@ -165,7 +184,7 @@ function ChoiceRow({ choice, selected, recorded, says }: {
 export function ShowLineDialog({ plan, name, nameOf, changed = false, initialChoice, onShow, onCancel }: {
   plan: Plan
   /** Review (Nov 10), finding 10: the plan changed while the window was open
-   *  (a collaborator moved something); these are the new choices. */
+   *  (a collaborator moved something); this is the new situation. */
   changed?: boolean
   /** Question 33 (d), Sam's pick: the choice the person had made, when the
    *  window asks again. It starts on it while it is still offered, else on
@@ -174,7 +193,7 @@ export function ShowLineDialog({ plan, name, nameOf, changed = false, initialCho
   /** The line being brought back. */
   name: ShowLineName
   nameOf(cellId: string): ShowLineName
-  /** Show it, with this choice (null: the window offered none — it comes back over a line). */
+  /** Show it, this way (null: it comes back over a line). */
   onShow(choice: ShowChoiceId | null): void
   /** Keep it hidden: Cancel, Escape, or a click outside. */
   onCancel(): void
@@ -186,10 +205,14 @@ export function ShowLineDialog({ plan, name, nameOf, changed = false, initialCho
     plan.kind !== "choose" ? "" : (plan.choices.find((c) => c.id === initialChoice) ?? plan.choices[0]).id,
   )
   const title = isNumber(name) ? t("editor.showLine.titleNumbered", { number: name.number }) : t("editor.showLine.title", { line: name.text })
+  // One way: the confirmation — how it comes back, then what that does.
+  const only = plan.kind === "choose" && plan.choices.length === 1 ? plan.choices[0] : null
   let why: string
   if (plan.kind === "over") {
     const n = nameOf(plan.cellId)
     why = isNumber(n) ? t("editor.showLine.comesBackOverNumbered", { number: n.number }) : t("editor.showLine.comesBackOver", { line: n.text })
+  } else if (only) {
+    why = [comesBackText(t, only.id), consequenceText(t, seconds, only.consequence, nameOf)].filter(Boolean).join(" ")
   } else if (plan.reason.kind === "closedUp") {
     why = t("editor.showLine.closedUp")
   } else {
@@ -207,7 +230,7 @@ export function ShowLineDialog({ plan, name, nameOf, changed = false, initialCho
         {changed && (
           <p data-testid="show-line-changed" className="text-sm font-medium">{t("editor.showLine.changed")}</p>
         )}
-        {plan.kind === "choose" && (
+        {plan.kind === "choose" && !only && (
           <RadioGroup value={pick} onValueChange={(value) => setPick(String(value))} className="gap-1">
             {plan.choices.map((choice) => (
               <ChoiceRow

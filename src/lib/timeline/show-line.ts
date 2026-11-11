@@ -9,14 +9,21 @@
 // media-lines): following the recordings the lines after it close up, and
 // following the source its time is a gap that a neighbour may be stretched
 // over or a new line put in. So "Show cell" may need room the line no longer
-// has. This module decides, from the lines alone, whether showing it needs a
-// choice, what each choice would write, and the true one-line consequence of
-// each — worked out on a trial layout, never assumed. It writes nothing; the
-// workspace's window (components/timeline/ShowLineDialog) asks, and
-// `requestShowCell` writes.
+// has. This module decides, from the lines alone, whether showing it changes
+// anything around it, the ways it can come back, what each would write, and
+// the true one-line consequence of each — worked out on a trial layout, never
+// assumed. It writes nothing; the workspace's window (components/timeline/
+// ShowLineDialog) asks, and `requestShowCell` writes.
+//
+// ONE PATTERN FOR EVERY SHOW (Sam, Nov 10): "even if there's only one way to
+// bring a hidden cell back, I think it's important that the user sees how
+// it's going to come back and that they confirm". A Show that changes
+// anything around the line always asks: with two ways, the window and its two
+// choices; with one, a plain confirmation saying how it comes back. A Show
+// that changes nothing around it is instant.
 //
 // FOLLOWING THE RECORDINGS (the open language only):
-//   - No window when the line is not laid out at all (a line with no times on
+//   - Instant when the line is not laid out at all (a line with no times on
 //     a timed file, a heading the project does not count, a cue file's
 //     subtitle — laid out from the heard lines), when it is the last line of
 //     its run, or when the line after it would move less than 0.05 s.
@@ -38,11 +45,11 @@
 //       · It cuts nothing: where it would cut a line's original (its part of
 //         an imported recording) — the next line's, or the returning line's,
 //         which no room leaves unheard — it is not offered.
-//   - Only "Make room for it" left: no window (question 33 (a)). The line
-//     comes back with its room, as Undo of a Hide brings it back.
+//   - Only "Make room for it" left: the confirmation, saying the lines after
+//     it move.
 //
 // FOLLOWING THE SOURCE (the line's subtitle span):
-//   - No window when nothing else on its row overlaps its span by 0.2 s or
+//   - Instant when nothing else on its row overlaps its span by 0.2 s or
 //     more (DECISIONS 4). Takes over its time do not count: takes may overlap.
 //   - "Give it its old time back" (the default): a line that runs into its
 //     time from before is trimmed to end where it starts, one that runs in
@@ -54,10 +61,12 @@
 //     its start (their places are from it).
 //   - A line now wholly inside its time, or one whose start crossed its
 //     start, neither drawn choice can fix: only "Fit it into the space that's
-//     left" is offered, when at least 0.2 s is free; else the window says it
-//     comes back over that line (DECISIONS 3).
-//   - Locked timings: only the retimes allowed are offered; with none, it is
-//     shown at its own time, overlap and all.
+//     left" is offered, when at least 0.2 s is free; else it comes back over
+//     that line (DECISIONS 3).
+//   - Locked timings: only the retimes allowed are offered; with none, it
+//     comes back over the line across its time, as above.
+//   - One way left — either choice alone, or "it comes back over line N" —
+//     is the confirmation, with its own sentence.
 
 import type { CellData } from "@/hooks/useCells"
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
@@ -116,9 +125,9 @@ export interface ShowLineWrites {
 /** What a person would see happen, in one line. */
 export type ShowConsequence =
   /** These lines (in order) move, by `bySec` (later: positive; earlier:
-   *  negative). When they do not all move by as much, `measuredOn` is the line
-   *  `bySec` is: the first whose sound moves, or the first line. */
-  | { kind: "moves"; cellIds: string[]; bySec: number; measuredOn?: string }
+   *  negative) — or, `uneven`, not all by as much (then no one number is said
+   *  of them). */
+  | { kind: "moves"; cellIds: string[]; bySec: number; uneven?: true }
   /** Nothing moves; its take plays over this line's. */
   | { kind: "over"; cellId: string }
   /** Nothing moves; it shows as the marker at the seam. */
@@ -139,9 +148,10 @@ export interface ShowChoice {
 }
 
 export type ShowLinePlan =
-  /** Show it; nothing to ask. */
-  | { kind: "show"; why: "notLaidOut" | "last" | "noMove" | "withRoom" | "free" | "noneAllowed" }
-  /** Ask. The first choice is the default. */
+  /** Show it: nothing around it changes, so nothing to ask. */
+  | { kind: "show"; why: "notLaidOut" | "last" | "noMove" | "free" }
+  /** Ask: with two choices, the window (the first is the default); with
+   *  one, the confirmation of how it comes back. */
   | {
       kind: "choose"
       timing: AudioTimingMode
@@ -152,7 +162,8 @@ export type ShowLinePlan =
       recorded: boolean
       choices: ShowChoice[]
     }
-  /** Following the source, nothing can make room: it comes back over this line. */
+  /** Following the source, nothing can make room (or may, with timings
+   *  locked): confirmed as coming back over this line. */
   | { kind: "over"; cellId: string }
 
 export interface ShowLineInput {
@@ -298,11 +309,11 @@ function soundStartSec(slot: ProgrammeSlot): number | null {
  * "Make room for it" left such a line out though its card moved. Earlier is
  * possible too: an unrecorded line's stand-in follows the reading pace learnt
  * from the lines' takes, which a returning take changes — so the lines need
- * not all move by as much. Third review (Nov 10), finding 7: the seconds are
- * then the first heard line's, and `measuredOn` names it, so the sentence
- * never gives every line one number that only some of them move by.
+ * not all move by as much. Then they are `uneven`, and no one number is said
+ * of them (third review, finding 7; fourth review, finding 9: one sentence).
+ * The seconds are the first heard line's.
  */
-function movesAfter(before: Programme, trial: Programme, at: number): { cellIds: string[]; bySec: number; measuredOn?: string } {
+function movesAfter(before: Programme, trial: Programme, at: number): { cellIds: string[]; bySec: number; uneven?: true } {
   const seenAt = (s: ProgrammeSlot) => soundStartSec(s) ?? s.startSec
   const moves: { cellId: string; by: number; heard: boolean }[] = []
   for (const slot of trial.slots.slice(at + 1)) {
@@ -315,7 +326,7 @@ function movesAfter(before: Programme, trial: Programme, at: number): { cellIds:
   const ref = moves.find((m) => m.heard) ?? moves[0]
   const bySec = ref?.by ?? 0
   const even = moves.every((m) => Math.abs(m.by - bySec) < SHOW_MOVE_MIN_SEC)
-  return { cellIds: moves.map((m) => m.cellId), bySec, ...(even || !ref ? {} : { measuredOn: ref.cellId }) }
+  return { cellIds: moves.map((m) => m.cellId), bySec, ...(even ? {} : { uneven: true as const }) }
 }
 
 /**
@@ -457,7 +468,7 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
     // original, and its music is placed from where it would start, which
     // moves later — and when its room takes the whole length. Otherwise there
     // is no way to bring the line back without moving or cutting something,
-    // and the window offers "Make room for it" alone.
+    // and "Make room for it" is the one way.
     const heard = next.sourceWindow != null || (next.layers ?? []).some((l) => l.window)
     const roomSec = was ? was.startSec + was.slotLenSec - next.startSec : -1
     const rooms = [{ cellId: next.cellId, roomMs: roomMsToStore(Math.max(0, roomSec)) }]
@@ -494,13 +505,12 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
       consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "over", cellId: next.cellId },
     }
   }
-  // Question 33 (a), Sam's pick (Nov 10): a window only when there is a real
-  // choice. With "Make room for it" alone, the line simply comes back with its
-  // room — as Undo of a Hide brings it back — and Undo takes it away again.
-  // (On a file with an imported recording that is every Show: "without room"
-  // would leave the returning line's original unheard.)
-  if (!withoutRoom) return { kind: "show", why: "withRoom" }
-  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: [makeRoom, withoutRoom] }
+  // Sam (Nov 10): with "Make room for it" the one way, the person still sees
+  // how it comes back and confirms — the lines after it move. (On a file with
+  // an imported recording that is every Show: "without room" would leave the
+  // returning line's original unheard.)
+  const choices = withoutRoom ? [makeRoom, withoutRoom] : [makeRoom]
+  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices }
 }
 
 /**
@@ -634,6 +644,8 @@ function planFollowingSource(input: ShowLineInput): ShowLinePlan {
       }
     : null
   const choices = [oldTime, fit].filter((c): c is ShowChoice => c != null)
-  if (choices.length === 0) return { kind: "show", why: "noneAllowed" }
+  // Timings locked, neither retime allowed: it comes back over the line
+  // across its time, as when nothing can make room — and is confirmed so.
+  if (choices.length === 0) return { kind: "over", cellId: across[0].cell.id }
   return { kind: "choose", timing: "dubbing", reason, recorded: false, choices }
 }

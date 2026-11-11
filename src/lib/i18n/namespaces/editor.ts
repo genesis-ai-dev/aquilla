@@ -987,7 +987,7 @@ export const editor = defineNamespace({
     "editor.showLine.oldTime": "Give it its old time back",
     "editor.showLine.fit": "Fit it into the space that's left",
     "editor.showLine.confirm": "Show line",
-    "editor.showLine.changed": "Something changed while this was open. Check the choices again.",
+    "editor.showLine.changed": "Something changed while this was open. Check again before you show the line.",
     "editor.showLine.infoAria": "More about this choice",
     "editor.showLine.movesOneLater": "{line} moves {seconds} s later.",
     "editor.showLine.movesTwoLater": "{first} and {last} move {seconds} s later.",
@@ -1013,6 +1013,11 @@ export const editor = defineNamespace({
     "editor.showLine.shorter": "It comes back shorter: {seconds} s instead of {oldSeconds} s.",
     "editor.showLine.comesBackOver": "It comes back over {line}.",
     "editor.showLine.comesBackOverNumbered": "It comes back over line {number}.",
+    // AQU-2503 (Sam, Nov 10): with one way to bring it back, the confirmation
+    // says how it comes back, then what that does around it.
+    "editor.showLine.backWithRoom": "It comes back with its own room.",
+    "editor.showLine.backAtOwnTime": "It comes back at its own time.",
+    "editor.showLine.backInSpaceLeft": "It fits into the space that's left.",
     "editor.showLine.makeRoomInfo":
       "The lines after it move later by its length, so everything, music included, lines up as it did before it was hidden.",
     "editor.showLine.withoutRoomTakeInfo":
@@ -7741,7 +7746,7 @@ export const editor = defineNamespace({
       },
       "editor.showLine.changed": {
         description:
-          "In the window shown when a hidden line is brought back: shown above the choices when someone changed the lines around it while the window was open, so the choices were worked out again. Plain sentences.",
+          "In the window shown when a hidden line is brought back: shown when someone changed the lines around it while the window was open, so what happens was worked out again and is shown anew, as two choices or as one confirmation. Plain sentences.",
       },
       "editor.showLine.infoAria": {
         description:
@@ -7902,9 +7907,21 @@ export const editor = defineNamespace({
           number: "The line's number in the text table, e.g. '3'.",
         },
       },
+      "editor.showLine.backWithRoom": {
+        description:
+          "In the confirmation shown when a hidden line is brought back ('Show cell') and there is only one way to do it: how it comes back. It takes its room back on the timeline; the next sentence says which lines move later. 'It' is the line named in the title.",
+      },
+      "editor.showLine.backAtOwnTime": {
+        description:
+          "In the confirmation shown when a hidden line is brought back ('Show cell') and there is only one way to do it: how it comes back. It returns at the start and end time it had; the next sentence says which other line is shortened. 'It' is the line named in the title.",
+      },
+      "editor.showLine.backInSpaceLeft": {
+        description:
+          "In the confirmation shown when a hidden line is brought back ('Show cell') and there is only one way to do it: how it comes back. Another line now covers part of its old time, so it is placed in the time still free; the next sentence says how much shorter it is. 'It' is the line named in the title.",
+      },
       "editor.showLine.movesUnevenTwo": {
         description:
-          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when these two lines move but not by the same amount (a line nobody has recorded yet is laid out at a reading pace that changes). The next sentence says how far one of them moves.",
+          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when these two lines move but not by the same amount (a line nobody has recorded yet is laid out at a reading pace that changes). The whole of what is said about them.",
         placeholders: {
           first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
           last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
@@ -7920,7 +7937,7 @@ export const editor = defineNamespace({
       },
       "editor.showLine.movesUnevenMany": {
         description:
-          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when every line from the first to the last named moves but not all by the same amount. The next sentence says how far one of them moves.",
+          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when every line from the first to the last named moves but not all by the same amount. The whole of what is said about them.",
         placeholders: {
           first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
           last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",

@@ -151,7 +151,7 @@ describe("when something changed while it was open", () => {
     const plan = planShowLine({ cellId: "3", timing: "audioFirst", lines: drawn() })
     if (plan.kind === "show") throw new Error("no window")
     render(<ShowLineDialog plan={plan} name={nameOf("3")} nameOf={nameOf} changed onShow={vi.fn()} onCancel={vi.fn()} />)
-    expect(screen.getByTestId("show-line-changed")).toHaveTextContent("Something changed while this was open. Check the choices again.")
+    expect(screen.getByTestId("show-line-changed")).toHaveTextContent("Something changed while this was open. Check again before you show the line.")
   })
 
   it("says nothing otherwise", () => {
@@ -200,9 +200,11 @@ describe("the sentences say what happens", () => {
     choices: [{ id: "makeRoom", writes: NONE, consequence: makeRoom }, { id: "withoutRoom", writes: NONE, consequence: withoutRoom }],
   })
 
-  it("when the lines do not all move by as much, the seconds are said of the one line they are", () => {
-    open(plan({ kind: "over", cellId: "4" }, { kind: "moves", cellIds: ["4", "5", "6"], bySec: 1.6, measuredOn: "5" }))
-    expect(says("makeRoom")).toBe("Lines 4 to 6 move by different amounts. Line 5 moves 1.6 s later.")
+  // Fourth review (Nov 10), finding 9: one short line per choice — no one
+  // number is said of lines that do not all move by as much.
+  it("when the lines do not all move by as much, one sentence says so", () => {
+    open(plan({ kind: "over", cellId: "4" }, { kind: "moves", cellIds: ["4", "5", "6"], bySec: 1.6, uneven: true }))
+    expect(says("makeRoom")).toBe("Lines 4 to 6 move by different amounts.")
   })
 
   it("the (i) beside Bring it back without room never says nothing moves while the line above says lines move", () => {
@@ -210,5 +212,74 @@ describe("the sentences say what happens", () => {
     fireEvent.click(screen.getByTestId("show-line-choice-withoutRoom-info"))
     expect(says("withoutRoom")).toBe("Lines 4 and 5 move 0.5 s later.")
     expect(screen.getByTestId("show-line-choice-withoutRoom-info-text").textContent).not.toMatch(/Nothing moves/)
+  })
+})
+
+// Sam (Nov 10): "even if there's only one way to bring a hidden cell back, I
+// think it's important that the user sees how it's going to come back and
+// that they confirm". One way: a plain confirmation — the title, how it comes
+// back and what that does around it in at most two sentences, Cancel and Show
+// line, no radio button. Driven by the real plans.
+describe("one way to bring it back: the confirmation", () => {
+  const why = () => (screen.getByTestId("show-line-why").textContent ?? "").replace(/[\u2068\u2069]/g, "")
+  const confirmOf = (plan: ShowLinePlan) => {
+    const opened = open(plan)
+    expect(within(opened.dialog).getByText("Show line 3 again")).toBeInTheDocument()
+    expect(screen.queryAllByRole("radio")).toHaveLength(0)
+    expect(screen.getByTestId("show-line-cancel")).toHaveTextContent("Cancel")
+    expect(screen.getByTestId("show-line-confirm")).toHaveTextContent("Show line")
+    return opened
+  }
+
+  it("following the recordings, Make room for it the one way: it comes back with its room, and says which lines move", () => {
+    // A file with an imported recording: every line has its own part of it,
+    // which "without room" would leave unheard — so making room is the way.
+    const SRC = "audio-f1-1690000000-shared.mp3"
+    const lines = drawn().map((c, i) => ({
+      ...c, medium: "media", startTime: i * 4, endTime: i * 4 + 4,
+      attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } },
+    }) as unknown as CellData)
+    const plan = planShowLine({ cellId: "3", timing: "audioFirst", lines })
+    const { onShow } = confirmOf(plan)
+    expect(why()).toBe("It comes back with its own room. Lines 4 and 5 move 4.0 s later.")
+    fireEvent.click(screen.getByTestId("show-line-confirm"))
+    expect(onShow).toHaveBeenCalledWith("makeRoom")
+  })
+
+  it("following the recordings, lines that do not all move by as much: still two sentences", () => {
+    const NONE = { rooms: [], places: [], retimes: [] }
+    confirmOf({
+      kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded: true,
+      choices: [{ id: "makeRoom", writes: NONE, consequence: { kind: "moves", cellIds: ["4", "5", "6"], bySec: 1.6, uneven: true } }],
+    })
+    expect(why()).toBe("It comes back with its own room. Lines 4 to 6 move by different amounts.")
+  })
+
+  it("following the source, Give it its old time back the one way (only the neighbour may be retimed)", () => {
+    const { onShow } = confirmOf(planShowLine({ cellId: "3", timing: "dubbing", lines: stretched, mayRetime: (id) => id !== "3" }))
+    expect(why()).toBe("It comes back at its own time. Line 2 is trimmed to end where it starts.")
+    fireEvent.click(screen.getByTestId("show-line-confirm"))
+    expect(onShow).toHaveBeenCalledWith("oldTime")
+  })
+
+  it("following the source, Fit it into the space that's left the one way (only it may be retimed)", () => {
+    const { onShow } = confirmOf(planShowLine({ cellId: "3", timing: "dubbing", lines: stretched, mayRetime: (id) => id === "3" }))
+    expect(why()).toBe("It fits into the space that's left. It comes back shorter: 2.0 s instead of 3.5 s.")
+    fireEvent.click(screen.getByTestId("show-line-confirm"))
+    expect(onShow).toHaveBeenCalledWith("fit")
+  })
+
+  it("following the source, timings locked so neither may be retimed: it comes back over the line", () => {
+    const { onShow } = confirmOf(planShowLine({ cellId: "3", timing: "dubbing", lines: stretched, mayRetime: () => false }))
+    expect(why()).toBe("It comes back over line 2.")
+    fireEvent.click(screen.getByTestId("show-line-confirm"))
+    expect(onShow).toHaveBeenCalledWith(null)
+  })
+
+  it("Cancel keeps it hidden", () => {
+    const { onShow, onCancel } = confirmOf(planShowLine({ cellId: "3", timing: "dubbing", lines: stretched, mayRetime: (id) => id !== "3" }))
+    fireEvent.click(screen.getByTestId("show-line-cancel"))
+    expect(onCancel).toHaveBeenCalled()
+    expect(onShow).not.toHaveBeenCalled()
   })
 })

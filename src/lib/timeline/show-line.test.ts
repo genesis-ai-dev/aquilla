@@ -316,8 +316,11 @@ describe("following the source: locked timings", () => {
     expect(neighbourOnly.kind === "choose" && neighbourOnly.choices.map((c) => c.id)).toEqual(["oldTime"])
   })
 
-  it("with none allowed, it is shown at its own time, overlap and all", () => {
-    expect(fs(film(10), () => false)).toEqual({ kind: "show", why: "noneAllowed" })
+  // Fourth review (Nov 10), finding 4's older sibling: it comes back over the
+  // line across its time, and the person confirms that, as when nothing can
+  // make room.
+  it("with none allowed, it comes back over the line across its time, confirmed", () => {
+    expect(fs(film(10), () => false)).toEqual({ kind: "over", cellId: "l2" })
   })
 })
 
@@ -369,7 +372,7 @@ describe("showLineInputFor — the lines, as the timeline lays them out", () => 
     const mayRetime = () => false
     const input = showLineInputFor({ cellId: "l3", timing: "dubbing", fileLines: film(10), heardLines: [], book: null, mayRetime })
     expect(input.lines.map((c) => c.id)).toEqual(["l1", "l2", "l3", "l4", "l5"])
-    expect(planShowLine(input)).toEqual({ kind: "show", why: "noneAllowed" })
+    expect(planShowLine(input)).toEqual({ kind: "over", cellId: "l2" })
   })
 })
 
@@ -454,6 +457,22 @@ describe("confirmShowPlan — Show line plans again", () => {
   it("no choice is needed any more: it is shown with nothing else written", () => {
     expect(confirmShowPlan(shown, { kind: "show", why: "noMove" }, "withoutRoom")).toEqual({ kind: "apply", choice: null })
   })
+
+  // Fourth review (Nov 10), finding 4: "Bring it back without room" stopped
+  // being possible while the window was open (a collaborator put music on
+  // line 4). Show line never makes room without saying so: it shows the one
+  // way left, as the confirmation, and the person confirms again.
+  it("the way picked is no longer possible: it asks again with the one way left, never doing the other silently", () => {
+    const now = fr(drawn([{ ms: 4_000 }], [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }]))
+    expect(now.kind === "choose" && now.choices.map((c) => c.id)).toEqual(["makeRoom"])
+    expect(confirmShowPlan(shown, now, "withoutRoom")).toEqual({ kind: "ask", plan: now })
+  })
+
+  it("following the source, timings locked meanwhile: it asks again, saying it comes back over the line", () => {
+    const before = fs(film(10))
+    const now = fs(film(10), () => false)
+    expect(confirmShowPlan(before, now, "oldTime")).toEqual({ kind: "ask", plan: { kind: "over", cellId: "l2" } })
+  })
 })
 
 // Review (Nov 10), finding 5: a take is moved from the place the LAYOUT reads
@@ -536,23 +555,23 @@ describe("the consequence is what you hear (review, finding 8)", () => {
 describe("without room when the next line has no take (review, finding 4)", () => {
   const ids = (plan: ShowLinePlan) => (plan.kind === "choose" ? plan.choices.map((c) => c.id) : plan.kind)
 
-  // Question 33 (a), Sam's pick: with "Make room for it" the only way, there is
-  // no window — the line comes back with its room, as Undo of a Hide does.
-  it("a next line with an original of its own: only Make room for it, so no window", () => {
+  // Sam (Nov 10): with "Make room for it" the only way, the person still sees
+  // how it comes back and confirms: one choice, the confirmation.
+  it("a next line with an original of its own: only Make room for it, confirmed", () => {
     const SRC = "audio-f1-1690000000-shared.mp3"
     const l4 = { ...bookLine("l4", []), attachments: { [SRC]: { type: "audio", url: "frontier-audio://src" } }, medium: "media", startTime: 0, endTime: 4 } as unknown as CellData
     // A file of media lines (an imported recording), each with its section.
     const media = (c: CellData, s: number) => ({ ...c, medium: "media", startTime: s, endTime: s + 4, attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } } }) as unknown as CellData
     const lines = drawn().map((c, i) => (c.id === "l4" ? { ...l4, startTime: 12, endTime: 16 } as CellData : media(c, i * 4)))
-    expect(fr(lines)).toEqual({ kind: "show", why: "withRoom" })
+    expect(ids(fr(lines))).toEqual(["makeRoom"])
   })
 
-  it("a next line with music on it: only Make room for it, so no window", () => {
-    expect(fr(drawn([{ ms: 4_000 }], [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }]))).toEqual({ kind: "show", why: "withRoom" })
+  it("a next line with music on it: only Make room for it, confirmed", () => {
+    expect(ids(fr(drawn([{ ms: 4_000 }], [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }])))).toEqual(["makeRoom"])
   })
 
-  it("a returning line longer than the next line's room: only Make room for it, so no window", () => {
-    expect(fr(drawn([{ ms: 9_000 }], []))).toEqual({ kind: "show", why: "withRoom" })
+  it("a returning line longer than the next line's room: only Make room for it, confirmed", () => {
+    expect(ids(fr(drawn([{ ms: 9_000 }], [])))).toEqual(["makeRoom"])
   })
 
   it("a next line with nothing heard, and room enough: offered, and nothing after it moves", () => {
@@ -578,7 +597,7 @@ describe("without room never cuts an original (second review, finding 6)", () =>
     attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } },
   }) as unknown as CellData)
 
-  it("the returning line has its original and a take: only Make room for it, so no window", () => {
+  it("the returning line has its original and a take: only Make room for it, confirmed", () => {
     const lines = withOriginals(drawn())
     // What without room would do: line 3's original is left no time at all.
     const pulled = lines.map((c) => (c.id === "l4"
@@ -586,11 +605,14 @@ describe("without room never cuts an original (second review, finding 6)", () =>
       : c.id === "l3" ? { ...c, hidden: false } : c) as CellData)
     const l3 = layOutProgramme(pulled, TRACKS).programme.byCellId.get("l3")!
     expect(l3.sourceWindow!.end - l3.sourceWindow!.start).toBe(0)
-    expect(fr(lines)).toEqual({ kind: "show", why: "withRoom" })
+    const plan = fr(lines)
+    expect(ids(plan)).toEqual(["makeRoom"])
+    // What the confirmation says: the lines after it move later by its room.
+    expect(choice(plan, "makeRoom").consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 4 })
   })
 
-  it("the returning line has its original and no take: only Make room for it, so no window", () => {
-    expect(fr(withOriginals(drawn([])))).toEqual({ kind: "show", why: "withRoom" })
+  it("the returning line has its original and no take: only Make room for it, confirmed", () => {
+    expect(ids(fr(withOriginals(drawn([]))))).toEqual(["makeRoom"])
   })
 
   it("with no originals (a book, a subtitle file), both are offered, as drawn", () => {
@@ -619,9 +641,9 @@ describe("the consequence names every line seen to move (second review, finding 
 
   // Third review (Nov 10), finding 7: a returning take changes the reading
   // pace an unrecorded line's stand-in is laid out at, so the lines after it
-  // need not all move by as much. The seconds are the first HEARD line's, and
-  // when not every named line moves by them, the line they are is named.
-  it("Make room for it with an unrecorded line before recorded ones: the seconds are what the recorded lines move by, and the sentence says which line", () => {
+  // need not all move by as much. Then no one number is said of them (fourth
+  // review, finding 9: one sentence).
+  it("Make room for it with an unrecorded line before recorded ones: the lines are uneven, and no one number is said of them", () => {
     const lines = [
       bookLine("l1", [{ ms: 4_000 }]),
       bookLine("l2", [{ ms: 4_000 }]),
@@ -639,9 +661,8 @@ describe("the consequence names every line seen to move (second review, finding 
     const moved = (id: string) => prog.byCellId.get(id)!.startSec - before.byCellId.get(id)!.startSec
     // The stand-in's card moves by another amount than the recorded lines do.
     expect(Math.abs(moved("l4") - moved("l5"))).toBeGreaterThan(0.05)
-    expect(c.bySec).toBeCloseTo(moved("l5"), 3)
     expect(moved("l6")).toBeCloseTo(moved("l5"), 3)
-    expect(c.measuredOn).toBe("l5")
+    expect(c.uneven).toBe(true)
   })
 
   it("when every line named moves by the same seconds, no line is singled out", () => {

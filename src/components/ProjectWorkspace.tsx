@@ -16084,9 +16084,12 @@ export function ProjectWorkspace() {
   // "if it needs to be added back, we need to present the user with choices
   // of how to deal with timings/chips around that cell." Hidden, a line is
   // gone from the timeline, so its room may have been taken. "Show cell" asks
-  // lib/timeline/show-line whether showing it needs a choice; when it does,
-  // the window asks (components/timeline/ShowLineDialog), and the choice's
-  // writes and the Show are one Undo step (lib/history/show-line-steps).
+  // lib/timeline/show-line whether showing it changes anything around it; when
+  // it does, the window asks (components/timeline/ShowLineDialog) — two
+  // choices, or, with one way, a confirmation of how it comes back (Sam, Nov
+  // 10) — and the choice's writes and the Show are one Undo step
+  // (lib/history/show-line-steps). A Show that changes nothing around it is
+  // instant.
   //
   // The lines are read ON DEMAND from the store and the always-loaded audio
   // read — never `audioMergedCells`, which is empty while no timeline is on
@@ -16161,7 +16164,8 @@ export function ProjectWorkspace() {
   }
   requestShowCellRef.current = (cellId, opts) => {
     const plan = planShowCell(cellId)
-    // Nothing to ask — or the extension API, which shows with the default.
+    // Nothing changes around it — or the extension API, which shows with the
+    // default.
     if (plan.kind === "show" || opts?.ask === false) {
       void applyShowChoice(cellId, plan.kind === "choose" ? plan.choices[0] : null)
       return

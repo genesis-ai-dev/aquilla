@@ -3912,6 +3912,10 @@ export type LineGone = (line: { id: string; fileId?: string | null }) => boolean
 /** Published by the workspace (`setQueueLinesGone`). */
 let lineGone: LineGone = () => false
 
+/** The run's lines `lineGone` called gone when it was last published: the
+ *  answer a line of a file the workspace no longer holds keeps. */
+let goneWhenLastTold: ReadonlySet<string> = new Set()
+
 /** Returns the next cell index (>= startIndex) that has playable audio. */
 function findNextPlayable(cells: CellData[], startIndex: number): number {
   for (let i = startIndex; i < cells.length; i++) {
@@ -6833,9 +6837,19 @@ export function updateQueueCells(cells: CellData[]): void {
  * playing moves Play on, a later one is never reached, and one shown again is
  * heard. A line the workspace cannot tell about is not gone, so a file being
  * read again changes nothing.
+ *
+ * `files`: the files the answer is about — the file the workspace holds open,
+ * and its heard lines' file (absent: every file). Fifth review (Nov 10),
+ * finding 2: Play all goes on playing a file after the person opens another,
+ * and the open file's store knows nothing of the first file's lines. So a
+ * line of a file the answer is not about keeps the answer it last had, and a
+ * line hidden there stays unheard.
  */
-export function setQueueLinesGone(isGone: LineGone): void {
-  lineGone = isGone
+export function setQueueLinesGone(isGone: LineGone, files?: readonly (string | null | undefined)[]): void {
+  const about = files ? new Set(files.filter((f): f is string => f != null)) : null
+  const kept = goneWhenLastTold
+  lineGone = about == null ? isGone : (line) => (line.fileId == null || about.has(line.fileId) ? isGone(line) : kept.has(line.id))
+  goneWhenLastTold = new Set([...handedCells, ...(activeContext?.cells ?? [])].filter(lineGone).map((c) => c.id))
   if (overlayPool.length > 0) {
     const fileOf = new Map([...handedCells, ...(activeContext?.cells ?? [])].map((c) => [c.id, c.fileId]))
     for (const entry of [...overlayPool]) {

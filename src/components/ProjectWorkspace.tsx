@@ -13587,16 +13587,21 @@ export function ProjectWorkspace() {
   // failed (fourth review, finding 2; fifth review, finding 1): a
   // page-by-page read holds only some lines, and a line the open file does
   // not hold counts as gone, so nothing can be told then, and nothing changes
-  // (a cue file's re-read hands nothing either).
+  // (a cue file's re-read hands nothing either). The answer is about the file
+  // the store holds and its heard lines' file only; a line of another file,
+  // which Play all may go on playing, keeps the answer it last had (fifth
+  // review, finding 2).
   const heardHiddenKey = useMemo(
     () => (audioCueCellsAll ?? []).filter(isHiddenCell).map((c) => c.id).join("\u0000"),
     [audioCueCellsAll],
   )
+  const heardFileId = audioCueSibling?.id ?? null
   useEffect(() => {
     if (cellsLoading || cellsRefreshing || cellsError) return
-    if (readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) == null) return
-    setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split("\u0000") : [])))
-  }, [cellStore, cellStoreVersion, heardHiddenKey, cellsLoading, cellsRefreshing, cellsError])
+    const heldFileId = readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId())
+    if (heldFileId == null) return
+    setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split("\u0000") : [])), [heldFileId, heardFileId])
+  }, [cellStore, cellStoreVersion, heardHiddenKey, heardFileId, cellsLoading, cellsRefreshing, cellsError])
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
   const cloneVoiceCells = useMemo(

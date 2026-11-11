@@ -232,9 +232,16 @@ describe("playback is told which lines are gone, in every view", () => {
   // finding 1: nor while that read has failed half way.
   it("from the store, on every change of it, never while the file is read, read again, or its read failed", () => {
     has("if (cellsLoading || cellsRefreshing || cellsError) return")
-    has("if (readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) == null) return")
-    has("setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split(\"\\u0000\") : [])))")
-    has("}, [cellStore, cellStoreVersion, heardHiddenKey, cellsLoading, cellsRefreshing, cellsError])")
+    has("const heldFileId = readAtVersion(cellStoreVersion, () => cellStore.getLoadedRowsFileId()) if (heldFileId == null) return")
+    has("}, [cellStore, cellStoreVersion, heardHiddenKey, heardFileId, cellsLoading, cellsRefreshing, cellsError])")
+  })
+
+  // Fifth review (Nov 10), finding 2: the answer is about the file the store
+  // holds and its heard lines' file, so a line of the file Play all plays on
+  // after another is opened keeps its answer (play-queue.line-changes.test.tsx).
+  it("saying which files the answer is about", () => {
+    has("const heardFileId = audioCueSibling?.id ?? null")
+    has("setQueueLinesGone(linesGoneIn(cellStore, new Set(heardHiddenKey ? heardHiddenKey.split(\"\\u0000\") : [])), [heldFileId, heardFileId])")
   })
 })
 

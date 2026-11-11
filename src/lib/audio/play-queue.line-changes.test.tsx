@@ -529,7 +529,8 @@ describe("fed through the real cell store, following the source, playing, in the
     const store = new CellStore()
     store.reset("p1", "f1")
     store.replaceRows(rowsOf(ids), { full: true })
-    const publish = () => act(() => setQueueLinesGone(linesGoneIn(store, new Set())))
+    // As the workspace publishes: the answer is about the file the store holds.
+    const publish = () => act(() => setQueueLinesGone(linesGoneIn(store, new Set()), [store.getLoadedRowsFileId()]))
     const { unmount } = render(strip(ids, "l2"))
     await settle()
     fireEvent.click(screen.getByLabelText("Play all"))
@@ -591,5 +592,30 @@ describe("fed through the real cell store, following the source, playing, in the
     await playOut("l3")
     expect(getQueueState().kind).toBe("idle")
     expect(sounding("l4")).toHaveLength(0)
+  })
+
+  // Fifth review (Nov 10), finding 2: Play all goes on playing the file after
+  // the person opens another, and the store then holds the other file, which
+  // knows nothing of this one's lines. A line hidden here keeps its answer.
+  it("the playing file's line hidden, then another file opened: the hidden line is not heard", async () => {
+    const ALL = ["l1", "l2", "l3", "l4"]
+    const { store, publish } = await playLine2(ALL)
+    store.applyOptimisticCellHidden("l3", true)
+    publish()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
+
+    // Another file is opened; Play all plays on.
+    store.reset("p1", "f2")
+    store.replaceRows([sourceRow("m1", 0), sourceRow("m2", 1)], { full: true })
+    publish()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
+    await playOut("l2")
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l4" })
+    clip("l4")!.tick(15.02)
+    await settle()
+    expect(sounding("l4")).toHaveLength(1)
+    expect(sounding("l3")).toHaveLength(0)
   })
 })

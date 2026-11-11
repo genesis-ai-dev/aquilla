@@ -540,7 +540,7 @@ describe("a download aborted or failed leaves nothing behind: the next need fetc
   })
 
   it("Play, then Stop before the first takes land, then Play again: every line plays from memory", async () => {
-    net.perTakeMs = 2000
+    net.perTakeMs = 1500
     const ids = ["a", "b", "c", "d", "e"]
     const cells = ids.map((id) => line(id))
     startQueue(ctxFor(cells), 0)

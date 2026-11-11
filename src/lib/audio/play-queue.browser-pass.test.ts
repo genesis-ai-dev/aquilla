@@ -30,7 +30,6 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { audioCacheGet } from "./bytes-cache"
-import { fetchCellAudio } from "./upload"
 import { __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests, MIXER_WAKE_WAIT_MS } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
@@ -647,9 +646,12 @@ describe("the main volume at 0 mutes a player straight to the output, so an iPad
 
   it("a player made while the main volume is at 0 starts muted; a streamed take, always direct, too", async () => {
     setQueueVolume(0)
-    // Streamed: not on the device, and (AQU-2501, stage 1) its download for
-    // memory never landed, so its player has no bytes of it to play instead.
-    vi.mocked(fetchCellAudio).mockRejectedValueOnce(new Error("offline"))
+    // Streamed: not on the device, and at a speed other than 1× (a buffer
+    // cannot keep its pitch), so memory never holds it and its player streams.
+    // (It used to be a download that failed once; since the stage 2 review's
+    // finding 1 a failed download leaves nothing behind, and the take is
+    // fetched again and played from memory.)
+    setQueueRate(1.5)
     vi.mocked(audioCacheGet).mockImplementation(async () => null)
     startExternalDubs(ctxFor([line("a", 10, 14, 4)]))
     setExternalDubsPlaying(true)

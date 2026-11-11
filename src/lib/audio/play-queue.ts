@@ -5685,7 +5685,7 @@ function memorySoundFor(plan: MemoryPlan, cell: CellData): MemorySound | null {
  * one of the app's, one the browser will not decode, past the budget).
  */
 function memoryHolds(plan: MemoryPlan, cell: CellData): boolean {
-  if ((progress.rate || 1) !== 1) return false
+  if ((progress.rate || 1) !== 1 || missingUrls.has(plan.url)) return false
   const clip = memoryClipFor(plan, cell)
   if (!clip || !peekOutputContext()) return false
   return memoryMayHold(clip.key, { ext: clip.ext, durationSec: clip.durationSec, ranged: !clip.swappable })
@@ -5702,7 +5702,7 @@ function memoryFailedFor(plan: MemoryPlan, cell: CellData): boolean {
 function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext, dueSec?: number): void {
   // AQU-2471 (review, Nov 9): at any other speed nothing plays from memory
   // (memorySoundFor), so nothing is decoded for it.
-  if ((progress.rate || 1) !== 1) return
+  if ((progress.rate || 1) !== 1 || missingUrls.has(plan.url)) return
   const clip = memoryClipFor(plan, cell)
   if (!clip) return
   void decodeSoundAhead(clip.key, clipSourceFor(plan, clip, cell, ctx, dueSec), clip.spans, plan.startAtClipSec, {
@@ -5899,6 +5899,21 @@ function noteArrival(): void {
 const servedWhole = new Set<string>()
 
 /**
+ * AQU-2501 (stage 2 review, finding 1): the clips this run asked for that the
+ * store says are not there (a 404) — known never to come, so a hold moves past
+ * at once (the player path then says why: the line's "missing" state, or the
+ * notice). Not a mark on the take in memory: it is forgotten at every jump,
+ * Stop and file switch (`abortFetches`), and the next need asks again.
+ */
+const missingUrls = new Set<string>()
+
+/** A read of `url` failed: a 404 is noted for the run; any failure rethrown. */
+function noteMissing(url: string, e: unknown): never {
+  if (isMissingAudioError(e)) missingUrls.add(url)
+  throw e
+}
+
+/**
  * AQU-2501 (stage 1 review, finding 8): the downloads and range reads this run
  * has out. Stop, a jump and a file switch abort them all — a long download
  * used to carry on after Stop, and a window fetched after a seek landed, and
@@ -5909,6 +5924,7 @@ let fetchRun = new AbortController()
 function abortFetches(): void {
   fetchRun.abort()
   fetchRun = new AbortController()
+  missingUrls.clear() // (finding 1): asked again from the new place
   // Those still waiting their turn resolve to nothing (their run is over).
   for (const f of memoryBytesInFlight.values()) if (!f.started) f.start()
   memoryBytesInFlight.clear()

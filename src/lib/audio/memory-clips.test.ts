@@ -559,18 +559,40 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(sb.frame - sa.frame).toBe(2 * 48000)
     })
 
-    it("a window whose read failed is known to have failed, so a hold does not wait the patience for it (stage 2)", async () => {
-      const failing: ClipSource = {
+    it("a window whose read failed (or was aborted) leaves nothing behind: it is not \"failed\", and the next ask reads it again (stage 2 review, finding 1)", async () => {
+      let down = true
+      const reads: number[] = []
+      const flaky: ClipSource = {
         ext: "wav",
         durationSec: SEC,
         whole: vi.fn(async () => { throw new Error("never read whole") }),
         range: async (a, b) => {
-          if (a > 0) throw new Error("audio fetch failed (500)")
+          reads.push(a)
+          if (a > 0 && down) throw new Error("audio fetch failed (500)")
           return wavFixtureBytes("long", SEC, a, b)
         },
       }
-      expect(await decodeSoundAhead("long", failing, WHOLE_RECORDING, 20)).toBe(false)
+      expect(await decodeSoundAhead("long", flaky, WHOLE_RECORDING, 20)).toBe(false)
       expect(memorySound("long", WHOLE_RECORDING, 20)).toBeNull()
+      // A failed read says nothing about the file: a hold waits for it by its patience.
+      expect(memoryFailedAt("long", WHOLE_RECORDING, 20)).toBe(false)
+      expect(memoryMayHold("long", { ext: "wav", durationSec: SEC, ranged: true })).toBe(true)
+      // The network is back: the next ask reads it again, and it is there.
+      down = false
+      const before = reads.length
+      expect(await decodeSoundAhead("long", flaky, WHOLE_RECORDING, 20)).toBe(true)
+      expect(reads.length).toBeGreaterThan(before)
+      expect(memorySound("long", WHOLE_RECORDING, 20)).not.toBeNull()
+    })
+
+    it("a window past the end of its file (a file shorter than its header says) is known never to come", async () => {
+      const short: ClipSource = {
+        ext: "wav",
+        durationSec: SEC,
+        whole: vi.fn(async () => { throw new Error("never read whole") }),
+        range: async (a, b) => (a > 0 ? null : wavFixtureBytes("long", SEC, a, b)),
+      }
+      expect(await decodeSoundAhead("long", short, WHOLE_RECORDING, 20)).toBe(false)
       expect(memoryFailedAt("long", WHOLE_RECORDING, 20)).toBe(true)
       expect(memoryFailedAt("long", WHOLE_RECORDING, 60)).toBe(false) // not asked for yet
     })

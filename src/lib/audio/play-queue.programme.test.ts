@@ -199,7 +199,7 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
 
 /** The element playing the imported file (the original side). AQU-2501
  *  (review 2, Nov 9): the original has two players taking turns — the one
- *  playing, and one made ready at the next line's piece — so the one playing,
+ *  playing, and one sought to the next line's piece — so the one playing,
  *  else the newest. */
 const sourceEl = (): FakeAudio | undefined => {
   const all = [...FakeAudio.instances].reverse().filter((a) => a.src === CLIP)

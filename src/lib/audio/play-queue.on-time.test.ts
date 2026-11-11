@@ -35,7 +35,6 @@ import { __resetMixerForTests } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { audioCacheGet, audioCacheGetRange } from "./bytes-cache"
 import { decodeWavFixture, wavFixtureBytes, type FixtureBuffer } from "./__fixtures__/wav-recording"
-import { __resetStartDelaysForTests } from "./player-start-delay"
 import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { playedProgramme } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
@@ -375,7 +374,6 @@ afterEach(() => {
   __resetMemoryClipsForTests()
   __resetMixerForTests()
   resetOutputContextForTests()
-  __resetStartDelaysForTests()
 })
 
 describe("each line's own take starts where the programme says, and the error never adds up (AQU-2501)", () => {
@@ -717,7 +715,7 @@ describe("takes that must stay on a player keep time too, and the clock survives
     const cutAt = ctx.currentTime
     await run(4.2)
     expect(heardAt("p3")! - cutAt).toBeCloseTo(PLAYER_START_SEC, 2)
-    // Line 4 as line 3's take ends: started early, on its moment (review 2, Nov 9).
+    // Line 4 as line 3's line ends on the clock: its start delay late, as line 3.
     expect(Math.abs(heardAt("p4")! - heardAt("p3")! - 2)).toBeLessThanOrEqual(0.005)
   })
 
@@ -1091,22 +1089,28 @@ function recLine(id: string, start: number, end: number, takeSec?: number): Cell
   } as unknown as CellData
 }
 /**
- * AQU-2501 (stage 2): the owner's accepted limit for the original under a
- * line — on a player, it may come in up to a tenth of a second after its take
- * where it has to jump (its player started early by a start delay still being
- * learned, until stage 3), and it never adds up from line to line. The takes
- * themselves are on their samples.
+ * AQU-2501: the owner's accepted limit for the original under a line — on a
+ * player, it may come in up to a tenth of a second after its take where it has
+ * to jump, and it never adds up from line to line. (Stage 3): it is started at
+ * its line's moment and sounds its own start delay later — never early, never
+ * waited for, never followed — so it is exactly one start delay late (this
+ * fake's 90 ms, within the tenth), never more. The takes are on their samples.
  */
 const ORIGINAL_MAY_TRAIL_MS = 100
 function expectOriginalsWithin(lateMs: (number | null)[]): void {
+  // One start delay of this fake's players, at most (with its spread, if any).
+  const bound = startJitterSec ? (PLAYER_START_SEC + startJitterSec) * 1000 + 5 : ORIGINAL_MAY_TRAIL_MS
   for (const ms of lateMs) {
     expect(ms).not.toBeNull()
-    expect(ms!).toBeGreaterThanOrEqual(-20)
-    expect(ms!).toBeLessThanOrEqual(ORIGINAL_MAY_TRAIL_MS)
+    expect(ms!).toBeGreaterThanOrEqual(-2) // never early
+    expect(ms!).toBeLessThanOrEqual(bound)
   }
-  // Nothing adds up: no line's original later than the first one's.
-  const first = lateMs.find((ms) => ms != null) ?? 0
-  for (const ms of lateMs) expect(ms!).toBeLessThanOrEqual(Math.max(first, 0) + 5)
+}
+/** The original against its take, at a line where it has to jump (stage 3). */
+function expectOriginalTrails(originalAt: number | null, takeAt: number): void {
+  expect(originalAt).not.toBeNull()
+  expect(originalAt! - takeAt).toBeGreaterThanOrEqual(-0.002)
+  expect(originalAt! - takeAt).toBeLessThanOrEqual(ORIGINAL_MAY_TRAIL_MS / 1000)
 }
 
 /** When the original was heard from each of these clip seconds (its line's window start). */
@@ -1128,9 +1132,8 @@ describe("review finding 3: lines only the original plays never add their latene
     await run(at[4] + 2.5)
     const zero = zeroAt()
     const lateMs = [2.5, 5, 7.5].map((clip, i) => Math.round((originalHeardAt(clip)! - zero - at[i + 1]) * 1000))
-    // (Review 2, Nov 9): each original's other player was started early for
-    // its moment: not 89, 185, 305 ms as they added up. (Stage 2: within the
-    // accepted tenth of a second, and never adding up.)
+    // Not 89, 185, 305 ms as they once added up: each original one start delay
+    // after its moment (stage 3), within the accepted tenth, never adding up.
     expectOriginalsWithin(lateMs)
     // Line 5's take: where the timeline draws it.
     const r5 = memStart("r5") ?? { when: heardAt("r5")!, offset: 0 }
@@ -1168,8 +1171,8 @@ describe("review finding 3 (cont.): an original a little behind the clock runs s
     // Started at Play, after the first gap and after the next — never where
     // line 3 touches line 2.
     expect(FakeAudio.starts.filter((x) => x.line === "clip").map((x) => +x.pos.toFixed(3))).toEqual([0, 2.5, +r4At.toFixed(3)])
-    // Nothing added: line 4's original, started early, within the accepted
-    // tenth of a second of its moment (stage 2).
+    // Nothing added: line 4's original within the accepted tenth of a second
+    // of its moment — its one start delay (stage 3).
     const late = originalHeardAt(r4At)! - zero - at[3]
     expectOriginalsWithin([Math.round(late * 1000)])
   })
@@ -1252,9 +1255,9 @@ describe("review finding 10: a take not on the device is downloaded once (AQU-25
   })
 })
 
-// ── Review 2 (on-time-fixes-findings.md, Nov 9): players started early ──────
+// ── Review 2 (on-time-fixes-findings.md, Nov 9): nothing waits for a player ──
 
-describe("review 2, findings 1, 4 and 5: every player the clock needs is started early for its moment, and nothing waits for one (AQU-2501)", () => {
+describe("review 2, findings 1, 4 and 5: nothing waits for a player — the takes on their samples, each original one start delay after its moment (AQU-2501; stage 3)", () => {
   /** Each line's take against where the timeline draws it, in ms (programme 0
    *  is when line 1 was first heard). */
   const takeLateMs = (cells: CellData[]) => {
@@ -1277,7 +1280,7 @@ describe("review 2, findings 1, 4 and 5: every player the clock needs is started
   // Finding 1: under an imported recording the take no longer waits for its
   // original (which put the original's start delay into the clock at every
   // line: 0, 88, 177, … 800 ms by line 10). The original's other player is
-  // made ready at the next line's piece and started early for it.
+  // sought to the next line's piece ahead, and started at its moment (stage 3).
   it("ten lines from memory under an original with gaps in the recording: every take where the timeline draws it, every original with it", async () => {
     const windows = Array.from({ length: 10 }, (_, i) => i * 2.5)
     const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
@@ -1334,8 +1337,8 @@ describe("review 2, findings 1, 4 and 5: every player the clock needs is started
   })
 
   // Finding 5: a line only the original plays loses nothing at either end:
-  // its player, started early, sounds on the moment, and one late beyond the
-  // tolerance all the same (a slow seek) is waited for, not cut at its end.
+  // its player sounds its start delay after its moment (stage 3), plays out
+  // its own window to its end, and one later still (a slow seek) is waited for.
   for (const seekSec of [0, 0.15]) {
     it(`lines only the original plays, with gaps (seeks taking ${seekSec * 1000} ms): each original is heard for its whole line, and the take after them is on its place`, async () => {
       seekDelaySec = seekSec
@@ -1758,7 +1761,7 @@ describe("review 2, finding 7: entering a line under an original, its take in me
     describe(atOnce ? "the play event at once (the fakes' old order)" : "the play event a task later (a browser's order)", () => {
       beforeEach(() => { playEventAtOnce = atOnce })
 
-      it("a seek into the middle of line 3 while line 2 plays: line 3's take from there, starting with its original", async () => {
+      it("a seek into the middle of line 3 while line 2 plays: line 3's take from there, its original within the tenth after it", async () => {
         const cells = four()
         startQueue(ctxFor(cells), 0)
         await settle()
@@ -1770,10 +1773,10 @@ describe("review 2, finding 7: entering a line under an original, its take in me
         const r3 = heardSince("r3", t0)
         expect(r3).toHaveLength(1)
         expect(r3[0].offset).toBeCloseTo(0.5, 2)
-        expect(Math.abs(r3[0].from - originalSince(5.5, t0)!)).toBeLessThanOrEqual(0.02)
+        expectOriginalTrails(originalSince(5.5, t0), r3[0].from)
       })
 
-      it("Next from line 2: line 3's take from its start, with its original", async () => {
+      it("Next from line 2: line 3's take from its start, its original within the tenth after it", async () => {
         const cells = four()
         startQueue(ctxFor(cells), 0)
         await settle()
@@ -1785,10 +1788,10 @@ describe("review 2, finding 7: entering a line under an original, its take in me
         const r3 = heardSince("r3", t0)
         expect(r3).toHaveLength(1)
         expect(r3[0].offset).toBeLessThan(0.01)
-        expect(Math.abs(r3[0].from - originalSince(5, t0)!)).toBeLessThanOrEqual(0.02)
+        expectOriginalTrails(originalSince(5, t0), r3[0].from)
       })
 
-      it("Previous from line 3: line 2's take from its start, with its original", async () => {
+      it("Previous from line 3: line 2's take from its start, its original within the tenth after it", async () => {
         const cells = four()
         startQueue(ctxFor(cells), 0)
         await settle()
@@ -1800,10 +1803,10 @@ describe("review 2, finding 7: entering a line under an original, its take in me
         const r2 = heardSince("r2", t0)
         expect(r2).toHaveLength(1)
         expect(r2[0].offset).toBeLessThan(0.01)
-        expect(Math.abs(r2[0].from - originalSince(2.5, t0)!)).toBeLessThanOrEqual(0.02)
+        expectOriginalTrails(originalSince(2.5, t0), r2[0].from)
       })
 
-      it("pause and resume mid line 2: its take carries on from its place, with its original", async () => {
+      it("pause and resume mid line 2: its take carries on from its place, its original within the tenth after it", async () => {
         const cells = four()
         startQueue(ctxFor(cells), 0)
         await settle()
@@ -1820,7 +1823,7 @@ describe("review 2, finding 7: entering a line under an original, its take in me
         expect(r2).toHaveLength(1)
         expect(r2[0].offset).toBeCloseTo(pausedAt - 2, 2)
         const orig = FakeAudio.starts.find((x) => x.line === "clip" && x.calledAt >= t0 - 1e-9)!
-        expect(Math.abs(r2[0].from - orig.heardAt)).toBeLessThanOrEqual(0.02)
+        expectOriginalTrails(orig.heardAt, r2[0].from)
       })
     })
   }

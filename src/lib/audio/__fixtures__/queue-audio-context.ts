@@ -9,14 +9,11 @@
 // RUNS, with the timers the suite uses — exactly with fake timers that fake
 // `performance`, in real time with real ones — plus whatever a test adds by
 // hand (`queueAudioClock.now`). Standing still, it hid everything the clock
-// does by itself: a line ended on the clock, a held player's patience, the
-// line-change wait, the next take handed over ahead. The suites' fake players
-// still move only when a test ticks them, and the programme's clock follows a
-// line's own take, or an original, that reads ahead of it or falls behind, so
-// a test that reads the playhead right after a tick reads it to within the
-// time that has passed. A player told to play holds the clock until it moves
-// (finding 2), so a test that wants the layers or the next take after a line
-// has opened ticks that line's player first. It has no buffer sources and no decoder, and it cannot
+// does by itself: a line ended on the clock, the hold's patience, the next
+// take handed over ahead. The suites' fake players move only when a test ticks
+// them, and (AQU-2501, stage 3) nothing follows a player: the programme's
+// clock is this one, so a test that ticks a line's player to a second of its
+// take moves this clock with it (`advanceQueueAudioClock`). It has no buffer sources and no decoder, and it cannot
 // take a player into the mixer, so nothing plays from memory and every player
 // plays straight to the output, as before (the memory suites have their own
 // context: play-queue.memory-clips.test.ts and the rest).
@@ -24,7 +21,6 @@
 import { afterEach, beforeEach, vi } from "vitest"
 import { __resetMixerForTests } from "../mixer"
 import { resetOutputContextForTests } from "../output-context"
-import { __resetStartDelaysForTests } from "../player-start-delay"
 
 /** The stand-in context's clock and state, for a test that moves them. */
 export const queueAudioClock: { now: number; state: AudioContextState } = { now: 100, state: "running" }
@@ -68,7 +64,6 @@ export function withQueueAudioContext(): void {
     queueAudioClock.now = 100
     queueAudioClock.state = "running"
     perfAt = performance.now()
-    __resetStartDelaysForTests() // (review 2, Nov 9): no test inherits another's start delays
     resetOutputContextForTests()
     __resetMixerForTests()
     vi.stubGlobal("AudioContext", QueueAudioContextStub)

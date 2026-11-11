@@ -35,7 +35,6 @@ import {
 import { __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests, EDGE_FADE_SEC } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
-import { __resetStartDelaysForTests } from "./player-start-delay"
 import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { playedProgramme } from "@/lib/timeline/programme"
 import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
@@ -423,7 +422,6 @@ afterEach(() => {
   __resetMemoryClipsForTests()
   __resetMixerForTests()
   resetOutputContextForTests()
-  __resetStartDelaysForTests()
 })
 
 // ── The hold ────────────────────────────────────────────────────────────────

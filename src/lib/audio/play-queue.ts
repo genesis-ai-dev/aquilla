@@ -7260,6 +7260,22 @@ export async function resumeQueue(): Promise<void> {
       }
       if (currentAudio !== original || progIndex < 0) return
     }
+    // AQU-2501 (review 2, Nov 9), finding 9: …and so is the line's own take's
+    // player, likewise (a cut take, a take over 60 s: always on a player).
+    // Played into the sleeping mixer it was silent and still, and the run sat
+    // "playing" with its playhead parked until a second tap woke the context.
+    const own = progMainEntry(slot.cellId)
+    const ownEl = own?.element
+    if (own && ownEl && !own.ahead && masterInSleepingMixer(ownEl)) {
+      const wait = mixerWakeWait(ownEl.currentSrc || ownEl.src)
+      if (wait) await wait
+      if (progIndex < 0 || progMainEntry(slot.cellId) !== own) return
+      if (masterInSleepingMixer(ownEl)) {
+        removeOverlayEntry(own)
+        void progPlaySlot(progIndex, progress.currentTime, true, progCuedExplicit)
+        return
+      }
+    }
     // Only the sides that still have audio left in this verse come back. Ask
     // the ELEMENTS, not the clock — an element's own position is the truth,
     // and a dub that has finished is already out of the pool.

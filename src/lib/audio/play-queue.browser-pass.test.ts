@@ -521,6 +521,33 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     })
   }
 
+  // AQU-2501 (review 2, Nov 9), finding 9: the same for a line's OWN take on
+  // a player (a cut take, one over 60 s): resumed into the sleeping mixer it
+  // was silent and still, and the run said "playing" with its playhead parked.
+  it("following the recordings, a line's own take on a player already in the mixer when the context falls asleep is made again where it was, straight to the output, and heard", async () => {
+    setQueueTimingMode("audioFirst")
+    ctx.state = "running"
+    // A 90 s take: on a player, never from memory.
+    startQueue(ctxFor([line("a", 0, 90, 90), line("b", 90, 92, 2)]), 0)
+    await waitOut()
+    const was = FakeAudio.instances.find((x) => x.src.startsWith("blob:") && !x.paused)!
+    expect(ctx.routed).toContain(was)
+    was.tick(5)
+    await settle()
+    pauseQueue()
+    await settle()
+    ctx.state = "suspended" // a phone call: it will not wake
+    void resumeQueue()
+    await waitOut()
+    expect(was.src).toBe("") // let go: a player once in the mixer cannot leave it
+    const now = FakeAudio.instances.filter((x) => x.src.startsWith("blob:") && !x.paused)
+    expect(now).toHaveLength(1)
+    expect(now[0].currentTime).toBeCloseTo(5, 2)
+    expect(ctx.routed).not.toContain(now[0])
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+    setQueueTimingMode("dubbing")
+  })
+
   it("following the source, the master made again keeps the clock: the playhead runs with it, and the next take fires off it", async () => {
     ctx.state = "running"
     startQueueAtTime(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 4, { play: false })

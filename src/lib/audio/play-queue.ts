@@ -2995,6 +2995,8 @@ interface HoldNeed {
   clock?: true
   /** Ask for it: fetched and decoded (after the line's own take, which comes first). */
   want?: () => void
+  /** The address it is read from: its progress is its patience (findings 2, 3). */
+  url?: string
 }
 
 interface ProgGate {
@@ -3026,6 +3028,10 @@ interface ProgGate {
   memoryTake?: { entry: OverlayEntry; plan: FirePlan; cell: CellData; target: { audioId: string; url: string }; into: number }
   /** The one "loading" rule: it says so after HOLD_SAYS_LOADING_MS. */
   loadingTimer?: ReturnType<typeof setTimeout> | null
+  /** When it began to wait (performance.now()), or was played again after a
+   *  Pause: each thing's patience is counted from here, or from its own last
+   *  progress (`patienceLeftMs`). */
+  since: number
   /** AQU-2204: a pause left before the take is waited out once it opens —
    *  never while it holds (`progArmLead`). */
   lead?: true
@@ -3136,6 +3142,7 @@ function progLeadEnd(lead: ProgLead): void {
     dueTarget: true,
     explicit: lead.explicit,
     needs: [],
+    since: performance.now(),
   }
   progGate = gate
   progCueTarget(slot, cell, target, 0, gate)
@@ -3246,7 +3253,10 @@ function progSaySkipped(cellId: string): void {
  */
 function progGateWaits(gate: ProgGate): void {
   if (progGate !== gate) return
-  if (gate.timer == null) gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS)
+  if (gate.timer == null) {
+    gate.since = performance.now()
+    gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS)
+  }
   if (gate.loadingTimer != null) clearTimeout(gate.loadingTimer)
   setState({ kind: "playing", ...progStateCell() })
   gate.loadingTimer = setTimeout(() => {
@@ -3281,6 +3291,7 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
     out.push({
       want: () => decodeAhead(plan, l.cell, ctx, l.startSec),
+      url: plan.url,
       cellId: l.cellId,
       // In memory, or memory cannot hold it after all (a player plays it).
       state: () => (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell) ? "ready" : "waiting"),
@@ -3290,22 +3301,27 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
   return out
 }
 
-/** A side outlasted the patience window: strike whatever is still pending and
- *  start what's ready (or advance past a fully dead verse). */
+/**
+ * The patience (stage 2 review, findings 2 and 3): each thing the gate waits
+ * for that has had HOLD_PATIENCE_MS without progress of ITS OWN since the hold
+ * began (`patienceLeftMs`) is moved past — its loads aborted, the person told
+ * which line — and what is ready starts (or the line is moved on from, by
+ * `progStartSides`). The rest wait on; the timer is aimed at the next one due.
+ */
 function progGateTimeout(gate: ProgGate): void {
   if (progGate !== gate) return
   gate.timer = null
-  // AQU-2501 (stage 2): the patience is HOLD_PATIENCE_MS with nothing arriving
-  // — a download still coming in, or another part landing, starts it again.
-  const quietMs = performance.now() - lastArrivalMs
-  if (quietMs < HOLD_PATIENCE_MS) {
-    gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS - quietMs)
-    return
+  let next = Infinity
+  /** Has the thing read from `url` (null: no load of its own) run out of patience? */
+  const spent = (url: string | null): boolean => {
+    const left = patienceLeftMs(gate.since, url)
+    if (left > 0) next = Math.min(next, left)
+    return left <= 0
   }
   // AQU-2501 (stage 2): the audio clock still asleep — nothing can be moved
   // past: the run is paused, and the person told that Play carries on.
   const clock = gate.needs.find((n) => n.clock)
-  if (clock && clock.state() === "waiting") {
+  if (clock && clock.state() === "waiting" && spent(null)) {
     gate.wantPlay = false
     if (gate.loadingTimer != null) clearTimeout(gate.loadingTimer)
     gate.loadingTimer = null
@@ -3313,35 +3329,49 @@ function progGateTimeout(gate: ProgGate): void {
     sayTapToHear()
     return
   }
+  // The line's own take, in memory to come.
   const m = gate.memoryTake
-  if (m) {
+  let takeSpent = false
+  if (m && spent(m.plan.url)) {
+    takeSpent = true
     gate.memoryTake = undefined
     removeOverlayEntry(m.entry)
+    abortLoadsOf(m.plan.url)
     gate.pending.add("target") // struck below, with the other sides
   }
+  // The takes on other tracks due here.
   for (const n of [...gate.needs]) {
-    if (n.state() !== "ready") {
-      n.skip()
-      progSaySkipped(n.cellId)
-    }
+    if (n.clock || n.state() === "ready" || !spent(n.url ?? null)) continue
+    gate.needs.splice(gate.needs.indexOf(n), 1)
+    n.skip()
+    abortLoadsOf(n.url)
+    progSaySkipped(n.cellId)
   }
-  gate.needs = []
   for (const side of [...gate.pending]) {
     if (side === "target") {
+      // Its take in memory waits by its own patience (above); one on a player
+      // has no load of ours to watch, and is counted from the hold.
+      if (gate.memoryTake || (!takeSpent && !spent(null))) continue
       const entry = progMainEntry(gate.cellId)
       if (entry) removeOverlayEntry(entry)
-    } else if (currentAudio) {
-      // FORTIFY: park a struck SOURCE out of contention — it sits cued at the
-      // verse top, and a later pause/resume would otherwise start it there
-      // while the dub is already mid-verse: the two sides audibly playing
-      // DIFFERENT parts of the verse, the exact misalignment the gate
-      // prevents. Seeking it past its window makes resume's "still has audio
-      // left" check correctly skip it; the next verse re-cues it fresh.
-      const slot = programme?.byCellId.get(gate.cellId)
-      if (slot?.sourceWindow) currentAudio.currentTime = slot.sourceWindow.end
+    } else {
+      // The original's player: its own reading is its progress (progCueSource).
+      if (!spent(currentAttachmentUrl)) continue
+      if (currentAudio) {
+        // FORTIFY: park a struck SOURCE out of contention — it sits cued at the
+        // verse top, and a later pause/resume would otherwise start it there
+        // while the dub is already mid-verse: the two sides audibly playing
+        // DIFFERENT parts of the verse, the exact misalignment the gate
+        // prevents. Seeking it past its window makes resume's "still has audio
+        // left" check correctly skip it; the next verse re-cues it fresh.
+        const slot = programme?.byCellId.get(gate.cellId)
+        if (slot?.sourceWindow) currentAudio.currentTime = slot.sourceWindow.end
+      }
     }
     progGateSideFailed(gate, side)
   }
+  if (progGate !== gate) return
+  if (Number.isFinite(next)) gate.timer = setTimeout(() => progGateTimeout(gate), next)
   progGateMaybeOpen(gate)
 }
 
@@ -4583,6 +4613,7 @@ async function progPlaySlot(
     // AQU-2501 (stage 2): the audio clock running, and the takes on other
     // tracks due here in memory — asked for once its own take is.
     needs: [progClockNeed(slot.cellId), ...progLayerNeeds(at, ctx)].filter((n): n is HoldNeed => n != null),
+    since: performance.now(),
     ...(leadAhead ? { lead: true as const } : {}),
   }
   if (dubDue) gate.pending.add("target")
@@ -5708,7 +5739,10 @@ function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext, dueSec?
   void decodeSoundAhead(clip.key, clipSourceFor(plan, clip, cell, ctx, dueSec), clip.spans, plan.startAtClipSec, {
     stopSec: plan.stopAtClipSec,
     // In memory now: aim the timer that hands it to the mixer on time.
-    onDecoded: () => { if (activeContext === ctx) memoryClipLanded() },
+    onDecoded: () => {
+      noteProgress(plan.url) // (stage 2 review, finding 2): it came
+      if (activeContext === ctx) memoryClipLanded()
+    },
   })
 }
 
@@ -5832,16 +5866,19 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
   if (!ctx.session.jwt) throw new Error("Sign in to play audio")
   const { frontier, swapped } = await playbackFrontier(parsed, ctx.projectId, cell.fileId, ctx.session, cell)
   const cached = await audioCacheGet(frontier.audioId, frontier.ext)
-  if (cached) return cached
-  const bytes = await fetchCellAudio({
+  if (cached) {
+    noteProgress(url)
+    return cached
+  }
+  const bytes = await withPatience(url, signal ?? fetchRun.signal, (own, onBytes) => fetchCellAudio({
     projectId: ctx.projectId,
     fileId: cell.fileId,
     audioId: frontier.audioId,
     ext: frontier.ext,
     getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
-    ...(signal ? { signal } : {}),
-    onBytes: noteArrival,
-  }).catch((e: unknown) => noteMissing(url, e))
+    signal: own,
+    onBytes,
+  })).catch((e: unknown) => noteMissing(url, e))
   // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
   if (!swapped) void audioCachePut(frontier.audioId, frontier.ext, bytes)
   return bytes
@@ -5860,12 +5897,15 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
   try {
     here = await audioCacheGetRange(parsed.audioId, parsed.ext, start, end)
   } catch { /* no cache to read: the network */ }
-  if (here) return here
+  if (here) {
+    noteProgress(url)
+    return here
+  }
   // (Stage 1 review, finding 13): answered whole once, and not kept on the
   // device: it is not read a range at a time from the network again.
   if (servedWhole.has(url)) throw new Error("audio fetch: this file is not served a range at a time")
   try {
-    const bytes = await fetchCellAudioRange({
+    const bytes = await withPatience(url, fetchRun.signal, (own, onBytes) => fetchCellAudioRange({
       projectId: ctx.projectId,
       fileId: cell.fileId,
       audioId: parsed.audioId,
@@ -5873,8 +5913,9 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
       getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
       start,
       end,
-      signal: fetchRun.signal,
-    })
+      signal: own,
+      onBytes,
+    }))
     return bytes.byteLength > 0 ? bytes : null
   } catch (e) {
     if (!(e instanceof WholeFileAnswer)) noteMissing(url, e)
@@ -5886,13 +5927,78 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
   }
 }
 
-/** AQU-2501 (stage 2): when anything the run fetches last arrived — bytes of
- *  a download, or a take landing in memory. A hold's patience is counted
- *  from it: what is still arriving is not given up on. */
-let lastArrivalMs = -Infinity
+// ── AQU-2501 (stage 2 review, findings 2 and 3): THE PATIENCE ─────────────
+// The patience for a thing is HOLD_PATIENCE_MS during which THAT thing made no
+// progress; progress of anything else does not reset it. Progress is known
+// for each kind of load by the address it reads (a take's clip):
+//   - a whole download, a range read (a window of a long WAV, or its header):
+//     its bytes arriving, and its last byte;
+//   - a read from the device's copy: it coming back;
+//   - a decode, which reports nothing: none — so its patience is counted from
+//     its bytes being complete (the load's last progress).
+// Two things follow from the one rule. A LOAD that runs out of patience is
+// aborted (`withPatience`): it frees its download slot, leaves nothing behind
+// (finding 1), and the next need asks again — so a connection that stalls
+// without failing can never starve every later take. And a HOLD moves past a
+// thing that has run out of patience since the hold began (`patienceLeftMs`),
+// aborting its loads.
 
-function noteArrival(): void {
-  lastArrivalMs = performance.now()
+/** When each address a run reads last made progress (performance.now()). */
+const progressAt = new Map<string, number>()
+
+function noteProgress(url: string): void {
+  progressAt.set(url, performance.now())
+}
+
+/** The patience a hold that began (or was played again) at `since` has left
+ *  for the thing read from `url` (null: a thing with no load of its own — the
+ *  audio clock, a take on a player — counted from `since`). ≤ 0: run out. */
+function patienceLeftMs(since: number, url: string | null): number {
+  const last = Math.max(since, url != null ? progressAt.get(url) ?? -Infinity : -Infinity)
+  return HOLD_PATIENCE_MS - (performance.now() - last)
+}
+
+/** The loads out, by the address they read. */
+const loadsOut = new Map<string, Set<AbortController>>()
+
+/**
+ * Run one network load of `url` with its own patience: aborted with the run
+ * (`run`), or once HOLD_PATIENCE_MS pass with no bytes of it arriving. Its
+ * bytes and its end are its progress.
+ */
+async function withPatience<T>(url: string, run: AbortSignal, go: (signal: AbortSignal, onBytes: () => void) => Promise<T>): Promise<T> {
+  const own = new AbortController()
+  const onRun = (): void => own.abort()
+  if (run.aborted) own.abort()
+  else run.addEventListener("abort", onRun)
+  let stall: ReturnType<typeof setTimeout> | null = null
+  const watch = (): void => {
+    if (stall != null) clearTimeout(stall)
+    stall = setTimeout(() => own.abort(), HOLD_PATIENCE_MS)
+  }
+  const out = loadsOut.get(url) ?? new Set<AbortController>()
+  out.add(own)
+  loadsOut.set(url, out)
+  watch()
+  try {
+    const got = await go(own.signal, () => {
+      noteProgress(url)
+      watch()
+    })
+    noteProgress(url) // complete: a decode's patience is counted from here
+    return got
+  } finally {
+    if (stall != null) clearTimeout(stall)
+    run.removeEventListener("abort", onRun)
+    out.delete(own)
+    if (out.size === 0 && loadsOut.get(url) === out) loadsOut.delete(url)
+  }
+}
+
+/** A hold gave up on what `url` holds: its loads are aborted, freeing their slots. */
+function abortLoadsOf(url: string | null | undefined): void {
+  if (url == null) return
+  for (const c of [...(loadsOut.get(url) ?? [])]) c.abort()
 }
 
 /** Files a range request was answered whole for (a 200): kept on the device. */
@@ -5932,7 +6038,6 @@ function abortFetches(): void {
 
 /** A clip just landed in memory: re-aim whichever timer schedules clips. */
 function memoryClipLanded(): void {
-  noteArrival() // AQU-2501 (stage 2)
   if (timingMode === "audioFirst") {
     // AQU-2501 (stage 2): what a hold waits for may be what landed.
     if (progGate) progGateRecheck(progGate)
@@ -6056,6 +6161,9 @@ function handMemoryToPlayer(entry: OverlayEntry): void {
  *  yet, or the audio clock asleep. Null: not held. */
 interface DubHold {
   plans: FirePlan[]
+  /** When it began to wait: each take's patience is counted from here, or from
+   *  its own last progress (`patienceLeftMs`, findings 2 and 3). */
+  since: number
   saidLoading: boolean
   loadingTimer: ReturnType<typeof setTimeout> | null
   patience: ReturnType<typeof setTimeout> | null
@@ -6088,7 +6196,7 @@ function dubHoldFor(plan: FirePlan): void {
     if (!dubHold.plans.some((p) => p.cellId === plan.cellId && p.audioId === plan.audioId)) dubHold.plans.push(plan)
     return
   }
-  const hold: DubHold = { plans: [plan], saidLoading: false, loadingTimer: null, patience: null, beat: null }
+  const hold: DubHold = { plans: [plan], since: performance.now(), saidLoading: false, loadingTimer: null, patience: null, beat: null }
   dubHold = hold
   clearDueTimer()
   // The master's own pause: everything over it pauses with it.
@@ -6101,25 +6209,37 @@ function dubHoldFor(plan: FirePlan): void {
     hold.saidLoading = true
     if (!externalDubs) setState({ kind: "loading", cellIndex: currentIndex, cellId: activeContext?.cells[currentIndex]?.id ?? plan.cellId })
   }, HOLD_SAYS_LOADING_MS)
+  // The one patience, per take (stage 2 review, findings 2 and 3): each one
+  // not ready is moved past once IT has made no progress for HOLD_PATIENCE_MS.
   const patience = (): void => {
     if (dubHold !== hold) return
-    const quietMs = performance.now() - lastArrivalMs
-    if (quietMs < HOLD_PATIENCE_MS) {
-      hold.patience = setTimeout(patience, HOLD_PATIENCE_MS - quietMs)
-      return
-    }
+    hold.patience = null
     // The clock still asleep: paused, and the person told Play carries on.
     if (!memoryPlaybackReady()) {
+      const left = patienceLeftMs(hold.since, null)
+      if (left > 0) {
+        hold.patience = setTimeout(patience, left)
+        return
+      }
       dubEndHold(false)
       sayTapToHear()
       return
     }
-    for (const p of hold.plans) {
+    let next = Infinity
+    for (const p of [...hold.plans]) {
       if (dubReady(p)) continue
+      const left = patienceLeftMs(hold.since, p.url)
+      if (left > 0) {
+        next = Math.min(next, left)
+        continue
+      }
+      hold.plans.splice(hold.plans.indexOf(p), 1)
       dubSkipped.add(overlayPieceKey(p.cellId, p.slot, p.audioId))
+      abortLoadsOf(p.url)
       progSaySkipped(p.cellId)
     }
-    dubEndHold(true)
+    if (hold.plans.every(dubReady)) dubEndHold(true)
+    else hold.patience = setTimeout(patience, next)
   }
   hold.patience = setTimeout(patience, HOLD_PATIENCE_MS)
   // The audio clock has no event of its own here: looked at on a beat.
@@ -7160,10 +7280,15 @@ function progCueSource(cell: CellData, atClipSec: number, gate: ProgGate): void 
       progGateSideReady(gate, "source")
       return
     }
+    // (Stage 2 review, finding 2): what it reads arriving is its progress —
+    // its patience is counted from its last bytes, not from anything else's.
+    const url = currentAttachmentUrl
+    const onProgress = () => { if (url) noteProgress(url) }
     const cleanup = () => {
       el.removeEventListener("canplay", onReady)
       el.removeEventListener("seeked", onReady)
       el.removeEventListener("error", onFail)
+      el.removeEventListener("progress", onProgress)
     }
     const onReady = () => {
       cleanup()
@@ -7176,6 +7301,7 @@ function progCueSource(cell: CellData, atClipSec: number, gate: ProgGate): void 
     el.addEventListener("canplay", onReady, { once: true })
     el.addEventListener("seeked", onReady, { once: true })
     el.addEventListener("error", onFail, { once: true })
+    el.addEventListener("progress", onProgress)
   })
 }
 
@@ -7989,7 +8115,7 @@ export function stopQueue(): void {
   dubLetGoHold()
   dubSkipped.clear()
   servedWhole.clear()
-  lastArrivalMs = -Infinity
+  progressAt.clear()
   progClearGate()
   progClearLead()
   progClearLayerTimer()

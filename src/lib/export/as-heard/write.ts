@@ -26,7 +26,7 @@ import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
-import { MAX_ENTRY_PART_BYTES, cutMiddle, safeNamePart, utf8Bytes, vendorNamePart } from "@/lib/export/safe-names"
+import { MAX_ENTRY_PART_BYTES, cutMiddle, safeNamePart, utf8Bytes } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 // AQU-2488 / AQU-2489 (Nov 9): what each file is called, typed and titled,
 // from the format module's own description of its format.
@@ -117,7 +117,7 @@ export interface ManifestRow {
   /** The file its sound is in; empty when it is in none (those rows go to
    *  not-exported.csv, never to manifest.csv). */
   file: string
-  /** Null for a line with no number (a hidden line, in the vendor's list). */
+  /** Null for a line with no number. */
   line: number | null
   reference: string | null
   character: string
@@ -134,9 +134,6 @@ export interface ManifestRow {
    *  shared with other lines); in not-exported.csv, why it is in no file. */
   note: string
   lineId: string
-  /** The line's own times in its source (its cue), when it has them. */
-  sourceStartSec?: number | null
-  sourceEndSec?: number | null
   /** AQU-2488 (second review, Nov 9): Clips only. The other lines whose
    *  sound is in this row's file (lines voiced together), by number. */
   alsoLines?: number[]
@@ -153,15 +150,6 @@ export interface SharedLineRow {
 
 /** AQU-2488 (second review, Nov 9): how manifest.csv is laid out. */
 export interface ManifestLayout {
-  /**
-   * The list a vendor's scripts read: By line with "Convert every recording
-   * to WAV" ticked. Nothing those scripts read changes meaning from what By
-   * line always wrote: `start`, `end`, `start_seconds` and `end_seconds` are
-   * the line's own cue, its seconds as stored; where the take plays as heard
-   * is in new columns after `cell_id` (`heard_start` …). Absent: `start` …
-   * are where it plays as heard, and the cue is in `source_start` … at the end.
-   */
-  vendor?: boolean
   /** The `track` column: when the files are in a folder per track (Clips: the
    *  folders the zip has). Absent: when more than one track is named. */
   trackColumn?: boolean
@@ -281,41 +269,23 @@ const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFi
  * take it is and whether it is approved. Real names, whatever the file names
  * had to become.
  *
- * AQU-2488 (review, Nov 9): A VENDOR READS THIS WITH SCRIPTS (LOTE's, By line
- * zips). So its first columns are exactly the ones By line always wrote, in
- * the same order, with the same names, and no byte-order mark:
+ * AQU-2488 (Sam, Nov 10): ONE LIST, ONE CLOCK. `start` and `end` are where
+ * the take plays, on the export's clock (the file it is in starts at 0:00),
+ * as a timecode and again in seconds:
  *
- *   file, [track — only when more than one track is in the export,] line,
- *   character, start, end, start_seconds, end_seconds, cell_id
+ *   file, [track — when the files are in a folder per track,] line,
+ *   character, start, end, start_seconds, end_seconds, cell_id, reference,
+ *   piece, take, approved, note, [also_lines — Clips only]
  *
- * and what is new comes after them: the line's reference, the piece of a cut
- * take, the take, whether it is approved, a note, and the line's own times in
- * its source (`source_start` …), which is what `start`/`end` used to carry
- * before they became where the take plays as heard. Every row names a file;
- * a recorded line that has none is in not-exported.csv instead.
+ * No byte-order mark. Every row names a file; a recorded line that has none
+ * is in not-exported.csv instead.
  */
 export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout = {}): string {
   const inFiles = rows.filter((r) => r.file !== "")
   const trackColumn = layout.trackColumn ?? new Set(inFiles.map((r) => r.track)).size > 1
-  const cue = (r: ManifestRow) => [
-    csvCell(timecode(r.sourceStartSec ?? null)),
-    csvCell(timecode(r.sourceEndSec ?? null)),
-    // As stored, as By line always wrote them.
-    csvCell(raw(r.sourceStartSec)),
-    csvCell(raw(r.sourceEndSec)),
-  ]
-  const heard = (r: ManifestRow) => [
-    csvCell(timecode(r.startSec)),
-    csvCell(timecode(r.endSec)),
-    csvCell(seconds(r.startSec)),
-    csvCell(seconds(r.endSec)),
-  ]
   const header = [
     "file", ...(trackColumn ? ["track"] : []), "line", "character", "start", "end", "start_seconds", "end_seconds", "cell_id",
-    ...(layout.vendor ? ["heard_start", "heard_end", "heard_start_seconds", "heard_end_seconds"] : []),
-    "reference", "piece", "take", "approved", "note",
-    ...(layout.vendor ? [] : ["source_start", "source_end", "source_start_seconds", "source_end_seconds"]),
-    ...(layout.alsoLines ? ["also_lines"] : []),
+    "reference", "piece", "take", "approved", "note", ...(layout.alsoLines ? ["also_lines"] : []),
   ].join(",")
   const body = inFiles.map((r) =>
     [
@@ -323,28 +293,21 @@ export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout
       ...(trackColumn ? [csvCell(r.track)] : []),
       csvCell(r.line),
       csvCell(r.character),
-      ...(layout.vendor ? cue(r) : heard(r)),
+      csvCell(timecode(r.startSec)),
+      csvCell(timecode(r.endSec)),
+      csvCell(seconds(r.startSec)),
+      csvCell(seconds(r.endSec)),
       csvCell(r.lineId),
-      ...(layout.vendor ? heard(r) : []),
       csvCell(r.reference),
       csvCell(r.piece),
       csvCell(r.take),
       csvCell(r.approved == null ? "" : r.approved ? "yes" : "no"),
       csvCell(r.note),
-      ...(layout.vendor ? [] : [
-        csvCell(timecode(r.sourceStartSec ?? null)),
-        csvCell(timecode(r.sourceEndSec ?? null)),
-        csvCell(seconds(r.sourceStartSec)),
-        csvCell(seconds(r.sourceEndSec)),
-      ]),
       ...(layout.alsoLines ? [csvCell((r.alsoLines ?? []).join(" "))] : []),
     ].join(","),
   )
   return [header, ...body].join("\n") + "\n"
 }
-
-/** A number as it is stored, as By line always wrote its seconds. */
-const raw = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? null : n)
 
 /**
  * AQU-2488 (second review, Nov 9): THE LINES VOICED TOGETHER WITH ANOTHER
@@ -394,13 +357,12 @@ export interface ClipFileRecord {
   /** Where it starts on the export's clock, in seconds. */
   startSec: number
   /** …and on the file's own clock: the export's 0:00 moved to where it sits
-   *  on the file (the same as `startSec` for a whole file). AQU-2488 (second
-   *  review, Nov 9): its broadcast stamp gives this place too, except in the
-   *  vendor's list (`stampSec`). */
+   *  on the file (the same as `startSec` for a whole file). Its broadcast
+   *  stamp gives this place. */
   timelineStartSec: number
   /** AQU-2488 (second review, Nov 9): where its broadcast-wave stamp places
-   *  it, in seconds; null when it carries none (an M4A, a recording copied
-   *  as a compressed file, or — in the vendor's list — a line with no times). */
+   *  it, in seconds (`timelineStartSec`); null when it carries none (an M4A,
+   *  or a recording copied as a compressed file). */
   stampSec: number | null
   /** How long it is, in seconds. */
   lengthSec: number
@@ -408,13 +370,10 @@ export interface ClipFileRecord {
    *  was saved in a compressed format (webm, mp3), which nothing here reads. */
   sampleRate: number | null
   channels: number | null
-  /** The line: its number among every line of the file, its id, its own
-   *  reference ("JHN 6:5"), and the piece of a cut take. */
+  /** The line: its number among every line of the file (as this file's name
+   *  and manifest.csv's `line` give it), its id, its own reference
+   *  ("JHN 6:5"), and the piece of a cut take. */
   lineNumber: number
-  /** AQU-2488 (second review, Nov 9): the line's number as this file's name
-   *  and manifest.csv's `line` give it: `lineNumber`, except in the vendor's
-   *  list, which does not count hidden lines. */
-  listLineNumber: number
   lineId: string
   reference: string | null
   piece: number | null
@@ -518,7 +477,7 @@ function rowsFor(
       file: clip.withheld || failed ? "" : fileOf(clip, i),
       line: clip.lineNumber || null,
       reference: referenceOf.get(clip.cellId) ?? null,
-      character: clip.original ? "" : (clip.character.listName ?? clip.character.name),
+      character: clip.original ? "" : clip.character.name,
       track: trackName(clip),
       piece: clip.piece ?? null,
       startSec: at.startSec,
@@ -756,17 +715,6 @@ export interface ClipOptions {
    *  starts with it: cut only from its middle, and only when a name would
    *  pass the length a disk allows (`fittedStem`). */
   title?: string
-  /**
-   * AQU-2488 (second review, Nov 9): the files and list a vendor's scripts
-   * read (By line with "Convert every recording to WAV" ticked), as By line
-   * always wrote them: no reference in a file's name (it never had one), and
-   * each WAV stamped where its take sits following the source, described by
-   * the list's name for its character ("(no character assigned) - line 4"),
-   * with no stamp for a line with no times. The list numbers its lines as
-   * By line did (`AsHeardArgs.numberShownLinesOnly`) and calls its
-   * characters as By line did (`AsHeardCharacter.listName`).
-   */
-  vendorList?: boolean
 }
 
 /** `…L0047p2_JHN_6_5_JESUS`: the line's number among every line of the file
@@ -779,71 +727,22 @@ export function clipFileStem(clip: AsHeardClip, reference: string | null, prefix
   return `${prefix}L${line}${piece}${ref}_${who}`
 }
 
-// ── The vendor's names ──────────────────────────────────────────────────────
-//
-// AQU-2488 (third review, Nov 10): WITH THE WAV BOX TICKED, BY LINE NAMES ITS
-// FILES AND FOLDERS AS IT ALWAYS DID (dev at 48cf9166a: `perLineFileName`,
-// `characterFileKey`, `trackFolderNames`), because the vendor's scripts may
-// match them against earlier deliveries. Every name part by the old rule
-// (`vendorNamePart`): plain Latin letters, digits, "_", "." and "-", the rest
-// "_" ("Sermón" → `Serm_n`, "موسى" → `unnamed`), a run of "_" kept, a dot at
-// the end kept. What still differs, only where dev's name could not be
-// unpacked on Windows: a folder named like a device ("Aux" → `_Aux`), and a
-// folder ending in a dot, which loses it.
-
-/** dev's `characterFileKey`: a line nobody cast, or a name that is only an
- *  id, is NO_CHARACTER. */
-export function vendorCharacterPart(name: string): string {
-  const readable = stripInternalIds(name)
-  return readable.trim() === "" ? NO_CHARACTER.name : vendorNamePart(readable)
-}
-
-/** `<file>_<lang>_L0047p2_JESUS`, as dev's `perLineFileName` named it: no
- *  reference, the character by the old rule. */
-export function vendorClipFileStem(clip: AsHeardClip, prefix = ""): string {
-  const line = String(clip.lineNumber).padStart(4, "0")
-  const piece = clip.piece != null ? `p${clip.piece}` : ""
-  return `${prefix}L${line}${piece}_${clip.original ? "ORIGINAL" : vendorCharacterPart(clip.character.name)}`
-}
-
-/** dev's `trackFolderNames`: each track's folder in the tracks' order, an
- *  all-id name "track", told apart blind to case with `_2`, `_3`. */
-function vendorTrackFolders(trackIds: readonly string[], nameOf: (trackId: string) => string): Map<string, string> {
-  const out = new Map<string, string>()
-  const used = new Set<string>()
-  for (const id of trackIds) {
-    const readable = stripInternalIds(nameOf(id))
-    const base = readable.trim() ? vendorNamePart(readable) : "track"
-    let name = base
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}_${n}`
-    used.add(name.toLowerCase())
-    out.set(id, name)
-  }
-  return out
-}
-
 export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOptions): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
   const store = new ClipStore(list.clips, ctx.io)
   const tick = progressOf(ctx, list.clips.length)
-  // AQU-2488 (third review, Nov 10): the vendor's names keep a dot before
-  // their extension, as By line always wrote them (`Peter_Jr..wav`).
-  const claim = uniqueEntryNames({ keepStemEnds: ctx.vendorList === true })
+  const claim = uniqueEntryNames()
   const entries: AsHeardEntry[] = []
   const fileOfClip = new Map<number, string>()
   const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
   // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when more than one track
   // has something in the export.
   const contributing = [...new Set(list.clips.filter((c) => !c.withheld).map((c) => c.trackId))]
-  let folders = new Map<string, string>()
+  const folders = new Map<string, string>()
   const trackName = trackNameOf(ctx)
   const files: ClipFileRecord[] = []
   const trackNameById = (trackId: string) => trackName(list.clips.find((c) => c.trackId === trackId)!)
-  if (contributing.length > 1 && ctx.vendorList) {
-    // In the tracks' own order, as dev named them.
-    const order = ctx.tracks.map((tr) => tr.id).filter((id) => contributing.includes(id))
-    folders = vendorTrackFolders([...order, ...contributing.filter((id) => !order.includes(id))], trackNameById)
-  } else if (contributing.length > 1) {
+  if (contributing.length > 1) {
     const claimFolder = uniqueEntryNames()
     for (const trackId of contributing) folders.set(trackId, claimFolder(fileNamePart(trackNameById(trackId), "track")))
   }
@@ -858,21 +757,16 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       tick()
       continue
     }
-    const stem = fittedStem(
-      ctx.vendorList ? vendorClipFileStem(clip, ctx.prefix) : clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix),
-      ctx.title,
-    )
+    const stem = fittedStem(clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix), ctx.title)
     const folder = folders.get(clip.trackId)
-    // Where its stamp places it: on the export's clock moved to the file's;
-    // in the vendor's list, where its take sits following the source, as By
-    // line always stamped it (none for a line with no times).
-    const placeSec = ctx.vendorList ? clip.sourcePlaceSec : Math.max(0, clip.startSec + list.originSec)
-    const stamp: BroadcastStamp | undefined = placeSec == null ? undefined : {
+    // Where its stamp places it: where it plays, on the export's clock moved
+    // to the file's.
+    const stamp: BroadcastStamp = {
       // A hyphen, not a dash: the field is Latin-1.
-      description: `${clip.original ? "ORIGINAL" : (clip.character.listName ?? clip.character.name)} - line ${clip.lineNumber}`,
+      description: `${clip.original ? "ORIGINAL" : clip.character.name} - line ${clip.lineNumber}`,
       originator: "Aquilla",
       originatorRef: clip.cellId,
-      timelineStartSeconds: Math.max(0, placeSec),
+      timelineStartSeconds: Math.max(0, clip.startSec + list.originSec),
     }
     let data: Blob | null = null
     let ext: string = audioFileType(format).extension
@@ -907,13 +801,12 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           // file's own rate (a stored WAV is not always 48 kHz).
           const wav = readWavFormat(cut)
           const rate = wav?.sampleRate ?? TARGET_RATE
-          const bext: BextInfo | null = stamp ? { ...stamp, timeReferenceSamples: stamp.timelineStartSeconds * rate } : null
-          const stamped = bext ? withBwfTimestamp(cut, bext) : cut
-          data = new Blob([stamped as BlobPart], { type: audioMimeForExt(stored.ext) })
+          const bext: BextInfo = { ...stamp, timeReferenceSamples: stamp.timelineStartSeconds * rate }
+          data = new Blob([withBwfTimestamp(cut, bext) as BlobPart], { type: audioMimeForExt(stored.ext) })
           ext = stored.ext
           shape = {
             sampleRate: wav?.sampleRate ?? null, channels: wav?.channels ?? null, lengthSec: clip.endSec - clip.startSec, copied: true,
-            stamped: bext != null && wav != null,
+            stamped: wav != null,
           }
         }
       }
@@ -938,7 +831,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
         )
         shape = {
           sampleRate: format.sampleRate, channels: format.channels, lengthSec: ready.samples / TARGET_RATE, copied: false,
-          stamped: stamp != null && format.container === "wav",
+          stamped: format.container === "wav",
         }
       }
     }
@@ -957,12 +850,11 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
         trackName: trackName(clip),
         startSec: clip.startSec,
         timelineStartSec: clip.startSec + list.originSec,
-        stampSec: shape?.stamped && stamp ? stamp.timelineStartSeconds : null,
+        stampSec: shape?.stamped ? stamp.timelineStartSeconds : null,
         lengthSec: shape?.lengthSec ?? clip.endSec - clip.startSec,
         sampleRate: shape?.sampleRate ?? null,
         channels: shape?.channels ?? null,
-        lineNumber: clip.everyLineNumber,
-        listLineNumber: clip.lineNumber,
+        lineNumber: clip.lineNumber,
         lineId: clip.cellId,
         reference: referenceOf.get(clip.cellId) ?? null,
         piece: clip.piece ?? null,

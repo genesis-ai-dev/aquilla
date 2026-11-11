@@ -106,34 +106,13 @@ export function safeNamePart(raw: string, opts: { separator?: string; fallback: 
 }
 
 /**
- * AQU-2488 (third review, Nov 10): A NAME PART BY BY LINE'S OLD RULE, for the
- * list a vendor's scripts read (By line with "Convert every recording to WAV"
- * ticked): dev's `characterKey` (48cf9166a, lib/export/audio-by-character),
- * exactly. Every run of anything but ASCII letters, digits, "_", "." and "-"
- * becomes one "_", and "_" is trimmed from the ends; nothing else changes (a
- * run of "_" stays, a dot at the end stays). Empty → `fallback`, as dev's
- * "unnamed".
- */
-export function vendorNamePart(name: string, fallback = "unnamed"): string {
-  return name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || fallback
-}
-
-export interface SafeEntryPathOptions {
-  maxPartBytes?: number
-  /** AQU-2488 (third review, Nov 10): a file's name ending in dots before its
-   *  extension keeps them (`Peter_Jr..wav`, as By line always named it): that
-   *  is no end of a name on any disk. Absent: they go. */
-  keepStemEnds?: boolean
-}
-
-/**
  * The last safety on a path the exports write into a zip, part by part: no
  * control or bidirectional-control characters, nothing a filesystem cannot
- * hold, no trailing dots or spaces, no Windows device name, and no part longer
- * than `MAX_ENTRY_PART_BYTES` (the extension kept).
+ * hold, no trailing dots or spaces, no Windows device name, no part that
+ * leaves the zip's folder (".."), and no part longer than
+ * `MAX_ENTRY_PART_BYTES` (the extension kept).
  */
-export function safeEntryPath(path: string, opts: SafeEntryPathOptions = {}): string {
-  const maxPartBytes = opts.maxPartBytes ?? MAX_ENTRY_PART_BYTES
+export function safeEntryPath(path: string, maxPartBytes = MAX_ENTRY_PART_BYTES): string {
   return path
     .normalize("NFC")
     .split("/")
@@ -143,8 +122,7 @@ export function safeEntryPath(path: string, opts: SafeEntryPathOptions = {}): st
       const dot = last ? part.lastIndexOf(".") : -1
       const ext = dot > 0 ? part.slice(dot) : ""
       const stem = dot > 0 ? part.slice(0, dot) : part
-      const cut = cutToBytes(stem, maxPartBytes - utf8Bytes(ext))
-      part = (opts.keepStemEnds && ext && cut === stem ? cut : cut.replace(/[. ]+$/, "")) + ext
+      part = cutToBytes(stem, maxPartBytes - utf8Bytes(ext)).replace(/[. ]+$/, "") + ext
       return unreserved(part || "_")
     })
     .join("/")

@@ -12,7 +12,7 @@
 // Archives or entries past 4 GB, or more than 65,535 entries, are written in
 // the ZIP64 form every current unzip tool reads.
 
-import { MAX_ENTRY_PART_BYTES, cutToBytes, entryKey, safeEntryPath, utf8Bytes, type SafeEntryPathOptions } from "@/lib/export/safe-names"
+import { MAX_ENTRY_PART_BYTES, cutToBytes, entryKey, safeEntryPath, utf8Bytes } from "@/lib/export/safe-names"
 
 export interface ZipStoreEntry {
   /** Path inside the archive, with `/` between folders. */
@@ -215,10 +215,10 @@ export async function zipStore(entries: readonly ZipStoreEntry[], opts: ZipStore
  * Windows. The second gets `_2` before its extension, still within the
  * length.
  */
-export function uniqueEntryNames(opts: Pick<SafeEntryPathOptions, "keepStemEnds"> = {}): (name: string) => string {
+export function uniqueEntryNames(): (name: string) => string {
   const used = new Set<string>()
   return (name) => {
-    const safe = safeEntryPath(name, opts)
+    const safe = safeEntryPath(name)
     let out = safe
     if (used.has(entryKey(out))) {
       const slash = safe.lastIndexOf("/")

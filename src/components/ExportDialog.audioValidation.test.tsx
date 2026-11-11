@@ -167,17 +167,16 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  // AQU-2488 (third review, Nov 10): the WAV box is By line's. Remembered
-  // ticked, it numbers By line's pills as its files are numbered (the hidden
-  // lines not counted), and leaves By character's and By chapter's alone:
-  // their lists count every line.
-  it("with the WAV box remembered ticked, By character's pills count every line, as its list does; By line's do not count the hidden one", async () => {
+  // AQU-2488 (Sam, Nov 10): the WAV box changes the file format only. Ticked
+  // or not, in every mode, a pill counts every line, hidden or not, as every
+  // list and file name does.
+  it("with the WAV box remembered ticked, every mode's pills count every line, the hidden one too", async () => {
     writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "audio", audioMode: "audio-by-character", lineAudioFormat: "wav" })
     const withHidden = [{ ...heardLine("h0", 0, 0), hidden: true } as CellData, heardLine("c1", 1, 1), heardLine("c2", 0, 2)]
     render(<ExportDialog {...BASE} audioCells={withHidden} onJumpToAudioLine={vi.fn()} />)
     expect(screen.getAllByTestId("export-audio-unvalidated-line").map((b) => b.textContent)).toEqual(["L3"])
     await chooseByLine()
-    expect(screen.getAllByTestId("export-audio-unvalidated-line").map((b) => b.textContent)).toEqual(["L2"])
+    expect(screen.getAllByTestId("export-audio-unvalidated-line").map((b) => b.textContent)).toEqual(["L3"])
   })
 
   it("names a line by its reference when it has one", () => {

@@ -753,12 +753,8 @@ export const importExport = defineNamespace({
     "importExport.dialog.lineAudioWav": "Convert every recording to WAV (16-bit, 48 kHz, mono)",
     // AQU-2488 (review, Nov 9): a trimmed, cut or levelled take is written as
     // WAV either way (an export contains what you hear).
-    // AQU-2488 (third review, Nov 10): …and ticked, the list keeps what By
-    // line always wrote for the broadcast vendor's scripts, which the box
-    // did not say.
     "importExport.dialog.lineAudioWavHint":
-      "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, or has its own volume or fades is written as WAV either way. " +
-      "Ticked, the list and each WAV's time stamp give each line's own cue time, and the lines are numbered as By line always numbered them; where each line plays as you hear it is in the list's heard_start and heard_end columns.",
+      "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, or has its own volume or fades is written as WAV either way.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -2744,11 +2740,7 @@ export const importExport = defineNamespace({
         description:
           "Hint under the convert-to-WAV checkbox on the Audio by line export: the WAV files are for " +
           "broadcast delivery, and leaving the box unchecked keeps each recording as it was saved, " +
-          "which can mean a compressed file or a lower sample rate. Its last sentence says that with " +
-          "the box ticked the list (manifest.csv) and each WAV's embedded time stamp give each line's " +
-          "own cue time from the subtitle file, lines are numbered the way the By line export always " +
-          "numbered them, and where a line is heard is in two other columns. Keep heard_start and " +
-          "heard_end exactly as written: they are column names in the file.",
+          "which can mean a compressed file or a lower sample rate.",
       },
       "importExport.dialog.chapterStitchPreview": {
         description:

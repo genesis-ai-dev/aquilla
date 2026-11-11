@@ -83,14 +83,12 @@ const base = {
   fetchBytes: async () => makeWav(),
 } satisfies Partial<ExportPerLineArgs>
 
-// AQU-2488 (review, Nov 9): By line's columns are the ones its vendor's
-// scripts read, first, in their old order and names; what is new comes after.
-// `track` is there only when more than one track is in the export.
+// AQU-2488 (Sam, Nov 10): one list, one clock: start and end are where the
+// take plays. `track` is there only when the files are in a folder per track.
 // AQU-2488 (second review, Nov 9): one row per file, the lines voiced
 // together with a file's line in its `also_lines` (and shared-lines.csv).
 const MANIFEST_HEADER =
-  "file,line,character,start,end,start_seconds,end_seconds,cell_id," +
-  "reference,piece,take,approved,note,source_start,source_end,source_start_seconds,source_end_seconds,also_lines"
+  "file,line,character,start,end,start_seconds,end_seconds,cell_id,reference,piece,take,approved,note,also_lines"
 const MANIFEST_HEADER_TRACKS = MANIFEST_HEADER.replace("file,line,", "file,track,line,")
 
 async function unzip(blob: Blob) {
@@ -219,18 +217,14 @@ describe("naming the files", () => {
 })
 
 describe("the manifest", () => {
-  // AQU-2488 (review, Nov 9): the columns By line always wrote, first, in
-  // their order and with their names; the new ones after. The times are now
-  // where the take plays as heard, and the line's own source times follow.
+  // AQU-2488 (Sam, Nov 10): the times are where the take plays.
   it("gives every file a row with both timecode and raw seconds", async () => {
     const result = await exportAudioPerLine({
       ...base, fileBase: "episode", cells: [withTake("c1", 61.5)], resolveName: () => "JESUS",
     })
     const { header, rows } = await (await unzip(result.blob)).manifest()
     expect(header).toBe(MANIFEST_HEADER)
-    expect(rows).toEqual([
-      "episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,00:01:01.500,00:01:02.500,61.5,62.5,",
-    ])
+    expect(rows).toEqual(["episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,"])
   })
 
   // AQU-2488 (review, Nov 9): no byte-order mark, as before: a script that
@@ -781,8 +775,6 @@ describe("where a take is placed in the export", () => {
     const result = await exportAudioPerLine({ ...base, cells: [take({ targetOffsetMs: 2500 })] })
     const { named } = await (await unzip(result.blob)).manifest()
     expect([named[0].start, named[0].end, named[0].start_seconds, named[0].end_seconds]).toEqual(["00:00:12.500", "00:00:13.500", "12.5", "13.5"])
-    // …and the line's own times in its source, which start and end used to be.
-    expect([named[0].source_start_seconds, named[0].source_end_seconds]).toEqual(["10", "14"])
     expect(await placedSeconds(result.blob)).toBeCloseTo(12.5, 3)
   })
 

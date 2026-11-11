@@ -23,7 +23,6 @@ import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
 import { fileTitlePart, type ClipFileRecord } from "./as-heard/write"
-import { vendorNamePart } from "./safe-names"
 import type { ExportFormat } from "./as-heard/encode"
 
 /**
@@ -93,36 +92,23 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
-  // AQU-2488 (second review, Nov 9): THE VENDOR'S BOX. "Convert every
-  // recording to WAV" is the broadcast deliverable LOTE's vendor asked for,
-  // read by their scripts, so with it ticked nothing those scripts read
-  // changes meaning from what By line always wrote: `start` … `end_seconds`
-  // are the line's own cue (where it plays as heard is in `heard_start` …),
-  // each WAV is stamped where its take sits following the source, lines are
-  // numbered with the hidden ones not counted, a line nobody cast is
-  // "(no character assigned)", and a file's name has no reference in it.
-  // AQU-2488 (third review, Nov 10): and every file's and folder's name is
-  // made by By line's old rule (lib/export/as-heard/write, "The vendor's
-  // names").
-  // Without the box, and in every other export, they are as heard.
-  const vendorList = args.format === "wav"
   // AQU-2488 (third review, Nov 10): the file's own name whole, so two
-  // episodes of a series are never given the same names (`fileTitlePart`);
-  // with the box ticked, by By line's old rule, as every name the vendor's
-  // files and folders carry (`vendorNamePart`).
-  const title = fileStem ? (vendorList ? vendorNamePart(fileStem) : fileTitlePart(fileStem)) : ""
+  // episodes of a series are never given the same names (`fileTitlePart`).
+  const title = fileStem ? fileTitlePart(fileStem) : ""
   const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
+  // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
+  // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
+  // time stamp are the same; only how each take is written differs.
   const exported = await exportAsHeard(
     {
       cells: args.cells, timing: args.timing, tracks,
       exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
-      characterOf: asHeardCharacterOf(args.settings, args.resolveName, { vendorList }),
-      numberShownLinesOnly: vendorList,
+      characterOf: asHeardCharacterOf(args.settings, args.resolveName),
       onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.audioFormat, onProgress: args.onProgress,
     },
-    { shape: "clips", as: vendorList ? "encoded" : "original", prefix, title, vendorList },
+    { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, title },
   )
   // On every exported track (AQU-2488, review, Nov 9).
   const untimed = unplacedRecordings(exported)

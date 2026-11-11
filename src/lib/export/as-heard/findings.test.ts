@@ -174,7 +174,7 @@ describe("dev-io 19: By line with original files, an MP3 take cut in three", () 
       expect(Number(wav.at(1).toFixed(2))).toBe([0.1, 0.3, 0.5][i])
     }
     const table = (await files.get("manifest.csv")!.text()).trim().split("\n").map((r) => r.split(","))
-    // Read by column name: the manifest keeps the vendor's column order and adds its own columns after it.
+    // Read by column name.
     const col = (name: string) => table[0].indexOf(name)
     // start_seconds and end_seconds: each piece its own.
     expect(table.slice(1).map((r) => [r[col("piece")], r[col("start_seconds")], r[col("end_seconds")]]))

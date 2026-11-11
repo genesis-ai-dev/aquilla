@@ -82,15 +82,6 @@ describe("finding 1: two episodes whose names share their first 60 bytes keep na
     for (const n of lines) expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
   })
 
-  it("with the WAV box ticked, a name too long for a disk is cut the same way, in dev's characters", async () => {
-    const series = `${"Sermón series that goes on and on ".repeat(7)}Part 2`
-    const lines = await byLine(series, "wav")
-    for (const n of lines) {
-      expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
-      expect(n).toMatch(/^Serm_n_series_[\w.-]+_Part_2_ar_L000[12]_NO_CHARACTER\.wav$/)
-    }
-  })
-
   it("the cut is on letter boundaries in any script", () => {
     const hindi = "यीशु मसीह ने कहा कि ".repeat(10).trim()
     const cut = cutMiddle(hindi, 80)
@@ -103,7 +94,7 @@ describe("finding 1: two episodes whose names share their first 60 bytes keep na
   })
 })
 
-describe("finding 6: with the WAV box ticked, the vendor's names are dev's, and every reason is true", () => {
+describe("finding 6: names keep their script and are safe to unpack, and every reason is true", () => {
   const unzipped = async (blob: Blob) => {
     const zip = await JSZip.loadAsync(await blob.arrayBuffer())
     const table = async (name: string) => {
@@ -134,19 +125,43 @@ describe("finding 6: with the WAV box ticked, the vendor's names are dev's, and 
     }
   })
 
-  it("only where dev's folder could not be unpacked on Windows does it differ: a device name, a dot at its end", async () => {
-    const tracks = [{ ...MAIN, name: "Aux" }, { id: "trk-v2", slot: "trk-v2", name: "Voices. 2.", layer: false }]
-    const cells = [withTake(withTake(timedLine("a", 1, 2), { ms: 1000 }), { ms: 1000, slot: "trk-v2" })]
-    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("a", "trk-v2")]: { sec: 1, level: 0.2 } })
-    const result = await exportAudioPerLine({
-      cells, settings: undefined, projectId: "p1", langCode: "ar", fileBase: "Ep. 3.", timing: "source", tracks, format: "wav",
-      fetchBytes: audio.fetchBytes, decode: audio.decode,
-    })
-    // dev: `Aux/Ep._3._ar_L0001_NO_CHARACTER.wav` and `Voices._2./…`.
-    expect((await unzipped(result.blob)).names.filter((n) => n.endsWith(".wav"))).toEqual([
-      "Voices._2/Ep._3._ar_L0001_NO_CHARACTER.wav",
-      "_Aux/Ep._3._ar_L0001_NO_CHARACTER.wav",
-    ])
+  // AQU-2488 (Sam, Nov 10): one naming rule, the WAV box ticked or not.
+  it("a folder named like a Windows device, a name ending in a dot, and one that would leave the zip's folder are made safe", async () => {
+    const tracks = [{ ...MAIN, name: "Aux" }, { id: "trk-v2", slot: "trk-v2", name: "Voices. 2.", layer: false }, { id: "trk-up", slot: "trk-up", name: "..", layer: false }]
+    const cells = [withTake(withTake(withTake(timedLine("a", 1, 2), { ms: 1000 }), { ms: 1000, slot: "trk-v2" }), { ms: 1000, slot: "trk-up" })]
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("a", "trk-v2")]: { sec: 1, level: 0.2 }, [rec("a", "trk-up")]: { sec: 1, level: 0.3 } })
+    for (const format of ["wav", "original"] as const) {
+      const result = await exportAudioPerLine({
+        cells, settings: undefined, projectId: "p1", langCode: "ar", fileBase: "Ep. 3.", timing: "source", tracks, format,
+        fetchBytes: audio.fetchBytes, decode: audio.decode,
+      })
+      expect((await unzipped(result.blob)).names.filter((n) => /\.(wav|webm)$/.test(n)).map((n) => n.replace(/\.webm$/, ".wav"))).toEqual([
+        "Voices._2/Ep._3_ar_L0001_NO_CHARACTER.wav",
+        "_Aux/Ep._3_ar_L0001_NO_CHARACTER.wav",
+        "track/Ep._3_ar_L0001_NO_CHARACTER.wav",
+      ])
+    }
+  })
+
+  it("an Arabic project's files and folders are named in Arabic, the WAV box ticked or not", async () => {
+    const tracks = [{ ...MAIN, name: "عربي" }, { id: "trk-2", slot: "trk-2", name: "صوت ٢", layer: false }]
+    const cells = [
+      withTake(withTake(timedLine("a", 1, 2), { ms: 1000 }), { ms: 1000, slot: "trk-2" }),
+      withTake(timedLine("b", 3, 4), { ms: 1000 }),
+    ]
+    const cast: Record<string, string> = { a: "موسى", b: "هارون" }
+    const audio = fakeAudio({ [rec("a")]: { sec: 1, level: 0.1 }, [rec("a", "trk-2")]: { sec: 1, level: 0.2 }, [rec("b")]: { sec: 1, level: 0.3 } })
+    for (const format of ["wav", "original"] as const) {
+      const result = await exportAudioPerLine({
+        cells, settings: undefined, resolveName: (cell) => cast[cell.id], projectId: "p1", langCode: "ar", fileBase: "متى ٥", timing: "source", tracks, format,
+        fetchBytes: audio.fetchBytes, decode: audio.decode,
+      })
+      expect((await unzipped(result.blob)).names.filter((n) => /\.(wav|webm)$/.test(n)).map((n) => n.replace(/\.webm$/, ".wav"))).toEqual([
+        "صوت_٢/متى_٥_ar_L0001_موسى.wav",
+        "عربي/متى_٥_ar_L0001_موسى.wav",
+        "عربي/متى_٥_ar_L0002_هارون.wav",
+      ])
+    }
   })
 
   it("(d) a line voiced together with another says in shared-lines.csv that it has no file of its own", async () => {

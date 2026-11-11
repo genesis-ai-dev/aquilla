@@ -1339,24 +1339,13 @@ export function ExportDialog({
   }, [audioLineCells, exportTiming, exportTracks, audioValidationRequirement])
   /** AQU-2073: those lines named for the note's pills — a line's reference
    *  ("JHN 6:5"), or "L3" the way the by-line export numbers its files. */
-  // AQU-2488 (second review, Nov 9): with "Convert every recording to WAV"
-  // ticked, By line numbers its files as it always did for its vendor, the
-  // hidden lines not counted; the window names a line the way its file is
-  // named either way.
-  // AQU-2488 (third review, Nov 10): …in By line only. The box is remembered
-  // when By character or By chapter is chosen, and their lists count every
-  // line, so there a pill is numbered as their manifest.csv numbers it.
-  const lineNumbering = useMemo(
-    () => ({ shownOnly: audioMode === "audio-by-line" && lineAudioFormat === "wav" }),
-    [audioMode, lineAudioFormat],
-  )
   const unvalidatedAudioPills = useMemo(() => {
     // AQU-2488: numbered over every line, hidden ones too, as the exported
     // files are — so the pill "L3" and the file "…_L0003_…" stay the same line
     // when another line is hidden.
-    const labels = audioLineLabels(audioLineCells, lineNumbering)
+    const labels = audioLineLabels(audioLineCells)
     return unvalidatedAudioLines.map((id) => ({ id, label: labels.get(id) ?? id }))
-  }, [audioLineCells, unvalidatedAudioLines, lineNumbering])
+  }, [audioLineCells, unvalidatedAudioLines])
   const [showAllUnvalidatedLines, setShowAllUnvalidatedLines] = useState(false)
   /**
    * AQU-2488 (review, Nov 9): WHY AN AUDIO EXPORT HAS NOTHING TO WRITE, the
@@ -1379,8 +1368,8 @@ export function ExportDialog({
    *  each line as its file and the pills name it ("JHN 6:5", "L3"). Nothing
    *  stands in for them, so the person knows which lines are silent. */
   const unreadableNote = (skipped: readonly { cellId: string }[]): string => {
-    const labels = audioLineLabels(audioLineCells, lineNumbering)
-    const named = [...new Set(skipped.map((s) => labels.get(s.cellId) ?? s.cellId))]
+    const labels = audioLineLabels(audioLineCells)
+    const named =[...new Set(skipped.map((s) => labels.get(s.cellId) ?? s.cellId))]
     const lines = named.length > 8 ? `${named.slice(0, 8).join(", ")}, …` : named.join(", ")
     return t("importExport.status.audioUnreadable", { count: skipped.length, lines })
   }

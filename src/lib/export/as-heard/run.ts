@@ -273,8 +273,8 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
     out.files = written.files
     // AQU-2488 (second review, Nov 9): the list describes the zip — a track
     // column when the files are in a folder per track — and has one row per
-    // file; in the vendor's list, what By line always wrote.
-    out.layout = { vendor: shape.vendorList === true, trackColumn: written.foldered === true, alsoLines: true }
+    // file.
+    out.layout = { trackColumn: written.foldered === true, alsoLines: true }
   }
   const everyRow = everyRecordedLine(out.rows, whole, args, measured.unreadable, { onePerFile: shape.shape === "clips" })
   out.rows = everyRow.rows
@@ -283,8 +283,7 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
 }
 
 /**
- * AQU-2488 (review, Nov 9): EVERY RECORDED LINE HAS A ROW, and every row its
- * line's own times in its source.
+ * AQU-2488 (review, Nov 9): EVERY RECORDED LINE HAS A ROW.
  *
  *   - A line whose sound is inside another line's clip (lines voiced
  *     together, a chapter recorded as one file: the list's "shared") gets a
@@ -306,7 +305,7 @@ function everyRecordedLine(
   const lineOf = new Map(whole.lines.map((l) => [l.cellId, l]))
   const takeName = (cellId: string, audioId: string) => cellById.get(cellId)?.attachments?.[audioId]?.label ?? audioId
   const base = (line: AsHeardLine, track: string, take: string, note: string): ManifestRow => ({
-    file: "", line: line.lineNumber || null, reference: line.reference, character: line.character.listName ?? line.character.name, track, piece: null,
+    file: "", line: line.lineNumber || null, reference: line.reference, character: line.character.name, track, piece: null,
     startSec: null, endSec: null, take, approved: null, note, lineId: line.cellId,
   })
   const shared: SharedLineRow[] = []
@@ -338,7 +337,7 @@ function everyRecordedLine(
       const approved = carrier.approved == null ? null : !(carrier.unapprovedCellIds ?? []).includes(line.cellId)
       out.push({
         ...row,
-        line: line.lineNumber || null, reference: line.reference, character: line.character.listName ?? line.character.name,
+        line: line.lineNumber || null, reference: line.reference, character: line.character.name,
         lineId: line.cellId, approved, alsoLines: undefined,
         note: row.file ? joinNotes(note, row.note) : row.note,
       })
@@ -369,13 +368,7 @@ function everyRecordedLine(
     const track = args.tracks.find((tr) => tr.slot === slot) ?? args.tracks[0]
     out.push(base(line, track?.name ?? "", takeName(u.cellId, u.audioId), NOT_EXPORTED.unreadable))
   }
-
-  // The line's own times in its source, beside where it plays as heard.
-  const withCue = out.map((r) => {
-    const cell = cellById.get(r.lineId)
-    return { ...r, sourceStartSec: cell?.startTime ?? null, sourceEndSec: cell?.endTime ?? null }
-  })
-  return { rows: withCue, shared }
+  return { rows: out, shared }
 }
 
 /** AQU-2488 (review, Nov 9): recordings on a line with no place on the

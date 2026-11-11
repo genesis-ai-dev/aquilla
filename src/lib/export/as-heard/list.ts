@@ -70,11 +70,6 @@ export interface AsHeardTrack {
 export interface AsHeardCharacter {
   key: string
   name: string
-  /** AQU-2488 (second review, Nov 9): what the list beside the audio, and a
-   *  WAV's stamp, call it, when that is not `name` (the vendor's list calls a
-   *  line nobody cast "(no character assigned)", as By line always did, while
-   *  its files say NO_CHARACTER). */
-  listName?: string
 }
 
 /** A line nobody cast. ONE word for it, in every file name and every list. */
@@ -113,28 +108,15 @@ export interface AsHeardArgs {
   /** Following the source: how long the file's clock runs (a film's length),
    *  when that is known. The whole-file export lasts at least this long. */
   clockLengthSec?: number | null
-  /** AQU-2488 (second review, Nov 9): number the lines as By line always did
-   *  before AQU-2488 — the hidden ones not counted — for the vendor's list
-   *  (`lineNumbersOf`). A hidden line then has the number 0 (none). Absent:
-   *  every line counts, hidden or not, so hiding a line renames nothing. */
-  numberShownLinesOnly?: boolean
 }
 
 export interface AsHeardClip {
   cellId: string
   /** The file the recording is stored under. */
   fileId: string
-  /** The line's number, as the files and the lists name it. */
+  /** The line's number among every line of the file, hidden or not, as the
+   *  files and the lists name it. */
   lineNumber: number
-  /** …and among every line of the file, hidden or not, whatever the list's
-   *  numbering (the same unless `numberShownLinesOnly`). */
-  everyLineNumber: number
-  /** AQU-2488 (second review, Nov 9): where the take's sound starts on the
-   *  file's own clock FOLLOWING THE SOURCE (its line's start, its own offset
-   *  and its head trim: `targetChipGeom`), whatever the export's timing —
-   *  where By line always stamped it. Null for a line with no times, and for
-   *  the original. */
-  sourcePlaceSec: number | null
   trackId: string
   slot: string
   /** The take (or the piece of a cut take) on its line. */
@@ -353,10 +335,9 @@ function levelOf(att: CodexCellAttachment | undefined): Pick<AsHeardClip, "gainD
 export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
   const tracks = args.tracks
   // Every line's number: its place among ALL the lines handed in, by start
-  // time, hidden or not — so hiding a line renumbers nothing; or, for the
-  // vendor's list, among the lines not hidden (lib/export/audio-line-labels).
-  const everyLine = lineNumbersOf(args.cells)
-  const numbers = args.numberShownLinesOnly ? lineNumbersOf(args.cells, { shownOnly: true }) : everyLine
+  // time, hidden or not — so hiding a line renumbers nothing
+  // (lib/export/audio-line-labels).
+  const numbers = lineNumbersOf(args.cells)
   const characterOf = args.characterOf ?? (() => NO_CHARACTER)
   const needed = args.approvalsNeeded ?? 1
   const asked = (cellId: string) => !args.lineIds || args.lineIds.has(cellId)
@@ -407,8 +388,6 @@ export function buildAsHeardList(args: AsHeardArgs): AsHeardList {
       cellId: raw.cell.id,
       fileId: raw.cell.fileId,
       lineNumber: numbers.get(raw.cell.id) ?? 0,
-      everyLineNumber: everyLine.get(raw.cell.id) ?? 0,
-      sourcePlaceSec: original ? null : (targetChipGeom(raw.cell, att)?.start ?? null),
       trackId: raw.track?.id ?? ORIGINAL_TRACK_ID,
       slot: raw.track?.slot ?? ORIGINAL_SLOT,
       audioId: raw.audioId,

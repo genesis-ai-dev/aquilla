@@ -66,8 +66,8 @@ export const NAME_PART_BYTES = 60
  * the Edge with Chip Ingram - Keeping Your Head - Part 1" and "… - Part 2")
  * got the same names for every file, and one episode's files replaced the
  * other's when both were unpacked into one folder, which is why the file's
- * name is in every entry. It is cut only where the whole entry would pass the
- * length a disk allows, and then from its middle (`fittedStem`).
+ * name is in every entry. It is cut only where an entry would pass the length
+ * a disk allows (`fitTitle`).
  */
 export function fileTitlePart(name: string, fallback = "unnamed"): string {
   return safeNamePart(stripInternalIds(name), { fallback })
@@ -77,17 +77,32 @@ export function fileTitlePart(name: string, fallback = "unnamed"): string {
 const EXTENSION_ROOM = 8
 
 /**
- * AQU-2488 (third review, Nov 10): an entry's name without its extension,
- * `stem`, which starts with the file's own name, `title`: as it is, unless it
- * would pass `MAX_ENTRY_PART_BYTES` with its extension, and then with `title`
- * cut from its middle so its start and its end survive, and nothing after it
- * (the language, the line, the character) is cut at all.
+ * AQU-2488 (fourth review, Nov 10): THE FILE'S OWN NAME, CUT ONCE FOR THE
+ * WHOLE EXPORT. `stems` are every entry's name without its extension, each
+ * starting with `title`. When the longest of them would pass
+ * `MAX_ENTRY_PART_BYTES` with its extension, `title` is cut from its middle
+ * (its start and its end survive) to the room that one leaves, and a short
+ * code made from the whole title follows the cut (`~3fa2c1`), so two long
+ * titles that differ anywhere, even in the part cut out, stay apart. The same
+ * cut for every entry: one export never names its file two ways. Nothing
+ * after the title (the language, the line, the character) is cut. Returns
+ * what each stem becomes.
  */
-export function fittedStem(stem: string, title: string | undefined): string {
+export function fitTitle(title: string | undefined, stems: readonly string[]): (stem: string) => string {
   const limit = MAX_ENTRY_PART_BYTES - EXTENSION_ROOM
-  if (!title || !stem.startsWith(title) || utf8Bytes(stem) <= limit) return stem
-  const rest = stem.slice(title.length)
-  return cutMiddle(title, Math.max(16, limit - utf8Bytes(rest))) + rest
+  const own = (stem: string) => Boolean(title) && stem.startsWith(title!)
+  const longest = stems.reduce((m, stem) => (own(stem) ? Math.max(m, utf8Bytes(stem.slice(title!.length))) : m), 0)
+  if (!title || utf8Bytes(title) + longest <= limit) return (stem) => stem
+  const code = `~${shortCode(title)}`
+  const cut = cutMiddle(title, Math.max(16, limit - longest - utf8Bytes(code))) + code
+  return (stem) => (own(stem) ? cut + stem.slice(title.length) : stem)
+}
+
+/** Six hex digits made from `s` (32-bit FNV-1a of its UTF-8 bytes). */
+function shortCode(s: string): string {
+  let h = 0x811c9dc5
+  for (const b of new TextEncoder().encode(s)) h = Math.imul(h ^ b, 0x01000193) >>> 0
+  return h.toString(16).padStart(8, "0").slice(0, 6)
 }
 
 function characterFilePart(name: string): string {
@@ -562,7 +577,7 @@ export interface StemOptions {
   suffix?: string
   /** AQU-2488 (third review, Nov 10): the file's own name, where `prefix`
    *  starts with it: cut only from its middle, and only when a name would
-   *  pass the length a disk allows (`fittedStem`). */
+   *  pass the length a disk allows (`fitTitle`, once for the export). */
   title?: string
 }
 
@@ -633,9 +648,12 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const fileOfClip = new Map<number, string>()
   const placeOfClip = new Map<number, { startSec: number; endSec: number }>()
   const notes = new FileNotes()
-  for (const stem of stemsOf(list, ctx, ctx.by)) {
+  const stems = stemsOf(list, ctx, ctx.by)
+  const stemName = (stem: Stem) => `${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}`
+  const fit = fitTitle(ctx.title, stems.map(stemName))
+  for (const stem of stems) {
     throwIfAborted(ctx.io.signal)
-    const name = claim(`${fittedStem(`${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}`, ctx.title)}.${audioFileType(format).extension}`)
+    const name = claim(`${fit(stemName(stem))}.${audioFileType(format).extension}`)
     const mine = new Set(stem.clips)
     // A stem whose every recording is withheld for want of approval is not
     // written at all (it would be a file of silence).
@@ -699,7 +717,7 @@ export interface ClipOptions {
   prefix?: string
   /** AQU-2488 (third review, Nov 10): the file's own name, where `prefix`
    *  starts with it: cut only from its middle, and only when a name would
-   *  pass the length a disk allows (`fittedStem`). */
+   *  pass the length a disk allows (`fitTitle`, once for the export). */
   title?: string
 }
 
@@ -733,6 +751,8 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
     for (const trackId of contributing) folders.set(trackId, claimFolder(fileNamePart(trackNameById(trackId), "track")))
   }
 
+  const stemOf = (clip: AsHeardClip) => clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix)
+  const fit = fitTitle(ctx.title, list.clips.filter((c) => !c.withheld).map(stemOf))
   const clipOrder = list.clips.map((_c, i) => i)
   const turnedDownClip = new Map<number, number>()
   const silencedClip = new Map<number, number>()
@@ -743,7 +763,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       tick()
       continue
     }
-    const stem = fittedStem(clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix), ctx.title)
+    const stem = fit(stemOf(clip))
     const folder = folders.get(clip.trackId)
     // Where its stamp places it: where it plays, on the export's clock moved
     // to the file's.

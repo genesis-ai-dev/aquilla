@@ -73,16 +73,52 @@ describe("finding 1: two episodes whose names share their first 60 bytes keep na
     expect(await byCharacter(PART_2)).toEqual(["Living_on_the_Edge_with_Chip_Ingram_-_Keeping_Your_Head_-_Part_2_ar_NO_CHARACTER.wav"])
   })
 
-  it("a name too long for a disk is cut from its middle: its start and its end survive, and nothing after it is cut", async () => {
+  it("a name too long for a disk is cut from its middle: its start and its end survive, a code follows, and nothing after it is cut", async () => {
     const series = `${"A very long series title that goes on and on ".repeat(6)}Session 3 of 12`
     const [name] = await byCharacter(series)
     expect(bytes(name)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
     expect(name.startsWith("A_very_long_series_title")).toBe(true)
-    expect(name.endsWith("Session_3_of_12_ar_NO_CHARACTER.wav")).toBe(true)
+    expect(name).toMatch(/Session_3_of_12~[0-9a-f]{6}_ar_NO_CHARACTER\.wav$/)
     const lines = await byLine(series, "wav")
-    expect(lines.map((n) => n.slice(n.indexOf("Session_3")))).toEqual(["Session_3_of_12_ar_L0001_NO_CHARACTER.wav", "Session_3_of_12_ar_L0002_NO_CHARACTER.wav"])
+    expect(lines.map((n) => n.slice(n.indexOf("Session_3")).replace(/~[0-9a-f]{6}/, "~code"))).toEqual([
+      "Session_3_of_12~code_ar_L0001_NO_CHARACTER.wav", "Session_3_of_12~code_ar_L0002_NO_CHARACTER.wav",
+    ])
     for (const n of lines) expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
   })
+
+  // AQU-2488 (fourth review, Nov 10, finding 2): the cut is made once for the
+  // export, and a code made from the whole title follows it.
+  const HINDI = (part: string) => `${"यह एक बहुत लंबी कहानी है जो चलती रहती है ".repeat(3)}भाग ${part} ${"और फिर कहानी आगे बढ़ती है ".repeat(2)}अंत`
+  const ENGLISH = (part: string) => `${"Living on the Edge with Chip Ingram - Keeping Your Head When Everything Around You Is Falling Apart - A Study ".repeat(1)}Session ${part} ${"of the Series on Hope in Hard Times ".repeat(2)}Part 12`
+  for (const [script, title, a, b] of [["English", ENGLISH, "03", "04"], ["Hindi", HINDI, "एक", "दो"]] as const) {
+    it(`two long ${script} titles that differ only where the cut falls keep names of their own, in every export kind`, async () => {
+      for (const names of [
+        (t: string) => byLine(t, "wav"), (t: string) => byLine(t, "original"), (t: string) => byCharacter(t),
+      ]) {
+        const one = await names(title(a))
+        const two = await names(title(b))
+        expect(two.filter((n) => one.includes(n))).toEqual([])
+        for (const n of [...one, ...two]) {
+          // Cut, and coded.
+          expect(n).toMatch(/~[0-9a-f]{6}_ar_/)
+          expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
+          expect(n.normalize("NFC")).toBe(n)
+        }
+      }
+    })
+
+    it(`a long ${script} title is cut the same way in every file of one export, whatever follows it`, async () => {
+      const { cells, audio } = episode()
+      const cast: Record<string, string> = { a: "A", b: "BARTHOLOMEW SON OF TALMAI" }
+      const result = await exportAudioPerLine({
+        cells, settings: undefined, resolveName: (cell) => cast[cell.id], projectId: "p1", langCode: "ar", fileBase: title(a), timing: "source",
+        tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode,
+      })
+      const names = (await entryNames(result.blob)).filter((n) => n.endsWith(".wav"))
+      expect(names).toHaveLength(2)
+      expect(new Set(names.map((n) => n.slice(0, n.indexOf("_ar_")))).size).toBe(1)
+    })
+  }
 
   it("the cut is on letter boundaries in any script", () => {
     const hindi = "यीशु मसीह ने कहा कि ".repeat(10).trim()

@@ -6988,7 +6988,8 @@ function dubbingMoveOn(before: readonly CellData[], cells: CellData[], from: num
     else applyAdvancePlan({ kind: "stop" }, now, dubbingWantPlay, ranOut)
     return
   }
-  const gone = "cellId" in state ? before.find((c) => c.id === state.cellId) : undefined
+  const goneId = "cellId" in state ? state.cellId : undefined
+  const gone = goneId ? before.find((c) => c.id === goneId) : undefined
   const plan: AdvancePlan = from < 0 ? { kind: "stop" } : planAdvance(cells, from - 1, currentAttachmentUrl, now, gone)
   applyAdvancePlan(plan, now, state.kind === "playing", ranOut)
 }

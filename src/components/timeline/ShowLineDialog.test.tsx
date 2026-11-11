@@ -185,7 +185,7 @@ describe("asked again", () => {
   })
 
   it("starts on the first choice when the one made is no longer offered", () => {
-    const plan = planShowLine({ cellId: "3", timing: "source", lines: stretched })
+    const plan = planShowLine({ cellId: "3", timing: "dubbing", lines: stretched })
     if (plan.kind === "show") throw new Error("no window")
     render(<ShowLineDialog plan={plan} name={nameOf("3")} nameOf={nameOf} changed initialChoice="withoutRoom" onShow={vi.fn()} onCancel={vi.fn()} />)
     expect(screen.getByTestId("show-line-choice-oldTime")).toHaveAttribute("data-selected", "true")

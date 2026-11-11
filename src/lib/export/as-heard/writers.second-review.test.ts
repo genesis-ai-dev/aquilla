@@ -142,9 +142,10 @@ describe("finding 5: a stem, a one-voice chapter file and a raised Clip are the 
     expect(stem[Math.round(1.5 * RATE)]).toBeLessThanOrEqual(heldTo(1.25))
     expect(stem.length).toBe(3 * RATE)
     // Every row in that stem says it was turned down, and from when.
+    // (AQU-2488, third review, Nov 10: and to when, here the stem's end.)
     const rows = (await zip.text("manifest.csv")).trim().split("\n").slice(1)
     expect(rows).toHaveLength(2)
-    for (const row of rows) expect(row).toMatch(/turned down from 00:00:00\.99\d on, where its sound would pass full scale/)
+    for (const row of rows) expect(row).toMatch(/turned down from 00:00:00\.99\d to 00:00:0\d\.\d{3}, where its sound would pass full scale/)
   })
 
   it("a By chapter file of one voice is its recordings; one of two voices is guarded as the Mix is", async () => {

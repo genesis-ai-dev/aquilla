@@ -9,7 +9,9 @@ import type { CellData } from "@/hooks/useCells"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
 import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { MAX_ENTRY_PART_BYTES, cutMiddle } from "@/lib/export/safe-names"
+import { quantisePcm16 } from "@/lib/audio/wav-encode"
 import { MAIN, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
+import { limitedNote } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 const bytes = (s: string) => new TextEncoder().encode(s).byteLength
@@ -162,5 +164,59 @@ describe("finding 6: with the WAV box ticked, the vendor's names are dev's, and 
     expect((await zip.table("shared-lines.csv"))!.map((r) => r.note)).toEqual([
       "recorded together with line 1: its sound is in this file and it has no file of its own",
     ])
+  })
+})
+
+/** A 16-bit mono WAV's samples, as stored. */
+async function pcm16(bytes: Uint8Array): Promise<Int16Array> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let at = 12
+  while (at + 8 <= bytes.byteLength) {
+    const id = String.fromCharCode(...bytes.subarray(at, at + 4))
+    const size = view.getUint32(at + 4, true)
+    if (id === "data") return new Int16Array(bytes.slice(at + 8, at + 8 + size).buffer)
+    at += 8 + size + (size % 2)
+  }
+  throw new Error("no data chunk")
+}
+
+describe("finding 5: a stem is turned down only around each moment it would pass full scale", () => {
+  const RATE = 48_000
+
+  it("the note names one stretch, two or three, or how many there were and the first", () => {
+    const at = (fromSec: number, toSec: number) => ({ fromSec, toSec })
+    expect(limitedNote({ first: [at(0.994, 2.5)], count: 1 })).toBe("turned down from 00:00:00.994 to 00:00:02.500, where its sound would pass full scale")
+    expect(limitedNote({ first: [at(1, 2), at(5, 6), at(9, 10)], count: 3 })).toBe(
+      "turned down from 00:00:01.000 to 00:00:02.000 and from 00:00:05.000 to 00:00:06.000 and from 00:00:09.000 to 00:00:10.000, where its sound would pass full scale",
+    )
+    expect(limitedNote({ first: [at(1, 2), at(5, 6), at(9, 10)], count: 12 })).toBe(
+      "turned down in 12 places where its sound would pass full scale, the first from 00:00:01.000 to 00:00:02.000",
+    )
+  })
+
+  it("a narrator at 0.95 for 10 s, overlapped by a short line twice: the rest of the stem is the recording, and its rows name both stretches", async () => {
+    const cells = [
+      withTake(timedLine("a", 0, 10), { ms: 10_000 }),
+      withTake(timedLine("b", 2, 2.05), { ms: 50 }),
+      withTake(timedLine("c", 7, 7.05), { ms: 50 }),
+    ]
+    const audio = fakeAudio({ [rec("a")]: { sec: 10, level: 0.95 }, [rec("b")]: { sec: 0.05, level: 0.3 }, [rec("c")]: { sec: 0.05, level: 0.3 } })
+    const result = await exportAudioByCharacter({
+      cells, settings: undefined, projectId: "p1", langCode: "en", fileBase: "ep", timing: "source", tracks: [MAIN],
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const stem = await pcm16(await zip.file("ep_en_NO_CHARACTER.wav")!.async("uint8array"))
+    const recorded = quantisePcm16(Math.fround(0.95))
+    // As recorded before the first overlap, between the two once let go, and
+    // after the second to the end: the reviewer's "two hours guard-ridden" is gone.
+    for (const sec of [1, 5, 6.5, 9.5, 9.999]) expect(stem[Math.round(sec * RATE)]).toBe(recorded)
+    // Turned down where the two sum past full scale.
+    expect(stem[Math.round(2.02 * RATE)]).toBeLessThan(recorded)
+    const rows = (await zip.file("manifest.csv")!.async("string")).trim().split("\n").slice(1)
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(row).toMatch(/"turned down from 00:00:01\.99\d to 00:00:0[2-4]\.\d{3} and from 00:00:06\.99\d to 00:00:0[7-9]\.\d{3}, where its sound would pass full scale"/)
+    }
   })
 })

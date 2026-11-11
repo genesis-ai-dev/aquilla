@@ -113,6 +113,14 @@ function abortReason(signal: AbortSignal): unknown {
   return (signal.reason as unknown) ?? new DOMException("Aborted", "AbortError")
 }
 
+/** AQU-2488 (third review, Nov 10): where a file was turned down. */
+export interface LimitedStretches {
+  /** The first stretches, in seconds of the file, in order. */
+  first: { fromSec: number; toSec: number }[]
+  /** How many stretches in all. */
+  count: number
+}
+
 export interface EncodeArgs {
   format: AudioFileFormat
   /** Where the file sits on the export's clock. WAV only: an M4A gets none. */
@@ -124,11 +132,15 @@ export interface EncodeArgs {
    *  is unless its own sound would pass full scale: up to 6 ms before the
    *  first sample that would, it is handed on bit for bit; from there the
    *  guard works as for `true`. A stem, a one-voice chapter file and a raised
-   *  Clip are guarded this way; a Mix, as Play is, always. */
+   *  Clip are guarded this way; a Mix, as Play is, always. AQU-2488 (third
+   *  review, Nov 10): and once the gain is back at 1 after each such moment,
+   *  the file is handed on bit for bit again (./peak-guard, `armAbove`). */
   limit?: boolean | "over-full-scale"
-  /** Told where the guard first turned the file down, in seconds from its
-   *  start, when it did. */
-  onLimited?: (fromSec: number) => void
+  /** Told where the guard turned the file down, in seconds from its start,
+   *  when it did. AQU-2488 (third review, Nov 10): each stretch it turned
+   *  down, from where to where (the first few, and how many in all), now
+   *  that a guard working only above full scale lets go after each one. */
+  onLimited?: (limited: LimitedStretches) => void
   /** AQU-2488 / AQU-2489 (Nov 9): the file's own name, as the person sees
    *  it, for a format that can carry a title (an MP3's ID3 tag). */
   title?: string
@@ -172,7 +184,12 @@ export async function encodeAudioFile(
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
     const result = await encoder.close()
-    if (guard?.firstLowered != null) args.onLimited?.(guard.firstLowered / TARGET_RATE)
+    if (guard && guard.stretchCount > 0) {
+      args.onLimited?.({
+        first: guard.stretches.map((st) => ({ fromSec: st.from / TARGET_RATE, toSec: st.to / TARGET_RATE })),
+        count: guard.stretchCount,
+      })
+    }
     if (result.silencedSamples > 0) args.onSilenced?.(result.silencedSamples)
   } catch (err) {
     encoder.abort()

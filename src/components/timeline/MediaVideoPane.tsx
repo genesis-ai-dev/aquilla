@@ -94,10 +94,12 @@ import { useT } from "@/lib/i18n/I18nProvider"
 /** `HAVE_FUTURE_DATA` — enough decoded to start and keep going for a moment.
  *  The same bar the play queue's cue gate uses for its audio elements. */
 const VIDEO_READY_STATE = 3
-/** How long to wait for the picture before starting it anyway. Long enough for
- *  an ordinary seek into an unbuffered range over a slow link, short enough
- *  that a stream which will never report ready is not a dead button. */
-const VIDEO_READY_TIMEOUT_MS = HOLD_PATIENCE_MS
+// How long to wait for the picture before starting it anyway: the playback's
+// one patience, HOLD_PATIENCE_MS (6 s). AQU-2501 (stage 2 review, finding 11,
+// decided): ONE patience number — the film's own readiness wait is the same
+// 6 s as every hold's, not a separate 4 s. Long enough for an ordinary seek
+// into an unbuffered range over a slow link; a stream that never reports
+// ready is then asked to play anyway.
 
 /** The stall watchdog's grace, its ladder and its arithmetic all live in
  *  `./video-stall`; only the sampling interval is needed here. */
@@ -473,7 +475,7 @@ export function MediaVideoPane({
       video.addEventListener("error", onUnplayable)
       // Patience, not a promise. A stream that never says it is ready still
       // gets asked to play; `requestPlay`'s own retry then owns the outcome.
-      timer = window.setTimeout(() => settle(true), VIDEO_READY_TIMEOUT_MS)
+      timer = window.setTimeout(() => settle(true), HOLD_PATIENCE_MS)
       pendingPlayRef.current = abandon
     },
     [requestPlay, cancelPendingPlay],

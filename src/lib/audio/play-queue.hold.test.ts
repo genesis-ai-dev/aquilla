@@ -976,6 +976,49 @@ describe("a headphone or media-key Pause and Play are the person's Pause and Pla
     expect(handlers.get("play")).toBeNull()
     expect(handlers.get("pause")).toBeNull()
   })
+
+  it("the media keys after a run ends (stage 2 review, finding 7): let go, and nothing is left that plays the original on alone past the last line", async () => {
+    const handlers = new Map<string, (() => void) | null>()
+    const session = { playbackState: "none", setActionHandler: (a: string, h: (() => void) | null) => handlers.set(a, h) }
+    vi.stubGlobal("navigator", { ...navigator, mediaSession: session })
+    startQueue(ctxFor([under("r1", 0, 2), under("r2", 2, 4)]), 0)
+    await settle()
+    await run(0.5)
+    expect(kind()).toBe("playing")
+    const pressedPlay = handlers.get("play")!
+    while (kind() !== "idle" && ctx.currentTime - 100 < 20) await run(0.05)
+    expect(kind()).toBe("idle")
+    expect(handlers.get("play")).toBeNull()
+    expect(handlers.get("pause")).toBeNull()
+    // A key the browser still sends to the old handler does nothing; and the
+    // original's player is let go, so the browser has nothing of it to resume.
+    pressedPlay()
+    await settle()
+    await run(0.5)
+    expect(kind()).toBe("idle")
+    expect(FakeAudio.instances.filter((a) => a.line === "f1" && !a.paused)).toEqual([])
+    expect(FakeAudio.instances.filter((a) => a.src !== "" && lineOf(a.src) === "f1")).toEqual([])
+  })
+
+  it("the browser is told whether the run plays: playing — a hold too — then paused, then nothing once it is over", async () => {
+    const handlers = new Map<string, (() => void) | null>()
+    const session = { playbackState: "none" as string, setActionHandler: (a: string, h: (() => void) | null) => handlers.set(a, h) }
+    vi.stubGlobal("navigator", { ...navigator, mediaSession: session })
+    net.never.add("b")
+    startQueue(ctxFor([line("a"), line("b")]), 0)
+    await settle()
+    await run(0.5)
+    expect(session.playbackState).toBe("playing")
+    while (cell() !== "b") await run(0.01)
+    await run(HOLD_SAYS_LOADING_MS / 1000 + 0.1)
+    expect(kind()).toBe("loading")
+    expect(session.playbackState).toBe("playing") // held: the person means it to play
+    handlers.get("pause")!()
+    await settle()
+    expect(session.playbackState).toBe("paused")
+    stopQueue()
+    expect(session.playbackState).toBe("none")
+  })
 })
 
 // ── Following the source ────────────────────────────────────────────────────

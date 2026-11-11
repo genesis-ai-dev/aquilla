@@ -725,9 +725,11 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
 
 export interface ClipOptions {
   /** "original" copies a recording as it was saved WHEN that is what plays —
-   *  whole, at its recorded level. Anything trimmed, cut or with its own
-   *  volume or fades is written in the export's format either way: an export
-   *  contains what you hear. "encoded" writes every clip in that format. */
+   *  whole, at its recorded level, and (AQU-2488, fifth review, Nov 10) not
+   *  passing full scale or damaged. Anything else is written in the export's
+   *  format either way: an export contains what you hear. "encoded" writes
+   *  every clip in that format. Either way every take is decoded and
+   *  measured, so the list is the same. */
   as: "original" | "encoded"
   /** Written before each file's name (the file and the language). */
   prefix?: string
@@ -745,7 +747,7 @@ export function clipFileStem(clip: AsHeardClip, reference: string | null, prefix
 
 export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOptions): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
-  const store = new ClipStore(list.clips, ctx.io)
+  const store = new ClipStore(list.clips, ctx.io, { keepStoredBytes: ctx.as === "original" })
   const tick = progressOf(ctx, list.clips.length)
   const claim = uniqueEntryNames()
   const entries: AsHeardEntry[] = []
@@ -788,27 +790,26 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
       }
       let data: Blob | null = null
       let ext: string = audioFileType(format).extension
-      /** What the file is, for `files`: its rate and channels, how long, and
-       *  whether it carries a stamp. */
-      let shape: { sampleRate: number | null; channels: number | null; lengthSec: number; copied: boolean; stamped: boolean } | null = null
-      const whole = clip.window.start <= 0 && clip.openEnd
+      /** What the file is, for `files`: its rate and channels, and whether it
+       *  is the recording as saved, and carries a stamp. */
+      let shape: { sampleRate: number | null; channels: number | null; copied: boolean; stamped: boolean } | null = null
       store.fetchAhead(upcomingOf(clipOrder, i))
-      // Copied as stored only when that can be what plays: the whole
-      // recording, or a WAV (which is cut by byte range). A piece whose
-      // recording was already decoded for the piece before it is not fetched
-      // a second time.
-      const copyable = whole || store.storedExt(i) === "wav"
-      // AQU-2488 (second review, Nov 9): …and never for a piece whose recording
-      // has already failed (its one fetch did): it is listed as unreadable, as
-      // the pieces before it were, and nothing of it is in the zip.
-      if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i) && store.wasRead(i)) {
-        let stored: { bytes: Uint8Array; ext: string } | null = null
-        try {
-          stored = await store.storedBytes(i)
-        } catch (err) {
-          throwIfAborted(ctx.io.signal)
-          store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: `audio failed: ${err instanceof Error ? err.message : String(err)}` })
-        }
+      // AQU-2488 (fifth review, Nov 10): EVERY TAKE IS MEASURED THE SAME WAY,
+      // the WAV box ticked or not: decoded and cut to what plays. So its end
+      // in the list is its decoded length (what Play plays, not the length
+      // stored for it), its notes are the same, and one that cannot be
+      // decoded is listed as unreadable either way. Only the bytes differ.
+      const ready = await store.get(i)
+      if (ready) {
+        // Copied as it was saved only when that is the file it would be in
+        // another format: the whole recording, or a WAV (cut by byte range),
+        // at its recorded level, nothing over full scale and nothing damaged.
+        // Anything else is written in the export's format either way.
+        const whole = clip.window.start <= 0 && clip.openEnd
+        const copy = ctx.as === "original" && !hasClipLevel(clip) && (whole || store.storedExt(i) === "wav")
+          && ready.peak <= 1 && ready.damage.length === 0
+        // Kept by the store since it was decoded (`keepStoredBytes`).
+        const stored = copy ? await store.storedBytes(i) : null
         if (stored && stored.bytes.length > 0) {
           // A PCM WAV is cut to what plays by byte range, in its own format.
           const cut = whole
@@ -822,34 +823,24 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
             const bext: BextInfo = { ...stamp, timeReferenceSamples: stamp.timelineStartSeconds * rate }
             data = new Blob([withBwfTimestamp(cut, bext) as BlobPart], { type: audioMimeForExt(stored.ext) })
             ext = stored.ext
-            shape = {
-              sampleRate: wav?.sampleRate ?? null, channels: wav?.channels ?? null, lengthSec: clip.endSec - clip.startSec, copied: true,
-              stamped: wav != null,
-            }
+            shape = { sampleRate: wav?.sampleRate ?? null, channels: wav?.channels ?? null, copied: true, stamped: wav != null }
           }
         }
-      }
-      if (!data && store.wasRead(i)) {
-        // Decoded, cut to what plays, at its volume and fades, and written in
-        // the export's format: the time stamp for a WAV, none for an M4A.
-        const ready = await store.get(i)
-        if (ready) {
-          // AQU-2488 (Sam, Nov 10): a take of one voice, as it plays: turned
-          // down whole only if it would pass full scale (a raised take); its
-          // row says by how much.
+        if (!data) {
+          // Written in the export's format, as it plays: the time stamp for a
+          // WAV, none for an M4A. AQU-2488 (Sam, Nov 10): a take of one voice,
+          // turned down whole only if it would pass full scale (a raised take);
+          // its row says by how much.
           data = await encodeAudioFile(
             {
-              format, stamp, level: "fit", signal: ctx.io.signal, codecs: ctx.codecs,
-            // Its loudest moment on the list's clock, where the take plays.
-            onTurnedDown: (db, at) => turnedDownClip.set(i, { db, at: clip.startSec + at }),
-              title: stem, onSilenced: (n) => silencedClip.set(i, n),
+              format, stamp, level: "fit", signal: ctx.io.signal, codecs: ctx.codecs, title: stem,
+              // Its loudest moment on the list's clock, where the take plays.
+              onTurnedDown: (db, at) => turnedDownClip.set(i, { db, at: clip.startSec + at }),
+              onSilenced: (n) => silencedClip.set(i, n),
             },
             (write) => streamClip(ready, write, ctx.io.signal),
           )
-          shape = {
-            sampleRate: format.sampleRate, channels: format.channels, lengthSec: ready.samples / TARGET_RATE, copied: false,
-            stamped: format.container === "wav",
-          }
+          shape = { sampleRate: format.sampleRate, channels: format.channels, copied: false, stamped: format.container === "wav" }
         }
       }
       store.drop(i)
@@ -868,7 +859,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           startSec: clip.startSec,
           timelineStartSec: clip.startSec + list.originSec,
           stampSec: shape?.stamped ? stamp.timelineStartSeconds : null,
-          lengthSec: shape?.lengthSec ?? clip.endSec - clip.startSec,
+          lengthSec: (store.soundSamples(i) ?? 0) / TARGET_RATE,
           sampleRate: shape?.sampleRate ?? null,
           channels: shape?.channels ?? null,
           lineNumber: clip.lineNumber,
@@ -879,8 +870,6 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           take: clip.original ? "" : (clip.label ?? clip.audioId),
           copied: shape?.copied ?? false,
         })
-      } else if (store.wasRead(i)) {
-        store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: "empty audio clip" })
       }
       tick(i)
     }

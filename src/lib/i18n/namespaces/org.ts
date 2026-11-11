@@ -147,7 +147,7 @@ export const org = defineNamespace({
     // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
     "org.egress.options.audioWav": "Convert every clip to WAV (16-bit, 48 kHz, mono)",
     "org.egress.options.audioWavDescription":
-      "For broadcast delivery. Off, a clip that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, or has its own volume or fades is written as WAV either way.",
+      "For broadcast delivery. Off, a clip that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
     "org.egress.options.useCache": "Reuse cached exports for unchanged projects",
     "org.egress.options.empty":
       "These options would export nothing — pick a language lane, an audio mode, or source documents.",
@@ -1952,7 +1952,9 @@ export const org = defineNamespace({
         description:
           "Help text under the convert-to-WAV checkbox in Data egress: the WAV files are for broadcast " +
           "delivery, and leaving the box unchecked keeps each clip as it was saved, which can mean a " +
-          "compressed file or a lower sample rate.",
+          "compressed file or a lower sample rate, unless the clip is changed in the export anyway " +
+          "(trimmed, cut, its own volume or fades, turned down so it does not pass full volume, or " +
+          "damaged samples silenced).",
       },
       "org.egress.results.projectStatus": {
         description: "Live export progress line for one project in a multi-project organization export.",

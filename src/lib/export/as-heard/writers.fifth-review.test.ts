@@ -255,3 +255,66 @@ describe("finding 5: an export made again names every file as before", () => {
     })
   }
 })
+
+describe("finding 6: the WAV box ticked or not, the lists are made from the same measurements; only the bytes differ", () => {
+  // One line of each kind the reviewer measured, and one plain one.
+  const cells = [
+    withTake(timedLine("plain", 0, 1), { ms: 1000 }),
+    // Stored as 2 s; it decodes to 2.3 s, which is what Play plays.
+    withTake(timedLine("long", 2, 4), { ms: 2000 }),
+    withTake(timedLine("hot", 6, 7), { ms: 1000 }),
+    withTake(timedLine("nan", 8, 9), { ms: 1000 }),
+    withTake(timedLine("broken", 10, 11), { ms: 1000 }),
+  ]
+  const recordings = {
+    [rec("plain")]: { sec: 1, level: 0.1 },
+    [rec("long")]: { sec: 2.3, level: 0.1 },
+    [rec("hot")]: { sec: 1, level: 1.05 },
+    [rec("nan")]: { sec: 1, level: 0.1 },
+    [rec("broken")]: { sec: 1, level: 0.1, broken: true },
+  }
+
+  async function exported(format: "original" | "wav") {
+    const audio = withSamples(recordings, { [rec("nan")]: [0.5, Number.NaN] })
+    const result = await exportAudioPerLine({
+      cells, settings: undefined, projectId: "p1", langCode: "en", timing: "source", tracks: [MAIN], format,
+      fetchBytes: audio.fetchBytes, decode: audio.decode,
+    })
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const text = async (name: string) => (await zip.file(name)?.async("string")) ?? ""
+    return {
+      names: Object.keys(zip.files).filter((n) => /\.(wav|webm)$/.test(n)).sort(),
+      // Every file named as it would be with the box ticked.
+      manifest: (await text("manifest.csv")).replace(/\.webm,/g, ".wav,"),
+      notExported: await text("not-exported.csv"),
+      skipped: result.skipped,
+      bytes: async (name: string) => zip.file(name)!.async("uint8array"),
+    }
+  }
+
+  it("the same rows, ends, notes and reasons, apart from the file endings", async () => {
+    const ticked = await exported("wav")
+    const off = await exported("original")
+    expect(off.manifest).toBe(ticked.manifest)
+    expect(off.notExported).toBe(ticked.notExported)
+    expect(off.skipped).toEqual(ticked.skipped)
+    const rows = ticked.manifest.trim().split("\n").map((r) => r.split(","))
+    const col = (name: string) => rows[0].indexOf(name)
+    const row = (id: string) => rows.find((r) => r[col("cell_id")] === id)!
+    // The decoded length, as Play plays it.
+    expect(row("long")[col("end_seconds")]).toBe("4.3")
+    expect(row("hot")[col("note")]).toBe("turned down 0.5 dB to fit; loudest at 00:00:06.000")
+    expect(row("nan")[col("note")]).toBe("1 damaged sample was written as silence")
+    expect(ticked.notExported).toMatch(/^5,NO_CHARACTER,the recording could not be read,.*,broken$/m)
+  })
+
+  it("off, a take is copied as saved only when that is the file it would be; the others are written, and the broken one is in neither zip", async () => {
+    const off = await exported("original")
+    expect(off.names).toEqual(["en_L0001_NO_CHARACTER.webm", "en_L0002_NO_CHARACTER.webm", "en_L0003_NO_CHARACTER.wav", "en_L0004_NO_CHARACTER.wav"])
+    // The copies are the stored bytes.
+    expect([...(await off.bytes("en_L0002_NO_CHARACTER.webm"))][0]).toBe(0xfa)
+    expect((await exported("wav")).names).toEqual([
+      "en_L0001_NO_CHARACTER.wav", "en_L0002_NO_CHARACTER.wav", "en_L0003_NO_CHARACTER.wav", "en_L0004_NO_CHARACTER.wav",
+    ])
+  })
+})

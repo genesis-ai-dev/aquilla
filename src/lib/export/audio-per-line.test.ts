@@ -697,8 +697,9 @@ describe("where a take is placed in the export", () => {
     expect(await placedSeconds(result.blob)).toBeCloseTo(10.25, 3)
     // 750 ms survives: 36,000 frames at 2 bytes each.
     expect(await dataBytesOf(result.blob)).toBe(72_000)
-    // A PCM WAV is cut by byte range, in its own format: nothing is decoded.
-    expect(decodes).toBe(0)
+    // A PCM WAV is cut by byte range, in its own format. AQU-2488 (fifth
+    // review, Nov 10): it is decoded once, only to be measured.
+    expect(decodes).toBe(1)
   })
 
   it("cuts the tail too", async () => {
@@ -785,7 +786,10 @@ describe("where a take is placed in the export", () => {
     const result = await exportAudioPerLine({ ...base, timing: "recordings", cells: lines })
     const { named } = await (await unzip(result.blob)).manifest()
     // Laid end to end: the first take's three seconds, then the second.
-    expect(named.map((r) => [r.start_seconds, r.end_seconds])).toEqual([["0", "3"], ["3", "4"]])
+    // AQU-2488 (fifth review, Nov 10): the first take ends where it really
+    // does, at its decoded second, as Play plays it, not at the three
+    // seconds stored for it, which still lay out the line after it.
+    expect(named.map((r) => [r.start_seconds, r.end_seconds])).toEqual([["0", "1"], ["3", "4"]])
     expect(await placedSeconds(result.blob, "es_L0002_NO_CHARACTER.wav")).toBeCloseTo(3, 3)
   })
 })
@@ -947,7 +951,8 @@ describe("the WAV format", () => {
       fetchBytes: async () => WEBM,
     })
     expect((await unzip(result.blob)).audio).toEqual(["es_L0001_NO_CHARACTER.webm"])
-    expect(decodes).toBe(0)
+    // AQU-2488 (fifth review, Nov 10): decoded once, only to be measured.
+    expect(decodes).toBe(1)
   })
 
   // AQU-2488 (review dev-io 14's rule, for every export): a decoded take is

@@ -754,7 +754,7 @@ export const importExport = defineNamespace({
     // AQU-2488 (review, Nov 9): a trimmed, cut or levelled take is written as
     // WAV either way (an export contains what you hear).
     "importExport.dialog.lineAudioWavHint":
-      "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, or has its own volume or fades is written as WAV either way.",
+      "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -2750,7 +2750,9 @@ export const importExport = defineNamespace({
         description:
           "Hint under the convert-to-WAV checkbox on the Audio by line export: the WAV files are for " +
           "broadcast delivery, and leaving the box unchecked keeps each recording as it was saved, " +
-          "which can mean a compressed file or a lower sample rate.",
+          "which can mean a compressed file or a lower sample rate, unless the recording is changed " +
+          "in the export anyway (trimmed, cut, its own volume or fades, turned down so it does not " +
+          "pass full volume, or damaged samples silenced).",
       },
       "importExport.dialog.chapterStitchPreview": {
         description:

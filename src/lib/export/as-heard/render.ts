@@ -155,8 +155,6 @@ interface Recording {
   cut?: Promise<void>
   /** AQU-2488 (second review, Nov 9): its one fetch failed; why. */
   fetchFailed?: string
-  /** …or it was fetched and could not be decoded; why. */
-  decodeFailed?: string
 }
 
 /**
@@ -186,10 +184,15 @@ export class ClipStore {
 
   private readonly clips: readonly AsHeardClip[]
   private readonly io: AsHeardIo
+  /** Clips that may be copied as they were saved (By line, the WAV box off):
+   *  each recording's stored bytes are kept, once it is decoded, until its
+   *  last clip is written. */
+  private readonly keepStoredBytes: boolean
 
-  constructor(clips: readonly AsHeardClip[], io: AsHeardIo) {
+  constructor(clips: readonly AsHeardClip[], io: AsHeardIo, opts: { keepStoredBytes?: boolean } = {}) {
     this.clips = clips
     this.io = io
+    this.keepStoredBytes = opts.keepStoredBytes === true
     clips.forEach((clip, i) => {
       // A withheld clip is never read: it is silence, or no file.
       if (clip.withheld) {
@@ -287,12 +290,6 @@ export class ClipStore {
     return rec.bytes
   }
 
-  /** Is this clip's sound already cut and waiting (its recording was decoded
-   *  for an earlier clip)? */
-  isReady(index: number): boolean {
-    return this.ready.get(index) != null
-  }
-
   /** How long the clip sounds, in samples, once it has been cut; null before
    *  (or when it could not be read). */
   soundSamples(index: number): number | null {
@@ -350,15 +347,16 @@ export class ClipStore {
       }
       try {
         pcm = stored.bytes.length > 0 ? await this.io.decode(stored.bytes) : null
-        // The compressed bytes are not needed again once decoded.
-        this.letGo(rec)
+        // The compressed bytes are not needed again once decoded, unless a
+        // clip may be copied from them.
+        if (!this.keepStoredBytes) this.letGo(rec)
       } catch (err) {
-        // AQU-2488 (second review, Nov 9): fetched, but not decodable. Only
-        // the clips that need decoding fail, each when it is asked for (and
-        // said then); a piece that can be copied as it was saved (a WAV cut
-        // by byte range) still is, from the bytes already fetched, which are
-        // kept until no clip needs them.
-        rec.decodeFailed = `audio failed: ${err instanceof Error ? err.message : String(err)}`
+        // AQU-2488 (fifth review, Nov 10): fetched, but not decodable: every
+        // clip of it fails, in every export kind, the WAV box ticked or not.
+        // It has no length anyone measured, so no place on the list's clock,
+        // and nothing of it is in the zip (its stored bytes are untouched).
+        this.fail(rec, `audio failed: ${err instanceof Error ? err.message : String(err)}`)
+        this.letGo(rec)
         return
       }
       if (!pcm || pcm.length === 0) {
@@ -399,10 +397,6 @@ export class ClipStore {
     if (!rec) return null
     if (upcoming) this.fetchAhead(upcoming)
     await this.cut(rec)
-    if (!this.ready.has(index) && rec.decodeFailed != null) {
-      this.ready.set(index, null)
-      this.skipped.push({ cellId: this.clips[index].cellId, audioId: this.clips[index].audioId, reason: rec.decodeFailed })
-    }
     return this.ready.get(index) ?? null
   }
 

@@ -220,7 +220,9 @@ describe("finding 8: By line, a cut take one of whose pieces fails — the zip, 
     expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 0, skipped: 2 })
   })
 
-  it("the recording is fetched but piece 1 cannot be decoded: piece 2 is shipped and listed, piece 1 is listed as unreadable", async () => {
+  // AQU-2488 (fifth review, Nov 10): a recording that cannot be decoded has
+  // the same rows the WAV box ticked or not: every piece of it unreadable.
+  it("the recording is fetched but cannot be decoded: both pieces are listed as unreadable, and nothing of it is in the zip", async () => {
     let fetches = 0
     const result = await exportAudioPerLine({
       cells: [cutWav()], settings: undefined, projectId: "p1", langCode: "en", timing: "source", tracks: [MAIN], format: "original",
@@ -234,12 +236,11 @@ describe("finding 8: By line, a cut take one of whose pieces fails — the zip, 
     })
     const got = await lists(result.blob)
     expect(fetches).toBe(1)
-    expect(got.audio).toEqual(["en_L0001p2_NO_CHARACTER.wav"])
-    expect(got.manifest).toHaveLength(1)
-    expect(got.manifest[0]).toMatch(/^en_L0001p2_NO_CHARACTER\.wav,/)
-    expect(got.notExported).toHaveLength(1)
-    expect(got.notExported[0]).toMatch(/the recording could not be read/)
-    expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 1, skipped: 1 })
+    expect(got.audio).toEqual([])
+    expect(got.manifest).toEqual([])
+    expect(got.notExported).toHaveLength(2)
+    for (const row of got.notExported) expect(row).toMatch(/the recording could not be read/)
+    expect({ files: result.files, skipped: result.skipped }).toEqual({ files: 0, skipped: 2 })
   })
 })
 

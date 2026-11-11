@@ -11,7 +11,9 @@
 // a take that is trimmed, cut, or has its own volume or fades is decoded and
 // written as it plays, whatever it was stored as; only a recording that plays
 // whole, at its recorded level, is copied as it was saved (and only when the
-// WAV box is off). Files are named by the line's own number among every line
+// WAV box is off, and, AQU-2488 fifth review, Nov 10, when it passes neither
+// full scale nor holds a damaged sample). Every take is decoded to be
+// measured either way, so the list is the same with the box or without it. Files are named by the line's own number among every line
 // of the file, hidden or not, and its reference, so hiding a line renames
 // nothing.
 

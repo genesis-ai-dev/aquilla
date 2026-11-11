@@ -261,9 +261,10 @@ describe("Clips", () => {
     })
     const out = await writeClips(list, { ...ctx, as: "original" })
     expect(out.entries.map((e) => e.name)).toEqual(["L0001_NO_CHARACTER.mp3", "L0002_NO_CHARACTER.wav", "L0003_NO_CHARACTER.wav"])
-    // The untouched take is the stored bytes; nothing was decoded for it.
+    // The untouched take is the stored bytes. AQU-2488 (fifth review, Nov
+    // 10): it was decoded too, only to be measured, as with the box ticked.
     expect(new Uint8Array(await out.entries[0].data.arrayBuffer())[0]).toBe(0xfa)
-    expect(audio.decoded).toEqual(["audio-v2-1700000000-up.mp3", "audio-v3-1700000000-up.mp3"])
+    expect(audio.decoded).toEqual(["audio-v1-1700000000-up.mp3", "audio-v2-1700000000-up.mp3", "audio-v3-1700000000-up.mp3"])
     const trimmed = await wavSamples(out.entries[1].data)
     expect(trimmed.seconds).toBeCloseTo(2, 4)
     expect(Number(trimmed.at(1).toFixed(2))).toBe(0.8)

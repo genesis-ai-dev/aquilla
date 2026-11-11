@@ -1773,19 +1773,18 @@ export function ExportDialog({
         exportToastRef.current = null
       } else if (fmt === "audio-by-line") {
         // The other shape (Sam, 2026-08-18: "a separate track for each
-        // recording? With timing data?"). By default no decoding — the stored
-        // bytes are copied straight across, so this is lossless and fast where
-        // the character export has to resample everything onto one timeline.
-        // AQU-1575: the WAV choice decodes every take and writes it again as
-        // 16-bit / 48 kHz / mono.
+        // recording? With timing data?"). By default the stored bytes are
+        // copied straight across, losslessly. AQU-1575: the WAV choice writes
+        // every take again as 16-bit / 48 kHz / mono.
         const lineWav = lineAudioFormat === "wav"
         setStatus({ kind: "busy", msg: lineWav ? t("importExport.status.decodingAudio") : "Collecting recordings…" })
         const { exportAudioPerLine } = await import("@/lib/export/audio-per-line")
         const { fetchCellAudio } = await import("@/lib/audio/upload")
         // AQU-2327: the decoder goes along either way — a take at its own
         // volume or fades is decoded and written as WAV even when the rest
-        // are copied as stored (an export contains what you hear). Without
-        // the WAV box nothing else is decoded.
+        // are copied as stored (an export contains what you hear). AQU-2488
+        // (fifth review, Nov 10): and every take is decoded to be measured,
+        // so the list is the same with the WAV box or without it.
         const decode = (await import("@/lib/audio/decode-mono")).decodeToMono48k
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioPerLine({

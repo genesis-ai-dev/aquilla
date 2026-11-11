@@ -132,7 +132,8 @@ const manifestRows = (result: { entries: { name: string; data: Blob }[] }) => cs
 describe("assembleAudioEntries — separate-clips", () => {
   // CHANGED BY DESIGN (AQU-2488): entries are named by the line's number among
   // the file's lines and its character (they were `<nnn>_<line id>_<voice>`).
-  it("passes untrimmed unique clips through as raw stored bytes, never decoding", async () => {
+  // AQU-2488 (fifth review, Nov 10): decoded once, only to be measured.
+  it("passes untrimmed unique clips through as raw stored bytes", async () => {
     const stored = clipBytes(10, 6)
     const { fetchBytes } = makeFetch({ "a1.mp3": stored })
     let decodes = 0
@@ -144,7 +145,7 @@ describe("assembleAudioEntries — separate-clips", () => {
     expect(namesOf(result)).toEqual(["L0001_Mary.mp3"])
     expect(result.entries[0].data.type).toBe("audio/mpeg")
     expect(new Uint8Array(await result.entries[0].data.arrayBuffer())).toEqual(stored)
-    expect(decodes).toBe(0) // raw passthrough must not transcode
+    expect(decodes).toBe(1)
   })
 
   // AQU-2488: one list in every zip.

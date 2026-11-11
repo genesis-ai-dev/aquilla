@@ -582,3 +582,22 @@ describe("without room never cuts an original (second review, finding 6)", () =>
     expect(ids(fr(drawn([])))).toEqual(["makeRoom", "withoutRoom"])
   })
 })
+
+// Second review (Nov 10), finding 9: the one-line consequence names a line by
+// where it is seen to start — its sound, or, for a line nothing of which is
+// heard yet, its card. "Make room for it" named only lines whose sound
+// moves, so a line nobody has recorded was left out though its card moved.
+describe("the consequence names every line seen to move (second review, finding 9)", () => {
+  it("Make room for it: a line with no take yet moves with the rest, and is named", () => {
+    const lines = drawn([{ ms: 4_000 }], [])
+    const room = choice(fr(lines), "makeRoom")
+    expect(room.consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 4 })
+    const prog = after(lines, room)
+    expect(prog.byCellId.get("l4")!.startSec).toBe(12)
+  })
+
+  it("Bring it back without room still judges a recorded line by its sound: a pause before its take keeps it where it was", () => {
+    const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: 500 }])
+    expect(choice(fr(lines), "withoutRoom").consequence).toEqual({ kind: "over", cellId: "l4" })
+  })
+})

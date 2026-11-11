@@ -269,32 +269,28 @@ function soundStartSec(slot: ProgrammeSlot): number | null {
 }
 
 /**
- * The lines after slot `at` of `trial` whose sound starts at least the wobble
- * away from where it starts in `before` (which lacks the returning line), in
- * order, and how far the first of them moves (later is positive). Earlier is
- * possible too: an unrecorded line's stand-in follows the reading pace learnt
- * from the lines' takes, which a returning take changes. When nothing heard
- * moves, `byCard` reports the lines whose cards move instead (lines nobody
- * has recorded yet, only visible); otherwise nothing.
+ * The lines after slot `at` of `trial` that are seen to start at least the
+ * wobble away from where they start in `before` (which lacks the returning
+ * line), in order, and how far the first of them moves (later is positive).
+ * A line is seen where its sound starts, or, when nothing of it is heard yet
+ * (nobody has recorded it), where its card starts — second review (Nov 10),
+ * finding 9: "Make room for it" left such a line out though its card moved.
+ * Earlier is possible too: an unrecorded line's stand-in follows the reading
+ * pace learnt from the lines' takes, which a returning take changes.
  */
-function movesAfter(before: Programme, trial: Programme, at: number, byCard = false): { cellIds: string[]; bySec: number } {
-  const collect = (startOf: (s: ProgrammeSlot) => number | null) => {
-    const cellIds: string[] = []
-    let bySec = 0
-    for (const slot of trial.slots.slice(at + 1)) {
-      const was = before.byCellId.get(slot.cellId)
-      const from = was ? startOf(was) : null
-      const to = startOf(slot)
-      if (from == null || to == null) continue
-      const by = to - from
-      if (Math.abs(by) < SHOW_MOVE_MIN_SEC) continue
-      if (cellIds.length === 0) bySec = by
-      cellIds.push(slot.cellId)
-    }
-    return { cellIds, bySec }
+function movesAfter(before: Programme, trial: Programme, at: number): { cellIds: string[]; bySec: number } {
+  const seenAt = (s: ProgrammeSlot) => soundStartSec(s) ?? s.startSec
+  const cellIds: string[] = []
+  let bySec = 0
+  for (const slot of trial.slots.slice(at + 1)) {
+    const was = before.byCellId.get(slot.cellId)
+    if (!was) continue
+    const by = seenAt(slot) - seenAt(was)
+    if (Math.abs(by) < SHOW_MOVE_MIN_SEC) continue
+    if (cellIds.length === 0) bySec = by
+    cellIds.push(slot.cellId)
   }
-  const heard = collect(soundStartSec)
-  return heard.cellIds.length > 0 || !byCard ? heard : collect((s) => s.startSec)
+  return { cellIds, bySec }
 }
 
 /**
@@ -410,7 +406,7 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
   const makeRoom: ShowChoice = {
     id: "makeRoom",
     writes: NO_WRITES,
-    consequence: { kind: "moves", ...movesAfter(before, after.programme, at, true) },
+    consequence: { kind: "moves", ...movesAfter(before, after.programme, at) },
   }
   const recorded = !isUnrecordedSlot(slot)
   const trialOf = (cells: CellData[]) => layOutProgramme(cells, tracks).programme
@@ -440,7 +436,7 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
     const heard = next.sourceWindow != null || (next.layers ?? []).some((l) => l.window)
     const roomSec = was ? was.startSec + was.slotLenSec - next.startSec : -1
     const rooms = [{ cellId: next.cellId, roomMs: roomMsToStore(Math.max(0, roomSec)) }]
-    const later = !heard && was && roomSec >= 0 ? movesAfter(before, trialOf(withRooms(back, rooms)), at + 1, true) : null
+    const later = !heard && was && roomSec >= 0 ? movesAfter(before, trialOf(withRooms(back, rooms)), at + 1) : null
     withoutRoom = later && later.cellIds.length === 0
       ? {
           id: "withoutRoom",

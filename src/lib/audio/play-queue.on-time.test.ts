@@ -32,21 +32,37 @@ import {
 import { __resetMemoryClipsForTests } from "./memory-clips"
 import { __resetMixerForTests } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
-import { audioCacheGet } from "./bytes-cache"
+import { audioCacheGet, audioCacheGetRange } from "./bytes-cache"
+import { decodeWavFixture, wavFixtureBytes, type FixtureBuffer } from "./__fixtures__/wav-recording"
 import { __resetStartDelaysForTests } from "./player-start-delay"
 import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { playedProgramme } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
 
+/** AQU-2501 (stage 1): WAV recordings whose bytes are made as they are read
+ *  (__fixtures__/wav-recording), by audio id, and their length in seconds. */
+const fixtureWavs = vi.hoisted(() => new Map<string, number>())
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  fetchCellAudioRange: vi.fn(async (args: { audioId: string; start: number; end: number }) => {
+    const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
+    const sec = fixtureWavs.get(args.audioId)
+    return (sec != null ? wavFixtureBytes(args.audioId, sec, args.start, args.end) : null) ?? new Uint8Array(0)
+  }),
   getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
 }))
-vi.mock("./bytes-cache", () => ({
-  audioCacheGet: vi.fn(async () => null),
-  audioCachePut: vi.fn(async () => {}),
-}))
+// The device's copy: a range of it, and whether it is there, answer as its
+// whole bytes do (AQU-2501, stage 1).
+vi.mock("./bytes-cache", () => {
+  const audioCacheGet = vi.fn(async (_id: string, _ext?: string): Promise<Uint8Array | null> => null)
+  return {
+    audioCacheGet,
+    audioCacheGetRange: vi.fn(async (id: string, ext: string, a: number, b: number) => (await audioCacheGet(id, ext))?.slice(a, b) ?? null),
+    audioCacheHas: vi.fn(async (id: string, ext: string) => (await audioCacheGet(id, ext)) != null),
+    audioCachePut: vi.fn(async () => {}),
+  }
+})
 
 /** How long a fake player takes to make a sound after `play()`. */
 const PLAYER_START_SEC = 0.09
@@ -78,12 +94,16 @@ const lineOf = (s: string): string => /(?:audio\.test\/|audio-)([a-z0-9]+)[.-]/.
 
 class StubParam {
   value = 1
-  setValueAtTime(value: number) { this.value = value }
-  linearRampToValueAtTime() {}
+  /** AQU-2501 (stage 1): what was scheduled on it, on the audio clock. */
+  events: { kind: "set" | "ramp"; value: number; time: number }[] = []
+  setValueAtTime(value: number, time: number) { this.value = value; this.events.push({ kind: "set", value, time }) }
+  linearRampToValueAtTime(value: number, time: number) { this.events.push({ kind: "ramp", value, time }) }
   cancelScheduledValues() {}
 }
 class StubGain {
+  static all: StubGain[] = []
   gain = new StubParam()
+  constructor() { StubGain.all.push(this) }
   connect() {}
   disconnect() {}
 }
@@ -116,6 +136,9 @@ class StubCtx {
   createGain() { return new StubGain() }
   createBufferSource() { return new StubSource() }
   decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    // AQU-2501 (stage 1): a fixture WAV (or a window of one), really read.
+    const wav = decodeWavFixture(b)
+    if (wav) return Promise.resolve(Object.assign(wav, { line: lineOf(wav.id + ".") }) as unknown as AudioBuffer)
     const line = lineOf(new TextDecoder().decode(b))
     const duration = decodedLengths.get(line) ?? lengths.get(line) ?? 2
     return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer)
@@ -241,21 +264,25 @@ const TRACK = "trk-1"
  * A line with a main take of `takeSec`. `player`: a take on a player only (its
  * url is not one of the app's clips, so it can never play from memory);
  * otherwise one of the app's own clips, which plays from memory once decoded.
+ * `uncuttable` (AQU-2501, stage 1): one of the app's clips memory cannot hold
+ * at 1× — `takeSec` of a three-hour webm, a format it cannot cut, too long to
+ * decode whole — so it streams on a player from the app's own store.
  * `leadMs`: a pause left before the take. `layerAtMs`: a short take on Track 1
  * that far into the line.
  */
 function bookLine(
   id: string,
   takeSec: number,
-  opts: { player?: boolean; leadMs?: number; pullBackMs?: number; layerAtMs?: number; layerSec?: number } = {},
+  opts: { player?: boolean; uncuttable?: boolean; leadMs?: number; pullBackMs?: number; layerAtMs?: number; layerSec?: number } = {},
 ): CellData {
   lengths.set(id, takeSec)
-  const mainId = opts.player ? `audio-${id}-1700000000-main.webm` : `audio-${id}-1700000000-main.wav`
+  const mainId = opts.player || opts.uncuttable ? `audio-${id}-1700000000-main.webm` : `audio-${id}-1700000000-main.wav`
   const url = opts.player ? `http://audio.test/${id}.webm` : `frontier-audio://${mainId}`
   const offsetMs = opts.leadMs ?? (opts.pullBackMs != null ? -opts.pullBackMs : undefined)
   const attachments: Record<string, unknown> = {
     [mainId]: {
       type: "audio", url, slot: "recording", durationMs: takeSec * 1000,
+      ...(opts.uncuttable ? { durationMs: 3 * 3600 * 1000, trimEndMs: takeSec * 1000 } : {}),
       ...(offsetMs != null ? { recordingsOffsetMs: offsetMs } : {}),
     },
   }
@@ -317,8 +344,10 @@ beforeEach(() => {
   FakeAudio.instances = []
   FakeAudio.starts = []
   StubSource.all = []
+  StubGain.all = []
   lengths.clear()
   decodedLengths.clear()
+  fixtureWavs.clear()
   vi.stubGlobal("Audio", FakeAudio)
   vi.stubGlobal("AudioContext", function AC(this: unknown) {
     ctx = new StubCtx()
@@ -1621,16 +1650,16 @@ describe("review 2, finding 6: on a slow connection a take not on the device is 
 })
 
 describe("review 2, finding 10: a line change that waits for its take names the line about to play, and a long wait holds only what waits (AQU-2501)", () => {
-  /** Line 2's take (70 s: never in memory) streams from a URL that takes 2.5 s
-   *  to come, so its line opens cold; line 1 has a 3 s take on Track 1 from 1 s,
-   *  sounding across the line change. */
+  /** Line 2's take (70 s of one memory cannot hold: on a player) streams from
+   *  a URL that takes 2.5 s to come, so its line opens cold; line 1 has a 3 s
+   *  take on Track 1 from 1 s, sounding across the line change. */
   async function coldLineTwo(): Promise<() => void> {
     const { getCellAudioStreamUrl } = await import("./upload")
     vi.mocked(getCellAudioStreamUrl).mockImplementation(async (args: { audioId: string; ext: string }) => {
       if (lineOf(args.audioId + ".") === "p2") await new Promise((r) => setTimeout(r, 2500))
       return `http://stream.test/${args.audioId}.${args.ext}`
     })
-    startQueue(ctxFor([bookLine("m1", 2, { layerAtMs: 1000, layerSec: 3 }), bookLine("p2", 70), bookLine("m3", 2)]), 0)
+    startQueue(ctxFor([bookLine("m1", 2, { layerAtMs: 1000, layerSec: 3 }), bookLine("p2", 70, { uncuttable: true }), bookLine("m3", 2)]), 0)
     await settle()
     return () => vi.mocked(getCellAudioStreamUrl).mockImplementation(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`)
   }
@@ -1742,4 +1771,201 @@ describe("review 2, finding 7: entering a line under an original, its take in me
       })
     })
   }
+})
+
+// ── AQU-2501 (Sam, Nov 10), stage 1: every take from memory at 1× ───────────
+// A cut take, a take that is a few seconds of a long recording (a range
+// upload), and a take not on the device all play from memory now, scheduled on
+// the audio clock. Each part must start on the very audio-clock sample the
+// timeline lays it at, from the very frame of the recording it plays. The
+// recordings are fixture WAVs whose samples ARE their frame numbers, read by a
+// stub decoder that decodes their PCM, so a part that starts a sample late, or
+// on the wrong frame, fails here — whatever the code computed.
+describe("stage 1 (Nov 10): every take plays from memory at 1×, each part on its sample (AQU-2501)", () => {
+  const RATE = 48000
+  /** Recording `recId`, `sec` long, on the device (or not). */
+  function recording(recId: string, sec: number, onDevice: boolean): void {
+    fixtureWavs.set(recId, sec)
+    if (!onDevice) return
+    vi.mocked(audioCacheGet).mockImplementation(async (id: string) => (fixtureWavs.has(id) ? wavFixtureBytes(id, fixtureWavs.get(id)!, 0, Infinity) : null))
+    // A range of it, without making the rest.
+    vi.mocked(audioCacheGetRange).mockImplementation(async (id: string, _ext: string, a: number, b: number) => (fixtureWavs.has(id) ? wavFixtureBytes(id, fixtureWavs.get(id)!, a, b) : null))
+  }
+  beforeEach(async () => {
+    const { fetchCellAudio, fetchCellAudioRange } = await import("./upload")
+    vi.mocked(fetchCellAudio).mockReset().mockImplementation(async (args: { audioId: string }) =>
+      fixtureWavs.has(args.audioId) ? wavFixtureBytes(args.audioId, fixtureWavs.get(args.audioId)!, 0, Infinity)! : new TextEncoder().encode(args.audioId))
+    vi.mocked(fetchCellAudioRange).mockClear()
+  })
+  afterEach(() => {
+    vi.mocked(audioCacheGetRange).mockImplementation(async (id: string, ext: string, a: number, b: number) => (await audioCacheGet(id, ext))?.slice(a, b) ?? null)
+  })
+
+  /**
+   * A line whose take is CUT from recording `id` (a fixture of `recSec`):
+   * pieces [from, to) of it, each placed `offsetMs` from where the take played
+   * straight through would put it (none: touching the piece before).
+   * `source`: the line is a section [start, end) of an imported original.
+   */
+  function cutLine(id: string, recSec: number, pieces: { from: number; to: number; offsetMs?: number }[], opts: { onDevice?: boolean; source?: [number, number] } = {}): CellData {
+    const recId = `audio-${id}-1700000000-rec`
+    recording(recId, recSec, opts.onDevice ?? true)
+    const url = `frontier-audio://${recId}.wav`
+    const ids = pieces.map((_, i) => (i === 0 ? `${recId}.wav` : `audio-${id}-17000000${10 + i}-piece.wav`))
+    const attachments: Record<string, unknown> = {}
+    pieces.forEach((p, i) => {
+      attachments[ids[i]] = {
+        type: "audio", url, slot: "recording", durationMs: recSec * 1000, trimStartMs: p.from * 1000, trimEndMs: p.to * 1000,
+        ...(i > 0 ? { pieceOf: ids[0] } : {}),
+        ...(p.offsetMs != null ? { recordingsOffsetMs: p.offsetMs } : {}),
+      }
+    })
+    if (opts.source) attachments[SOURCE_ID] = { type: "audio", url: CLIP_URL }
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", selectedAudioId: ids[0], attachments,
+      ...(opts.source ? { medium: "media", startTime: opts.source[0], endTime: opts.source[1] } : { medium: "text" }),
+    } as unknown as CellData
+  }
+
+  /** A line whose take is [from, to) of recording `recId` (`recSec` long) — a range upload's. */
+  function rangeLine(id: string, recId: string, recSec: number, from: number, to: number): CellData {
+    const mainId = `audio-${id}-1700000000-main.wav`
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "text", selectedAudioId: mainId,
+      attachments: { [mainId]: { type: "audio", url: `frontier-audio://${recId}.wav`, slot: "recording", durationMs: recSec * 1000, trimStartMs: from * 1000, trimEndMs: to * 1000 } },
+    } as unknown as CellData
+  }
+
+  const slotOf = (cells: CellData[], id: string) => playedProgramme(cells, { layerSlots: [TRACK], layerTrackSlots: [TRACK] })!.programme.byCellId.get(id)!
+  /** The recording frame a part starts on, read out of its buffer. */
+  const frameOf = (src: StubSource) => (src.buffer as unknown as FixtureBuffer).frameAt(Math.round(src.started!.offset * RATE))
+  const startsOf = (line: string) => sourcesOf(line).filter((x) => !x.stoppedAt || x.stoppedAt > x.started!.when).sort((a, b) => a.started!.when - b.started!.when)
+
+  it("a run of cut takes on the device: every piece starts where the timeline lays it, from its own frame of the recording; a gap is silence, a piece over the one before mixes with it", async () => {
+    // Each recording 6 s, cut into three: the second 0.5 s after the first, the
+    // third dragged 0.8 s back over the end of the second.
+    const pieces = [{ from: 0.2, to: 1.5 }, { from: 2.0, to: 3.0, offsetMs: 500 }, { from: 3.5, to: 4.5, offsetMs: -300 }]
+    const cells = ["c1", "c2", "c3"].map((id) => cutLine(id, 6, pieces))
+    const pressedAt = ctx.currentTime
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10)
+    const zero = startsOf("c1")[0].started!.when
+    // Play: the first piece on the audio clock the schedule-ahead after the press.
+    expect(zero - pressedAt).toBeLessThanOrEqual(0.006)
+    for (const c of cells) {
+      const slot = slotOf(cells, c.id)
+      const want = slot.targetPieces!.map((p) => ({ when: zero + slot.startSec + p.atSec, frame: Math.round(p.start * RATE), len: p.end - p.start }))
+      const got = startsOf(c.id).map((x) => ({ when: x.started!.when, frame: frameOf(x), len: x.started!.duration }))
+      expect(got).toHaveLength(3)
+      got.forEach((g, i) => {
+        expect(Math.abs(g.when - want[i].when)).toBeLessThan(1e-6)
+        expect(g.frame).toBe(want[i].frame)
+        expect(g.len).toBeCloseTo(want[i].len, 9)
+      })
+      // The gap, and the overlap, are the layout's: 0.5 s of silence, then 0.8 s mixed.
+      expect(slot.targetPieces!.map((p) => p.atSec - slot.targetPieces![0].atSec)).toEqual([0, expect.closeTo(1.8, 9), expect.closeTo(2.0, 9)])
+    }
+    expect(FakeAudio.instances.filter((a) => /audio-c\d/.test(a.src))).toHaveLength(0)
+  })
+
+  it("a run of takes that are each a few seconds of one 120 s WAV (a range upload): each on its sample from its own frame, a take across a window's edge joined on the recording's next frame, and the recording never read whole", async () => {
+    const REC = "audio-book-1700000000-rec"
+    recording(REC, 120, true)
+    const spans: [number, number][] = [[1, 4], [6, 10], [12, 15], [15, 18]]
+    const cells = spans.map(([a, b], i) => rangeLine(`v${i + 1}`, REC, 120, a, b))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(15)
+    const all = startsOf("book")
+    const zero = all[0].started!.when
+    for (const [i, c] of cells.entries()) {
+      const [from, to] = spans[i]
+      const at = zero + slotOf(cells, c.id).startSec
+      // Its parts: one per 8 s window it plays in, back to back.
+      const edges = [from, ...[8, 16].filter((e) => e > from && e < to), to]
+      for (let k = 0; k + 1 < edges.length; k++) {
+        const part = all.find((x) => Math.abs(x.started!.when - (at + edges[k] - from)) < 1e-6)
+        expect(part, `${c.id} from ${edges[k]} s`).toBeDefined()
+        expect(frameOf(part!)).toBe(Math.round(edges[k] * RATE))
+        expect(part!.started!.duration).toBeCloseTo(edges[k + 1] - edges[k], 9)
+      }
+    }
+    const { fetchCellAudio } = await import("./upload")
+    expect(vi.mocked(fetchCellAudio).mock.calls.filter(([a]) => (a as { audioId: string }).audioId === REC)).toHaveLength(0)
+    expect(FakeAudio.instances.filter((a) => a.src.includes("audio-book-"))).toHaveLength(0)
+  })
+
+  it("…the same takes not on the device: line 1 streams at Play (stage 2 will wait for it), and every take after it is fetched a window at a time shortly before its line and starts on its sample, from its own frame", async () => {
+    const REC = "audio-book-1700000000-rec"
+    recording(REC, 120, false)
+    const spans: [number, number][] = [[1, 4], [6, 10], [12, 15], [15, 18]]
+    const cells = spans.map(([a, b], i) => rangeLine(`v${i + 1}`, REC, 120, a, b))
+    lengths.set("book", 120)
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(15)
+    // Line 1 on a player, streamed: the clock started with its sound.
+    const zero = FakeAudio.starts.find((x) => x.line === "book")!.heardAt
+    for (const [i, c] of cells.entries()) {
+      if (i === 0) continue
+      const [from] = spans[i]
+      const first = startsOf("book").find((x) => Math.abs(x.started!.when - (zero + slotOf(cells, c.id).startSec)) < 1e-6)
+      expect(first, c.id).toBeDefined()
+      expect(frameOf(first!)).toBe(Math.round(from * RATE))
+    }
+    // Only ranges, each a window and its edges: never the whole file.
+    const { fetchCellAudio, fetchCellAudioRange } = await import("./upload")
+    expect(vi.mocked(fetchCellAudio).mock.calls.filter(([a]) => (a as { audioId: string }).audioId === REC)).toHaveLength(0)
+    const sizes = vi.mocked(fetchCellAudioRange).mock.calls.map(([a]) => (a as { start: number; end: number }).end - (a as { start: number }).start)
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(Math.ceil((8 + 0.2) * RATE) * 4 + 64 * 1024)
+  })
+
+  it("cut takes over an imported original: every piece on its sample, from its own frame, while the original plays its sections on its player", async () => {
+    const pieces = [{ from: 0.2, to: 1.5 }, { from: 2.0, to: 3.0, offsetMs: 500 }]
+    // Each line a 3 s section of the original, a second apart in it.
+    const cells = [cutLine("o1", 4, pieces, { source: [0, 3] }), cutLine("o2", 4, pieces, { source: [4, 7] }), cutLine("o3", 4, pieces, { source: [8, 11] })]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10)
+    const zero = startsOf("o1")[0].started!.when
+    for (const c of cells) {
+      const slot = slotOf(cells, c.id)
+      const got = startsOf(c.id)
+      expect(got).toHaveLength(2)
+      slot.targetPieces!.forEach((p, i) => {
+        expect(Math.abs(got[i].started!.when - (zero + slot.startSec + p.atSec))).toBeLessThan(1e-6)
+        expect(frameOf(got[i])).toBe(Math.round(p.start * RATE))
+      })
+    }
+    // The original is heard, on its player, at each section.
+    expect(FakeAudio.starts.filter((x) => x.line === "clip").length).toBeGreaterThanOrEqual(1)
+  })
+
+  it("a long take that was streamed before now plays from memory with its volume and its fades, on the audio clock", async () => {
+    const REC = "audio-ch-1700000000-rec"
+    recording(REC, 120, false)
+    const cell = rangeLine("f1", REC, 120, 10, 14)
+    const att = Object.values(cell.attachments!)[0] as unknown as Record<string, number>
+    Object.assign(att, { gainDb: -6, fadeInMs: 500, fadeOutMs: 1000 })
+    const cells = [bookLine("m1", 2), cell]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(7)
+    const src = startsOf("ch")[0]
+    expect(src).toBeDefined()
+    const at = src.started!.when
+    expect(frameOf(src)).toBe(10 * RATE)
+    // Its take's gain: silent at its start, up to −6 dB at 0.5 s, held to a
+    // second before its end, down to nothing at its end — all on the clock.
+    const g = Math.pow(10, -6 / 20)
+    const gain = StubGain.all.find((x) => x.gain.events.some((e) => e.kind === "set" && Math.abs(e.time - at) < 1e-6 && e.value === 0))
+    expect(gain).toBeDefined()
+    const ramps = gain!.gain.events.filter((e) => e.kind === "ramp" && e.time >= at - 1e-6)
+    expect(ramps.map((e) => [Number((e.time - at).toFixed(6)), Number(e.value.toFixed(6))])).toEqual([
+      [0.5, Number(g.toFixed(6))],
+      [3, Number(g.toFixed(6))],
+      [4, 0],
+    ])
+  })
 })

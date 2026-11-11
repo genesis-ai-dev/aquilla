@@ -26,7 +26,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
-import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
+import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
@@ -1926,8 +1926,8 @@ function progEnsureClock(sec: number, aheadSec = SCHEDULE_AHEAD_SEC): void {
 // is much the same every time in one browser (./player-start-delay, measured
 // as the run goes). So every player the clock will need at a known moment is
 // made ready ahead and told to play that long BEFORE its moment, and sounds on
-// it: the next line's own take on a player (a cut take, a take over 60 s, one
-// not on the device or not decoded, any speed but 1×) and the original under
+// it: the next line's own take on a player (one not on the device or not
+// decoded, one memory cannot hold, any speed but 1×) and the original under
 // the next line, on a second player of its own (`progSpare`). Nothing waits
 // for them. Where one really is late beyond PROG_TOLERANCE_SEC all the same
 // (a cold stream), the clock still follows it for that line, so takes never
@@ -3522,7 +3522,8 @@ function progOwnPlan(slot: ProgrammeSlot, take: { audioId: string; url: string }
     startAtClipSec,
     stopAtClipSec: slot.targetWindow?.end ?? null,
     exclusive: false,
-    // A split take plays its joined copy, which is never in memory (memoryClipFor).
+    // A split take: from memory its pieces, each at its place on its joined
+    // copy's clock (memoryClipFor); on a player that joined copy.
     ...(slot.targetPieces ? { joinPieces: slot.targetPieces } : {}),
   }
 }
@@ -3754,7 +3755,8 @@ function progDecodeOwnTakesAhead(atSec: number): void {
   if (!ctx || !prog || progIndex < 0 || (progress.rate || 1) !== 1) return
   for (let i = progIndex; i < prog.slots.length && prog.slots[i].startSec <= atSec + DECODE_AHEAD_SEC; i++) {
     const s = prog.slots[i]
-    if (!s.targetWindow || s.targetPieces) continue
+    // AQU-2501 (stage 1): a split take too — its pieces from its recording.
+    if (!s.targetWindow) continue
     const cell = ctx.cells.find((c) => c.id === s.cellId)
     const take = cell ? progTargetFor(cell) : null
     if (!cell || !take) continue
@@ -3767,7 +3769,7 @@ function progDecodeOwnTakesAhead(atSec: number): void {
   // …and always the next take to HEAR, however far on it is laid: lines
   // stepped over bring it in as soon as this line ends.
   const next = progNextTake()
-  if (next?.slot.targetWindow && !next.slot.targetPieces) {
+  if (next?.slot.targetWindow) {
     decodeAhead(progOwnPlan(next.slot, next.target, next.slot.targetWindow.start), next.cell, ctx)
   }
 }
@@ -5274,13 +5276,20 @@ async function prepareDubClip(
 // planned sample. Its volume and fades, its trim end, its track's mute, pause,
 // resume, seeks and the main volume all apply to it as they do to a player.
 //
+// AQU-2501 (Sam, Nov 10), stage 1 of the playback rebuild: every take at 1×,
+// however long, cut or whole, on the device or not — a cut take's pieces each
+// from the recording at their place (no joined copy), a recording over a
+// minute a window at a time, one not on the device fetched shortly before its
+// line.
+//
 // What stays on players, and why:
 //   - the source recording and the film, which are the masters, not the pool;
-//   - a split take (its joined copy) and a recording over MEMORY_CLIP_MAX_SEC;
 //   - a clip whose bytes cannot be fetched (not one of the app's clips), one
-//     the browser will not decode, and every clip at a speed other than 1× (a
-//     buffer cannot change speed and keep its pitch);
-//   - and, so nothing ever goes silent, a take that is not in memory by its moment.
+//     the browser will not decode, a long one in a format that cannot be cut
+//     past the memory budget (memory-clips.ts), and every clip at a speed
+//     other than 1× (a buffer cannot change speed and keep its pitch);
+//   - and, so nothing ever goes silent until the rebuild's stage 2 holds for
+//     it, a take that is not in memory by its moment.
 //
 // ON TIME. While playback runs, the clips due in the next DECODE_AHEAD_SEC are
 // decoded; a timer wakes MEMORY_LEAD_SEC before each one's start and hands it
@@ -5326,10 +5335,6 @@ interface MemoryClip {
 
 /** A clip of the pool that may be played from memory, or null (a player). */
 function memoryClipFor(plan: MemoryPlan, cell: CellData): MemoryClip | null {
-  // AQU-2432 + AQU-2471 (review, Nov 9): a split take's tail plays its JOINED
-  // copy, and its window is on that copy's clock, on a player. (AQU-2501,
-  // stage 1: until its pieces play from the recording, next.)
-  if (plan.joinPieces) return null
   // Only the app's own clips can be fetched as bytes; a stream or any other
   // URL keeps its player.
   const parsed = parseFrontierAudioUrl(plan.url)
@@ -5339,10 +5344,6 @@ function memoryClipFor(plan: MemoryPlan, cell: CellData): MemoryClip | null {
   // (resolveAudioSrc): a different clip in memory.
   const swappable = `${parsed.audioId}.${parsed.ext}` === cell.selectedGeneratedVoiceAudioId
   const ms = att?.durationMs
-  // (Review, Nov 9): a recording over MEMORY_CLIP_MAX_SEC keeps its player —
-  // the whole file, not the part played. (AQU-2501, stage 1: until it is read
-  // a window at a time, next.)
-  if (ms != null && Number.isFinite(ms) && ms > MEMORY_CLIP_MAX_SEC * 1000) return null
   return {
     key: swappable ? `${plan.url}|${getAudioQualityPref()}` : plan.url,
     durationSec: ms != null && Number.isFinite(ms) && ms > 0 ? ms / 1000 : null,
@@ -7344,7 +7345,7 @@ export async function resumeQueue(): Promise<void> {
       if (currentAudio !== original || progIndex < 0) return
     }
     // AQU-2501 (review 2, Nov 9), finding 9: …and so is the line's own take's
-    // player, likewise (a cut take, a take over 60 s: always on a player).
+    // player, likewise (one memory cannot hold, or not in memory by its moment).
     // Played into the sleeping mixer it was silent and still, and the run sat
     // "playing" with its playhead parked until a second tap woke the context.
     const own = progMainEntry(slot.cellId)

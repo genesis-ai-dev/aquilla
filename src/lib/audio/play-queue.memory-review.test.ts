@@ -25,6 +25,8 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { __decodedClipKeysForTests, __resetMemoryClipsForTests } from "./memory-clips"
+import { fetchCellAudio, fetchCellAudioRange } from "./upload"
+import { decodeWavFixture, type FixtureBuffer } from "./__fixtures__/wav-recording"
 import { __resetMixerForTests } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
@@ -36,15 +38,30 @@ const lengths = new Map<string, number>()
 /** "hang": decodes never land; "fail": the browser refuses them. */
 let decodeMode: "ok" | "hang" | "fail" = "ok"
 
+/** AQU-2501 (stage 1): long WAV recordings, by audio id, and their length:
+ *  their bytes are made as they are read (__fixtures__/wav-recording). */
+const longWavs = vi.hoisted(() => new Map<string, number>())
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  fetchCellAudioRange: vi.fn(async (args: { audioId: string; start: number; end: number }) => {
+    const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
+    const sec = longWavs.get(args.audioId)
+    return (sec != null ? wavFixtureBytes(args.audioId, sec, args.start, args.end) : null) ?? new Uint8Array(0)
+  }),
   getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
 }))
-vi.mock("./bytes-cache", () => ({
-  audioCacheGet: vi.fn(async () => null),
-  audioCachePut: vi.fn(async () => {}),
-}))
+// The device's copy: a range of it, and whether it is there, answer as its
+// whole bytes do (AQU-2501, stage 1).
+vi.mock("./bytes-cache", () => {
+  const audioCacheGet = vi.fn(async (_id: string, _ext?: string): Promise<Uint8Array | null> => null)
+  return {
+    audioCacheGet,
+    audioCacheGetRange: vi.fn(async (id: string, ext: string, a: number, b: number) => (await audioCacheGet(id, ext))?.slice(a, b) ?? null),
+    audioCacheHas: vi.fn(async (id: string, ext: string) => (await audioCacheGet(id, ext)) != null),
+    audioCachePut: vi.fn(async () => {}),
+  }
+})
 
 // ── A stand-in for the platform's audio graph ───────────────────────────────
 
@@ -87,6 +104,9 @@ class StubCtx {
   decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
     if (decodeMode === "hang") return new Promise(() => {})
     if (decodeMode === "fail") return Promise.reject(new Error("EncodingError"))
+    // AQU-2501 (stage 1): a window of a long WAV, really read.
+    const wav = decodeWavFixture(b)
+    if (wav) return Promise.resolve(wav as unknown as AudioBuffer)
     const id = new TextDecoder().decode(b)
     const duration = lengths.get(id) ?? 2
     return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer)
@@ -154,13 +174,13 @@ const settle = async (): Promise<void> => {
 }
 
 /** A take of `takeSec` on a line of a film at [start, end), one of the app's own clips. */
-function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}): CellData {
+function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}, ext = "wav"): CellData {
   const audioId = `audio-${id}-1700000000-take`
   lengths.set(audioId, takeSec)
   return {
     id, fileId: "f1", original: "", translated: "", medium: "text", startTime, endTime,
-    selectedAudioId: `${audioId}.wav`,
-    attachments: { [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: takeSec * 1000, ...att } },
+    selectedAudioId: `${audioId}.${ext}`,
+    attachments: { [`${audioId}.${ext}`]: { type: "audio", url: `frontier-audio://${audioId}.${ext}`, durationMs: takeSec * 1000, ...att } },
   } as unknown as CellData
 }
 
@@ -181,6 +201,9 @@ beforeEach(() => {
   FakeAudio.instances = []
   StubSource.all = []
   lengths.clear()
+  longWavs.clear()
+  vi.mocked(fetchCellAudio).mockClear()
+  vi.mocked(fetchCellAudioRange).mockClear()
   decodeMode = "ok"
   vi.stubGlobal("Audio", FakeAudio)
   vi.stubGlobal("AudioContext", function AC(this: unknown) {
@@ -461,14 +484,23 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
     await settle()
   }
 
-  it("a one-second piece of a 110 s recording keeps its player: the whole recording is never decoded", async () => {
-    // Decoding gives the WHOLE file, so the piece would cost 110 s of memory.
+  it("a one-second piece of a 110 s recording plays from memory, and the whole recording is never decoded: only the window it sounds in", async () => {
+    // AQU-2501 (stage 1): decoding gives the WHOLE file, so the piece would
+    // cost 110 s of memory — it is read a window at a time instead.
+    longWavs.set("audio-a-1700000000-take", 110)
     await film([line("a", 10, 12, 110, { trimStartMs: 1000, trimEndMs: 2000 })])
-    expect(__decodedClipKeysForTests()).toEqual([])
+    // Its header, and the 8 s window its second sounds in: nothing else.
+    expect(__decodedClipKeysForTests()).toEqual(["frontier-audio://audio-a-1700000000-take.wav\u0000cut", "frontier-audio://audio-a-1700000000-take.wav\u0000w0"])
+    const asked = vi.mocked(fetchCellAudioRange).mock.calls.map(([a]) => a.end - a.start)
+    expect(asked.reduce((a, b) => a + b, 0)).toBeLessThan(10 * 48000 * 4)
+    expect(fetchCellAudio).not.toHaveBeenCalled()
     tickExternalDubs(11.05) // the piece starts a second after its line does
     await settle()
-    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
-    expect(StubSource.all).toHaveLength(0)
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
+    // From the recording's own frame at 1.05 s, up to its trim end.
+    const src = StubSource.all.find((x) => x.started)!
+    expect((src.buffer as unknown as FixtureBuffer).frameAt(Math.round(src.started!.offset * 48000))).toBe(Math.round(1.05 * 48000))
+    expect(src.started!.duration).toBeCloseTo(0.95, 6)
   })
 
   it("at a speed other than 1×, where nothing plays from memory, nothing is decoded", async () => {
@@ -486,7 +518,10 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
 describe("the player ceiling counts the players made ready ahead (review finding 12)", () => {
   /** Every player there is: sounding, or made ready for a clip still to start. */
   const players = () => FakeAudio.instances.filter((a) => a.src !== "")
-  const bed = (id: string, start: number) => line(id, start, start + 100, 90) // 90 s: a player, never memory
+  // AQU-2501 (stage 1): a take on a player at 1× — 90 s of a three-hour webm,
+  // a format memory cannot cut, too long to decode whole. (A 90 s WAV plays
+  // from memory now, a window at a time.)
+  const bed = (id: string, start: number) => line(id, start, start + 100, 90, { durationMs: 3 * 3600 * 1000, trimEndMs: 90_000 }, "webm")
   /** The film plays on to `sec`, a second at a time (a bigger step is a scrub). */
   async function playTo(from: number, sec: number): Promise<void> {
     for (let t = from; t < sec; t += 1) tickExternalDubs(t)

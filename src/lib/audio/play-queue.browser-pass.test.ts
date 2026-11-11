@@ -168,15 +168,23 @@ const settle = async (): Promise<void> => {
 }
 
 /** A take of `takeSec` on a line of a film at [start, end), one of the app's own clips. */
-function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}): CellData {
+function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}, ext = "wav"): CellData {
   const audioId = `audio-${id}-1700000000-take`
   lengths.set(audioId, takeSec)
   return {
     id, fileId: "f1", original: "", translated: "", medium: "text", startTime, endTime,
-    selectedAudioId: `${audioId}.wav`,
-    attachments: { [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: takeSec * 1000, ...att } },
+    selectedAudioId: `${audioId}.${ext}`,
+    attachments: { [`${audioId}.${ext}`]: { type: "audio", url: `frontier-audio://${audioId}.${ext}`, durationMs: takeSec * 1000, ...att } },
   } as unknown as CellData
 }
+
+/**
+ * AQU-2501 (stage 1): a take on a PLAYER at 1× — `takeSec` of a three-hour
+ * webm, a format memory cannot cut and too long to decode whole. (A long WAV
+ * or MP3, or a cut take, plays from memory now.)
+ */
+const playerLine = (id: string, startTime: number, endTime: number, takeSec: number): CellData =>
+  line(id, startTime, endTime, takeSec, { durationMs: 3 * 3600 * 1000, trimEndMs: takeSec * 1000 }, "webm")
 
 const ctxFor = (cells: CellData[]): PlayContext => ({
   cells,
@@ -240,8 +248,8 @@ describe("with the audio context asleep, a take's player goes straight to the ou
     vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
   })
 
-  it("awake: a long take's player is sent through the mixer, as before", async () => {
-    await film([line("bed", 10, 110, 90)])
+  it("awake: a take's player is sent through the mixer, as before", async () => {
+    await film([playerLine("bed", 10, 110, 90)])
     tickExternalDubs(10.05)
     await settle()
     const player = playersSounding()[0]
@@ -300,7 +308,7 @@ describe("with the audio context asleep, a take's player goes straight to the ou
   })
 
   it("once the context wakes, the next takes go through the mixer again; the one playing direct finishes direct", async () => {
-    await film([line("a", 10, 12, 2), line("bed", 20, 120, 90)])
+    await film([line("a", 10, 12, 2), playerLine("bed", 20, 120, 90)])
     ctx.state = "suspended"
     tickExternalDubs(10.05)
     await wakeWaitOver()
@@ -527,8 +535,8 @@ describe("with the context asleep and unable to wake, the master is heard too (r
   it("following the recordings, a line's own take on a player already in the mixer when the context falls asleep is made again where it was, straight to the output, and heard", async () => {
     setQueueTimingMode("audioFirst")
     ctx.state = "running"
-    // A 90 s take: on a player, never from memory.
-    startQueue(ctxFor([line("a", 0, 90, 90), line("b", 90, 92, 2)]), 0)
+    // A take on a player, never from memory.
+    startQueue(ctxFor([playerLine("a", 0, 90, 90), line("b", 90, 92, 2)]), 0)
     await waitOut()
     const was = FakeAudio.instances.find((x) => x.src.startsWith("blob:") && !x.paused)!
     expect(ctx.routed).toContain(was)
@@ -634,7 +642,7 @@ describe("the main volume at 0 mutes a player straight to the output, so an iPad
   })
 
   it("through the mixer the main volume is the mixer's, so the player itself is never muted for it", async () => {
-    await film([line("bed", 10, 110, 90)], true) // long: on a player, not from memory
+    await film([playerLine("bed", 10, 110, 90)], true) // on a player, not from memory
     tickExternalDubs(10.05)
     await settle()
     const player = playersSounding()[0]

@@ -40,7 +40,7 @@ import {
 } from "./play-queue"
 import { __decodedClipKeysForTests, __resetMemoryClipsForTests, decodeClipAhead } from "./memory-clips"
 import { __resetMixerForTests } from "./mixer"
-import { peekOutputContext, resetOutputContextForTests } from "./output-context"
+import { getOutputContext, peekOutputContext, resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
 
 // ── A stand-in for the platform's audio graph (as play-queue.memory-clips) ──
@@ -218,7 +218,10 @@ describe("a split take's tail, on a jump into the overlap", () => {
     cached.bytes.set(TAKE, new Uint8Array(await encodeWavPcm16(new Float32Array(48000 * 4), 48000).arrayBuffer()))
   })
 
-  it("plays the joined copy, on a player — never the raw recording from memory", async () => {
+  // AQU-2501 (stage 1): the tail is on its joined copy's clock, and plays
+  // from memory as the copy would: its second piece from the raw recording,
+  // at its place on that clock — no joined copy made, no player.
+  it("plays from memory: its second piece, from the raw recording at its place on the joined copy's clock — no copy made, no player", async () => {
     // The raw recording is in memory (a piece of it played from there before).
     await decodeClipAhead(TAKE_URL, async () => cached.bytes.get(TAKE)!, { durationSec: 4 })
     expect(__decodedClipKeysForTests()).toContain(TAKE_URL)
@@ -231,26 +234,36 @@ describe("a split take's tail, on a jump into the overlap", () => {
     await lineTakeSounds("b2")
     const tail = pool().filter((e) => e.cellId === "b1")
     expect(tail).toHaveLength(1)
-    expect(tail[0].memory).toBe(false)
-    expect(fromMemory()).toHaveLength(0)
-    // Its player holds the joined copy (2.5 s of 48 kHz mono 16-bit), joined
-    // 2.0 s in: half a second into the tail.
-    const player = FakeAudio.instances.find((a) => a.src.startsWith("blob:test/") && !a.paused)!
-    expect(player).toBeTruthy()
-    expect(blobs[Number(player.src.split("/").pop()) - 1].size).toBe(44 + 2.5 * 48000 * 2)
-    expect(player.currentTime).toBeCloseTo(2.0, 2)
+    expect(tail[0].memory).toBe(true)
+    expect(FakeAudio.instances.filter((a) => a.src.startsWith("blob:test/"))).toHaveLength(0)
+    expect(blobs).toHaveLength(0)
+    // Joined second 2.0 is 0.7 s into the second piece (it starts at 1.3 s on
+    // the joined clock, at 2.5 s of the recording): the recording from 3.2 s,
+    // joined a moment later where the line is by then — and it stops ON that
+    // piece's end in the recording, 3.7 s.
+    const src = fromMemory()
+    expect(src).toHaveLength(1)
+    expect(src[0].started!.offset).toBeGreaterThanOrEqual(3.2)
+    expect(src[0].started!.offset).toBeLessThan(3.25)
+    expect(src[0].started!.offset + src[0].started!.duration).toBeCloseTo(3.7, 9)
   })
 
-  it("…and playing up to the overlap never decodes the tail's recording into memory", async () => {
+  it("…and played up to the overlap, the take plays from memory from Play, and the jump into its tail sounds it once, from memory, never on a player as well", async () => {
+    // The page's audio context exists, as it does once anything has played
+    // or been decoded (at the very first Play of a page there is none yet,
+    // and the first take is heard on a player — until stage 2).
+    getOutputContext()
     startQueue(ctxFor(scene()), 0)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    expect(__decodedClipKeysForTests()).not.toContain(TAKE_URL)
+    // Both pieces, from the raw recording, each at its place: no joined copy.
+    expect(__decodedClipKeysForTests()).toContain(TAKE_URL)
+    expect(fromMemory().map((s) => [s.started!.offset, s.started!.duration])).toEqual([[0.2, expect.closeTo(1.3, 9)], [2.5, expect.closeTo(1.2, 9)]])
     seekQueueToTime(2.0)
     await settle()
     await lineTakeSounds("b2")
-    expect(pool().filter((e) => e.cellId === "b1").map((e) => e.memory)).toEqual([false])
-    expect(fromMemory()).toHaveLength(0)
+    expect(pool().filter((e) => e.cellId === "b1").map((e) => e.memory)).toEqual([true])
+    expect(FakeAudio.instances.filter((a) => a.src.startsWith("blob:test/"))).toHaveLength(0)
   })
 })
 

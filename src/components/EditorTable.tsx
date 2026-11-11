@@ -4205,6 +4205,7 @@ function CellSourceMenu({
    *  same reason: a contributor must not learn that naming a range is a thing
    *  this file does, and the answer never changes while they are in the file. */
   onSetMilestone,
+  rowElement,
 }: {
   cellId: string
   onInsertBelow?: () => void
@@ -4225,10 +4226,25 @@ function CellSourceMenu({
   onToggleHidden?: () => void
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
+  /** AQU-2503: the row this menu is on — where a click on its line leaves
+   *  focus, and where Space plays and pauses. */
+  rowElement?: () => HTMLElement | null
 }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const [timesOpen, setTimesOpen] = useState(false)
+  // AQU-2503 (browser pass, Nov 10, 8a): after Hide cell or Show cell, focus
+  // goes back to the row, not to this menu's button. On the button, the next
+  // Space reopened the menu and a second one picked "Edit source text": during
+  // Play, a person pressing Space to pause edited a line instead. Every other
+  // entry returns focus as the menu always has.
+  const toggledHiddenRef = useRef(false)
+  const toggleHidden = onToggleHidden
+    ? () => {
+        toggledHiddenRef.current = true
+        onToggleHidden()
+      }
+    : undefined
 
   const structural = onInsertAbove !== undefined || onInsertBelow !== undefined || onRemove !== undefined
   // AQU-1422: the park entry sits with the structural block below (it changes
@@ -4283,7 +4299,20 @@ function CellSourceMenu({
             playhead there. "Show cell" brought its line back selected, and
             during Play sent Play back to it. An entry is not a click on the
             row, as the trigger above already says for itself. */}
-        <DropdownMenuContent align="end" className="min-w-[13rem]" onClick={(e) => e.stopPropagation()}>
+        <DropdownMenuContent
+          align="end"
+          className="min-w-[13rem]"
+          onClick={(e) => e.stopPropagation()}
+          finalFocus={() => {
+            if (!toggledHiddenRef.current) return true
+            toggledHiddenRef.current = false
+            // Not out of a window the Show opened, and not onto a row that
+            // has left the table (a line hidden with "Show hidden cells" off).
+            if (document.activeElement?.closest("[role='dialog'], [role='alertdialog']")) return false
+            const row = rowElement?.()
+            return row?.isConnected ? row : false
+          }}
+        >
           {(onToggleSourceEdit || sourceEditDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-edit-source"
@@ -4329,7 +4358,7 @@ function CellSourceMenu({
                 : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
-              onSelect={onToggleHidden}
+              onSelect={toggleHidden}
             />
           )}
           {structural && (
@@ -9016,6 +9045,7 @@ function EditorRow({
             hiddenDisabledReason={mayParkCells && onSetCellHidden ? hiddenDisabledReason : null}
             // AQU-2308: absent ⇒ no entry, for the same reason park's is.
             onSetMilestone={onSetMilestoneForCell}
+            rowElement={() => rowRef.current}
           />
           {/* Context line. Rendered even when empty: its 20px (h-4 + mb-1)
               mirrors the target column's header lane, and that mirror is what

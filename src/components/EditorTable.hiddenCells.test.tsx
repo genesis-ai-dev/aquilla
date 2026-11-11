@@ -25,7 +25,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent, within } from "@testing-library/react"
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { EditorTable } from "./EditorTable"
@@ -35,6 +35,7 @@ import { DCS_SOURCE_LOCK_REASON } from "@/hooks/useProjectPermissions"
 import { ROLE } from "@/lib/sync/role-policy"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CellRow } from "@/lib/sync/cells-read-types"
+import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 
 vi.mock("@/hooks/useMicPermission", () => ({
   useMicPermission: () => ({ micDenied: true }),
@@ -341,6 +342,37 @@ describe("EditorTable — a revealed parked row", () => {
     // A plain click on the row still points the timeline at its line.
     fireEvent.click(gridEl("cue-a"))
     expect(onMediaRowActivate).toHaveBeenCalledWith("cue-a")
+  })
+
+  // AQU-2503 (browser pass, Nov 10, 8a): after Hide cell or Show cell focus
+  // stayed on the menu's button, so the next Space reopened the menu and a
+  // second one picked "Edit source text". It goes back to the row, where a
+  // click on the line leaves it and where Space plays and pauses. Another
+  // entry still hands focus back to the button, as the menu always has.
+  it("after Show cell or Hide cell, focus is on the row, where Space plays; another entry still returns it to the menu's button", async () => {
+    const store = makeStore({ hidden: true, showHidden: true })
+    // A maintainer, who also has "Set a new milestone…" to compare with.
+    renderTable({ project: projectAt(ROLE.MAINTAINER), cellStore: store }, { onSetCellHidden: () => {}, onSetMilestone: () => {} })
+    await screen.findByText("First cue")
+    const trigger = within(rowEl("cue-a")).getByTestId("cell-menu-cue-a")
+
+    trigger.focus()
+    openMenu("cue-a")
+    fireEvent.click(await hiddenEntry())
+    await waitFor(() => expect(document.activeElement).toBe(gridEl("cue-a")))
+    expect(spacebarShouldToggle({ code: "Space", key: " ", target: document.activeElement })).toBe(true)
+
+    store.applyOptimisticCellHidden("cue-a", false)
+    trigger.focus()
+    openMenu("cue-a")
+    fireEvent.click(await hiddenEntry())
+    await waitFor(() => expect(document.activeElement).toBe(gridEl("cue-a")))
+
+    trigger.focus()
+    openMenu("cue-a")
+    fireEvent.click(await screen.findByTestId("cell-menu-set-milestone"))
+    await waitFor(() => expect(document.activeElement).toBe(within(rowEl("cue-a")).getByTestId("cell-menu-cue-a")))
+    expect(spacebarShouldToggle({ code: "Space", key: " ", target: document.activeElement })).toBe(false)
   })
 
   it("does not render at all while the reveal is off — and so carries no badge", async () => {

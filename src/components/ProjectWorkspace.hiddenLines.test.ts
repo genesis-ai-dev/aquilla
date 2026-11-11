@@ -137,7 +137,10 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   // Review (Nov 10), finding 7: on a file with a cue file, following the
   // recordings, the timeline (TimelineEditor's layout) and Play
   // (timelineCells) lay out the file's own lines. The planner and Hide's reset
-  // lay out the same lines, so "Show cell" asks there too.
+  // lay out the same lines, so "Show cell" asks there too. The choice is a
+  // constant here, so this pin is all that can be checked of it without a
+  // render harness; what follows from it is run in show-line.test.ts ("a file
+  // with a cue file whose own lines are laid out").
   it("plans from the lines the timeline lays out — the file's own, with a cue file too", () => {
     lacks("audioCueSibling ? (audioCueCellsAll ?? []) : null")
     has("const showLineHeardLines = (): CellData[] | null => null")
@@ -228,6 +231,13 @@ describe("Show line plans again (review, finding 10)", () => {
 // either — the bulk audio actions' counts, their cost steps and their runs
 // leave them out, in the Text view and the Media view alike (the menu is the
 // workspace's), with the one filter.
+//
+// Pins, not runs (second review): the file menu's runs are closures inside
+// the workspace — each reads the session, the sync tokens, the toasts and the
+// stores — and the workspace has no render harness, so only their wiring can
+// be checked here. The filter itself is run in lib/timeline/media-lines, and
+// the Transcribe view's own "Transcribe all" and "Clean up selected" are run
+// in TranscribeEditor.test.tsx.
 describe("the bulk audio actions leave hidden lines out (review, finding 3)", () => {
   it("their shared lines, so the synth targets, the counts and the change-voice plan and cost do", () => {
     has("const batchAudioCells = useMemo(() => withoutHiddenLines(batchAudioCellsAll), [batchAudioCellsAll])")

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { emptyLineMarkers } from "./line-markers"
 import { layOutProgramme } from "./programme"
-import { confirmShowPlan, hideLineResets, planShowLine, pressShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
+import { confirmShowPlan, hideLineResets, planShowLine, pressShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
 
 const MUSIC = "0b9b2d44-1f5e-7f11-9d0e-3c6a2b8d4e10"
 const VOICE = "01a17e67-ef58-74f7-a093-be935876197b"
@@ -349,6 +349,20 @@ describe("showLineInputFor — the lines, as the timeline lays them out", () => 
     const heard = [bookLine("h1", [{ ms: 4_000 }]), bookLine("h2", [{ ms: 4_000 }])]
     const input = showLineInputFor({ cellId: "l3", timing: "audioFirst", fileLines: book, heardLines: heard, book: null, tracks: TRACKS })
     expect(planShowLine(input)).toEqual({ kind: "show", why: "notLaidOut" })
+  })
+
+  // Review (Nov 10), finding 7: on this build the timeline and Play lay a
+  // file with a cue file out from its own lines, so the workspace hands the
+  // planner and Hide's reset no heard lines (`showLineHeardLines`, pinned in
+  // ProjectWorkspace.hiddenLines.test.ts). With those inputs, Show asks and
+  // Hide puts the next line back, as on any file.
+  it("a file with a cue file whose own lines are laid out (this build's timeline): Show asks, and Hide puts the next line back", () => {
+    const lines = drawn()
+    const input = showLineInputFor({ cellId: "l3", timing: "audioFirst", fileLines: lines, heardLines: null, book: null, tracks: TRACKS })
+    expect(planShowLine(input)).toMatchObject({ kind: "choose", reason: { kind: "closedUp" } })
+    const shownLines = drawn([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: -4_000 }]).map((c) => ({ ...c, hidden: false }) as CellData)
+    const run = recordingsRunFor({ cellId: "l3", fileLines: shownLines, heardLines: null, book: null })
+    expect(hideLineResets({ cellId: "l3", lines: run, tracks: TRACKS }).map((m) => m.after.recordingsOffsetMs)).toEqual([0])
   })
 
   it("following the source: the file's own lines, with who may retime them", () => {

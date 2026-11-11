@@ -502,6 +502,62 @@ describe("a take played part by part (AQU-2501, stage 1)", () => {
       expect(late.frame).toBe(Math.round((20 + (late.started!.when - T)) * 48000))
     })
 
+    it("with a listener, a window still on its way at its moment is said once, at that second, and nothing is sounded past it (stage 2 holds there)", async () => {
+      await decodeSoundAhead("long", source(), WHOLE_RECORDING, 20)
+      const v = voiceOf(memorySound("long", WHOLE_RECORDING, 20)!, 20, 40)
+      const starved = vi.fn()
+      v.onstarved = starved
+      let release!: () => void
+      hold = new Promise((r) => { release = r })
+      v.play(T)
+      // (The audio clock starts at T - 1: time moves on with the timers.)
+      await run(5)
+      expect(v.needs()).toBe("ready")
+      expect(starved).not.toHaveBeenCalled()
+      // Its moment (32 s of the take, T + 12) comes with window 4 still out.
+      await run(8.05)
+      expect(starved).toHaveBeenCalledTimes(1)
+      expect(starved).toHaveBeenCalledWith(32)
+      // The window before it stops on its last sample; nothing starts after it.
+      expect(started().every((s) => s.started!.when + s.started!.duration <= T + 12 + 1e-9)).toBe(true)
+      v.pause(T + 12)
+      expect(v.positionSec()).toBeCloseTo(32, 9)
+      await run(1)
+      expect(starved).toHaveBeenCalledTimes(1)
+      expect(v.needs()).toBe("loading")
+      release()
+      await run(0.05)
+      expect(v.needs()).toBe("ready")
+      // Played again from there, it starts on window 4's first frame.
+      Src.all = []
+      v.play(T + 20)
+      expect(started()[0].started!.when).toBe(T + 20)
+      expect(started()[0].frame).toBe(32 * 48000)
+    })
+
+    it("paused at a moment still to come, it sounds to that sample and holds the place there; two voices paused there carry on together", async () => {
+      await decodeSoundAhead("long", source(), WHOLE_RECORDING, 20)
+      const a = voiceOf(memorySound("long", WHOLE_RECORDING, 20)!, 20, 40)
+      const b = voiceOf(memorySound("long", WHOLE_RECORDING, 20)!, 22, 40)
+      a.play(T)
+      b.play(T)
+      const at = T + 1.5
+      a.pause(at)
+      b.pause(at)
+      expect(a.positionSec()).toBeCloseTo(21.5, 9)
+      expect(b.positionSec()).toBeCloseTo(23.5, 9)
+      expect(Src.all.filter((s) => s.started).every((s) => s.stopped)).toBe(true)
+      Src.all = []
+      a.play(T + 10)
+      const sa = started()[0]
+      const ofA = started().length
+      b.play(T + 10)
+      const sb = started()[ofA]
+      expect(sa.started!.when).toBe(T + 10)
+      expect(sb.started!.when).toBe(T + 10)
+      expect(sb.frame - sa.frame).toBe(2 * 48000)
+    })
+
     it("under memory pressure its header goes last: the take stays ready while any of its windows is held, and goes with them", async () => {
       // (Stage 1 review, finding 7): the header was never touched, so it was
       // the first thing evicted, and the take read "not in memory" while its

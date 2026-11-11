@@ -483,6 +483,9 @@ export interface MemorySound {
   missing(fromSec: number, toSec: number): { atSec: number; endSec: number } | null
   /** Ask for what sounds in [fromSec, toSec) to be read and decoded. */
   want(fromSec: number, toSec: number): void
+  /** AQU-2501 (stage 2): the read of something in [fromSec, toSec) failed, or
+   *  the browser would not decode it — it will not come within a hold. */
+  failed(fromSec: number, toSec: number): boolean
 }
 
 /** One stretch of decoded audio: `lenSec` of `buffer` from `offsetSec`,
@@ -507,6 +510,7 @@ export function wholeSound(buffer: AudioBuffer, spans: readonly SoundSpan[] = WH
       })),
     missing: () => null,
     want: () => {},
+    failed: () => false,
   }
 }
 
@@ -548,6 +552,10 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
         if (!decoded.has(windowKey(key, s.k))) return { atSec: s.atSec, endSec: s.atSec + (s.recTo - s.recFrom) }
       }
       return null
+    },
+    failed(fromSec, toSec) {
+      const now = Date.now()
+      return stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec).some((s) => (refused.get(windowKey(key, s.k)) ?? -Infinity) > now)
     },
     want(fromSec, toSec) {
       // (Stage 1 review, finding 3): a 16-bit decode's windows are made as
@@ -805,8 +813,12 @@ export interface MemoryVoice {
   /** Start, or resume, from where it is, at context time `when` (as soon as
    *  possible when absent or already past). */
   play(when?: number): void
-  /** Stop sounding and hold the place; `play` resumes from it. */
-  pause(): void
+  /** Stop sounding and hold the place; `play` resumes from it. AQU-2501
+   *  (stage 2): `atTime` — the place held is where it is at that moment of the
+   *  audio clock, and a moment still to come is where it stops, on that very
+   *  sample: a hold pauses every voice on one sample, so they carry on
+   *  together. */
+  pause(atTime?: number): void
   /** Let it go for good. Never fires `onended`. */
   stop(): void
   /** Where it is on its own clip's clock, in seconds. */
@@ -817,6 +829,16 @@ export interface MemoryVoice {
   readonly muted: boolean
   setMuted(muted: boolean): void
   onended: (() => void) | null
+  /**
+   * AQU-2501 (stage 2): what it plays next has not come by its moment (a
+   * window of a long take still on its way): told once, at that second of its
+   * own clock, and it sounds nothing past it. Without a listener it joins
+   * where it is when the part lands.
+   */
+  onstarved: ((clipSec: number) => void) | null
+  /** Is what it plays from where it is in memory ("ready"), on its way
+   *  ("loading"), or failed to come ("failed")? */
+  needs(): "ready" | "loading" | "failed"
 }
 
 /**
@@ -859,6 +881,8 @@ export function createMemoryVoice(opts: {
   /** How far on its clock its parts have played out, by themselves. */
   let heardTo = -Infinity
   let feedTimer: ReturnType<typeof setTimeout> | null = null
+  /** The gap it last said it was starved at (`onstarved`), said once. */
+  let starvedAt: number | null = null
 
   const position = (): number =>
     playing ? Math.min(end, startPos + Math.max(0, ctx.currentTime - startedAt)) : pos
@@ -959,7 +983,14 @@ export function createMemoryVoice(opts: {
       if (gap.atSec - from > DECODE_AHEAD_SEC) wake = Math.min(wake, gap.atSec - DECODE_AHEAD_SEC)
       else {
         sound.want(gap.atSec, Math.min(end, Math.max(gap.endSec, from + DECODE_AHEAD_SEC)))
-        wake = Math.min(wake, gap.endSec)
+        if (!voice.onstarved) wake = Math.min(wake, gap.endSec)
+        else if (gap.atSec > from + 0.001) wake = Math.min(wake, gap.atSec)
+        else if (starvedAt !== gap.atSec) {
+          // AQU-2501 (stage 2): its moment has come and it is not here — said
+          // once; the queue holds everything there until it is.
+          starvedAt = gap.atSec
+          queueMicrotask(() => { if (!done && playing) voice.onstarved?.(gap.atSec) })
+        }
       }
     }
     if (Number.isFinite(wake)) wakeAt(wake)
@@ -986,10 +1017,25 @@ export function createMemoryVoice(opts: {
       reschedule()
       feed()
     },
-    pause() {
+    pause(atTime) {
       if (done || !playing) return
-      pos = position()
+      const now = ctx.currentTime
+      const at = atTime != null && Number.isFinite(atTime) ? atTime : now
+      pos = Math.min(end, startPos + Math.max(0, at - startedAt))
       playing = false
+      starvedAt = null
+      if (at > now) {
+        // Still to come: every part stops on that very sample, sounding until then.
+        for (const src of sources.values()) {
+          src.onended = null
+          try { src.stop(at) } catch { /* never started */ }
+        }
+        sources.clear()
+        if (feedTimer != null) clearTimeout(feedTimer)
+        feedTimer = null
+        feeders.delete(feed)
+        return
+      }
       quiet()
       reschedule()
     },
@@ -1015,6 +1061,13 @@ export function createMemoryVoice(opts: {
       if (!done) reschedule()
     },
     onended: null,
+    onstarved: null,
+    needs() {
+      const at = position()
+      const to = Math.min(end, at + 0.001)
+      if (to <= at || sound.missing(at, to) == null) return "ready"
+      return sound.failed(at, to) ? "failed" : "loading"
+    },
   }
   reschedule()
   return voice

@@ -40,6 +40,7 @@ import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { playedProgramme } from "@/lib/timeline/programme"
 import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
 import type { CellData } from "@/hooks/useCells"
+import { decodeWavFixture, wavFixtureBytes } from "./__fixtures__/wav-recording"
 
 // ── The network: one slow link, one download at a time ──────────────────────
 
@@ -56,6 +57,12 @@ const net = vi.hoisted(() => ({
   missing: new Set<string>(),
   /** Takes whose next download fails at once (a network blip), by line: once each. */
   failOnce: new Set<string>(),
+  /** Long WAV recordings read a range at a time, by line: their length in seconds. */
+  wavs: new Map<string, number>(),
+  /** How long each range read takes, its bytes trickling in meanwhile (0: at once). */
+  rangeMs: 0,
+  /** Range reads asked for. */
+  ranges: 0,
   /** Every download asked for: its line, and when it landed (null: not yet). */
   log: [] as { line: string; landedAt: number | null }[],
   /** How many are out at once now, and at most. */
@@ -66,6 +73,7 @@ const lineOf = (s: string): string => /(?:audio\.test\/|audio-)([a-z0-9]+)[.-]/.
 
 vi.mock("./upload", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>()
+  const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
   return {
     ...real,
     fetchCellAudio: vi.fn(async (args: { audioId: string; signal?: AbortSignal; onBytes?: () => void }) => {
@@ -108,6 +116,21 @@ vi.mock("./upload", async (importOriginal) => {
       entry.landedAt = performance.now()
       return new TextEncoder().encode(args.audioId)
     }),
+    fetchCellAudioRange: vi.fn(async (args: { audioId: string; start: number; end: number; signal?: AbortSignal; onBytes?: () => void }) => {
+      const sec = net.wavs.get(lineOf(args.audioId + ".")) ?? 0
+      const out = wavFixtureBytes(args.audioId, sec, args.start, args.end) ?? new Uint8Array(0)
+      net.ranges++
+      if (net.rangeMs > 0) {
+        const trickle = setInterval(() => args.onBytes?.(), 250)
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const t = setTimeout(resolve, net.rangeMs)
+            args.signal?.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")) })
+          })
+        } finally { clearInterval(trickle) }
+      }
+      return out
+    }),
     getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
     probeCellAudioPresent: vi.fn(async (args: { audioId: string }) => (net.missing.has(lineOf(args.audioId + ".")) ? "missing" : "present")),
   }
@@ -136,6 +159,8 @@ function release(line: string): void {
 
 /** Each take's length, by line. */
 const lengths = new Map<string, number>()
+/** Takes whose decode takes this long, by line (a long file on a slow device). */
+const slowDecode = new Map<string, number>()
 
 class StubParam { value = 1; setValueAtTime(v: number) { this.value = v } linearRampToValueAtTime() {} cancelScheduledValues() {} }
 class StubGain { gain = new StubParam(); connect() {} disconnect() {} }
@@ -176,9 +201,14 @@ class StubCtx {
   createGain() { return new StubGain() }
   createBufferSource() { return new StubSource() }
   decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    // A window of a long WAV: its frames name the recording.
+    const wav = decodeWavFixture(b)
+    if (wav) return Promise.resolve(Object.assign(wav, { line: lineOf(wav.id + ".") }) as unknown as AudioBuffer)
     const line = lineOf(new TextDecoder().decode(b))
     const duration = lengths.get(line) ?? 2
-    return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer)
+    const buffer = { duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer
+    const ms = slowDecode.get(line)
+    return ms ? new Promise((resolve) => setTimeout(() => resolve(buffer), ms)) : Promise.resolve(buffer)
   }
 }
 let ctx: StubCtx
@@ -278,6 +308,15 @@ function line(id: string, sec = 2, opts: { bedSec?: number; layerAtMs?: number; 
     selectedAudioId: mainId, ...(selectedBySlot ? { selectedBySlot } : {}), attachments,
   } as unknown as CellData
 }
+/** A line whose take is a long WAV (`sec`), not on the device: read a window at a time. */
+function wavLine(id: string, sec: number): CellData {
+  net.wavs.set(id, sec)
+  const mainId = `audio-${id}-1700000000-main.wav`
+  return {
+    id, fileId: "f1", original: `${id} words`, translated: "", medium: "text", selectedAudioId: mainId,
+    attachments: { [mainId]: { type: "audio", url: `frontier-audio://${mainId}`, slot: "recording", durationMs: sec * 1000 } },
+  } as unknown as CellData
+}
 const placeOf = (cells: CellData[], id: string): number => {
   const slot = playedProgramme(cells, { layerSlots: [TRACK], layerTrackSlots: [TRACK] })!.programme.byCellId.get(id)!
   return slot.startSec + (slot.targetLeadSec ?? 0)
@@ -303,6 +342,10 @@ beforeEach(() => {
   net.waiting.clear()
   net.missing.clear()
   net.failOnce.clear()
+  net.wavs.clear()
+  net.rangeMs = 0
+  net.ranges = 0
+  slowDecode.clear()
   net.log = []
   net.out = 0
   net.maxOut = 0
@@ -583,6 +626,74 @@ describe("a download aborted or failed leaves nothing behind: the next need fetc
     await toEnd()
     expect(said.skipped).toEqual([])
     allFromMemory(ids)
+  })
+})
+
+// ── The patience counts each thing's own progress (review, findings 2, 3) ───
+
+describe("the patience is six seconds in which THAT thing made no progress (AQU-2501, stage 2 review, findings 2 and 3)", () => {
+  /** How long the run is held at line `id`: from when it reaches it until it leaves it. */
+  const heldAt = async (id: string, maxSec = 90): Promise<number> => {
+    while (cell() !== id && kind() !== "idle") await run(0.01)
+    const from = ctx.currentTime
+    while (cell() === id && kind() !== "idle" && ctx.currentTime - from < maxSec) await run(0.05)
+    return ctx.currentTime - from
+  }
+
+  it("a take that never comes while the next minute downloads: held about the patience, then moved past — the other downloads' bytes do not keep it waiting", async () => {
+    net.perTakeMs = 2000
+    net.never.add("p2")
+    const ids = Array.from({ length: 14 }, (_, i) => `p${i}`)
+    startQueue(ctxFor(ids.map((id) => line(id))), 0)
+    await settle()
+    const held = await heldAt("p2")
+    expect(held).toBeGreaterThanOrEqual(HOLD_PATIENCE_MS / 1000 - 0.1)
+    expect(held).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+    expect(said.skipped).toEqual(["line 3"])
+  })
+
+  it("two downloads that stall without failing (a hotspot hand-over): their lines are moved past after the patience, their slots are freed, and every line after them plays from memory", async () => {
+    net.perTakeMs = 500
+    net.never.add("a")
+    net.never.add("b")
+    const ids = ["a", "b", "c", "d", "e", "f", "g", "h"]
+    startQueue(ctxFor(ids.map((id) => line(id))), 0)
+    await settle()
+    const from = ctx.currentTime
+    while (kind() !== "idle" && ctx.currentTime - from < 120) await run(0.05)
+    expect(said.skipped).toEqual(["line 1", "line 2"])
+    for (const id of ids.slice(2)) expect(sourcesOf(id).map((s) => s.started!.offset)).toEqual([0])
+    expect(FakeAudio.instances).toEqual([])
+    // Two lines' patience, then twelve seconds of audio: never a third patience.
+    expect(ctx.currentTime - from).toBeLessThan(2 * HOLD_PATIENCE_MS / 1000 + 12 + 2)
+  })
+
+  it("a long take not on the device whose range reads each take longer than the patience, its bytes arriving all the while: held until it comes, never skipped", async () => {
+    net.rangeMs = 7000
+    const cells = [wavLine("w", 120)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (sourcesOf("w").length === 0 && ctx.currentTime < 100 + 40) await run(0.05)
+    expect(said.skipped).toEqual([])
+    expect(sourcesOf("w")[0].started!.offset).toBe(0)
+    expect(FakeAudio.instances).toEqual([])
+    // Its header, then its first window: two reads of seven seconds each.
+    expect(ctx.currentTime - 100).toBeGreaterThan(13)
+  })
+
+  it("a decode reports nothing: its patience is counted from its bytes being complete, whatever else downloads", async () => {
+    // Line a's bytes take 4 s to come, then its decode never ends in time; b and
+    // c download after it, their bytes arriving until 12 s.
+    net.perTakeMs = 4000
+    slowDecode.set("a", 60_000)
+    startQueue(ctxFor([line("a"), line("b"), line("c")]), 0)
+    await settle()
+    while (said.skipped.length === 0 && ctx.currentTime - 100 < 40) await run(0.05)
+    expect(said.skipped).toEqual(["line 1"])
+    // Moved past six seconds after its bytes were complete (4 s), not when the
+    // last of the other downloads' bytes came (12 s), nor six seconds after Play.
+    expect(ctx.currentTime - 100).toBeGreaterThan(4 + HOLD_PATIENCE_MS / 1000 - 0.2)
+    expect(ctx.currentTime - 100).toBeLessThan(4 + HOLD_PATIENCE_MS / 1000 + 0.5)
   })
 })
 

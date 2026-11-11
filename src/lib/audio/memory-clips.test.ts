@@ -823,4 +823,36 @@ describe("a hold and a Pause fade a sound out and in over a few ms, and move no 
     expect(at("set", 0, 101)).toBe(true)
     expect(at("ramp", 1, 101 + EDGE_FADE_SEC)).toBe(true)
   })
+
+  it("handed to the mixer ahead and paused before its start (a hold at its own moment, stage 2 fix review, finding 4): it never sounds, and plays from its start when played again", () => {
+    const v = voice()
+    v.play(100.004)
+    ac.currentTime = 100.003
+    v.pause()
+    const first = Src.all[0]
+    // Stopped no later than its start: not a sample of it is heard.
+    expect(first.stopAt!).toBeLessThanOrEqual(first.started!.when)
+    expect(v.positionSec()).toBe(0)
+    log = []
+    v.play(100.5)
+    expect(Src.all[1].started!.offset).toBe(0)
+    // From its own first sample, as a start always is: no fade in.
+    expect(at("set", 1, 100.5)).toBe(true)
+  })
+
+  it("a Pause inside a fade-in ramps down from the level the fade has reached — never a step up to full and a burst (stage 2 fix review, finding 4)", () => {
+    const v = voice(true)
+    const edge = params // its edge gain is the last one it made
+    v.play(101) // fades in over [101, 101 + EDGE_FADE_SEC]
+    ac.currentTime = 101.002
+    log = []
+    v.pause()
+    // Fading out from 101.002 + … : the level then is that far into the fade in.
+    const from = ac.currentTime
+    const reached = (from - 101) / EDGE_FADE_SEC
+    const edgeLog = log.filter((e) => e.p === edge)
+    expect(edgeLog.some((e) => e.kind === "set" && e.value === 1)).toBe(false)
+    expect(edgeLog.some((e) => e.kind === "ramp" && Math.abs(e.value - reached) < 1e-9 && Math.abs(e.time - from) < 1e-9)).toBe(true)
+    expect(edgeLog.some((e) => e.kind === "ramp" && e.value === 0 && Math.abs(e.time - (from + EDGE_FADE_SEC)) < 1e-9)).toBe(true)
+  })
 })

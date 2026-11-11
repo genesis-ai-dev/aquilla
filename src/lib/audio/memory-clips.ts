@@ -887,6 +887,8 @@ export function createMemoryVoice(opts: {
   edge.connect(gain)
   /** Its next start fades in: it was paused, or it joins its take partway. */
   let fadeInNext = opts.joins === true
+  /** When its last start's fade in began (null: it started at full level). */
+  let fadeInAt: number | null = null
 
   let pos = Math.max(0, Math.min(opts.atSec, end))
   let muted = opts.muted
@@ -1040,6 +1042,7 @@ export function createMemoryVoice(opts: {
         g.setValueAtTime(0, startedAt)
         g.linearRampToValueAtTime(1, startedAt + EDGE_FADE_SEC)
       } else g.setValueAtTime(1, startedAt)
+      fadeInAt = fadeInNext ? startedAt : null
       fadeInNext = false
       reschedule()
       feed()
@@ -1051,15 +1054,27 @@ export function createMemoryVoice(opts: {
       pos = Math.min(end, startPos + Math.max(0, at - startedAt))
       playing = false
       starvedAt = null
-      fadeInNext = true
-      // (Finding 12): every part fades out and stops — on the very sample of a
-      // moment still far enough ahead (the hold's), or over the next few ms
-      // (a Pause now, a hold noticed late). Where it is held stays `at`.
-      const silentAt = Math.max(at, now + EDGE_FADE_SEC)
       const g = edge.gain
-      g.cancelScheduledValues(silentAt - EDGE_FADE_SEC)
-      g.setValueAtTime(1, silentAt - EDGE_FADE_SEC)
-      g.linearRampToValueAtTime(0, silentAt)
+      // (Stage 2 fix review, finding 4): paused before it has made a sound —
+      // handed to the mixer ahead, and held at its own start: it never sounds
+      // (its few ms used to be heard before the hold), and it is played again
+      // from where it was to start, as it would have started.
+      const silentAt = now < startedAt && at <= startedAt ? now : Math.max(at, now + EDGE_FADE_SEC)
+      if (silentAt <= startedAt) g.cancelScheduledValues(now)
+      else {
+        fadeInNext = true
+        // (Finding 12): every part fades out and stops — on the very sample of
+        // a moment still far enough ahead (the hold's), or over the next few
+        // ms (a Pause now, a hold noticed late). Where it is held stays `at`.
+        // (Fix review, finding 4): from the level it has reached — inside its
+        // own fade in, partway up it, never a step to full and a burst.
+        const fadeFrom = silentAt - EDGE_FADE_SEC
+        const reached = fadeInAt != null && fadeFrom < fadeInAt + EDGE_FADE_SEC ? Math.max(0, (fadeFrom - fadeInAt) / EDGE_FADE_SEC) : 1
+        g.cancelScheduledValues(fadeFrom)
+        if (reached < 1) g.linearRampToValueAtTime(reached, fadeFrom)
+        else g.setValueAtTime(1, fadeFrom)
+        g.linearRampToValueAtTime(0, silentAt)
+      }
       for (const src of sources.values()) {
         src.onended = null
         try { src.stop(silentAt) } catch { /* never started */ }

@@ -227,6 +227,17 @@ describe("names and paths in the XML", () => {
     expect(xmlText("a\u0001b\u0008c")).toBe("abc")
   })
 
+  // AQU-2502 (fifth review, Nov 10, finding 9): what XML 1.0 holds, said by
+  // code point (no control character in a pattern): exactly what it was.
+  it("drop exactly what XML 1.0 cannot hold, and keep the rest", () => {
+    const dropped = ["\u0000", "\u000b", "\u000c", "\u000e", "\u001f", "\ud800", "\udfff", "\ufffe", "\uffff"]
+    for (const ch of dropped) expect(xmlText(`a${ch}b`), JSON.stringify(ch)).toBe("ab")
+    for (const ch of ["\ud7ff", "\ue000", "\ufffd", "😀", "𝄞"]) expect(xmlText(`a${ch}b`), JSON.stringify(ch)).toBe(`a${ch}b`)
+    // Held, and then put on one line as a space: tab, the line breaks, and
+    // the controls XML holds.
+    for (const ch of ["\t", "\n", "\r", "\u007f", "\u0085"]) expect(xmlText(`a${ch}b`), JSON.stringify(ch)).toBe("a b")
+  })
+
   // AQU-2502 (review finding 4, Nov 9): a clip shows the person's own words,
   // escaped as XML; its file keeps the safe name.
   it("name each clip by its line, its character as typed and its reference, escaped", () => {

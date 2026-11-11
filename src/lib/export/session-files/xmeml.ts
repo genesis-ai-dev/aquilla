@@ -141,14 +141,19 @@ export function xmemlLayout(input: SessionInput, opts: XmemlOptions = {}): Xmeml
   return { timebase: rate.timebase, ntsc: rate.ntsc, tracks, tooShort, durationFrames: duration }
 }
 
-/** What XML 1.0 cannot hold at all: control characters (other than tab and
- *  line breaks), lone surrogates, U+FFFE and U+FFFF. */
-const NOT_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udfff]/gu
+/** Can XML 1.0 hold this character? Its `Char`: tab, the line breaks, and
+ *  everything from the space up except lone surrogates, U+FFFE and U+FFFF
+ *  (so no other control character). Said by code point, as the standard
+ *  says it. */
+function xmlCanHold(ch: string): boolean {
+  const cp = ch.codePointAt(0)!
+  return cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || cp >= 0x10000
+}
 
 /** Text for an XML element: on one line, with what XML cannot hold dropped and
  *  & < > " ' escaped. */
 export function xmlText(raw: string): string {
-  return singleLine(raw.replace(NOT_XML, ""))
+  return singleLine(Array.from(raw).filter(xmlCanHold).join(""))
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

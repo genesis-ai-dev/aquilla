@@ -181,7 +181,10 @@ export class PeakGuard {
   private admit(k: number, value: number): void {
     const level = value < 0 ? -value : value
     // (Written so that a NaN, from a bad decode, asks for nothing.)
-    if (!(level > this.threshold)) return
+    // AQU-2488 (third review, Nov 10): nor does an infinity. It asked for a
+    // gain of 0, which ducked the 6 ms before it and the 100 ms after it by
+    // up to 9 dB; the format module silences that one sample, alone.
+    if (!(level > this.threshold) || level === Infinity) return
     // Play's curve: 1 dB out for every `ratio` dB in, above the threshold.
     const gain = Math.pow(level / this.threshold, -this.slope)
     const size = this.window + 1
@@ -255,8 +258,11 @@ export class PeakGuard {
     // `armAbove` in the look-ahead: it stands aside again.
     if (this.lazy && this.armed && k - this.lastOver > this.delay && this.idle()) this.armed = false
     const y = this.hist[slot] * gain
-    // The last safety: full scale.
-    out[at] = y > 1 ? 1 : y < -1 ? -1 : y
+    // The last safety: full scale. AQU-2488 (third review, Nov 10): a sample
+    // that is not a number (NaN, an infinity) is handed on as one, for the
+    // format module to write as silence and count; held to full scale, an
+    // infinity would have been a click.
+    out[at] = y - y !== 0 ? NaN : y > 1 ? 1 : y < -1 ? -1 : y
     return true
   }
 

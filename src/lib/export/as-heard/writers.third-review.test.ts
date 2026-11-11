@@ -12,6 +12,7 @@ import { MAX_ENTRY_PART_BYTES, cutMiddle } from "@/lib/export/safe-names"
 import { quantisePcm16 } from "@/lib/audio/wav-encode"
 import { MAIN, fakeAudio, takeId, timedLine, withTake } from "./test-lines"
 import { limitedNote } from "./write"
+import { encodeAudioFile, exportFormatOf } from "./encode"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 const bytes = (s: string) => new TextEncoder().encode(s).byteLength
@@ -219,4 +220,37 @@ describe("finding 5: a stem is turned down only around each moment it would pass
       expect(row).toMatch(/"turned down from 00:00:01\.99\d to 00:00:0[2-4]\.\d{3} and from 00:00:06\.99\d to 00:00:0[7-9]\.\d{3}, where its sound would pass full scale"/)
     }
   })
+})
+
+describe("finding 7: one damaged sample costs that one sample, with the guard in front of the format module", () => {
+  const RATE = 48_000
+  const tone = () => Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / RATE))
+
+  /** The tone through the guard and the format module, in pieces. */
+  async function encoded(samples: Float32Array, limit: true | "over-full-scale"): Promise<{ bytes: Uint8Array; silenced: number }> {
+    let silenced = 0
+    const blob = await encodeAudioFile({ format: exportFormatOf(undefined), limit, onSilenced: (n) => (silenced += n) }, async (write) => {
+      for (let at = 0; at < samples.length; at += 4096) await write(samples.slice(at, at + 4096))
+    })
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), silenced }
+  }
+
+  for (const limit of [true, "over-full-scale"] as const) {
+    for (const bad of [Infinity, -Infinity, NaN]) {
+      it(`${String(bad)} in a ${limit === true ? "Mix (always guarded)" : "stem (guarded above full scale)"}: silenced, counted, and nothing around it touched`, async () => {
+        const damaged = tone()
+        damaged[RATE / 2] = bad
+        const clean = tone()
+        clean[RATE / 2] = 0
+        const got = await encoded(damaged, limit)
+        const want = await encoded(clean, limit)
+        expect(got.silenced).toBe(1)
+        expect(want.silenced).toBe(0)
+        // Byte for byte the tone with that one sample silent: no duck before
+        // it, none after it.
+        expect(got.bytes.length).toBe(want.bytes.length)
+        expect(got.bytes.every((v, i) => v === want.bytes[i])).toBe(true)
+      })
+    }
+  }
 })

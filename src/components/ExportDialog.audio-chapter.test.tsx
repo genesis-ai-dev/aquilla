@@ -326,3 +326,36 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     expect(mockByLine).not.toHaveBeenCalled()
   })
 })
+
+// AQU-2488 (fifth review, Nov 10): what an export did to its sound is said in
+// the window's own result line, so nobody has to open manifest.csv.
+describe("the result line says when files were turned down or damaged samples silenced", () => {
+  const level = { turnedDown: [1.2, 3.14], silencedSamples: 4 }
+  const said = "2 files were turned down so they would not pass full volume, the most by 3.1 dB; 4 damaged samples in the recordings were silenced."
+
+  it("in each of the three audio exports, and only when either happened", async () => {
+    mockByCharacter.mockResolvedValueOnce({ ...(await mockByCharacter({} as never)), ...level })
+    mockByLine.mockResolvedValueOnce({ ...(await mockByLine({} as never)), turnedDown: [2], silencedSamples: 0 })
+    mockChapter.mockResolvedValueOnce({ ...(await mockChapter({} as never)), turnedDown: [], silencedSamples: 1 })
+    for (const [shape, text] of [
+      ["Audio by character", `Exported audio by character — ${said}`],
+      ["Audio by line", "Exported 2 recordings — 1 file was turned down 2.0 dB so it would not pass full volume."],
+      ["Chapter audio", "— 1 damaged sample in a recording was silenced."],
+    ] as const) {
+      const { unmount } = render(<ExportDialog {...BASE} />)
+      fireEvent.click(screen.getByText("Export to another format"))
+      fireEvent.click(screen.getByText(shape))
+      fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+      await waitFor(() => expect(screen.getByRole("status").textContent).toContain(text))
+      unmount()
+    }
+    // Neither: nothing said.
+    render(<ExportDialog {...BASE} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by character"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/Exported 1 character track/))
+    expect(screen.getByRole("status").textContent).not.toMatch(/turned down|silenced/)
+  })
+})
+

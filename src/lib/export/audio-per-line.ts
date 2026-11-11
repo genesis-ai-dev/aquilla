@@ -82,6 +82,10 @@ export interface ExportPerLineResult {
    *  silence, in every file; manifest.csv says how many in each file's rows.
    *  (Optional only so a stand-in result may leave it out: always set.) */
   silencedSamples?: number
+  /** AQU-2488 (fifth review, Nov 10): how far each file of one voice that
+   *  would have passed full scale was turned down, in dB (optional for the
+   *  same reason). */
+  turnedDown?: number[]
   /** AQU-2488: every audio file in the zip, as plain data (its path, track,
    *  place, length, rate and channels, line and character), for whatever is
    *  written beside the clips (a studio's session file). */
@@ -122,6 +126,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
     silencedSamples: exported.silencedSamples,
+    turnedDown: exported.turnedDown,
     clipFiles: exported.files ?? [],
   }
 }

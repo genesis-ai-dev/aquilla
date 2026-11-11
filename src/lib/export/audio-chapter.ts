@@ -262,6 +262,10 @@ export interface ExportChapterResult {
    *  silence, in every file; manifest.csv says how many in each file's rows.
    *  (Optional only so a stand-in result may leave it out: always set.) */
   silencedSamples?: number
+  /** AQU-2488 (fifth review, Nov 10): how far each file of one voice that
+   *  would have passed full scale was turned down, in dB (optional for the
+   *  same reason). */
+  turnedDown?: number[]
 }
 
 export async function exportAudioByChapter(args: ExportChapterArgs): Promise<ExportChapterResult> {
@@ -297,6 +301,7 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
     silencedSamples: exported.silencedSamples,
+    turnedDown: exported.turnedDown,
   }
   if (exported.entries.length <= 1) {
     const only = exported.entries[0]

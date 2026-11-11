@@ -793,6 +793,16 @@ export const importExport = defineNamespace({
       one: "{count} recording could not be read ({lines}), so its line is silent or has no file",
       other: "{count} recordings could not be read ({lines}), so their lines are silent or have no file",
     }),
+    // AQU-2488 (fifth review, Nov 10): what an audio export did to its sound,
+    // after it finishes, so nobody has to open its list to learn it.
+    "importExport.status.audioTurnedDown": plural({
+      one: "{count} file was turned down {db} dB so it would not pass full volume",
+      other: "{count} files were turned down so they would not pass full volume, the most by {db} dB",
+    }),
+    "importExport.status.audioDamageSilenced": plural({
+      one: "{count} damaged sample in a recording was silenced",
+      other: "{count} damaged samples in the recordings were silenced",
+    }),
     // AQU-2488: "Validated translations only" left no recording to write.
     "importExport.status.audioNothingApproved": plural({
       one: "The {count} recording in this export isn't approved yet, so there is nothing to export.",
@@ -2799,6 +2809,19 @@ export const importExport = defineNamespace({
           count: "Number of recordings that could not be read.",
           lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
         },
+      },
+      "importExport.status.audioTurnedDown": {
+        description:
+          "Part of the status message after an audio export, after a dash or a semicolon, only when it happened: files of one voice (a character's track, a chapter of one reader, one recording) whose sound would have passed full volume were each turned down as a whole by one amount, which the export's list (manifest.csv) states for each file; this gives how many and the largest amount.",
+        placeholders: {
+          count: "Number of files turned down.",
+          db: "The largest amount any file was turned down, in decibels, already locale-formatted with one decimal (e.g. \"3.1\").",
+        },
+      },
+      "importExport.status.audioDamageSilenced": {
+        description:
+          "Part of the status message after an audio export, after a dash or a semicolon, only when it happened: samples of a recording that were damaged (not a number, or far louder than any recording can be, from a broken file) were written as silence, one sample each, so they could not change the rest of the sound.",
+        placeholders: { count: "Number of damaged samples silenced, across every file." },
       },
       "importExport.status.audioNothingApproved": {
         description:

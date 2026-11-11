@@ -235,13 +235,18 @@ export function silencedNote(samples: number): string {
 /** What the list's rows say about the files they are in: how far a file
  *  was turned down, and how many damaged samples a file had silenced. */
 class FileNotes {
-  private readonly turnedDown = new Map<string, string>()
+  private readonly turnedDown = new Map<string, { db: number; note: string }>()
   private readonly silenced = new Map<string, number>()
   /** Damaged samples written as silence, in every file. */
   silencedSamples = 0
 
   turnedDownIn(file: string, db: number, loudestSec: number): void {
-    this.turnedDown.set(file, turnedDownNote(db, loudestSec))
+    this.turnedDown.set(file, { db, note: turnedDownNote(db, loudestSec) })
+  }
+
+  /** How far each file that was turned down was turned down, in dB. */
+  get turnedDownDb(): number[] {
+    return [...this.turnedDown.values()].map((t) => t.db)
   }
 
   silencedIn(file: string, samples: number): void {
@@ -257,7 +262,7 @@ class FileNotes {
       const down = this.turnedDown.get(r.file)
       const silenced = this.silenced.get(r.file)
       if (down == null && silenced == null) return r
-      return { ...r, note: joinNotes(r.note, down ?? "", silenced != null ? silencedNote(silenced) : "") }
+      return { ...r, note: joinNotes(r.note, down?.note ?? "", silenced != null ? silencedNote(silenced) : "") }
     })
   }
 }
@@ -421,6 +426,9 @@ export interface AsHeardWritten {
    *  recording) and were written as silence, in every file; each file that
    *  had any says how many in its rows' note. */
   silencedSamples: number
+  /** AQU-2488 (fifth review, Nov 10): how far each file of one voice that
+   *  would have passed full scale was turned down, in dB. */
+  turnedDown: number[]
   /** Clips only: every audio file written, as plain data (`ClipFileRecord`). */
   files?: ClipFileRecord[]
   /** Clips only: the files are in a folder per track. */
@@ -575,7 +583,7 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
   // …or when none of them could be read.
   const entries = data && done.written > 0 ? [{ name, data }] : []
   const rows = rowsFor(list, ctx, () => (entries.length > 0 ? name : ""), store)
-  return { entries, rows: notes.apply(rows), totalSec: list.totalSec, silencedSamples: notes.silencedSamples, ...done }
+  return { entries, rows: notes.apply(rows), totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb, ...done }
 }
 
 // ── Stems ───────────────────────────────────────────────────────────────────
@@ -720,7 +728,7 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
     store,
     ctx.closeUpSilence ? (_clip, i) => placeOfClip.get(i) ?? { startSec: 0, endSec: 0 } : heardPlace(store, list.totalSec),
   )
-  return { entries, rows: notes.apply(rows), totalSec: list.totalSec, silencedSamples: notes.silencedSamples, ...summary(list, store) }
+  return { entries, rows: notes.apply(rows), totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb, ...summary(list, store) }
 }
 
 // ── Clips ───────────────────────────────────────────────────────────────────
@@ -897,7 +905,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   // A clip's file is the whole of what was cut: never stopped by the end of the list.
   const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))
   return {
-    entries, rows: notes.apply(rows), files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, ...summary(list, store),
+    entries, rows: notes.apply(rows), files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb, ...summary(list, store),
   }
 }
 

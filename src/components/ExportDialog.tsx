@@ -1373,6 +1373,19 @@ export function ExportDialog({
     const lines = named.length > 8 ? `${named.slice(0, 8).join(", ")}, …` : named.join(", ")
     return t("importExport.status.audioUnreadable", { count: skipped.length, lines })
   }
+  /** AQU-2488 (fifth review, Nov 10): what an export did to its sound, said
+   *  here so nobody has to open manifest.csv to learn it: files of one voice
+   *  turned down to fit (and by how much at most), and damaged samples
+   *  silenced. Nothing when neither happened. */
+  const levelNotes = (r: { turnedDown?: readonly number[]; silencedSamples?: number }): string[] => [
+    ...(r.turnedDown && r.turnedDown.length > 0
+      ? [t("importExport.status.audioTurnedDown", {
+          count: r.turnedDown.length,
+          db: formatNumber(Math.max(...r.turnedDown), locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+        })]
+      : []),
+    ...(r.silencedSamples ? [t("importExport.status.audioDamageSilenced", { count: r.silencedSamples })] : []),
+  ]
 
   // AQU-2488: "Validated translations only" is the engine's "only approved
   // recordings": a take short of approval is silence in the mix and the stems
@@ -1747,6 +1760,7 @@ export function ExportDialog({
             `${result.untimed} recording${result.untimed === 1 ? " has" : "s have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
           )
         }
+        notes.push(...levelNotes(result))
         const doneMsg = notes.length
           ? `Exported audio by character — ${notes.join("; ")}.`
           : `Exported ${result.characters} character track${result.characters === 1 ? "" : "s"}.`
@@ -1816,6 +1830,7 @@ export function ExportDialog({
             `${result.untimed} ${result.untimed === 1 ? "has" : "have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
           )
         }
+        lineNotes.push(...levelNotes(result))
         setStatus({
           kind: "ok",
           msg: lineNotes.length
@@ -1856,6 +1871,7 @@ export function ExportDialog({
         if (result.skipped > 0) {
           notes.push(unreadableNote(result.skippedClips))
         }
+        notes.push(...levelNotes(result))
         setStatus({
           kind: "ok",
           msg: notes.length

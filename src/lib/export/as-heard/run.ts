@@ -234,7 +234,7 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
 
   const out: AsHeardExport = {
     entries: [], rows: [], sharedRows: [], layout: {},
-    skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, peakCutBytes: 0, silencedSamples: 0, lists, whole, clips,
+    skipped: [...measured.unreadable], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, peakCutBytes: 0, silencedSamples: 0, turnedDown: [], lists, whole, clips,
   }
   const add = (written: AsHeardWritten): void => {
     out.entries.push(...written.entries)
@@ -247,6 +247,7 @@ export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promi
     out.peakStoredBytes = Math.max(out.peakStoredBytes, written.peakStoredBytes)
     out.peakCutBytes = Math.max(out.peakCutBytes, written.peakCutBytes)
     out.silencedSamples += written.silencedSamples
+    out.turnedDown.push(...written.turnedDown)
   }
   if (shape.shape === "mix") {
     const claim = uniqueEntryNames()

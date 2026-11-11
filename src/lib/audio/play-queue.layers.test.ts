@@ -8,8 +8,36 @@
 // Before this the programme transport cued only each line's main take and its
 // source: every added track was silent while the file followed its
 // recordings.
-
+//
+// AQU-2501 (stage 3): on the memory path, where the app's takes play — the
+// stand-in context decodes them and plays them as buffers, on the one audio
+// clock, which the tests move. Every check reads where a buffer was told to
+// start on that clock, and from where in its clip.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+/** Each clip's length in seconds, by line (a layer's line is `<line>x`). */
+const lengths = vi.hoisted(() => new Map<string, number>())
+/** Lines whose take's download is held until let through (a slow link). */
+const held = vi.hoisted(() => ({ lines: new Set<string>(), waiting: new Map<string, () => void>() }))
+const lineOf = (s: string): string => /audio-([a-z0-9]+)-/.exec(s)?.[1] ?? ""
+
+vi.mock("./upload", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getCellAudioStreamUrl: async () => null,
+  probeCellAudioPresent: async () => "present",
+  fetchCellAudio: async (args: { audioId: string }) => {
+    const line = /audio-([a-z0-9]+)-/.exec(args.audioId)?.[1] ?? ""
+    if (held.lines.has(line)) await new Promise<void>((resolve) => held.waiting.set(line, resolve))
+    return new TextEncoder().encode(args.audioId)
+  },
+}))
+vi.mock("./bytes-cache", () => ({
+  audioCacheGet: async () => null,
+  audioCacheGetRange: async () => null,
+  audioCacheHas: async () => false,
+  audioCachePut: async () => {},
+}))
+
 import {
   getDubDebugSnapshot,
   getQueueState,
@@ -27,110 +55,53 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { advanceQueueAudioClock, heardQueueSources, queueAudioNow, queueSources, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
-// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
-withQueueAudioContext()
+withQueueAudioContext({
+  decode: (bytes) => {
+    const line = lineOf(new TextDecoder().decode(bytes))
+    return { duration: lengths.get(line) ?? 2, line }
+  },
+})
 
-class FakeAudio {
-  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
-  readonly onClock = new OnQueueClock()
-  static instances: FakeAudio[] = []
-  /** Sources matching this construct UNREADY until `makeReady()`. */
-  static deferSrc: (src: string) => boolean = () => false
-  private _t = 0
-  get currentTime(): number {
-    return this._t
+/** Time on: the audio clock by `sec`, in steps; then a boundary beat (60 ms)
+ *  comes round. (The audio clock moves faster than real time here, as under a
+ *  busy page: what timers aimed at, the beat catches up with.) */
+async function run(sec: number): Promise<void> {
+  for (let left = sec; left > 1e-9; left -= 0.05) {
+    advanceQueueAudioClock(Math.min(0.05, left))
+    await new Promise((r) => setTimeout(r, 2))
   }
-  set currentTime(v: number) {
-    this._t = v
-  }
-  duration = 600
-  paused = true
-  ended = false
-  muted = false
-  volume = 1
-  playbackRate = 1
-  readyState = 4
-  error = null
-  preload = ""
-  src: string
-  onended: (() => void) | null = null
-  onerror: (() => void) | null = null
-  ontimeupdate: (() => void) | null = null
-  onloadedmetadata: (() => void) | null = null
-  oncanplay: (() => void) | null = null
-  onplay: (() => void) | null = null
-  onplaying: (() => void) | null = null
-  onpause: (() => void) | null = null
-  private pendingPlays: (() => void)[] = []
-  private deferred: boolean
-  constructor(src: string) {
-    this.src = src
-    this.deferred = FakeAudio.deferSrc(src)
-    if (this.deferred) this.readyState = 0
-    FakeAudio.instances.push(this)
-    if (!this.deferred) queueMicrotask(() => this.onloadedmetadata?.())
-  }
-  async play(): Promise<void> {
-    if (this.deferred) await new Promise<void>((res) => this.pendingPlays.push(res))
-    this.paused = false
-    this.onClock.played(this._t)
-    this.onplay?.()
-  }
-  pause(): void {
-    if (this.paused) return
-    this.paused = true
-    this.onpause?.()
-  }
-  makeReady(): void {
-    if (!this.deferred) return
-    this.deferred = false
-    this.readyState = 4
-    this.onloadedmetadata?.()
-    this.oncanplay?.()
-    for (const fn of [...(this.listeners.get("canplay") ?? [])]) fn()
-    for (const res of this.pendingPlays.splice(0)) res()
-  }
-  /** A timeupdate tick at clip second `t` — playback, not a seek. */
-  tick(t: number): void {
-    this.onClock.ticked(t, !this.paused)
-    this._t = t
-    this.ontimeupdate?.()
-  }
-  private listeners = new Map<string, Set<() => void>>()
-  addEventListener(type: string, fn: () => void): void {
-    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
-    this.listeners.get(type)!.add(fn)
-    if (!this.deferred && (type === "canplay" || type === "seeked")) queueMicrotask(fn)
-  }
-  removeEventListener(type: string, fn: () => void): void {
-    this.listeners.get(type)?.delete(fn)
-  }
+  await new Promise((r) => setTimeout(r, 70))
+  await settle()
 }
-
 const settle = async (): Promise<void> => {
-  for (let r = 0; r < 3; r++) {
+  for (let r = 0; r < 4; r++) {
     for (let i = 0; i < 8; i++) await Promise.resolve()
     await new Promise((res) => setTimeout(res, 0))
   }
+}
+/** Until line `id` opens: its take decoded and started from memory. */
+async function opened(id: string): Promise<void> {
+  for (let i = 0; i < 60 && heardQueueSources(id).length === 0; i++) await settle()
 }
 
 const TRACK = "trk-1"
 
 type Take = { durationMs: number; trimStartMs?: number; trimEndMs?: number; targetOffsetMs?: number }
 
-/** A line of a book with no times: a main take and maybe a Track 1 take. */
 function line(id: string, mainMs: number | null, layer?: Take, over: Partial<CellData> = {}): CellData {
-  const mainId = `audio-${id}-1700000000-main.webm`
-  const layerId = `audio-${id}-1700000500-layer.webm`
+  const mainId = `audio-${id}-1700000000-main.wav`
+  const layerId = `audio-${id}x-1700000500-layer.wav`
+  if (mainMs != null) lengths.set(id, mainMs / 1000)
+  if (layer) lengths.set(`${id}x`, layer.durationMs / 1000)
   return {
     id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
     ...(mainMs != null ? { selectedAudioId: mainId } : {}),
     ...(layer ? { selectedBySlot: { [TRACK]: layerId } } : {}),
     attachments: {
-      ...(mainMs != null ? { [mainId]: { type: "audio", url: `http://audio.test/${id}.webm`, slot: "recording", durationMs: mainMs } } : {}),
-      ...(layer ? { [layerId]: { type: "audio", url: `http://audio.test/${id}-layer.webm`, slot: TRACK, ...layer } } : {}),
+      ...(mainMs != null ? { [mainId]: { type: "audio", url: `frontier-audio://${mainId}`, slot: "recording", durationMs: mainMs } } : {}),
+      ...(layer ? { [layerId]: { type: "audio", url: `frontier-audio://${layerId}`, slot: TRACK, ...layer } } : {}),
     },
     ...over,
   } as unknown as CellData
@@ -150,23 +121,22 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
   session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
 })
 
-const el = (name: string): FakeAudio | undefined =>
-  [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${name}.webm`)
-
-/** AQU-2501 (review, Nov 9), findings 2 and 9: the line's own take, told to
- *  play, really sounds (its player moves on): the programme's clock, held for
- *  it, runs, and what waited for it (the layers due with it) starts. */
-async function sounds(name: string): Promise<void> {
-  const a = el(name)!
-  a.tick(a.currentTime + 0.001)
-  await settle()
-}
 const layerEntries = () => getDubDebugSnapshot().pool.filter((e) => e.slot === TRACK)
+/** Programme second zero on the audio clock, from a line's own take whose line starts at `lineSec`. */
+const zeroFrom = (id: string, lineSec: number) => {
+  const s = heardQueueSources(id)[0]!.started!
+  return s.when - (lineSec + s.offset)
+}
+/** Is the buffer `s` sounding on the audio clock now? */
+const soundingNow = (s: (typeof queueSources)[number]) => {
+  const now = queueAudioNow()
+  return now >= s.started!.when && now < Math.min(s.started!.when + s.started!.duration, s.stopsAt ?? Infinity)
+}
 
 beforeEach(() => {
-  FakeAudio.instances = []
-  FakeAudio.deferSrc = () => false
-  vi.stubGlobal("Audio", FakeAudio)
+  lengths.clear()
+  held.lines.clear()
+  held.waiting.clear()
   setQueueTargetSlots(["recording", TRACK])
   setQueueLayerTrackSlots([TRACK])
   setQueueAudibility({ source: true, target: true })
@@ -178,111 +148,109 @@ afterEach(() => {
   setQueueTimingMode("dubbing")
   setQueueTargetSlots(["recording"])
   setQueueLayerTrackSlots([])
-  vi.unstubAllGlobals()
 })
 
 describe("following the recordings, a take on an added track plays (AQU-2252)", () => {
-  it("sounds from its own start, mixed with its line", async () => {
+  it("sounds from its own start, mixed with its line, in step with it on the one clock", async () => {
     startQueue(ctxFor(book()), 1)
-    await settle()
+    await opened("b2")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    expect(el("b2")!.paused).toBe(false)
-    // Its start is half a second into b2: nothing sounding yet (it may be
-    // made ready ahead of its turn, parked, like a line's next take).
-    expect(layerEntries()).toHaveLength(0)
-    expect(el("b2-layer")?.paused ?? true).toBe(true)
-
-    el("b2")!.tick(1) // programme 3.0 s
-    await settle()
-    const layer = el("b2-layer")!
-    expect(layerEntries()).toHaveLength(1)
-    expect(layer.paused).toBe(false)
-    // Joined half a second past its audible start, on its own clip's clock.
-    expect(layer.currentTime).toBeCloseTo(1, 1)
+    // Its start is half a second into b2: nothing of it sounding yet.
+    expect(heardQueueSources("b2x").filter(soundingNow)).toEqual([])
+    await run(1) // programme 3.0 s
+    const zero = zeroFrom("b2", 2)
+    const layer = heardQueueSources("b2x")
+    expect(layer).toHaveLength(1)
+    expect(soundingNow(layer[0])).toBe(true)
+    // Where it sits on the clock: its clip's second `offset` at programme
+    // 2.5 + (offset − 0.5) — from its trim start, on its own place.
+    const { when, offset } = layer[0].started!
+    expect(offset).toBeGreaterThanOrEqual(0.5)
+    expect(when - zero).toBeCloseTo(2.5 + (offset - 0.5), 3)
     // And the line's own take plays on beside it.
-    expect(el("b2")!.paused).toBe(false)
+    expect(soundingNow(heardQueueSources("b2")[0])).toBe(true)
   })
 
   it("keeps ringing when the next line starts, and stops at its own end", async () => {
     startQueue(ctxFor(book()), 1)
-    await settle()
-    el("b2")!.tick(1)
-    await settle()
-    const layer = el("b2-layer")!
-
-    el("b2")!.tick(2) // b2's take is over — on to b3
-    await settle()
+    await opened("b2")
+    const zero = zeroFrom("b2", 2)
+    await run(2.1) // programme 4.1 s: on b3
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    expect(layer.paused).toBe(false)
-    expect(layerEntries()).toHaveLength(1)
-
-    layer.tick(3) // its trim end: stopped now, not on a later beat
+    const layer = heardQueueSources("b2x")
+    expect(layer).toHaveLength(1)
+    expect(soundingNow(layer[0])).toBe(true)
+    // It ends where its trim ends, programme 5.0 s, and is not started again.
+    const end = Math.min(layer[0].started!.when + layer[0].started!.duration, layer[0].stopsAt ?? Infinity)
+    expect(end - zero).toBeCloseTo(5, 3)
+    await run(1.2)
     expect(layerEntries()).toHaveLength(0)
-    // The programme is at 5.0 s then, so b3's take is a second in. Say so (the
-    // audio clock with it): a layer stopped at its tail while the programme
-    // still reads it as due (one clock ticked, the other not) is fired again
-    // by the next 60 ms boundary beat, with a second of it left — which a
-    // loaded CI runner saw whenever that beat landed inside settle().
-    el("b3")!.tick(1)
-    await settle()
-    expect(layerEntries()).toHaveLength(0)
-    expect(el("b3")!.paused).toBe(false)
+    expect(heardQueueSources("b2x")).toHaveLength(1)
+    expect(soundingNow(heardQueueSources("b3")[0])).toBe(true)
   })
 
   it("a seek into the middle of it, on the next line, joins it there", async () => {
     startQueueAtTime(ctxFor(book()), 4.5)
-    await settle()
+    await opened("b3")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    await sounds("b3")
-    const layer = el("b2-layer")!
-    expect(layer.paused).toBe(false)
+    await run(0.1)
+    const layer = heardQueueSources("b2x")
+    expect(layer).toHaveLength(1)
     // 2 s after its audible start at 2.5 s, past its 0.5 s head trim.
-    expect(layer.currentTime).toBeCloseTo(2.5, 2)
+    expect(layer[0].started!.offset).toBeCloseTo(2.5, 1)
   })
 
   it("is silenced by its own track's mute, and the line's take is not", async () => {
     startQueueAtTime(ctxFor(book()), 3)
-    await settle()
-    await sounds("b2")
+    await opened("b2")
+    await run(0.1)
     setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
-    expect(el("b2-layer")!.muted).toBe(true)
-    expect(el("b2")!.muted).toBe(false)
+    const pool = getDubDebugSnapshot().pool
+    expect(pool.find((e) => e.slot === TRACK)?.muted).toBe(true)
+    expect(pool.find((e) => e.cellId === "b2" && e.slot === "recording")?.muted).toBe(false)
   })
 
-  it("pauses and resumes with the transport", async () => {
+  it("pauses and resumes with the transport, from where it was", async () => {
     startQueueAtTime(ctxFor(book()), 3)
-    await settle()
-    await sounds("b2")
-    const layer = el("b2-layer")!
+    await opened("b2")
+    await run(0.5)
+    const [first] = heardQueueSources("b2x")
     pauseQueue()
-    expect(layer.paused).toBe(true)
-    await resumeQueue()
     await settle()
-    expect(layer.paused).toBe(false)
+    expect(soundingNow(first)).toBe(false)
+    await run(2) // the clock runs on while paused: nothing starts
+    expect(heardQueueSources("b2x")).toHaveLength(1)
+    await resumeQueue()
+    for (let i = 0; i < 60 && heardQueueSources("b2x").length < 2; i++) await settle()
+    await run(0.1)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    const again = heardQueueSources("b2x")
+    expect(again).toHaveLength(2)
+    // From where it was paused, not from its start.
+    expect(again[1].started!.offset).toBeGreaterThan(first.started!.offset + 0.4)
   })
 
   it("waits for its line's take to be ready, like every side does", async () => {
     // b3's take is still crossing the network when we land on it.
-    FakeAudio.deferSrc = (src) => src.endsWith("/b3.webm")
+    held.lines.add("b3")
     startQueueAtTime(ctxFor(book()), 4.5)
     await settle()
-    // (AQU-2501, stage 2: it says "loading" once the wait has lasted the one
-    // quarter second; meanwhile it names the line it waits for.)
+    // (AQU-2501, stage 2: the hold names the line it waits for.)
     expect(getQueueState()).toMatchObject({ cellId: "b3" })
-    expect(el("b2-layer")?.paused ?? true).toBe(true)
-
-    el("b3")!.makeReady()
-    await settle()
+    expect(heardQueueSources("b2x")).toEqual([])
+    held.lines.delete("b3")
+    held.waiting.get("b3")?.()
+    await opened("b3")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    await sounds("b3")
-    expect(el("b2-layer")!.paused).toBe(false)
+    // Both start together, on the one clock (within the stand-in's own drift).
+    expect(heardQueueSources("b2x")[0].started!.when).toBeCloseTo(heardQueueSources("b3")[0].started!.when, 3)
   })
 
   it("a hidden line's layer never sounds", async () => {
     startQueueAtTime(ctxFor(book({ hidden: true } as Partial<CellData>)), 4.5)
-    await settle()
-    expect(el("b2-layer")).toBeUndefined()
+    await opened("b3")
+    await run(0.3)
+    expect(heardQueueSources("b2x")).toEqual([])
     expect(layerEntries()).toHaveLength(0)
   })
 
@@ -290,11 +258,10 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     // b2 has no main take: it lasts its stand-in, and its layer sounds in it.
     const cells = [line("b1", 2000), line("b2", null, { durationMs: 1000, targetOffsetMs: 0 }), line("b3", 2000)]
     startQueue(ctxFor(cells), 0)
-    await settle()
-    el("b1")!.tick(2)
-    await settle()
+    await opened("b1")
+    await run(2.1)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    expect(el("b2-layer")!.paused).toBe(false)
+    expect(heardQueueSources("b2x").some(soundingNow)).toBe(true)
   })
 })
 
@@ -312,7 +279,7 @@ describe("a line with no room, under a layer (AQU-2432)", () => {
 
   it("Next from the line before goes straight to the line after, and Previous straight back", async () => {
     startQueue(ctxFor(scored()), 0)
-    await settle()
+    await opened("a")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
     skipForward()
     await settle()
@@ -322,19 +289,17 @@ describe("a line with no room, under a layer (AQU-2432)", () => {
     expect(getQueueState()).toMatchObject({ cellId: "a" })
   })
 
-  it("Play all: it is never the line playing, not even for an instant", async () => {
+  it("Play all: it is never the line playing, not even for an instant — and the music plays on across it", async () => {
     const playing: string[] = []
     startQueue(ctxFor(scored()), 0)
-    await settle()
-    el("a")!.tick(2)
-    for (let i = 0; i < 12; i++) {
-      await Promise.resolve()
+    await opened("a")
+    for (let i = 0; i < 44; i++) {
+      await run(0.05)
       const s = getQueueState()
       if (s.kind !== "idle" && "cellId" in s && s.cellId) playing.push(s.cellId)
     }
-    await settle()
     expect(playing).not.toContain("b")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c" })
-    expect(el("a-layer")!.paused).toBe(false)
+    expect(heardQueueSources("ax").some(soundingNow)).toBe(true)
   })
 })

@@ -1106,6 +1106,28 @@ export const importExport = defineNamespace({
     }),
     "importExport.status.downloadedFilesCount": plural({ one: "Downloaded {count} file", other: "Downloaded {count} files" }),
     "importExport.status.downloadedFile": "Downloaded {fileName}",
+    // AQU-2488 (fifth review, Nov 10): the character sheets' and the project
+    // report's messages, which were written into the Export window, through
+    // the catalogue.
+    "importExport.status.characterSheetsNoCues":
+      "This file has no audio cues imported, so there is only one character sheet and nothing to reconcile.",
+    "importExport.status.buildingCharacterSheets": "Building the sheets…",
+    "importExport.status.reportNoSubtitleFiles": "No subtitle files in this project to report on.",
+    "importExport.status.reportReadingProject": "Reading the project…",
+    "importExport.status.reportReadingFile": "Reading {fileName} ({done}/{total})…",
+    "importExport.status.reportNoneReadable": plural({
+      one: "The {count} file could not be read: {reason}.",
+      other: "None of the {count} files could be read: {reason}.",
+    }),
+    "importExport.status.reportNoneReadableNoReason": plural({
+      one: "The {count} file could not be read.",
+      other: "None of the {count} files could be read.",
+    }),
+    "importExport.status.reportedFiles": plural({ one: "Reported {count} file", other: "Reported {count} files" }),
+    "importExport.status.reportFilesUnreadable": plural({
+      one: "{count} could not be read, and the report says which",
+      other: "{count} could not be read, and the report says which",
+    }),
     "importExport.status.exportFailed": "Export failed.",
     "importExport.errors.originalMissing":
       "Original isn't in storage. Re-import to restore it.",
@@ -2910,6 +2932,42 @@ export const importExport = defineNamespace({
       "importExport.status.downloadedFilesCount": {
         description: "Success-status message after a project-scope client-side (non-USFM) export.",
         placeholders: { count: "Number of files exported." },
+      },
+      "importExport.status.characterSheetsNoCues": {
+        description: "Error-status message when the character sheets export is asked of a file with no audio cues imported: there is only the one sheet the file already has, so nothing to reconcile.",
+      },
+      "importExport.status.buildingCharacterSheets": {
+        description: "Busy-status message while the character sheets spreadsheet is being built.",
+      },
+      "importExport.status.reportNoSubtitleFiles": {
+        description: "Error-status message when the project report is asked of a project with no subtitle files.",
+      },
+      "importExport.status.reportReadingProject": {
+        description: "Busy-status message when the project report starts reading the project's files.",
+      },
+      "importExport.status.reportReadingFile": {
+        description: "Busy-status message while the project report reads one file after another.",
+        placeholders: {
+          fileName: "The file being read, by its name (not translated).",
+          done: "How many files have been read so far.",
+          total: "How many files the report reads.",
+        },
+      },
+      "importExport.status.reportNoneReadable": {
+        description: "Error-status message when the project report could read none of the project's files; the reason is the first file's.",
+        placeholders: { count: "Number of files.", reason: "Why the first one could not be read, as the server said it (may be in English)." },
+      },
+      "importExport.status.reportNoneReadableNoReason": {
+        description: "Error-status message when the project report could read none of the project's files and no reason was given.",
+        placeholders: { count: "Number of files." },
+      },
+      "importExport.status.reportedFiles": {
+        description: "Success-status message after the project report was downloaded: how many files it covers. Another clause may follow after a semicolon.",
+        placeholders: { count: "Number of files the report covers." },
+      },
+      "importExport.status.reportFilesUnreadable": {
+        description: "Second half of the project report's success message, after a semicolon: some files could not be read, and the report itself lists them.",
+        placeholders: { count: "Number of files that could not be read." },
       },
       "importExport.status.downloadedFile": {
         description: "Success-status message after a single-file client-side export (txt/md/tsv/csv/xlf/tmx/vtt/srt/plain-text-dump/metadata-csv).",

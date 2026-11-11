@@ -1873,11 +1873,11 @@ export function ExportDialog({
         if ((audioCells?.length ?? 0) === 0) {
           setStatus({
             kind: "error",
-            msg: "This file has no audio cues imported, so there is only one character sheet and nothing to reconcile.",
+            msg: t("importExport.status.characterSheetsNoCues"),
           })
           return
         }
-        setStatus({ kind: "busy", msg: "Building the sheets…" })
+        setStatus({ kind: "busy", msg: t("importExport.status.buildingCharacterSheets") })
         const { buildCharacterSheets } = await import("@/lib/export/character-sheets")
         const sheetBlob = await buildCharacterSheets({
           textCells: cells,
@@ -1885,17 +1885,17 @@ export function ExportDialog({
         })
         const sheetName = buildExportStem(false)
         downloadBlob(sheetBlob, `${sheetName}_character-sheets.xlsx`)
-        setStatus({ kind: "ok", msg: `Downloaded ${sheetName}_character-sheets.xlsx` })
+        setStatus({ kind: "ok", msg: t("importExport.status.downloadedFile", { fileName: `${sheetName}_character-sheets.xlsx` }) })
       } else if (fmt === "project-report") {
         // The only export that reads the WHOLE project: every episode's cues,
         // recordings and links, four reads apiece. Sequential on purpose — a
         // fifteen-file project should not open sixty connections at once.
         const files = reportFiles ?? []
         if (files.length === 0) {
-          setStatus({ kind: "error", msg: "No subtitle files in this project to report on." })
+          setStatus({ kind: "error", msg: t("importExport.status.reportNoSubtitleFiles") })
           return
         }
-        setStatus({ kind: "busy", msg: "Reading the project…" })
+        setStatus({ kind: "busy", msg: t("importExport.status.reportReadingProject") })
         const { runProjectReport } = await import("@/lib/export/project-report-run")
         const { renderProjectReport } = await import("@/lib/export/project-report")
         const { fetchAllFileCells } = await import("@/lib/sync/cells-read")
@@ -1911,13 +1911,15 @@ export function ExportDialog({
           fetchCells: (pid, fileId, jwt) => fetchAllFileCells(pid, fileId, jwt),
           fetchAudio: (pid, fileId, jwt) => fetchFileAudioAttachments(pid, fileId, jwt),
           fetchLinks: (pid, fileId, jwt) => fetchFileCellLinks(pid, fileId, jwt),
-          onProgress: (d, t, name) =>
-            setStatus({ kind: "busy", msg: `Reading ${name} (${d}/${t})…` }),
+          onProgress: (done, total, fileName) =>
+            setStatus({ kind: "busy", msg: t("importExport.status.reportReadingFile", { fileName, done, total }) }),
         })
         if (run.data.files.length === 0) {
           setStatus({
             kind: "error",
-            msg: `None of the ${files.length} files could be read: ${run.unreadable[0]?.reason ?? "unknown reason"}.`,
+            msg: run.unreadable[0]?.reason
+              ? t("importExport.status.reportNoneReadable", { count: files.length, reason: run.unreadable[0].reason })
+              : t("importExport.status.reportNoneReadableNoReason", { count: files.length }),
           })
           return
         }
@@ -1929,9 +1931,10 @@ export function ExportDialog({
         downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), `${reportName}.html`)
         setStatus({
           kind: "ok",
+          // Two independent counts, two separately pluralized phrases.
           msg: run.unreadable.length
-            ? `Reported ${run.data.files.length} files — ${run.unreadable.length} could not be read.`
-            : `Reported ${run.data.files.length} ${run.data.files.length === 1 ? "file" : "files"}`,
+            ? `${t("importExport.status.reportedFiles", { count: run.data.files.length })}; ${t("importExport.status.reportFilesUnreadable", { count: run.unreadable.length })}`
+            : t("importExport.status.reportedFiles", { count: run.data.files.length }),
         })
       } else if (fmt === "sdbh-xml") {
         // SDBH round-trip: reinject every translated lexicon cell into the

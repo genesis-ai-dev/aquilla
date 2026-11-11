@@ -333,7 +333,7 @@ import { buildCellRemovalInventory, type CellRemovalInventory } from "@/lib/cell
 import { planQuoteSplits, quoteSplitCandidates, quoteSplitForRow } from "@/lib/cells/quote-split-plan"
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
 import type { QuoteSplitPiece } from "@/lib/cells/quote-split"
-import { isHiddenCell } from "@/lib/cells/hidden"
+import { isHiddenCell, isVisibleCell } from "@/lib/cells/hidden"
 import { leadHiddenLines, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
 import { SplitAtQuotesDialog } from "@/components/SplitAtQuotesDialog"
 import type { MessageKey } from "@/lib/i18n/messages/en"
@@ -5492,10 +5492,13 @@ export function ProjectWorkspace() {
     (cell: CellData, opts?: { scope?: CastScope }) => void timelineClearVoiceRef.current(cell, opts),
     [],
   )
-  // The same set handleTimelineAssignVoice applies "all «name» lines" to.
+  // The same set handleTimelineAssignVoice applies "all «name» lines" to —
+  // AQU-2503 (review, finding 3): counted without the hidden ones. A hidden
+  // line of the character is still given its voice (so it has it when it is
+  // shown again); it is not counted to the person as work.
   const handleCountCastLines = useCallback(
     (castName: string) =>
-      getActiveCells().filter((c) => c.metadata && (c.metadata.cast_name as unknown) === castName).length,
+      getActiveCells().filter((c) => isVisibleCell(c) && c.metadata && (c.metadata.cast_name as unknown) === castName).length,
     [getActiveCells],
   )
 
@@ -12251,10 +12254,15 @@ export function ProjectWorkspace() {
    */
   // Both audio actions need the same current attachment-merged cells. Share
   // the snapshot so a text edit does not read/copy the whole file twice.
-  const batchAudioCells = useMemo(() => activeFileId
+  const batchAudioCellsAll = useMemo(() => activeFileId
     ? mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), workspaceAudioByCellId)
     : EMPTY_CELL_DATA,
   [activeFileId, cellStoreVersion, getActiveCells, workspaceAudioByCellId])
+  // AQU-2503; review (Nov 10), finding 3: a hidden line is not work — the
+  // bulk audio actions (Transcribe all, Generate voice for all, Change voice
+  // for all), their counts and their cost steps leave it out, as the text
+  // side's bulk actions do. The same array when nothing is hidden.
+  const batchAudioCells = useMemo(() => withoutHiddenLines(batchAudioCellsAll), [batchAudioCellsAll])
   const synthTargets = useMemo(() => activeFileId
     ? resolveSynthTargets(batchAudioCells, cueLinkArgs)
     : [],
@@ -12300,9 +12308,10 @@ export function ProjectWorkspace() {
    */
   const validatableTakes = useMemo(() => {
     if (!activeFileId) return 0
+    // AQU-2503 (review, finding 3): never a hidden line's take.
     const holders =
       audioCueCells ??
-      mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId)
+      withoutHiddenLines(mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId))
     let count = 0
     for (const c of holders) {
       for (const take of audioValidationTakes(
@@ -12670,8 +12679,8 @@ export function ProjectWorkspace() {
       // 2026-09-22). No `activeFileId` filter either: the cells the takes are
       // on belong to the sibling file, and `commitAudioValidation` takes a
       // set of files precisely for that.
-      const cells = audioCueCells
-        ?? mergeCellsWithAudio(getActiveCells(), audioValidationByCellId)
+      // AQU-2503 (review, finding 3): the count's lines — no hidden one.
+      const cells = audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(getActiveCells(), audioValidationByCellId))
       const targets: Array<{ fileId: string; cellId: string; audioId: string }> = []
       for (const cell of cells) {
         if (!isInMemberScope(myScopes, cell.fileId, activeLane)) continue
@@ -12747,8 +12756,8 @@ export function ProjectWorkspace() {
       // toast below is created lazily on the first progress call and a
       // zero-target run never makes one. Same list the menu count uses, so the
       // number offered and the work done cannot disagree.
-      const cells =
-        audioCueCells ?? mergeCellsWithAudio(getActiveCells(), workspaceAudioByCellId)
+      // AQU-2503 (review, finding 3): never a hidden line.
+      const cells = audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(getActiveCells(), workspaceAudioByCellId))
       void (async () => {
         // Same lazy toast as the mp3 auto-transcribe: created on the first
         // progress call, so a run with nothing to transcribe never leaves a
@@ -12849,7 +12858,8 @@ export function ProjectWorkspace() {
       const fileCells = mergeCellsWithAudio(getActiveCells(), workspaceAudioByCellId)
       void runChangeVoiceAll({
         projectId: project.id,
-        cells: audioCueCells ?? fileCells,
+        // AQU-2503 (review, finding 3): never a hidden line.
+        cells: audioCueCells ?? withoutHiddenLines(fileCells),
         settings: tts.laneSettings,
         session: frontierSession ?? null,
         author: currentUsername,
@@ -18782,7 +18792,11 @@ export function ProjectWorkspace() {
                     ref={transcribeRef}
                     initialTopCellId={transcribeTopCellId}
                     project={project}
-                    cells={batchAudioCells}
+                    // AQU-2503 (review, finding 3): no hidden line, but for a
+                    // lead with "Show hidden cells" on, who sees it dimmed, as
+                    // in the Text table; numbered as the Text table numbers it.
+                    cells={showHiddenCellsPref && mayParkCellsInProject ? batchAudioCellsAll : batchAudioCells}
+                    lineNumberFor={lineNumberFor}
                     session={frontierSession}
                     {...(activeLane ? { targetLang: activeLane } : {})}
                     concepts={laneEditorConcepts}

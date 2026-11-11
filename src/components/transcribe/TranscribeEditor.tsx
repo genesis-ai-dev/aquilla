@@ -70,6 +70,9 @@ interface Props {
    * offset, because a cleanup run filling in earlier rows grows them.
    */
   initialTopCellId?: string | null
+  /** AQU-2503: what the Text table numbers a line (its # column), so a row
+   *  here says the same; absent, its place in this list. */
+  lineNumberFor?: (cellId: string) => string | null
 }
 
 export interface TranscribeEditorHandle {
@@ -79,7 +82,7 @@ export interface TranscribeEditorHandle {
 }
 
 export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(function TranscribeEditor(
-  { project, cells, session, targetLang, concepts, editable, onCommitted, audioLoaded = true, initialTopCellId = null },
+  { project, cells, session, targetLang, concepts, editable, onCommitted, audioLoaded = true, initialTopCellId = null, lineNumberFor },
   ref,
 ) {
   const t = useT()
@@ -356,12 +359,13 @@ export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(functi
           </Button>
         )}
       </div>
-      {rows.map((row, i) => (
+      {rows.map((row, i) => {
+        const item = (
         <TranscribeRow
           key={row.cell.id}
           project={project}
           row={row}
-          label={row.cell.cellLabel ?? String(cells.indexOf(row.cell) + 1 || i + 1)}
+          label={row.cell.cellLabel ?? lineNumberFor?.(row.cell.id) ?? String(cells.indexOf(row.cell) + 1 || i + 1)}
           editable={editable}
           canRun={canRun && !batch}
           status={statusById[row.cell.id] ?? { kind: "idle" }}
@@ -372,7 +376,14 @@ export const TranscribeEditor = forwardRef<TranscribeEditorHandle, Props>(functi
           onRevert={() => void revert(row)}
           onClear={() => void clear(row)}
         />
-      ))}
+        )
+        // AQU-2503 (review, finding 3): only a lead with "Show hidden cells"
+        // on is handed a hidden line, and sees it dimmed, as the Text table
+        // shows a revealed one.
+        return row.cell.hidden
+          ? <div key={row.cell.id} data-hidden-row="" className="opacity-60">{item}</div>
+          : item
+      })}
     </div>
   )
 })

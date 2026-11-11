@@ -204,3 +204,35 @@ describe("Show line plans again (review, finding 10)", () => {
     has("if (fileId !== activeFileId) return")
   })
 })
+
+// Review (Nov 10), finding 3: hidden lines are not work on the media side
+// either — the bulk audio actions' counts, their cost steps and their runs
+// leave them out, in the Text view and the Media view alike (the menu is the
+// workspace's), with the one filter.
+describe("the bulk audio actions leave hidden lines out (review, finding 3)", () => {
+  it("their shared lines, so the synth targets, the counts and the change-voice plan and cost do", () => {
+    has("const batchAudioCells = useMemo(() => withoutHiddenLines(batchAudioCellsAll), [batchAudioCellsAll])")
+    has("resolveSynthTargets(batchAudioCells, cueLinkArgs)")
+    has("const holders = audioCueCells ?? batchAudioCells")
+    has("return planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)")
+  })
+
+  it("Validate all recordings: its count and its run", () => {
+    has("audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId))")
+    has("const cells = audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(getActiveCells(), audioValidationByCellId))")
+  })
+
+  it("Transcribe all recordings and Change voice for all: their runs", () => {
+    has("const cells = audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(getActiveCells(), workspaceAudioByCellId))")
+    has("cells: audioCueCells ?? withoutHiddenLines(fileCells),")
+  })
+
+  it("Apply to all «name» lines counts only lines that are not hidden", () => {
+    has("getActiveCells().filter((c) => isVisibleCell(c) && c.metadata && (c.metadata.cast_name as unknown) === castName).length")
+  })
+
+  it("the Transcribe view shows hidden lines only to someone who may hide them, with Show hidden cells on, numbered as the Text table", () => {
+    has("cells={showHiddenCellsPref && mayParkCellsInProject ? batchAudioCellsAll : batchAudioCells}")
+    has("lineNumberFor={lineNumberFor}")
+  })
+})

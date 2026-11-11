@@ -289,3 +289,23 @@ describe("TranscribeEditor", () => {
     expect(screen.getByTestId("transcribe-empty")).toBeTruthy()
   })
 })
+
+// Review (Nov 10), finding 3: hidden lines are not work. The workspace hands
+// this view no hidden line, except to a lead with "Show hidden cells" on, who
+// sees it as the Text table shows it: dimmed. Its rows are numbered as the
+// Text table numbers them.
+describe("TranscribeEditor — hidden lines (AQU-2503)", () => {
+  it("numbers a row as the Text table does, not by its place in this list", () => {
+    const unlabeled = (id: string) => ({ ...take(id), cellLabel: undefined }) as unknown as CellData
+    render(<TranscribeEditor project={project} cells={[unlabeled("a"), unlabeled("c")]} session={session} concepts={[]} editable lineNumberFor={(id) => (id === "c" ? "3" : "1")} />)
+    const rows = screen.getAllByTestId("transcribe-row")
+    expect(rows[1]).toHaveTextContent("3")
+  })
+
+  it("dims a hidden row, the way the Text table dims a revealed one", () => {
+    render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
+    const rows = screen.getAllByTestId("transcribe-row")
+    expect(rows[0].closest("[data-hidden-row]")).toBeNull()
+    expect(rows[1].closest("[data-hidden-row]")?.className).toContain("opacity-60")
+  })
+})

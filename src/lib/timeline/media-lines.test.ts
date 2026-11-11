@@ -68,3 +68,35 @@ describe("leadHiddenLines — the lead's markers (drawing 6)", () => {
     expect(leadHiddenLines({ showHidden: true, mayHide: true, lines }).map((c) => c.id)).toEqual(["b"])
   })
 })
+
+// Review (Nov 10), finding 3: the bulk audio actions count and run over the
+// lines the one filter leaves (pinned in ProjectWorkspace.hiddenLines.test.ts);
+// with the real planners, a hidden line is no work.
+describe("the bulk audio actions over withoutHiddenLines", () => {
+  const recorded = (id: string, hidden = false) => {
+    const audioId = `audio-${id}-1700000000-take.webm`
+    return {
+      ...line(id, hidden),
+      selectedAudioId: audioId,
+      attachments: { [audioId]: { url: `frontier-audio://${audioId}`, type: "audio", slot: "recording" } },
+      audioTimings: {},
+    } as unknown as CellData
+  }
+
+  it("Transcribe all counts and runs one line, not the hidden one", async () => {
+    const { needsTranscription } = await import("@/lib/audio/batch-audio")
+    const cells = [recorded("a"), recorded("b", true)]
+    expect(cells.filter(needsTranscription)).toHaveLength(2)
+    expect(withoutHiddenLines(cells).filter(needsTranscription).map((c) => c.id)).toEqual(["a"])
+  })
+
+  it("Change voice for all plans no hidden line", async () => {
+    const { planChangeVoiceAll } = await import("@/lib/audio/change-voice-batch")
+    const cells = [recorded("a"), recorded("b", true)]
+    const all = planChangeVoiceAll(cells, undefined)
+    const visible = planChangeVoiceAll(withoutHiddenLines(cells), undefined)
+    const counted = (p: typeof all) => p.targets.length + Object.values(p.skipped).reduce((n, k) => n + k, 0)
+    expect(counted(all)).toBe(2)
+    expect(counted(visible)).toBe(1)
+  })
+})

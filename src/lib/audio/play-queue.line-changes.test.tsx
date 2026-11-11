@@ -51,7 +51,7 @@ vi.mock("@/hooks/useFileAudioAttachments", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "@/components/voice/VoicePlaybackBar"
-import { getQueueState, onQueueRanOut, pauseQueue, placeInLines, resumeQueue, setQueueAudibility, setQueueLinesGone, setQueueTimingMode, skipBack, skipForward, stopQueue } from "./play-queue"
+import { getQueueState, onQueueRanOut, pauseQueue, placeInLines, resumeQueue, setQueueAudibility, setQueueLayerTrackSlots, setQueueLinesGone, setQueueTargetSlots, setQueueTimingMode, skipBack, skipForward, stopQueue } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -449,5 +449,34 @@ describe.each(["recordings", "source"] as const)("the last line gone, following 
     off()
     expect(getQueueState().kind).toBe("idle")
     expect(ranOut).toEqual([])
+  })
+})
+
+// The run's lines are what it was handed less those gone, and a re-flow that
+// changes no line (a track added, or made a layer, while Play runs) keeps what
+// it was handed: a line hidden meanwhile is still heard once shown again.
+describe("following the recordings, a track change while a line is hidden (Text view)", () => {
+  afterEach(() => {
+    setQueueTargetSlots([])
+    setQueueLayerTrackSlots([])
+  })
+
+  it("the line shown again afterwards is still heard", async () => {
+    timing = "recordings"
+    setQueueTimingMode("audioFirst")
+    for (const id of ["l1", "l2", "l3"]) cells[id] = line(id, Number(id.slice(1)) - 1, "recordings")
+    const { unmount } = render(strip(["l1", "l2", "l3"], "l1"))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    unmount()
+    act(() => publishGone(["l2"]))
+    act(() => setQueueTargetSlots(["recording", "music-track"]))
+    act(() => setQueueLayerTrackSlots(["music-track"]))
+    act(() => publishGone([]))
+    await settle()
+    await playOut("l1")
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
+    expect(sounding("l2")).toHaveLength(1)
   })
 })

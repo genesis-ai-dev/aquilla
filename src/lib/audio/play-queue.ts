@@ -464,7 +464,7 @@ export function setQueueTargetSlots(slots: readonly string[]): void {
   // programme, so a track gone or back (an undone deletion, whose cells can
   // land before its track) re-flows one that is playing — as a change to
   // which tracks are layers does.
-  if (!same && timingMode === "audioFirst" && progIndex >= 0 && activeContext) updateQueueCells(activeContext.cells)
+  if (!same && timingMode === "audioFirst" && progIndex >= 0 && activeContext) queueLinesChanged(activeContext.cells)
 }
 
 export function getQueueTargetSlots(): readonly string[] {
@@ -484,7 +484,7 @@ export function setQueueLayerTrackSlots(slots: readonly string[]): void {
   const same = sameSlots(slots, layerTrackSlots)
   layerTrackSlots = [...slots]
   if (same) return
-  if (timingMode === "audioFirst" && progIndex >= 0 && activeContext) updateQueueCells(activeContext.cells)
+  if (timingMode === "audioFirst" && progIndex >= 0 && activeContext) queueLinesChanged(activeContext.cells)
 }
 
 /** AQU-2471 (Sam, Nov 9): how many players may sound at once — 32 on a

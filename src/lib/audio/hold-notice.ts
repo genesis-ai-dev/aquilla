@@ -18,7 +18,19 @@ export function sayTapToHear(): void {
   toast.add({ id: "audio-hold-tap", type: "info", title: t("audio.hold.tapToHear") })
 }
 
-/** How a line is named to the person: its own label, or its place in the file. */
-export function lineName(label: string | undefined, index: number): string {
-  return label && label.trim() ? label.trim() : t("audio.hold.lineNumber", { n: index + 1 })
+/**
+ * AQU-2501 (stage 2 review, finding 13): the number the person SEES for a line
+ * — the table's — told by the workspace, which knows it (null: not known, or
+ * not a numbered row). Without it a line is counted by its place in the run.
+ */
+let lineNumbers: ((cellId: string) => string | null) | null = null
+
+export function setHoldLineNumbers(numbers: ((cellId: string) => string | null) | null): void {
+  lineNumbers = numbers
+}
+
+/** How a line is named to the person: its own label, or the number they see for it. */
+export function lineName(cellId: string, label: string | undefined, index: number): string {
+  if (label && label.trim()) return label.trim()
+  return t("audio.hold.lineNumber", { n: lineNumbers?.(cellId) ?? String(index + 1) })
 }

@@ -3243,7 +3243,7 @@ function progSaySkipped(cellId: string): void {
   progSaidSkipped.add(cellId)
   const cells = activeContext?.cells ?? []
   const i = cells.findIndex((c) => c.id === cellId)
-  sayLineSkipped(lineName(cells[i]?.cellLabel, Math.max(0, i)))
+  sayLineSkipped(lineName(cellId, cells[i]?.cellLabel, Math.max(0, i)))
 }
 
 /**
@@ -3485,6 +3485,25 @@ function progStartSides(gate: ProgGate): void {
     dubMem = null
   }
   if (!dubEl && !dubMem && !srcEl) {
+    // (Stage 2 review, findings 5 and 13): MOVING ON. What did not come is
+    // left out, and everything else keeps its place: a take on another track
+    // that sounds in the rest of this line (the music under it) carries the
+    // line on the clock, in step, without the missing take — as a line with
+    // nothing of its own under a layer is held. Only when nothing else at all
+    // would sound here does Play go straight to the next line. (It used to
+    // jump always, and the music, held there, came back a line late for the
+    // rest of the run.)
+    const at = slot.startSec + into
+    const endSec = slot.startSec + slot.slotLenSec
+    if (endSec - at > HOLD_MIN_SEC && layersSoundIn(progLayers, at, endSec, (l) => progLayerFailed.has(layerKey(l)))) {
+      progEnsureClock(at)
+      setState({ kind: "playing", ...progStateCell() })
+      progArmHold(slot, at, gate.explicit)
+      progLayersSync(at)
+      progPrefetchNext()
+      progScheduleNextTake()
+      return
+    }
     progAdvance()
     return
   }

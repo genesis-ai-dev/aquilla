@@ -3235,8 +3235,9 @@ export const audio = defineNamespace({
       "audio.hold.lineNumber": {
         description:
           "How a line is named inside audio.hold.skipped when it has no label of its " +
-          "own: its position in the file, counting from 1. Lowercase, mid-sentence.",
-        placeholders: { n: "The line's position in the file, counting from 1, e.g. '12'." },
+          "own: the number the editor's table shows for it (or its position in the " +
+          "file, counting from 1). Lowercase, mid-sentence.",
+        placeholders: { n: "The number the table shows for the line, e.g. '12' (or its position, counting from 1)." },
       },
       "audio.hold.tapToHear": {
         description:

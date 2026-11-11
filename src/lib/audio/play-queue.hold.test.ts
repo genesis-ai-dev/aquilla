@@ -754,6 +754,53 @@ describe("after the one patience Play moves on past what did not come, and says 
     expect(said.skipped).toEqual(["line 3"])
   })
 
+  it("a take that never comes under music on another track (stage 2 review, findings 5 and 13): the line is LEFT without it and plays on with the music, in step — every later line where the music has it", async () => {
+    net.never.add("b")
+    const ids = ["a", "b", "c", "d", "e"]
+    const cells = ids.map((id, i) => line(id, 3, i === 0 ? { bedSec: 20 } : {}))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    const from = ctx.currentTime
+    while (kind() !== "idle" && ctx.currentTime - from < 60) await run(0.05)
+    expect(said.skipped).toEqual(["line 2"])
+    expect(sourcesOf("b")).toEqual([])
+    // Each line after it starts where the music, carried on across line 2's
+    // time, has it — not one line's length ahead of it.
+    for (const id of ["c", "d", "e"]) {
+      const start = sourcesOf(id).find((x) => x.started!.offset === 0)!.started!.when
+      expect(takeAt("ax", start)).toBeCloseTo(placeOf(cells, id), 3)
+    }
+  })
+
+  it("…and with nothing else to sound in that line, Play goes straight on to the next", async () => {
+    net.never.add("b")
+    const cells = [line("a"), line("b"), line("c")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "b") await run(0.01)
+    const heldFrom = ctx.currentTime
+    while (cell() === "b") await run(0.05)
+    expect(cell()).toBe("c")
+    // Straight on after the patience: line 2's own time was not crossed in silence.
+    const c = sourcesOf("c")[0].started!.when
+    expect(c - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+    expect(said.skipped).toEqual(["line 2"])
+  })
+
+  it("the line is named as the person sees it: the number the table gives it", async () => {
+    net.never.add("b")
+    const { setHoldLineNumbers } = (await import("./hold-notice")) as unknown as { setHoldLineNumbers: (f: ((cellId: string) => string | null) | null) => void }
+    setHoldLineNumbers((cellId) => (cellId === "b" ? "17" : null))
+    try {
+      startQueue(ctxFor([line("a"), line("b"), line("c")]), 0)
+      await settle()
+      while (said.skipped.length === 0 && ctx.currentTime - 100 < 30) await run(0.05)
+      expect(said.skipped).toEqual(["line 17"])
+    } finally {
+      setHoldLineNumbers(null)
+    }
+  })
+
   it("a take known never to come (its clip gone from the store) is moved past at once, not after the patience", async () => {
     net.missing.add("c")
     const cells = [line("a"), line("b"), line("c"), line("d")]

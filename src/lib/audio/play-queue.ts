@@ -2590,6 +2590,15 @@ function progLayersSync(atSec: number): void {
       if (into > 0 && l.endSec - atSec < Math.min(LAYER_TAIL_SEC, (l.endSec - l.startSec) / 2)) continue
       const plan = layerFire(l, into)
       if (!memorySoundFor(plan, l.cell)) {
+        // AQU-2501 (stage 2): one memory can hold, not there by its moment, is
+        // a hold — everything waits for it — never a cold player.
+        if (memoryHolds(plan, l.cell)) {
+          // (One of the next line's is waited for by that line's own gate.)
+          const playing = progCurrentSlot()
+          if (playing && l.startSec >= playing.startSec + playing.slotLenSec - 0.001) continue
+          progHoldMidLine(Math.max(atSec, l.startSec))
+          return
+        }
         if (room <= 0) continue
         room--
       } else if (!progLayerInThisLine(l)) {
@@ -2979,6 +2988,8 @@ interface HoldNeed {
   skip(): void
   /** The audio clock itself, which cannot be moved past (`progClockNeed`). */
   clock?: true
+  /** Ask for it: fetched and decoded (after the line's own take, which comes first). */
+  want?: () => void
 }
 
 interface ProgGate {
@@ -3253,8 +3264,8 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
     if (l.tail || progLayerFailed.has(layerKey(l))) continue
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
-    decodeAhead(plan, l.cell, ctx)
     out.push({
+      want: () => decodeAhead(plan, l.cell, ctx),
       cellId: l.cellId,
       // In memory, or memory cannot hold it after all (a player plays it).
       state: () => (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell) ? "ready" : "waiting"),
@@ -3269,6 +3280,13 @@ function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
 function progGateTimeout(gate: ProgGate): void {
   if (progGate !== gate) return
   gate.timer = null
+  // AQU-2501 (stage 2): the patience is HOLD_PATIENCE_MS with nothing arriving
+  // — a download still coming in, or another part landing, starts it again.
+  const quietMs = performance.now() - lastArrivalMs
+  if (quietMs < HOLD_PATIENCE_MS) {
+    gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS - quietMs)
+    return
+  }
   // AQU-2501 (stage 2): the audio clock still asleep — nothing can be moved
   // past: the run is paused, and the person told that Play carries on.
   const clock = gate.needs.find((n) => n.clock)
@@ -3481,6 +3499,13 @@ function progCheckBoundary(): void {
     return
   }
   if (state.kind !== "playing") return
+  // …and the audio clock stopping under the run (a phone call, the tab sent
+  // away) is a moment not ready: everything holds there until it runs.
+  const out = peekOutputContext()
+  if (progClock?.base === "audio" && out && out.state !== "running") {
+    progHoldMidLine(progClockSec() ?? progress.currentTime)
+    return
+  }
   // AQU-2501 (review, Nov 9): a clock held for a player that has started
   // moving runs again first (its own watch may not have come round yet).
   progCheckHeld()
@@ -3718,6 +3743,7 @@ function progOwnMemoryVoice(
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "ended")
   }
+  progHoldWhenStarved(entry, voice) // AQU-2501 (stage 2)
   if (when != null) voice.play(when)
   return true
 }
@@ -3932,7 +3958,11 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // AQU-2252: a layer ending ends nothing but itself. One that failed is not
   // fired again until the next jump, or it would be re-fetched every beat.
   if (entry.layer) {
-    if (reason === "error") progLayerFailed.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
+    if (reason === "error") {
+      progLayerFailed.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
+      // AQU-2501 (stage 2): known never to come: gone past at once, and said.
+      if (timingMode === "audioFirst") progSaySkipped(entry.cellId)
+    }
     return
   }
   // AQU-2501: nor does a take ringing out under the line after its own.
@@ -3986,6 +4016,9 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // Advancing is a PLAYING-transport act — a dub ending while paused (its last
   // tick delivered just before the pause) must not auto-start the next verse.
   if (state.kind !== "playing") return
+  // AQU-2501 (stage 2): a take that failed as it played is gone past at once,
+  // as the patience would have — and said, once.
+  if (reason === "error") progSaySkipped(entry.cellId)
   const slot = progCurrentSlot()
   if (!slot || slot.cellId !== entry.cellId) return
   // Can the original still carry this verse? (Playing, with window left.)
@@ -4174,6 +4207,14 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
   audio.onplaying = () => {
     if (playing()) progCheckHeld() // finding 11, as above
   }
+  // AQU-2501 (stage 2): its player stops for want of data (a stream over a
+  // slow network) while its line plays: a moment not ready — everything
+  // holds there, and its line opens again at that moment once it can play.
+  audio.onwaiting = () => {
+    if (!playing() || timingMode !== "audioFirst" || progGate) return
+    const slot = progCurrentSlot()
+    if (slot?.sourceWindow && audio.currentTime < slot.sourceWindow.end) progHoldMidLine(progLiveSec())
+  }
   audio.onplay = () => {
     if (!playing()) return
     // CLAIM (2026-09-29): starting the timeline silences a waveform or a chip
@@ -4271,6 +4312,7 @@ function progSystemPaused(el: HTMLAudioElement, stillOurs: () => boolean): void 
 /** A player of the original let go: its handlers off, never heard again.
  *  (Its URL is the file's, `currentUrl`, revoked with the file's players.) */
 function progLetGoSourceEl(el: HTMLAudioElement): void {
+  el.onwaiting = null
   el.onended = null
   el.onerror = null
   el.ontimeupdate = null
@@ -4493,8 +4535,8 @@ async function progPlaySlot(
     dueTarget: dubDue,
     explicit,
     // AQU-2501 (stage 2): the audio clock running, and the takes on other
-    // tracks due here in memory, as much as its own sides.
-    needs: [...[progClockNeed(slot.cellId)].filter((n): n is HoldNeed => n != null), ...progLayerNeeds(at, ctx)],
+    // tracks due here in memory — asked for once its own take is.
+    needs: [progClockNeed(slot.cellId), ...progLayerNeeds(at, ctx)].filter((n): n is HoldNeed => n != null),
     ...(leadAhead ? { lead: true as const } : {}),
   }
   if (dubDue) gate.pending.add("target")
@@ -4505,6 +4547,7 @@ async function progPlaySlot(
   progGate = gate
 
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
+  for (const n of [...gate.needs]) n.want?.()
   if (sourceDue && slot.sourceWindow) {
     // Seamless: never progCueSource — progOpenSource's same-clip branch is an
     // unconditional seek (backward by the overshoot: an audible replay) plus
@@ -4545,6 +4588,45 @@ function progHoldAll(atSec: number, gate: ProgGate): void {
   }
   progPauseEverything(audioAt)
   setProgress({ currentTime: atSec })
+}
+
+/**
+ * AQU-2501 (stage 2): a moment MID-LINE that is not ready — a take on another
+ * track due there and not in memory, a window of a long take still on its way
+ * (`onstarved`), the original's player stalling, the audio clock stopping.
+ * Everything is paused on that very moment, and the line is opened again
+ * there, through a gate like any other: its take from memory at that place,
+ * its original sought to it, and what was not ready waited for.
+ */
+function progHoldMidLine(sec: number): void {
+  if (timingMode !== "audioFirst" || state.kind !== "playing" || progGate || progIndex < 0) return
+  const slot = progCurrentSlot()
+  if (!slot) return
+  const at = Math.max(slot.startSec, Math.min(sec, slot.startSec + slot.slotLenSec - 0.001))
+  progPauseEverything(progAudioAt(at))
+  void progPlaySlot(progIndex, at, true, false)
+}
+
+/** Programme second a take in the pool is at when it reaches clip second
+ *  `clipSec`: a layer by its own place; a line's own take (or its tail) by
+ *  its line's. Null when it is placed nowhere now. */
+function progSecOfClip(entry: OverlayEntry, clipSec: number): number | null {
+  const plan = entry.memory?.plan
+  if (entry.layer && plan?.layer) return plan.layer.startSec + (clipSec - plan.layer.clipStartSec)
+  const slot = programme?.byCellId.get(entry.cellId)
+  if (!slot?.targetWindow) return null
+  return slot.startSec + (slot.targetLeadSec ?? 0) + (clipSec - slot.targetWindow.start)
+}
+
+/** A take in memory, following the recordings: what it plays next not here
+ *  by its moment is a hold there. */
+function progHoldWhenStarved(entry: OverlayEntry, voice: MemoryVoice): void {
+  if (timingMode !== "audioFirst") return
+  voice.onstarved = (clipSec) => {
+    if (entry.memory?.voice !== voice || !overlayPool.includes(entry)) return
+    const sec = progSecOfClip(entry, clipSec)
+    if (sec != null) progHoldMidLine(sec)
+  }
 }
 
 /**
@@ -5633,6 +5715,7 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
     ext: frontier.ext,
     getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
     ...(signal ? { signal } : {}),
+    onBytes: noteArrival,
   })
   // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
   if (!swapped) void audioCachePut(frontier.audioId, frontier.ext, bytes)
@@ -5678,6 +5761,15 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
   }
 }
 
+/** AQU-2501 (stage 2): when anything the run fetches last arrived — bytes of
+ *  a download, or a take landing in memory. A hold's patience is counted
+ *  from it: what is still arriving is not given up on. */
+let lastArrivalMs = -Infinity
+
+function noteArrival(): void {
+  lastArrivalMs = performance.now()
+}
+
 /** Files a range request was answered whole for (a 200): kept on the device. */
 const servedWhole = new Set<string>()
 
@@ -5697,6 +5789,7 @@ function abortFetches(): void {
 
 /** A clip just landed in memory: re-aim whichever timer schedules clips. */
 function memoryClipLanded(): void {
+  noteArrival() // AQU-2501 (stage 2)
   if (timingMode === "audioFirst") {
     // AQU-2501 (stage 2): what a hold waits for may be what landed.
     if (progGate) progGateRecheck(progGate)
@@ -5768,6 +5861,7 @@ function startFromMemory(
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "ended")
   }
+  if (entry.layer) progHoldWhenStarved(entry, voice) // AQU-2501 (stage 2)
   if (sounding) voice.play(when)
   return "started"
 }
@@ -7545,6 +7639,7 @@ export function stopQueue(): void {
   progClearAheadTimer()
   abortFetches() // AQU-2501 (stage 1 review, finding 8): and what is out is aborted
   servedWhole.clear()
+  lastArrivalMs = -Infinity
   progClearGate()
   progClearLead()
   progClearLayerTimer()

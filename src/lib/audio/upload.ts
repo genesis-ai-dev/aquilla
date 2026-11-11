@@ -225,6 +225,9 @@ export interface FetchCellAudioArgs {
   getSyncToken: SyncTokenForFile
   /** AQU-2501 (review 2, Nov 9): lets the caller drop a download it no longer needs. */
   signal?: AbortSignal
+  /** AQU-2501 (stage 2): told as the bytes arrive — a download still arriving
+   *  is not one that has stalled (the hold's patience counts the silence). */
+  onBytes?: () => void
 }
 
 export interface DeleteCellAudioArgs {
@@ -291,8 +294,24 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
     }
     throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
   }
-  const buf = await res.arrayBuffer()
-  return new Uint8Array(buf)
+  const reader = args.onBytes ? res.body?.getReader() : undefined
+  if (!reader) return new Uint8Array(await res.arrayBuffer())
+  const parts: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value)
+    total += value.byteLength
+    args.onBytes!()
+  }
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const p of parts) {
+    out.set(p, at)
+    at += p.byteLength
+  }
+  return out
 }
 
 /**

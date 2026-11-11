@@ -1,0 +1,582 @@
+// AQU-2501 (Sam, Nov 10), stage 2: "Play never runs ahead of what it has to
+// play." When something a moment needs is not ready, Play HOLDS everything —
+// the playhead, the takes on other tracks, the music, the original — and
+// carries on together, from the same place, when it is (play-queue.ts, "the
+// hold"). One "loading" rule, one patience.
+//
+// The real queue runs here with the realistic order of events the reviewers
+// asked for: a player fires `play` and `pause` a task after it is told to,
+// never inside the call; downloads share one slow link, one at a time, as a
+// phone hotspot does; the audio clock and the timers move together in 1 ms
+// steps. Every take's bytes name it, and a decoded buffer remembers which take
+// it is, so where each part starts on the audio clock is read exactly.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  getDubDebugSnapshot,
+  getQueueProgress,
+  getQueueState,
+  pauseQueue,
+  resumeQueue,
+  seekQueueToTime,
+  setQueueAudibility,
+  setQueueLayerTrackSlots,
+  setQueueTargetSlots,
+  setQueueTimingMode,
+  skipForward,
+  startQueue,
+  stopQueue,
+  type PlayContext,
+} from "./play-queue"
+import { __resetMemoryClipsForTests } from "./memory-clips"
+import { __resetMixerForTests } from "./mixer"
+import { getOutputContext, resetOutputContextForTests } from "./output-context"
+import { __resetStartDelaysForTests } from "./player-start-delay"
+import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
+import { playedProgramme } from "@/lib/timeline/programme"
+import type { CellData } from "@/hooks/useCells"
+
+// ── The network: one slow link, one download at a time ──────────────────────
+
+const net = vi.hoisted(() => ({
+  /** How long each whole-take download holds the link, in ms (0: at once). */
+  perTakeMs: 0,
+  /** When the link is next free, on the page's clock. */
+  freeAt: 0,
+  /** Takes whose download does not come (a dead connection) until let through, by line. */
+  never: new Set<string>(),
+  /** Those downloads, waiting: let one through. */
+  waiting: new Map<string, () => void>(),
+  /** Takes whose clip is gone from the store (a 404), by line. */
+  missing: new Set<string>(),
+  /** Every download asked for: its line, and when it landed (null: not yet). */
+  log: [] as { line: string; landedAt: number | null }[],
+}))
+const lineOf = (s: string): string => /(?:audio\.test\/|audio-)([a-z0-9]+)[.-]/.exec(s)?.[1] ?? ""
+
+vi.mock("./upload", async (importOriginal) => {
+  const real = await importOriginal<Record<string, unknown>>()
+  return {
+    ...real,
+    fetchCellAudio: vi.fn(async (args: { audioId: string; signal?: AbortSignal; onBytes?: () => void }) => {
+      const line = lineOf(args.audioId + ".")
+      const entry = { line, landedAt: null as number | null }
+      net.log.push(entry)
+      if (net.missing.has(line)) {
+        const err = new Error("audio not found (404): not found") as Error & { status: number }
+        err.status = 404
+        throw err
+      }
+      const now = performance.now()
+      const held = net.never.has(line)
+      const done = held ? Infinity : Math.max(net.freeAt, now) + net.perTakeMs
+      if (!held) net.freeAt = done
+      // Its bytes trickle in while it holds the link (not while it waits its
+      // turn, nor while a dead connection sends nothing).
+      const start = Math.max(net.freeAt - net.perTakeMs, now)
+      const trickle = held ? null : setInterval(() => { if (performance.now() >= start) args.onBytes?.() }, 250)
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const t = held ? null : setTimeout(resolve, done - now)
+          if (held) net.waiting.set(line, resolve)
+          args.signal?.addEventListener("abort", () => {
+            if (t != null) clearTimeout(t)
+            reject(new DOMException("aborted", "AbortError"))
+          })
+        })
+      } finally {
+        if (trickle != null) clearInterval(trickle)
+      }
+      entry.landedAt = performance.now()
+      return new TextEncoder().encode(args.audioId)
+    }),
+    getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
+    probeCellAudioPresent: vi.fn(async (args: { audioId: string }) => (net.missing.has(lineOf(args.audioId + ".")) ? "missing" : "present")),
+  }
+})
+vi.mock("./bytes-cache", () => ({
+  audioCacheGet: vi.fn(async () => null),
+  audioCacheGetRange: vi.fn(async () => null),
+  audioCachePut: vi.fn(async () => {}),
+}))
+// What a hold tells the person.
+const said = vi.hoisted(() => ({ skipped: [] as string[], tap: 0 }))
+vi.mock("./hold-notice", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sayLineSkipped: vi.fn((line: string) => { said.skipped.push(line) }),
+  sayTapToHear: vi.fn(() => { said.tap++ }),
+}))
+
+/** Let a held download through: it lands now. */
+function release(line: string): void {
+  net.never.delete(line)
+  net.waiting.get(line)?.()
+  net.waiting.delete(line)
+}
+
+// ── The audio graph, on a clock the tests move ──────────────────────────────
+
+/** Each take's length, by line. */
+const lengths = new Map<string, number>()
+
+class StubParam { value = 1; setValueAtTime(v: number) { this.value = v } linearRampToValueAtTime() {} cancelScheduledValues() {} }
+class StubGain { gain = new StubParam(); connect() {} disconnect() {} }
+class StubSource {
+  static all: StubSource[] = []
+  buffer: { duration: number; line: string } | null = null
+  onended: (() => void) | null = null
+  started: { when: number; offset: number; duration: number } | null = null
+  /** When it stops sounding: told to stop now, or at a moment to come. */
+  stopsAt: number | null = null
+  endedFired = false
+  constructor() { StubSource.all.push(this) }
+  start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
+  stop(when?: number) { if (this.stopsAt == null) this.stopsAt = Math.max(when ?? 0, ctx.currentTime) }
+  connect() {} disconnect() {}
+  pump(now: number): void {
+    if (!this.started || this.endedFired) return
+    const end = Math.max(this.started.when, 0) + this.started.duration
+    if (this.stopsAt != null && this.stopsAt < end) return
+    if (now >= end) { this.endedFired = true; this.onended?.() }
+  }
+  /** Where it ends on the audio clock: its own end, or where it was stopped. */
+  get endsAt(): number { return Math.min(this.started!.when + this.started!.duration, this.stopsAt ?? Infinity) }
+}
+class StubCtx {
+  state: AudioContextState = "running"
+  currentTime = 100
+  sampleRate = 48000
+  destination = {}
+  resumes = 0
+  /** A context asleep that will not wake (iOS refusing outside a tap). */
+  wakes = true
+  resume(): Promise<void> {
+    this.resumes++
+    if (this.wakes) this.state = "running"
+    return Promise.resolve()
+  }
+  createGain() { return new StubGain() }
+  createBufferSource() { return new StubSource() }
+  decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+    const line = lineOf(new TextDecoder().decode(b))
+    const duration = lengths.get(line) ?? 2
+    return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer)
+  }
+}
+let ctx: StubCtx
+
+/** A player: `play` and `pause` events a task after the call, as browsers fire them. */
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  static starts: { line: string; pos: number; heardAt: number }[] = []
+  private pos = 0
+  private movingAt: number | null = null
+  get currentTime(): number {
+    return this.movingAt == null ? this.pos : Math.min(this.duration, this.pos + Math.max(0, ctx.currentTime - this.movingAt))
+  }
+  set currentTime(v: number) { this.pos = v; if (this.movingAt != null) this.movingAt = Math.max(this.movingAt, ctx.currentTime) }
+  duration = 600
+  paused = true
+  ended = false
+  muted = false
+  volume = 1
+  playbackRate = 1
+  readyState = 4
+  error = null
+  preload = ""
+  src: string
+  private lastTick = 0
+  onended: (() => void) | null = null
+  onerror: (() => void) | null = null
+  ontimeupdate: (() => void) | null = null
+  onloadedmetadata: (() => void) | null = null
+  oncanplay: (() => void) | null = null
+  onplay: (() => void) | null = null
+  onplaying: (() => void) | null = null
+  onpause: (() => void) | null = null
+  onwaiting: (() => void) | null = null
+  constructor(src: string) {
+    this.src = src
+    FakeAudio.instances.push(this)
+    queueMicrotask(() => this.onloadedmetadata?.())
+  }
+  get line(): string { return lineOf(this.src) }
+  async play(): Promise<void> {
+    if (!this.paused || this.src === "") return
+    this.paused = false
+    this.movingAt = ctx.currentTime + 0.09
+    FakeAudio.starts.push({ line: this.line, pos: this.pos, heardAt: this.movingAt })
+    setTimeout(() => { if (!this.paused) this.onplay?.() }, 0)
+  }
+  pause(): void {
+    if (this.paused) return
+    this.pos = this.currentTime
+    this.movingAt = null
+    this.paused = true
+    setTimeout(() => this.onpause?.(), 0)
+  }
+  pump(): void {
+    if (this.paused || this.src === "") return
+    if (this.currentTime >= this.duration) { this.pos = this.duration; this.movingAt = null; this.paused = true; this.ended = true; this.onended?.(); return }
+    if (ctx.currentTime - this.lastTick >= 0.25) { this.lastTick = ctx.currentTime; this.ontimeupdate?.() }
+  }
+  addEventListener(type: string, fn: () => void): void { if (type === "canplay" || type === "seeked") queueMicrotask(fn) }
+  removeEventListener(): void {}
+}
+
+/** Time on: the audio clock, the players and the timers together, 1 ms a step. */
+async function run(sec: number): Promise<void> {
+  const steps = Math.round(sec * 1000)
+  for (let i = 0; i < steps; i++) {
+    if (ctx.state === "running") ctx.currentTime += 0.001
+    for (const a of [...FakeAudio.instances]) a.pump()
+    for (const s of [...StubSource.all]) s.pump(ctx.currentTime)
+    await vi.advanceTimersByTimeAsync(1)
+  }
+}
+const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0) }
+
+// ── A book that follows its recordings ──────────────────────────────────────
+
+const TRACK = "trk-1"
+
+/** A line with a take of `sec`, one of the app's clips; `bed`: a take on Track 1 under it. */
+function line(id: string, sec = 2, opts: { bedSec?: number; layerAtMs?: number; layerSec?: number } = {}): CellData {
+  lengths.set(id, sec)
+  const mainId = `audio-${id}-1700000000-main.wav`
+  const attachments: Record<string, unknown> = {
+    [mainId]: { type: "audio", url: `frontier-audio://${mainId}`, slot: "recording", durationMs: sec * 1000 },
+  }
+  const layerSec = opts.bedSec ?? opts.layerSec
+  let selectedBySlot: Record<string, string> | undefined
+  if (layerSec != null) {
+    const layerId = `audio-${id}x-1700000000-layer.wav`
+    lengths.set(`${id}x`, layerSec)
+    attachments[layerId] = { type: "audio", url: `frontier-audio://${layerId}`, slot: TRACK, durationMs: layerSec * 1000, recordingsOffsetMs: opts.layerAtMs ?? 0 }
+    selectedBySlot = { [TRACK]: layerId }
+  }
+  return {
+    id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+    selectedAudioId: mainId, ...(selectedBySlot ? { selectedBySlot } : {}), attachments,
+  } as unknown as CellData
+}
+const placeOf = (cells: CellData[], id: string): number => {
+  const slot = playedProgramme(cells, { layerSlots: [TRACK], layerTrackSlots: [TRACK] })!.programme.byCellId.get(id)!
+  return slot.startSec + (slot.targetLeadSec ?? 0)
+}
+const ctxFor = (cells: CellData[]): PlayContext => ({ cells, projectId: "p1", session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"] })
+/** Every buffer source started for `line`'s take, in order. */
+const sourcesOf = (id: string) => StubSource.all.filter((s) => s.buffer?.line === id && s.started)
+/** Where take `id` (from memory) is at audio-clock time `t`, on its own clock; null when silent then. */
+function takeAt(id: string, t: number): number | null {
+  for (const s of sourcesOf(id)) {
+    if (t >= s.started!.when - 1e-9 && t < s.endsAt - 1e-9) return s.started!.offset + (t - s.started!.when)
+  }
+  return null
+}
+const kind = () => getQueueState().kind
+const cell = () => (getQueueState() as { cellId?: string }).cellId
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] })
+  net.perTakeMs = 0
+  net.freeAt = 0
+  net.never.clear()
+  net.waiting.clear()
+  net.missing.clear()
+  net.log = []
+  said.skipped = []
+  said.tap = 0
+  FakeAudio.instances = []
+  FakeAudio.starts = []
+  StubSource.all = []
+  lengths.clear()
+  vi.stubGlobal("Audio", FakeAudio)
+  vi.stubGlobal("AudioContext", function AC(this: unknown) { ctx = new StubCtx(); return ctx } as unknown as typeof AudioContext)
+  getOutputContext()
+  setQueueAudibility({ source: true, target: true })
+  setQueueTargetSlots(["recording", TRACK])
+  setQueueLayerTrackSlots([TRACK])
+  setQueueTimingMode("audioFirst")
+})
+afterEach(() => {
+  stopQueue()
+  setQueueTimingMode("dubbing")
+  setQueueTargetSlots(["recording"])
+  setQueueLayerTrackSlots([])
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  __resetMemoryClipsForTests()
+  __resetMixerForTests()
+  resetOutputContextForTests()
+  __resetStartDelaysForTests()
+})
+
+// ── The hold ────────────────────────────────────────────────────────────────
+
+describe("a moment not ready holds everything, and everything carries on together (AQU-2501, stage 2)", () => {
+  it("a slow connection, ten lines, every download slower than its line, music under all of them: each take starts on its sample, the music where it was held, and nothing drifts across the holds", async () => {
+    // Ten 2 s lines; a 20 s music bed on Track 1 from line 1. One link, each
+    // take's download 3 s — slower than the line it is for.
+    net.perTakeMs = 3000
+    const ids = Array.from({ length: 10 }, (_, i) => `n${i}`)
+    const cells = ids.map((id, i) => line(id, 2, i === 0 ? { bedSec: 20 } : {}))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    const seen: { t: number; kind: string; at: number }[] = []
+    for (let i = 0; i < 60_000 && kind() !== "idle"; i += 50) {
+      await run(0.05)
+      seen.push({ t: ctx.currentTime, kind: kind(), at: getQueueProgress().currentTime })
+    }
+    expect(kind()).toBe("idle")
+    // Every take was heard once, from its first sample, and never before its
+    // download landed: nothing was ever given to a player.
+    expect(FakeAudio.instances).toEqual([])
+    for (const id of ids) {
+      expect(sourcesOf(id).map((s) => s.started!.offset)).toEqual([0])
+    }
+    // Against the music, which was held with every hold and carried on from
+    // the very sample it was held at: each take starts where the timeline
+    // lays it, to the sample — nothing drifts, however many holds there were.
+    for (const id of ids) {
+      const start = sourcesOf(id)[0].started!.when
+      expect(takeAt("n0x", start)).toBeCloseTo(placeOf(cells, id), 6)
+    }
+    // The music's own pieces join exactly where each was held.
+    const bed = sourcesOf("n0x")
+    for (let i = 1; i < bed.length; i++) expect(bed[i].started!.offset).toBeCloseTo(bed[i - 1].started!.offset + (bed[i - 1].endsAt - bed[i - 1].started!.when), 6)
+    // It held — the link is slower than the audio — and said so by the one rule.
+    const holds = bed.length - 1
+    expect(holds).toBeGreaterThanOrEqual(2)
+    expect(seen.some((x) => x.kind === "loading")).toBe(true)
+    // While it held the playhead stood still.
+    for (let i = 1; i < seen.length; i++) {
+      if (seen[i].kind === "loading" && seen[i - 1].kind === "loading") expect(seen[i].at).toBeCloseTo(seen[i - 1].at, 6)
+    }
+    note("slow link, ten 2 s lines, each download 3 s (serial)", { holds, heldSec: +(ctx.currentTime - 100 - 20).toFixed(2), skipped: said.skipped.length })
+  })
+
+  it("a hold of a few milliseconds never says \"loading\"; one that lasts says it after the one quarter second, naming the line it waits for", async () => {
+    net.perTakeMs = 1000
+    const cells = [line("a"), line("b")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    // Play waits for line 1's take: "playing" for the quarter second, then "loading".
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+    await run((HOLD_SAYS_LOADING_MS - 20) / 1000)
+    expect(kind()).toBe("playing")
+    await run(0.04)
+    expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "a" })
+    await run(1)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+  })
+
+  it("a take on another track due mid-line, not in memory by its moment: everything holds on that moment, and the take, the music and the playhead carry on from it together", async () => {
+    // Line a: 3 s, music under it all; an effect 1 s in, on Track 2.
+    const cells = [line("a", 3, { bedSec: 6 }), line("b", 3)]
+    lengths.set("fxa", 0.5)
+    const fxId = "audio-fxa-1700000000-main.wav"
+    ;(cells[0].attachments as Record<string, unknown>)[fxId] = { type: "audio", url: `frontier-audio://${fxId}`, slot: "trk-2", durationMs: 500, recordingsOffsetMs: 1000 }
+    ;(cells[0] as { selectedBySlot: Record<string, string> }).selectedBySlot["trk-2"] = fxId
+    setQueueTargetSlots(["recording", TRACK, "trk-2"])
+    setQueueLayerTrackSlots([TRACK, "trk-2"])
+    net.never.add("fxa")
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.3)
+    expect(kind()).toBe("playing")
+    const t0 = sourcesOf("a")[0].started!.when
+    await run(1.2) // past the effect's moment, 1 s in
+    // Held on it: the take and the music stopped on that very sample.
+    const take = sourcesOf("a")[0]
+    expect(take.stopsAt).not.toBeNull()
+    expect(take.endsAt - t0).toBeCloseTo(1, 2)
+    expect(takeAt("ax", take.endsAt - 1e-4)).toBeCloseTo(1, 2)
+    const heldAt = getQueueProgress().currentTime
+    await run(1)
+    expect(getQueueProgress().currentTime).toBe(heldAt)
+    // It comes: everything carries on from where it was held, on one sample.
+    release("fxa")
+    await settle()
+    await run(0.2)
+    const again = sourcesOf("a").at(-1)!
+    const fxSrc = sourcesOf("fxa")
+    expect(fxSrc).toHaveLength(1)
+    expect(fxSrc[0].started!.when).toBeCloseTo(again.started!.when - (again.started!.offset - 1), 6)
+    expect(takeAt("ax", again.started!.when)).toBeCloseTo(again.started!.offset, 6)
+  })
+
+  it("held, Pause stays paused; Play carries on together from the held place, the hold waiting on if it must", async () => {
+    net.perTakeMs = 2500
+    const cells = [line("a", 2, { bedSec: 6 }), line("b"), line("c")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(5) // a's download landed at 2.5 s; b's lands at 5 s, c's at 7.5 s
+    // Holding at line c's moment, a little later.
+    while (cell() !== "c") await run(0.01)
+    await run(0.4)
+    expect(kind()).toBe("loading")
+    const heldAt = getQueueProgress().currentTime
+    pauseQueue()
+    await settle()
+    expect(kind()).toBe("paused")
+    await run(5) // c lands meanwhile: nothing starts on its own
+    expect(kind()).toBe("paused")
+    expect(sourcesOf("c")).toEqual([])
+    void resumeQueue()
+    await settle()
+    await run(0.05)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c" })
+    const c = sourcesOf("c")[0]
+    expect(c.started!.offset).toBe(0)
+    expect(takeAt("ax", c.started!.when)).toBeCloseTo(heldAt, 6)
+  })
+
+  it("held, a seek goes where it is told, and a Next opens the next line, each through a hold of its own", async () => {
+    net.never.add("c")
+    const cells = [line("a"), line("b"), line("c"), line("d")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "c") await run(0.01)
+    await run(0.5)
+    expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "c" })
+    // Next: line d, which is ready, plays at once.
+    skipForward()
+    await settle()
+    await run(0.05)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "d" })
+    expect(sourcesOf("d")[0].started!.offset).toBe(0)
+    // A seek back into line c holds again, for c.
+    seekQueueToTime(placeOf(cells, "c") + 0.5)
+    await settle()
+    await run(0.5)
+    expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "c" })
+    // …and a seek into line a plays it from there.
+    seekQueueToTime(0.5)
+    await settle()
+    await run(0.05)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+    expect(sourcesOf("a").at(-1)!.started!.offset).toBeCloseTo(0.5, 2)
+  })
+
+  it("a hold during a hold: a line whose take and whose take on another track land at different times waits for both, then starts them together", async () => {
+    net.never.add("b")
+    net.never.add("bx")
+    const cells = [line("a"), line("b", 2, { layerSec: 1 })]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "b") await run(0.01)
+    await run(0.5)
+    expect(kind()).toBe("loading")
+    release("b")
+    await settle()
+    await run(0.5)
+    // b's take is in; its layer is not: still held.
+    expect(kind()).toBe("loading")
+    expect(sourcesOf("b")).toEqual([])
+    release("bx")
+    await settle()
+    await run(0.05)
+    expect(kind()).toBe("playing")
+    expect(sourcesOf("b")[0].started!.when).toBeCloseTo(sourcesOf("bx")[0].started!.when, 9)
+  })
+})
+
+// ── Patience ────────────────────────────────────────────────────────────────
+
+describe("after the one patience Play moves on past what did not come, and says which line, once (AQU-2501, stage 2)", () => {
+  it("a take that never arrives: held for the patience, then the run goes on without it, the person told \"line 3\" once", async () => {
+    net.never.add("c")
+    const cells = [line("a"), line("b"), line("c"), line("d")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "c") await run(0.01)
+    const heldFrom = ctx.currentTime
+    while (cell() === "c" && ctx.currentTime - heldFrom < 30) await run(0.05)
+    // Waited the patience, no less.
+    expect((ctx.currentTime - heldFrom) * 1000).toBeGreaterThanOrEqual(HOLD_PATIENCE_MS - 100)
+    expect(said.skipped).toEqual(["line 3"])
+    // On to line d, from its start.
+    expect(cell()).toBe("d")
+    await run(2.2)
+    expect(sourcesOf("d").map((s) => s.started!.offset)).toEqual([0])
+    expect(said.skipped).toEqual(["line 3"])
+  })
+
+  it("a take known never to come (its clip gone from the store) is moved past at once, not after the patience", async () => {
+    net.missing.add("c")
+    const cells = [line("a"), line("b"), line("c"), line("d")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "c" && kind() !== "idle") await run(0.01)
+    // Memory cannot hold it (its download failed): it is offered to a player,
+    // whose stream fails too — and the line is left at once.
+    const stream = () => FakeAudio.instances.find((a) => a.line === "c")
+    while (!stream() && kind() !== "idle") await run(0.01)
+    stream()!.onerror?.()
+    await settle()
+    await run(0.05)
+    expect(cell()).toBe("d")
+    expect(said.skipped).toEqual(["line 3"])
+  })
+})
+
+// ── The audio clock ─────────────────────────────────────────────────────────
+
+describe("the audio clock asleep is a moment not ready (AQU-2501, stage 2)", () => {
+  it("Play holds until it runs, then plays from memory on its sample; after the patience asleep, the run pauses and says Play carries on, and Play does", async () => {
+    ctx.state = "suspended"
+    ctx.wakes = false // iOS: not outside a tap
+    const cells = [line("a"), line("b")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(1)
+    expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "a" })
+    expect(StubSource.all.filter((s) => s.started)).toEqual([])
+    expect(FakeAudio.starts).toEqual([])
+    await run(HOLD_PATIENCE_MS / 1000)
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "a" })
+    expect(said.tap).toBe(1)
+    expect(said.skipped).toEqual([])
+    // Play — a tap, which lets it wake.
+    ctx.wakes = true
+    void resumeQueue()
+    await settle()
+    await run(0.1)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+    expect(sourcesOf("a").map((s) => s.started!.offset)).toEqual([0])
+    await run(2)
+    expect(sourcesOf("b")[0].started!.when - sourcesOf("a")[0].started!.when).toBeCloseTo(2, 9)
+  })
+
+  it("stopping under the run (a phone call): everything holds on the moment it stopped, and carries on from there when it runs again", async () => {
+    const cells = [line("a", 3, { bedSec: 6 }), line("b", 3)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(1)
+    ctx.state = "interrupted"
+    ctx.wakes = false
+    const stoppedAt = ctx.currentTime
+    await run(0.3)
+    expect(cell()).toBe("a")
+    const take = sourcesOf("a")[0]
+    expect(take.stopsAt).toBeCloseTo(stoppedAt, 6)
+    ctx.wakes = true
+    ctx.state = "running"
+    await run(0.3)
+    expect(kind()).toBe("playing")
+    const again = sourcesOf("a").at(-1)!
+    expect(again).not.toBe(take)
+    expect(again.started!.offset).toBeCloseTo(stoppedAt - take.started!.when, 6)
+    expect(takeAt("ax", again.started!.when)).toBeCloseTo(again.started!.offset, 6)
+  })
+})
+
+// ── Measurements for the report (not assertions) ────────────────────────────
+
+import { appendFileSync } from "node:fs"
+function note(what: string, data: unknown): void {
+  const log = process.env.AQU2501_HOLD_LOG
+  if (log) appendFileSync(log, `${what}: ${JSON.stringify(data)}\n`)
+}
+void getDubDebugSnapshot

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { emptyLineMarkers } from "./line-markers"
 import { layOutProgramme } from "./programme"
-import { confirmShowPlan, hideLineResets, planShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
+import { confirmShowPlan, hideLineResets, planShowLine, pressShowLine, showLineInputFor, type ShowChoice, type ShowLinePlan, type ShowTakeMove } from "./show-line"
 
 const MUSIC = "0b9b2d44-1f5e-7f11-9d0e-3c6a2b8d4e10"
 const VOICE = "01a17e67-ef58-74f7-a093-be935876197b"
@@ -599,5 +599,56 @@ describe("the consequence names every line seen to move (second review, finding 
   it("Bring it back without room still judges a recorded line by its sound: a pause before its take keeps it where it was", () => {
     const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: 500 }])
     expect(choice(fr(lines), "withoutRoom").consequence).toEqual({ kind: "over", cellId: "l4" })
+  })
+})
+
+// Review (Nov 10), finding 10: pressing "Show line" works the plan out again
+// from the lines as they are then — the real planner and layout here, as the
+// workspace's window runs it — and writes nothing in another file.
+describe("pressing Show line (review, finding 10)", () => {
+  const opened = (lines: CellData[]) => {
+    const plan = fr(lines)
+    if (plan.kind === "show") throw new Error("no window")
+    return plan
+  }
+  const press = (shown: ReturnType<typeof opened>, now: () => ShowLinePlan, over: Partial<Parameters<typeof pressShowLine>[0]> = {}) =>
+    pressShowLine({ shown, choiceId: "withoutRoom", openedInFileId: "f1", openFileId: "f1", stillHidden: true, replan: now, ...over })
+
+  it("nothing changed meanwhile: the choice pressed is applied", () => {
+    const lines = drawn()
+    const shown = opened(lines)
+    expect(press(shown, () => fr(lines))).toEqual({ kind: "apply", choice: choice(shown, "withoutRoom") })
+  })
+
+  it("a collaborator dragged line 4's take meanwhile: it asks again, from where the take is now, and the drag is never written over", () => {
+    const lines = drawn()
+    const shown = opened(lines)
+    expect(choice(shown, "withoutRoom").writes.places[0].after.recordingsOffsetMs).toBe(-4_000)
+    const dragged = drawn(undefined, [{ ms: 4_000, recordingsOffsetMs: 1_000 }])
+    const settled = press(shown, () => fr(dragged))
+    if (settled.kind !== "ask") throw new Error(`asked nothing: ${settled.kind}`)
+    expect(choice(settled.plan, "withoutRoom").writes.places[0]).toMatchObject({
+      before: { recordingsOffsetMs: 1_000 },
+      after: { recordingsOffsetMs: -3_000 },
+    })
+  })
+
+  it("no choice is needed any more: the line is just shown", () => {
+    const lines = drawn()
+    const shown = opened(lines)
+    // Line 3 is the last line now: the lines after it were removed.
+    const now = lines.slice(0, 3)
+    expect(press(shown, () => fr(now))).toEqual({ kind: "apply", choice: null })
+  })
+
+  it("opened in another file than the one open now: nothing, and nothing is worked out there", () => {
+    let planned = 0
+    const settled = press(opened(drawn()), () => { planned++; return fr(drawn()) }, { openFileId: "f2" })
+    expect(settled).toEqual({ kind: "nothing" })
+    expect(planned).toBe(0)
+  })
+
+  it("someone else showed the line meanwhile: nothing", () => {
+    expect(press(opened(drawn()), () => fr(drawn()), { stillHidden: false })).toEqual({ kind: "nothing" })
   })
 })

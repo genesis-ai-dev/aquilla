@@ -208,16 +208,19 @@ describe("under a film, the driver is handed every new list (review, finding 1)"
   })
 })
 
-// Review (Nov 10), finding 10.
+// Review (Nov 10), finding 10. What a press does — plans again from the lines
+// as they are, asks again when the plan changed, nothing in another file or
+// once the line is shown — is `pressShowLine`, run with the real planner in
+// lib/timeline/show-line.test.ts ("pressing Show line"). Pinned here: that the
+// window's Show line goes through it, planning from the lines read now.
 describe("Show line plans again (review, finding 10)", () => {
-  it("works the plan out again when Show line is pressed, and asks again when it changed", () => {
-    has("const settled = confirmShowPlan(plan, planShowCell(cellId), id)")
-    has('if (settled.kind === "ask") { setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true }) return }')
+  it("the window's Show line is pressShowLine, planning again from the lines read now", () => {
+    has("const settled = pressShowLine({ shown: plan, choiceId: id, openedInFileId: fileId, openFileId: activeFileId ?? null, stillHidden: Boolean(getActiveCell(cellId)?.hidden), replan: () => planShowCell(cellId), })")
+    has('if (settled.kind === "nothing") return if (settled.kind === "ask") { setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true }) return } void applyShowChoice(cellId, settled.choice)')
   })
 
-  it("never writes to another file: a file switch closes the window, and a window from another file applies nothing", () => {
+  it("a file switch closes the window", () => {
     has("useEffect(() => { setPendingShowLine(null) }, [activeFileId])")
-    has("if (fileId !== activeFileId) return")
   })
 })
 

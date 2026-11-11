@@ -248,6 +248,24 @@ export function confirmShowPlan(
   return { kind: "apply", choice: now.choices.find((c) => c.id === choiceId) ?? now.choices[0] }
 }
 
+/**
+ * Review (Nov 10), finding 10: what pressing "Show line" does. Nothing when
+ * the window was opened in another file than the one open now, or the line
+ * was shown meanwhile; otherwise the plan is worked out again now, from the
+ * lines as they are (`replan`), and `confirmShowPlan` settles it.
+ */
+export function pressShowLine(args: {
+  shown: Extract<ShowLinePlan, { kind: "choose" } | { kind: "over" }>
+  choiceId: ShowChoiceId | null
+  openedInFileId: string | null
+  openFileId: string | null
+  stillHidden: boolean
+  replan(): ShowLinePlan
+}): { kind: "nothing" } | ReturnType<typeof confirmShowPlan> {
+  if (args.openedInFileId !== args.openFileId || !args.stillHidden) return { kind: "nothing" }
+  return confirmShowPlan(args.shown, args.replan(), args.choiceId)
+}
+
 // ── Following the recordings ─────────────────────────────────────────────────
 
 function shown(lines: readonly CellData[], cellId: string): CellData[] {

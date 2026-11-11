@@ -475,7 +475,7 @@ import { LIVING_MEMORY_ICON } from "./LivingMemoryButton"
 import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
-import { confirmShowPlan, hideLineResets, planShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
+import { hideLineResets, planShowLine, pressShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowLinePlan } from "@/lib/timeline/show-line"
 import { changeWithWrites, placeChangeOf, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog } from "./timeline/LinkVideoUrlDialog"
@@ -20019,9 +20019,15 @@ export function ProjectWorkspace() {
             setPendingShowLine(null)
             // Review (Nov 10), finding 10: never another file's lines, never a
             // stale plan — worked out again now, and asked again if it changed.
-            if (fileId !== activeFileId) return
-            if (!getActiveCell(cellId)?.hidden) return
-            const settled = confirmShowPlan(plan, planShowCell(cellId), id)
+            const settled = pressShowLine({
+              shown: plan,
+              choiceId: id,
+              openedInFileId: fileId,
+              openFileId: activeFileId ?? null,
+              stillHidden: Boolean(getActiveCell(cellId)?.hidden),
+              replan: () => planShowCell(cellId),
+            })
+            if (settled.kind === "nothing") return
             if (settled.kind === "ask") {
               setPendingShowLine({ cellId, plan: settled.plan, fileId, changed: true })
               return

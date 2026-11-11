@@ -5868,13 +5868,15 @@ function pumpFetches(): void {
 }
 
 /** `loadMemoryBytes` for a take due at `dueSec`, through the one queue; a
- *  landed download is handed to the decode that asks for it, once. */
+ *  landed download is handed to the decode that asks for it. (Stage 2 review
+ *  fix round: it stays known until its take is in memory — fetching ahead
+ *  lets it go then — or, forgotten the moment its decode took it, it was
+ *  downloaded again before the decode landed.) */
 function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext, dueSec = -Infinity): Promise<Uint8Array | null> {
   const had = memoryBytesInFlight.get(url)
   if (had) {
     had.dueSec = Math.min(had.dueSec, dueSec)
-    if (had.landed) memoryBytesInFlight.delete(url)
-    else pumpFetches()
+    if (!had.landed) pumpFetches()
     return had.load
   }
   const run = fetchRun.signal

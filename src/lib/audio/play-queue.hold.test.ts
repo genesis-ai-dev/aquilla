@@ -135,10 +135,13 @@ vi.mock("./upload", async (importOriginal) => {
     probeCellAudioPresent: vi.fn(async (args: { audioId: string }) => (net.missing.has(lineOf(args.audioId + ".")) ? "missing" : "present")),
   }
 })
+/** The device's copies: kept only when `keeps` (most tests: a device that keeps nothing). */
+const device = vi.hoisted(() => ({ keeps: false, files: new Map<string, Uint8Array>() }))
 vi.mock("./bytes-cache", () => ({
-  audioCacheGet: vi.fn(async () => null),
+  audioCacheGet: vi.fn(async (id: string, ext: string) => device.files.get(`${id}.${ext}`) ?? null),
   audioCacheGetRange: vi.fn(async () => null),
-  audioCachePut: vi.fn(async () => {}),
+  audioCachePut: vi.fn(async (id: string, ext: string, bytes: Uint8Array) => { if (device.keeps) device.files.set(`${id}.${ext}`, bytes) }),
+  audioCacheHas: vi.fn(async (id: string, ext: string) => device.files.has(`${id}.${ext}`)),
 }))
 // What a hold tells the person.
 const said = vi.hoisted(() => ({ skipped: [] as string[], tap: 0 }))
@@ -358,6 +361,8 @@ beforeEach(() => {
   net.waiting.clear()
   net.missing.clear()
   net.failOnce.clear()
+  device.keeps = false
+  device.files.clear()
   net.wavs.clear()
   net.rangeMs = 0
   net.ranges = 0
@@ -718,6 +723,33 @@ describe("the patience is six seconds in which THAT thing made no progress (AQU-
 // ── Looking ahead ───────────────────────────────────────────────────────────
 
 describe("takes are fetched a minute ahead, in the order they are needed, two at a time (AQU-2501, stage 2)", () => {
+  const heldAhead = async (): Promise<number> =>
+    ((await import("./play-queue")) as unknown as { __heldAheadBytesForTests: () => number }).__heldAheadBytesForTests()
+
+  it("takes fetched ahead are let go once the device has them, and each is downloaded once (stage 2 review, finding 10)", async () => {
+    device.keeps = true
+    const ids = Array.from({ length: 20 }, (_, i) => `k${i}`)
+    startQueue(ctxFor(ids.map((id) => line(id))), 0)
+    await settle()
+    await run(1)
+    expect(net.log.length).toBeGreaterThan(10) // the minute ahead is in
+    expect(await heldAhead()).toBe(0)
+    while (kind() !== "idle" && ctx.currentTime - 100 < 60) await run(0.05)
+    for (const id of ids) expect(net.log.filter((l) => l.line === id)).toHaveLength(1)
+    expect(said.skipped).toEqual([])
+  })
+
+  it("…and where the device keeps no copy, what is held is counted against the budget, never past what it has left", async () => {
+    const { memoryBytesFree } = await import("./memory-clips")
+    const ids = Array.from({ length: 20 }, (_, i) => `k${i}`)
+    startQueue(ctxFor(ids.map((id) => line(id))), 0)
+    await settle()
+    await run(1)
+    const held = await heldAhead()
+    expect(held).toBeGreaterThan(0)
+    expect(held).toBeLessThanOrEqual(memoryBytesFree())
+  })
+
   it("forty 2 s lines not on the device: at Play the first minute's takes are asked for, soonest first, never more than two out at once, and the run never holds after its first take", async () => {
     // (The link here is quick: what is checked is what is asked for, when, in
     // what order, and how many at once.)

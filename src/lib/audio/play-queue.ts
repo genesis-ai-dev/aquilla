@@ -5903,8 +5903,9 @@ function fetchWholeTakesAhead(wanted: ReadonlyArray<{ plan: MemoryPlan; cell: Ce
     const clip = memoryClipFor(w.plan, w.cell)
     if (!clip || clip.swappable) continue
     const kind = memoryHolds(w.plan, w.cell) ? memoryHoldingKind(clip) : null
-    // In memory already, or not a whole download (a long WAV, by its windows).
-    if (kind == null || memorySound(clip.key, clip.spans, w.plan.startAtClipSec)) continue
+    // In memory already, or not a whole download (a long WAV, by its windows),
+    // or (finding 10) on the device already: nothing to fetch ahead.
+    if (kind == null || onDeviceUrls.has(w.plan.url) || memorySound(clip.key, clip.spans, w.plan.startAtClipSec)) continue
     keep.add(w.plan.url)
     const had = memoryBytesInFlight.get(w.plan.url)
     if (had) had.dueSec = Math.min(had.dueSec, w.dueSec)
@@ -5939,6 +5940,7 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
   const cached = await audioCacheGet(frontier.audioId, frontier.ext)
   if (cached) {
     noteProgress(url)
+    wroteThrough(url) // (finding 10): on the device already
     return cached
   }
   const bytes = await withPatience(url, signal ?? fetchRun.signal, (own, onBytes) => fetchCellAudio({
@@ -5961,8 +5963,14 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
   return bytes
 }
 
+/** The clips this run knows the device has: fetching ahead leaves them be
+ *  (their decode reads them from there when it is due). Forgotten at every
+ *  jump, Stop and file switch, with what was out (`abortFetches`). */
+const onDeviceUrls = new Set<string>()
+
 /** The device now has `url`'s bytes: a landed download fetched ahead lets them go. */
 function wroteThrough(url: string): void {
+  onDeviceUrls.add(url)
   const f = memoryBytesInFlight.get(url)
   if (!f) return
   if (f.landed) memoryBytesInFlight.delete(url)
@@ -6128,6 +6136,7 @@ function abortFetches(): void {
   fetchRun.abort()
   fetchRun = new AbortController()
   missingUrls.clear() // (finding 1): asked again from the new place
+  onDeviceUrls.clear()
   // Those still waiting their turn resolve to nothing (their run is over).
   for (const f of memoryBytesInFlight.values()) if (!f.started) f.start()
   memoryBytesInFlight.clear()

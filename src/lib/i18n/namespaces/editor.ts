@@ -988,7 +988,6 @@ export const editor = defineNamespace({
     "editor.showLine.fit": "Fit it into the space that's left",
     "editor.showLine.confirm": "Show line",
     "editor.showLine.changed": "Something changed while this was open. Check the choices again.",
-    "editor.showLine.refusedToast": "The line couldn't be shown, so nothing around it was changed.",
     "editor.showLine.infoAria": "More about this choice",
     "editor.showLine.movesOneLater": "{line} moves {seconds} s later.",
     "editor.showLine.movesTwoLater": "{first} and {last} move {seconds} s later.",
@@ -1785,6 +1784,8 @@ export const editor = defineNamespace({
     "editor.showCell.failedToast": "Couldn’t show that cell, so it is still hidden.",
     "editor.hideCell.forbiddenToast":
       "You don’t have permission to hide cells here, so nothing changed.",
+    "editor.showCell.forbiddenToast":
+      "You don’t have permission to show cells here, so nothing changed.",
     "editor.row.addLine": "Add a line",
     "editor.row.insertAbove": "Insert above",
     "editor.row.insertBelow": "Insert below",
@@ -7730,9 +7731,9 @@ export const editor = defineNamespace({
           "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the button that brings the line back with the chosen choice. Short verb phrase.",
         maxLength: 20,
       },
-      "editor.showLine.refusedToast": {
+      "editor.showCell.forbiddenToast": {
         description:
-          "Error toast when bringing a hidden line back with a choice was refused by the server: the line stays hidden, and what was moved to make room for it was put back.",
+          "Error toast when bringing a hidden cell back ('Show cell', or Undo or Redo of a hide) was refused because the person may not show or hide cells in this project: the cell stays hidden, and nothing around it was changed. The 'show' counterpart of the toast for a refused hide.",
       },
       "editor.showLine.changed": {
         description:

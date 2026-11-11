@@ -110,12 +110,21 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     // Every step's Show or Hide is one function, for both kinds of step.
     has("const setLineHidden = async (id: string, hidden: boolean, writtenWith?: WrittenWith) => { const heals = hidden ? hideResetsRef.current.plan(id) : [] const ok = await applyCellHidden(id, hidden, { heals, writtenWith }) return { ok, heals } }")
     has("setHidden: setLineHidden, putBack: (heals) => placesPutBack({ readTake: readAtt, applyPlace: applyTakePlace }, heals),")
-    has("setHidden: setLineHidden, refused:")
+    has("setHidden: setLineHidden, })")
   })
 
-  it("a Show with writes is one all-or-nothing step, and a refused one says so", () => {
+  it("a Show with writes is one all-or-nothing step", () => {
     has("...showLineStepHandlers(showLineStepContext()),")
-    has('refused: () => toast.add({ type: "error", title: t("editor.showLine.refusedToast") }),')
+  })
+
+  // Second review (Nov 10), finding 10: one message, from the one hide,
+  // however it was refused — and a refused Show says "show".
+  it("a refused Show or Hide says so once, from the workspace's one hide", () => {
+    lacks("editor.showLine.refusedToast")
+    const apply = bodyOf("const applyCellHidden = useCallback(")
+    expect(apply).toContain('const failed = () => toast.add({ type: "error", title: hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast") })')
+    expect(apply).toContain("onRejected: () => { refused = true restore() failed() },")
+    expect(apply).toContain('title: hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast")')
   })
 
   it("plans from the lines read on demand, so the window opens from the Text view with no timeline on screen", () => {

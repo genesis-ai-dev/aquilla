@@ -28,7 +28,7 @@
  * with it is put back — or the next line would be left pulled over the line
  * before it, saved, for good — and the step is skipped. One place does that
  * for every path, `changeWithWrites`, which the workspace's one hide runs
- * every change through.
+ * every change through; that hide also tells the person, once.
  *
  * Undo of Hide never opens the window (DECISIONS 7): the row step handler
  * shows the line directly.
@@ -104,8 +104,6 @@ export interface ShowLineStepContext {
    * refused). Resolves whether it took, and the places that reset moved.
    */
   setHidden(cellId: string, hidden: boolean, writtenWith?: WrittenWith): Promise<{ ok: boolean; heals: TakePlaceData[] }>
-  /** Tell the person the line could not be shown, and nothing around it changed. */
-  refused?(): void
 }
 
 /** Whether a choice writes anything besides the Show. */
@@ -225,7 +223,6 @@ export async function showLineWithWrites(
     write: () => writeParts(ctx, d, "after"),
     putBack: () => writeParts(ctx, d, "before"),
   }).then((r) => r.ok, () => false)
-  if (!ok) ctx.refused?.()
   settle(ok)
   return ok
 }

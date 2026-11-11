@@ -3893,6 +3893,9 @@ export function ProjectWorkspace() {
       // …and a refused Show or Hide changes nothing around the line: that
       // reset, and whatever the caller writes with it (a Show's choice, what
       // an Undo or Redo puts back), are put back (second review, finding 4).
+      // It says so here, once, whichever way it was refused and whichever
+      // path asked (second review, finding 10).
+      const failed = () => toast.add({ type: "error", title: hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast") })
       const ok = await changeWithWrites(async () => {
         try {
           await emitSourceCellVisibilitySet({
@@ -3909,12 +3912,7 @@ export function ProjectWorkspace() {
           // clear, with no message — see the same note in handleRemoveLine.
           console.error("[handleSetCellHidden] refused before enqueue:", err)
           restore()
-          toast.add({
-            type: "error",
-            title: hidden
-              ? t("editor.hideCell.failedToast")
-              : t("editor.showCell.failedToast"),
-          })
+          failed()
           return false
         }
         let refused = false
@@ -3923,11 +3921,12 @@ export function ProjectWorkspace() {
           onRejected: () => {
             refused = true
             restore()
+            failed()
           },
           onForbidden: () => {
             refused = true
             restore()
-            toast.add({ type: "error", title: t("editor.hideCell.forbiddenToast") })
+            toast.add({ type: "error", title: hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast") })
           },
         })
         return !refused
@@ -15825,7 +15824,6 @@ export function ProjectWorkspace() {
     applyPlace: (id, audioId, place) => applyTakePlace(id, audioId, place),
     applyRetime: (id, startSec, endSec) => applyRetimeSubtitle(id, startSec, endSec),
     setHidden: setLineHidden,
-    refused: () => toast.add({ type: "error", title: t("editor.showLine.refusedToast") }),
   })
   useEffect(() => {
     const readAtt = (cellId: string, audioId: string) => readTake(cellId, audioId)?.att ?? null

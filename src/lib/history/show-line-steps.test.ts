@@ -29,7 +29,6 @@ interface World {
 
 let world: World
 const key = (cellId: string, audioId: string) => `${cellId}|${audioId}`
-const refused = vi.fn()
 
 const att = (cellId: string, audioId: string) => {
   const p = world.places.get(key(cellId, audioId))
@@ -74,7 +73,6 @@ const ctx = (): ShowLineStepContext => ({
     world.timing.set(cellId, { startMs: startSec * 1000, endMs: endSec * 1000 })
   },
   setHidden,
-  refused,
 })
 
 beforeEach(async () => {
@@ -82,7 +80,6 @@ beforeEach(async () => {
   await clearHistoryStoreForTests()
   setHistoryScope("p1", "sam")
   await historyReady()
-  refused.mockClear()
   world = {
     hidden: new Map([["l2", false], ["l3", true], ["l4", false]]),
     timing: new Map([["l2", { startMs: 4500, endMs: 10000 }], ["l3", { startMs: 8500, endMs: 12000 }]]),
@@ -177,14 +174,14 @@ describe("showLineWithWrites", () => {
   })
 
   // Review (Nov 10), finding 9.
-  it("a refused Show takes its writes back and says so: the next line is not left over the line before", async () => {
+  // (The workspace's one hide says it was refused, once: second review, finding 10.)
+  it("a refused Show takes its writes back: the next line is not left over the line before", async () => {
     world.showOk = false
     const ok = await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
     expect(ok).toBe(false)
     expect(world.log).toEqual(["place l4=-4000", "show l3", "place l4=null"])
     expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
     expect(world.hidden.get("l3")).toBe(true)
-    expect(refused).toHaveBeenCalledTimes(1)
   })
 
   it("a refused Show leaves no step to undo", async () => {

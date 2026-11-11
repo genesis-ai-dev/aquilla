@@ -40,6 +40,7 @@ import { recordStep, type StepHandler, type StepOutcome } from "./history"
 import type { RowTiming } from "./row-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
+import { InsufficientRoleError } from "@/lib/sync/events-emit"
 import type { EventRefusal, OwnEventOutcome } from "@/lib/sync/settle-own-event"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
 import type { ShowLineWrites, ShowTakeMove } from "@/lib/timeline/show-line"
@@ -101,7 +102,7 @@ export interface VisibilityChange {
   /** Paint the change on screen; null when there is no such line. */
   paint(): boolean | null
   /** Queue the change's event, resolving its id; throws when it is refused
-   *  before it is queued. */
+   *  before it is queued (`InsufficientRoleError`), or cannot be queued. */
   emit(): Promise<string>
   /** What became of the event (lib/sync/settle-own-event `settleOwnEvent`):
    *  refused in this flush, or `refusedLater` whenever it is. */
@@ -138,8 +139,10 @@ export async function changeVisibility(
   return changeWithWrites(async (refused) => {
     try {
       eventId = await change.emit()
-    } catch {
-      await refused(true)
+    } catch (err) {
+      // Only the role floor is a refusal for want of the role (fourth review,
+      // finding 8); the outbox failing to write is a plain failure.
+      await refused(err instanceof InsufficientRoleError)
       return false
     }
     const outcome = await change.settle(eventId, (r) => void refused(r.status === 403))

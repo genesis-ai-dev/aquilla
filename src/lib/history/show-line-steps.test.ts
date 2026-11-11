@@ -11,6 +11,7 @@ import { rowStepHandlers, type RowHiddenData, type RowTiming } from "./row-steps
 import { changeVisibility, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "./show-line-steps"
 import type { StoredTakePlace, TakePlaceData } from "./take-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
+import { InsufficientRoleError } from "@/lib/sync/events-emit"
 import type { ShowLineWrites } from "@/lib/timeline/show-line"
 
 interface World {
@@ -33,6 +34,8 @@ interface World {
   /** The flush gave up before the next change was sent (offline, or older
    *  changes first): its refusal comes later, through `refuseLater`. */
   answersLater: boolean
+  /** What queuing the next change throws, if anything. */
+  emitThrows: Error | null
   refuseLater: (() => void) | null
   /** Every message said, in order. */
   said: string[]
@@ -76,6 +79,7 @@ const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenW
       return was
     },
     emit: async () => {
+      if (world.emitThrows) throw world.emitThrows
       world.log.push(`${hidden ? "hide" : "show"} ${cellId}`)
       return `ev-${world.log.length}`
     },
@@ -129,6 +133,7 @@ beforeEach(async () => {
     server: new Map(),
     mayChange: true,
     answersLater: false,
+    emitThrows: null,
     refuseLater: null,
     said: [],
   }
@@ -491,5 +496,22 @@ describe("someone who may no longer show or hide lines changes nothing, on every
     expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(0)
     expect(world.hidden.get("l3")).toBe(true)
     expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
+  })
+})
+
+// Fourth review (Nov 10), finding 8: "You don't have permission" only when it
+// is the role that refused it.
+describe("a Show that cannot be queued says why truly", () => {
+  it("refused at the role floor before it is queued: the permission message", async () => {
+    world.emitThrows = new InsufficientRoleError("source.cell.visibility.set", 1, 3)
+    expect(await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })).toBe(false)
+    expect(world.said).toEqual(["forbidden show"])
+  })
+
+  it("the outbox could not write it (storage full): it could not be shown, not a permission refusal", async () => {
+    world.emitThrows = new DOMException("The quota has been exceeded.", "QuotaExceededError")
+    expect(await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })).toBe(false)
+    expect(world.said).toEqual(["failed show"])
+    expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
   })
 })

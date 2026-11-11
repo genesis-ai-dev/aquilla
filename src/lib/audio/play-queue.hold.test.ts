@@ -867,6 +867,21 @@ describe("takes are fetched a minute ahead, in the order they are needed, two at
     expect(held).toBeLessThanOrEqual(memoryBytesFree())
   })
 
+  it("the two download slots are always the soonest-due takes' (stage 2 fix review, finding 6): a take asked for again as its line opens takes a slot from a later one that hangs, and plays", async () => {
+    net.perTakeMs = 300
+    net.failOnce.add("b") // its download fetched ahead fails; asked again when its line opens
+    net.never.add("c")
+    net.never.add("d") // both later downloads hang, holding both slots
+    const ids = ["a", "b", "c", "d", "e"]
+    startQueue(ctxFor(ids.map((id) => line(id))), 0)
+    await settle()
+    while (kind() !== "idle" && ctx.currentTime - 100 < 60) await run(0.05)
+    // Line 2 was not starved behind the two that hang: it played from memory.
+    expect(sourcesOf("b").map((s) => s.started!.offset)).toEqual([0])
+    expect(said.skipped).not.toContain("line 2")
+    expect(net.aborted).toContain("d")
+  })
+
   it("forty 2 s lines not on the device: at Play the first minute's takes are asked for, soonest first, never more than two out at once, and the run never holds after its first take", async () => {
     // (The link here is quick: what is checked is what is asked for, when, in
     // what order, and how many at once.)
@@ -971,6 +986,16 @@ describe("after the one patience Play moves on past what did not come, and says 
     // Straight on after the patience: line 2's own time was not crossed in silence.
     const c = sourcesOf("c")[0].started!.when
     expect(c - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+    expect(said.skipped).toEqual(["line 2"])
+  })
+
+  it("said once per line (stage 2 fix review, finding 6): a line whose own take and whose take on another track both never come is named once", async () => {
+    net.never.add("b")
+    net.never.add("bx")
+    const cells = [line("a"), line("b", 2, { layerSec: 1 }), line("c")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (kind() !== "idle" && ctx.currentTime - 100 < 30) await run(0.05)
     expect(said.skipped).toEqual(["line 2"])
   })
 

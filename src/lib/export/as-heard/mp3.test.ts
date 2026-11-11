@@ -134,7 +134,7 @@ describe("MP3, handed to the engine, in every shape", () => {
     expect(mp3s).toEqual(["Music/ep_ar_L0001_JESUS.mp3", "Target_audio/ep_ar_L0001_JESUS.mp3", "Target_audio/ep_ar_L0002_PETER.mp3"])
     expect(filesListed(await zip.text("manifest.csv")).sort()).toEqual(mp3s)
     expect(result.clipFiles.map((f) => f.path).sort()).toEqual(mp3s)
-    expect(result.clipFiles.map((f) => f.stampSec)).toEqual([null, null, null])
+    expect(result.clipFiles.map((f) => f.stamped)).toEqual([false, false, false])
     expect(parseMp3(await zip.bytes("Target_audio/ep_ar_L0002_PETER.mp3")).id3?.title).toBe("ep_ar_L0002_PETER")
   })
 

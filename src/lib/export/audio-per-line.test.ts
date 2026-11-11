@@ -797,7 +797,7 @@ describe("where a take is placed in the export", () => {
 
 // ── AQU-1575: every take as 16-bit / 48 kHz / mono WAV ─────────────────────
 //
-// LOTE's broadcast vendor needs exactly that file, and the stored takes are a
+// The file format a broadcast studio asks for, while the stored takes are a
 // mix: 24 kHz Inworld WAVs, 22.05 kHz converted WAVs, compressed webm for Gemini
 // and MMS and for denoised takes. The WAV choice decodes each one and writes it
 // again.

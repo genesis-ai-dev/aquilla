@@ -280,8 +280,8 @@ async function writeOnce(
     if (!encoder) return { blob: null, peak, peakAt }
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
-    const result = await encoder.close()
-    if (damaged + result.silencedSamples > 0) args.onSilenced?.(damaged + result.silencedSamples)
+    await encoder.close()
+    if (damaged > 0) args.onSilenced?.(damaged)
   } catch (err) {
     encoder?.abort()
     // A cancel is a cancel, whatever the encoder was doing when it came.

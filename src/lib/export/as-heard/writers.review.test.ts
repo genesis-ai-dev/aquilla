@@ -396,12 +396,12 @@ describe("the Clips writer says what each file is, for a studio's session file",
     expect(out.files).toEqual([
       {
         path: "Target_audio/L0001_JHN_6_5_JESUS.wav", trackId: "target-audio", trackName: "Target audio",
-        startSec: 10.25, timelineStartSec: 10.25, stampSec: 10.25, lengthSec: 1.5, sampleRate: 44100, channels: 2,
+        startSec: 10.25, timelineStartSec: 10.25, stamped: true, lengthSec: 1.5, sampleRate: 44100, channels: 2,
         lineNumber: 1, lineId: "a", reference: "JHN 6:5", piece: null, character: "JESUS", take: "Take 3", copied: false,
       },
       {
         path: "Voices_2/L0002_PETER.wav", trackId: "trk-v2", trackName: "Voices 2",
-        startSec: 20, timelineStartSec: 20, stampSec: 20, lengthSec: 1, sampleRate: 44100, channels: 2,
+        startSec: 20, timelineStartSec: 20, stamped: true, lengthSec: 1, sampleRate: 44100, channels: 2,
         lineNumber: 2, lineId: "b", reference: null, piece: null, character: "PETER", take: rec("b", "trk-v2"), copied: false,
       },
     ])

@@ -376,10 +376,11 @@ export interface ClipFileRecord {
    *  on the file (the same as `startSec` for a whole file). Its broadcast
    *  stamp gives this place. */
   timelineStartSec: number
-  /** AQU-2488 (second review, Nov 9): where its broadcast-wave stamp places
-   *  it, in seconds (`timelineStartSec`); null when it carries none (an M4A,
-   *  or a recording copied as a compressed file). */
-  stampSec: number | null
+  /** AQU-2488 (second review, Nov 9): it carries a broadcast-wave stamp,
+   *  which places it at `timelineStartSec` (0:00 when that is before the
+   *  film's start); false for an M4A, or a recording copied as a compressed
+   *  file. */
+  stamped: boolean
   /** How long it is, in seconds. */
   lengthSec: number
   /** Its sample rate and channel count; null for a recording copied as it
@@ -867,7 +868,7 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
           trackName: trackName(clip),
           startSec: clip.startSec,
           timelineStartSec: clip.startSec + list.originSec,
-          stampSec: shape?.stamped ? stamp.timelineStartSeconds : null,
+          stamped: shape?.stamped === true,
           lengthSec: (store.soundSamples(i) ?? 0) / TARGET_RATE,
           sampleRate: shape?.sampleRate ?? null,
           channels: shape?.channels ?? null,

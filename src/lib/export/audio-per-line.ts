@@ -1,8 +1,8 @@
 // Client-side export: one audio file per recording, with timing. (AQU-646)
 //
 // Sam, 2026-08-18: "a separate track for each recording? With timing data?"
-// The shape LOTE's vendor works from, line by line (WAV, 16-bit, 48 kHz, mono
-// when asked: AQU-1575).
+// Line by line, in the file format a broadcast studio asks for when the WAV
+// box is ticked (WAV, 16-bit, 48 kHz, mono: AQU-1575).
 //
 // AQU-2488 (Sam, Nov 9): BY LINE IS CLIPS. One file per take, or per piece of
 // a cut take, written from the list of what plays when (lib/export/as-heard),

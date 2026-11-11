@@ -208,7 +208,7 @@ describe("assembleAudioEntries — separate-clips", () => {
     expect(fallback.skipped).toEqual([]) // a sibling miss is not a skipped clip
   })
 
-  // AQU-1575: LOTE's broadcast vendor needs 16-bit / 48 kHz / mono WAV, and a
+  // AQU-1575: a broadcast studio asks for 16-bit / 48 kHz / mono WAV, and a
   // stored clip may be a 24 kHz WAV, a 22.05 kHz WAV or compressed webm. Asked
   // for WAV, nothing passes through as stored.
   it("writes every clip as a 16-bit, 48 kHz, mono WAV when WAV is asked for", async () => {

@@ -112,7 +112,7 @@ export function safeNamePart(raw: string, opts: { separator?: string; fallback: 
  * leaves the zip's folder (".."), and no part longer than
  * `MAX_ENTRY_PART_BYTES` (the extension kept).
  */
-export function safeEntryPath(path: string, maxPartBytes = MAX_ENTRY_PART_BYTES): string {
+export function safeEntryPath(path: string): string {
   return path
     .normalize("NFC")
     .split("/")
@@ -122,7 +122,7 @@ export function safeEntryPath(path: string, maxPartBytes = MAX_ENTRY_PART_BYTES)
       const dot = last ? part.lastIndexOf(".") : -1
       const ext = dot > 0 ? part.slice(dot) : ""
       const stem = dot > 0 ? part.slice(0, dot) : part
-      part = cutToBytes(stem, maxPartBytes - utf8Bytes(ext)).replace(/[. ]+$/, "") + ext
+      part = cutToBytes(stem, MAX_ENTRY_PART_BYTES - utf8Bytes(ext)).replace(/[. ]+$/, "") + ext
       return unreserved(part || "_")
     })
     .join("/")

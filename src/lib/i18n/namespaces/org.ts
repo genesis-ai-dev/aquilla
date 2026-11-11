@@ -144,7 +144,7 @@ export const org = defineNamespace({
     "org.egress.options.audio.voice.description": "Each voice’s recordings joined together, no gaps.",
     "org.egress.options.audio.timeline.label": "Voice timeline stems (silence while others speak)",
     "org.egress.options.audio.timeline.description": "One aligned track per voice; all tracks share the file’s timeline.",
-    // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
+    // AQU-1575: the file format a broadcast studio asks for, by name.
     "org.egress.options.audioWav": "Convert every clip to WAV (16-bit, 48 kHz, mono)",
     "org.egress.options.audioWavDescription":
       "For broadcast delivery. Off, a clip that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",

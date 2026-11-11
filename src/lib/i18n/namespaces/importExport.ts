@@ -749,7 +749,7 @@ export const importExport = defineNamespace({
     "importExport.dialog.includeChapterHeadings": "Include chapter headings",
     "importExport.dialog.includeChapterHeadingsHint":
       "Adds each heading's recording to its chapter file, in reading order. Off keeps the file to verses only.",
-    // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
+    // AQU-1575: the file format a broadcast studio asks for, by name.
     "importExport.dialog.lineAudioWav": "Convert every recording to WAV (16-bit, 48 kHz, mono)",
     // AQU-2488 (review, Nov 9): a trimmed, cut or levelled take is written as
     // WAV either way (an export contains what you hear).

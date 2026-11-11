@@ -1,5 +1,5 @@
-// AQU-1575: Audio by line can write every take as 16-bit / 48 kHz / mono WAV.
-// LOTE's broadcast vendor needs exactly that file. This pins that the choice is
+// AQU-1575: Audio by line can write every take as 16-bit / 48 kHz / mono WAV,
+// the file format a broadcast studio asks for. This pins that the choice is
 // offered wherever Audio by line is, reaches the exporter with a decoder, and is
 // remembered per person and project like the dialog's other choices.
 

@@ -23,10 +23,7 @@ import {
   fetchInjectedSourceText,
   fetchRawOriginalSource,
   fetchSourceSidecar,
-  sourceExportOutcome,
-  stableSourceOutcome,
   SourceExportError,
-  type SourceExportOutcome,
 } from "@/lib/sync/source-export"
 import { exportFileCells, type TextExportFormat } from "@/lib/export/project-zip-export"
 import { entryKey, safeNamePart } from "@/lib/export/safe-names"
@@ -100,9 +97,6 @@ export interface BuildProjectExportDeps {
   fetchSidecar?: typeof fetchSourceSidecar
   fetchRawSource?: typeof fetchRawOriginalSource
   fetchInjectedText?: typeof fetchInjectedSourceText
-  /** AQU-2488 (fourth review, Nov 10): what the export route answers for a
-   *  file, for the cache key's probe (`projectInputsDigest`). */
-  fetchSourceOutcome?: typeof sourceExportOutcome
   assembleAudio?: typeof assembleAudioEntries
   fetchAudioBytes?: AudioAssemblyArgs["fetchBytes"]
   decodeAudio?: AudioAssemblyArgs["decode"]
@@ -301,27 +295,6 @@ export function audioUnitInputs(args: {
   }
 }
 
-/**
- * AQU-2488 (fourth review, Nov 10): WHAT THE PERSON MAY EXPORT IS IN THE KEY.
- * Where the export asks the server's export route for a file (its text made
- * there, USFM or a document's original package, or its source document), the
- * route's answer decides what the zip holds: allowed, blocked by the
- * organization's policy, or no original stored. That answer is part of the
- * cache key, so a block lifted (a promotion, a lower export floor) rebuilds
- * the project rather than replaying the zip without the document.
- */
-function asksExportRoute(options: EgressOptions, file: EgressFileRef, lanes: readonly string[]): boolean {
-  if (options.includeSourceDocs) return true
-  const kind = textPlanOf(options, file).plan.kind
-  return options.textMode !== "none" && lanes.length > 0 && (kind === "usfm" || kind === "sidecar")
-}
-
-/** The project's digest: its units' digests and, by file, what the export
- *  route answered. */
-function projectDigest(units: readonly string[], access: ReadonlyMap<string, SourceExportOutcome | "unreadable">): Promise<string> {
-  return digestOf({ units, access: [...access].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) })
-}
-
 /** The digest of one unit's inputs: its text's and its audio's. */
 function unitDigest(lane: string, file: EgressFileRef, text: TextUnitInputs | null, audio: AudioUnitInputs | null): Promise<string> {
   return digestOf({ lane, fileId: file.id, text, audio })
@@ -479,12 +452,11 @@ export async function buildProjectExport(
   const entries: EgressZipEntry[] = []
   const errors: string[] = []
   /** Fix-9 classifier: 404/403 skips are stable project states (no sidecar,
-   *  org policy: `stableSourceOutcome`); anything else could succeed on
-   *  retry, so a zip containing it must not be cached (see
-   *  BuildProjectExportResult). */
+   *  org policy); anything else could succeed on retry, so a zip containing
+   *  it must not be cached (see BuildProjectExportResult). */
   let hadTransientFailures = false
-  // AQU-2488 (fourth review, Nov 10): what the export route answered, by file.
-  const access = new Map<string, SourceExportOutcome>()
+  const isTransientFailure = (err: unknown): boolean =>
+    !(err instanceof SourceExportError && (err.status === 404 || err.status === 403))
   const fileReports = new Map<string, EgressFileReport>()
   for (const file of selection.files) {
     fileReports.set(file.id, { fileId: file.id, fileName: file.name, entries: [], skipped: [] })
@@ -590,7 +562,6 @@ export async function buildProjectExport(
             getToken: deps.getToken,
             targetLang: lane || undefined,
           })
-          access.set(file.id, "allowed")
           outcome.textEntries.push({ path, data: text })
         } else if (plan.kind === "sidecar") {
           const raw = await fetchSidecar({
@@ -599,7 +570,6 @@ export async function buildProjectExport(
             getToken: deps.getToken,
             targetLang: lane || undefined,
           })
-          access.set(file.id, "allowed")
           const inject =
             plan.format === "docx" ? exportDocxFn : plan.format === "pptx" ? exportPptxFn : exportIdmlFn
           const result = await inject(raw, textInputs.cells!)
@@ -617,11 +587,9 @@ export async function buildProjectExport(
         // original package stored (404) or one the organization's policy
         // blocks (403) is skipped the same way on every run, so the cache
         // replays it; it used to be rebuilt, audio and all, on every run.
-        // AQU-2488 (fourth review, Nov 10): …until that answer changes: it is
-        // in the key (`asksExportRoute`).
-        const stable = stableSourceOutcome(err)
-        if (stable) access.set(file.id, stable)
-        else {
+        // AQU-2488 (fifth review, Nov 10): …until either changes: both are
+        // in the key, from what the run already holds (org-egress).
+        if (isTransientFailure(err)) {
           unreadable = true
           outcome.textTransient = true
         }
@@ -723,7 +691,6 @@ export async function buildProjectExport(
           // non-Office file asks for raw mode; the route decides by its stored
           // format, which need not match `file.type`.
           const { bytes, rawOriginal } = await fetchRawSource(fetchArgs)
-          access.set(file.id, "allowed")
           pushEntry(report, `source-documents/${egressSlug(file.name, "file")}`, bytes)
           if (!rawOriginal && file.type === "usfm") {
             ;(report.notes ??= []).push(
@@ -732,14 +699,11 @@ export async function buildProjectExport(
           }
         } else {
           const raw = await fetchSidecar(fetchArgs)
-          access.set(file.id, "allowed")
           pushEntry(report, `source-documents/${egressSlug(file.name, "file")}`, raw)
         }
       } catch (err) {
         rethrowIfAborted(err)
-        const stable = stableSourceOutcome(err)
-        if (stable) access.set(file.id, stable)
-        else hadTransientFailures = true
+        if (isTransientFailure(err)) hadTransientFailures = true
         report.skipped.push({
           scope: `${file.name} (source document)`,
           reason: sourceFetchReason(err),
@@ -756,7 +720,7 @@ export async function buildProjectExport(
     files: selection.files.map((f) => fileReports.get(f.id)!),
     errors,
   }
-  return { entries, report, hadTransientFailures, inputsDigest: await projectDigest(outcomes.map((o) => o.digest), access) }
+  return { entries, report, hadTransientFailures, inputsDigest: await digestOf(outcomes.map((o) => o.digest)) }
 }
 
 /**
@@ -854,9 +818,7 @@ async function textUnitInputs(
  * bounded), so a project that does not replay is built from the lines read
  * here, not read twice; past that bound only the digests are kept and the
  * build reads those units again. A unit that cannot be read gives a digest no
- * good build has: the cache is not replayed for it. AQU-2488 (fourth review,
- * Nov 10): and what the export route answers for each file it is asked for
- * (`asksExportRoute`), one light request per file.
+ * good build has: the cache is not replayed for it.
  */
 export async function projectInputsDigest(
   selection: EgressProjectSelection,
@@ -882,17 +844,5 @@ export async function projectInputsDigest(
       return unreadableInputs(file.id, lane)
     }
   })
-  // What the export route answers for each file it is asked for, the body
-  // let go unread; a failure that could go the other way is no answer.
-  const fetchOutcome = deps.fetchSourceOutcome ?? sourceExportOutcome
-  const asked = selection.files.filter((file) => asksExportRoute(options, file, lanes))
-  const answers = await mapWithConcurrency(asked, FILE_LANE_FETCH_CONCURRENCY, async (file) => {
-    try {
-      return [file.id, await fetchOutcome({ projectId: selection.projectId, fileId: file.id, getToken: deps.getToken })] as const
-    } catch (err) {
-      if (deps.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err
-      return [file.id, "unreadable"] as const
-    }
-  })
-  return projectDigest(digests, new Map(answers))
+  return digestOf(digests)
 }

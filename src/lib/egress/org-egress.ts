@@ -11,6 +11,7 @@
  * See src/lib/egress/types.ts for the contract shared with the UI.
  */
 
+import { ROLE } from "@/lib/frontier/roles"
 import { fetchSyncToken, SyncTokenError } from "@/lib/sync/sync-token"
 import { fetchProjectFiles } from "@/lib/sync/cells-read"
 import { fetchProjectSettings } from "@/lib/sync/project-settings"
@@ -57,9 +58,6 @@ export interface RunOrgEgressDeps {
   /** AQU-2488 (second review, Nov 9): the cells read, for the cache key's
    *  digest of what the export is built from and for the build itself. */
   loadCellFiles?: BuildProjectExportDeps["loadCellFiles"]
-  /** AQU-2488 (fourth review, Nov 10): what the export route answers for a
-   *  file, for the cache key. */
-  fetchSourceOutcome?: BuildProjectExportDeps["fetchSourceOutcome"]
   inputsDigest?: typeof projectInputsDigest
   readCache?: typeof readEgressCache
   writeCache?: typeof writeEgressCache
@@ -175,6 +173,8 @@ async function runWithPacker(
       // frozen token cannot cover a whole project — and a >15-min project
       // pass would outlive it anyway. Mirrors makeSyncTokenMinter's cache.
       const tokenCache = new Map<string, { token: string; mintedAtMs: number; expiresInS: number }>()
+      /** The person's role in the project, as the first token carries it. */
+      let roleLevel: number | null = null
       const mintToken = async (fileId: string): Promise<string> => {
         const cached = tokenCache.get(fileId)
         const nowMs = Date.now()
@@ -183,6 +183,7 @@ async function runWithPacker(
         }
         const res = await fetchToken(args.jwt, selection.projectId, fileId)
         tokenCache.set(fileId, { token: res.token, mintedAtMs: nowMs, expiresInS: res.expiresIn })
+        roleLevel ??= res.role?.level ?? null
         return res.token
       }
       const getToken = async (fileId: string): Promise<string | null> => mintToken(fileId)
@@ -221,7 +222,22 @@ async function runWithPacker(
             coreMediaUrl: f.coreMediaUrl ?? null,
             trackOverrides: f.trackOverrides ?? null,
             hasAudioCues: f.hasAudioCues === true,
+            // AQU-2488 (fifth review, Nov 10): whether an original is
+            // stored, as the files listing says: without one the export
+            // route has no document to give (404).
+            hasOriginalSource: files.find((s) => s.fileId === f.id)?.hasOriginalSource === true,
           })),
+        // AQU-2488 (fifth review, Nov 10): WHAT THE PERSON MAY EXPORT, from
+        // what the run already holds, with no request of its own: their role
+        // in the project (the token's) and the organization's export floor
+        // (the settings' `orgPolicy`; the export route's own default,
+        // maintainer, when the organization set none; null when the settings
+        // did not say). Below the floor the route blocks every document
+        // (403), so a promotion or a lowered floor rebuilds the project.
+        exportAccess: {
+          role: roleLevel,
+          floor: settings?.orgPolicy ? (settings.orgPolicy.exportMinRole ?? ROLE.MAINTAINER) : null,
+        },
       })
 
       // Audio-attachments listings BEFORE the cache probe: audio mutations
@@ -294,7 +310,6 @@ async function runWithPacker(
         approvalsNeeded: audioValidationRequirementOf(settings?.settings, settings?.orgValidationCountAudio),
         audioListings: audioListings ?? undefined,
         ...(deps.loadCellFiles ? { loadCellFiles: deps.loadCellFiles } : {}),
-        ...(deps.fetchSourceOutcome ? { fetchSourceOutcome: deps.fetchSourceOutcome } : {}),
         ...(linesRead ? { linesRead } : {}),
         signal: args.signal,
         onProgress: (phase, done, total) =>
@@ -379,9 +394,9 @@ async function runWithPacker(
       // Cache only complete builds: transient holes (network/5xx/decode) could
       // fill on retry, so caching them would replay the gaps until the project
       // happens to change. Persistent skips (404 no sidecar, policy 403,
-      // no-audio files) are stable states and cache fine: AQU-2488 (fourth
-      // review, Nov 10) what the export route answered is in the key, so a
-      // lifted block or a new original rebuilds.
+      // no-audio files) are stable states and cache fine: AQU-2488 (fifth
+      // review, Nov 10) what decides them is in the key (`exportAccess`,
+      // `hasOriginalSource`), so a lifted block or a new original rebuilds.
       if (!cacheBypassed && !hadTransientFailures) {
         const zipBlob = await packer.pack(entries)
         await writeCache({

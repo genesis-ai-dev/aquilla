@@ -3,14 +3,14 @@
 // organization's export enters: `buildProjectExport` with the real audio
 // assembler, or `runOrgEgress` with what the server really sends.
 
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { loadProjectCellFiles } from "@/hooks/useProjectCells"
 import { egressRowsOf, egressSelections } from "@/hooks/useOrgEgressData"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type { CellRow, FileSummary } from "@/lib/sync/cells-read-types"
-import { SourceExportError, type SourceExportOutcome } from "@/lib/sync/source-export"
+import { SourceExportError } from "@/lib/sync/source-export"
 import { LinesReadOnce, buildProjectExport, type BuildProjectExportDeps } from "./build-project-export"
 import { purgeEgressExportCache } from "./export-cache"
 import { runOrgEgress } from "./org-egress"
@@ -122,10 +122,14 @@ interface ServerState {
   listing: FileAudioAttachmentsResponse
   settings: Record<string, unknown>
   file: Partial<EgressFileRef>
-  /** AQU-2488 (fourth review, Nov 10): what the export route answers for the
-   *  file's original package, or the status of a failure that may clear.
-   *  Absent: it may be exported. */
-  route?: SourceExportOutcome | 503
+  /** AQU-2488 (fifth review, Nov 10): what the export route decides by: the
+   *  person's role (absent: maintainer), the organization's export floor
+   *  (absent: none set, so the route's maintainer), whether an original is
+   *  stored (absent: it is), and a failure that may clear (503). */
+  role?: number
+  exportMinRole?: number | null
+  stored?: boolean
+  flaky?: true
 }
 
 const baseState = (): ServerState => ({
@@ -143,9 +147,13 @@ const fileSummary = (fileId: string): FileSummary => ({
 /** How many times a file's lines were read, across the runs since it was set to 0. */
 let cellReads = 0
 
-/** What a fetch of the file's original package gets from the export route. */
-const routeError = (route: ServerState["route"]): SourceExportError | null =>
-  route == null || route === "allowed" ? null : new SourceExportError("no", route === "blocked" ? 403 : route === "missing" ? 404 : route)
+/** What a fetch of the file's original package gets from the export route,
+ *  decided as the route decides it. */
+const routeError = (state: ServerState): SourceExportError | null => {
+  if ((state.role ?? 600) < (state.exportMinRole ?? 600)) return new SourceExportError("no", 403)
+  if (state.stored === false) return new SourceExportError("no", 404)
+  return state.flaky ? new SourceExportError("no", 503) : null
+}
 
 /** Why the last run's files left something out, in its manifest. */
 let lastSkips: string[] = []
@@ -165,25 +173,21 @@ async function egressOnce(state: ServerState, options: EgressOptions = opts()): 
       selections: [{ ...sel([{ id: "f1", name: "f1.vtt", type: "vtt", ...state.file }]) }],
     },
     {
-      fetchToken: async () => ({ token: "tok", expiresIn: 900, role: { level: 600, name: "maintainer", source: "org" } }),
-      fetchFiles: async () => [fileSummary("f1")],
-      fetchSettings: async () => ({ version: 1, updatedAt: "2026-11-09T00:00:00Z", updatedBy: null, settings: state.settings }) as never,
+      fetchToken: async () => ({ token: "tok", expiresIn: 900, role: { level: state.role ?? 600, name: "member", source: "org" } }),
+      fetchFiles: async () => [{ ...fileSummary("f1"), hasOriginalSource: state.stored !== false }],
+      fetchSettings: async () => ({
+        version: 1, updatedAt: "2026-11-09T00:00:00Z", updatedBy: null, settings: state.settings,
+        orgPolicy: { exportMinRole: state.exportMinRole ?? null },
+      }) as never,
       fetchAudioAttachments: async () => state.listing,
       loadCellFiles,
-      // AQU-2488 (fourth review, Nov 10): the cache key's question to the
-      // export route, answered as a fetch would be.
-      fetchSourceOutcome: async () => {
-        const err = routeError(state.route)
-        if (err && err.status === 503) throw err
-        return state.route == null ? "allowed" : (state.route as SourceExportOutcome)
-      },
       buildExport: (selection, options, deps) => {
         built += 1
         return buildProjectExport(selection, options, {
           ...deps, loadCellFiles,
           fetchAudioBytes: async ({ audioId }) => new TextEncoder().encode(audioId), decodeAudio: async () => new Float32Array(48_000).fill(0.1),
           fetchSidecar: async () => {
-            const err = routeError(state.route)
+            const err = routeError(state)
             if (err) throw err
             return new ArrayBuffer(4)
           },
@@ -383,9 +387,11 @@ describe("third review, finding 2: a document whose original is missing or block
     await purgeEgressExportCache()
   })
 
-  for (const [what, route] of [["missing (404, imported before round-trip support)", "missing"], ["blocked by the organization (403)", "blocked"]] as const) {
+  for (const [what, server] of [
+    ["missing (404, imported before round-trip support)", { stored: false }], ["blocked by the organization (403)", { role: 400 }],
+  ] as const) {
     it(`its original package ${what}: built once, then replayed`, async () => {
-      const state = { ...docx(), route }
+      const state = { ...docx(), ...server }
       expect(await egressOnce(state, original)).toMatchObject({ fromCache: false, built: 1 })
       expect(await egressOnce(state, original)).toMatchObject({ fromCache: true, built: 0 })
       expect(await egressOnce(state, original)).toMatchObject({ fromCache: true, built: 0 })
@@ -393,7 +399,7 @@ describe("third review, finding 2: a document whose original is missing or block
   }
 
   it("…while a failure that could go the other way next time is never replayed", async () => {
-    const state: ServerState = { ...docx(), route: 503 }
+    const state: ServerState = { ...docx(), flaky: true }
     expect(await egressOnce(state, original)).toMatchObject({ fromCache: false, built: 1 })
     expect(await egressOnce(state, original)).toMatchObject({ fromCache: false, built: 1 })
   })
@@ -404,30 +410,57 @@ const docx = (): ServerState => ({ ...baseState(), file: { name: "f1.docx", type
 const original = opts({ textMode: "original" })
 
 // ── Fourth review (Nov 10), finding 4: what the person may export is in the key ─
+// AQU-2488 (fifth review, Nov 10, finding 3): read from what the run already
+// holds, the person's role, the organization's floor and the files listing,
+// with no request to the export route of its own.
 
 describe("fourth review, finding 4: a document the organization blocked is exported once the block is lifted", () => {
   beforeEach(async () => {
     await purgeEgressExportCache()
   })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
 
-  it("blocked: built without it, then replayed; allowed: built again with it, then replayed", async () => {
-    const blocked: ServerState = { ...docx(), route: "blocked" }
+  it("blocked: built without it, then replayed; the floor lowered: built again with it, then replayed", async () => {
+    const blocked: ServerState = { ...docx(), role: 400 }
     expect(await egressOnce(blocked, original)).toEqual({ fromCache: false, built: 1 })
     expect(lastSkips).toEqual(["export blocked by org policy (HTTP 403)"])
     expect(await egressOnce(blocked, original)).toEqual({ fromCache: true, built: 0 })
     // The admin lowers the export floor; no line is edited.
-    const allowed: ServerState = { ...docx(), route: "allowed" }
+    const allowed: ServerState = { ...docx(), role: 400, exportMinRole: 300 }
     expect(await egressOnce(allowed, original)).toEqual({ fromCache: false, built: 1 })
     expect(lastSkips).toEqual([])
     expect(await egressOnce(allowed, original)).toEqual({ fromCache: true, built: 0 })
   })
 
+  it("…and the same when the person is promoted past the floor", async () => {
+    expect(await egressOnce({ ...docx(), role: 400 }, original)).toEqual({ fromCache: false, built: 1 })
+    expect(await egressOnce({ ...docx(), role: 600 }, original)).toEqual({ fromCache: false, built: 1 })
+    expect(lastSkips).toEqual([])
+    expect(await egressOnce({ ...docx(), role: 600 }, original)).toEqual({ fromCache: true, built: 0 })
+  })
+
+  it("its original stored at last (a re-import): built again with it", async () => {
+    expect(await egressOnce({ ...docx(), stored: false }, original)).toEqual({ fromCache: false, built: 1 })
+    expect(await egressOnce({ ...docx(), stored: false }, original)).toEqual({ fromCache: true, built: 0 })
+    expect(await egressOnce(docx(), original)).toEqual({ fromCache: false, built: 1 })
+    expect(lastSkips).toEqual([])
+  })
+
   it("its source document too, when source documents are asked for", async () => {
     const withSource = opts({ includeSourceDocs: true })
-    expect(await egressOnce({ ...docx(), route: "blocked" }, withSource)).toEqual({ fromCache: false, built: 1 })
-    expect(await egressOnce({ ...docx(), route: "blocked" }, withSource)).toEqual({ fromCache: true, built: 0 })
-    expect(await egressOnce({ ...docx(), route: "allowed" }, withSource)).toEqual({ fromCache: false, built: 1 })
+    expect(await egressOnce({ ...docx(), role: 400 }, withSource)).toEqual({ fromCache: false, built: 1 })
+    expect(await egressOnce({ ...docx(), role: 400 }, withSource)).toEqual({ fromCache: true, built: 0 })
+    expect(await egressOnce({ ...docx(), role: 400, exportMinRole: 400 }, withSource)).toEqual({ fromCache: false, built: 1 })
     expect(lastSkips).toEqual([])
+  })
+
+  it("the cache key asks the export route nothing: a replayed project makes no request to it", async () => {
+    const asked = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no request was expected"))
+    expect(await egressOnce(docx(), original)).toEqual({ fromCache: false, built: 1 })
+    expect(await egressOnce(docx(), original)).toEqual({ fromCache: true, built: 0 })
+    expect(asked).not.toHaveBeenCalled()
   })
 })
 

@@ -616,6 +616,38 @@ describe("the consequence names every line seen to move (second review, finding 
     const lines = drawn([{ ms: 4_000 }], [{ ms: 4_000, recordingsOffsetMs: 500 }])
     expect(choice(fr(lines), "withoutRoom").consequence).toEqual({ kind: "over", cellId: "l4" })
   })
+
+  // Third review (Nov 10), finding 7: a returning take changes the reading
+  // pace an unrecorded line's stand-in is laid out at, so the lines after it
+  // need not all move by as much. The seconds are the first HEARD line's, and
+  // when not every named line moves by them, the line they are is named.
+  it("Make room for it with an unrecorded line before recorded ones: the seconds are what the recorded lines move by, and the sentence says which line", () => {
+    const lines = [
+      bookLine("l1", [{ ms: 4_000 }]),
+      bookLine("l2", [{ ms: 4_000 }]),
+      hide(bookLine("l3", [{ ms: 2_000 }])),
+      bookLine("l4", [], { original: "twelve chars" } as Partial<CellData>),
+      bookLine("l5", [{ ms: 4_000 }]),
+      bookLine("l6", [{ ms: 4_000 }]),
+    ]
+    const room = choice(fr(lines), "makeRoom")
+    const c = room.consequence
+    if (c.kind !== "moves") throw new Error(JSON.stringify(c))
+    expect(c.cellIds).toEqual(["l4", "l5", "l6"])
+    const before = layOutProgramme(lines, TRACKS).programme
+    const prog = after(lines, room)
+    const moved = (id: string) => prog.byCellId.get(id)!.startSec - before.byCellId.get(id)!.startSec
+    // The stand-in's card moves by another amount than the recorded lines do.
+    expect(Math.abs(moved("l4") - moved("l5"))).toBeGreaterThan(0.05)
+    expect(c.bySec).toBeCloseTo(moved("l5"), 3)
+    expect(moved("l6")).toBeCloseTo(moved("l5"), 3)
+    expect(c.measuredOn).toBe("l5")
+  })
+
+  it("when every line named moves by the same seconds, no line is singled out", () => {
+    const room = choice(fr(drawn()), "makeRoom")
+    expect(room.consequence).toEqual({ kind: "moves", cellIds: ["l4", "l5"], bySec: 4 })
+  })
 })
 
 // Review (Nov 10), finding 10: pressing "Show line" works the plan out again

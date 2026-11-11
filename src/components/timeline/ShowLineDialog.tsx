@@ -69,11 +69,18 @@ export function consequenceText(
       const later = c.bySec >= 0
       const s = seconds(Math.abs(c.bySec))
       const first = nameOf(c.cellIds[0])
-      if (c.cellIds.length === 1) {
-        return later ? t("editor.showLine.movesOneLater", { line: full(t, first), seconds: s }) : t("editor.showLine.movesOneEarlier", { line: full(t, first), seconds: s })
-      }
+      const one = (n: ShowLineName) => later ? t("editor.showLine.movesOneLater", { line: full(t, n), seconds: s }) : t("editor.showLine.movesOneEarlier", { line: full(t, n), seconds: s })
+      if (c.cellIds.length === 1) return one(first)
       const last = nameOf(c.cellIds[c.cellIds.length - 1])
       const two = c.cellIds.length === 2
+      // Third review (Nov 10), finding 7: not every line moves by as much, so
+      // the seconds are said of the one line they are (the first heard).
+      if (c.measuredOn) {
+        const lines = isNumber(first) && isNumber(last)
+          ? t(two ? "editor.showLine.movesUnevenTwoNumbered" : "editor.showLine.movesUnevenManyNumbered", { first: first.number, last: last.number })
+          : t(two ? "editor.showLine.movesUnevenTwo" : "editor.showLine.movesUnevenMany", { first: full(t, first), last: full(t, last) })
+        return `${lines} ${one(nameOf(c.measuredOn))}`
+      }
       if (isNumber(first) && isNumber(last)) {
         const args = { first: first.number, last: last.number, seconds: s }
         return two

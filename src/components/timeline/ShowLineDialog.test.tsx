@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
-import { planShowLine, type ShowLinePlan } from "@/lib/timeline/show-line"
+import { planShowLine, type ShowConsequence, type ShowLinePlan } from "@/lib/timeline/show-line"
 import { ShowLineDialog, type ShowLineName } from "./ShowLineDialog"
 
 const take = (id: string, ms: number, extra: Record<string, unknown> = {}) => ({
@@ -170,5 +170,26 @@ describe("without room, the next line having no take", () => {
     const text = screen.getByTestId("show-line-choice-withoutRoom-info-text")
     expect(text).toHaveTextContent("gives up the room")
     expect(text).not.toHaveTextContent("red")
+  })
+})
+
+// Third review (Nov 10), finding 7: every sentence true.
+describe("the sentences say what happens", () => {
+  const NONE = { rooms: [], places: [], retimes: [] }
+  const plan = (withoutRoom: ShowConsequence, makeRoom: ShowConsequence = { kind: "moves", cellIds: ["4", "5"], bySec: 4 }): ShowLinePlan => ({
+    kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded: true,
+    choices: [{ id: "makeRoom", writes: NONE, consequence: makeRoom }, { id: "withoutRoom", writes: NONE, consequence: withoutRoom }],
+  })
+
+  it("when the lines do not all move by as much, the seconds are said of the one line they are", () => {
+    open(plan({ kind: "over", cellId: "4" }, { kind: "moves", cellIds: ["4", "5", "6"], bySec: 1.6, measuredOn: "5" }))
+    expect(says("makeRoom")).toBe("Lines 4 to 6 move by different amounts. Line 5 moves 1.6 s later.")
+  })
+
+  it("the (i) beside Bring it back without room never says nothing moves while the line above says lines move", () => {
+    open(plan({ kind: "moves", cellIds: ["4", "5"], bySec: 0.5 }))
+    fireEvent.click(screen.getByTestId("show-line-choice-withoutRoom-info"))
+    expect(says("withoutRoom")).toBe("Lines 4 and 5 move 0.5 s later.")
+    expect(screen.getByTestId("show-line-choice-withoutRoom-info-text").textContent).not.toMatch(/Nothing moves/)
   })
 })

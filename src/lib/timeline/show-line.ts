@@ -115,8 +115,10 @@ export interface ShowLineWrites {
 
 /** What a person would see happen, in one line. */
 export type ShowConsequence =
-  /** These lines (in order) move, the first by `bySec` (later: positive; earlier: negative). */
-  | { kind: "moves"; cellIds: string[]; bySec: number }
+  /** These lines (in order) move, by `bySec` (later: positive; earlier:
+   *  negative). When they do not all move by as much, `measuredOn` is the line
+   *  `bySec` is: the first whose sound moves, or the first line. */
+  | { kind: "moves"; cellIds: string[]; bySec: number; measuredOn?: string }
   /** Nothing moves; its take plays over this line's. */
   | { kind: "over"; cellId: string }
   /** Nothing moves; it shows as the marker at the seam. */
@@ -290,26 +292,30 @@ function soundStartSec(slot: ProgrammeSlot): number | null {
 /**
  * The lines after slot `at` of `trial` that are seen to start at least the
  * wobble away from where they start in `before` (which lacks the returning
- * line), in order, and how far the first of them moves (later is positive).
- * A line is seen where its sound starts, or, when nothing of it is heard yet
- * (nobody has recorded it), where its card starts — second review (Nov 10),
- * finding 9: "Make room for it" left such a line out though its card moved.
- * Earlier is possible too: an unrecorded line's stand-in follows the reading
- * pace learnt from the lines' takes, which a returning take changes.
+ * line), in order, and how far they move (later is positive). A line is seen
+ * where its sound starts, or, when nothing of it is heard yet (nobody has
+ * recorded it), where its card starts — second review (Nov 10), finding 9:
+ * "Make room for it" left such a line out though its card moved. Earlier is
+ * possible too: an unrecorded line's stand-in follows the reading pace learnt
+ * from the lines' takes, which a returning take changes — so the lines need
+ * not all move by as much. Third review (Nov 10), finding 7: the seconds are
+ * then the first heard line's, and `measuredOn` names it, so the sentence
+ * never gives every line one number that only some of them move by.
  */
-function movesAfter(before: Programme, trial: Programme, at: number): { cellIds: string[]; bySec: number } {
+function movesAfter(before: Programme, trial: Programme, at: number): { cellIds: string[]; bySec: number; measuredOn?: string } {
   const seenAt = (s: ProgrammeSlot) => soundStartSec(s) ?? s.startSec
-  const cellIds: string[] = []
-  let bySec = 0
+  const moves: { cellId: string; by: number; heard: boolean }[] = []
   for (const slot of trial.slots.slice(at + 1)) {
     const was = before.byCellId.get(slot.cellId)
     if (!was) continue
     const by = seenAt(slot) - seenAt(was)
     if (Math.abs(by) < SHOW_MOVE_MIN_SEC) continue
-    if (cellIds.length === 0) bySec = by
-    cellIds.push(slot.cellId)
+    moves.push({ cellId: slot.cellId, by, heard: soundStartSec(slot) != null })
   }
-  return { cellIds, bySec }
+  const ref = moves.find((m) => m.heard) ?? moves[0]
+  const bySec = ref?.by ?? 0
+  const even = moves.every((m) => Math.abs(m.by - bySec) < SHOW_MOVE_MIN_SEC)
+  return { cellIds: moves.map((m) => m.cellId), bySec, ...(even || !ref ? {} : { measuredOn: ref.cellId }) }
 }
 
 /**

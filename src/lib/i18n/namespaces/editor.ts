@@ -999,6 +999,10 @@ export const editor = defineNamespace({
     "editor.showLine.movesTwoEarlierNumbered": "Lines {first} and {last} move {seconds} s earlier.",
     "editor.showLine.movesManyEarlier": "{first} to {last} move {seconds} s earlier.",
     "editor.showLine.movesManyEarlierNumbered": "Lines {first} to {last} move {seconds} s earlier.",
+    "editor.showLine.movesUnevenTwo": "{first} and {last} move by different amounts.",
+    "editor.showLine.movesUnevenTwoNumbered": "Lines {first} and {last} move by different amounts.",
+    "editor.showLine.movesUnevenMany": "{first} to {last} move by different amounts.",
+    "editor.showLine.movesUnevenManyNumbered": "Lines {first} to {last} move by different amounts.",
     "editor.showLine.over": "Nothing moves. Its take plays over {line}'s.",
     "editor.showLine.overNumbered": "Nothing moves. Its take plays over line {number}'s.",
     "editor.showLine.marker": "Nothing moves. It shows as a marker between the lines.",
@@ -1012,11 +1016,11 @@ export const editor = defineNamespace({
     "editor.showLine.makeRoomInfo":
       "The lines after it move later by its length, so everything, music included, lines up as it did before it was hidden.",
     "editor.showLine.withoutRoomTakeInfo":
-      "Nothing moves. Its take comes in over the next line's take, which turns red the way a dragged overlap does. Drag the takes apart yourself to give it room.",
+      "Its take comes in over the next line's take, which turns red the way a dragged overlap does. Drag the takes apart yourself to give it room.",
     "editor.showLine.withoutRoomNarrowsInfo":
       "Nothing you hear moves. The next line has no recording to come in over this one, so it gives up the room instead. With none left, it shows as a dashed marker between the lines.",
     "editor.showLine.withoutRoomEmptyInfo":
-      "Nothing moves. It shows as a dashed marker between the lines, ready to be recorded, or given room by dragging the next take later.",
+      "It shows as a dashed marker between the lines, ready to be recorded, or given room by dragging the next take later.",
     "editor.showLine.oldTimeInfo":
       "It comes back at its own time. A line moved across that time while it was hidden is trimmed back to where it starts or ends.",
     "editor.showLine.fitInfo":
@@ -7896,6 +7900,38 @@ export const editor = defineNamespace({
           "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line known by its number.",
         placeholders: {
           number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.movesUnevenTwo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when these two lines move but not by the same amount (a line nobody has recorded yet is laid out at a reading pace that changes). The next sentence says how far one of them moves.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.movesUnevenTwoNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): the same, for two lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.movesUnevenMany": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when every line from the first to the last named moves but not all by the same amount. The next sentence says how far one of them moves.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.movesUnevenManyNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): the same, for lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
         },
       },
       "editor.showLine.makeRoomInfo": {

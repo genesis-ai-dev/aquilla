@@ -98,7 +98,7 @@ export async function settleOwnEvent(
     // before the tab-wide banner's reading of it does.
     refusedLaterById.delete(eventId)
     const [record] = await getOutboxRecords([eventId])
-    if (record?.status === "failed") outcome = refusal(record.lastError?.status ?? 403, record.lastError?.reason ?? "")
+    if (record?.status === "failed" && record.lastError?.status === 403) outcome = refusal(403, record.lastError.reason)
   }
   returned = true
   return outcome

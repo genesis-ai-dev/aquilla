@@ -13575,10 +13575,13 @@ export function ProjectWorkspace() {
   // AQU-2503: …and playback is told which lines are hidden, so a take whose
   // line becomes hidden while it plays stops at once, and the queue moves on
   // from it. Review (Nov 10), finding 2: only those lines — a list that merely
-  // lacks a line for a moment (a cue file's re-read) changes nothing.
+  // lacks a line for a moment (a cue file's re-read) changes nothing. Read
+  // from the store's summaries, which every view keeps, so a hide made in the
+  // Text view reaches a Play all started in the Media view (second review,
+  // finding 3).
   const hiddenLineKey = useMemo(
-    () => [...legacyCells, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join("\u0000"),
-    [legacyCells, audioCueCellsAll],
+    () => [...cellSummaries, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join("\u0000"),
+    [cellSummaries, audioCueCellsAll],
   )
   useEffect(() => {
     setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split("\u0000") : []))

@@ -6901,12 +6901,15 @@ export function setQueueHiddenLines(ids: ReadonlySet<string>): void {
   if (newly.length === 0) return
   const gone = new Set(newly)
   for (const entry of [...overlayPool]) if (gone.has(entry.cellId)) removeOverlayEntry(entry)
-  // The queue's own line was hidden: it moves on now. (Nothing else moves it:
-  // the bar hands the queue no lines while its line is not among them, so a
-  // list that lacks the line for another reason — a removal, another chapter
-  // shown — leaves the queue as it was. Second review, findings 1 and 2.)
+  // A hidden line leaves the running queue's own list: the one playing moves
+  // Play on now, and a later one is never reached — also when no bar is on
+  // screen to hand the queue new lines (the Text view; second review,
+  // finding 3). (Nothing else moves the queue off its line: the bar hands it
+  // no lines while its line is not among them, so a list that lacks the line
+  // for another reason — a removal, another chapter shown — leaves the queue
+  // as it was. Second review, findings 1 and 2.)
   const ctx = activeContext
-  if (!externalDubs && ctx && !ctx.snapshot && "cellId" in state && state.cellId != null && gone.has(state.cellId)) {
+  if (!externalDubs && ctx && !ctx.snapshot && "cellId" in state && state.cellId != null) {
     updateQueueCells(ctx.cells.filter((c) => !gone.has(c.id)))
   }
 }

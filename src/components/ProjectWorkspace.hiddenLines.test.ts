@@ -180,8 +180,10 @@ describe("the lead's marker (AQU-2503, drawing 6)", () => {
 // lines are, so a re-read or any other change to the lists never reads as
 // "these lines are gone".
 describe("the hidden lines are published to playback (review, finding 2)", () => {
-  it("publishes the open file's hidden lines, and its heard lines', to the queue", () => {
-    has("[...legacyCells, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join(\"\\u0000\")")
+  // Second review (Nov 10), finding 3: from the store's summaries, which every
+  // view keeps — not from the media lines, which the Text view leaves empty.
+  it("publishes the open file's hidden lines, and its heard lines', to the queue, in every view", () => {
+    has("[...cellSummaries, ...(audioCueCellsAll ?? [])].filter(isHiddenCell).map((c) => c.id).join(\"\\u0000\")")
     has("setQueueHiddenLines(new Set(hiddenLineKey ? hiddenLineKey.split(\"\\u0000\") : []))")
   })
 })

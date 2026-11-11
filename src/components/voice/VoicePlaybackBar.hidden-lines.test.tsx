@@ -267,4 +267,53 @@ describe.each([
     expect(sounding("s2")).toHaveLength(1)
     expect(clip.currentTime).toBe(5.01)
   })
+
+  // Second review (Nov 10), finding 3: Play all started in the Media view runs
+  // on in the Text view, where no strip is on screen to hand the queue new
+  // lines. Only the published hidden lines reach it there: the line playing
+  // stops and Play moves on, and a later hidden line is never reached.
+  it("in the Text view, following the recordings: a hidden playing line stops, and a later hidden line is not played", async () => {
+    setQueueTimingMode("audioFirst")
+    const v = ["v1", "v2", "v3", "v4"].map((id, i) => line(id, i * 4, i * 4 + 4))
+    const { unmount } = render(bar(v, true))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v1" })
+    unmount()
+
+    act(() => setQueueHiddenLines(new Set(["v1"])))
+    await settle()
+    expect(sounding("v1")).toHaveLength(0)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+    act(() => setQueueHiddenLines(new Set(["v1", "v3"])))
+    await settle()
+    takePlayers("v2")[0]!.tick(2)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v4" })
+    expect(takePlayers("v3")).toHaveLength(0)
+  })
+
+  it("in the Text view, following the source with a recording: a later hidden line's take never sounds", async () => {
+    const s = ["s1", "s2", "s3", "s4"].map((id, i) => line(id, i * 5, i * 5 + 5, { source: true }))
+    const { unmount } = render(bar(s))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    const clip = FakeAudio.instances.find((a) => a.src === CLIP)!
+    clip.tick(1)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
+    unmount()
+
+    act(() => setQueueHiddenLines(new Set(["s3"])))
+    await settle()
+    for (const t of [5.01, 6, 10.01, 11, 15.01, 16]) {
+      clip.tick(t)
+      await settle()
+    }
+    expect(takePlayers("s3").filter((a) => !a.paused)).toHaveLength(0)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s4" })
+    expect(sounding("s4")).toHaveLength(1)
+  })
 })

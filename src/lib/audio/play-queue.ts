@@ -5824,6 +5824,8 @@ interface WholeFetch {
   /** Landed with no copy on the device: the bytes it holds, counted against
    *  the memory budget (`memoryBytesFree`). */
   heldBytes?: number
+  /** Abort its download (a take due sooner takes its slot). */
+  abort: () => void
 }
 const memoryBytesInFlight = new Map<string, WholeFetch>()
 
@@ -5841,15 +5843,26 @@ const FETCH_AHEAD_SEC = 60
  *  (bulk-upload/engine.ts). */
 const FETCH_AT_ONCE = 2
 
-/** Start the soonest-due downloads waiting, up to FETCH_AT_ONCE running. */
+/**
+ * Start the soonest-due downloads waiting, up to FETCH_AT_ONCE running.
+ * (Stage 2 review, finding 3): the slots are ALWAYS the soonest-due takes' —
+ * one waiting that is due sooner than one running (a take a hold needs now,
+ * one asked again after its download failed) takes its slot, and the later
+ * one is aborted, to be asked for again in its turn. So downloads that stall
+ * without failing, ahead of their lines, never keep a take due sooner waiting.
+ */
 function pumpFetches(): void {
-  let running = 0
-  for (const f of memoryBytesInFlight.values()) if (f.started && !f.landed) running++
+  const running = [...memoryBytesInFlight.values()].filter((f) => f.started && !f.landed)
   const waiting = [...memoryBytesInFlight.values()].filter((f) => !f.started).sort((a, b) => a.dueSec - b.dueSec)
   for (const f of waiting) {
-    if (running >= FETCH_AT_ONCE) break
+    if (running.length >= FETCH_AT_ONCE) {
+      const latest = running.reduce((a, b) => (b.dueSec > a.dueSec ? b : a))
+      if (!(latest.dueSec > f.dueSec)) break
+      running.splice(running.indexOf(latest), 1)
+      latest.abort()
+    }
     f.started = true
-    running++
+    running.push(f)
     f.start()
   }
 }
@@ -5865,16 +5878,20 @@ function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext, dueS
     return had.load
   }
   const run = fetchRun.signal
+  // Its own abort, with the run's: a take due sooner can take its slot.
+  const own = new AbortController()
+  if (run.aborted) own.abort()
+  else run.addEventListener("abort", () => own.abort(), { once: true })
   let start!: () => void
   const turn = new Promise<void>((resolve) => { start = resolve })
   // (Stage 2 review, finding 1): one still waiting its turn when its run is
   // aborted is ABORTED, not "nothing to decode" — that answer refused the take
   // for the page's life, and it played on a cold player from then on.
   const load = turn.then(() => {
-    if (run.aborted) throw new DOMException("its run was aborted", "AbortError")
-    return loadMemoryBytes(url, cell, ctx, run)
+    if (own.signal.aborted) throw new DOMException("its run was aborted", "AbortError")
+    return loadMemoryBytes(url, cell, ctx, own.signal)
   })
-  const entry: WholeFetch = { dueSec, load, start, started: false, landed: false }
+  const entry: WholeFetch = { dueSec, load, start, started: false, landed: false, abort: () => own.abort() }
   memoryBytesInFlight.set(url, entry)
   const done = (bytes: Uint8Array | null) => {
     entry.landed = true
@@ -6045,12 +6062,14 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
 //   - a read from the device's copy: it coming back;
 //   - a decode, which reports nothing: none — so its patience is counted from
 //     its bytes being complete (the load's last progress).
-// Two things follow from the one rule. A LOAD that runs out of patience is
-// aborted (`withPatience`): it frees its download slot, leaves nothing behind
-// (finding 1), and the next need asks again — so a connection that stalls
-// without failing can never starve every later take. And a HOLD moves past a
-// thing that has run out of patience since the hold began (`patienceLeftMs`),
-// aborting its loads.
+// A HOLD moves past a thing that has run out of patience since the hold
+// began (`patienceLeftMs`), and that thing's loads are aborted
+// (`abortLoadsOf`): they free their download slots and leave nothing behind
+// (finding 1); the next need asks again. With the slots always given to the
+// soonest-due takes (`pumpFetches`), a connection that stalls without failing
+// can never starve every later take. (A load is never given up on by a timer
+// of its own: one waiting its turn on a slow link, or in the browser's own
+// queue, makes no progress without having stalled.)
 
 /** When each address a run reads last made progress (performance.now()). */
 const progressAt = new Map<string, number>()
@@ -6071,33 +6090,23 @@ function patienceLeftMs(since: number, url: string | null): number {
 const loadsOut = new Map<string, Set<AbortController>>()
 
 /**
- * Run one network load of `url` with its own patience: aborted with the run
- * (`run`), or once HOLD_PATIENCE_MS pass with no bytes of it arriving. Its
- * bytes and its end are its progress.
+ * Run one network load of `url`: its bytes and its end are its progress, and
+ * it can be aborted with the run (`run`) or by a hold that gave up on it
+ * (`abortLoadsOf`).
  */
 async function withPatience<T>(url: string, run: AbortSignal, go: (signal: AbortSignal, onBytes: () => void) => Promise<T>): Promise<T> {
   const own = new AbortController()
   const onRun = (): void => own.abort()
   if (run.aborted) own.abort()
   else run.addEventListener("abort", onRun)
-  let stall: ReturnType<typeof setTimeout> | null = null
-  const watch = (): void => {
-    if (stall != null) clearTimeout(stall)
-    stall = setTimeout(() => own.abort(), HOLD_PATIENCE_MS)
-  }
   const out = loadsOut.get(url) ?? new Set<AbortController>()
   out.add(own)
   loadsOut.set(url, out)
-  watch()
   try {
-    const got = await go(own.signal, () => {
-      noteProgress(url)
-      watch()
-    })
+    const got = await go(own.signal, () => noteProgress(url))
     noteProgress(url) // complete: a decode's patience is counted from here
     return got
   } finally {
-    if (stall != null) clearTimeout(stall)
     run.removeEventListener("abort", onRun)
     out.delete(own)
     if (out.size === 0 && loadsOut.get(url) === out) loadsOut.delete(url)

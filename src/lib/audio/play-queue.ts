@@ -1645,9 +1645,6 @@ const progLayersHeardOut = new Set<string>()
 let progLayerTimer: ReturnType<typeof setTimeout> | null = null
 /** A timer this close to a layer's start fires it (DUE_EARLY_SEC's twin). */
 const LAYER_EARLY_SEC = 0.012
-/** A layer left with less than this is not started (or restarted): a tail
- *  that short is a clock's rounding, and replaying it would be an echo. */
-const LAYER_TAIL_SEC = 0.25
 
 const layerKey = (l: { cellId: string; slot: string; audioId: string }) => overlayPieceKey(l.cellId, l.slot, l.audioId)
 
@@ -2617,9 +2614,9 @@ function progLayersSync(atSec: number): void {
       // AQU-2432: a line's own take is never fired as its own tail while it
       // is still its line's — it rings on from its line's end (`progRingOn`).
       if (l.tail && progMainEntry(l.cellId)) continue
-      const into = Math.max(0, atSec - l.startSec)
-      if (into > 0 && l.endSec - atSec < Math.min(LAYER_TAIL_SEC, (l.endSec - l.startSec) / 2)) continue
-      const plan = layerFire(l, into)
+      // (Stage 3): joined wherever the run is, its tail too — a position is
+      // exact, so the last fraction of a second after a jump is no echo.
+      const plan = layerFire(l, Math.max(0, atSec - l.startSec))
       if (!memorySoundFor(plan, l.cell)) {
         // AQU-2501 (stage 2): one memory can hold, not there by its moment, is
         // a hold — everything waits for it — never a cold player.

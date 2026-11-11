@@ -1457,6 +1457,23 @@ describe("following the source on a file with neither film nor recording, the ba
   })
 })
 
+// ── Stage 3: what is left once the player machinery for takes is gone ───────
+
+describe("stage 3: takes in memory need none of the player rules (AQU-2501, stage 3)", () => {
+  it("a seek to a moment before the end of a take on another track: its last fraction of a second sounds, from memory (no quarter-second rule)", async () => {
+    const cells = [line("a", 3, { layerSec: 2 }), line("b")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.5)
+    seekQueueToTime(1.85)
+    await settle()
+    await run(0.4)
+    const tail = sourcesOf("ax").at(-1)!
+    expect(tail.started!.offset).toBeCloseTo(1.85, 2)
+    expect(tail.endsAt).toBeGreaterThan(tail.started!.when)
+  })
+})
+
 // ── Measurements for the report (not assertions) ────────────────────────────
 
 import { appendFileSync } from "node:fs"

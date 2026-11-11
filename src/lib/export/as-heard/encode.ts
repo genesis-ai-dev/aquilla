@@ -180,14 +180,19 @@ export function turnDownDb(peak: number): number {
   return Math.max(1, Math.ceil(200 * Math.log10(peak) - 1e-9)) / 10
 }
 
-/** AQU-2488 (Sam, Nov 10): which time a file's samples are handed over. A
- *  file of one voice is handed over twice, first to find its loudest
- *  sample, then to be written; any other file once. */
-export interface RenderPass {
-  /** The first time (count progress then). */
-  first: boolean
-  /** The last time (let go of each clip once it is written). */
-  last: boolean
+/**
+ * AQU-2488 (fifth review, Nov 10): THE BROWSER RAN OUT OF ROOM: memory (an
+ * array that could not be made) or the storage it keeps the export's pieces
+ * in (a piece that can no longer be read back, a quota). Said in one plain
+ * sentence, as the format module's "write-failed", not in the browser's own
+ * words ("The requested file could not be read, typically due to permission
+ * problems…").
+ */
+function outOfRoom(err: unknown): AudioFormatError | null {
+  const ranOut = err instanceof RangeError || (err instanceof DOMException && (err.name === "NotReadableError" || err.name === "QuotaExceededError"))
+  return ranOut
+    ? new AudioFormatError("write-failed", "The browser ran out of memory or storage while writing the audio, so the export stopped.", { cause: err })
+    : null
 }
 
 export interface EncodeArgs {
@@ -220,64 +225,91 @@ export interface EncodeArgs {
 /**
  * Write one file. `render` hands the file's samples (48 kHz mono floats, any
  * size of piece) to `write`, awaiting each; nothing is kept here but the piece
- * in hand. A "fit" file's `render` is run twice (`RenderPass`), and hands over
- * the same samples both times.
+ * in hand.
+ *
+ * AQU-2488 (fifth review, Nov 10): A "FIT" FILE IS WRITTEN ONCE, AS IT IS, its
+ * loudest sample found on the way. Most never pass full scale, and are done:
+ * one pass, nothing held but the file. Only one that passes it is written
+ * again, turned down (`turnDownDb`): `render` is then called a second time,
+ * with `again` true, and hands over the same samples. The first file is let
+ * go the moment a sample passes full scale; the rest of that pass only
+ * measures.
  */
 export async function encodeAudioFile(
   args: EncodeArgs,
-  render: (write: (chunk: Float32Array) => Promise<void>, pass: RenderPass) => Promise<void>,
+  render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<void>,
 ): Promise<Blob> {
-  const { format, signal } = args
-  if (signal?.aborted) throw abortReason(signal)
-  // A file of one voice: its loudest sample first, damage left out.
-  let turnedDownDb = 0
-  if (args.level === "fit") {
-    let peak = 0
-    await render(async (chunk) => {
-      if (signal?.aborted) throw abortReason(signal)
-      const { block } = withoutDamage(chunk)
-      for (let i = 0; i < block.length; i++) {
-        const v = block[i] < 0 ? -block[i] : block[i]
-        if (v > peak) peak = v
-      }
-    }, { first: true, last: false })
-    turnedDownDb = turnDownDb(peak)
+  if (args.signal?.aborted) throw abortReason(args.signal)
+  try {
+    const first = await writeOnce(args, 0, render)
+    if (first.blob) return first.blob
+    const db = turnDownDb(first.peak)
+    const second = await writeOnce(args, db, render)
+    args.onTurnedDown?.(db)
+    return second.blob!
+  } catch (err) {
+    throw outOfRoom(err) ?? err
   }
-  const scale = 10 ** (-turnedDownDb / 20)
+}
+
+/** One pass of `encodeAudioFile`: the file turned down by `db`, or, for a
+ *  "fit" file written as it is that passes full scale, no file (null) and
+ *  its loudest sample. */
+async function writeOnce(
+  args: EncodeArgs,
+  db: number,
+  render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<void>,
+): Promise<{ blob: Blob | null; peak: number }> {
+  const { format, signal } = args
+  const scale = 10 ** (-db / 20)
+  const measuring = args.level === "fit" && db === 0
   const sink = silenceSharingSink()
-  const encoder = await openAudioEncoder(format, sink, {
+  let encoder: Awaited<ReturnType<typeof openAudioEncoder>> | null = await openAudioEncoder(format, sink, {
     ...(format.container === "wav" && args.stamp ? { broadcastStamp: args.stamp } : {}),
     ...(args.title && audioFileType(format).canWriteTitle ? { title: args.title } : {}),
     ...(args.codecs !== undefined ? { codecs: args.codecs } : {}),
   })
   // The export's Cancel reaches the encoder the moment it is pressed, even in
   // the middle of a long write.
-  const onAbort = (): void => encoder.abort()
+  const onAbort = (): void => encoder?.abort()
   signal?.addEventListener("abort", onAbort)
   const guard = args.level === "guard" ? new PeakGuard(TARGET_RATE) : null
+  let peak = 0
   let damaged = 0
   try {
     await render(async (chunk) => {
       if (signal?.aborted) throw abortReason(signal)
       const clean = withoutDamage(chunk)
       damaged += clean.damaged
+      if (measuring) {
+        for (let i = 0; i < clean.block.length; i++) {
+          const v = clean.block[i] < 0 ? -clean.block[i] : clean.block[i]
+          if (v > peak) peak = v
+        }
+        // Too loud to be the file: what was written is let go now.
+        if (peak > 1 && encoder) {
+          encoder.abort()
+          encoder = null
+        }
+      }
+      if (!encoder) return
       const block = scale === 1 ? clean.block : clean.block.map((v) => v * scale)
       const out = guard ? guard.process(block) : block
       if (out.length > 0) await encoder.write([out])
-    }, { first: args.level !== "fit", last: true })
+    }, !measuring && args.level === "fit")
     if (signal?.aborted) throw abortReason(signal)
+    if (!encoder) return { blob: null, peak }
     const tail = guard?.flush()
     if (tail && tail.length > 0) await encoder.write([tail])
     const result = await encoder.close()
-    if (turnedDownDb > 0) args.onTurnedDown?.(turnedDownDb)
     if (damaged + result.silencedSamples > 0) args.onSilenced?.(damaged + result.silencedSamples)
   } catch (err) {
-    encoder.abort()
+    encoder?.abort()
     // A cancel is a cancel, whatever the encoder was doing when it came.
     if (signal?.aborted) throw abortReason(signal)
     throw err
   } finally {
     signal?.removeEventListener("abort", onAbort)
   }
-  return sink.toBlob(audioFileType(format).mimeType)
+  return { blob: sink.toBlob(audioFileType(format).mimeType), peak }
 }

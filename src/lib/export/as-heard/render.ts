@@ -124,6 +124,10 @@ export class ClipStore {
    *  before decoding) the run held at once. Counted apart from the decoded
    *  audio, which is what hid finding 3 from every memory test. */
   peakStoredBytes = 0
+  /** AQU-2488 (fifth review, Nov 10): the most clip sound, cut and waiting in
+   *  blob storage to be written, the run held at once (`heldCutBytes` now). */
+  peakCutBytes = 0
+  heldCutBytes = 0
   private livePcmBytes = 0
   private liveStoredBytes = 0
   private readonly recordings = new Map<string, Recording>()
@@ -174,6 +178,15 @@ export class ClipStore {
 
   private release(bytes: number): void {
     this.livePcmBytes -= bytes
+  }
+
+  /** A clip's sound, cut (or let go: null), counted while it is held. */
+  private hold(index: number, ready: ReadyClip | null): void {
+    const before = this.ready.get(index)
+    if (before) this.heldCutBytes -= before.samples * 4
+    if (ready) this.heldCutBytes += ready.samples * 4
+    if (this.heldCutBytes > this.peakCutBytes) this.peakCutBytes = this.heldCutBytes
+    this.ready.set(index, ready)
   }
 
   /** Let go of a recording's stored bytes (decoded, or no clip needs them). */
@@ -319,7 +332,7 @@ export class ClipStore {
         const kept = applyClipLevelPcm(window, TARGET_RATE, clip)
         const copied = kept !== window ? kept.byteLength : 0
         this.retain(copied)
-        this.ready.set(i, { blob: new Blob([kept as Float32Array<ArrayBuffer>]), samples: kept.length })
+        this.hold(i, { blob: new Blob([kept as Float32Array<ArrayBuffer>]), samples: kept.length })
         this.cutSamples.set(i, kept.length)
         this.release(copied)
       }
@@ -350,9 +363,38 @@ export class ClipStore {
     const rec = this.recordingOf[index]
     if (!rec) return
     // Kept as "read" (null) so a second ask never decodes again.
-    this.ready.set(index, null)
+    this.hold(index, null)
     rec.uses = rec.uses.filter((i) => i !== index)
     if (rec.uses.length === 0) this.letGo(rec)
+  }
+
+  /**
+   * AQU-2488 (fifth review, Nov 10): THESE CLIPS ARE WRITTEN AGAIN (a file of
+   * one voice that passed full scale, ./encode). Each one that was read is cut
+   * again when it is next asked for: its recording fetched again through the
+   * export's reader, which reads what is already on the device first (the
+   * browser's cache of the recordings, Data egress's own), and decoded again,
+   * once for all of them. One that failed stays failed, and is not reported
+   * twice.
+   */
+  again(indices: Iterable<number>): void {
+    for (const i of indices) {
+      const rec = this.recordingOf[i]
+      if (!rec || !this.cutSamples.has(i)) continue
+      this.hold(i, null)
+      this.ready.delete(i)
+      if (!rec.uses.includes(i)) rec.uses.push(i)
+      rec.cut = undefined
+    }
+  }
+
+  /** AQU-2488 (fifth review, Nov 10): let go of every clip's sound and every
+   *  recording's stored bytes the store still holds: called when its file is
+   *  finished, cancelled or failed, so nothing waits for the garbage
+   *  collector to be found. What was read and how long it sounds is kept. */
+  dispose(): void {
+    for (const [i, ready] of this.ready) if (ready) this.hold(i, null)
+    for (const rec of this.recordings.values()) this.letGo(rec)
   }
 
   /** Was this clip read? False for one withheld, or one that failed. */
@@ -402,12 +444,12 @@ export async function mixInto(
   totalSamples: number,
   store: ClipStore,
   write: (chunk: Float32Array) => Promise<void>,
-  opts: { onClip?: () => void; signal?: AbortSignal; keep?: boolean } = {},
+  opts: { onClip?: (index: number) => void; signal?: AbortSignal } = {},
 ): Promise<void> {
   const order = [...clips].sort((a, b) => a.at - b.at)
   const finished = (c: MixClip): void => {
-    if (!opts.keep) store.drop(c.index)
-    opts.onClip?.()
+    store.drop(c.index)
+    opts.onClip?.(c.index)
   }
   let next = 0
   let active: Sounding[] = []

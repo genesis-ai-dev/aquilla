@@ -412,6 +412,9 @@ export interface AsHeardWritten {
   /** AQU-2488 (review, Nov 9): the most stored (not yet decoded) recordings'
    *  bytes the run held at once. */
   peakStoredBytes: number
+  /** AQU-2488 (fifth review, Nov 10): the most cut clip sound, waiting in
+   *  blob storage to be written, the run held at once. */
+  peakCutBytes: number
   /** AQU-2488 / AQU-2489 (Nov 9): samples that were not numbers (a damaged
    *  recording) and were written as silence, in every file; each file that
    *  had any says how many in its rows' note. */
@@ -495,11 +498,14 @@ function rowsFor(
   })
 }
 
-function progressOf(ctx: WriteContext, total: number): () => void {
-  let done = 0
-  return () => {
-    done += 1
-    ctx.onProgress?.(Math.min(done, total), total)
+/** Progress, by clip: each counted once, however many times its file is
+ *  written (a file of one voice that passed full scale is written twice). */
+function progressOf(ctx: WriteContext, total: number): (index: number) => void {
+  const done = new Set<number>()
+  return (index) => {
+    if (done.has(index)) return
+    done.add(index)
+    ctx.onProgress?.(done.size, total)
   }
 }
 
@@ -512,7 +518,7 @@ function toMixClips(list: AsHeardList, pick: (index: number) => boolean = () => 
   return out
 }
 
-function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "skipped" | "withheld" | "written" | "peakPcmBytes" | "peakStoredBytes"> {
+function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "skipped" | "withheld" | "written" | "peakPcmBytes" | "peakStoredBytes" | "peakCutBytes"> {
   const withheld = list.clips.filter((c) => c.withheld).length
   return {
     skipped: store.skipped,
@@ -520,6 +526,7 @@ function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "ski
     written: list.clips.length - withheld - store.skipped.length,
     peakPcmBytes: store.peakPcmBytes,
     peakStoredBytes: store.peakStoredBytes,
+    peakCutBytes: store.peakCutBytes,
   }
 }
 
@@ -544,15 +551,23 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
     // voice, asked for as its recordings (By chapter): that is its
     // recordings, turned down whole only if it would pass full scale.
     const oneVoice = ctx.oneVoiceAsRecorded === true && voicesIn(list, ctx) <= 1
-    data = await encodeAudioFile(
-      {
-        format, level: oneVoice ? "fit" : "guard", signal: ctx.io.signal, codecs: ctx.codecs,
-        title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n), onTurnedDown: (db) => notes.turnedDownIn(name, db),
-      },
-      (write, pass) => mixInto(toMixClips(list), total, store, write, { onClip: pass.first ? tick : undefined, keep: !pass.last, signal: ctx.io.signal }),
-    )
+    const clips = toMixClips(list)
+    try {
+      data = await encodeAudioFile(
+        {
+          format, level: oneVoice ? "fit" : "guard", signal: ctx.io.signal, codecs: ctx.codecs,
+          title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n), onTurnedDown: (db) => notes.turnedDownIn(name, db),
+        },
+        (write, again) => {
+          if (again) store.again(clips.map((c) => c.index))
+          return mixInto(clips, total, store, write, { onClip: tick, signal: ctx.io.signal })
+        },
+      )
+    } finally {
+      store.dispose()
+    }
   } else {
-    list.clips.forEach(() => tick())
+    list.clips.forEach((_c, i) => tick(i))
   }
   const done = summary(list, store)
   // …or when none of them could be read.
@@ -648,50 +663,55 @@ export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOpti
   const stems = stemsOf(list, ctx, ctx.by)
   const stemName = (stem: Stem) => `${ctx.prefix ?? ""}${characterFilePart(stem.name)}${ctx.suffix ?? ""}`
   const fit = fitTitle(ctx.title, stems.map(stemName))
-  for (const stem of stems) {
-    throwIfAborted(ctx.io.signal)
-    const name = claim(`${fit(stemName(stem))}.${audioFileType(format).extension}`)
-    const mine = new Set(stem.clips)
-    // A stem whose every recording is withheld for want of approval is not
-    // written at all (it would be a file of silence).
-    if (stem.clips.every((i) => list.clips[i].withheld)) {
-      stem.clips.forEach(() => tick())
-      continue
-    }
-    // AQU-2488 (second review, Nov 9; Sam, Nov 10): a stem is a voice's
-    // recordings, handed to a studio to mix, untouched. If its own sound
-    // would pass full scale (two of its takes over each other, a raised
-    // take), the whole stem is turned down by one amount, and every row of
-    // it says by how much.
-    const data = await encodeAudioFile({
-      format, level: "fit", onTurnedDown: (db) => notes.turnedDownIn(name, db), signal: ctx.io.signal, codecs: ctx.codecs,
-      title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
-    }, async (write, pass) => {
-      if (!ctx.closeUpSilence) {
-        await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: pass.first ? tick : undefined, keep: !pass.last, signal: ctx.io.signal })
-        return
+  try {
+    for (const stem of stems) {
+      throwIfAborted(ctx.io.signal)
+      const name = claim(`${fit(stemName(stem))}.${audioFileType(format).extension}`)
+      const mine = new Set(stem.clips)
+      // A stem whose every recording is withheld for want of approval is not
+      // written at all (it would be a file of silence).
+      if (stem.clips.every((i) => list.clips[i].withheld)) {
+        stem.clips.forEach(tick)
+        continue
       }
-      // Each clip after the one before it, in the order they are heard.
-      let at = 0
-      for (const [k, i] of stem.clips.entries()) {
-        const ready = await store.get(i, upcomingOf(stem.clips, k + 1))
-        if (ready) {
-          // All of it, as far as it was cut (AQU-2488, review, Nov 9).
-          const have = ready.samples
-          await streamClip(ready, write, ctx.io.signal)
-          // Where it sits in this file, for the list.
-          placeOfClip.set(i, { startSec: at / TARGET_RATE, endSec: (at + have) / TARGET_RATE })
-          at += have
+      // AQU-2488 (second review, Nov 9; Sam, Nov 10): a stem is a voice's
+      // recordings, handed to a studio to mix, untouched. If its own sound
+      // would pass full scale (two of its takes over each other, a raised
+      // take), the whole stem is turned down by one amount, and every row of
+      // it says by how much.
+      const data = await encodeAudioFile({
+        format, level: "fit", onTurnedDown: (db) => notes.turnedDownIn(name, db), signal: ctx.io.signal, codecs: ctx.codecs,
+        title: titleOf(name), onSilenced: (n) => notes.silencedIn(name, n),
+      }, async (write, again) => {
+        if (again) store.again(stem.clips)
+        if (!ctx.closeUpSilence) {
+          await mixInto(toMixClips(list, (i) => mine.has(i)), total, store, write, { onClip: tick, signal: ctx.io.signal })
+          return
         }
-        if (pass.last) store.drop(i)
-        if (pass.first) tick()
-      }
-    })
-    // A stem none of whose recordings could be read is left out: nothing of
-    // it is in the export.
-    if (!stem.clips.some((i) => store.wasRead(i))) continue
-    for (const i of stem.clips) fileOfClip.set(i, name)
-    entries.push({ name, data })
+        // Each clip after the one before it, in the order they are heard.
+        let at = 0
+        for (const [k, i] of stem.clips.entries()) {
+          const ready = await store.get(i, upcomingOf(stem.clips, k + 1))
+          if (ready) {
+            // All of it, as far as it was cut (AQU-2488, review, Nov 9).
+            const have = ready.samples
+            await streamClip(ready, write, ctx.io.signal)
+            // Where it sits in this file, for the list.
+            placeOfClip.set(i, { startSec: at / TARGET_RATE, endSec: (at + have) / TARGET_RATE })
+            at += have
+          }
+          store.drop(i)
+          tick(i)
+        }
+      })
+      // A stem none of whose recordings could be read is left out: nothing of
+      // it is in the export.
+      if (!stem.clips.some((i) => store.wasRead(i))) continue
+      for (const i of stem.clips) fileOfClip.set(i, name)
+      entries.push({ name, data })
+    }
+  } finally {
+    store.dispose()
   }
   const rows = rowsFor(
     list, ctx,
@@ -754,118 +774,122 @@ export async function writeClips(list: AsHeardList, ctx: WriteContext & ClipOpti
   const turnedDownClip = new Map<number, number>()
   const silencedClip = new Map<number, number>()
   const notes = new FileNotes()
-  for (const [i, clip] of list.clips.entries()) {
-    throwIfAborted(ctx.io.signal)
-    if (clip.withheld) {
-      tick()
-      continue
-    }
-    const stem = fit(stemOf(clip))
-    const folder = folders.get(clip.trackId)
-    // Where its stamp places it: where it plays, on the export's clock moved
-    // to the file's.
-    const stamp: BroadcastStamp = {
-      // A hyphen, not a dash: the field is Latin-1.
-      description: `${clip.original ? "ORIGINAL" : clip.character.name} - line ${clip.lineNumber}`,
-      originator: "Aquilla",
-      originatorRef: clip.cellId,
-      timelineStartSeconds: Math.max(0, clip.startSec + list.originSec),
-    }
-    let data: Blob | null = null
-    let ext: string = audioFileType(format).extension
-    /** What the file is, for `files`: its rate and channels, how long, and
-     *  whether it carries a stamp. */
-    let shape: { sampleRate: number | null; channels: number | null; lengthSec: number; copied: boolean; stamped: boolean } | null = null
-    const whole = clip.window.start <= 0 && clip.openEnd
-    store.fetchAhead(upcomingOf(clipOrder, i))
-    // Copied as stored only when that can be what plays: the whole
-    // recording, or a WAV (which is cut by byte range). A piece whose
-    // recording was already decoded for the piece before it is not fetched
-    // a second time.
-    const copyable = whole || store.storedExt(i) === "wav"
-    // AQU-2488 (second review, Nov 9): …and never for a piece whose recording
-    // has already failed (its one fetch did): it is listed as unreadable, as
-    // the pieces before it were, and nothing of it is in the zip.
-    if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i) && store.wasRead(i)) {
-      let stored: { bytes: Uint8Array; ext: string } | null = null
-      try {
-        stored = await store.storedBytes(i)
-      } catch (err) {
-        throwIfAborted(ctx.io.signal)
-        store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: `audio failed: ${err instanceof Error ? err.message : String(err)}` })
+  try {
+    for (const [i, clip] of list.clips.entries()) {
+      throwIfAborted(ctx.io.signal)
+      if (clip.withheld) {
+        tick(i)
+        continue
       }
-      if (stored && stored.bytes.length > 0) {
-        // A PCM WAV is cut to what plays by byte range, in its own format.
-        const cut = whole
-          ? stored.bytes
-          : trimWav(stored.bytes, { trimStartMs: clip.window.start * 1000, trimEndMs: clip.openEnd ? null : clip.window.end * 1000 })
-        if (whole || cut !== stored.bytes) {
-          // The stamp counts THIS file's samples, so it is written at the
-          // file's own rate (a stored WAV is not always 48 kHz).
-          const wav = readWavFormat(cut)
-          const rate = wav?.sampleRate ?? TARGET_RATE
-          const bext: BextInfo = { ...stamp, timeReferenceSamples: stamp.timelineStartSeconds * rate }
-          data = new Blob([withBwfTimestamp(cut, bext) as BlobPart], { type: audioMimeForExt(stored.ext) })
-          ext = stored.ext
-          shape = {
-            sampleRate: wav?.sampleRate ?? null, channels: wav?.channels ?? null, lengthSec: clip.endSec - clip.startSec, copied: true,
-            stamped: wav != null,
+      const stem = fit(stemOf(clip))
+      const folder = folders.get(clip.trackId)
+      // Where its stamp places it: where it plays, on the export's clock moved
+      // to the file's.
+      const stamp: BroadcastStamp = {
+        // A hyphen, not a dash: the field is Latin-1.
+        description: `${clip.original ? "ORIGINAL" : clip.character.name} - line ${clip.lineNumber}`,
+        originator: "Aquilla",
+        originatorRef: clip.cellId,
+        timelineStartSeconds: Math.max(0, clip.startSec + list.originSec),
+      }
+      let data: Blob | null = null
+      let ext: string = audioFileType(format).extension
+      /** What the file is, for `files`: its rate and channels, how long, and
+       *  whether it carries a stamp. */
+      let shape: { sampleRate: number | null; channels: number | null; lengthSec: number; copied: boolean; stamped: boolean } | null = null
+      const whole = clip.window.start <= 0 && clip.openEnd
+      store.fetchAhead(upcomingOf(clipOrder, i))
+      // Copied as stored only when that can be what plays: the whole
+      // recording, or a WAV (which is cut by byte range). A piece whose
+      // recording was already decoded for the piece before it is not fetched
+      // a second time.
+      const copyable = whole || store.storedExt(i) === "wav"
+      // AQU-2488 (second review, Nov 9): …and never for a piece whose recording
+      // has already failed (its one fetch did): it is listed as unreadable, as
+      // the pieces before it were, and nothing of it is in the zip.
+      if (ctx.as === "original" && !hasClipLevel(clip) && copyable && !store.isReady(i) && store.wasRead(i)) {
+        let stored: { bytes: Uint8Array; ext: string } | null = null
+        try {
+          stored = await store.storedBytes(i)
+        } catch (err) {
+          throwIfAborted(ctx.io.signal)
+          store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: `audio failed: ${err instanceof Error ? err.message : String(err)}` })
+        }
+        if (stored && stored.bytes.length > 0) {
+          // A PCM WAV is cut to what plays by byte range, in its own format.
+          const cut = whole
+            ? stored.bytes
+            : trimWav(stored.bytes, { trimStartMs: clip.window.start * 1000, trimEndMs: clip.openEnd ? null : clip.window.end * 1000 })
+          if (whole || cut !== stored.bytes) {
+            // The stamp counts THIS file's samples, so it is written at the
+            // file's own rate (a stored WAV is not always 48 kHz).
+            const wav = readWavFormat(cut)
+            const rate = wav?.sampleRate ?? TARGET_RATE
+            const bext: BextInfo = { ...stamp, timeReferenceSamples: stamp.timelineStartSeconds * rate }
+            data = new Blob([withBwfTimestamp(cut, bext) as BlobPart], { type: audioMimeForExt(stored.ext) })
+            ext = stored.ext
+            shape = {
+              sampleRate: wav?.sampleRate ?? null, channels: wav?.channels ?? null, lengthSec: clip.endSec - clip.startSec, copied: true,
+              stamped: wav != null,
+            }
           }
         }
       }
-    }
-    if (!data && store.wasRead(i)) {
-      // Decoded, cut to what plays, at its volume and fades, and written in
-      // the export's format: the time stamp for a WAV, none for an M4A.
-      const ready = await store.get(i)
-      if (ready) {
-        // AQU-2488 (Sam, Nov 10): a take of one voice, as it plays: turned
-        // down whole only if it would pass full scale (a raised take); its
-        // row says by how much.
-        data = await encodeAudioFile(
-          {
-            format, stamp, level: "fit", onTurnedDown: (db) => turnedDownClip.set(i, db), signal: ctx.io.signal, codecs: ctx.codecs,
-            title: stem, onSilenced: (n) => silencedClip.set(i, n),
-          },
-          (write) => streamClip(ready, write, ctx.io.signal),
-        )
-        shape = {
-          sampleRate: format.sampleRate, channels: format.channels, lengthSec: ready.samples / TARGET_RATE, copied: false,
-          stamped: format.container === "wav",
+      if (!data && store.wasRead(i)) {
+        // Decoded, cut to what plays, at its volume and fades, and written in
+        // the export's format: the time stamp for a WAV, none for an M4A.
+        const ready = await store.get(i)
+        if (ready) {
+          // AQU-2488 (Sam, Nov 10): a take of one voice, as it plays: turned
+          // down whole only if it would pass full scale (a raised take); its
+          // row says by how much.
+          data = await encodeAudioFile(
+            {
+              format, stamp, level: "fit", onTurnedDown: (db) => turnedDownClip.set(i, db), signal: ctx.io.signal, codecs: ctx.codecs,
+              title: stem, onSilenced: (n) => silencedClip.set(i, n),
+            },
+            (write) => streamClip(ready, write, ctx.io.signal),
+          )
+          shape = {
+            sampleRate: format.sampleRate, channels: format.channels, lengthSec: ready.samples / TARGET_RATE, copied: false,
+            stamped: format.container === "wav",
+          }
         }
       }
+      store.drop(i)
+      if (data) {
+        const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
+        fileOfClip.set(i, name)
+        const db = turnedDownClip.get(i)
+        if (db != null) notes.turnedDownIn(name, db)
+        const silenced = silencedClip.get(i)
+        if (silenced != null) notes.silencedIn(name, silenced)
+        entries.push({ name, data })
+        files.push({
+          path: name,
+          trackId: clip.trackId,
+          trackName: trackName(clip),
+          startSec: clip.startSec,
+          timelineStartSec: clip.startSec + list.originSec,
+          stampSec: shape?.stamped ? stamp.timelineStartSeconds : null,
+          lengthSec: shape?.lengthSec ?? clip.endSec - clip.startSec,
+          sampleRate: shape?.sampleRate ?? null,
+          channels: shape?.channels ?? null,
+          lineNumber: clip.lineNumber,
+          lineId: clip.cellId,
+          reference: referenceOf.get(clip.cellId) ?? null,
+          piece: clip.piece ?? null,
+          character: clip.original ? "ORIGINAL" : clip.character.name,
+          take: clip.original ? "" : (clip.label ?? clip.audioId),
+          copied: shape?.copied ?? false,
+        })
+      } else if (store.wasRead(i)) {
+        store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: "empty audio clip" })
+      }
+      tick(i)
     }
-    store.drop(i)
-    if (data) {
-      const name = claim(`${folder ? `${folder}/` : ""}${stem}.${ext}`)
-      fileOfClip.set(i, name)
-      const db = turnedDownClip.get(i)
-      if (db != null) notes.turnedDownIn(name, db)
-      const silenced = silencedClip.get(i)
-      if (silenced != null) notes.silencedIn(name, silenced)
-      entries.push({ name, data })
-      files.push({
-        path: name,
-        trackId: clip.trackId,
-        trackName: trackName(clip),
-        startSec: clip.startSec,
-        timelineStartSec: clip.startSec + list.originSec,
-        stampSec: shape?.stamped ? stamp.timelineStartSeconds : null,
-        lengthSec: shape?.lengthSec ?? clip.endSec - clip.startSec,
-        sampleRate: shape?.sampleRate ?? null,
-        channels: shape?.channels ?? null,
-        lineNumber: clip.lineNumber,
-        lineId: clip.cellId,
-        reference: referenceOf.get(clip.cellId) ?? null,
-        piece: clip.piece ?? null,
-        character: clip.original ? "ORIGINAL" : clip.character.name,
-        take: clip.original ? "" : (clip.label ?? clip.audioId),
-        copied: shape?.copied ?? false,
-      })
-    } else if (store.wasRead(i)) {
-      store.skipped.push({ cellId: clip.cellId, audioId: clip.audioId, reason: "empty audio clip" })
-    }
-    tick()
+  } finally {
+    store.dispose()
   }
   // A clip's file is the whole of what was cut: never stopped by the end of the list.
   const rows = rowsFor(list, ctx, (_clip, i) => fileOfClip.get(i) ?? "", store, heardPlace(store))

@@ -390,3 +390,15 @@ describe("the result line says why a recording was left out, as the export's lis
   })
 })
 
+// AQU-2488 (fifth review, Nov 10): the browser running out of room is one
+// plain sentence in the window, never the browser's own words.
+describe("an export that runs out of memory or storage", () => {
+  it("says so in one plain sentence", async () => {
+    mockByCharacter.mockRejectedValueOnce(Object.assign(new Error("The browser ran out of memory or storage"), { name: "AudioFormatError", code: "write-failed" }))
+    render(<ExportDialog {...BASE} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by character"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    expect((await screen.findAllByText("The browser ran out of memory or storage while writing the audio, so the export stopped.")).length).toBeGreaterThan(0)
+  })
+})

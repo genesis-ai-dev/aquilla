@@ -11,6 +11,7 @@
 import type { CellData } from "@/hooks/useCells"
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
+import { AudioFormatError } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { checkExportLength, exportFormatOf, prepareExportFormat, type ExportFormat } from "./encode"
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
@@ -177,8 +178,29 @@ function longestFileSec(lists: readonly AsHeardList[], shape: AsHeardShape, trac
   return lists.reduce((m, l) => Math.max(m, l.totalSec), 0)
 }
 
+/**
+ * AQU-2488 (fifth review, Nov 10): THE BROWSER RAN OUT OF ROOM, memory (an
+ * array that could not be made) or the storage it keeps an export's pieces
+ * in (a piece that can no longer be read back, a quota), at any stage of an
+ * export: said in one plain sentence, as the format module's "write-failed",
+ * not in the browser's own words ("The requested file could not be read,
+ * typically due to permission problems…").
+ */
+function inPlainWords(err: unknown): unknown {
+  const ranOut = err instanceof RangeError || (err instanceof DOMException && (err.name === "NotReadableError" || err.name === "QuotaExceededError"))
+  return ranOut
+    ? new AudioFormatError("write-failed", "The browser ran out of memory or storage while writing the audio, so the export stopped.", { cause: err })
+    : err
+}
+
 /** Run one export. The files come back as entries; `bundleAsHeard` zips them. */
-export async function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardExport> {
+export function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardExport> {
+  return runExport(job, shape).catch((err: unknown) => {
+    throw inPlainWords(err)
+  })
+}
+
+async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardExport> {
   const { io, format: asked, codecs, onProgress, originalName, ...listArgs } = job
   const format = exportFormatOf(asked)
   // A browser that cannot write the format is told so before anything is
@@ -436,5 +458,7 @@ export function bundleAsHeard(
   exported: Pick<AsHeardExport, "entries"> & AsHeardLists,
   opts?: { signal?: AbortSignal; onProgress?: (doneBytes: number, totalBytes: number) => void },
 ): Promise<Blob> {
-  return zipStore([...exported.entries, ...listEntries(exported)], opts)
+  return zipStore([...exported.entries, ...listEntries(exported)], opts).catch((err: unknown) => {
+    throw inPlainWords(err)
+  })
 }

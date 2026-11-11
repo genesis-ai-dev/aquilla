@@ -11,7 +11,7 @@ import { exportAudioPerLine } from "@/lib/export/audio-per-line"
 import { MAX_ENTRY_PART_BYTES } from "@/lib/export/safe-names"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
 import { ClipStore, DAMAGED_ABOVE, mixInto } from "./render"
-import { exportAsHeard } from "./run"
+import { bundleAsHeard, exportAsHeard } from "./run"
 import { MAIN, bookLine, fakeAudio, takeId, timedLine, wavSamples, withCutTake, withTake, type FakeRecording } from "./test-lines"
 import { TITLE_BYTES, fileTitlePart, writeMix, writeStems } from "./write"
 
@@ -91,6 +91,14 @@ describe("finding 2: a file of one voice is written once, and nothing of it is h
       name: "AudioFormatError", code: "write-failed",
       message: "The browser ran out of memory or storage while writing the audio, so the export stopped.",
     })
+  })
+
+  it("…and the same when it runs out while the zip is made", async () => {
+    const { cells, recordings } = fiveLines(() => 0.5)
+    const { list, ctx } = setup(cells, recordings)
+    const out = await writeStems(list, { ...ctx, by: "character" })
+    vi.spyOn(Blob.prototype, "arrayBuffer").mockRejectedValue(new DOMException("quota", "QuotaExceededError"))
+    await expect(bundleAsHeard(out)).rejects.toMatchObject({ name: "AudioFormatError", code: "write-failed" })
   })
 })
 

@@ -154,21 +154,6 @@ export function turnDownDb(peak: number): number {
   return Math.max(1, Math.ceil(200 * Math.log10(peak) - 1e-9)) / 10
 }
 
-/**
- * AQU-2488 (fifth review, Nov 10): THE BROWSER RAN OUT OF ROOM: memory (an
- * array that could not be made) or the storage it keeps the export's pieces
- * in (a piece that can no longer be read back, a quota). Said in one plain
- * sentence, as the format module's "write-failed", not in the browser's own
- * words ("The requested file could not be read, typically due to permission
- * problems…").
- */
-function outOfRoom(err: unknown): AudioFormatError | null {
-  const ranOut = err instanceof RangeError || (err instanceof DOMException && (err.name === "NotReadableError" || err.name === "QuotaExceededError"))
-  return ranOut
-    ? new AudioFormatError("write-failed", "The browser ran out of memory or storage while writing the audio, so the export stopped.", { cause: err })
-    : null
-}
-
 export interface EncodeArgs {
   format: AudioFileFormat
   /** Where the file sits on the export's clock. WAV only: an M4A gets none. */
@@ -216,16 +201,12 @@ export async function encodeAudioFile(
   render: (write: (chunk: Float32Array) => Promise<void>, again: boolean) => Promise<number>,
 ): Promise<Blob> {
   if (args.signal?.aborted) throw abortReason(args.signal)
-  try {
-    const first = await writeOnce(args, 0, render)
-    if (first.blob) return first.blob
-    const db = turnDownDb(first.peak)
-    const second = await writeOnce(args, db, render)
-    args.onTurnedDown?.(db, first.peakAt / TARGET_RATE)
-    return second.blob!
-  } catch (err) {
-    throw outOfRoom(err) ?? err
-  }
+  const first = await writeOnce(args, 0, render)
+  if (first.blob) return first.blob
+  const db = turnDownDb(first.peak)
+  const second = await writeOnce(args, db, render)
+  args.onTurnedDown?.(db, first.peakAt / TARGET_RATE)
+  return second.blob!
 }
 
 /** One pass of `encodeAudioFile`: the file turned down by `db`, or, for a

@@ -789,8 +789,10 @@ export const importExport = defineNamespace({
       "This export would make a file of about {hours} hours, and a {format} file can hold at most {maxHours} hours. Export fewer lines at a time.",
     "importExport.status.audioCannotWrite":
       "This browser cannot write {format} files. Choose WAV, or export from a browser that can.",
+    // AQU-2488 (fifth review, Nov 10): memory as well as storage, in one
+    // sentence.
     "importExport.status.audioWriteFailed":
-      "The audio file could not be saved. The disk or the browser's storage may be full.",
+      "The browser ran out of memory or storage while writing the audio, so the export stopped.",
     "importExport.status.audioEncodeFailed":
       "The browser's audio encoder stopped part-way, so the file could not be finished. Try again.",
     // AQU-2488 (review, Nov 9): why an audio export has nothing to write, the
@@ -2856,6 +2858,9 @@ export const importExport = defineNamespace({
       "importExport.dialog.audioFilmLengthUnknown": {
         description:
           "Note in the Export window's Audio card when no length is stored for the file's film (a film linked from a web address, or one whose length could not be measured when it was imported): the exported tracks and chapter files end at the file's last line instead of running to the end of the film.",
+      },
+      "importExport.status.audioWriteFailed": {
+        description: "Error-status message when an audio export stops part-way because the browser ran out of memory, or of the storage it keeps the export's pieces in (a full disk, a private window), so no zip was made.",
       },
       "importExport.status.audioCannotWrite": {
         description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",

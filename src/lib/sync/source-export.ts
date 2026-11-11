@@ -169,6 +169,42 @@ export async function fetchRemovedCells(args: {
   }
 }
 
+/** AQU-2488 (fourth review, Nov 10): what the export route answers for a file:
+ *  it may be exported, the organization's policy blocks it (403), or it has
+ *  no original stored (404). */
+export type SourceExportOutcome = "allowed" | "blocked" | "missing"
+
+/** The outcome a `SourceExportError` stands for, when it is one of the two
+ *  that stay the same until someone changes them; null for any other. */
+export function stableSourceOutcome(err: unknown): SourceExportOutcome | null {
+  if (!(err instanceof SourceExportError)) return null
+  return err.status === 403 ? "blocked" : err.status === 404 ? "missing" : null
+}
+
+/**
+ * AQU-2488 (fourth review, Nov 10): ASK THE EXPORT ROUTE FOR A FILE'S OUTCOME
+ * ONLY, for Data egress's cache key: the original is asked for (`?mode=raw`,
+ * the lightest answer the route gives) and the body is let go unread. Any
+ * other failure throws, as a fetch would.
+ */
+export async function sourceExportOutcome(args: Omit<DownloadSourceArgs, "downloadName">): Promise<SourceExportOutcome> {
+  try {
+    const token = await args.getToken(args.fileId)
+    if (!token) throw new SourceExportError("Couldn't get an export token. Sign in and try again.")
+    const res = await fetch(sourceExportUrl(args.projectId, args.fileId, undefined, "raw"), {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!res.ok) throw new SourceExportError(`Export failed (HTTP ${res.status})`, res.status)
+    await res.body?.cancel()
+    return "allowed"
+  } catch (err) {
+    const outcome = stableSourceOutcome(err)
+    if (outcome) return outcome
+    throw err
+  }
+}
+
 /**
  * AQU-907: Fetch the byte-exact original upload via `?mode=raw` — no
  * translation overlay. `rawOriginal` reports whether the server actually

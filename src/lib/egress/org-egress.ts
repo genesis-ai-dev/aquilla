@@ -57,6 +57,9 @@ export interface RunOrgEgressDeps {
   /** AQU-2488 (second review, Nov 9): the cells read, for the cache key's
    *  digest of what the export is built from and for the build itself. */
   loadCellFiles?: BuildProjectExportDeps["loadCellFiles"]
+  /** AQU-2488 (fourth review, Nov 10): what the export route answers for a
+   *  file, for the cache key. */
+  fetchSourceOutcome?: BuildProjectExportDeps["fetchSourceOutcome"]
   inputsDigest?: typeof projectInputsDigest
   readCache?: typeof readEgressCache
   writeCache?: typeof writeEgressCache
@@ -291,6 +294,7 @@ async function runWithPacker(
         approvalsNeeded: audioValidationRequirementOf(settings?.settings, settings?.orgValidationCountAudio),
         audioListings: audioListings ?? undefined,
         ...(deps.loadCellFiles ? { loadCellFiles: deps.loadCellFiles } : {}),
+        ...(deps.fetchSourceOutcome ? { fetchSourceOutcome: deps.fetchSourceOutcome } : {}),
         ...(linesRead ? { linesRead } : {}),
         signal: args.signal,
         onProgress: (phase, done, total) =>
@@ -375,7 +379,9 @@ async function runWithPacker(
       // Cache only complete builds: transient holes (network/5xx/decode) could
       // fill on retry, so caching them would replay the gaps until the project
       // happens to change. Persistent skips (404 no sidecar, policy 403,
-      // no-audio files) are stable states and cache fine.
+      // no-audio files) are stable states and cache fine: AQU-2488 (fourth
+      // review, Nov 10) what the export route answered is in the key, so a
+      // lifted block or a new original rebuilds.
       if (!cacheBypassed && !hadTransientFailures) {
         const zipBlob = await packer.pack(entries)
         await writeCache({

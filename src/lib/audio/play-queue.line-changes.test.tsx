@@ -11,13 +11,14 @@
 //   {hide, show, remove}
 //   × {a line above, the playing line, a line below, the last line, the only
 //      line, two at once}
-//   × {follows recordings, follows source (an imported recording)}
+//   × {follows recordings, follows source (one imported recording), follows
+//      source (each line its own clip)}
 //   × {playing, paused, loading}
 //   × {Media view (the strip hands the queue its new lines), Text view (no
 //      strip: only what the workspace publishes reaches the queue)}
 // For each cell: what the run is on straight after the change and what is
-// heard when that line ends; what Next does; what Previous does; what Space
-// does. A
+// heard when that line ends, and whether Play all is told the run ran out;
+// what Next does; what Previous does; what Space does. A
 // Show of "the playing line" or of "the only line" cannot happen (a hidden
 // line is never the one playing), so those cells are not in the table.
 //
@@ -53,7 +54,10 @@ vi.mock("@/hooks/useFileAudioAttachments", async (importActual) => {
 import { VoicePlaybackBar } from "@/components/voice/VoicePlaybackBar"
 import { getQueueState, onQueueRanOut, pauseQueue, placeInLines, resumeQueue, setQueueAudibility, setQueueLayerTrackSlots, setQueueLinesGone, setQueueTargetSlots, setQueueTimingMode, skipBack, skipForward, stopQueue } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { CellStore } from "@/hooks/useActiveCellStore"
 import type { FrontierSession } from "@/lib/frontier/types"
+import type { CellRow } from "@/lib/sync/cells-read-types"
+import { linesGoneIn } from "@/lib/timeline/media-lines"
 
 /** An audio element. `defer` holds a clip's bytes back — the queue says
  *  "loading" until `makeReady`. */
@@ -137,15 +141,22 @@ const CLIP = "http://audio.test/clip.mp3"
 const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
 const takePlayers = (id: string) => FakeAudio.instances.filter((a) => a.src.includes(`take-${id}.`))
 const sounding = (id: string) => takePlayers(id).filter((a) => !a.paused)
-const clip = () => [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
-
-type Timing = "recordings" | "source"
-/** Following the source: 5 s sections of one imported recording, each line
- *  with a 2 s take at its start. Following the recordings: lines laid end to
- *  end, each its 2 s take. */
+type Timing = "recordings" | "source" | "clips"
+/** Following the source, "clips": each line its own clip (fourth review,
+ *  finding 6) — the run opens the next line's clip, never playing one on. */
+const clipUrl = (id: string) => `http://audio.test/clip-${id}.mp3`
+/** The element playing line `id`'s part of the recording: the one shared
+ *  recording, or the line's own clip. */
+const clip = (id?: string) => {
+  const url = timing === "clips" && id ? clipUrl(id) : CLIP
+  return [...FakeAudio.instances].reverse().find((a) => a.src === url)
+}
+/** Following the source: 5 s sections of an imported recording — one shared
+ *  by every line, or each line's own clip — each line with a 2 s take at its
+ *  start. Following the recordings: lines laid end to end, each its 2 s take. */
 function line(id: string, n: number, timing: Timing): CellData {
   const takeId = `audio-${id}-1700000000-take.wav`
-  const source = timing === "source"
+  const source = timing !== "recordings"
   return {
     id, fileId: "f1", original: "", translated: "", cellLabel: `Line ${id}`,
     medium: source ? "media" : "text",
@@ -153,7 +164,8 @@ function line(id: string, n: number, timing: Timing): CellData {
     selectedAudioId: takeId,
     attachments: {
       [takeId]: { type: "audio", url: `http://audio.test/take-${id}.wav`, durationMs: 2000 },
-      ...(source ? { [SOURCE_ID]: { type: "audio", url: CLIP } } : {}),
+      ...(timing === "source" ? { [SOURCE_ID]: { type: "audio", url: CLIP } } : {}),
+      ...(timing === "clips" ? { [`audio-f1-1690000000-${id}.mp3`]: { type: "audio", url: clipUrl(id) } } : {}),
     },
   } as unknown as CellData
 }
@@ -229,13 +241,13 @@ const publishGone = (gone: readonly string[]) => setQueueLinesGone(({ id }) => g
  *  its take. */
 async function playOut(id: string): Promise<void> {
   const n = Number(id.slice(1)) - 1
-  if (timing === "source") {
-    if (clip()!.currentTime < n * 5) {
-      clip()!.tick(n * 5 + 0.01)
+  if (timing !== "recordings") {
+    if (clip(id)!.currentTime < n * 5 + 0.01) {
+      clip(id)!.tick(n * 5 + 0.01)
       await settle()
     }
     expect(sounding(id), `${id}'s take comes in`).toHaveLength(1)
-    clip()!.tick(n * 5 + 5.01)
+    clip(id)!.tick(n * 5 + 5.01)
     await settle()
   } else {
     const take = takePlayers(id).filter((a) => !a.paused).at(-1)
@@ -274,7 +286,7 @@ const CELLS: [Action, Which, Timing, When, View][] = []
 for (const action of ["hide", "show", "remove"] as const) {
   for (const which of ["above", "playing", "below", "last", "only", "two"] as const) {
     if (!ROWS[action][which]) continue
-    for (const t of ["recordings", "source"] as const) {
+    for (const t of ["recordings", "source", "clips"] as const) {
       for (const when of ["playing", "paused", "loading"] as const) {
         for (const view of ["media", "text"] as const) CELLS.push([action, which, t, when, view])
       }
@@ -294,18 +306,20 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
     setQueueTimingMode(t === "recordings" ? "audioFirst" : "dubbing")
     for (const id of row.lines) cells[id] = line(id, Number(id.slice(1)) - 1, t)
     if (when === "loading") {
-      // Following the source the recording is the master; following the
-      // recordings the line's own take is.
-      FakeAudio.defer = t === "source" ? (src) => src === CLIP : (src) => src.includes(`take-${row.playing}.`)
+      // Following the source the recording is the master (the shared one, or
+      // the line's own clip); following the recordings the line's own take is.
+      FakeAudio.defer = t === "source" ? (src) => src === CLIP
+        : t === "clips" ? (src) => src === clipUrl(row.playing)
+        : (src) => src.includes(`take-${row.playing}.`)
     }
     const { rerender, unmount } = render(strip(row.lines, row.playing))
     await settle()
     fireEvent.click(screen.getByLabelText("Play all"))
     await settle()
     expect(getQueueState(), "the run starts on its line").toMatchObject({ kind: when === "loading" ? "loading" : "playing", cellId: row.playing })
-    if (when !== "loading" && t === "source") {
+    if (when !== "loading" && t !== "recordings") {
       // A second into the line.
-      clip()!.tick((Number(row.playing.slice(1)) - 1) * 5 + 1)
+      clip(row.playing)!.tick((Number(row.playing.slice(1)) - 1) * 5 + 1)
       await settle()
     }
     if (when === "paused") {
@@ -359,13 +373,21 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
 
   it("the run is on the right line, and the right line is heard when it ends", async () => {
     const media = await arrange()
+    // Fourth review (Nov 10), finding 6: Play all is told when the run runs
+    // out (so it carries on into the next chapter), and whether it was
+    // playing — and only then.
+    const ranOut: boolean[] = []
+    const off = onQueueRanOut((_ctx, run) => ranOut.push(run.playing))
     await act_(media)
+    off()
     for (const id of row.changed) if (action !== "show") expect(sounding(id), `${id} is silent`).toHaveLength(0)
     if (!want.on) {
       expect(getQueueState().kind).toBe("idle")
       expect(FakeAudio.instances.filter((a) => !a.paused)).toHaveLength(0)
+      expect(ranOut, "Play all is told the run ran out").toEqual([when !== "paused"])
       return
     }
+    expect(ranOut, "the run goes on, so Play all is told nothing").toEqual([])
     expect(getQueueState()).toMatchObject({ kind: kindAfter, cellId: want.on })
     if (when === "paused") {
       await press("space")
@@ -376,7 +398,7 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: want.after })
       if (t === "recordings") expect(sounding(want.after), `${want.after} is heard`).toHaveLength(1)
       else {
-        clip()!.tick((Number(want.after.slice(1)) - 1) * 5 + 0.02)
+        clip(want.after)!.tick((Number(want.after.slice(1)) - 1) * 5 + 0.02)
         await settle()
         expect(sounding(want.after), `${want.after} is heard`).toHaveLength(1)
       }
@@ -480,5 +502,57 @@ describe("following the recordings, a track change while a line is hidden (Text 
     await playOut("l1")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
     expect(sounding("l2")).toHaveLength(1)
+  })
+})
+
+// Fourth review (Nov 10), finding 6: one cell with the change fed through the
+// real cell store, as the workspace feeds it (lib/timeline/media-lines
+// `linesGoneIn`), not a stand-in — and finding 2 at the queue: while the file
+// streams in page by page, a line not read yet is not gone, so the line
+// playing plays on.
+describe("fed through the real cell store: hide the line playing, following the source, playing, in the Text view", () => {
+  const sourceRow = (cellId: string, sequenceIndex: number): CellRow => ({
+    cellId, side: "source", targetLang: "", value: cellId, valueHtml: null, type: null, canonicalRef: null,
+    anchorCellId: null, eventId: `source-${cellId}`, sourceEventId: null, lastEditor: "alice", lastEditAt: 1,
+    validated: false, wordCount: 1, endorsementCount: 0, sequenceIndex,
+  }) as CellRow
+  const ALL = ["l1", "l2", "l3"]
+  const allRows = () => ALL.map((id, i) => sourceRow(id, i))
+
+  it("a re-read holding only the first line changes nothing; once the store knows line 2 is hidden, Play moves on", async () => {
+    timing = "source"
+    setQueueTimingMode("dubbing")
+    for (const id of ALL) cells[id] = line(id, Number(id.slice(1)) - 1, "source")
+    const store = new CellStore()
+    store.reset("p1", "f1")
+    store.replaceRows(allRows(), { full: true })
+    const publish = () => act(() => setQueueLinesGone(linesGoneIn(store, new Set())))
+    const { unmount } = render(strip(ALL, "l2"))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    clip()!.tick(6)
+    await settle()
+    unmount()
+    publish()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
+    expect(sounding("l2")).toHaveLength(1)
+
+    // The file is read again; after its first page the store holds line 1 only.
+    store.reset("p1", "f1")
+    store.replaceRows([sourceRow("l1", 0)], { full: true })
+    publish()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l2" })
+    expect(sounding("l2")).toHaveLength(1)
+
+    // The read completes, and line 2 is hidden here.
+    store.replaceRows(allRows(), { full: true })
+    store.applyOptimisticCellHidden("l2", true)
+    publish()
+    await settle()
+    expect(sounding("l2")).toHaveLength(0)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l3" })
   })
 })

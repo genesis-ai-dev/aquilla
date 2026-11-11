@@ -294,7 +294,17 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
     }
     throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
   }
-  const reader = args.onBytes ? res.body?.getReader() : undefined
+  return readBody(res, args.onBytes)
+}
+
+/**
+ * A response's bytes. AQU-2501 (stage 2): with `onBytes`, read as they arrive
+ * and told each time — a download (or a range read, review finding 2) still
+ * arriving is not one that has stalled, and the hold's patience counts only
+ * the silence.
+ */
+async function readBody(res: Response, onBytes?: () => void): Promise<Uint8Array> {
+  const reader = onBytes ? res.body?.getReader() : undefined
   if (!reader) return new Uint8Array(await res.arrayBuffer())
   const parts: Uint8Array[] = []
   let total = 0
@@ -303,7 +313,7 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
     if (done) break
     parts.push(value)
     total += value.byteLength
-    args.onBytes!()
+    onBytes!()
   }
   const out = new Uint8Array(total)
   let at = 0
@@ -339,7 +349,7 @@ export async function fetchCellAudioRange(args: FetchCellAudioArgs & { start: nu
     }
     throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
   }
-  const bytes = new Uint8Array(await res.arrayBuffer())
+  const bytes = await readBody(res, args.onBytes)
   if (res.status === 206) return bytes
   // AQU-2501 (stage 1 review, finding 13): the whole file came back (a 200).
   // Cutting it down and asking again for the next window would download the

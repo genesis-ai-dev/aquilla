@@ -1272,6 +1272,21 @@ describe("following the source, the master holds — the source recording, or th
     expect(sourcesOf("s3")).toHaveLength(1)
   })
 
+  it("…and once the person is told it was left out, it is not heard late on a player, nor from memory if it lands after all (stage 2 fix review, finding 3)", async () => {
+    net.never.add("s2")
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)
+    await settle()
+    while (!master().paused && ctx.currentTime < 110) await run(0.01)
+    await run(HOLD_PATIENCE_MS / 1000 + 0.2)
+    expect(said.skipped).toEqual(["line 2"])
+    await run(0.5)
+    release("s2")
+    await settle()
+    await run(1)
+    expect(FakeAudio.instances.filter((a) => a.line === "s2")).toEqual([])
+    expect(sourcesOf("s2")).toEqual([])
+  })
+
   it("…one whose every download fails at once (stage 2 fix review, finding 1): held for it, it is asked for a couple of times in its whole patience, not on every beat", async () => {
     net.failAlways.add("s2")
     startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)

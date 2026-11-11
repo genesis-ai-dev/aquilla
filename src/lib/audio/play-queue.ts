@@ -5504,6 +5504,10 @@ function executeFire(
     dubHoldFor(plan, opts?.aheadOfSec == null)
     return
   }
+  // (Stage 2 fix review, finding 3): one given up on after the patience was
+  // said to be left out: it is not heard after all — late on a cold player,
+  // or from memory if it lands — until a jump.
+  if (timingMode !== "audioFirst" && !plan.layer && dubSkipped.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return
   const sound = memorySoundFor(plan, cell)
   const ahead = opts?.aheadOfSec != null
   if (ahead && !sound) return

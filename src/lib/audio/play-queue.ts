@@ -1613,7 +1613,17 @@ const LAYER_TAIL_SEC = 0.25
 const layerKey = (l: { cellId: string; slot: string; audioId: string }) => overlayPieceKey(l.cellId, l.slot, l.audioId)
 
 function progLayersMayPlay(): boolean {
-  return timingMode === "audioFirst" && state.kind === "playing"
+  return timingMode === "audioFirst" && (state.kind === "playing" || (state.kind === "loading" && progWaitsInPlace()))
+}
+
+/**
+ * AQU-2501 (review 2, Nov 9), finding 10: is the run "loading" for a wait
+ * that holds only what waits — a line change waiting for its own side past
+ * PROG_LINE_WAIT_MS, or a player the clock is held for that has not moved in
+ * PROG_HELD_LOADING_MS? What already sounds plays on through it.
+ */
+function progWaitsInPlace(): boolean {
+  return Boolean(progGate?.lineChange || progClock?.held?.saidLoading)
 }
 
 /** AQU-2501 (review, Nov 9): may a layer START now? Not while the clock is
@@ -2987,6 +2997,9 @@ interface ProgGate {
   explicit: boolean
   /** AQU-2501 (review, Nov 9): a line change's short wait with nothing stopped. */
   grace?: ReturnType<typeof setTimeout> | null
+  /** (Review 2, Nov 9, finding 10): it is a line change while the run plays:
+   *  however long it waits, it holds only what waits for it. */
+  lineChange?: true
 }
 
 let progGate: ProgGate | null = null
@@ -4364,7 +4377,10 @@ async function progPlaySlot(
     // wait longer than that (a stream over a slow network) stops the run and
     // says "loading", as every wait did.
     if (seamless && state.kind === "playing" && progClock) {
+      gate.lineChange = true
       if (gate.dueTarget) progHoldClock(at, null)
+      // (Review 2, Nov 9, finding 10): the line about to play is the one named.
+      setState({ kind: "playing", ...progStateCell() })
       progLayersSync(at)
       gate.grace = setTimeout(() => {
         gate.grace = null
@@ -4380,12 +4396,17 @@ async function progPlaySlot(
  *  the run says "loading" and everything waits with it. */
 const PROG_LINE_WAIT_MS = 250
 
-/** The line waits for a side: the run stops and says so. */
+/** The line waits for a side, and says so. */
 function progGateLoading(at: number): void {
   // AQU-2501: the programme waits for it — its clock starts again with it.
-  progClock = null
+  // (Review 2, Nov 9, finding 10): at a line change while the run plays the
+  // clock stays held at the line's start, and only what waits for the line
+  // waits: what already sounds (the takes on other tracks, a take ringing on
+  // from the line before) plays on, as in the short wait before it. It used
+  // to stop every layer — 6c's silence, a quarter second later.
+  if (!progGate?.lineChange) progClock = null
   setState({ kind: "loading", ...progStateCell() })
-  // AQU-2252: a layer waits with the line (the gate's rule: sides start together).
+  // AQU-2252: a layer due with the line waits with it (the gate's rule: sides start together).
   progLayersSync(at)
 }
 
@@ -7121,6 +7142,7 @@ export function pauseQueue(): void {
     if (progGate) {
       progClock = null // AQU-2501
       progGate.wantPlay = false
+      progGate.lineChange = undefined // (review 2, Nov 9): everything pauses now
       if (progGate.timer != null) {
         clearTimeout(progGate.timer)
         progGate.timer = null

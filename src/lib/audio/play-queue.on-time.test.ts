@@ -1614,3 +1614,47 @@ describe("review 2, finding 6: on a slow connection a take not on the device is 
     }
   })
 })
+
+describe("review 2, finding 10: a line change that waits for its take names the line about to play, and a long wait holds only what waits (AQU-2501)", () => {
+  /** Line 2's take (70 s: never in memory) streams from a URL that takes 2.5 s
+   *  to come, so its line opens cold; line 1 has a 3 s take on Track 1 from 1 s,
+   *  sounding across the line change. */
+  async function coldLineTwo(): Promise<() => void> {
+    const { getCellAudioStreamUrl } = await import("./upload")
+    vi.mocked(getCellAudioStreamUrl).mockImplementation(async (args: { audioId: string; ext: string }) => {
+      if (lineOf(args.audioId + ".") === "p2") await new Promise((r) => setTimeout(r, 2500))
+      return `http://stream.test/${args.audioId}.${args.ext}`
+    })
+    startQueue(ctxFor([bookLine("m1", 2, { layerAtMs: 1000, layerSec: 3 }), bookLine("p2", 70), bookLine("m3", 2)]), 0)
+    await settle()
+    return () => vi.mocked(getCellAudioStreamUrl).mockImplementation(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`)
+  }
+
+  it("during its short wait the transport already names line 2, not line 1", async () => {
+    const restore = await coldLineTwo()
+    try {
+      while (getQueueProgress().currentTime < 1.99 || FakeAudio.starts.length === 0) await run(0.001)
+      await run(0.1) // line 2 has opened, its take still to come
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p2" })
+    } finally {
+      restore()
+    }
+  })
+
+  it("past that wait it says \"loading\", and the take on another track already sounding plays on through it", async () => {
+    const restore = await coldLineTwo()
+    try {
+      await run(3) // a second into the wait
+      expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "p2" })
+      const layer = sourcesOf("m1x")
+      expect(layer).toHaveLength(1)
+      expect(layer[0].stoppedAt).toBeNull()
+      await run(2)
+      // The take came: line 2 plays, and the take on Track 1 played to its end, uncut.
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p2" })
+      expect(layer[0].stoppedAt == null || layer[0].stoppedAt >= layer[0].started!.when + 3 - 0.002).toBe(true)
+    } finally {
+      restore()
+    }
+  })
+})

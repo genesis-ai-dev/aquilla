@@ -927,6 +927,38 @@ describe("after the one patience Play moves on past what did not come, and says 
     }
   })
 
+  it("…under a MUTED music bed (stage 2 fix review, finding 5; the recommended answer): nothing the person can hear is left in the line, so Play goes straight on to the next — the line is not crossed in silence", async () => {
+    net.never.add("b")
+    const cells = [line("a", 3, { bedSec: 12 }), line("b", 3), line("c", 3)]
+    setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "b") await run(0.01)
+    const heldFrom = ctx.currentTime
+    while (cell() === "b" && ctx.currentTime - heldFrom < 30) await run(0.05)
+    expect(said.skipped).toEqual(["line 2"])
+    const c = sourcesOf("c").find((s) => s.started!.offset === 0)!.started!.when
+    expect(c - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+  })
+
+  it("…and a take on a MUTED track that is not in memory by its moment holds nothing: the run plays on, and it joins from memory once it lands", async () => {
+    net.never.add("ax")
+    const cells = [line("a", 3, { layerSec: 2 }), line("b", 3)]
+    setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.5)
+    expect(kind()).toBe("playing")
+    expect(sourcesOf("a").map((s) => s.started!.offset)).toEqual([0])
+    expect(sourcesOf("a")[0].stopsAt).toBeNull()
+    release("ax")
+    await settle()
+    await run(0.3)
+    expect(sourcesOf("ax").length).toBe(1)
+    expect(sourcesOf("a")[0].stopsAt).toBeNull()
+    expect(said.skipped).toEqual([])
+  })
+
   it("…and with nothing else to sound in that line, Play goes straight on to the next", async () => {
     net.never.add("b")
     const cells = [line("a"), line("b"), line("c")]
@@ -1072,6 +1104,20 @@ describe("the original under lines that follow on is put back in step with its t
     // Not accumulating: the last is no further behind than the first.
     expect(errs.at(-1)!).toBeGreaterThanOrEqual(errs[0] - 0.005)
     expect(said.skipped).toEqual([])
+  })
+
+  it("a line whose take is left out, with only a MUTED original under it (the recommended answer): Play goes straight on to the next line after the patience, not across it in silence", async () => {
+    setQueueAudibility({ source: false, target: true })
+    net.never.add("t1")
+    const cells = [under("t0", 0, 2), under("t1", 2, 6), under("t2", 6, 8)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "t1") await run(0.01)
+    const heldFrom = ctx.currentTime
+    while (cell() === "t1" && ctx.currentTime - heldFrom < 30) await run(0.05)
+    expect(said.skipped).toEqual(["line 2"])
+    const t2 = sourcesOf("t2").find((x) => x.started!.offset === 0)!.started!.when
+    expect(t2 - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
   })
 
   it("an original that says `waiting` when it is played before its seek has landed (stage 2 fix review, finding 9): Play waits for the seek, and the run plays through — no seek, wait, seek loop", async () => {
@@ -1291,6 +1337,18 @@ describe("following the source, the master holds — the source recording, or th
     const s3 = sourcesOf("s3")
     expect(s3).toHaveLength(1)
     expect(s3[0].started!.offset).toBeCloseTo(1, 1)
+  })
+
+  it("…a take on a MUTED track that is not ready holds nothing: the recording plays on, and no player is made for it", async () => {
+    net.never.add("s2")
+    setQueueAudibility({ source: true, target: false })
+    startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)
+    await settle()
+    await run(4)
+    expect(master().paused).toBe(false)
+    expect(master().currentTime).toBeGreaterThan(3.5)
+    expect(FakeAudio.instances.filter((a) => a.line === "s2")).toEqual([])
+    expect(said.skipped).toEqual([])
   })
 
   it("…one that never comes: after the one patience the recording plays on without it, and the person is told which line", async () => {

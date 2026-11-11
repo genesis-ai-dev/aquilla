@@ -22,13 +22,24 @@ import { wavLayout } from "./tail-cut"
  * Every window is read with this much of the recording on either side of it,
  * which is never played. A decoder and a resampler need the audio around an
  * edge to make the samples at it: an MP3 frame leans on the frames before it
- * (up to 511 bytes back, and one frame of overlap: within 0.1 s at any speech
- * bitrate of 48 kbit/s and up), and a file at another rate than the audio
+ * (MP3_EDGE_FRAMES, below), and a file at another rate than the audio
  * context's is resampled with a filter a few samples wide. So where one window
  * hands over to the next, both hold the recording's own samples, and nothing
  * is heard at the join.
  */
 export const WINDOW_EDGE_SEC = 0.1
+
+/**
+ * AQU-2501 (stage 1 review, finding 4): an MP3 window's edge is counted in
+ * FRAMES as well, and is never fewer than this. A decoder settles over frames,
+ * not seconds: a frame leans on the bytes of the frames before it (its bit
+ * reservoir reaches back up to 511 bytes — up to four frames at the lowest
+ * speech bitrates), and the filter bank's overlap needs one or two more. At
+ * 8-16 kHz a frame is 36-72 ms, so a tenth of a second was under three frames,
+ * and the joins clicked every 8 s (up to 117 ms of wrong samples at 8 kHz).
+ * Four for the reservoir, two for the filter bank, two spare.
+ */
+export const MP3_EDGE_FRAMES = 8
 
 /** How much of a WAV is read to find its header: every chunk before its audio. */
 export const WAV_HEAD_BYTES = 64 * 1024
@@ -154,13 +165,14 @@ export function mp3Windows(bytes: Uint8Array): WindowCutter | null {
   offsets.push(at)
   const frames = offsets.length - 1
   const durationSec = Math.max(0, frames * spf - origin - tail) / rate
+  const edge = Math.max(MP3_EDGE_FRAMES, Math.ceil((WINDOW_EDGE_SEC * rate) / spf))
   return {
     durationSec,
     heldBytes: bytes.byteLength,
     read(k, windowSec) {
       if (k < 0 || k * windowSec >= durationSec) return null
-      const a = Math.max(0, Math.floor(((k * windowSec - WINDOW_EDGE_SEC) * rate + origin) / spf))
-      const b = Math.min(frames, Math.ceil((((k + 1) * windowSec + WINDOW_EDGE_SEC) * rate + origin) / spf))
+      const a = Math.max(0, Math.floor((k * windowSec * rate + origin) / spf) - edge)
+      const b = Math.min(frames, Math.ceil(((k + 1) * windowSec * rate + origin) / spf) + edge)
       if (b <= a) return null
       return {
         fromSec: (a * spf - origin) / rate,

@@ -6,7 +6,7 @@
 // falls in the recording, not what the arithmetic says it should.
 
 import { describe, expect, it } from "vitest"
-import { mp3Windows, pcm16Bytes, pcm16Window, toPcm16, WAV_HEAD_BYTES, WINDOW_EDGE_SEC, wavWindows } from "./memory-windows"
+import { MP3_EDGE_FRAMES, mp3Windows, pcm16Bytes, pcm16Window, toPcm16, WAV_HEAD_BYTES, WINDOW_EDGE_SEC, wavWindows } from "./memory-windows"
 import { decodeWavFixture, FIXTURE_WAV_RATE, wavFixtureBytes } from "./__fixtures__/wav-recording"
 import { buildMp3Fixture, fixtureFrameOrdinal, FIXTURE_FRAME_BYTES, FIXTURE_ID3_BYTES, FIXTURE_SAMPLES_PER_FRAME, FIXTURE_SAMPLE_RATE } from "./__fixtures__/mp3-stream"
 
@@ -83,12 +83,27 @@ describe("a long MP3, a window at a time, on its frames", () => {
       const read = c.read(k, W)!
       const clip = (await read.clip())!
       const first = fixtureFrameOrdinal(clip)
-      expect(first).toBe(Math.max(0, Math.floor(((k * W - WINDOW_EDGE_SEC) * rate) / spf)))
+      // (Stage 1 review, finding 4): the edge is counted in FRAMES — at least
+      // MP3_EDGE_FRAMES whole frames before the frame the window starts in,
+      // and never less than WINDOW_EDGE_SEC: a decoder settles over frames,
+      // and at 8-16 kHz a tenth of a second is under three of them.
+      const startFrame = Math.floor((k * W * rate) / spf)
+      const edgeFrames = Math.max(MP3_EDGE_FRAMES, Math.ceil((WINDOW_EDGE_SEC * rate) / spf))
+      expect(first).toBe(Math.max(0, startFrame - edgeFrames))
       expect(read.fromSec).toBeCloseTo((first * spf) / rate, 9)
       // Whole frames only.
       expect(clip.byteLength % FIXTURE_FRAME_BYTES).toBe(0)
-      expect(clip.byteLength / FIXTURE_FRAME_BYTES * spf / rate).toBeGreaterThanOrEqual(W + (k === 0 ? WINDOW_EDGE_SEC : 2 * WINDOW_EDGE_SEC) - spf / rate)
+      const frames = clip.byteLength / FIXTURE_FRAME_BYTES
+      expect(first + frames).toBe(Math.min(FRAMES, Math.ceil(((k + 1) * W * rate) / spf) + edgeFrames))
     }
+  })
+
+  it("at 16 kHz the edge holds eight whole frames before the window, not the three a tenth of a second is", async () => {
+    const c = mp3Windows(buildMp3Fixture(FRAMES))!
+    const read = c.read(2, W)!
+    const first = fixtureFrameOrdinal((await read.clip())!)
+    const startFrame = Math.floor((2 * W * rate) / spf)
+    expect(startFrame - first).toBeGreaterThanOrEqual(8)
   })
 
   it("keeps its bytes (it can only be cut by reading them) and counts them", () => {

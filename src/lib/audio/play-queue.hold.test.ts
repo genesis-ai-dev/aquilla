@@ -54,6 +54,8 @@ const net = vi.hoisted(() => ({
   waiting: new Map<string, () => void>(),
   /** Takes whose clip is gone from the store (a 404), by line. */
   missing: new Set<string>(),
+  /** Takes whose next download fails at once (a network blip), by line: once each. */
+  failOnce: new Set<string>(),
   /** Every download asked for: its line, and when it landed (null: not yet). */
   log: [] as { line: string; landedAt: number | null }[],
   /** How many are out at once now, and at most. */
@@ -73,9 +75,14 @@ vi.mock("./upload", async (importOriginal) => {
       net.out++
       net.maxOut = Math.max(net.maxOut, net.out)
       if (net.missing.has(line)) {
+        net.out--
         const err = new Error("audio not found (404): not found") as Error & { status: number }
         err.status = 404
         throw err
+      }
+      if (net.failOnce.delete(line)) {
+        net.out--
+        throw new Error("audio fetch failed (503): try again")
       }
       const now = performance.now()
       const held = net.never.has(line)
@@ -295,6 +302,7 @@ beforeEach(() => {
   net.never.clear()
   net.waiting.clear()
   net.missing.clear()
+  net.failOnce.clear()
   net.log = []
   net.out = 0
   net.maxOut = 0
@@ -492,6 +500,89 @@ describe("a moment not ready holds everything, and everything carries on togethe
     await run(0.05)
     expect(kind()).toBe("playing")
     expect(sourcesOf("b")[0].started!.when).toBeCloseTo(sourcesOf("bx")[0].started!.when, 9)
+  })
+})
+
+// ── What a dropped download leaves behind (stage 2 review, finding 1) ───────
+
+describe("a download aborted or failed leaves nothing behind: the next need fetches it again (AQU-2501, stage 2 review, finding 1)", () => {
+  /** Run until the run ends (or `maxSec` passes). */
+  const toEnd = async (maxSec = 60): Promise<void> => {
+    const from = ctx.currentTime
+    while (kind() !== "idle" && ctx.currentTime - from < maxSec) await run(0.05)
+  }
+  /** Every take heard from memory, from its start, and nothing given to a player. */
+  const allFromMemory = (ids: string[]): void => {
+    for (const id of ids) expect(sourcesOf(id).some((s) => s.started!.offset === 0)).toBe(true)
+    expect(FakeAudio.instances).toEqual([])
+  }
+
+  it("Play, a click on another line a tenth of a second later, then Play from the top: every line plays from memory, nothing waits out the patience, nothing is skipped", async () => {
+    net.perTakeMs = 300
+    const ids = ["a", "b", "c", "d", "e"]
+    const cells = ids.map((id) => line(id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.1)
+    seekQueueToTime(placeOf(cells, "d"))
+    await settle()
+    await toEnd()
+    expect(said.skipped).toEqual([])
+    StubSource.all = []
+    const pressed = ctx.currentTime
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await toEnd()
+    expect(said.skipped).toEqual([])
+    allFromMemory(ids)
+    // Line 1 came in as soon as its take was there, not after a held patience.
+    expect(sourcesOf("a")[0].started!.when - pressed).toBeLessThan(1)
+  })
+
+  it("Play, then Stop before the first takes land, then Play again: every line plays from memory", async () => {
+    net.perTakeMs = 2000
+    const ids = ["a", "b", "c", "d", "e"]
+    const cells = ids.map((id) => line(id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.5)
+    stopQueue()
+    await settle()
+    net.freeAt = performance.now() // the link is free again once the aborted downloads are gone
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await toEnd()
+    expect(said.skipped).toEqual([])
+    allFromMemory(ids)
+  })
+
+  it("Next while the next take is downloading: the line landed on plays from memory once its take lands, not held for the patience and skipped", async () => {
+    net.perTakeMs = 1500
+    const ids = ["a", "b", "c"]
+    const cells = ids.map((id) => line(id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (sourcesOf("a").length === 0) await run(0.05)
+    await run(0.2) // b's download is on the link now
+    skipForward()
+    await settle()
+    const pressed = ctx.currentTime
+    await toEnd()
+    expect(said.skipped).toEqual([])
+    allFromMemory(["b", "c"])
+    expect(sourcesOf("b")[0].started!.when - pressed).toBeLessThan(HOLD_PATIENCE_MS / 1000 - 1)
+  })
+
+  it("a download that fails once (a network blip) is fetched again by the next need, and its take plays from memory, never on a player", async () => {
+    net.perTakeMs = 200
+    net.failOnce.add("b")
+    const ids = ["a", "b", "c"]
+    const cells = ids.map((id) => line(id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await toEnd()
+    expect(said.skipped).toEqual([])
+    allFromMemory(ids)
   })
 })
 

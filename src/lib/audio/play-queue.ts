@@ -3204,12 +3204,21 @@ function progGateRecheck(gate: ProgGate): void {
       gate.memoryTake = undefined
       removeOverlayEntry(m.entry)
       progCueTarget(slot, m.cell, m.target, m.into, gate, false)
+    } else if (activeContext) {
+      // (Stage 2 review, finding 1): still to come — asked for again. Its load
+      // may have been aborted (the jump that opened this line aborts what was
+      // out) or have failed since: then this starts it afresh; while one is
+      // out it is that one.
+      decodeAhead(m.plan, m.cell, activeContext, slot.startSec + (slot.targetLeadSec ?? 0))
     }
   }
   if (progGate !== gate) return
   for (const n of [...gate.needs]) {
     const st = n.state()
-    if (st === "waiting") continue
+    if (st === "waiting") {
+      n.want?.() // as for the line's own take, above
+      continue
+    }
     gate.needs.splice(gate.needs.indexOf(n), 1)
     if (st === "never") {
       n.skip()
@@ -5760,7 +5769,13 @@ function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext, dueS
   const run = fetchRun.signal
   let start!: () => void
   const turn = new Promise<void>((resolve) => { start = resolve })
-  const load = turn.then(() => (run.aborted ? null : loadMemoryBytes(url, cell, ctx, run)))
+  // (Stage 2 review, finding 1): one still waiting its turn when its run is
+  // aborted is ABORTED, not "nothing to decode" — that answer refused the take
+  // for the page's life, and it played on a cold player from then on.
+  const load = turn.then(() => {
+    if (run.aborted) throw new DOMException("its run was aborted", "AbortError")
+    return loadMemoryBytes(url, cell, ctx, run)
+  })
   const entry: WholeFetch = { dueSec, load, start, started: false, landed: false }
   memoryBytesInFlight.set(url, entry)
   const done = () => {
@@ -5826,7 +5841,7 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
     getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
     ...(signal ? { signal } : {}),
     onBytes: noteArrival,
-  })
+  }).catch((e: unknown) => noteMissing(url, e))
   // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
   if (!swapped) void audioCachePut(frontier.audioId, frontier.ext, bytes)
   return bytes
@@ -5862,7 +5877,7 @@ async function loadMemoryRange(url: string, cell: CellData, ctx: PlayContext, st
     })
     return bytes.byteLength > 0 ? bytes : null
   } catch (e) {
-    if (!(e instanceof WholeFileAnswer)) throw e
+    if (!(e instanceof WholeFileAnswer)) noteMissing(url, e)
     // The whole file came back: that is its one download. It is kept on the
     // device, and every window after this one is read from there.
     servedWhole.add(url)
@@ -6099,7 +6114,18 @@ function dubHoldFor(plan: FirePlan): void {
 function dubRecheckHold(): void {
   const hold = dubHold
   if (!hold) return
-  if (hold.plans.every(dubReady)) dubEndHold(true)
+  if (hold.plans.every(dubReady)) {
+    dubEndHold(true)
+    return
+  }
+  // (Stage 2 review, finding 1): what is still to come is asked for again —
+  // a load aborted or failed since is started afresh.
+  const ctx = activeContext
+  if (!ctx) return
+  for (const p of hold.plans) {
+    const cell = ctx.cells.find((c) => c.id === p.cellId)
+    if (cell && !dubReady(p)) decodeAhead(p, cell, ctx)
+  }
 }
 
 /** The hold is over: the master plays on (`play`), or stays paused. */

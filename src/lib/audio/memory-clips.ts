@@ -105,19 +105,13 @@ function measured(durationSec: number | null): durationSec is number {
 export const MEMORY_BUDGET_COMPUTER_BYTES = 256 * 1024 * 1024
 export const MEMORY_BUDGET_HANDHELD_BYTES = 64 * 1024 * 1024
 
-/** A fetch that failed (offline, a missing clip) is tried again after this,
- *  not on every beat of the transport. A clip the browser will not decode is
- *  never tried again. */
-const RETRY_AFTER_MS = 30_000
-
-/** A read for `key` failed: tried again after RETRY_AFTER_MS — unless it was
- *  aborted (AQU-2501, stage 1 review, finding 8: Stop, a jump or a file switch
- *  abort what is out), which says nothing about the clip, and leaves it free
- *  to be asked for again at once. */
-function failedRead(key: string, e: unknown): void {
-  if ((e as { name?: unknown } | null)?.name === "AbortError") return
-  refused.set(key, Date.now() + RETRY_AFTER_MS)
-}
+// AQU-2501 (stage 2 review, finding 1): a read that was aborted (Stop, a jump,
+// a file switch, a load that ran out of patience) or that failed (offline, a
+// network blip, a clip not in the store) leaves NOTHING behind here: the next
+// need reads it again. What it says about the clip is the queue's to judge —
+// a hold waits for it by its patience; one known missing is moved past. Only
+// what the FILE is decides for good: a format the browser will not decode, a
+// recording too long to hold, a window past the end of its file.
 
 /** What one decoded clip costs: `length × channels × 4` (Float32). */
 export function bufferBytes(buffer: Pick<AudioBuffer, "length" | "numberOfChannels">): number {
@@ -152,8 +146,9 @@ interface Decoded {
 const decoded = new Map<string, Decoded>()
 let decodedBytes = 0
 const decoding = new Map<string, Promise<AudioBuffer | null>>()
-/** key → when it may be tried again (Infinity: never — the browser refused it). */
-const refused = new Map<string, number>()
+/** Keys memory will never hold, for what the file is: a format the browser
+ *  will not decode, too long to hold, a window past its file's end. */
+const refused = new Set<string>()
 
 function remember(key: string, buffer: AudioBuffer): void {
   keep(key, { buffer, bytes: bufferBytes(buffer) })
@@ -251,28 +246,26 @@ export function decodeClipAhead(
   if (have) return Promise.resolve(have)
   const running = decoding.get(key)
   if (running) return running
-  const until = refused.get(key)
-  if (until != null && Date.now() < until) return Promise.resolve(null)
+  if (refused.has(key)) return Promise.resolve(null)
   const ctx = memoryContext()
   if (!ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(null)
   if (!mayDecode(opts.durationSec)) {
-    refused.set(key, Infinity)
+    refused.add(key)
     return Promise.resolve(null)
   }
   // AQU-2471 (browser pass, Nov 9): the mixer is made now, seconds ahead of the
   // clip, not with its first sample: its peak guard needs a moment of running
   // before it guards (mixer.ts, `settleGuard`), and has it long before then.
   mixerInput()
-  const task = (async (): Promise<AudioBuffer | null> => {
+  const task: Promise<AudioBuffer | null> = (async (): Promise<AudioBuffer | null> => {
     let bytes: Uint8Array | null
     try {
       bytes = await load()
-    } catch (e) {
-      failedRead(key, e)
-      return null
+    } catch {
+      return null // aborted or failed: nothing left behind (above)
     }
     if (!bytes || !mayDecode(opts.durationSec, bytes.byteLength)) {
-      refused.set(key, Infinity)
+      refused.add(key)
       return null
     }
     try {
@@ -286,7 +279,7 @@ export function decodeClipAhead(
       // one that turns out longer than the rule allows.
       const tooLong = !measured(opts.durationSec) && buffer.duration > MEMORY_CLIP_MAX_SEC
       if (tooLong || bufferBytes(buffer) > memoryBudgetBytes() / 2) {
-        refused.set(key, Infinity)
+        refused.add(key)
         return null
       }
       remember(key, buffer)
@@ -294,12 +287,14 @@ export function decodeClipAhead(
       return buffer
     } catch {
       // The browser will not decode this format (Safari refuses some): a player can.
-      refused.set(key, Infinity)
+      refused.add(key)
       return null
-    } finally {
-      decoding.delete(key)
     }
-  })()
+    // (Stage 2 review, finding 1): however it ends — its load aborted or
+    // failed included — the task is let go, so the next ask starts afresh. It
+    // used to stay here, settled to nothing, when its load failed: every later
+    // ask got that nothing back for the rest of the page's life.
+  })().finally(() => { if (decoding.get(key) === task) decoding.delete(key) })
   decoding.set(key, task)
   return task
 }
@@ -388,8 +383,6 @@ function holdingFor(key: string, source: ClipSource): Holding | null | Promise<H
   if (holdings.has(key)) return holdings.get(key)!
   const running = holdingTasks.get(key)
   if (running) return running
-  const until = refused.get(cutKey(key))
-  if (until != null && Date.now() < until) return null
   const kind = predictHolding({ ext: source.ext, durationSec: source.durationSec, ranged: source.range != null })
   if (kind !== "windows") {
     const h: Holding | null = kind ? { kind } : null
@@ -410,9 +403,8 @@ function holdingFor(key: string, source: ClipSource): Holding | null | Promise<H
         const bytes = await source.whole()
         cutter = bytes && bytes.byteLength <= memoryBudgetBytes() / 2 ? mp3Windows(bytes) : null
       }
-    } catch (e) {
-      failedRead(cutKey(key), e)
-      return null
+    } catch {
+      return null // aborted or failed: nothing left behind, read again when next asked
     } finally {
       holdingTasks.delete(key)
     }
@@ -554,8 +546,7 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
       return null
     },
     failed(fromSec, toSec) {
-      const now = Date.now()
-      return stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec).some((s) => (refused.get(windowKey(key, s.k)) ?? -Infinity) > now)
+      return stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec).some((s) => refused.has(windowKey(key, s.k)))
     },
     want(fromSec, toSec) {
       // (Stage 1 review, finding 3): a 16-bit decode's windows are made as
@@ -597,8 +588,7 @@ function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boo
   if (decoded.has(wk)) return Promise.resolve(true)
   const running = loading.get(wk)
   if (running) return running
-  const until = refused.get(wk)
-  if (until != null && Date.now() < until) return Promise.resolve(false)
+  if (refused.has(wk)) return Promise.resolve(false)
   const read = cutter.read(k, DECODE_AHEAD_SEC)
   const ctx = memoryContext()
   if (!read || !ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(false)
@@ -606,12 +596,13 @@ function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boo
     let clip: Uint8Array | null
     try {
       clip = await read.clip()
-    } catch (e) {
-      failedRead(wk, e)
-      return false
+    } catch {
+      return false // aborted or failed: nothing left behind, read again when next asked
     }
     if (!clip) {
-      refused.set(wk, Date.now() + RETRY_AFTER_MS)
+      // Nothing there: the window is past the end of its file (a file shorter
+      // than its header says). That is the file, not the network.
+      refused.add(wk)
       return false
     }
     try {
@@ -622,7 +613,7 @@ function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boo
       touchHolding(key)
       return decoded.has(wk)
     } catch {
-      refused.set(wk, Infinity)
+      refused.add(wk)
       return false
     }
   })().finally(() => loading.delete(wk))
@@ -672,27 +663,25 @@ function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
   if (decoded.has(pk)) return Promise.resolve(true)
   const running = loading.get(pk)
   if (running) return running
-  const until = refused.get(pk)
-  if (until != null && Date.now() < until) return Promise.resolve(false)
+  if (refused.has(pk)) return Promise.resolve(false)
   const ctx = memoryContext()
   if (!ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(false)
   const task = (async (): Promise<boolean> => {
     let bytes: Uint8Array | null
     try {
       bytes = await source.whole()
-    } catch (e) {
-      failedRead(pk, e)
-      return false
+    } catch {
+      return false // aborted or failed: nothing left behind, read again when next asked
     }
     if (!bytes) {
-      refused.set(pk, Infinity)
+      refused.add(pk)
       return false
     }
     // (Stage 1 review, finding 3): judged by its own channel count BEFORE it
     // is decoded — decoding allocates the whole file as Float32, twice what
     // its 16-bit copy costs, so one that will not be kept is never decoded.
     if (measured(source.durationSec) && source.durationSec * contextRate() * channelsOf(bytes) * 2 > memoryBudgetBytes() / 2) {
-      refused.set(pk, Infinity)
+      refused.add(pk)
       holdings.set(key, null)
       return false
     }
@@ -702,7 +691,7 @@ function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
       const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
       const pcmBytes = buffer.length * buffer.numberOfChannels * 2
       if (pcmBytes > memoryBudgetBytes() / 2) {
-        refused.set(pk, Infinity)
+        refused.add(pk)
         holdings.set(key, null)
         return false
       }
@@ -710,7 +699,7 @@ function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
       keep(pk, { pcm, bytes: pcm16Bytes(pcm), onForget: () => forgetWindows(key) })
       return true
     } catch {
-      refused.set(pk, Infinity)
+      refused.add(pk)
       return false
     }
   })().finally(() => loading.delete(pk))
@@ -781,9 +770,10 @@ export function memorySound(key: string, spans: readonly SoundSpan[], fromSec: n
 }
 
 /**
- * AQU-2501 (stage 2): has what this take plays from `fromSec` failed to come —
- * its window's read failed (tried again later) or the browser would not
- * decode it? Then a hold does not wait the patience for it: it is known.
+ * AQU-2501 (stage 2): will what this take plays from `fromSec` never come —
+ * its window past the end of its file, or the browser would not decode it?
+ * Then a hold does not wait the patience for it: it is known. (A read that
+ * failed is not this: it is read again when next asked, finding 1.)
  */
 export function memoryFailedAt(key: string, spans: readonly SoundSpan[], fromSec: number): boolean {
   const h = holdings.get(key)
@@ -795,18 +785,16 @@ export function memoryFailedAt(key: string, spans: readonly SoundSpan[], fromSec
 /**
  * Can memory hold this recording, as far as is known? False once it is known
  * it cannot — the browser would not decode it, a long file in a format that
- * cannot be cut is past the budget, its load failed and is not tried again
- * yet — or when that is plain before a byte moves. The queue makes a player
- * ready ahead only for a take memory cannot hold.
+ * cannot be cut is past the budget — or when that is plain before a byte
+ * moves. A load that failed or was aborted changes nothing here (finding 1).
+ * The queue makes a player ready ahead only for a take memory cannot hold.
  */
 export function memoryMayHold(key: string, source: ClipKind): boolean {
   // A context that can neither decode nor play a buffer holds nothing.
   const ctx = peekOutputContext()
   if (!ctx || typeof ctx.decodeAudioData !== "function" || typeof ctx.createBufferSource !== "function") return false
   if (decoded.get(key)?.buffer) return true
-  const now = Date.now()
-  const out = (k: string) => (refused.get(k) ?? -Infinity) > now
-  if (out(key) || out(cutKey(key)) || out(pcmKey(key))) return false
+  if (refused.has(key) || refused.has(pcmKey(key))) return false
   if (holdings.has(key)) return holdings.get(key) != null
   return predictHolding(source) != null
 }

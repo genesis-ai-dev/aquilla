@@ -243,8 +243,11 @@ describe("Clips", () => {
     // AQU-2488 (Sam, Nov 10): one list, one clock; the track second when
     // there are several. No byte-order mark.
     const csv = manifestCsv(out.rows)
-    expect(csv.split("\n")[0]).toBe("file,track,line,character,start,end,start_seconds,end_seconds,cell_id,reference,piece,take,approved,note")
-    expect(csv.split("\n")[1]).toBe("Target_audio/ep1_hi_L0001_JHN_6_5_यीशु.wav,Target audio,1,यीशु,00:00:00.000,00:00:01.500,0,1.5,a,JHN 6:5,,Take 3,no,")
+    // AQU-2488 (fifth review, Nov 10): then the line's own times in its
+    // source, a second clock (empty here: the export adds them to the
+    // writer's rows, run.ts).
+    expect(csv.split("\n")[0]).toBe("file,track,line,character,start,end,start_seconds,end_seconds,source_start,source_end,source_start_seconds,source_end_seconds,cell_id,reference,piece,take,approved,note")
+    expect(csv.split("\n")[1]).toBe("Target_audio/ep1_hi_L0001_JHN_6_5_यीशु.wav,Target audio,1,यीशु,00:00:00.000,00:00:01.500,0,1.5,,,,,a,JHN 6:5,,Take 3,no,")
   })
 
   it("copies a recording as it was saved only when that is what plays; a trimmed MP3 is decoded and trimmed", async () => {

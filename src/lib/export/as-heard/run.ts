@@ -372,7 +372,13 @@ function everyRecordedLine(
     const track = args.tracks.find((tr) => tr.slot === slot) ?? args.tracks[0]
     out.push(base(line, track?.name ?? "", takeName(u.cellId, u.audioId), NOT_EXPORTED.unreadable))
   }
-  return { rows: out, shared }
+  // AQU-2488 (fifth review, Nov 10): each line's own times in its source,
+  // beside where it plays.
+  const rowsWithCue = out.map((r) => {
+    const cell = cellById.get(r.lineId)
+    return { ...r, sourceStartSec: cell?.startTime ?? null, sourceEndSec: cell?.endTime ?? null }
+  })
+  return { rows: rowsWithCue, shared }
 }
 
 /** AQU-2488 (review, Nov 9): recordings on a line with no place in the

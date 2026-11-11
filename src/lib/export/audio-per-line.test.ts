@@ -87,8 +87,9 @@ const base = {
 // take plays. `track` is there only when the files are in a folder per track.
 // AQU-2488 (second review, Nov 9): one row per file, the lines voiced
 // together with a file's line in its `also_lines` (and shared-lines.csv).
+// AQU-2488 (fifth review, Nov 10): and the line's own times in its source.
 const MANIFEST_HEADER =
-  "file,line,character,start,end,start_seconds,end_seconds,cell_id,reference,piece,take,approved,note,also_lines"
+  "file,line,character,start,end,start_seconds,end_seconds,source_start,source_end,source_start_seconds,source_end_seconds,cell_id,reference,piece,take,approved,note,also_lines"
 const MANIFEST_HEADER_TRACKS = MANIFEST_HEADER.replace("file,line,", "file,track,line,")
 
 async function unzip(blob: Blob) {
@@ -224,7 +225,7 @@ describe("the manifest", () => {
     })
     const { header, rows } = await (await unzip(result.blob)).manifest()
     expect(header).toBe(MANIFEST_HEADER)
-    expect(rows).toEqual(["episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,"])
+    expect(rows).toEqual(["episode_es_L0001_JESUS.wav,1,JESUS,00:01:01.500,00:01:02.500,61.5,62.5,00:01:01.500,00:01:02.500,61.5,62.5,c1,,,a-c1,no,,"])
   })
 
   // AQU-2488 (review, Nov 9): no byte-order mark, as before: a script that

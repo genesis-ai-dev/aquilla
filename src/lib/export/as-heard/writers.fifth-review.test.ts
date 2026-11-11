@@ -318,3 +318,28 @@ describe("finding 6: the WAV box ticked or not, the lists are made from the same
     ])
   })
 })
+
+describe("finding 7: every list says each line's own times in its source, beside where its take plays", () => {
+  it("following the recordings, a take that plays at 0:00 still names its cue, 0:10 to 0:12, in every export kind", async () => {
+    const cells = [withTake(timedLine("a", 10, 12), { ms: 1500 }), withTake(timedLine("b", 20, 21), { ms: 1000 })]
+    const audio = () => fakeAudio({ [rec("a")]: { sec: 1.5, level: 0.1 }, [rec("b")]: { sec: 1, level: 0.2 } })
+    const shared = { cells, settings: undefined, projectId: "p1", langCode: "en", timing: "recordings" as const, tracks: [MAIN] }
+    const lists: Record<string, string> = {}
+    const read = async (blob: Blob) => (await JSZip.loadAsync(await blob.arrayBuffer())).file("manifest.csv")!.async("string")
+    let a = audio()
+    lists["By line, box off"] = await read((await exportAudioPerLine({ ...shared, fetchBytes: a.fetchBytes, decode: a.decode })).blob)
+    a = audio()
+    lists["By line, box on"] = await read((await exportAudioPerLine({ ...shared, format: "wav", fetchBytes: a.fetchBytes, decode: a.decode })).blob)
+    a = audio()
+    lists["By character"] = await read((await exportAudioByCharacter({ ...shared, fetchBytes: a.fetchBytes, decode: a.decode })).blob)
+    for (const [kind, csv] of Object.entries(lists)) {
+      const [header, ...rows] = csv.trim().split("\n").map((r) => r.split(","))
+      const at = (name: string) => header.indexOf(name)
+      // Right after where the take plays.
+      expect(header.slice(at("end_seconds") + 1, at("end_seconds") + 5), kind).toEqual(["source_start", "source_end", "source_start_seconds", "source_end_seconds"])
+      const row = rows.find((r) => r[at("cell_id")] === "a")!
+      expect([row[at("start_seconds")], row[at("end_seconds")]], kind).toEqual(["0", "1.5"])
+      expect(row.slice(at("source_start"), at("source_end_seconds") + 1), kind).toEqual(["00:00:10.000", "00:00:12.000", "10", "12"])
+    }
+  })
+})

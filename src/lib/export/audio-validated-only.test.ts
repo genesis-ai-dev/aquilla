@@ -117,7 +117,7 @@ describe("by line — a withheld take writes no file", () => {
     const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
     const table = async (name: string) => (await zip.file(name)!.async("string")).trim().split("\n").slice(1).map((r) => r.split(","))
     // file, …, cell_id, …, approved
-    expect((await table("manifest.csv")).map((r) => [r[0], r[7], r[11]])).toEqual([["ep1_swh_L0001_Mary.wav", "v1", "yes"]])
+    expect((await table("manifest.csv")).map((r) => [r[0], r[11], r[15]])).toEqual([["ep1_swh_L0001_Mary.wav", "v1", "yes"]])
     // line, character, reason, …, cell_id
     expect((await table("not-exported.csv")).map((r) => [r[0], r[2], r[6]])).toEqual([["2", "not approved", "v2"]])
   })

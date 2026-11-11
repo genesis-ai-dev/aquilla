@@ -144,6 +144,11 @@ export interface ManifestRow {
    *  shared with other lines); in not-exported.csv, why it is in no file. */
   note: string
   lineId: string
+  /** AQU-2488 (fifth review, Nov 10): the line's own times in its source
+   *  (its subtitle's in and out), when it has them: a second clock, the one
+   *  that ties a take back to its cue. */
+  sourceStartSec?: number | null
+  sourceEndSec?: number | null
   /** AQU-2488 (second review, Nov 9): Clips only. The other lines whose
    *  sound is in this row's file (lines voiced together), by number. */
   alsoLines?: number[]
@@ -276,13 +281,17 @@ const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFi
  * take it is and whether it is approved. Real names, whatever the file names
  * had to become.
  *
- * AQU-2488 (Sam, Nov 10): ONE LIST, ONE CLOCK. `start` and `end` are where
- * the take plays, on the export's clock (the file it is in starts at 0:00),
- * as a timecode and again in seconds:
+ * AQU-2488 (Sam, Nov 10): ONE LIST. `start` and `end` are where the take
+ * plays, on the export's clock (the file it is in starts at 0:00), as a
+ * timecode and again in seconds. AQU-2488 (fifth review, Nov 10): after them,
+ * in every export, the line's own times in its source (`source_start` …, its
+ * subtitle's in and out, empty for a line with none): without them nothing in
+ * the zip ties a take back to its cue in a file that follows its recordings.
  *
  *   file, [track — when the files are in a folder per track,] line,
- *   character, start, end, start_seconds, end_seconds, cell_id, reference,
- *   piece, take, approved, note, [also_lines — Clips only]
+ *   character, start, end, start_seconds, end_seconds, source_start,
+ *   source_end, source_start_seconds, source_end_seconds, cell_id,
+ *   reference, piece, take, approved, note, [also_lines — Clips only]
  *
  * No byte-order mark. Every row names a file; a recorded line that has none
  * is in not-exported.csv instead.
@@ -291,7 +300,8 @@ export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout
   const inFiles = rows.filter((r) => r.file !== "")
   const trackColumn = layout.trackColumn ?? new Set(inFiles.map((r) => r.track)).size > 1
   const header = [
-    "file", ...(trackColumn ? ["track"] : []), "line", "character", "start", "end", "start_seconds", "end_seconds", "cell_id",
+    "file", ...(trackColumn ? ["track"] : []), "line", "character", "start", "end", "start_seconds", "end_seconds",
+    "source_start", "source_end", "source_start_seconds", "source_end_seconds", "cell_id",
     "reference", "piece", "take", "approved", "note", ...(layout.alsoLines ? ["also_lines"] : []),
   ].join(",")
   const body = inFiles.map((r) =>
@@ -304,6 +314,10 @@ export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout
       csvCell(timecode(r.endSec)),
       csvCell(seconds(r.startSec)),
       csvCell(seconds(r.endSec)),
+      csvCell(timecode(r.sourceStartSec ?? null)),
+      csvCell(timecode(r.sourceEndSec ?? null)),
+      csvCell(seconds(r.sourceStartSec)),
+      csvCell(seconds(r.sourceEndSec)),
       csvCell(r.lineId),
       csvCell(r.reference),
       csvCell(r.piece),

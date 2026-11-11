@@ -357,4 +357,14 @@ describe("a save's reach, with a hidden line on the same recording (AQU-2503)", 
     const reach = stationSaveReach({ placements: [open, on("l3", true), on("l5")], take: open, scope: "clip" })
     expect(ids(reach.targets)).toEqual(["l2"])
   })
+
+  // Second review (Nov 10), finding 7: the open take's own line hidden while
+  // the Station is open on it. It is on screen there, so it is one of the
+  // lines the person sees: Save everywhere saves on it too, and names it.
+  it("the open take's line hidden meanwhile: Save everywhere saves on it too", () => {
+    const openHidden = on("l3", true)
+    const reach = stationSaveReach({ placements: [on("l2"), openHidden, on("l5")], take: openHidden, scope: "all" })
+    expect(ids(reach.targets)).toEqual(["l2", "l3", "l5"])
+    expect(ids(reach.shown)).toEqual(["l2", "l3", "l5"])
+  })
 })

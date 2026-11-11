@@ -149,6 +149,14 @@ export function approvalState(att: StationTake["att"], needed: number): { approv
 }
 
 /** The kinds of change a version holds, each once, in the order they happened. */
+/** The placements the person sees, named and counted: every one whose line
+ *  is not hidden, and the open take's own, which is on screen here even when
+ *  its line was hidden while the Station was open on it (second review,
+ *  Nov 10, finding 7). */
+export function seenPlacements(placements: readonly StationTake[], take: StationTake): StationTake[] {
+  return placements.filter((p) => !p.hidden || p.cell.id === take.cell.id)
+}
+
 /**
  * AQU-2503 (Sam's call, review Nov 10, finding 11): which placements a save
  * reaches (`targets`) and which are named to the person (`shown`). A save
@@ -164,8 +172,8 @@ export function stationSaveReach(args: {
   scope: SaveHow["scope"]
 }): { targets: StationTake[]; shown: StationTake[] } {
   const { placements, take, scope } = args
-  const seen = placements.filter((p) => !p.hidden)
-  const hidden = placements.filter((p) => p.hidden && p.cell.id !== take.cell.id)
+  const seen = seenPlacements(placements, take)
+  const hidden = placements.filter((p) => !seen.includes(p))
   const everywhere = scope === "all" && seen.length > 1
   const shown = everywhere ? seen.map((p) => (p.cell.id === take.cell.id ? take : p)) : [take]
   const reachesAllSeen = everywhere || seen.length <= 1
@@ -212,7 +220,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   // AQU-2503 (finding 11): the places named and counted are the ones the
   // person can see; a hidden line on the same recording only follows.
   const allPlaces = host.placementsOf(take.fileId, take.att.url)
-  const places = allPlaces.filter((p) => !p.hidden)
+  const places = seenPlacements(allPlaces, take)
   const placeLines = places.length > 1 ? places.map((p) => host.lineName(p.cell.id)) : [line]
 
   // Item 2 / slice 9: the ⋯ menu's Remove noise and Change the voice, each

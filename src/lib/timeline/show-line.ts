@@ -37,8 +37,9 @@
 //         is closed by as much instead.
 //       · It cuts nothing: where it would cut a line's original (its part of
 //         an imported recording) — the next line's, or the returning line's,
-//         which no room leaves unheard — it is not offered, and the window
-//         offers "Make room for it" alone.
+//         which no room leaves unheard — it is not offered.
+//   - Only "Make room for it" left: no window (question 33 (a)). The line
+//     comes back with its room, as Undo of a Hide brings it back.
 //
 // FOLLOWING THE SOURCE (the line's subtitle span):
 //   - No window when nothing else on its row overlaps its span by 0.2 s or
@@ -137,7 +138,7 @@ export interface ShowChoice {
 
 export type ShowLinePlan =
   /** Show it; nothing to ask. */
-  | { kind: "show"; why: "notLaidOut" | "last" | "noMove" | "free" | "noneAllowed" }
+  | { kind: "show"; why: "notLaidOut" | "last" | "noMove" | "withRoom" | "free" | "noneAllowed" }
   /** Ask. The first choice is the default. */
   | {
       kind: "choose"
@@ -487,7 +488,13 @@ function planFollowingRecordings(input: ShowLineInput): ShowLinePlan {
       consequence: moved.cellIds.length > 0 ? { kind: "moves", ...moved } : { kind: "over", cellId: next.cellId },
     }
   }
-  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: withoutRoom ? [makeRoom, withoutRoom] : [makeRoom] }
+  // Question 33 (a), Sam's pick (Nov 10): a window only when there is a real
+  // choice. With "Make room for it" alone, the line simply comes back with its
+  // room — as Undo of a Hide brings it back — and Undo takes it away again.
+  // (On a file with an imported recording that is every Show: "without room"
+  // would leave the returning line's original unheard.)
+  if (!withoutRoom) return { kind: "show", why: "withRoom" }
+  return { kind: "choose", timing: "audioFirst", reason: { kind: "closedUp" }, recorded, choices: [makeRoom, withoutRoom] }
 }
 
 /**

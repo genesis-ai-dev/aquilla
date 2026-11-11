@@ -536,21 +536,23 @@ describe("the consequence is what you hear (review, finding 8)", () => {
 describe("without room when the next line has no take (review, finding 4)", () => {
   const ids = (plan: ShowLinePlan) => (plan.kind === "choose" ? plan.choices.map((c) => c.id) : plan.kind)
 
-  it("a next line with an original of its own: only Make room for it", () => {
+  // Question 33 (a), Sam's pick: with "Make room for it" the only way, there is
+  // no window — the line comes back with its room, as Undo of a Hide does.
+  it("a next line with an original of its own: only Make room for it, so no window", () => {
     const SRC = "audio-f1-1690000000-shared.mp3"
     const l4 = { ...bookLine("l4", []), attachments: { [SRC]: { type: "audio", url: "frontier-audio://src" } }, medium: "media", startTime: 0, endTime: 4 } as unknown as CellData
     // A file of media lines (an imported recording), each with its section.
     const media = (c: CellData, s: number) => ({ ...c, medium: "media", startTime: s, endTime: s + 4, attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } } }) as unknown as CellData
     const lines = drawn().map((c, i) => (c.id === "l4" ? { ...l4, startTime: 12, endTime: 16 } as CellData : media(c, i * 4)))
-    expect(ids(fr(lines))).toEqual(["makeRoom"])
+    expect(fr(lines)).toEqual({ kind: "show", why: "withRoom" })
   })
 
-  it("a next line with music on it: only Make room for it", () => {
-    expect(ids(fr(drawn([{ ms: 4_000 }], [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }])))).toEqual(["makeRoom"])
+  it("a next line with music on it: only Make room for it, so no window", () => {
+    expect(fr(drawn([{ ms: 4_000 }], [{ ms: 2_000, targetOffsetMs: 0, slot: MUSIC }]))).toEqual({ kind: "show", why: "withRoom" })
   })
 
-  it("a returning line longer than the next line's room: only Make room for it", () => {
-    expect(ids(fr(drawn([{ ms: 9_000 }], [])))).toEqual(["makeRoom"])
+  it("a returning line longer than the next line's room: only Make room for it, so no window", () => {
+    expect(fr(drawn([{ ms: 9_000 }], []))).toEqual({ kind: "show", why: "withRoom" })
   })
 
   it("a next line with nothing heard, and room enough: offered, and nothing after it moves", () => {
@@ -576,7 +578,7 @@ describe("without room never cuts an original (second review, finding 6)", () =>
     attachments: { ...c.attachments, [SRC]: { type: "audio", url: "frontier-audio://src" } },
   }) as unknown as CellData)
 
-  it("the returning line has its original and a take: only Make room for it", () => {
+  it("the returning line has its original and a take: only Make room for it, so no window", () => {
     const lines = withOriginals(drawn())
     // What without room would do: line 3's original is left no time at all.
     const pulled = lines.map((c) => (c.id === "l4"
@@ -584,11 +586,11 @@ describe("without room never cuts an original (second review, finding 6)", () =>
       : c.id === "l3" ? { ...c, hidden: false } : c) as CellData)
     const l3 = layOutProgramme(pulled, TRACKS).programme.byCellId.get("l3")!
     expect(l3.sourceWindow!.end - l3.sourceWindow!.start).toBe(0)
-    expect(ids(fr(lines))).toEqual(["makeRoom"])
+    expect(fr(lines)).toEqual({ kind: "show", why: "withRoom" })
   })
 
-  it("the returning line has its original and no take: only Make room for it", () => {
-    expect(ids(fr(withOriginals(drawn([]))))).toEqual(["makeRoom"])
+  it("the returning line has its original and no take: only Make room for it, so no window", () => {
+    expect(fr(withOriginals(drawn([])))).toEqual({ kind: "show", why: "withRoom" })
   })
 
   it("with no originals (a book, a subtitle file), both are offered, as drawn", () => {

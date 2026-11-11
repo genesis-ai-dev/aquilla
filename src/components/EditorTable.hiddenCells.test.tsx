@@ -312,6 +312,37 @@ describe("EditorTable — a revealed parked row", () => {
     expect(onSetCellHidden).toHaveBeenCalledWith("cue-a", false)
   })
 
+  // AQU-2503 (browser pass, Nov 10, 8b and 8c): following the source, "Show
+  // cell" during Play sent Play back to the line. The menu's click reached the
+  // row, and a click on the row is the path that selects the line and cues the
+  // playhead there (`onMediaRowActivate`; the timeline's activate request).
+  // Showing or hiding a line from its menu is not a click on the row, playing
+  // or stopped, so it never selects the line nor moves the playhead.
+  it("Show cell and Hide cell from the menu are not a click on the row: the line is neither selected nor cued", async () => {
+    const onSetCellHidden = vi.fn()
+    const onMediaRowActivate = vi.fn()
+    const store = makeStore({ hidden: true, showHidden: true })
+    renderTable({ cellStore: store }, { onSetCellHidden, onMediaRowActivate })
+    await screen.findByText("First cue")
+
+    openMenu("cue-a")
+    fireEvent.click(await hiddenEntry())
+    expect(onSetCellHidden).toHaveBeenCalledWith("cue-a", false)
+    expect(onMediaRowActivate).not.toHaveBeenCalled()
+
+    store.applyOptimisticCellHidden("cue-a", false)
+    openMenu("cue-a")
+    const hide = await hiddenEntry()
+    expect(hide.textContent).toContain("Hide cell")
+    fireEvent.click(hide)
+    expect(onSetCellHidden).toHaveBeenLastCalledWith("cue-a", true)
+    expect(onMediaRowActivate).not.toHaveBeenCalled()
+
+    // A plain click on the row still points the timeline at its line.
+    fireEvent.click(gridEl("cue-a"))
+    expect(onMediaRowActivate).toHaveBeenCalledWith("cue-a")
+  })
+
   it("does not render at all while the reveal is off — and so carries no badge", async () => {
     renderTable(
       { cellStore: makeStore({ hidden: true, showHidden: false }) },

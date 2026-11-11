@@ -4277,7 +4277,13 @@ function CellSourceMenu({
             </button>
           }
         />
-        <DropdownMenuContent align="end" className="min-w-[13rem]">
+        {/* AQU-2503 (browser pass, Nov 10, 8b and 8c): the menu is drawn in a
+            portal, so a click on an entry still bubbles to the row it was
+            opened from, and a click on the row selects its line and cues the
+            playhead there. "Show cell" brought its line back selected, and
+            during Play sent Play back to it. An entry is not a click on the
+            row, as the trigger above already says for itself. */}
+        <DropdownMenuContent align="end" className="min-w-[13rem]" onClick={(e) => e.stopPropagation()}>
           {(onToggleSourceEdit || sourceEditDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-edit-source"

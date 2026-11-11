@@ -1573,3 +1573,44 @@ describe("review 2, finding 11: a tab in the background, its timers held to once
     expect(getQueueState().kind).toBe("idle")
   })
 })
+
+describe("review 2, finding 6: on a slow connection a take not on the device is downloaded once, and its line has a player made ready a line ahead (AQU-2501)", () => {
+  it("the next take's whole-file download outlasts the line before: its player streams it in good time, the download is dropped, and the take comes in on its moment", async () => {
+    const { fetchCellAudio, getCellAudioStreamUrl } = await import("./upload")
+    /** Each whole-file download: which line, and whether it finished or was dropped. */
+    const downloads: { line: string; done: boolean; dropped: boolean }[] = []
+    vi.mocked(fetchCellAudio).mockImplementation(async (args: { audioId: string; signal?: AbortSignal }) => {
+      const d = { line: lineOf(args.audioId + "."), done: false, dropped: false }
+      downloads.push(d)
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, 3000) // a phone hotspot: 3 s for the whole file
+        args.signal?.addEventListener("abort", () => {
+          clearTimeout(t)
+          d.dropped = true
+          reject(new DOMException("dropped", "AbortError"))
+        })
+      })
+      d.done = true
+      return new TextEncoder().encode(args.audioId)
+    })
+    vi.mocked(getCellAudioStreamUrl).mockClear()
+    try {
+      startQueue(ctxFor(["m1", "m2", "m3"].map((id) => bookLine(id, 2))), 0)
+      await settle()
+      await run(1.5)
+      const streamed = (line: string) => vi.mocked(getCellAudioStreamUrl).mock.calls.filter(([a]) => lineOf((a as { audioId: string }).audioId + ".") === line).length
+      // Half a second before line 2: its player is made ready, streaming.
+      expect(FakeAudio.instances.filter((a) => a.src.includes("stream.test/audio-m2-"))).toHaveLength(1)
+      await run(3)
+      // One download of line 2's take: its stream. The whole-file one was dropped.
+      expect(streamed("m2")).toBe(1)
+      expect(downloads.filter((d) => d.line === "m2" && d.done)).toEqual([])
+      // …and line 2 came in on its moment, on that player.
+      const m2 = FakeAudio.starts.filter((x) => x.line === "m2")
+      expect(m2).toHaveLength(1)
+      expect(Math.abs(m2[0].heardAt - zeroAt() - 2)).toBeLessThanOrEqual(0.06)
+    } finally {
+      vi.mocked(fetchCellAudio).mockImplementation(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId))
+    }
+  })
+})

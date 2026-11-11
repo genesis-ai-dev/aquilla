@@ -223,6 +223,8 @@ export interface FetchCellAudioArgs {
   audioId: string
   ext: string
   getSyncToken: SyncTokenForFile
+  /** AQU-2501 (review 2, Nov 9): lets the caller drop a download it no longer needs. */
+  signal?: AbortSignal
 }
 
 export interface DeleteCellAudioArgs {
@@ -270,12 +272,13 @@ export async function getCellAudioStreamUrl(args: FetchCellAudioArgs): Promise<s
 /** Fetch an uploaded audio blob back from sync-worker. Returns the raw
  *  bytes; the caller wraps them in a Blob for the <audio> element. */
 export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
-  const { projectId, fileId, audioId, ext, getSyncToken } = args
+  const { projectId, fileId, audioId, ext, getSyncToken, signal } = args
   const token = await getSyncToken(projectId, fileId)
   if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
 
   const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
     headers: { Authorization: `Bearer ${token}` },
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok) {
     const text = await res.text().catch(() => "")

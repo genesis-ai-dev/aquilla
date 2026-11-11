@@ -1111,7 +1111,7 @@ async function resolveAudioSrc(
   fileId: string,
   session: FrontierSession,
   cell?: CellData,
-  opts?: { madeReady?: boolean },
+  opts?: { madeReady?: boolean; waitMs?: number },
 ): Promise<ResolvedAudioSrc> {
   const parsed = parseFrontierAudioUrl(attachmentUrl)
   if (!parsed) {
@@ -1123,8 +1123,20 @@ async function resolveAudioSrc(
   // turn for a clip being downloaded whole for memory takes those very bytes
   // when they arrive, rather than streaming the clip a second time. (A clip
   // due NOW never waits for that download: it streams, as it always did.)
+  // (Review 2, Nov 9, finding 6): …but only while that download can land in
+  // time (`waitMs`): on a slow connection the player streams instead, a
+  // line ahead as before, and the download — which nothing needs then — is
+  // dropped, so the take is still downloaded once.
   const inFlight = opts?.madeReady ? memoryBytesInFlight.get(attachmentUrl) : undefined
-  const shared = inFlight ? await inFlight.catch(() => null) : null
+  let shared: Uint8Array | null = null
+  if (inFlight) {
+    const waitMs = opts?.waitMs ?? Infinity
+    const late = Number.isFinite(waitMs) ? new Promise<"late">((r) => setTimeout(() => r("late"), Math.max(0, waitMs))) : null
+    const bytes = inFlight.load.catch(() => null)
+    const got = await (late ? Promise.race([bytes, late]) : bytes)
+    if (got === "late") dropMemoryDownload(attachmentUrl)
+    else shared = got
+  }
   const { frontier, swapped } = await playbackFrontier(parsed, projectId, fileId, session, cell)
   const cached = shared ?? (await audioCacheGet(frontier.audioId, frontier.ext))
   if (cached) {
@@ -5353,7 +5365,7 @@ function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext): void {
  * ready for the same clip (`resolveAudioSrc`'s `madeReady`), so a take not on
  * the device is downloaded once, not once for memory and again as a stream.
  */
-const memoryBytesInFlight = new Map<string, Promise<Uint8Array | null>>()
+const memoryBytesInFlight = new Map<string, { load: Promise<Uint8Array | null>; drop: AbortController; landed: boolean }>()
 
 /** How long a landed download stays shared: the player made ready for the
  *  next take is made within a line of its decode, and the device cache's own
@@ -5364,18 +5376,37 @@ const MEMORY_BYTES_SHARED_MS = 30_000
  *  little after it lands). */
 function loadMemoryBytesOnce(url: string, cell: CellData, ctx: PlayContext): Promise<Uint8Array | null> {
   const had = memoryBytesInFlight.get(url)
-  if (had) return had
-  const load = loadMemoryBytes(url, cell, ctx)
-  memoryBytesInFlight.set(url, load)
-  const forget = () => { if (memoryBytesInFlight.get(url) === load) memoryBytesInFlight.delete(url) }
-  load.then(() => { setTimeout(forget, MEMORY_BYTES_SHARED_MS) }, forget)
+  if (had) return had.load
+  const drop = new AbortController()
+  const load = loadMemoryBytes(url, cell, ctx, drop.signal)
+  const entry = { load, drop, landed: false }
+  memoryBytesInFlight.set(url, entry)
+  const forget = () => { if (memoryBytesInFlight.get(url) === entry) memoryBytesInFlight.delete(url) }
+  load.then(() => {
+    entry.landed = true
+    setTimeout(forget, MEMORY_BYTES_SHARED_MS)
+  }, forget)
   return load
+}
+
+/**
+ * AQU-2501 (review 2, Nov 9), finding 6: the player made ready for this clip
+ * streams it after all (its whole-file download would not land in time), so
+ * that download is dropped: the clip is downloaded once, as its stream, and
+ * plays on that player. Its decode for memory fails with it, and is not tried
+ * again for a while (memory-clips' retry): the player has it.
+ */
+function dropMemoryDownload(url: string): void {
+  const had = memoryBytesInFlight.get(url)
+  if (!had || had.landed) return
+  memoryBytesInFlight.delete(url)
+  had.drop.abort()
 }
 
 /** The bytes a clip plays from: the device's cache, or a full download
  *  written through to it — the ladder resolveAudioSrc climbs, without the
  *  stream (a buffer needs every byte). */
-async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext): Promise<Uint8Array | null> {
+async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, signal?: AbortSignal): Promise<Uint8Array | null> {
   const parsed = parseFrontierAudioUrl(url)
   if (!parsed) return null
   if (!ctx.session.jwt) throw new Error("Sign in to play audio")
@@ -5388,6 +5419,7 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext): P
     audioId: frontier.audioId,
     ext: frontier.ext,
     getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
+    ...(signal ? { signal } : {}),
   })
   // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
   if (!swapped) void audioCachePut(frontier.audioId, frontier.ext, bytes)
@@ -6135,6 +6167,12 @@ interface ProgPrefetch {
 }
 
 let progPrefetch: ProgPrefetch | null = null
+
+/** AQU-2501 (review 2, Nov 9), finding 6: how long before its line the player
+ *  made ready for the next take stops waiting for that take's whole-file
+ *  download and streams it instead — what a stream needs to be playable
+ *  over a phone hotspot (its first bytes, then enough to start). */
+const PROG_READY_STREAM_LEAD_SEC = 1.5
 /**
  * AQU-2471 (browser pass, Nov 9): the next line's take was due a made-ready
  * player and did not get one, because every player the ceiling allows was in
@@ -6223,12 +6261,18 @@ function progPrefetchNext(): void {
   }
   progPrefetch = stash
   const preSeekSec = slot.targetWindow?.start ?? 0
+  // (Review 2, Nov 9, finding 6): the whole-file download it may share is
+  // waited for only until PROG_READY_STREAM_LEAD_SEC before the line playing
+  // ends; past that it streams, in good time for its line.
+  const playing = progCurrentSlot()
+  const leftSec = playing ? (playing.startSec + playing.slotLenSec - progress.currentTime) / (progress.rate || 1) : 0
+  const waitMs = Math.max(0, leftSec - PROG_READY_STREAM_LEAD_SEC) * 1000
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
       resolved = slot.targetPieces
         ? await resolveJoinedSrc(target.url, slot.targetPieces, ctx.projectId, cell.fileId, ctx.session)
-        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true })
+        : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell, { madeReady: true, waitMs })
     } catch {
       if (progPrefetch === stash) progPrefetch = null
       return

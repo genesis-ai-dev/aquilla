@@ -33,7 +33,7 @@ describe("a long WAV, a window at a time", () => {
       expect(read.fromSec).toBeCloseTo(Math.max(0, k * W - WINDOW_EDGE_SEC), 4)
       // …and it reaches the window's end and an edge more (or the recording's).
       const last = decoded.frameAt(decoded.length - 1) + 1
-      expect(last).toBe(Math.min(SEC * FIXTURE_WAV_RATE, Math.ceil(((k + 1) * W + WINDOW_EDGE_SEC) * FIXTURE_WAV_RATE)))
+      expect(last).toBe(Math.min(SEC * FIXTURE_WAV_RATE, (k + 1) * W * FIXTURE_WAV_RATE + Math.round(WINDOW_EDGE_SEC * FIXTURE_WAV_RATE)))
     }
   })
 
@@ -78,6 +78,22 @@ describe("a long WAV, a window at a time", () => {
       dv.setUint16(20, format, true)
       dv.setUint16(32, blockAlign, true)
       expect(wavWindows(head, SEC, range)).toBeNull()
+    }
+  })
+
+  it("at 44.1 and 96 kHz every window starts a whole number of the audio clock's samples before its join", () => {
+    // (Stage 1 review, finding 9): a float floored, so a quarter of the joins
+    // fell between two samples of the 48 kHz clock.
+    for (const rate of [44100, 96000, 22050]) {
+      const head = wavFixtureBytes("rec", 7200, 0, WAV_HEAD_BYTES)!
+      const dv = new DataView(head.buffer, head.byteOffset)
+      dv.setUint32(24, rate, true)
+      dv.setUint32(28, rate * 4, true)
+      const c = wavWindows(head, null, range)!
+      for (let k = 1; k * W < c.durationSec; k++) {
+        const into = (k * W - c.read(k, W)!.fromSec) * 48000
+        expect(Math.abs(into - Math.round(into))).toBeLessThan(1e-6)
+      }
     }
   })
 

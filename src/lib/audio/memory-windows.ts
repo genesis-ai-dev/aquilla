@@ -96,8 +96,11 @@ export function wavWindows(
     heldBytes: header.byteLength,
     read(k, windowSec) {
       if (k < 0 || k * windowSec >= durationSec) return null
-      const s0 = Math.max(0, Math.floor((k * windowSec - WINDOW_EDGE_SEC) * rate))
-      const s1 = Math.min(frames, Math.ceil(((k + 1) * windowSec + WINDOW_EDGE_SEC) * rate))
+      // (Stage 1 review, finding 9): whole frames, from integers — a float
+      // floored put a quarter of the joins between two samples of the clock.
+      const edge = Math.round(WINDOW_EDGE_SEC * rate)
+      const s0 = Math.max(0, Math.round(k * windowSec * rate) - edge)
+      const s1 = Math.min(frames, Math.round((k + 1) * windowSec * rate) + edge)
       if (s1 <= s0) return null
       return {
         fromSec: s0 / rate,

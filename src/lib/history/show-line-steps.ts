@@ -164,6 +164,9 @@ export interface ShowStepData {
 }
 
 export interface ShowLineStepContext {
+  /** Whether this person may show and hide lines here now (the role check
+   *  `changeVisibility` makes). */
+  mayChange(): boolean
   /** Whether the line is hidden now; null when it is gone. */
   readHidden(cellId: string): boolean | null
   /** A line's span as Undo compares it (ms); null when gone or untimed. */
@@ -322,6 +325,13 @@ export function showLineStepHandlers(ctx: ShowLineStepContext): Record<string, S
         const hidden = ctx.readHidden(d.cellId)
         if (hidden == null) return GONE
         if (hidden || !partsAt(ctx, d, "after")) return CHANGED
+        // The role before anything is written (fourth review, finding 3): the
+        // writes below come before the hide, so someone who may no longer
+        // hide lines is told so by the hide itself, and nothing has moved.
+        if (!ctx.mayChange()) {
+          await ctx.setHidden(d.cellId, true)
+          return REFUSED
+        }
         // Written before the hide, which plans its reset from where they are.
         await writeParts(ctx, d, "before")
         const hid = await ctx.setHidden(d.cellId, true, { putBack: () => writeParts(ctx, d, "after", "before") })

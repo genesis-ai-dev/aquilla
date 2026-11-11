@@ -15810,6 +15810,7 @@ export function ProjectWorkspace() {
     return { ok, heals }
   }
   const showLineStepContext = (): ShowLineStepContext => ({
+    mayChange: () => mayParkCellsInProject,
     readHidden: (id) => {
       const cell = getActiveCell(id)
       return cell ? Boolean(cell.hidden) : null

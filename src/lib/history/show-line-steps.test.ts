@@ -95,6 +95,7 @@ const setHidden = async (cellId: string, hidden: boolean, writtenWith?: WrittenW
 }
 
 const ctx = (): ShowLineStepContext => ({
+  mayChange: () => world.mayChange,
   readHidden: (cellId) => world.hidden.get(cellId) ?? null,
   readTiming: (cellId) => world.timing.get(cellId) ?? null,
   readRoom: (cellId) => (world.hidden.has(cellId) ? (world.rooms.get(cellId) ?? null) : undefined),
@@ -443,5 +444,52 @@ describe("a Show or a Hide happens whole or changes nothing (third review)", () 
     const r = await redoLast()
     expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
     expect(world.said).toEqual(["forbidden show"])
+  })
+})
+
+// Fourth review (Nov 10), finding 3: the role check comes before any write, on
+// every path — the first Show (above), Undo and Redo. Someone whose role was
+// lowered during the session changes nothing, and is told once.
+describe("someone who may no longer show or hide lines changes nothing, on every path", () => {
+  beforeEach(async () => {
+    await showLineWithWrites(ctx(), { cellId: "l3", writes: withoutRoomTake, fileId: "f1" })
+  })
+
+  it("Undo of Bring it back without room: the next line is not moved back, the line stays shown", async () => {
+    world.mayChange = false
+    world.log = []
+    const r = await undoLast()
+    expect(world.log).toEqual([])
+    expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(-4000)
+    expect(world.hidden.get("l3")).toBe(false)
+    expect(world.said).toEqual(["forbidden hide"])
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
+  })
+
+  it("Redo of it: the next line is not pulled back, the line stays hidden", async () => {
+    await undoLast()
+    world.mayChange = false
+    world.log = []
+    const r = await redoLast()
+    expect(world.log).toEqual([])
+    expect(world.places.get(key("l4", "t4"))).toEqual({ targetOffsetMs: null, recordingsOffsetMs: null })
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(world.said).toEqual(["forbidden show"])
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
+  })
+
+  it("Undo of a Hide that put the next line back: the next line is not moved, the line stays hidden", async () => {
+    lineIs("l3", false)
+    world.places.set(key("l4", "t4"), { targetOffsetMs: null, recordingsOffsetMs: -1500 })
+    world.resets.set("l3", [l4Reset])
+    await setHidden("l3", true)
+    recordStep<RowHiddenData>({ kind: "row.hidden", data: { cellId: "l3", hidden: true, heals: [l4Reset] }, labelKey: "editor.history.stepHideRow" })
+    world.mayChange = false
+    world.log = []
+    const r = await undoLast()
+    expect(world.log).toEqual([])
+    expect(world.places.get(key("l4", "t4"))?.recordingsOffsetMs).toBe(0)
+    expect(world.hidden.get("l3")).toBe(true)
+    expect(r?.outcome).toEqual({ kind: "skipped", reason: "notAllowed", reported: true })
   })
 })

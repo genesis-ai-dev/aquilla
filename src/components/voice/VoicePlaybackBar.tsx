@@ -17,7 +17,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  getQueueState, hasAnyPlayableAudio, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  hasAnyPlayableAudio, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
   setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
@@ -191,26 +191,9 @@ export function VoicePlaybackBar({
 
   // Keep the running queue's snapshot fresh so a mid-playback generate is heard
   // on the next advance.
-  //
-  // Review (Nov 10), finding 1: …including when the line playing has just
-  // LEFT these lines (hidden, or removed by someone else). The transport reads
-  // "idle" the moment the queue's line is not among them, so these lines never
-  // reached the queue and it played the line on to its end, while this bar
-  // said nothing was playing and Space started again from the top. A queue
-  // that was this file's on the last render, still running, is handed them —
-  // never another file's (a switch brings another file's lines, and the queue
-  // there is not ours).
-  const ourQueueFileRef = useRef<string | null>(null)
   useEffect(() => {
-    const ours = transport.source === "queue" && transport.kind !== "idle"
-    const wasOurs = ourQueueFileRef.current != null && ourQueueFileRef.current === fileId
-    const q = getQueueState()
-    const stillRunning = q.kind === "playing" || q.kind === "paused" || q.kind === "loading"
-    // (The transport stops naming the queue as its source with it, so only
-    // the queue's own state says it still runs.)
-    if (ours || (wasOurs && stillRunning)) updateQueueCells(cells)
-    ourQueueFileRef.current = ours ? fileId : wasOurs && stillRunning ? fileId : null
-  }, [cells, transport.source, transport.kind, fileId])
+    if (transport.source === "queue" && transport.kind !== "idle") updateQueueCells(cells)
+  }, [cells, transport.source, transport.kind])
 
   const isPlaying = transport.playing
   const isLoading = transport.kind === "loading" || !audioLoaded

@@ -1,13 +1,15 @@
 // Review (Nov 10), finding 1: a line hidden while it plays stops at once and
 // Play moves on — through the REAL bottom strip, its real transport hook and
-// the real queue, as the app runs them. Before, the strip handed the queue new
-// lines only while the queue's line was among them, so a hidden playing line
-// played on to its end, the strip said nothing was playing, and Space started
-// again from the top.
+// the real queue, as the app runs them. Before, a hidden playing line played
+// on to its end, the strip said nothing was playing, and Space started again
+// from the top.
 //
 // The app's path when a line is hidden: the workspace hands the strip the
-// lines without it, and publishes which lines are hidden (setQueueHiddenLines,
-// pinned in ProjectWorkspace.hiddenLines.test.ts) — here in both orders.
+// lines without it, and publishes which lines are hidden (setQueueHiddenLines)
+// — here in both orders. The published list is what moves the queue on: the
+// strip hands the queue no lines while the line playing is not among them, so
+// a list that lacks it for any other reason (a removal, another chapter) never
+// moves the queue (second review, findings 1 and 2).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -32,6 +34,7 @@ vi.mock("@/hooks/useFileAudioAttachments", async (importActual) => {
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
 import { getQueueState, setQueueHiddenLines, setQueueTimingMode, stopQueue, setQueueAudibility } from "@/lib/audio/play-queue"
+import { resolveTimelineChapter, scopeCells } from "@/lib/timeline/sequence-timeline"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -192,21 +195,57 @@ describe.each([
     expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "v3" })
   })
 
-  // The strip hands the queue its new lines even when the line playing is no
-  // longer among them — so a line removed by someone else while it plays is
-  // moved on from too, following the recordings (the queue's own rule for a
-  // line that left its programme).
-  it("following the recordings, a line removed while it plays: the strip hands the queue the lines, and Play moves on", async () => {
+  // Second review (Nov 10), finding 1: the strip hands the queue no lines while
+  // the line playing is not among them. Handed [s1, s3, s4], the queue kept its
+  // old place number and counted on from it in the new list, so s3 was never
+  // heard and the strip named s4. The queue keeps its own list instead.
+  it("following the source with a recording, a line removed while it plays: the line after it is the next one heard", async () => {
+    const s1 = line("s1", 0, 5, { source: true }), s2 = line("s2", 5, 10, { source: true })
+    const s3 = line("s3", 10, 15, { source: true }), s4 = line("s4", 15, 20, { source: true })
+    const { rerender } = render(bar([s1, s2, s3, s4]))
+    await settle()
+    fireEvent.click(screen.getByLabelText("Play all"))
+    await settle()
+    const clip = FakeAudio.instances.find((a) => a.src === CLIP)!
+    clip.tick(5.01)
+    await settle()
+    clip.tick(6)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
+
+    act(() => rerender(bar([s1, s3, s4])))
+    await settle()
+    clip.tick(10.01)
+    await settle()
+    clip.tick(11)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s3" })
+    expect(sounding("s3")).toHaveLength(1)
+  })
+
+  // Second review (Nov 10), finding 2: in a book, the workspace shows the
+  // chapter playback is on only while its verse is one of the file's lines;
+  // once that verse is hidden it shows the chapter the Text table is on
+  // (`resolveTimelineChapter`). Handed that other chapter's lines, the queue
+  // started at the same position there. It goes on in its own chapter.
+  it.each([false, true])("in a book, the verse playing hidden while the Text table is on another chapter: Play goes on in its own chapter (hidden set first: %s)", async (hiddenFirst) => {
     setQueueTimingMode("audioFirst")
-    const v1 = line("v1", 0, 4), v2 = line("v2", 4, 8), v3 = line("v3", 8, 12)
-    const { rerender } = render(bar([v1, v2, v3], true))
+    const verses = ["v1", "v2", "v3", "w1", "w2", "w3"].map((id, i) => line(id, i * 4, i * 4 + 4))
+    const chapters = [{ key: "A", cellIds: ["v1", "v2", "v3"] }, { key: "B", cellIds: ["w1", "w2", "w3"] }]
+    // What the workspace hands the strip; the table has been scrolled to B.
+    const shown = (lines: CellData[], queueCellId: string | null) =>
+      scopeCells(lines, resolveTimelineChapter({ chapters, chosenKey: "B", queueCellId }))
+    const { rerender } = render(bar(shown(verses, "v1"), true))
     await settle()
     fireEvent.click(screen.getByLabelText("Play all"))
     await settle()
     takePlayers("v1")[0]!.tick(2)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-    act(() => rerender(bar([v1, v3], true)))
+
+    const rest = verses.filter((c) => c.id !== "v2")
+    expect(shown(rest, null).map((c) => c.id)).toEqual(["w1", "w2", "w3"])
+    hide(rerender, shown(rest, null), "v2", hiddenFirst, true)
     await settle()
     expect(sounding("v2")).toHaveLength(0)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v3" })

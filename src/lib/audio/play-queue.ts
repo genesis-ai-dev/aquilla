@@ -6815,10 +6815,6 @@ export function updateQueueCells(cells: CellData[]): void {
       // merged / timing zeroed). A dangling numeric index mapped the clock
       // through the WRONG verse (or none — a dead-end stuck in "playing").
       // Re-enter cleanly at the nearest surviving verse, or finish.
-      // Review (Nov 10), finding 1: …and the take of the verse that left stops
-      // now, rather than playing on under the next one.
-      const left = progMainEntry(onCellId)
-      if (left) removeOverlayEntry(left)
       const from = Math.min(progIndex, Math.max(0, slots.length - 1))
       const next = slots.length > 0 ? progNextPlayable(from) : -1
       if (next >= 0) {
@@ -6905,8 +6901,10 @@ export function setQueueHiddenLines(ids: ReadonlySet<string>): void {
   if (newly.length === 0) return
   const gone = new Set(newly)
   for (const entry of [...overlayPool]) if (gone.has(entry.cellId)) removeOverlayEntry(entry)
-  // The queue's own line was hidden: it moves on now, whichever came first —
-  // this, or the bar handing it the lines without that line.
+  // The queue's own line was hidden: it moves on now. (Nothing else moves it:
+  // the bar hands the queue no lines while its line is not among them, so a
+  // list that lacks the line for another reason — a removal, another chapter
+  // shown — leaves the queue as it was. Second review, findings 1 and 2.)
   const ctx = activeContext
   if (!externalDubs && ctx && !ctx.snapshot && "cellId" in state && state.cellId != null && gone.has(state.cellId)) {
     updateQueueCells(ctx.cells.filter((c) => !gone.has(c.id)))

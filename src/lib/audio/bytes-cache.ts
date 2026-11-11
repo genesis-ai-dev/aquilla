@@ -75,6 +75,9 @@ interface CacheIndex {
 }
 
 let rootFsCache: OpfsFs | null = null
+/** AQU-2501 (stage 1): the directory itself, for reading part of a file
+ *  (`audioCacheGetRange`); null under a test's stand-in store. */
+let rootDirCache: FileSystemDirectoryHandle | null = null
 
 // Returns null when OPFS is unavailable. Callers must treat null as "no
 // cache" — audio still works, just without persistent byte caching.
@@ -87,6 +90,7 @@ async function rootFs(): Promise<OpfsFs | null> {
       return null
     }
     rootFsCache = createOpfsFs(handle)
+    rootDirCache = handle
     return rootFsCache
   } catch {
     markOpfsUnavailable()
@@ -97,6 +101,7 @@ async function rootFs(): Promise<OpfsFs | null> {
 /** @internal — test seam; replaces the OPFS root without touching navigator. */
 export function __setRootForTests(fs: OpfsFs | null): void {
   rootFsCache = fs
+  rootDirCache = null
   __resetAudioCacheMemo() // a fresh fs must not inherit the old fs's index
 }
 
@@ -226,6 +231,38 @@ export async function audioCacheGet(
       }
     })
     return bytes
+  } catch {
+    return null
+  }
+}
+
+/**
+ * AQU-2501 (stage 1): bytes [start, end) of a cached recording, read without
+ * the rest of it — one window of a long WAV played from memory
+ * (memory-windows.ts): a twenty-minute recording is 115 MB, and only a few
+ * seconds of it are wanted at a time. Null on a miss, or past its end.
+ */
+export async function audioCacheGetRange(
+  audioId: string,
+  ext: string,
+  start: number,
+  end: number,
+): Promise<Uint8Array | null> {
+  const fs = await rootFs()
+  if (!fs) return null
+  const dir = rootDirCache
+  if (!dir) {
+    // A stand-in store with no file handles (tests): the whole file, cut.
+    const all = await audioCacheGet(audioId, ext)
+    return all && start < all.byteLength ? all.slice(start, end) : null
+  }
+  try {
+    const parts = bytesPath(audioId, ext).split("/").filter(Boolean)
+    let at: FileSystemDirectoryHandle = dir
+    for (const name of parts.slice(0, -1)) at = await at.getDirectoryHandle(name)
+    const file = await (await at.getFileHandle(parts[parts.length - 1])).getFile()
+    if (file.size === 0 || start >= file.size) return null
+    return new Uint8Array(await file.slice(start, end).arrayBuffer())
   } catch {
     return null
   }

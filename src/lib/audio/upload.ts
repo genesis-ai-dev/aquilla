@@ -295,6 +295,35 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
   return new Uint8Array(buf)
 }
 
+/**
+ * AQU-2501 (stage 1): bytes [start, end) of an uploaded clip — one window of a
+ * long WAV played from memory (memory-windows.ts), so nothing else of it moves.
+ * The endpoint serves ranges (206, as `probeCellAudioPresent` uses); one that
+ * answers with the whole file (200) is cut here. A range past the end is empty.
+ */
+export async function fetchCellAudioRange(args: FetchCellAudioArgs & { start: number; end: number }): Promise<Uint8Array> {
+  const { projectId, fileId, audioId, ext, getSyncToken, signal, start, end } = args
+  if (end <= start) return new Uint8Array(0)
+  const token = await getSyncToken(projectId, fileId)
+  if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
+  const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
+    headers: { Authorization: `Bearer ${token}`, Range: `bytes=${start}-${end - 1}` },
+    ...(signal ? { signal } : {}),
+  })
+  if (res.status === 416) return new Uint8Array(0)
+  if (!res.ok) {
+    const text = await res.text().catch(() => "")
+    if (res.status === 404) {
+      const err = new Error(`audio not found (404): ${text || res.statusText}`) as Error & { status: 404 }
+      err.status = 404
+      throw err
+    }
+    throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  return res.status === 206 ? bytes : bytes.slice(start, end)
+}
+
 export type CellAudioPresence = "present" | "missing" | "unknown"
 
 /**

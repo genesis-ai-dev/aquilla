@@ -381,14 +381,31 @@ function everyRecordedLine(
   return { rows: rowsWithCue, shared }
 }
 
-/** AQU-2488 (review, Nov 9): recordings on a line with no place in the
- *  export, on every exported track: in no file, and named in
- *  not-exported.csv. AQU-2488 (fifth review, Nov 10): counted by why, as
- *  that list says it: on a line with no time, or on a line that is not a
- *  section of the file's recording. */
-export function unplacedRecordings(exported: Pick<AsHeardExport, "rows">): { untimed: number; notASection: number } {
+/**
+ * AQU-2488 (fifth review, Nov 10): WHAT EVERY AUDIO EXPORT TELLS THE EXPORT
+ * WINDOW beyond its files, one shape for By line, By character and By
+ * chapter. (Optional where a stand-in result may leave it out.)
+ */
+export interface AsHeardReport {
+  /** Recordings left out for want of a place, on every exported track, by
+   *  why, as not-exported.csv says it: on a line with no time, or on a line
+   *  that is not a section of the file's recording. */
+  untimed: number
+  notASection?: number
+  /** Damaged samples written as silence, in every file (each file's rows
+   *  say how many). */
+  silencedSamples?: number
+  /** How far each file of one voice that would have passed full scale was
+   *  turned down, in dB. */
+  turnedDown?: number[]
+}
+
+export function reportOf(exported: AsHeardExport): Required<AsHeardReport> {
   const unplaced = (why: string) => exported.rows.filter((r) => r.file === "" && r.note === why).length
-  return { untimed: unplaced(NOT_EXPORTED.noTime), notASection: unplaced(NOT_EXPORTED.notASection) }
+  return {
+    untimed: unplaced(NOT_EXPORTED.noTime), notASection: unplaced(NOT_EXPORTED.notASection),
+    silencedSamples: exported.silencedSamples, turnedDown: exported.turnedDown,
+  }
 }
 
 /** The lists of an export, as the writers handed them back. */

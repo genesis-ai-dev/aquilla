@@ -23,7 +23,7 @@ import { asHeardCharacterOf, type ResolveCharacterName } from "./audio-by-charac
 import { stripInternalIds } from "./internal-id-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
-import { bundleAsHeard, exportAsHeard, unplacedRecordings } from "./as-heard/run"
+import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
 import { fileTitlePart, type ClipFileRecord } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
@@ -66,7 +66,7 @@ export interface ExportPerLineArgs {
   signal?: AbortSignal
 }
 
-export interface ExportPerLineResult {
+export interface ExportPerLineResult extends AsHeardReport {
   blob: Blob
   /** Files written (the list beside them not counted). */
   files: number
@@ -75,24 +75,9 @@ export interface ExportPerLineResult {
   /** Recordings that could not be read. */
   skipped: number
   skippedClips: SkippedClip[]
-  /** Recordings on lines with no time, so with no place in the export. */
-  untimed: number
-  /** AQU-2488 (fifth review, Nov 10): recordings on lines that are not
-   *  sections of the file's recording (a file of one recording's sections,
-   *  following its recordings), so with no place in it either. Optional only
-   *  so a stand-in result may leave it out. */
-  notASection?: number
   /** Takes with no file for want of approval. */
   silenced: number
   peakPcmBytes: number
-  /** AQU-2488 / AQU-2489 (Nov 9): damaged samples (not numbers) written as
-   *  silence, in every file; manifest.csv says how many in each file's rows.
-   *  (Optional only so a stand-in result may leave it out: always set.) */
-  silencedSamples?: number
-  /** AQU-2488 (fifth review, Nov 10): how far each file of one voice that
-   *  would have passed full scale was turned down, in dB (optional for the
-   *  same reason). */
-  turnedDown?: number[]
   /** AQU-2488: every audio file in the zip, as plain data (its path, track,
    *  place, length, rate and channels, line and character), for whatever is
    *  written beside the clips (a studio's session file). */
@@ -124,19 +109,16 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
     { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix },
   )
   // On every exported track (AQU-2488, review, Nov 9).
-  const { untimed, notASection } = unplacedRecordings(exported)
+  const report = reportOf(exported)
   return {
     blob: await bundleAsHeard(exported, { signal: args.signal }),
     files: exported.entries.length,
-    clips: exported.clips + untimed + notASection,
+    clips: exported.clips + report.untimed + report.notASection,
     skipped: exported.skipped.length,
     skippedClips: exported.skipped,
-    untimed,
-    notASection,
     silenced: exported.withheld,
     peakPcmBytes: exported.peakPcmBytes,
-    silencedSamples: exported.silencedSamples,
-    turnedDown: exported.turnedDown,
+    ...report,
     clipFiles: exported.files ?? [],
   }
 }

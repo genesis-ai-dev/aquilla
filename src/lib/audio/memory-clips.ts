@@ -14,11 +14,29 @@
 // buffer costs nothing to start, so hundreds can sound at once, and each starts
 // on the context clock, on the very sample it is due.
 //
-// LONG CLIPS STAY ON PLAYERS: played from memory, a three-minute music bed
-// costs 30–70 MB. So does anything whose bytes cannot be fetched (a stream),
-// and any clip that is not decoded by the time it is due, or that the browser
-// will not decode (Safari refuses some formats): the queue plays those on a
-// player exactly as before, so nothing ever goes silent.
+// AQU-2501 (Sam, Nov 10), stage 1 of the playback rebuild: EVERY take plays
+// from here at 1× — short or long, cut or whole, on the device or not — so it
+// starts on the very sample the timeline draws it at, with its volume and its
+// fades (_scratch-keep/review-1109/playback-simpler-model-study.md):
+//
+//   - A take is STRETCHES of its recording placed on its own clock
+//     (`SoundSpan`): a take never cut is its whole recording, and a CUT take is
+//     one stretch per piece, placed where its joined copy places it — a gap
+//     between pieces is silence, and pieces dragged over each other mix, both
+//     at full volume (AQU-2432). Each stretch sounds from a buffer of its own,
+//     on the context clock: there is no joined copy to make.
+//   - A recording of a minute or less is decoded whole, as before. A longer
+//     WAV or MP3 is decoded a WINDOW at a time, just ahead of where it plays
+//     (memory-windows.ts), so a take of any length holds only what is due. A
+//     longer file in any other format is decoded whole and kept as 16-bit, up
+//     to half the budget; past that it stays on a player.
+//
+// What stays on players: anything whose bytes cannot be fetched (not one of
+// the app's clips), what the browser will not decode (Safari refuses some
+// formats), a long file in another format past the budget, every clip at a
+// speed other than 1× (a buffer cannot change speed and keep its pitch), and —
+// until the playback rebuild's stage 2 holds for it — a take not in memory by
+// the time it is due, so nothing ever goes silent.
 //
 // The arithmetic and the guards this shares with the chip's play button
 // (clip-preview.ts) come from clip-preview-window.ts. Like clip-preview, IT MUST
@@ -30,18 +48,31 @@ import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
 import { mixerInput, scheduleClipLevel, type ClipLevel } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
+import { mp3Windows, pcm16Bytes, pcm16Window, toPcm16, WAV_HEAD_BYTES, wavWindows, type Pcm16, type WindowCutter } from "./memory-windows"
 
 /**
- * AQU-2471 (Sam, Nov 9): the longest RECORDING that is played from memory.
- * Takes, effects and footsteps are well under it; a music bed, the source
- * recording and the film are over it, and stay on players.
+ * AQU-2471 (Sam, Nov 9): the longest RECORDING that is decoded WHOLE. Takes,
+ * effects and footsteps are well under it.
  *
  * (Review, Nov 9): it is the whole file's length, not the part that is played
  * — decoding gives the whole file, so a one-second piece cut from a 110 s
- * recording would cost 110 s of memory (20–40 MB) for its second. Such a piece
- * stays on a player, as every piece did before.
+ * recording would cost 110 s of memory (20–40 MB) for its second.
+ *
+ * AQU-2501 (stage 1): a longer recording no longer goes to a player for it. A
+ * WAV or an MP3 is decoded a window at a time instead; any other format is
+ * decoded whole and kept as 16-bit (`holdingFor`).
  */
 export const MEMORY_CLIP_MAX_SEC = 60
+
+/**
+ * How far ahead of the clock clips are decoded into memory, and — AQU-2501
+ * (stage 1) — the length of one WINDOW of a long recording. So the window a
+ * take is playing and the one after it are what is held of it, and each window
+ * is asked for (from the device, or over the network) as the one before it
+ * starts to play: on any connection as fast as the audio itself it is there
+ * before it is due. (Moved here from play-queue.ts, which reads it.)
+ */
+export const DECODE_AHEAD_SEC = 8
 
 /**
  * AQU-2471 (review, Nov 9): a recording nobody measured can only be judged by
@@ -94,9 +125,19 @@ export function memoryBudgetBytes(): number {
 
 // ── The decoded-clip cache ──────────────────────────────────────────────────
 
+/**
+ * What memory holds, by key: a clip decoded whole (`buffer`), or — AQU-2501
+ * (stage 1) — one window of a long recording (`buffer`, its first sample at
+ * `fromSec` of the recording), a long recording decoded whole as 16-bit
+ * (`pcm`), or what a long recording is cut into windows with (an MP3's bytes:
+ * `bytes` only, and `onForget` lets go of how it was cut).
+ */
 interface Decoded {
-  buffer: AudioBuffer
+  buffer?: AudioBuffer
+  fromSec?: number
+  pcm?: Pcm16
   bytes: number
+  onForget?: () => void
 }
 /** Map iterates in insertion order, so the first key is the least recently used. */
 const decoded = new Map<string, Decoded>()
@@ -106,10 +147,13 @@ const decoding = new Map<string, Promise<AudioBuffer | null>>()
 const refused = new Map<string, number>()
 
 function remember(key: string, buffer: AudioBuffer): void {
+  keep(key, { buffer, bytes: bufferBytes(buffer) })
+}
+
+function keep(key: string, entry: Decoded): void {
   forget(key)
-  const bytes = bufferBytes(buffer)
-  decoded.set(key, { buffer, bytes })
-  decodedBytes += bytes
+  decoded.set(key, entry)
+  decodedBytes += entry.bytes
   // A buffer that is playing keeps its own reference, so evicting it here
   // never cuts a clip off: the cache just stops holding it.
   while (decodedBytes > memoryBudgetBytes() && decoded.size > 1) {
@@ -124,15 +168,21 @@ function forget(key: string): void {
   if (!had) return
   decoded.delete(key)
   decodedBytes -= had.bytes
+  had.onForget?.()
 }
 
-/** The clip's decoded audio, if it is in memory — touched, as the most recently used. */
-export function decodedClip(key: string): AudioBuffer | null {
+/** The entry for `key`, touched, as the most recently used. */
+function touch(key: string): Decoded | null {
   const had = decoded.get(key)
   if (!had) return null
   decoded.delete(key)
   decoded.set(key, had)
-  return had.buffer
+  return had
+}
+
+/** The clip's decoded audio, if it is in memory — touched, as the most recently used. */
+export function decodedClip(key: string): AudioBuffer | null {
+  return touch(key)?.buffer ?? null
 }
 
 /** The context, or null. The chip preview's rule (clip-preview.ts): use the one
@@ -188,8 +238,8 @@ export function decodeClipAhead(
   load: () => Promise<Uint8Array | null>,
   opts: { durationSec: number | null; onDecoded?: () => void },
 ): Promise<AudioBuffer | null> {
-  const have = decoded.get(key)
-  if (have) return Promise.resolve(have.buffer)
+  const have = decoded.get(key)?.buffer
+  if (have) return Promise.resolve(have)
   const running = decoding.get(key)
   if (running) return running
   const until = refused.get(key)
@@ -245,6 +295,410 @@ export function decodeClipAhead(
   return task
 }
 
+// ── AQU-2501 (stage 1): what a take plays, and where it comes from ─────────
+
+/**
+ * A stretch of a recording a take plays — [fromSec, toSec) on the recording's
+ * clock — placed at `atSec` on the take's own clock. A take never cut is its
+ * whole recording, at 0 on a clock that is the recording's (`WHOLE_RECORDING`);
+ * a cut take is one stretch per piece, placed where its joined copy places it.
+ */
+export interface SoundSpan {
+  fromSec: number
+  toSec: number
+  atSec: number
+}
+
+export const WHOLE_RECORDING: readonly SoundSpan[] = [{ fromSec: 0, toSec: Infinity, atSec: 0 }]
+
+/** Where a recording's bytes come from. The queue says; this module never fetches. */
+export interface ClipSource {
+  /** Its file's extension: a long WAV or MP3 is decoded a window at a time. */
+  ext: string
+  /** Its measured length (the whole file); null when nobody measured it. */
+  durationSec: number | null
+  /** Every byte: the device's copy, or a download written through to it. */
+  whole(): Promise<Uint8Array | null>
+  /** Bytes [start, end): the device's copy, or that range fetched. Absent:
+   *  the file can only be read whole (a long WAV is then decoded whole). */
+  range?(start: number, end: number): Promise<Uint8Array | null>
+}
+
+/**
+ * How memory holds a recording: decoded whole (a minute or less, or one
+ * nobody measured — the rules above), as 16-bit decoded whole (longer, in a
+ * format that cannot be cut), or a window at a time (a longer WAV or MP3).
+ * Null: memory cannot hold it, and a player plays it.
+ */
+type Holding = { kind: "whole" } | { kind: "pcm16" } | { kind: "windows"; cutter: WindowCutter }
+
+const holdings = new Map<string, Holding | null>()
+const holdingTasks = new Map<string, Promise<Holding | null>>()
+/** Windows, and 16-bit decodes, being read. */
+const loading = new Map<string, Promise<boolean>>()
+/** The voices waiting for part of their sound to land in memory. */
+const feeders = new Set<() => void>()
+
+const windowKey = (key: string, k: number) => `${key}\u0000w${k}`
+const pcmKey = (key: string) => `${key}\u0000pcm`
+const cutKey = (key: string) => `${key}\u0000cut`
+
+function isLong(durationSec: number | null): durationSec is number {
+  return measured(durationSec) && durationSec > MEMORY_CLIP_MAX_SEC
+}
+
+/** The audio context's rate (every file is decoded to it). */
+function contextRate(): number {
+  return peekOutputContext()?.sampleRate || 48000
+}
+
+/** What a recording's holding comes down to, before a byte moves. */
+export interface ClipKind {
+  ext: string
+  durationSec: number | null
+  /** Its bytes can be read a range at a time (`ClipSource.range`). */
+  ranged: boolean
+}
+
+/** Can a recording this long, in this format, be held? (Before a byte moves.) */
+function predictHolding(source: ClipKind): "whole" | "pcm16" | "windows" | null {
+  if (!isLong(source.durationSec)) return "whole"
+  const ext = source.ext.toLowerCase()
+  if ((ext === "wav" && source.ranged) || ext === "mp3") return "windows"
+  // Mono at the context's rate, as 16-bit: what a voice recording decodes to.
+  return source.durationSec * contextRate() * 2 <= memoryBudgetBytes() / 2 ? "pcm16" : null
+}
+
+/** How memory holds `key`, worked out once (a long WAV's header, an MP3's frames). */
+function holdingFor(key: string, source: ClipSource): Holding | null | Promise<Holding | null> {
+  if (holdings.has(key)) return holdings.get(key)!
+  const running = holdingTasks.get(key)
+  if (running) return running
+  const until = refused.get(cutKey(key))
+  if (until != null && Date.now() < until) return null
+  const kind = predictHolding({ ext: source.ext, durationSec: source.durationSec, ranged: source.range != null })
+  if (kind !== "windows") {
+    const h: Holding | null = kind ? { kind } : null
+    holdings.set(key, h)
+    return h
+  }
+  const ext = source.ext.toLowerCase()
+  const task = (async (): Promise<Holding | null> => {
+    let cutter: WindowCutter | null
+    try {
+      if (ext === "wav") {
+        const range = source.range!
+        const head = await range(0, WAV_HEAD_BYTES)
+        cutter = head ? wavWindows(head, source.durationSec, range) : null
+      } else {
+        // An MP3's frames can only be found by reading it: it is kept as its
+        // bytes, about a tenth of its decoded size, up to half the budget.
+        const bytes = await source.whole()
+        cutter = bytes && bytes.byteLength <= memoryBudgetBytes() / 2 ? mp3Windows(bytes) : null
+      }
+    } catch {
+      refused.set(cutKey(key), Date.now() + RETRY_AFTER_MS)
+      return null
+    } finally {
+      holdingTasks.delete(key)
+    }
+    const h: Holding | null = cutter ? { kind: "windows", cutter } : null
+    holdings.set(key, h)
+    // What is kept to cut it counts against the budget; let go of, it is cut
+    // again from the device's copy when next asked.
+    if (cutter) keep(cutKey(key), { bytes: cutter.heldBytes, onForget: () => { if (holdings.get(key) === h) holdings.delete(key) } })
+    return h
+  })()
+  holdingTasks.set(key, task)
+  return task
+}
+
+/** A stretch of one span inside one window: its place on both clocks. */
+interface Stretch {
+  id: string
+  k: number
+  recFrom: number
+  recTo: number
+  atSec: number
+}
+
+/** The stretches of `spans` that sound in [fromSec, toSec) of the take's
+ *  clock, window by window (`windowSec`: Infinity for one whole buffer). */
+function stretchesIn(spans: readonly SoundSpan[], recEnd: number, windowSec: number, fromSec: number, toSec: number): Stretch[] {
+  const out: Stretch[] = []
+  spans.forEach((s, i) => {
+    const sTo = Math.min(s.toSec, recEnd)
+    const len = sTo - s.fromSec
+    if (len <= 0 || s.atSec >= toSec || s.atSec + len <= fromSec) return
+    if (!Number.isFinite(windowSec)) {
+      out.push({ id: `${i}`, k: 0, recFrom: s.fromSec, recTo: sTo, atSec: s.atSec })
+      return
+    }
+    // Only the windows this part of the take reaches.
+    const r0 = s.fromSec + Math.max(0, fromSec - s.atSec)
+    const r1 = s.fromSec + Math.min(len, toSec - s.atSec)
+    for (let k = Math.floor(r0 / windowSec); k * windowSec < r1; k++) {
+      const w0 = Math.max(s.fromSec, k * windowSec)
+      const w1 = Math.min(sTo, (k + 1) * windowSec)
+      if (w1 > w0) out.push({ id: `${i}:${k}`, k, recFrom: w0, recTo: w1, atSec: s.atSec + (w0 - s.fromSec) })
+    }
+  })
+  return out
+}
+
+/** What a take sounds like on its own clock: parts of decoded audio, each
+ *  placed where it plays. */
+export interface MemorySound {
+  /** Where its sound ends on its clock. */
+  readonly endSec: number
+  /** The parts in memory that sound in [fromSec, toSec) — each whole, with a
+   *  stable `id`; the voice plays what it needs of each. */
+  parts(fromSec: number, toSec: number): MemoryPart[]
+  /** The first stretch in [fromSec, toSec) not in memory yet, on the take's
+   *  clock; null when all of it is. */
+  missing(fromSec: number, toSec: number): { atSec: number; endSec: number } | null
+  /** Ask for what sounds in [fromSec, toSec) to be read and decoded. */
+  want(fromSec: number, toSec: number): void
+}
+
+/** One stretch of decoded audio: `lenSec` of `buffer` from `offsetSec`,
+ *  sounding from `atSec` on the take's clock. */
+export interface MemoryPart {
+  id: string
+  buffer: AudioBuffer
+  offsetSec: number
+  atSec: number
+  lenSec: number
+}
+
+/** A take of one buffer decoded whole: `spans` of it (the whole of it by default). */
+export function wholeSound(buffer: AudioBuffer, spans: readonly SoundSpan[] = WHOLE_RECORDING): MemorySound {
+  const all = stretchesIn(spans, buffer.duration, Infinity, -Infinity, Infinity)
+  const endSec = all.reduce((e, s) => Math.max(e, s.atSec + (s.recTo - s.recFrom)), 0)
+  return {
+    endSec,
+    parts: (fromSec, toSec) =>
+      stretchesIn(spans, buffer.duration, Infinity, fromSec, toSec).map((s) => ({
+        id: s.id, buffer, offsetSec: s.recFrom, atSec: s.atSec, lenSec: s.recTo - s.recFrom,
+      })),
+    missing: () => null,
+    want: () => {},
+  }
+}
+
+/** A take of a long recording, held a window at a time (or made into windows
+ *  from its 16-bit decode). */
+function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): MemorySound | null {
+  const pcm = h.kind === "pcm16" ? decoded.get(pcmKey(key))?.pcm ?? null : null
+  if (h.kind === "pcm16" && !pcm) return null
+  const recEnd = h.kind === "windows" ? h.cutter.durationSec : pcm!.length / pcm!.sampleRate
+  const all = stretchesIn(spans, recEnd, Infinity, -Infinity, Infinity)
+  const endSec = all.reduce((e, s) => Math.max(e, s.atSec + (s.recTo - s.recFrom)), 0)
+  const win = (k: number): Decoded | null => {
+    const had = touch(windowKey(key, k))
+    if (had || !pcm) return had
+    // From the 16-bit decode, made as it is needed (it stays the one copy).
+    const ctx = peekOutputContext()
+    const rate = pcm.sampleRate
+    const buffer = ctx ? pcm16Window(ctx, pcm, Math.round(k * DECODE_AHEAD_SEC * rate), Math.round(DECODE_AHEAD_SEC * rate)) : null
+    if (!buffer) return null
+    touch(pcmKey(key))
+    const entry = { buffer, fromSec: k * DECODE_AHEAD_SEC, bytes: bufferBytes(buffer) }
+    keep(windowKey(key, k), entry)
+    return entry
+  }
+  const inMemory = (k: number) => decoded.has(windowKey(key, k)) || pcm != null
+  return {
+    endSec,
+    parts(fromSec, toSec) {
+      const out: MemoryPart[] = []
+      for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) {
+        const w = win(s.k)
+        if (!w?.buffer) continue
+        out.push({ id: s.id, buffer: w.buffer, offsetSec: s.recFrom - (w.fromSec ?? 0), atSec: s.atSec, lenSec: s.recTo - s.recFrom })
+      }
+      return out
+    },
+    missing(fromSec, toSec) {
+      for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) {
+        if (!inMemory(s.k)) return { atSec: s.atSec, endSec: s.atSec + (s.recTo - s.recFrom) }
+      }
+      return null
+    },
+    want(fromSec, toSec) {
+      if (h.kind !== "windows") return
+      for (const s of stretchesIn(spans, recEnd, DECODE_AHEAD_SEC, fromSec, toSec)) void decodeWindow(key, h.cutter, s.k)
+    },
+  }
+}
+
+/** Something landed in memory: every voice waiting for part of its sound looks again. */
+function landed(): void {
+  for (const feed of [...feeders]) feed()
+}
+
+/** Read and decode window `k` of a long recording. True once it is in memory. */
+function decodeWindow(key: string, cutter: WindowCutter, k: number): Promise<boolean> {
+  const wk = windowKey(key, k)
+  if (decoded.has(wk)) return Promise.resolve(true)
+  const running = loading.get(wk)
+  if (running) return running
+  const until = refused.get(wk)
+  if (until != null && Date.now() < until) return Promise.resolve(false)
+  const read = cutter.read(k, DECODE_AHEAD_SEC)
+  const ctx = memoryContext()
+  if (!read || !ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(false)
+  const task = (async (): Promise<boolean> => {
+    let clip: Uint8Array | null
+    try {
+      clip = await read.clip()
+    } catch {
+      clip = null
+    }
+    if (!clip) {
+      refused.set(wk, Date.now() + RETRY_AFTER_MS)
+      return false
+    }
+    try {
+      const copy = new Uint8Array(clip.byteLength)
+      copy.set(clip)
+      const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
+      keep(wk, { buffer, fromSec: read.fromSec, bytes: bufferBytes(buffer) })
+      return true
+    } catch {
+      refused.set(wk, Infinity)
+      return false
+    }
+  })().finally(() => loading.delete(wk))
+  loading.set(wk, task)
+  void task.then((ok) => { if (ok) landed() })
+  return task
+}
+
+/** Decode a long recording in a format that cannot be cut WHOLE, and keep it
+ *  as 16-bit — up to half the budget, as any one clip. */
+function decodePcm16(key: string, source: ClipSource): Promise<boolean> {
+  const pk = pcmKey(key)
+  if (decoded.has(pk)) return Promise.resolve(true)
+  const running = loading.get(pk)
+  if (running) return running
+  const until = refused.get(pk)
+  if (until != null && Date.now() < until) return Promise.resolve(false)
+  const ctx = memoryContext()
+  if (!ctx || typeof ctx.decodeAudioData !== "function") return Promise.resolve(false)
+  const task = (async (): Promise<boolean> => {
+    let bytes: Uint8Array | null
+    try {
+      bytes = await source.whole()
+    } catch {
+      refused.set(pk, Date.now() + RETRY_AFTER_MS)
+      return false
+    }
+    if (!bytes) {
+      refused.set(pk, Infinity)
+      return false
+    }
+    try {
+      const copy = new Uint8Array(bytes.byteLength)
+      copy.set(bytes)
+      const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
+      const pcmBytes = buffer.length * buffer.numberOfChannels * 2
+      if (pcmBytes > memoryBudgetBytes() / 2) {
+        refused.set(pk, Infinity)
+        holdings.set(key, null)
+        return false
+      }
+      const pcm = toPcm16(buffer)
+      keep(pk, { pcm, bytes: pcm16Bytes(pcm) })
+      return true
+    } catch {
+      refused.set(pk, Infinity)
+      return false
+    }
+  })().finally(() => loading.delete(pk))
+  loading.set(pk, task)
+  void task.then((ok) => { if (ok) landed() })
+  return task
+}
+
+/**
+ * Make a take ready to play from memory from `fromSec` on its own clock: its
+ * recording decoded whole, or the windows its first DECODE_AHEAD_SEC sounds
+ * from, short of its trim end `stopSec` (the voice asks for the rest as it
+ * plays). Idempotent and cheap to call on every beat. Resolves true once it is
+ * ready; `onDecoded` is told only when THIS call made it so.
+ */
+export function decodeSoundAhead(
+  key: string,
+  source: ClipSource,
+  spans: readonly SoundSpan[],
+  fromSec: number,
+  opts: { stopSec?: number | null; onDecoded?: () => void } = {},
+): Promise<boolean> {
+  if (decoded.get(key)?.buffer) return Promise.resolve(true)
+  const ready = (h: Holding | null): Promise<boolean> => {
+    if (!h) return Promise.resolve(false)
+    if (h.kind === "whole") {
+      return decodeClipAhead(key, () => source.whole(), { durationSec: source.durationSec, onDecoded: opts.onDecoded }).then((b) => b != null)
+    }
+    // As decodeClipAhead: the mixer is made seconds ahead of the take.
+    mixerInput()
+    if (h.kind === "pcm16") {
+      if (decoded.has(pcmKey(key))) return Promise.resolve(true)
+      return decodePcm16(key, source).then((ok) => { if (ok) opts.onDecoded?.(); return ok })
+    }
+    const sound = windowedSound(key, h, spans)
+    if (!sound) return Promise.resolve(false)
+    const toSec = Math.min(sound.endSec, opts.stopSec ?? Infinity, fromSec + DECODE_AHEAD_SEC)
+    if (sound.missing(fromSec, toSec) == null) return Promise.resolve(true)
+    const ks = new Set(stretchesIn(spans, h.cutter.durationSec, DECODE_AHEAD_SEC, fromSec, toSec).map((s) => s.k))
+    return Promise.all([...ks].map((k) => decodeWindow(key, h.cutter, k))).then(() => {
+      const ok = sound.missing(fromSec, toSec) == null
+      if (ok) opts.onDecoded?.()
+      return ok
+    })
+  }
+  const h = holdingFor(key, source)
+  return h instanceof Promise ? h.then(ready) : ready(h)
+}
+
+/**
+ * The take, ready to play from memory from `fromSec` on its own clock — its
+ * recording in memory, or the window it starts in (decoded ahead with the one
+ * after it, `decodeSoundAhead`; the voice asks for each next one as it plays)
+ * — or null (not yet, or never: a player plays it).
+ */
+export function memorySound(key: string, spans: readonly SoundSpan[], fromSec: number): MemorySound | null {
+  const whole = decodedClip(key)
+  if (whole) return wholeSound(whole, spans)
+  const h = holdings.get(key)
+  if (!h || h.kind === "whole") return null
+  const sound = windowedSound(key, h, spans)
+  if (!sound) return null
+  // Ready when what it starts on is in memory: nothing missing until later.
+  const gap = sound.missing(fromSec, sound.endSec)
+  return gap == null || gap.atSec > fromSec + 0.001 ? sound : null
+}
+
+/**
+ * Can memory hold this recording, as far as is known? False once it is known
+ * it cannot — the browser would not decode it, a long file in a format that
+ * cannot be cut is past the budget, its load failed and is not tried again
+ * yet — or when that is plain before a byte moves. The queue makes a player
+ * ready ahead only for a take memory cannot hold.
+ */
+export function memoryMayHold(key: string, source: ClipKind): boolean {
+  // A context that can neither decode nor play a buffer holds nothing.
+  const ctx = peekOutputContext()
+  if (!ctx || typeof ctx.decodeAudioData !== "function" || typeof ctx.createBufferSource !== "function") return false
+  if (decoded.get(key)?.buffer) return true
+  const now = Date.now()
+  const out = (k: string) => (refused.get(k) ?? -Infinity) > now
+  if (out(key) || out(cutKey(key)) || out(pcmKey(key))) return false
+  if (holdings.has(key)) return holdings.get(key) != null
+  return predictHolding(source) != null
+}
+
 // ── One clip sounding from memory ───────────────────────────────────────────
 
 /**
@@ -277,9 +731,15 @@ export interface MemoryVoice {
  * A clip ready to play from memory, positioned at `atSec` on its own clock and
  * paused. Null when there is no context to play it on (the caller uses a
  * player). It goes into the mixer on `trackKey`'s gain, with the take's level.
+ *
+ * AQU-2501 (stage 1): it plays its `sound` part by part — every part on the
+ * context clock where the take's clock puts it, so a cut take's pieces, and a
+ * long take's windows, each start on their own sample, joined to the sample.
+ * A window still on its way when its moment comes is asked for, and joined
+ * where the take is when it lands (until stage 2 holds for it).
  */
 export function createMemoryVoice(opts: {
-  buffer: AudioBuffer
+  sound: MemorySound
   trackKey: string
   level: ClipLevel | null
   atSec: number
@@ -291,24 +751,29 @@ export function createMemoryVoice(opts: {
   if (!ctx || typeof ctx.createBufferSource !== "function") return null
   const out = mixerInput(opts.trackKey)
   if (!out) return null
-  const { buffer, level } = opts
-  const end = Math.min(opts.stopAtSec ?? buffer.duration, buffer.duration)
+  const { sound, level } = opts
+  const end = Math.min(opts.stopAtSec ?? sound.endSec, sound.endSec)
   const gain = ctx.createGain()
   gain.connect(out)
 
   let pos = Math.max(0, Math.min(opts.atSec, end))
   let muted = opts.muted
-  let source: AudioBufferSourceNode | null = null
+  let playing = false
   let startedAt = 0
   let startPos = pos
   let done = false
+  /** What is sounding, or due, by the part it plays. */
+  const sources = new Map<string, AudioBufferSourceNode>()
+  /** How far on its clock its parts have played out, by themselves. */
+  let heardTo = -Infinity
+  let feedTimer: ReturnType<typeof setTimeout> | null = null
 
   const position = (): number =>
-    source ? Math.min(end, startPos + Math.max(0, ctx.currentTime - startedAt)) : pos
+    playing ? Math.min(end, startPos + Math.max(0, ctx.currentTime - startedAt)) : pos
 
   const reschedule = (): void => {
-    const now = source ? Math.max(ctx.currentTime, startedAt) : ctx.currentTime
-    scheduleClipLevel(gain.gain, { now, pos: position(), rate: 1, paused: source == null, muted }, level)
+    const now = playing ? Math.max(ctx.currentTime, startedAt) : ctx.currentTime
+    scheduleClipLevel(gain.gain, { now, pos: position(), rate: 1, paused: !playing, muted }, level)
   }
 
   const release = (src: AudioBufferSourceNode): void => {
@@ -317,64 +782,133 @@ export function createMemoryVoice(opts: {
     try { src.disconnect() } catch { /* already gone */ }
   }
 
+  const quiet = (): void => {
+    for (const src of sources.values()) release(src)
+    sources.clear()
+    if (feedTimer != null) clearTimeout(feedTimer)
+    feedTimer = null
+    feeders.delete(feed)
+  }
+
+  /** Over: as a player at its end would be. */
+  const finish = (): void => {
+    if (done) return
+    done = true
+    playing = false
+    pos = end
+    quiet()
+    try { gain.disconnect() } catch { /* already gone */ }
+    voice.onended?.()
+  }
+
+  /** Look again when the take reaches second `takeSec` of its own clock. */
+  const wakeAt = (takeSec: number): void => {
+    if (feedTimer != null) clearTimeout(feedTimer)
+    const inSec = startedAt + (takeSec - startPos) - ctx.currentTime
+    feedTimer = setTimeout(() => {
+      feedTimer = null
+      feed()
+    }, Math.max(0, inSec) * 1000)
+  }
+
+  /** Start every part in memory from where it is to its end, each on its own
+   *  sample; and keep asking for what is still to come. */
+  function feed(): void {
+    if (done || !playing) return
+    const now = ctx!.currentTime
+    const from = position()
+    if (from >= end - 0.001 && sources.size === 0) {
+      finish()
+      return
+    }
+    for (const p of sound.parts(from, end)) {
+      if (sources.has(p.id)) continue
+      const partEnd = Math.min(p.atSec + p.lenSec, end)
+      let at = Math.max(p.atSec, startPos)
+      let when = startedAt + (at - startPos)
+      const soonest = now + SCHEDULE_AHEAD_SEC
+      if (when < soonest) {
+        // Its audio landed after its moment: joined where the take is.
+        at += soonest - when
+        when = soonest
+      }
+      if (partEnd - at <= 0.001) continue
+      const src = ctx!.createBufferSource()
+      src.buffer = p.buffer
+      src.connect(gain)
+      src.onended = () => {
+        if (sources.get(p.id) !== src) return
+        sources.delete(p.id)
+        try { src.disconnect() } catch { /* already gone */ }
+        // A source that ends by itself has played all it was given.
+        heardTo = Math.max(heardTo, partEnd)
+        if (sources.size > 0) return
+        if (end - heardTo <= 0.001) finish()
+        // Nothing sounding, and the take not over: what comes next is still on
+        // its way (a window), or a gap ends it (a cut take stopped in a gap).
+        else wakeAt(sound.missing(position(), end) ? position() : end)
+      }
+      sources.set(p.id, src)
+      // The duration is buffer time, so it stops ON its own end.
+      src.start(when, p.offsetSec + (at - p.atSec), partEnd - at)
+    }
+    const gap = sound.missing(from, end)
+    if (!gap) {
+      feeders.delete(feed)
+      return
+    }
+    // A window still to come: asked for when it is DECODE_AHEAD_SEC away, and
+    // looked at again when it lands, or when its moment has passed.
+    feeders.add(feed)
+    if (gap.atSec - from > DECODE_AHEAD_SEC) {
+      wakeAt(gap.atSec - DECODE_AHEAD_SEC)
+      return
+    }
+    sound.want(gap.atSec, Math.min(end, Math.max(gap.endSec, from + DECODE_AHEAD_SEC)))
+    wakeAt(gap.endSec)
+  }
+
   const voice: MemoryVoice = {
     play(when) {
-      if (done || source) return
+      if (done || playing) return
       // Not running: "suspended", or iOS's "interrupted" (review, Nov 9).
       if (ctx.state !== "running") void ctx.resume().catch(() => { /* user-driven */ })
-      const left = end - pos
-      if (left <= 0.001) {
+      if (end - pos <= 0.001) {
         // Nothing left to sound: over, as a player at its end would be.
         queueMicrotask(() => {
-          if (done || source) return
+          if (done || playing) return
           done = true
           try { gain.disconnect() } catch { /* already gone */ }
           voice.onended?.()
         })
         return
       }
-      const t = Math.max(when ?? 0, ctx.currentTime + SCHEDULE_AHEAD_SEC)
-      const src = ctx.createBufferSource()
-      src.buffer = buffer
-      src.connect(gain)
-      src.onended = () => {
-        if (source !== src) return
-        source = null
-        pos = end
-        done = true
-        try { src.disconnect() } catch { /* already gone */ }
-        try { gain.disconnect() } catch { /* already gone */ }
-        voice.onended?.()
-      }
-      source = src
-      startedAt = t
+      playing = true
+      startedAt = Math.max(when ?? 0, ctx.currentTime + SCHEDULE_AHEAD_SEC)
       startPos = pos
       reschedule()
-      // The duration is buffer time, so it stops ON its trim end.
-      src.start(t, pos, left)
+      feed()
     },
     pause() {
-      if (done || !source) return
+      if (done || !playing) return
       pos = position()
-      release(source)
-      source = null
+      playing = false
+      quiet()
       reschedule()
     },
     stop() {
       if (done) return
       done = true
-      if (source) {
-        pos = position()
-        release(source)
-        source = null
-      }
+      if (playing) pos = position()
+      playing = false
+      quiet()
       try { gain.disconnect() } catch { /* already gone */ }
     },
     positionSec: position,
     get paused() {
-      return source == null
+      return !playing
     },
-    pending: () => source != null && ctx.currentTime < startedAt,
+    pending: () => playing && ctx.currentTime < startedAt,
     get muted() {
       return muted
     },
@@ -395,6 +929,10 @@ export function __resetMemoryClipsForTests(): void {
   decodedBytes = 0
   decoding.clear()
   refused.clear()
+  holdings.clear()
+  holdingTasks.clear()
+  loading.clear()
+  feeders.clear()
   budgetMemo = null
   wokeAtMs = -Infinity
 }

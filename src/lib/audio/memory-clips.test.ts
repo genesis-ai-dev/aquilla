@@ -17,7 +17,16 @@ import {
   MEMORY_BUDGET_HANDHELD_BYTES,
   MEMORY_CLIP_MAX_SEC,
   MEMORY_UNMEASURED_MAX_BYTES,
+  decodeSoundAhead,
+  memoryMayHold,
+  memorySound,
+  WHOLE_RECORDING,
+  wholeSound,
+  type ClipSource,
+  type MemorySound,
+  type SoundSpan,
 } from "./memory-clips"
+import { decodeWavFixture, wavFixtureBytes } from "./__fixtures__/wav-recording"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { __resetMixerForTests } from "./mixer"
 
@@ -270,7 +279,7 @@ describe("the first clip from memory finds the peak guard open and guarding (rev
     const buffer = await decodeClipAhead("a", clip(0), { durationSec: 2 })
     expect(buffer).not.toBeNull()
     model.currentTime += laterSec
-    const voice = createMemoryVoice({ buffer: buffer!, trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false })
+    const voice = createMemoryVoice({ sound: wholeSound(buffer!), trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false })
     voice!.play()
     expect(model.guards).toHaveLength(1)
     return model.guards[0]
@@ -288,10 +297,230 @@ describe("the first clip from memory finds the peak guard open and guarding (rev
   it("a clip that starts with the mixer itself (nothing decoded before it) is at full level too", () => {
     const buffer = { length: 48000, numberOfChannels: 1, duration: 1, sampleRate: 48000 } as AudioBuffer
     getOutputContext()
-    const voice = createMemoryVoice({ buffer, trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false })
+    const voice = createMemoryVoice({ sound: wholeSound(buffer), trackKey: "recording", level: null, atSec: 0, stopAtSec: null, muted: false })
     voice!.play()
     // Only the settle window carries this one; a loud sound in it is caught by
     // the mixer's hard limit instead (mixer.test.ts).
     expect(model.guards[0].firstSound?.level).toBe(1)
+  })
+})
+
+// ── AQU-2501 (Sam, Nov 10), stage 1: every take from memory, part by part ───
+// A take is stretches of its recording on its own clock: a cut take one per
+// piece, a long take one per window. Each part must start on the audio clock
+// exactly where the take's clock puts it, from exactly the recording frame it
+// plays — so these schedule on a clock the test moves and read the frame back
+// out of the decoded fixture (the WAV's samples are their frame numbers).
+describe("a take played part by part (AQU-2501, stage 1)", () => {
+  class Src {
+    static all: Src[] = []
+    buffer: (AudioBuffer & { frameAt?: (i: number) => number }) | null = null
+    onended: (() => void) | null = null
+    started: { when: number; offset: number; duration: number } | null = null
+    stopped = false
+    constructor() { Src.all.push(this) }
+    start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
+    stop() { this.stopped = true }
+    connect() {}
+    disconnect() {}
+    /** The recording frame it starts on. */
+    get frame(): number { return this.buffer!.frameAt!(Math.round(this.started!.offset * 48000)) }
+  }
+  const param = () => ({ value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} })
+  class Ctx {
+    state = "running"
+    currentTime = 100
+    sampleRate = 48000
+    destination = {}
+    resume() { return Promise.resolve() }
+    createGain() { return { gain: param(), connect() {}, disconnect() {} } }
+    createBufferSource() { return new Src() }
+    createBuffer(channels: number, frames: number, sampleRate: number) {
+      const data = Array.from({ length: channels }, () => new Float32Array(frames))
+      return { length: frames, numberOfChannels: channels, sampleRate, duration: frames / sampleRate, getChannelData: (ch: number) => data[ch] }
+    }
+    decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
+      const wav = decodeWavFixture(b)
+      if (wav) return Promise.resolve(wav as unknown as AudioBuffer)
+      // Anything else: a fake webm of the length its bytes name, in seconds.
+      const sec = Number(new TextDecoder().decode(b))
+      return Promise.resolve({ length: sec * 48000, numberOfChannels: 1, duration: sec, sampleRate: 48000, getChannelData: () => new Float32Array(sec * 48000) } as unknown as AudioBuffer)
+    }
+  }
+  let ac: Ctx
+  const T = 101 // when the take is told to start
+  const started = () => Src.all.filter((s) => s.started && !s.stopped)
+
+  beforeEach(() => {
+    Src.all = []
+    vi.stubGlobal("AudioContext", function AC(this: unknown) { ac = new Ctx(); return ac } as unknown as typeof AudioContext)
+    getOutputContext()
+  })
+
+  const voiceOf = (sound: MemorySound, atSec = 0, stopAtSec: number | null = null) =>
+    createMemoryVoice({ sound, trackKey: "recording", level: null, atSec, stopAtSec, muted: false })!
+
+  describe("a cut take: its pieces from its recording, each at its place", () => {
+    // A 6 s recording cut into three pieces: a 0.5 s gap after the first, and
+    // the third dragged 0.3 s over the end of the second.
+    const spans: SoundSpan[] = [
+      { fromSec: 0, toSec: 1.5, atSec: 0 },
+      { fromSec: 2.0, toSec: 3.5, atSec: 2.0 },
+      { fromSec: 4.0, toSec: 5.0, atSec: 3.2 },
+    ]
+    const recording = { length: 6 * 48000, numberOfChannels: 1, duration: 6, sampleRate: 48000 } as AudioBuffer
+
+    it("every piece starts on the audio clock at its place, from its own start in the recording", () => {
+      const v = voiceOf(wholeSound(recording, spans))
+      v.play(T)
+      expect(started().map((s) => s.started)).toEqual([
+        { when: T, offset: 0, duration: 1.5 },
+        { when: T + 2.0, offset: 2.0, duration: 1.5 },
+        { when: T + 3.2, offset: 4.0, duration: 1.0 },
+      ])
+    })
+
+    it("paused in the gap's piece and resumed, the rest comes in on its places from the new start", () => {
+      const v = voiceOf(wholeSound(recording, spans))
+      v.play(T)
+      ac.currentTime = T + 2.5
+      v.pause()
+      expect(v.positionSec()).toBeCloseTo(2.5, 9)
+      const T2 = 140
+      Src.all = []
+      v.play(T2)
+      const s = started().map((x) => x.started!)
+      expect(s[0]).toEqual({ when: T2, offset: expect.closeTo(2.5, 9), duration: expect.closeTo(1.0, 9) })
+      expect(s[1]).toEqual({ when: expect.closeTo(T2 + 0.7, 9), offset: 4.0, duration: expect.closeTo(1.0, 9) })
+      expect(s).toHaveLength(2)
+    })
+
+    it("ends when its last sound does — the piece dragged over the one before it", () => {
+      const v = voiceOf(wholeSound(recording, spans))
+      const ended = vi.fn()
+      v.onended = ended
+      v.play(T)
+      const [first, second, third] = started()
+      ac.currentTime = T + 1.5
+      first.onended?.()
+      ac.currentTime = T + 3.5
+      second.onended?.()
+      expect(ended).not.toHaveBeenCalled()
+      ac.currentTime = T + 4.2
+      third.onended?.()
+      expect(ended).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe("a long WAV, a window at a time", () => {
+    const SEC = 110
+    let asked: [number, number][] = []
+    let hold: Promise<void> | null = null
+    const source = (): ClipSource => ({
+      ext: "wav",
+      durationSec: SEC,
+      whole: vi.fn(async () => { throw new Error("never read whole") }),
+      range: async (a, b) => {
+        asked.push([a, b])
+        if (hold) await hold
+        return wavFixtureBytes("long", SEC, a, b)
+      },
+    })
+    beforeEach(() => {
+      asked = []
+      hold = null
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    })
+    afterEach(() => vi.useRealTimers())
+    /** Time on: the audio clock and the timers together. */
+    async function run(sec: number) {
+      for (let i = 0; i < sec * 100; i++) {
+        ac.currentTime += 0.01
+        await vi.advanceTimersByTimeAsync(10)
+      }
+    }
+
+    it("only the windows its first 8 s need are read before it plays, and never the whole file", async () => {
+      const src = source()
+      expect(await decodeSoundAhead("long", src, WHOLE_RECORDING, 20)).toBe(true)
+      expect(src.whole).not.toHaveBeenCalled()
+      // The header, then windows 2 (16–24 s) and 3 (24–32 s), each with its edges.
+      expect(asked).toHaveLength(3)
+      expect(__decodedClipKeysForTests().filter((k) => k.startsWith("long"))).toEqual(["long\u0000cut", "long\u0000w2", "long\u0000w3"])
+      expect(memorySound("long", WHOLE_RECORDING, 20)).not.toBeNull()
+      expect(memorySound("long", WHOLE_RECORDING, 60)).toBeNull()
+    })
+
+    it("each window's part starts on its sample, and the joins are the recording's own next frame", async () => {
+      await decodeSoundAhead("long", source(), WHOLE_RECORDING, 20)
+      const v = voiceOf(memorySound("long", WHOLE_RECORDING, 20)!, 20, 40)
+      v.play(T)
+      // Window 2 from 20 s, and window 3 from 24 s exactly 4 s later.
+      const [a, b] = started()
+      expect(a.started!.when).toBe(T)
+      expect(a.frame).toBe(20 * 48000)
+      expect(a.started!.duration).toBeCloseTo(4, 9)
+      expect(b.started!.when).toBeCloseTo(T + 4, 9)
+      expect(b.frame).toBe(24 * 48000)
+      // Window 4 is asked for as window 3 starts, 8 s before it is due, and
+      // lands in time for its sample.
+      await run(1.1)
+      ac.currentTime = T + 4
+      await vi.advanceTimersByTimeAsync(4000)
+      await run(0.1)
+      const c = started().find((s) => s.frame === 32 * 48000)!
+      expect(c).toBeDefined()
+      expect(c.started!.when).toBeCloseTo(T + 12, 9)
+      expect(c.started!.duration).toBeCloseTo(8, 9)
+    })
+
+    it("a window still on its way at its moment is joined where the take is when it lands (stage 2 will hold for it)", async () => {
+      await decodeSoundAhead("long", source(), WHOLE_RECORDING, 20)
+      const v = voiceOf(memorySound("long", WHOLE_RECORDING, 20)!, 20, 40)
+      let release!: () => void
+      hold = new Promise((r) => { release = r })
+      v.play(T)
+      // At 24 s of the take (T + 4) window 4 is asked for…
+      ac.currentTime = T + 4
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(asked).toHaveLength(4)
+      expect(started().some((s) => s.frame === 32 * 48000)).toBe(false)
+      // …and is due at T + 12, still on its way at T + 13.
+      ac.currentTime = T + 13
+      release()
+      await run(0.05)
+      const late = started().find((s) => s.buffer?.frameAt?.(0) != null && s.frame > 32 * 48000)!
+      expect(late.started!.when).toBeGreaterThan(T + 13)
+      // Joined where the take is then: as many frames in as the clock has gone.
+      expect(late.frame).toBe(Math.round((20 + (late.started!.when - T)) * 48000))
+    })
+  })
+
+  describe("a long file in a format that cannot be cut", () => {
+    const webm = (sec: number): ClipSource => ({ ext: "webm", durationSec: sec, whole: vi.fn(async () => new TextEncoder().encode(String(sec))) })
+
+    it("is decoded whole once and kept as 16-bit: half what its buffer costs", async () => {
+      const src = webm(120)
+      expect(await decodeSoundAhead("w", src, WHOLE_RECORDING, 30)).toBe(true)
+      expect(src.whole).toHaveBeenCalledTimes(1)
+      expect(__decodedClipKeysForTests()).toEqual(["w\u0000pcm"])
+      const v = voiceOf(memorySound("w", WHOLE_RECORDING, 30)!, 30, 50)
+      v.play(T)
+      // Its windows are made from the 16-bit copy as they are needed: from 30 s.
+      expect(started()[0].started).toEqual({ when: T, offset: expect.closeTo(30 - 24, 9), duration: expect.closeTo(2, 9) })
+    })
+
+    it("too long to hold even so: a player plays it, known before a byte moves", () => {
+      const threeHours = webm(3 * 3600)
+      expect(memoryMayHold("w", { ext: "webm", durationSec: 3 * 3600, ranged: true })).toBe(false)
+      void decodeSoundAhead("w", threeHours, WHOLE_RECORDING, 0)
+      expect(threeHours.whole).not.toHaveBeenCalled()
+    })
+
+    it("a long WAV or MP3 memory can always hold; so it can a short take of any kind", () => {
+      expect(memoryMayHold("a", { ext: "wav", durationSec: 3 * 3600, ranged: true })).toBe(true)
+      expect(memoryMayHold("b", { ext: "mp3", durationSec: 3 * 3600, ranged: false })).toBe(true)
+      expect(memoryMayHold("c", { ext: "webm", durationSec: 12, ranged: true })).toBe(true)
+    })
   })
 })

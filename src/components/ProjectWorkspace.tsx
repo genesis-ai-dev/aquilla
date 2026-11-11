@@ -383,7 +383,7 @@ import {
   type TargetPresenceSelection,
 } from "@/lib/sync/presence-store"
 import { flushOutboxBatch, flushOutboxUntilSettled, subscribeStaleSiblings, subscribeAppliedEvents, subscribeRejected, type ForbiddenEntry } from "@/lib/sync/outbox-flush"
-import { laneWriteRejections } from "@/lib/sync/lane-write-rejections"
+import { isLaneWriteKind, laneWriteRejections } from "@/lib/sync/lane-write-rejections"
 import { eventsRefusedLater, settleOwnEvent } from "@/lib/sync/settle-own-event"
 import { createLiveApplier } from "@/lib/sync/live-apply"
 import { createFlushAppliedTracker } from "@/lib/sync/flush-applied"
@@ -2490,19 +2490,23 @@ export function ProjectWorkspace() {
     const projectId = refusedEditProjectId
     const fileId = activeFileId
     return subscribeRejected((entries) => {
-      // AQU-2503: a change of this device's that waits on its own refusal
-      // (a Show or Hide whose flush gave up on it) hears it here.
-      eventsRefusedLater(entries)
-      const refused = laneWriteRejections(entries)
+      // AQU-2503: a Show or Hide of this device's that waits on its own
+      // refusal, whichever send carried it, takes it here and says so itself.
+      // The rest — a Show or Hide nobody waits on any more, after a reload or
+      // once its file was left — is read back and said as any refused edit is.
+      const taken = new Set(eventsRefusedLater(entries))
+      const refused = laneWriteRejections(entries.filter((entry) => !taken.has(entry.id)))
       if (refused.length === 0) return
       const restore = new Set<string>()
       for (const entry of refused) {
         if (entry.fileId !== fileId) continue
-        const key = laneCellKey(entry.cellId)
-        if (pendingTargetCommitHeadsRef.current.get(key)?.eventId === entry.id) {
-          pendingTargetCommitHeadsRef.current.delete(key)
+        if (isLaneWriteKind(entry.kind)) {
+          const key = laneCellKey(entry.cellId)
+          if (pendingTargetCommitHeadsRef.current.get(key)?.eventId === entry.id) {
+            pendingTargetCommitHeadsRef.current.delete(key)
+          }
+          cellStore.clearOptimisticForCell(entry.cellId)
         }
-        cellStore.clearOptimisticForCell(entry.cellId)
         restore.add(entry.cellId)
       }
       if (restore.size > 0) readCellsBack(projectId, fileId, [...restore])
@@ -3906,7 +3910,11 @@ export function ProjectWorkspace() {
         paint: () => cellStore.applyOptimisticCellHidden(cellId, hidden),
         emit: () => emitSourceCellVisibilitySet({ projectId, fileId, cellId, hidden, author: currentUsername }),
         settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, {
+          // Fourth review (Nov 10), finding 5: taken only while its file is
+          // open, where the put-back and the read-back reach its lines; once
+          // the file was left it is the general refused-edit read-back's.
           refusedLater: (r) => {
+            if (cellStore.getFileId() !== fileId) return false
             refusedLater(r)
             return true
           },

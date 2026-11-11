@@ -131,15 +131,20 @@ describe("bringing a hidden line back (AQU-2503)", () => {
     lacks("onRejected: () => { refused = true restore() failed() },")
     const apply = bodyOf("const applyCellHidden = useCallback(")
     expect(apply).toContain("mayChange: mayParkCellsInProject,")
-    expect(apply).toContain("settle: (eventId, refusedLater) => settleOwnEvent(eventId, { getTokenForFile: getTokenForProjectFile }, { refusedLater: (r) => { refusedLater(r) return true }, }),")
+    expect(apply).toContain("refusedLater: (r) => { if (cellStore.getFileId() !== fileId) return false refusedLater(r) return true },")
     expect(apply).toContain("readCellsBack(projectId, fileId, [cellId]) if (eventId) void acknowledgeOutboxEvents([eventId])")
     expect(apply).toContain('? (hidden ? t("editor.hideCell.forbiddenToast") : t("editor.showCell.forbiddenToast")) : (hidden ? t("editor.hideCell.failedToast") : t("editor.showCell.failedToast")),')
   })
 
   // A refusal that comes in a later send is heard from both tab-wide sources:
   // a 4xx through the refused-edit listener, a 403 from the quarantined records.
-  it("later refusals reach the change waiting on them, from both tab-wide sources", () => {
-    has("return subscribeRejected((entries) => { // AQU-2503: a change of this device's that waits on its own refusal // (a Show or Hide whose flush gave up on it) hears it here. eventsRefusedLater(entries)")
+  // Fourth review (Nov 10), finding 5: one nobody waits on any more (after a
+  // reload, or once its file was left) is the general refused-edit
+  // read-back's — the line read again from the server, and said once.
+  it("later refusals reach the change waiting on them, from both tab-wide sources; the rest are read back as any refused edit", () => {
+    has("const taken = new Set(eventsRefusedLater(entries)) const refused = laneWriteRejections(entries.filter((entry) => !taken.has(entry.id)))")
+    has("if (isLaneWriteKind(entry.kind)) {")
+    has("if (restore.size > 0) readCellsBack(projectId, fileId, [...restore])")
     has("eventsRefusedLater(forbiddenRecords.map((r) => ({ id: r.id, status: r.lastError?.status ?? 403, reason: r.lastError?.reason })))")
   })
 

@@ -121,6 +121,10 @@ class StubCtx {
 let ctx: StubCtx
 
 class FakeAudio {
+  /** (Review 2, Nov 9): lines whose players the browser will not start (no tap). */
+  static refuse = new Set<string>()
+  /** …and lines whose players say they play but never move (a stream that stalls). */
+  static stuck = new Set<string>()
   static instances: FakeAudio[] = []
   /** Every start, in order: which line, where on its clip, and when it was heard. */
   static starts: { line: string; pos: number; calledAt: number; heardAt: number; el: FakeAudio; endAt?: number }[] = []
@@ -166,9 +170,10 @@ class FakeAudio {
   get line(): string { return lineOf(this.src) }
   async play(): Promise<void> {
     if (!this.paused || this.src === "") return
+    if (FakeAudio.refuse.has(this.line)) throw new DOMException("play() needs a tap", "NotAllowedError")
     this.paused = false
     this.ended = false
-    this.movingAt = Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
+    this.movingAt = FakeAudio.stuck.has(this.line) ? Infinity : Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
     this.lastStart = { line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, el: this }
     FakeAudio.starts.push(this.lastStart)
     this.onplay?.()
@@ -302,6 +307,8 @@ beforeEach(() => {
   startJitterSec = 0
   jitterSeed = 1
   seekDelaySec = 0
+  FakeAudio.refuse.clear()
+  FakeAudio.stuck.clear()
   FakeAudio.instances = []
   FakeAudio.starts = []
   StubSource.all = []
@@ -1299,5 +1306,124 @@ describe("review 2, findings 1, 4 and 5: every player the clock needs is started
       last = now
     }
     expect(worstBack).toBeLessThanOrEqual(0.07)
+  })
+})
+
+describe("review 2, finding 2: a player that will not start, is paused by the system, or never moves never leaves the run saying \"playing\" with its playhead still (AQU-2501)", () => {
+  /** The transport every half second for `sec`: what it says, and where. */
+  async function watch(sec: number): Promise<{ kind: string; cell: string; at: number }[]> {
+    const out: { kind: string; cell: string; at: number }[] = []
+    for (let t = 0; t < sec - 1e-9; t += 0.5) {
+      await run(0.5)
+      const st = getQueueState() as { kind: string; cellId?: string }
+      out.push({ kind: st.kind, cell: st.cellId ?? "", at: +getQueueProgress().currentTime.toFixed(2) })
+    }
+    return out
+  }
+
+  // Before AQU-2501 (2a4648358) the run sat "playing" at that line for ever;
+  // the last round did the same. The take is crossed in silence, on the
+  // clock, as the timeline draws it, and the run goes on.
+  it("line 2's take on a player the browser refuses to start: the line is crossed in silence, lines 3 and 4 come in on their moments, and the run ends", async () => {
+    FakeAudio.refuse.add("p2")
+    const cells = [bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2), bookLine("m4", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await watch(9)
+    const zero = zeroAt()
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 4, 2), offset: 0 })
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 6, 2), offset: 0 })
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("…and the LAST line's: its line is crossed, then the run ends", async () => {
+    FakeAudio.refuse.add("p2")
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 2, { player: true })]), 0)
+    await settle()
+    const seen = await watch(5)
+    expect(seen.some((x) => x.kind === "playing" && x.cell === "p2")).toBe(true)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  // As the original's own player already did: headphones unplugged (Chrome on
+  // Android), a headset or keyboard pause key, an iOS interruption. The OS
+  // asked for quiet: the takes in memory must not play on out of a speaker.
+  it("a take on a player paused by the system mid-take: the whole run pauses and says so, and Play carries on from there", async () => {
+    const cells = [bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3.1)
+    const p2 = FakeAudio.starts.find((x) => x.line === "p2")!.el
+    p2.pause()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "p2" })
+    const pausedAt = getQueueProgress().currentTime
+    await run(2)
+    expect(sourcesOf("m3").filter((x) => x.stoppedAt == null)).toEqual([]) // nothing timed on a clock that ran on
+    await resumeQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p2" })
+    const resumedAt = ctx.currentTime
+    await run(1.5)
+    // Line 3 as the rest of line 2 ends, on the clock that started again with it.
+    const m3 = memStart("m3")!
+    expect(m3.offset).toBe(0)
+    expect(m3.when - resumedAt).toBeGreaterThan(4 - pausedAt - 0.01)
+    expect(m3.when - resumedAt).toBeLessThan(4 - pausedAt + PLAYER_START_SEC + 0.02)
+  })
+
+  it("the original paused by the system: the run pauses with its clock, and Play carries on from there", async () => {
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2, 4, 2), recLine("r3", 4, 6, 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3.1)
+    const src = FakeAudio.instances.find((a) => a.line === "clip" && !a.paused)!
+    src.pause()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "r2" })
+    const pausedAt = getQueueProgress().currentTime
+    await run(2)
+    await resumeQueue()
+    await settle()
+    const resumedAt = ctx.currentTime
+    await run(1.5)
+    // Line 2's take carries on from where it was paused…
+    const r2 = sourcesOf("r2").filter((x) => x.started!.when >= resumedAt - 0.001)
+    expect(r2).toHaveLength(1)
+    expect(r2[0].started!.offset).toBeCloseTo(pausedAt - 2, 2)
+    // …and line 3's take comes in as the rest of line 2 ends — not at once,
+    // as if the two seconds paused had been played.
+    const r3 = memStart("r3")!
+    expect(r3.offset).toBe(0)
+    expect(r3.when - resumedAt).toBeGreaterThan(4 - pausedAt - 0.01)
+  })
+
+  // A player that says it plays and never moves (a stream stalled offline):
+  // the transport says so after a second, and after the gate's own patience
+  // the take is given up and the run goes on (it waited for ever).
+  it("a take on a player that never starts moving: \"loading\" after a second, then the take is given up and the run goes on", async () => {
+    FakeAudio.stuck.add("p2")
+    const cells = [bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    const seen = await watch(12)
+    // ~2.1 s in (line 2 opened at 2.0 on the clock): still saying "playing";
+    // from ~3.1 s: "loading", the playhead parked at line 2's start.
+    expect(seen[4]).toMatchObject({ kind: "playing", cell: "p2" })
+    expect(seen[6]).toMatchObject({ kind: "loading", cell: "p2" })
+    expect(seen.some((x) => x.kind === "playing" && x.cell === "m3")).toBe(true)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("…and an original that never moves on a line only it plays: the same", async () => {
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5), recLine("r3", 5, 7, 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(1)
+    FakeAudio.stuck.add("clip")
+    const seen = await watch(12)
+    expect(seen.some((x) => x.kind === "loading" && x.cell === "r2")).toBe(true)
+    expect(seen.some((x) => x.kind === "playing" && x.cell === "r3")).toBe(true)
+    expect(getQueueState().kind).toBe("idle")
   })
 })

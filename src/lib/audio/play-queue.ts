@@ -1653,7 +1653,7 @@ interface ProgClock {
    * `el` moves the clock runs on from where it is (`progReleaseClock`), and
    * `then` starts what waited for it.
    */
-  held?: { el: HTMLAudioElement | null; clipSec: number; then: (() => void) | null; sinceMs: number }
+  held?: { el: HTMLAudioElement | null; clipSec: number; then: (() => void) | null; sinceMs: number; saidLoading?: true }
 }
 let progClock: ProgClock | null = null
 /** When the clock last moved the playhead (a take from memory has no player to tick it). */
@@ -1676,9 +1676,19 @@ const PROG_STALL_SEC = 0.3
 const PROG_END_EPS_SEC = 0.003
 /** How often a held clock looks at its player. */
 const PROG_HELD_POLL_MS = 4
-/** A player that has not moved this long after it was told to play is a
- *  stall: the clock runs on, and follows it as it does a stall. */
-const PROG_HELD_MAX_MS = 1_000
+/**
+ * AQU-2501 (review 2, Nov 9), finding 2: a held clock's patience. A player
+ * told to play (or stopped mid-take) that has not moved this long is not
+ * starting late, it is buffering (a ready one starts within a fifth of a
+ * second): the transport says "loading", and waits on, playhead still. (The
+ * last round let the clock run on after a second and then held it again
+ * behind the player: "playing" for ever.)
+ */
+const PROG_HELD_LOADING_MS = 1_000
+/** …and after this long it is given up for its line, as the readiness gate
+ *  gives up on a side that never readies (the same patience): the line
+ *  plays what it has, or the run goes on to the next. */
+const PROG_HELD_GIVE_UP_MS = 6_000 // GATE_TIMEOUT_MS, declared further on
 
 function progClockBaseNow(base: ProgClock["base"]): number | null {
   if (base === "perf") return performance.now() / 1000
@@ -1797,11 +1807,41 @@ function progCheckHeld(): void {
   const el = h.el
   const gone = el.paused || el.ended || el.error != null || !el.src
   const moved = gone ? 0 : el.currentTime - h.clipSec
-  if (!gone && moved <= 0.0005 && performance.now() - h.sinceMs < PROG_HELD_MAX_MS) {
-    progWatchHeld()
+  if (gone || moved > 0.0005) {
+    progReleaseClock(c.sec + Math.max(0, moved))
     return
   }
-  progReleaseClock(c.sec + Math.max(0, moved))
+  const waitedMs = performance.now() - h.sinceMs
+  if (waitedMs >= PROG_HELD_GIVE_UP_MS) {
+    progGiveUpHeld(el)
+    return
+  }
+  if (waitedMs >= PROG_HELD_LOADING_MS && state.kind === "playing") {
+    h.saidLoading = true
+    setState({ kind: "loading", ...progStateCell() })
+  }
+  progWatchHeld()
+}
+
+/** Finding 2: the player the clock was held for never moved: given up for
+ *  its line (`PROG_HELD_GIVE_UP_MS`), as the gate strikes a side. */
+function progGiveUpHeld(el: HTMLAudioElement): void {
+  const slot = progCurrentSlot()
+  if (state.kind === "loading" && !progGate) setState({ kind: "playing", ...progStateCell() })
+  progReleaseClock()
+  if (!slot || state.kind !== "playing") return
+  const entry = overlayPool.find((e) => e.element === el && !e.layer)
+  if (entry) {
+    removeOverlayEntry(entry)
+    progOnTargetFinished(entry, "error")
+    return
+  }
+  if (el === currentAudio && slot.sourceWindow) {
+    // Out of contention, as the gate parks a struck original (past its piece).
+    progQuiet(el)
+    el.currentTime = slot.sourceWindow.end
+    if (!progMainEntry(slot.cellId)) progLineEnded(progress.currentTime)
+  }
 }
 
 /** The held clock runs again, from programme second `sec` now. */
@@ -1820,6 +1860,8 @@ function progReleaseClock(sec = progClock?.sec ?? 0): void {
     return
   }
   progClock = { sec, at: now, rate: c.rate, base }
+  // (Review 2, Nov 9, finding 2): it said "loading" while it waited.
+  if (c.held.saidLoading && state.kind === "loading" && !progGate) setState({ kind: "playing", ...progStateCell() })
   then?.()
   // What waited for it: the layers due, and the next take handed over on it.
   if (timingMode === "audioFirst" && state.kind === "playing" && progIndex >= 0) {
@@ -2135,13 +2177,34 @@ function progRecallAhead(): void {
   progClearAheadTimer()
 }
 
-/** The browser would not start a line's own take's player. */
+/**
+ * The browser would not start a line's own take's player (no tap: Safari's
+ * rule for a player started from a timer). AQU-2501 (review 2, Nov 9),
+ * finding 2: the line is CROSSED IN SILENCE on the programme's clock — its
+ * time passes where the timeline draws it, and the run goes on to the next
+ * line, whose player gets its own try. Before AQU-2501 (2a4648358) the run
+ * sat "playing" at that line for ever, and so did the last round: the old
+ * outcome was itself the bug. The take is not marked missing: it is there.
+ */
 function progTakeRefused(entry: OverlayEntry, el: HTMLAudioElement, e: unknown): void {
   // A pause, or a new src, while it started: not a refusal.
   if (e instanceof DOMException && e.name === "AbortError") return
   if (!overlayPool.includes(entry) || entry.element !== el || el.error != null || !el.paused) return
   // Started early, before its line: its line tries it again as it opens.
-  if (entry.ahead) progRecallAheadTake(entry)
+  if (entry.ahead) {
+    progRecallAheadTake(entry)
+    return
+  }
+  if (timingMode !== "audioFirst" || entry.layer) return
+  // With no programme clock (no Web Audio) nothing would cross it: it fails.
+  if (!progClock) {
+    removeOverlayEntry(entry)
+    progOnTargetFinished(entry, "error")
+    return
+  }
+  const held = progClock.held?.el === el
+  removeOverlayEntry(entry)
+  if (held) progReleaseClock()
 }
 
 /**
@@ -3374,10 +3437,12 @@ function progClockEndsLine(slot: ProgrammeSlot): boolean {
   // (the clock follows a player, and from memory the take is on it), and one
   // only the original plays: the clock, not the original's late player, ends it.
   const keeper = progKeeper(slot)
-  // (Review 2, Nov 9, finding 1): …and one whose original is MUTED: nobody
-  // hears it, so the clock alone keeps time on its line, and ends it.
-  const mutedOriginal = keeper === "clock" && !audibility.source && slot.sourceWindow != null && !progClock?.held && !progGate
-  if (keeper !== "take" && keeper !== "original" && !mutedOriginal) return false
+  if (keeper === "film" || keeper === "hold" || keeper === "none") return false
+  // (Review 2, Nov 9, findings 1 and 2): …and one with nothing of its own
+  // sounding once nothing holds or gates it — its take refused, or given up
+  // after the patience limit, its original muted — on the last line too.
+  // Ended only by its sound, such a line left the run "playing" for ever.
+  if (keeper === "clock") return !progClock?.held && !progGate
   return progNextPlayable(progIndex + 1) >= 0
 }
 
@@ -3929,8 +3994,13 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     // the mixer — this pause, or the one the transport makes between lines.
     mixIfAwake(audio)
     if (ours || audio.ended) return
-    for (const e of [...overlayPool]) entryPause(e)
-    setState({ kind: "paused", ...progStateCell() })
+    // AQU-2501 (review 2, Nov 9), finding 2: a pause the queue did not make —
+    // the system's (headphones unplugged, a pause key, an interruption), or
+    // another sound claiming the speaker — pauses the whole run, its clock
+    // with it, so Play carries on from here. It used to pause the takes and
+    // say "paused" while the programme's clock ran on, and Play then joined
+    // the line as far on as the pause had lasted.
+    progSystemPaused(audio, () => audio === currentAudio)
   }
   audio.onended = () => {
     if (!playing()) return
@@ -3982,6 +4052,19 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     const slot = progCurrentSlot()
     if (slot && !progTargetEntry()) progAdvance()
   }
+}
+
+/**
+ * AQU-2501 (review 2, Nov 9), finding 2: a player of the run was paused by
+ * something other than the queue. Looked at a task later: a stream that
+ * dies can send `pause` just before `error`, and that is a failure (its own
+ * handler deals with it), not a pause. Otherwise the whole run pauses.
+ */
+function progSystemPaused(el: HTMLAudioElement, stillOurs: () => boolean): void {
+  setTimeout(() => {
+    if (!stillOurs() || !el.paused || el.ended || el.error != null) return
+    if (timingMode === "audioFirst" && (state.kind === "playing" || state.kind === "loading")) pauseQueue()
+  }, 0)
 }
 
 /** A player of the original let go: its handlers off, never heard again.
@@ -5920,6 +6003,18 @@ function wireOverlayElement(
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "error")
   }
+  // AQU-2501 (review 2, Nov 9), finding 2: a pause the queue did not make —
+  // the system's (headphones unplugged on Chrome for Android, a headset or
+  // keyboard pause key, an iOS interruption) — pauses the whole run, as the
+  // original's own player always did: the OS asked for quiet, so the takes in
+  // memory must not play on out of a speaker. Before AQU-2501 the run sat
+  // "playing" at that line for ever; the last round did the same.
+  if (timingMode === "audioFirst") {
+    audio.onpause = () => {
+      if (tookOwnPause(audio)) return
+      progSystemPaused(audio, () => entry.element === audio && overlayPool.includes(entry))
+    }
+  }
   if (entry.stopAtClipSec != null) {
     audio.ontimeupdate = () => {
       // SUB-53: when this dub is the longer side of its verse it also drives
@@ -6238,7 +6333,8 @@ function progCueTarget(
             entry.element &&
             overlayPool.includes(entry)
           ) {
-            void entry.element.play().catch(() => { /* user-driven, ignore */ })
+            const el = entry.element
+            progPlayTimed(el, "take", (err) => progTakeRefused(entry, el, err))
           }
         },
   }
@@ -7105,10 +7201,12 @@ export async function resumeQueue(): Promise<void> {
     }
     // AQU-2252: the line's own take only — a layer never carries a line, and
     // the sync below brings the layers back.
-    for (const e of overlayPool) {
-      if (e.element && !e.layer) {
+    for (const e of [...overlayPool]) {
+      const el = e.element
+      if (el && !e.layer) {
         started++
-        void e.element.play().catch(() => { /* user-driven */ })
+        // (Review 2, Nov 9, finding 2): one the browser will not start is crossed.
+        progPlayTimed(el, "take", (err) => progTakeRefused(e, el, err))
       }
     }
     // FORTIFY: never report "playing" with zero elements started — a verse

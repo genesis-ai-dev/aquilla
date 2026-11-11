@@ -1080,6 +1080,132 @@ describe("following the source, the master holds — the source recording, or th
   })
 })
 
+// ── The bar during a hold under the clock of a file with no master (review, finding 6) ──
+
+describe("following the source on a file with neither film nor recording, the bar and the hold agree (AQU-2501, stage 2 review, finding 6)", () => {
+  /** A timed line with its 2 s take and no recording under it. */
+  const cue = (id: string, start: number, end: number): CellData => {
+    lengths.set(id, 2)
+    const takeId = `audio-${id}-1700000000-main.wav`
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "media", startTime: start, endTime: end,
+      selectedAudioId: takeId,
+      attachments: { [takeId]: { type: "audio", url: `frontier-audio://${takeId}`, durationMs: 2000 } },
+    } as unknown as CellData
+  }
+  type Clock = typeof import("@/lib/timeline/virtual-clock")
+  let clock: Clock
+  let lastSec: number | null = null
+  let lastPlaying = false
+  /** The workspace's four calls, made as its effects would after each change. */
+  const drive = (): void => {
+    const sec = clock.getVirtualClockSec()
+    if (sec != null && sec !== lastSec) tickExternalDubs(sec)
+    lastSec = sec
+    const playing = clock.getVirtualClockPlaying()
+    if (playing !== lastPlaying) setExternalDubsPlaying(playing)
+    lastPlaying = playing
+  }
+  const runV = async (sec: number): Promise<void> => {
+    for (let i = 0; i < Math.round(sec * 1000); i++) {
+      await run(0.001)
+      drive()
+    }
+  }
+  /** What the bar shows, by the real transport rule. */
+  const bar = async () => {
+    const { selectTransportForFile } = await import("./transport")
+    const vc = (await import("@/lib/timeline/video-controller")) as unknown as { getTransportHeld?: () => "playing" | "loading" | null }
+    const idle = { active: false, playing: false, running: false, cellId: null, kind: "idle", errorMessage: null, progress: getQueueProgress() } as const
+    return selectTransportForFile(
+      idle as unknown as Parameters<typeof selectTransportForFile>[0],
+      null,
+      { currentSec: clock.getVirtualClockSec(), playing: clock.getVirtualClockPlaying(), durationSec: 20, soundingCellId: null, rate: 1, volume: 1 },
+      vc.getTransportHeld?.() ?? null,
+    )
+  }
+  /** The bar's Play/Pause button, as VoicePlaybackBar decides it for a non-queue transport. */
+  const pressBar = async (): Promise<void> => {
+    const t = await bar()
+    const c = clock.virtualClockController
+    if (t.kind === "loading") c.pause()
+    else if (c.isPaused()) c.play()
+    else c.pause()
+    drive()
+    await settle()
+  }
+
+  beforeEach(async () => {
+    setQueueTimingMode("dubbing")
+    clock = await import("@/lib/timeline/virtual-clock")
+    clock.resetVirtualClockForTests()
+    lastSec = null
+    lastPlaying = false
+  })
+  afterEach(() => {
+    stopExternalDubs()
+    clearVideoControllerIf(clock.virtualClockController)
+    clock.resetVirtualClockForTests()
+  })
+
+  /** Two cues, a's take ready, b's not until released; the clock plays from 0 to b's hold. */
+  const toHoldAtB = async (): Promise<CellData[]> => {
+    net.never.add("b")
+    const cells = [cue("a", 1, 3), cue("b", 4, 6)]
+    clock.startVirtualClock(20)
+    setVideoController(clock.virtualClockController)
+    startExternalDubs(ctxFor(cells))
+    drive()
+    clock.virtualClockController.play()
+    await runV(0.1)
+    while (clock.getVirtualClockPlaying() && clock.getVirtualClockSec()! < 6) await runV(0.01)
+    return cells
+  }
+
+  it("while held the bar shows \"playing\", then \"loading\" by the one rule — never \"paused\" — and its button means Pause", async () => {
+    await toHoldAtB()
+    expect(clock.getVirtualClockSec()!).toBeLessThan(4)
+    expect((await bar()).kind).toBe("playing")
+    await runV(HOLD_SAYS_LOADING_MS / 1000 + 0.05)
+    expect((await bar()).kind).toBe("loading")
+    await pressBar()
+    expect((await bar()).kind).toBe("paused")
+    expect(clock.virtualClockController.isPaused()).toBe(true)
+  })
+
+  it("Pause during the hold sticks (no patience runs out meanwhile); Play resumes into the hold, and the clock never runs past the take that is not there; when it lands everything carries on", async () => {
+    await toHoldAtB()
+    const heldAt = clock.getVirtualClockSec()!
+    await runV(0.1)
+    await pressBar() // Pause
+    await runV(HOLD_PATIENCE_MS / 1000 + 2)
+    expect(said.skipped).toEqual([])
+    expect((await bar()).kind).toBe("paused")
+    await pressBar() // Play: b is still not there
+    await runV(1)
+    expect(clock.getVirtualClockSec()!).toBeLessThan(4)
+    expect(clock.getVirtualClockSec()!).toBeCloseTo(heldAt, 1)
+    expect(["playing", "loading"]).toContain((await bar()).kind)
+    release("b")
+    await settle()
+    await runV(0.5)
+    expect(clock.getVirtualClockPlaying()).toBe(true)
+    expect(sourcesOf("b")).toHaveLength(1)
+    expect(sourcesOf("b")[0].started!.offset).toBeLessThan(0.1)
+  })
+
+  it("a scrub during the hold decides afresh at the new place: back where every take is ready, the clock plays on", async () => {
+    await toHoldAtB()
+    await runV(0.3)
+    clock.virtualClockController.seek(0.5)
+    drive()
+    await runV(0.3)
+    expect(clock.getVirtualClockPlaying()).toBe(true)
+    expect(clock.getVirtualClockSec()!).toBeGreaterThan(0.6)
+    expect((await bar()).kind).toBe("playing")
+  })
+})
+
 // ── Measurements for the report (not assertions) ────────────────────────────
 
 import { appendFileSync } from "node:fs"

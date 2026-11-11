@@ -97,7 +97,9 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
   // AQU-2488 (third review, Nov 10): the file's own name whole, so two
-  // episodes of a series are never given the same names (`fileTitlePart`).
+  // episodes of a series are never given the same names; AQU-2488 (fifth
+  // review, Nov 10) a long one cut by its own length alone, so an export made
+  // again names its files as before (`fileTitlePart`).
   const title = fileStem ? fileTitlePart(fileStem) : ""
   const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
   // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
@@ -112,7 +114,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.audioFormat, onProgress: args.onProgress,
     },
-    { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, title },
+    { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix },
   )
   // On every exported track (AQU-2488, review, Nov 9).
   const untimed = unplacedRecordings(exported)

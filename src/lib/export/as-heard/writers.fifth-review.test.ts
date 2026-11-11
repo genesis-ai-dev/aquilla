@@ -7,11 +7,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import JSZip from "jszip"
 import { quantisePcm16 } from "@/lib/audio/wav-encode"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
+import { exportAudioPerLine } from "@/lib/export/audio-per-line"
+import { MAX_ENTRY_PART_BYTES } from "@/lib/export/safe-names"
 import { buildAsHeardList, type AsHeardArgs } from "./list"
 import { ClipStore, DAMAGED_ABOVE, mixInto } from "./render"
 import { exportAsHeard } from "./run"
 import { MAIN, bookLine, fakeAudio, takeId, timedLine, wavSamples, withCutTake, withTake, type FakeRecording } from "./test-lines"
-import { writeMix, writeStems } from "./write"
+import { TITLE_BYTES, fileTitlePart, writeMix, writeStems } from "./write"
 
 const rec = (cellId: string, slot?: string, tag?: string) => takeId(cellId, slot, tag)
 const RATE = 48_000
@@ -211,4 +213,45 @@ describe("finding 1: one bad sample never sets the level of a whole file", () =>
     expect(out.rows.map((r) => r.note)).toEqual(["turned down 3.0 dB to fit; loudest at 00:00:03.000", "turned down 3.0 dB to fit; loudest at 00:00:03.000"])
     expect(list.totalSec).toBe(4)
   })
+})
+
+describe("finding 5: an export made again names every file as before", () => {
+  // 156 bytes: before, short enough to stay whole beside PETER and JOHN, and
+  // cut once a long character joined them.
+  const TITLE = "Living on the Edge with Chip Ingram - When Everything Around You Is Falling Apart - A Study - Session 03 of the Series on Hope in Hard Times - Part 12 of 20"
+  const bytes = (t: string) => new TextEncoder().encode(t).byteLength
+  const cast: Record<string, string> = { a: "PETER", b: "JOHN", c: "BARTHOLOMEW SON OF TALMAI THE ELDER" }
+
+  /** The audio files' names, of an export of `ids`' lines. */
+  async function names(shape: "line" | "character", ids: readonly string[], approved: (id: string) => boolean = () => true): Promise<string[]> {
+    const cells = ids.map((id, i) => withTake(timedLine(id, i * 2, i * 2 + 1), { ms: 1000, approvals: approved(id) ? 1 : 0 }))
+    const audio = fakeAudio(Object.fromEntries(ids.map((id) => [rec(id), { sec: 1, level: 0.1 }])))
+    const args = {
+      cells, settings: undefined, resolveName: (cell: { id: string }) => cast[cell.id], projectId: "p1", langCode: "en", fileBase: TITLE,
+      timing: "source" as const, tracks: [MAIN], onlyApproved: true, fetchBytes: audio.fetchBytes, decode: audio.decode,
+    }
+    const blob = shape === "line" ? (await exportAudioPerLine({ ...args, format: "wav" })).blob : (await exportAudioByCharacter(args)).blob
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    return Object.keys(zip.files).filter((n) => n.endsWith(".wav")).sort()
+  }
+
+  it("the cut is made from the title alone, to one fixed length, with a code made from all of it", () => {
+    expect(bytes(TITLE)).toBeGreaterThan(TITLE_BYTES)
+    const cut = fileTitlePart(TITLE)
+    expect(bytes(cut)).toBeLessThanOrEqual(TITLE_BYTES)
+    expect(cut).toMatch(/^Living_on_the_Edge.*Part_12_of_20~[0-9a-f]{6}$/)
+    // The same title, the same cut, whatever export it is in.
+    expect(fileTitlePart(TITLE)).toBe(cut)
+  })
+
+  for (const shape of ["line", "character"] as const) {
+    it(`By ${shape}: a line cast with a long name added, or a take approved, renames nothing else`, async () => {
+      const before = await names(shape, ["a", "b"])
+      const withLong = await names(shape, ["a", "b", "c"])
+      expect(before.every((n) => withLong.includes(n))).toBe(true)
+      const oneWithheld = await names(shape, ["a", "b", "c"], (id) => id !== "c")
+      expect(oneWithheld).toEqual(before)
+      for (const n of withLong) expect(bytes(n)).toBeLessThanOrEqual(MAX_ENTRY_PART_BYTES)
+    })
+  }
 })

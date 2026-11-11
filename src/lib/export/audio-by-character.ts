@@ -351,7 +351,9 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
   // AQU-2488 (third review, Nov 10): the file's own name whole, so two
-  // episodes of a series are never given the same names (`fileTitlePart`).
+  // episodes of a series are never given the same names; AQU-2488 (fifth
+  // review, Nov 10) a long one cut by its own length alone, so an export made
+  // again names its files as before (`fileTitlePart`).
   const title = fileStem ? fileTitlePart(fileStem) : ""
   const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
   const exported = await exportAsHeard(
@@ -363,7 +365,7 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.format, onProgress: args.onProgress,
     },
-    { shape: "stems", by: "character", prefix, title },
+    { shape: "stems", by: "character", prefix },
   )
   // A line with no place on the clock that holds a take: said, not swallowed
   // (on every exported track: AQU-2488, review, Nov 9).

@@ -940,6 +940,40 @@ describe("takes are fetched a minute ahead, in the order they are needed, two at
     expect(said.skipped).toEqual([])
   })
 
+  // (Third browser run, item 1): the line on hold when the network came back
+  // was not asked for again — it waited out its 6 s and was left out. The
+  // network back forgets the failed reads, as a Stop or a jump does, and the
+  // line on hold is asked for again at once, once, its patience from then.
+  it("the network back while line 1 holds after its download failed: line 1 is asked for again at once, once, and plays", async () => {
+    net.failOnce.add("a")
+    startQueue(ctxFor(["a", "b"].map((id) => line(id))), 0)
+    await settle()
+    await run(3)
+    expect(kind()).toBe("loading")
+    const asked = net.log.filter((l) => l.line === "a").length
+    globalThis.dispatchEvent(new Event("online"))
+    await settle()
+    expect(net.log.filter((l) => l.line === "a").length).toBe(asked + 1)
+    await run(5)
+    expect(sourcesOf("a").map((s) => s.started!.offset)).toEqual([0])
+    expect(said.skipped).toEqual([])
+    expect(net.log.filter((l) => l.line === "a").length).toBe(asked + 1)
+  })
+
+  it("…and if what it asks for then does not come either, its line is left out the patience after the network came back", async () => {
+    net.failOnce.add("a")
+    startQueue(ctxFor(["a", "b"].map((id) => line(id))), 0)
+    await settle()
+    await run(3)
+    net.never.add("a")
+    globalThis.dispatchEvent(new Event("online"))
+    await settle()
+    await run(HOLD_PATIENCE_MS / 1000 - 2) // past the first patience, not the new one
+    expect(said.skipped).toEqual([])
+    await run(2.5)
+    expect(said.skipped).toEqual(["line 1"])
+  })
+
   // (Re-check review, finding 2): one rule for both memories of a failure —
   // asked again when its line opens, or after a jump or Stop.
   it("a take whose download failed ahead, then Stop and Play: it is fetched ahead again, and its line does not hold", async () => {

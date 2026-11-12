@@ -5846,6 +5846,46 @@ function noteMissing(url: string, e: unknown): never {
  */
 let fetchRun = new AbortController()
 
+/**
+ * What a hold waits for is asked for afresh, once, as at its line opening: its
+ * take into memory, its take's player made again if that failed, and what
+ * else the moment needs. (Play into a hold; the failures forgotten while it
+ * holds.)
+ */
+function progGateAskAfresh(gate: ProgGate): void {
+  const ctx = activeContext
+  if (!ctx || progGate !== gate) return
+  const slot = programme?.byCellId.get(gate.cellId)
+  if (gate.memoryTake) decodeAhead(gate.memoryTake.plan, gate.memoryTake.cell, ctx, slot?.startSec, true)
+  else if (slot && gate.dueTarget && gate.pending.has("target") && !progMainEntry(gate.cellId)) {
+    // Its player failed and was let go: made again (its line opening's own ask).
+    const cell = ctx.cells.find((c) => c.id === gate.cellId)
+    const target = cell ? progTargetFor(cell) : null
+    if (cell && target) progCueTarget(slot, cell, target, Math.max(0, gate.into - (slot.targetLeadSec ?? 0)), gate)
+  }
+  for (const n of [...gate.needs]) n.want?.(true)
+  progGateRecheck(gate)
+}
+
+/**
+ * AQU-2501 (third browser run, item 1): the network back — the browser says
+ * so. The failed reads are forgotten, as at a Stop or a jump (one rule: "a
+ * failed read is asked again when its line opens, or after a jump or Stop, or
+ * once the network is back"), and a line on hold now is asked for again at
+ * once, its patience counted from now. One ask: the event comes once.
+ */
+function progBackOnline(): void {
+  failedUrls.clear()
+  forgetTakeFailures()
+  const gate = progGate
+  if (timingMode !== "audioFirst" || !gate || !gate.wantPlay) return
+  if (gate.timer != null) clearTimeout(gate.timer)
+  gate.since = performance.now()
+  gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS)
+  progGateAskAfresh(gate)
+}
+;(globalThis as { addEventListener?: (type: string, fn: () => void) => void }).addEventListener?.("online", progBackOnline)
+
 function abortFetches(): void {
   // (Stage 3 review round): the one place a jump, a Stop or a new file
   // forgets what this run left out, and which lines it has named.
@@ -7988,10 +8028,7 @@ export async function resumeQueue(): Promise<void> {
       // (Stage 3 review, finding 6): Play into a hold counts as its line
       // opening: what it waits for is asked for afresh — one whose read
       // failed (the Wi-Fi back), again, once.
-      const ctx = activeContext
-      if (ctx && gate.memoryTake) decodeAhead(gate.memoryTake.plan, gate.memoryTake.cell, ctx, programme?.byCellId.get(gate.cellId)?.startSec, true)
-      for (const n of [...gate.needs]) n.want?.(true)
-      progGateRecheck(gate)
+      progGateAskAfresh(gate)
       return
     }
     const slot = progCurrentSlot()

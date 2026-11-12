@@ -282,7 +282,8 @@ class FakeAudio {
     if (!this.paused || this.src === "") return
     if (this.seeking) setTimeout(() => this.onwaiting?.(), 0)
     this.paused = false
-    this.movingAt = ctx.currentTime + 0.09
+    // Played while a seek lands, it moves only once the seek has landed.
+    this.movingAt = Math.max(ctx.currentTime, this.seeking ? this.seekLandsAt : 0) + 0.09
     FakeAudio.starts.push({ line: this.line, pos: this.pos, heardAt: this.movingAt })
     FakeAudio.runs.push({ el: this, line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, endAt: null })
     setTimeout(() => { if (!this.paused) this.onplay?.() }, 0)
@@ -305,7 +306,8 @@ class FakeAudio {
     if (ctx.currentTime - this.lastTick >= 0.25) { this.lastTick = ctx.currentTime; this.ontimeupdate?.() }
   }
   addEventListener(type: string, fn: () => void): void {
-    if (type === "seeked" && this.seeking) this.onSeeked.push(fn)
+    // While a seek lands it can play only once it has: `canplay` then too.
+    if ((type === "seeked" || type === "canplay") && this.seeking) this.onSeeked.push(fn)
     else if ((type === "canplay" || type === "seeked") && !FakeAudio.stuck.has(this.line)) queueMicrotask(fn)
   }
   /** Recordings whose players never get ready (a stream that never comes), by line. */
@@ -1173,6 +1175,24 @@ describe("the original under lines that follow on is put back in step with its t
     expect(said.skipped).toEqual(["line 2"])
     const t2 = sourcesOf("t2").find((x) => x.started!.offset === 0)!.started!.when
     expect(t2 - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+  })
+
+  // (Stage 3 review, finding 8): the guard that the original is not ready while
+  // its seek is still landing had no test that could fail.
+  it("a seek of the original that takes 0.2 s to land: the line opened there holds for it, and the original comes in with its take — not the seek's time behind it", async () => {
+    FakeAudio.seekLagSec = 0.2
+    const cells = [under("t0", 0, 2), under("t1", 2.5, 4.5), under("t2", 5, 7)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.5)
+    seekQueueToTime(2.5) // line 2, 0.5 s in: the original is sought
+    await settle()
+    await run(1)
+    const r = [...FakeAudio.runs].reverse().find((x) => x.line === "f1" && Math.abs(x.pos - 3) < 0.01)!
+    const take = sourcesOf("t1").at(-1)!
+    // Heard within its own start delay of where its take is, not 0.2 s more.
+    expect(r.heardAt - take.started!.when).toBeLessThanOrEqual(0.1)
+    expect(Math.abs(take.started!.offset - 0.5)).toBeLessThan(0.01)
   })
 
   it("an original that says `waiting` when it is played before its seek has landed (stage 2 fix review, finding 9): Play waits for the seek, and the run plays through — no seek, wait, seek loop", async () => {

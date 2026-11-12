@@ -7244,7 +7244,9 @@ function progCueSource(cell: CellData, atClipSec: number, gate: ProgGate): void 
       el.removeEventListener("error", onFail)
       el.removeEventListener("progress", onProgress)
     }
+    // (…and not on a `canplay` that comes while the seek is still landing.)
     const onReady = () => {
+      if (el.seeking) return
       cleanup()
       progGateSideReady(gate, "source")
     }
@@ -7252,8 +7254,8 @@ function progCueSource(cell: CellData, atClipSec: number, gate: ProgGate): void 
       cleanup()
       progGateSideFailed(gate, "source")
     }
-    el.addEventListener("canplay", onReady, { once: true })
-    el.addEventListener("seeked", onReady, { once: true })
+    el.addEventListener("canplay", onReady)
+    el.addEventListener("seeked", onReady)
     el.addEventListener("error", onFail, { once: true })
     el.addEventListener("progress", onProgress)
   })

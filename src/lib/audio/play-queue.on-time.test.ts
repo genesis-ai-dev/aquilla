@@ -668,6 +668,19 @@ describe("everything else plays as before, now on time (AQU-2501)", () => {
     expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 4, 6), offset: 0 })
   })
 
+  // (Stage 3 review, finding 8): lateness that adds up at each hand-over
+  // across lines stepped over was caught by the one test above only.
+  it("five takes, each after an unrecorded line stepped over: each follows the one before at once, the last as exact as the first — nothing adds up", async () => {
+    setSkipSilentLinesPref(true)
+    const ids = ["m1", "m2", "m3", "m4", "m5"]
+    const cells = ids.flatMap((id, i) => (i === 0 ? [bookLine(id, 2)] : [unrecorded(`u${i}`), bookLine(id, 2)]))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(10.3)
+    const zero = zeroAt()
+    for (const [i, id] of ids.entries()) expect(memStart(id)).toEqual({ when: expect.closeTo(zero + 2 * i, 6), offset: 0 })
+  })
+
   it("…and played through in silence (the setting off): the take after it comes in when its stand-in is over", async () => {
     setSkipSilentLinesPref(false)
     const cells = [bookLine("m1", 2), unrecorded("u"), bookLine("m3", 2), bookLine("m4", 2)]
@@ -1235,6 +1248,21 @@ function expectOriginalTrails(originalAt: number | null, takeAt: number): void {
 /** When the original was heard from each of these clip seconds (its line's window start). */
 const originalHeardAt = (clipSec: number) =>
   FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - clipSec) < 0.002)?.heardAt ?? null
+
+describe("the original's two players take turns: the one going out plays its own window out to its end (AQU-2501, stage 3; review, finding 8)", () => {
+  it("at every line change where the original jumps, the player of the line before plays its window to its end — it started its start delay late — and stops there, never cut at the swap nor running on into the gap", async () => {
+    const windows = [0, 2.5, 5, 7.5, 10]
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(placeOf(cells, "r5") + 2.5)
+    for (const w of windows.slice(0, -1)) {
+      const r = FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - w) < 0.002)!
+      const endPos = r.pos + (r.endAt! - r.heardAt) * (r.el.playbackRate || 1)
+      expect(Math.abs(endPos - (w + 2))).toBeLessThanOrEqual(0.003)
+    }
+  })
+})
 
 describe("the original's two players are first played inside the Play tap, and kept for the whole run (AQU-2501, stage 3 review, finding 2)", () => {
   // Eight lines over an original with gaps: the original jumps at every line,

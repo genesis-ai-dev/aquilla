@@ -926,8 +926,29 @@ export function setQueueRate(rate: number): void {
   if ((rate || 1) !== 1) {
     memoryAhead = []
     for (const e of [...overlayPool]) if (e.memory) handMemoryToPlayer(e)
-  }
+  } else progOwnTakeBackToMemory()
   aimTakeEdge()
+}
+
+/**
+ * AQU-2501 (browser-fix review, note 5): back at 1×, a speed change is a
+ * change like any — what was handed over is withdrawn and handed over again.
+ * The playing line's own take, on a player from the other speed, goes back to
+ * memory at its place: the line is opened again where the clock is
+ * (`progHoldMidLine`), its take from memory there, waited for like any moment
+ * that is not ready. So every take is from memory at 1× at once, and nothing
+ * depends on how a browser takes a speed change on a player it is starting
+ * (WebKit: a take started at 1.5× and switched to 1× was never heard). A take
+ * memory cannot hold stays on its player.
+ */
+function progOwnTakeBackToMemory(): void {
+  if (timingMode !== "audioFirst") return
+  const slot = progCurrentSlot()
+  const cell = slot ? activeContext?.cells.find((c) => c.id === slot.cellId) : undefined
+  const take = cell ? progTargetFor(cell) : null
+  if (!slot?.targetWindow || !cell || !take || !progMainEntry(slot.cellId)?.element) return
+  if (!memoryHolds(progOwnPlan(slot, take, slot.targetWindow.start), cell)) return
+  progHoldMidLine(progLiveSec())
 }
 
 /** Set queue volume 0..1 (applies live + to subsequent tracks). An element

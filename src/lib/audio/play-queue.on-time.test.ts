@@ -843,6 +843,37 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(heardAt("m4")! - heardAt("m3")!).toBeCloseTo(2, 2)
   })
 
+  // (Browser-fix review, note 5): a speed change is a change: back at 1×, the
+  // take on a player from the other speed goes back to memory at its place —
+  // also when the change comes just as its line opened and its player was
+  // told to play (in WebKit that take was never heard).
+  for (const afterMs of [5, 600]) it(`at 1.5×, the speed back to 1× ${afterMs} ms into line 2: its take carries on from memory where the clock is, its player stopped, and line 3 from memory on its sample after it`, async () => {
+    FakeAudio.loadSec = 0.04
+    setQueueRate(1.5)
+    const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 3))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!FakeAudio.starts.some((x) => x.line === "m2")) await run(0.001)
+    await run(afterMs / 1000)
+    const changedAt = ctx.currentTime
+    const placeAtChange = getQueueProgress().currentTime - placeOf(cells, "m2")
+    setQueueRate(1)
+    await settle()
+    await run(6)
+    // Line 2's take: one sound from memory, from where the clock was.
+    const m2 = heardSourcesOf("m2")
+    expect(m2).toHaveLength(1)
+    expect(m2[0].started!.offset).toBeCloseTo(placeAtChange, 1)
+    expect(m2[0].started!.when - changedAt).toBeLessThan(0.05)
+    // Its player: not heard after the change (told to play 5 ms before it, never heard at all).
+    for (const p of FakeAudio.starts.filter((x) => x.line === "m2")) expect(p.endAt).toBeLessThanOrEqual(changedAt + 0.002)
+    // Line 3: from memory, as line 2's take ends on the clock.
+    const m3 = heardSourcesOf("m3")
+    expect(m3).toHaveLength(1)
+    expect(m3[0].started!.when).toBeCloseTo(m2[0].started!.when + (3 - m2[0].started!.offset), 2)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
   // (Stage 3 review, finding 1): a real player takes a while to load (40 ms in
   // Chromium from a blob, longer on Safari or an iPad). Opened cold as its line
   // opened, each line held for it — the music and the original stopped at every

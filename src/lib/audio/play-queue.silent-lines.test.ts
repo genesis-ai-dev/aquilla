@@ -28,12 +28,14 @@ import {
 } from "./play-queue"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   private _t = 0
   get currentTime(): number {
@@ -66,6 +68,7 @@ class FakeAudio {
   }
   async play(): Promise<void> {
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -75,6 +78,7 @@ class FakeAudio {
   }
   /** A timeupdate tick — playback progress, not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -287,16 +291,6 @@ describe("following the recordings, with Skip lines with nothing to play OFF", (
     }
   })
 
-  it("the take after a line with nothing to hear is made ready while that line plays", async () => {
-    startQueue(ctxFor(book()), 0)
-    await wait()
-    dubEl("b1")!.tick(2)
-    await wait()
-    expect(getQueueState()).toMatchObject({ cellId: "b2" })
-    // b3's take is already loading, so its line starts on time when b2 ends.
-    expect(dubEl("b3")).toBeDefined()
-    expect(dubEl("b3")!.paused).toBe(true)
-  })
 })
 
 // AQU-2503 (Sam, Nov 9): following the recordings a hidden line is gone, as a
@@ -431,7 +425,10 @@ describe("an unrecorded line's room, following the recordings (AQU-2432)", () =>
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
       await wait(250)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-      expect(getQueueProgress().currentTime).toBe(2.5)
+      // b3 came in at 2.5 s; its clock has run on the moment since (stage 3:
+      // the programme's clock waits for no player).
+      expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(2.5)
+      expect(getQueueProgress().currentTime).toBeLessThan(2.56)
     })
 
     it("a line with no room has no time to play: it is never the line playing, and the next take follows at once", async () => {

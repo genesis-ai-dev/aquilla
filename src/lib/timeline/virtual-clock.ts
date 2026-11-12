@@ -34,7 +34,7 @@
 // workspace would re-render that whole tree on every tick.
 
 import { useSyncExternalStore } from "react"
-import type { VideoController } from "./video-controller"
+import { tellHeldIntent, type VideoController } from "./video-controller"
 import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
 
 /**
@@ -237,6 +237,7 @@ export function startVirtualClock(duration: number): void {
 /** Hand it back — a film arrived, the file changed, the lens closed. */
 export function stopVirtualClock(): void {
   if (!driving) return
+  held = false // AQU-2501 (stage 2)
   stopTimer()
   driving = false
   playing = false
@@ -341,13 +342,51 @@ export function getVirtualClockPlaying(): boolean {
  * register would keep playing underneath a take.
  */
 export const virtualClockController: VideoController = {
-  play: virtualClockPlay,
-  pause: virtualClockPause,
-  isPaused: () => !getVirtualClockPlaying(),
+  // AQU-2501 (stage 2 review, finding 6): held for the queue, the person's
+  // Play and Pause are the queue's to act on — it carries on, or holds on.
+  play: () => {
+    if (held) {
+      heldWants = true
+      tellHeldIntent(true)
+      return
+    }
+    virtualClockPlay()
+  },
+  pause: () => {
+    if (held) {
+      heldWants = false
+      tellHeldIntent(false)
+      return
+    }
+    virtualClockPause()
+  },
+  // Held for the queue: what the person means, which is what the bar shows.
+  isPaused: () => (held ? !heldWants : !getVirtualClockPlaying()),
   seek: virtualClockSeek,
   setRate: setVirtualClockRate,
   setVolume: setVirtualClockVolume,
+  // AQU-2501 (stage 2): the play queue's hold — the clock stops, the person's
+  // intent kept; it carries on when the hold is over if it is still to play.
+  hold: (on, play = true) => {
+    if (on) {
+      // Held already but started meanwhile another way ("Play from this cue"):
+      // meant to play, and stopped again.
+      if (!held) heldWants = getVirtualClockPlaying()
+      else if (getVirtualClockPlaying()) heldWants = true
+      held = true
+      virtualClockPause()
+      return
+    }
+    if (!held) return
+    held = false
+    if (play && heldWants) virtualClockPlay()
+  },
 }
+
+/** AQU-2501 (stage 2): stopped for the queue's hold, and whether the person
+ *  means it to play meanwhile. */
+let held = false
+let heldWants = false
 
 export function useVirtualClockSec(): number | null {
   return useSyncExternalStore(subscribe, getVirtualClockSec, () => null)
@@ -379,6 +418,8 @@ export function resetVirtualClockForTests(): void {
   volume = 1
   durationSec = 0
   jumps = []
+  held = false
+  heldWants = false
   clearActiveAudioIf(clockAudio)
   notify()
 }

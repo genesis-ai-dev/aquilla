@@ -229,6 +229,7 @@ import {
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback, type OpenBook } from "@/lib/timeline/chapter-pick"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
+import { setHoldLineNumbers } from "@/lib/audio/hold-notice"
 import { useTransportForFile } from "@/hooks/useTransportForFile"
 import { usePauseAudioWhenHidden } from "@/hooks/usePauseAudioWhenHidden"
 import { videoOwnsFile, virtualOwnsFile } from "@/lib/audio/transport"
@@ -10560,6 +10561,12 @@ export function ProjectWorkspace() {
   const lineNumberForRef = useRef<(cellId: string) => string | null>(() => null)
   lineNumberForRef.current = (cellId) => tableLineNumber(cellStore, tableNumberCache, cellId)
   const lineNumberFor = useCallback((cellId: string) => lineNumberForRef.current(cellId), [])
+  // AQU-2501 (stage 2 review, finding 13): …and so does playback, when it says
+  // which line it went on without.
+  useEffect(() => {
+    setHoldLineNumbers(lineNumberFor)
+    return () => setHoldLineNumbers(null)
+  }, [lineNumberFor])
 
   /** Stable wrapper over the ref above — see `audioHomeRef`. */
   const audioHomeFor = useCallback((cell: CellData) => audioHomeRef.current(cell), [])

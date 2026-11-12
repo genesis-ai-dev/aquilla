@@ -25,6 +25,9 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { __decodedClipKeysForTests, __resetMemoryClipsForTests } from "./memory-clips"
+import { fetchCellAudio, fetchCellAudioRange, WholeFileAnswer } from "./upload"
+import { audioCacheGet, audioCachePut } from "./bytes-cache"
+import { decodeWavFixture, type FixtureBuffer } from "./__fixtures__/wav-recording"
 import { __resetMixerForTests } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
@@ -36,15 +39,30 @@ const lengths = new Map<string, number>()
 /** "hang": decodes never land; "fail": the browser refuses them. */
 let decodeMode: "ok" | "hang" | "fail" = "ok"
 
+/** AQU-2501 (stage 1): long WAV recordings, by audio id, and their length:
+ *  their bytes are made as they are read (__fixtures__/wav-recording). */
+const longWavs = vi.hoisted(() => new Map<string, number>())
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  fetchCellAudioRange: vi.fn(async (args: { audioId: string; start: number; end: number }) => {
+    const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
+    const sec = longWavs.get(args.audioId)
+    return (sec != null ? wavFixtureBytes(args.audioId, sec, args.start, args.end) : null) ?? new Uint8Array(0)
+  }),
   getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
 }))
-vi.mock("./bytes-cache", () => ({
-  audioCacheGet: vi.fn(async () => null),
-  audioCachePut: vi.fn(async () => {}),
-}))
+// The device's copy: a range of it, and whether it is there, answer as its
+// whole bytes do (AQU-2501, stage 1).
+vi.mock("./bytes-cache", () => {
+  const audioCacheGet = vi.fn(async (_id: string, _ext?: string): Promise<Uint8Array | null> => null)
+  return {
+    audioCacheGet,
+    audioCacheGetRange: vi.fn(async (id: string, ext: string, a: number, b: number) => (await audioCacheGet(id, ext))?.slice(a, b) ?? null),
+    audioCacheHas: vi.fn(async (id: string, ext: string) => (await audioCacheGet(id, ext)) != null),
+    audioCachePut: vi.fn(async () => {}),
+  }
+})
 
 // ── A stand-in for the platform's audio graph ───────────────────────────────
 
@@ -66,10 +84,12 @@ class StubSource {
   onended: (() => void) | null = null
   started: { when: number; offset: number; duration: number } | null = null
   stopped = false
+  /** (Stage 3): where on the audio clock it was told to stop. */
+  stopsAt: number | null = null
   playbackRate = { value: 1 }
   constructor() { StubSource.all.push(this) }
   start(when: number, offset: number, duration: number) { this.started = { when, offset, duration } }
-  stop() { this.stopped = true }
+  stop(when?: number) { this.stopped = true; this.stopsAt ??= when ?? ctx.currentTime }
   connect() {}
   disconnect() {}
   /** It played to the end of what it was given. */
@@ -87,6 +107,9 @@ class StubCtx {
   decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
     if (decodeMode === "hang") return new Promise(() => {})
     if (decodeMode === "fail") return Promise.reject(new Error("EncodingError"))
+    // AQU-2501 (stage 1): a window of a long WAV, really read.
+    const wav = decodeWavFixture(b)
+    if (wav) return Promise.resolve(wav as unknown as AudioBuffer)
     const id = new TextDecoder().decode(b)
     const duration = lengths.get(id) ?? 2
     return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer)
@@ -154,13 +177,13 @@ const settle = async (): Promise<void> => {
 }
 
 /** A take of `takeSec` on a line of a film at [start, end), one of the app's own clips. */
-function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}): CellData {
+function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}, ext = "wav"): CellData {
   const audioId = `audio-${id}-1700000000-take`
   lengths.set(audioId, takeSec)
   return {
     id, fileId: "f1", original: "", translated: "", medium: "text", startTime, endTime,
-    selectedAudioId: `${audioId}.wav`,
-    attachments: { [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: takeSec * 1000, ...att } },
+    selectedAudioId: `${audioId}.${ext}`,
+    attachments: { [`${audioId}.${ext}`]: { type: "audio", url: `frontier-audio://${audioId}.${ext}`, durationMs: takeSec * 1000, ...att } },
   } as unknown as CellData
 }
 
@@ -181,6 +204,9 @@ beforeEach(() => {
   FakeAudio.instances = []
   StubSource.all = []
   lengths.clear()
+  longWavs.clear()
+  vi.mocked(fetchCellAudio).mockClear()
+  vi.mocked(fetchCellAudioRange).mockClear()
   decodeMode = "ok"
   vi.stubGlobal("Audio", FakeAudio)
   vi.stubGlobal("AudioContext", function AC(this: unknown) {
@@ -328,71 +354,33 @@ describe("following the recordings, a clip on another track near a line change (
     setQueueLayerTrackSlots([])
   })
 
-  // AQU-2501 (review, Nov 9), findings 2 and 9: line 2's own take is on a
-  // player, which sounds a moment after it is told to play; the clock waits
-  // for it, so an effect of line 2 is not handed to the mixer ahead, during
-  // line 1, for a moment line 2's take will not be at. It is timed on the
-  // clock once that take sounds.
-  it("one that starts just after the line change plays once, from its start — never stopped and started again", async () => {
-    startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 50)]), 0)
-    await settle()
-    el("b1").tick(1.96) // 90 ms before the effect, 40 ms before the line change
-    await beat()
-    expect(everFor("b2")).toHaveLength(0)
-    ctx.currentTime += 0.11 // the audio clock runs on while the line change is noticed
-    el("b1").tick(2)
-    await beat()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    el("b2").tick(0.001) // line 2's take sounds
-    await beat()
-    ctx.currentTime += 0.059 // the audio clock runs on with the player
-    el("b2").tick(0.06) // line 2 is 60 ms in: the effect is due
-    await beat()
-    const made = everFor("b2")
-    expect(made).toHaveLength(1)
-    expect(made[0].stopped).toBe(false)
-    expect(made[0].started!.offset).toBeLessThan(0.05)
-  })
-
-  it("one that starts ON the line change comes in with that line's own take, not ahead of it", async () => {
+  // AQU-2501 (stage 3 review, finding 1): line 2's own take is on a player,
+  // loaded during line 1 (the prepare-ahead rule), so line 2 opens at once —
+  // nothing holds. An effect at its start, handed to the mixer ahead for its
+  // moment, plays on its sample: heard once, from its start, and never
+  // stopped and started again.
+  it("an effect at the start of a line whose own take is on a player: handed to the mixer ahead, it plays on its sample as its line opens, once, from its start", async () => {
     startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 0)]), 0)
     await settle()
-    el("b1").tick(1.92) // inside the hand-over window of the effect's start
+    const zero = ctx.currentTime + 0.005 // programme 0, anchored a few ms ahead of Play
+    ctx.currentTime = zero + 1.92 // the audio clock runs on to just before line 2
+    el("b1").tick(1.92)
     await beat()
-    // Not handed over during line 1: line 2's take will sound a moment after
-    // the line change, and the effect waits to start with it.
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    expect(everFor("b2")).toHaveLength(0)
-    ctx.currentTime += 0.08 // the audio clock runs on with the player
+    ctx.currentTime = zero + 2
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
-    expect(el("b2").paused).toBe(false)
-    // Told to play, not sounding yet: nor is the effect.
-    expect(everFor("b2")).toHaveLength(0)
-    ctx.currentTime += 0.09
-    el("b2").tick(0.001) // it sounds
-    await beat()
-    const made = everFor("b2")
+    /** The sources of it that sounded (not let go before their start). */
+    const heard = () => everFor("b2").filter((x) => x.stopsAt == null || x.stopsAt > x.started!.when)
+    const made = heard()
     expect(made).toHaveLength(1)
-    expect(made[0].stopped).toBe(false)
-    // On the take's clock: from (all but) its first sample, starting now.
-    expect(made[0].started!.offset).toBeLessThan(0.012)
-    expect(made[0].started!.when - ctx.currentTime).toBeLessThan(0.012)
-  })
-
-  it("one handed to the mixer inside its own line is kept when the line's clock reads a little behind", async () => {
-    startQueue(ctxFor([bookLine("b1", 3, 1000)]), 0)
-    await settle()
-    el("b1").tick(0.92)
+    expect(made[0].started!.offset).toBe(0)
+    expect(made[0].started!.when).toBeCloseTo(zero + 2, 6)
+    ctx.currentTime += 0.3
+    el("b2").tick(0.3) // line 2 is 0.3 s in
     await beat()
-    const made = everFor("b1")
-    expect(made).toHaveLength(1) // handed over, to start at 1.0
-    ctx.currentTime = made[0].started!.when + 0.02 // it has started…
-    el("b1").tick(0.96) // …while the line's player still reads 40 ms short of it
-    await beat()
+    expect(heard()).toHaveLength(1)
     expect(made[0].stopped).toBe(false)
-    expect(everFor("b1")).toHaveLength(1)
   })
 })
 
@@ -410,32 +398,35 @@ describe("an audio context that is not running (review finding 9)", () => {
 
   // Safari keeps a context made outside a tap suspended; iOS reports one cut
   // off by a phone call (or the tab going away) as "interrupted".
+  // AQU-2501 (stage 2): "not ready" — the film is held for the clock; a take
+  // memory can hold is never given a player, nor started into silence.
   for (const state of ["suspended", "interrupted"]) {
-    it(`${state}: a take in memory plays on a player, so it is heard — and the context is asked to wake`, async () => {
+    it(`${state}: a take in memory holds the film until the context runs — no player, no silent start — and the context is asked to wake`, async () => {
       await film([line("a", 10, 12, 2)])
       ctx.state = state
       tickExternalDubs(10.05)
       await settle()
       expect(sourceFor("a")).toBeUndefined()
-      expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
-      expect(playersSounding()).toHaveLength(1)
+      expect(pool()).toEqual([])
+      expect(playersSounding()).toHaveLength(0)
       expect(ctx.resumes).toBeGreaterThan(0)
     })
   }
 
-  it("once it runs again, the next take plays from memory", async () => {
+  it("once it runs again, the take plays from memory", async () => {
     await film([line("a", 10, 12, 2), line("b", 20, 22, 2)])
     ctx.state = "suspended"
     tickExternalDubs(10.05)
     await settle()
-    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
+    expect(pool()).toEqual([])
     ctx.state = "running"
-    tickExternalDubs(20.05) // a scrub on to line b
+    await new Promise((r) => setTimeout(r, 100)) // the hold's beat sees it run
+    tickExternalDubs(10.1)
     await settle()
-    expect(pool()).toMatchObject([{ cellId: "b", memory: true }])
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
   })
 
-  it("a take paused in memory, resumed after the context was interrupted, carries on from its place on a player", async () => {
+  it("a take paused in memory, resumed after the context was interrupted, waits for it — then carries on from its place, from memory", async () => {
     await film([line("a", 10, 20, 4)])
     tickExternalDubs(10.05)
     await settle()
@@ -446,10 +437,14 @@ describe("an audio context that is not running (review finding 9)", () => {
     setExternalDubsPlaying(true)
     await settle()
     expect(sourcesFor("a")).toHaveLength(0)
-    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
-    const player = playersSounding()[0]
-    expect(player).toBeTruthy()
-    expect(player.currentTime).toBeCloseTo(1.05, 2)
+    expect(playersSounding()).toHaveLength(0)
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
+    ctx.state = "running"
+    await new Promise((r) => setTimeout(r, 100))
+    await settle()
+    const again = sourcesFor("a")
+    expect(again).toHaveLength(1)
+    expect(again[0].started!.offset).toBeCloseTo(1.05, 2) // it started 0.05 s in
   })
 })
 
@@ -463,14 +458,80 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
     await settle()
   }
 
-  it("a one-second piece of a 110 s recording keeps its player: the whole recording is never decoded", async () => {
-    // Decoding gives the WHOLE file, so the piece would cost 110 s of memory.
+  it("a one-second piece of a 110 s recording plays from memory, and the whole recording is never decoded: only the window it sounds in", async () => {
+    // AQU-2501 (stage 1): decoding gives the WHOLE file, so the piece would
+    // cost 110 s of memory — it is read a window at a time instead.
+    longWavs.set("audio-a-1700000000-take", 110)
     await film([line("a", 10, 12, 110, { trimStartMs: 1000, trimEndMs: 2000 })])
-    expect(__decodedClipKeysForTests()).toEqual([])
+    // Its header, and the 8 s window its second sounds in: nothing else.
+    // (Stage 1 review, finding 7): its header is kept after its windows.
+    expect(__decodedClipKeysForTests()).toEqual(["frontier-audio://audio-a-1700000000-take.wav\u0000w0", "frontier-audio://audio-a-1700000000-take.wav\u0000cut"])
+    const asked = vi.mocked(fetchCellAudioRange).mock.calls.map(([a]) => a.end - a.start)
+    expect(asked.reduce((a, b) => a + b, 0)).toBeLessThan(10 * 48000 * 4)
+    expect(fetchCellAudio).not.toHaveBeenCalled()
     tickExternalDubs(11.05) // the piece starts a second after its line does
     await settle()
-    expect(pool()).toMatchObject([{ cellId: "a", memory: false }])
-    expect(StubSource.all).toHaveLength(0)
+    expect(pool()).toMatchObject([{ cellId: "a", memory: true }])
+    // From the recording's own frame at 1.05 s, up to its trim end.
+    const src = StubSource.all.find((x) => x.started)!
+    expect((src.buffer as unknown as FixtureBuffer).frameAt(Math.round(src.started!.offset * 48000))).toBe(Math.round(1.05 * 48000))
+    expect(src.started!.duration).toBeCloseTo(0.95, 6)
+  })
+
+  it("a range answered with the whole file (a 200, not a 206) is that file's one download: kept on the device, every window after it read from there", async () => {
+    // (Stage 1 review, finding 13): cut down and asked again, it downloaded
+    // the whole file for every window.
+    const id = "audio-a-1700000000-take"
+    longWavs.set(id, 110)
+    const device = new Map<string, Uint8Array>()
+    vi.mocked(audioCachePut).mockImplementation(async (audioId: string, _ext: string, bytes: Uint8Array) => { device.set(audioId, bytes) })
+    vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => device.get(audioId) ?? null)
+    vi.mocked(fetchCellAudioRange).mockImplementationOnce(async () => {
+      const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
+      throw new WholeFileAnswer(wavFixtureBytes(id, 110, 0, Infinity)!)
+    })
+    try {
+      await film([line("a", 10, 40, 110, { trimStartMs: 1000, trimEndMs: 30000 })])
+      expect(fetchCellAudioRange).toHaveBeenCalledTimes(1)
+      expect(device.has(id)).toBe(true)
+      // The windows it plays across are read from the device, not fetched.
+      tickExternalDubs(11.05)
+      for (let t = 11.1; t < 30; t += 0.25) {
+        ctx.currentTime += 0.25
+        tickExternalDubs(t)
+        await settle()
+      }
+      expect(fetchCellAudioRange).toHaveBeenCalledTimes(1)
+      expect(fetchCellAudio).not.toHaveBeenCalled()
+      expect(__decodedClipKeysForTests().filter((k) => k.includes(`${id}.wav\u0000w`)).length).toBeGreaterThan(1)
+    } finally {
+      vi.mocked(audioCachePut).mockImplementation(async () => {})
+      vi.mocked(audioCacheGet).mockImplementation(async () => null)
+    }
+  })
+
+  it("Stop aborts the reads still out, and leaves the take free to be read again at once", async () => {
+    // (Stage 1 review, finding 8): a long download carried on after Stop, and
+    // a window fetched after a seek landed and was decoded for nothing.
+    const id = "audio-a-1700000000-take"
+    longWavs.set(id, 110)
+    const signals: AbortSignal[] = []
+    vi.mocked(fetchCellAudioRange).mockImplementationOnce(async (args: { signal?: AbortSignal }) => {
+      signals.push(args.signal!)
+      return new Promise<Uint8Array>((_, reject) => args.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
+    })
+    await film([line("a", 10, 40, 110, { trimStartMs: 1000, trimEndMs: 30000 })])
+    expect(signals).toHaveLength(1)
+    expect(signals[0].aborted).toBe(false)
+    stopExternalDubs()
+    stopQueue()
+    await settle()
+    expect(signals[0].aborted).toBe(true)
+    // Not refused for having been aborted: played again, it is read again.
+    await film([line("a", 10, 40, 110, { trimStartMs: 1000, trimEndMs: 30000 })])
+    // The header again, then the windows its first seconds need.
+    expect(vi.mocked(fetchCellAudioRange).mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(__decodedClipKeysForTests().some((k) => k.includes(`${id}.wav\u0000w`))).toBe(true)
   })
 
   it("at a speed other than 1×, where nothing plays from memory, nothing is decoded", async () => {
@@ -488,7 +549,10 @@ describe("memory is judged by what is really decoded (review finding 10)", () =>
 describe("the player ceiling counts the players made ready ahead (review finding 12)", () => {
   /** Every player there is: sounding, or made ready for a clip still to start. */
   const players = () => FakeAudio.instances.filter((a) => a.src !== "")
-  const bed = (id: string, start: number) => line(id, start, start + 100, 90) // 90 s: a player, never memory
+  // AQU-2501 (stage 1): a take on a player at 1× — 90 s of a three-hour webm,
+  // a format memory cannot cut, too long to decode whole. (A 90 s WAV plays
+  // from memory now, a window at a time.)
+  const bed = (id: string, start: number) => line(id, start, start + 100, 90, { durationMs: 3 * 3600 * 1000, trimEndMs: 90_000 }, "webm")
   /** The film plays on to `sec`, a second at a time (a bigger step is a scrub). */
   async function playTo(from: number, sec: number): Promise<void> {
     for (let t = from; t < sec; t += 1) tickExternalDubs(t)

@@ -6,6 +6,10 @@
 // the run at a line, at a second of it, and move within the line it is on.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@testing-library/react"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review 2, Nov 9), finding 7: with an audio context, as in the app.
+withQueueAudioContext()
 
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

@@ -319,7 +319,16 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
     await settle()
     fireEvent.click(screen.getByLabelText("Play all"))
     await settle()
-    expect(getQueueState(), "the run starts on its line").toMatchObject({ kind: when === "loading" ? "loading" : "playing", cellId: row.playing })
+    if (when === "loading" && t === "recordings") {
+      // AQU-2501 (merged): following the recordings a line whose take is not
+      // ready HOLDS — "playing" until the hold has lasted HOLD_SAYS_LOADING_MS,
+      // then "loading" — and its take has not started.
+      expect(getQueueState(), "the run holds on its line").toMatchObject({ cellId: row.playing })
+      expect(["playing", "loading"]).toContain(getQueueState().kind)
+      expect(sounding(row.playing), "its take has not started").toHaveLength(0)
+    } else {
+      expect(getQueueState(), "the run starts on its line").toMatchObject({ kind: when === "loading" ? "loading" : "playing", cellId: row.playing })
+    }
     if (when !== "loading" && t !== "recordings") {
       // A second into the line.
       clip(row.playing)!.tick((Number(row.playing.slice(1)) - 1) * 5 + 1)

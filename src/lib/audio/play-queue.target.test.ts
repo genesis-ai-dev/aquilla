@@ -8,10 +8,8 @@ import { describe, expect, it } from "vitest"
 import { overlayKey, planEarlyDub, planTargetOverlay } from "./play-queue"
 import { RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
 import type { CellData } from "@/hooks/useCells"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
-// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
-withQueueAudioContext()
+// (AQU-2501, stage 3: pure planners — nothing here plays, on a player or from memory.)
 
 const NONE: ReadonlySet<string> = new Set()
 /**

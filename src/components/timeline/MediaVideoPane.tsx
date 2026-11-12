@@ -39,7 +39,8 @@ import {
   setVideoVolume,
   useVideoSoundingCellId,
 } from "@/lib/timeline/video-clock"
-import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
+import { clearVideoControllerIf, setVideoController, tellHeldIntent, type VideoController } from "@/lib/timeline/video-controller"
+import { HOLD_PATIENCE_MS } from "@/lib/audio/hold-rules"
 import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
 import { youTubeVideoId } from "@/lib/video/youtube"
 import { YouTubePicture } from "./YouTubePicture"
@@ -93,10 +94,12 @@ import { useT } from "@/lib/i18n/I18nProvider"
 /** `HAVE_FUTURE_DATA` — enough decoded to start and keep going for a moment.
  *  The same bar the play queue's cue gate uses for its audio elements. */
 const VIDEO_READY_STATE = 3
-/** How long to wait for the picture before starting it anyway. Long enough for
- *  an ordinary seek into an unbuffered range over a slow link, short enough
- *  that a stream which will never report ready is not a dead button. */
-const VIDEO_READY_TIMEOUT_MS = 4000
+// How long to wait for the picture before starting it anyway: the playback's
+// one patience, HOLD_PATIENCE_MS (6 s). AQU-2501 (stage 2 review, finding 11,
+// decided): ONE patience number — the film's own readiness wait is the same
+// 6 s as every hold's, not a separate 4 s. Long enough for an ordinary seek
+// into an unbuffered range over a slow link; a stream that never reports
+// ready is then asked to play anyway.
 
 /** The stall watchdog's grace, its ladder and its arithmetic all live in
  *  `./video-stall`; only the sampling interval is needed here. */
@@ -472,7 +475,7 @@ export function MediaVideoPane({
       video.addEventListener("error", onUnplayable)
       // Patience, not a promise. A stream that never says it is ready still
       // gets asked to play; `requestPlay`'s own retry then owns the outcome.
-      timer = window.setTimeout(() => settle(true), VIDEO_READY_TIMEOUT_MS)
+      timer = window.setTimeout(() => settle(true), HOLD_PATIENCE_MS)
       pendingPlayRef.current = abandon
     },
     [requestPlay, cancelPendingPlay],
@@ -507,6 +510,10 @@ export function MediaVideoPane({
    * a different decoder. Then stop, and offer the click that does work.
    */
   const stallRef = useRef<StallState>(IDLE_STALL_STATE)
+  /** AQU-2501 (stage 2): stopped for the play queue's hold, the person's
+   *  intent kept in `wantPlayRef` (`VideoController.hold`). While it is set the
+   *  person's Play and Pause are the queue's to act on (`tellHeldIntent`). */
+  const heldRef = useRef(false)
   /** Where to put the picture back after a reload or a rebuild. */
   const resumeAtRef = useRef<number | null>(null)
   /** Props reached from inside the interval, which must not re-arm on every
@@ -533,8 +540,8 @@ export function MediaVideoPane({
       const step = stallStep(stallRef.current, {
         sec: video.currentTime,
         // What the TRANSPORT wants. The element's own flag is the thing that
-        // lies here.
-        wantPlay: wantPlayRef.current,
+        // lies here. (Held for the queue: paused on purpose, not stalled.)
+        wantPlay: wantPlayRef.current && !heldRef.current,
         paused: video.paused,
         ended: video.ended,
         seeking: video.seeking,
@@ -834,6 +841,11 @@ export function MediaVideoPane({
     if (!seekWantsPlayRef.current || slaved || suspended) return
     wantPlayRef.current = true
     stallRef.current = IDLE_STALL_STATE
+    // AQU-2501 (stage 2 review, finding 6): held, the queue decides at the new place.
+    if (heldRef.current) {
+      tellHeldIntent(true)
+      return
+    }
     requestPlayWhenReady(video)
     // The NONCE is the command: re-running on `slaved`, `suspended` or the
     // stable play helper would replay a seek the user made long ago.
@@ -876,6 +888,12 @@ export function MediaVideoPane({
         if (!video) return
         wantPlayRef.current = true
         stallRef.current = IDLE_STALL_STATE
+        // AQU-2501 (stage 2 review, finding 6): held, Play is the queue's to
+        // act on — it carries on if what it waits for is there, or holds on.
+        if (heldRef.current) {
+          tellHeldIntent(true)
+          return
+        }
         requestPlayWhenReady(video)
       },
       pause: () => {
@@ -885,8 +903,28 @@ export function MediaVideoPane({
         // mean "stop waiting", or the only way out of it is to sit through it.
         cancelPendingPlay()
         videoRef.current?.pause()
+        // AQU-2501 (stage 2 review, finding 6): held, a Pause sticks — the
+        // hold stays (what it waits for is still not here), and the queue stops
+        // waiting the patience out until Play.
+        if (heldRef.current) tellHeldIntent(false)
       },
-      isPaused: () => videoRef.current?.paused ?? true,
+      // Held for the queue: what the person means, which is what the bar shows.
+      isPaused: () => (heldRef.current ? !wantPlayRef.current : (videoRef.current?.paused ?? true)),
+      // AQU-2501 (stage 2): the queue's hold. The bar's "playing" and
+      // "loading" meanwhile are the queue's (`setTransportHeld`).
+      hold: (on, play = true) => {
+        const video = videoRef.current
+        if (!video) return
+        if (on) {
+          heldRef.current = true
+          cancelPendingPlay()
+          video.pause()
+          return
+        }
+        if (!heldRef.current) return
+        heldRef.current = false
+        if (play && wantPlayRef.current) requestPlayWhenReady(video)
+      },
       seek: (sec) => {
         const video = videoRef.current
         if (!video) return
@@ -929,6 +967,13 @@ export function MediaVideoPane({
     if (toggleNonce == null || slaved) return
     const video = videoRef.current
     if (!video) return
+    // AQU-2501 (stage 2 review, finding 6): held for the queue, Space is the
+    // bar's button: Pause while the person means it to play, else Play.
+    if (heldRef.current) {
+      if (wantPlayRef.current) registeredControllerRef.current?.pause()
+      else registeredControllerRef.current?.play()
+      return
+    }
     // Space during a readiness wait CANCELS it. The element is still `paused`
     // throughout that wait, so without this the press would re-arm the gate and
     // the only way to stop a picture you had asked for would be to let it start.
@@ -971,6 +1016,7 @@ export function MediaVideoPane({
     const video = videoRef.current
     if (!video) return
     wantPlayRef.current = false
+    if (heldRef.current) tellHeldIntent(false) // AQU-2501 (stage 2 review, finding 6)
     // A play waiting on a seek must die here too, or it would start the film
     // mid-take the moment the seek landed.
     cancelPendingPlay()

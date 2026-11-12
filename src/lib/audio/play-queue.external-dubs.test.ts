@@ -29,6 +29,10 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review 2, Nov 9), finding 7: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
   static instances: FakeAudio[] = []

@@ -124,7 +124,8 @@ export async function loadPeaksFor(args: LoadPeaksArgs): Promise<Float32Array | 
   // 4. The clip itself, writing through so the next reader skips it.
   let fetched: Uint8Array
   try {
-    fetched = await fetchCellAudio(sidecarArgs)
+    // (AQU-2501, browser re-check, D): not asked again while its last download stands failed.
+    fetched = await fetchCellAudio({ ...sidecarArgs, orLastFailure: true })
   } catch {
     return null
   }

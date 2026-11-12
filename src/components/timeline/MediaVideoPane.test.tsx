@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import { HOLD_PATIENCE_MS } from "@/lib/audio/hold-rules"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -204,6 +205,50 @@ describe("MediaVideoPane", () => {
         rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} togglePlay={{ nonce: 2 }} />)
         expect(pause).toHaveBeenCalled()
       } finally {
+        play.mockRestore()
+        pause.mockRestore()
+      }
+    })
+
+    // AQU-2501 (stage 2 review, finding 6): held for the play queue (a take due
+    // over the film not ready), the film is stopped with the person's intent
+    // kept. Space and the bar's Pause then only tell the queue — Space used to
+    // start the film — and a Play is the queue's to decide; the hold's end plays it.
+    it("held for the play queue, Space and Pause only tell the queue, Play is the queue's to decide, and the hold's end plays the film", async () => {
+      const vc = (await import("@/lib/timeline/video-controller")) as unknown as {
+        getVideoController: () => import("@/lib/timeline/video-controller").VideoController | null
+        setHeldIntentListener?: (f: ((play: boolean) => void) | null) => void
+      }
+      const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
+      const pause = vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+      const told: boolean[] = []
+      vc.setHeldIntentListener?.((p) => told.push(p))
+      try {
+        const { rerender } = renderStandalone({ togglePlay: { nonce: 0 } })
+        const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        Object.defineProperty(video, "paused", { value: true, configurable: true })
+        Object.defineProperty(video, "readyState", { value: 4, configurable: true })
+        const c = vc.getVideoController()!
+        c.play()
+        expect(play).toHaveBeenCalledTimes(1)
+        c.hold!(true)
+        expect(pause).toHaveBeenCalled()
+        expect(c.isPaused()).toBe(false) // what the person means: it plays
+        play.mockClear()
+        // Space while held is the bar's button, which shows Pause.
+        rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} togglePlay={{ nonce: 1 }} />)
+        expect(play).not.toHaveBeenCalled()
+        expect(told).toEqual([false])
+        expect(c.isPaused()).toBe(true)
+        // Play while held: the queue is told, the film is not started.
+        c.play()
+        expect(told).toEqual([false, true])
+        expect(play).not.toHaveBeenCalled()
+        // The hold is over: it plays.
+        c.hold!(false, true)
+        expect(play).toHaveBeenCalledTimes(1)
+      } finally {
+        vc.setHeldIntentListener?.(null)
         play.mockRestore()
         pause.mockRestore()
       }
@@ -631,7 +676,7 @@ describe("MediaVideoPane", () => {
       try {
         const { play } = pressPlay({ readyState: 0 })
         expect(play).not.toHaveBeenCalled()
-        vi.advanceTimersByTime(4000)
+        vi.advanceTimersByTime(HOLD_PATIENCE_MS) // AQU-2501 (stage 2): the hold's one patience
         expect(play).toHaveBeenCalledTimes(1)
         expect(getVideoBuffering()).toBe(false)
       } finally {

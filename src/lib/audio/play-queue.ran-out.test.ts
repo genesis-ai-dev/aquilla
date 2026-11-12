@@ -15,7 +15,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
-import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
@@ -23,6 +23,8 @@ withQueueAudioContext()
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   /** Readiness gate tests: sources matching this predicate construct UNREADY
    *  (readyState 0, no metadata, play() held) until `makeReady()` is called —
@@ -78,6 +80,7 @@ class FakeAudio {
       await new Promise<void>((res) => this.pendingPlays.push(res))
     }
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -108,6 +111,7 @@ class FakeAudio {
   /** Drive a timeupdate tick, the way a real element would ~4×/second.
    *  Writes the backing field directly — playback progress is not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -162,8 +166,12 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
   session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
 })
 
-const sourceEl = (): FakeAudio | undefined =>
-  [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
+/** The original's player that is playing — (AQU-2501, stage 3 review) the
+ *  original has two, made together — else the first. */
+const sourceEl = (): FakeAudio | undefined => {
+  const all = FakeAudio.instances.filter((a) => a.src === CLIP)
+  return all.find((a) => !a.paused) ?? all[0]
+}
 const takeEl = (id: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src.includes(`/${id}.webm`))
 

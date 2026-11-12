@@ -31,6 +31,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { __resetMemoryClipsForTests } from "./memory-clips"
+import { decodeWavFixture, type FixtureBuffer } from "./__fixtures__/wav-recording"
 import { __resetMixerForTests } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import type { CellData } from "@/hooks/useCells"
@@ -42,15 +43,30 @@ const lengths = new Map<string, number>()
 /** "hang": decodes never land; "fail": the browser refuses them. */
 let decodeMode: "ok" | "hang" | "fail" = "ok"
 
+/** AQU-2501 (stage 1): long WAV recordings, by audio id, and their length:
+ *  their bytes are made as they are read (__fixtures__/wav-recording). */
+const longWavs = vi.hoisted(() => new Map<string, number>())
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  fetchCellAudioRange: vi.fn(async (args: { audioId: string; start: number; end: number }) => {
+    const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
+    const sec = longWavs.get(args.audioId)
+    return (sec != null ? wavFixtureBytes(args.audioId, sec, args.start, args.end) : null) ?? new Uint8Array(0)
+  }),
   getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
 }))
-vi.mock("./bytes-cache", () => ({
-  audioCacheGet: vi.fn(async () => null),
-  audioCachePut: vi.fn(async () => {}),
-}))
+// The device's copy: a range of it, and whether it is there, answer as its
+// whole bytes do (AQU-2501, stage 1).
+vi.mock("./bytes-cache", () => {
+  const audioCacheGet = vi.fn(async (_id: string, _ext?: string): Promise<Uint8Array | null> => null)
+  return {
+    audioCacheGet,
+    audioCacheGetRange: vi.fn(async (id: string, ext: string, a: number, b: number) => (await audioCacheGet(id, ext))?.slice(a, b) ?? null),
+    audioCacheHas: vi.fn(async (id: string, ext: string) => (await audioCacheGet(id, ext)) != null),
+    audioCachePut: vi.fn(async () => {}),
+  }
+})
 
 // ── A stand-in for the platform's audio graph ───────────────────────────────
 
@@ -91,6 +107,9 @@ class StubCtx {
   decodeAudioData(b: ArrayBuffer): Promise<AudioBuffer> {
     if (decodeMode === "hang") return new Promise(() => {})
     if (decodeMode === "fail") return Promise.reject(new Error("EncodingError"))
+    // AQU-2501 (stage 1): a window of a long WAV, really read.
+    const wav = decodeWavFixture(b)
+    if (wav) return Promise.resolve(wav as unknown as AudioBuffer)
     const id = new TextDecoder().decode(b)
     const duration = lengths.get(id) ?? 2
     return Promise.resolve({ duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer)
@@ -158,13 +177,13 @@ const settle = async (): Promise<void> => {
 }
 
 /** A take of `takeSec` on a line of a film at [start, end), one of the app's own clips. */
-function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}): CellData {
+function line(id: string, startTime: number, endTime: number, takeSec: number, att: Record<string, number> = {}, ext = "wav"): CellData {
   const audioId = `audio-${id}-1700000000-take`
   lengths.set(audioId, takeSec)
   return {
     id, fileId: "f1", original: "", translated: "", medium: "text", startTime, endTime,
-    selectedAudioId: `${audioId}.wav`,
-    attachments: { [`${audioId}.wav`]: { type: "audio", url: `frontier-audio://${audioId}.wav`, durationMs: takeSec * 1000, ...att } },
+    selectedAudioId: `${audioId}.${ext}`,
+    attachments: { [`${audioId}.${ext}`]: { type: "audio", url: `frontier-audio://${audioId}.${ext}`, durationMs: takeSec * 1000, ...att } },
   } as unknown as CellData
 }
 
@@ -194,6 +213,7 @@ beforeEach(() => {
   FakeAudio.instances = []
   StubSource.all = []
   lengths.clear()
+  longWavs.clear()
   decodeMode = "ok"
   vi.stubGlobal("Audio", FakeAudio)
   vi.stubGlobal("AudioContext", function AC(this: unknown) {
@@ -201,7 +221,7 @@ beforeEach(() => {
     // Tag each decoded buffer with its clip, so a test can find its source.
     const decodeAudioData = ctx.decodeAudioData.bind(ctx)
     ctx.decodeAudioData = async (b: ArrayBuffer) => {
-      const id = new TextDecoder().decode(b)
+      const id = decodeWavFixture(b)?.id ?? new TextDecoder().decode(b)
       const buf = await decodeAudioData(b)
       buffers.set(buf, id.replace(/^audio-(.*)-1700000000-take$/, "$1"))
       return buf
@@ -222,24 +242,32 @@ afterEach(() => {
 })
 
 describe("short clips play from memory (AQU-2471)", () => {
-  it("a short take plays from memory, with no player; a long one keeps its player", async () => {
-    await film([line("a", 10, 12, 2), line("bed", 10, 200, 90)])
+  it("a short take plays from memory, with no player; so does a long WAV, a window at a time; one memory cannot hold keeps its player", async () => {
+    // AQU-2501 (stage 1): a 90 s WAV is read a window at a time; a three-hour
+    // webm (a format memory cannot cut, too long to decode whole) is not.
+    longWavs.set("audio-bed-1700000000-take", 90)
+    await film([line("a", 10, 12, 2), line("bed", 10, 200, 90), line("tape", 10, 200, 3 * 3600, {}, "webm")])
     tickExternalDubs(10.05)
     await settle()
-    expect(fromMemory()).toEqual(["a"])
-    expect(onPlayers()).toEqual(["bed"])
+    expect(fromMemory().sort()).toEqual(["a", "bed"])
+    expect(onPlayers()).toEqual(["tape"])
     // The take sounds from its buffer, joined where the film is.
     expect(sourceFor("a")?.started?.offset).toBeCloseTo(0.05, 3)
-    expect(playersSounding().map((p) => p.src)).toEqual(["http://stream.test/audio-bed-1700000000-take.wav"])
+    // …and the long one from its first window, on the recording's own frame
+    // 0.05 s in (its samples are their frame numbers), not on a player.
+    const bed = sourceFor("bed")!
+    expect((bed.buffer as unknown as FixtureBuffer).frameAt(Math.round(bed.started!.offset * 48000))).toBe(0.05 * 48000)
+    expect(playersSounding().map((p) => p.src)).toEqual(["http://stream.test/audio-tape-1700000000-take.webm"])
   })
 
-  it("a clip not in memory by its moment plays on a player — nothing goes silent", async () => {
+  it("a clip not in memory by its moment holds the film for it — no player, nothing silent (AQU-2501, stage 2)", async () => {
     decodeMode = "hang"
     await film([line("a", 10, 12, 2)])
     tickExternalDubs(10.05)
     await settle()
-    expect(onPlayers()).toEqual(["a"])
-    expect(playersSounding()).toHaveLength(1)
+    expect(onPlayers()).toEqual([])
+    expect(playersSounding()).toHaveLength(0)
+    expect(fromMemory()).toHaveLength(0)
   })
 
   it("…and so does one the browser will not decode", async () => {
@@ -387,18 +415,16 @@ describe("following the recordings, layers play from memory too (AQU-2471)", () 
     seekQueueToTime(3.95)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b40" })
-    // AQU-2501 (review, Nov 9), finding 2: the layers start with their line's
-    // own take, once its player sounds.
-    FakeAudio.instances.find((a) => a.src === "http://audio.test/b40.webm" && !a.paused)!.tick(0.051)
+    // (AQU-2501, stage 3): the layers start on the clock, with the line — a
+    // line's own take on a player is waited for only until it can play.
     await new Promise((r) => setTimeout(r, 10))
     await settle()
     const sounding = layers()
     expect(sounding).toHaveLength(40)
-    // The first was due at once, before anything was in memory: it took a player.
-    expect(sounding.filter((e) => !e.memory).map((e) => e.cellId)).toEqual(["b1"])
-    // The last one started 0.05 s ago: it joins that far into its clip (and
-    // the moment it is handed to the mixer ahead).
-    expect(sourceFor("b40")?.started?.offset).toBeGreaterThan(0.05)
-    expect(sourceFor("b40")?.started?.offset).toBeLessThan(0.06)
+    // The first was due at once, before anything was in memory: Play waited
+    // for it (AQU-2501, stage 2), so it too needs no player.
+    expect(sounding.filter((e) => !e.memory).map((e) => e.cellId)).toEqual([])
+    // The last one started 0.05 s before the seek: it joins that far into its clip.
+    expect(sourceFor("b40")?.started?.offset).toBeCloseTo(0.05, 3)
   })
 })

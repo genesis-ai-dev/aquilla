@@ -240,16 +240,21 @@ describe("dubs driven by a linked picture", () => {
     expect(dubEl("a")?.paused).toBe(true)
   })
 
-  it("the Target speaker button silences the dub without unloading it", async () => {
-    // Muting is strictly element.muted — overlay lifecycle never depends on it,
-    // so unmuting mid-line is positional rather than restarting the take.
+  // AQU-2501 (stage 3 review, finding 5): a muted track is not played — no
+  // player is made for its take; unmuted, the film's next report fires it
+  // where the film is.
+  it("the Target speaker button: a muted track's dub is not played, and unmuted it comes in where the film is", async () => {
     setQueueAudibility({ source: true, target: false })
     startExternalDubs(ctxFor([line("a", 10, 20, 8000)]))
     setExternalDubsPlaying(true)
     tickExternalDubs(10.1)
     await settle()
-    expect(dubEl("a")?.muted).toBe(true)
+    expect(poolIds()).toEqual([])
+    setQueueAudibility({ source: true, target: true })
+    tickExternalDubs(10.6)
+    await settle()
     expect(poolIds()).toEqual(["a"])
+    expect(dubEl("a")?.muted).toBe(false)
   })
 
   it("a line with no take never fires", async () => {

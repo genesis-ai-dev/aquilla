@@ -331,6 +331,21 @@ export interface TrackAudibility {
 let audibility: TrackAudibility = { source: true, target: true }
 const audibilityListeners = new Set<() => void>()
 
+/**
+ * THE MUTED RULE (AQU-2501, stage 3 review, findings 4, 5 and 14): a muted
+ * track is not played. What is laid on it — a line's own take (`slot`), a take
+ * on another track, the original (`null`) — is not started, not held for, not
+ * handed to the mixer and given no player. Preparing ahead (fetching,
+ * decoding, loading a player) does not look at mute. Muting never moves the
+ * playhead: a line keeps the time the timeline gives it. A mute or an unmute is
+ * a change, as any other is: what plays on the track, or was handed over for
+ * it, goes; what of it is due now starts where the run is — or, not ready,
+ * the ordinary hold applies (`progAudibilityChanged`, `dubAudibilityChanged`).
+ */
+function trackPlays(slot: string | null): boolean {
+  return slot == null ? audibility.source : slotAudible(audibility, slot)
+}
+
 export function setQueueAudibility(next: TrackAudibility): void {
   audibility = {
     source: Boolean(next.source),
@@ -346,6 +361,8 @@ export function setQueueAudibility(next: TrackAudibility): void {
   // overlay in the pool followed the single `target` boolean and there was no
   // way to silence one track and not another.
   for (const e of overlayPool) entrySetMuted(e, !slotAudible(audibility, e.slot))
+  progAudibilityChanged()
+  dubAudibilityChanged()
   for (const l of audibilityListeners) l()
 }
 
@@ -1437,6 +1454,7 @@ function progFinish(): void {
   progClearLead()
   progClearLayerTimer()
   progLeftOut.clear()
+  progCarried.clear()
   progLayersHeardOut.clear()
   progStopEndStop()
   progDropSpare() // AQU-2501 (review 2, Nov 9): the original's other player, for a line that will not come
@@ -2096,6 +2114,7 @@ function progLayersPurge(): void {
   progSaidSkipped.clear()
   progClearLayerTimer()
   progLeftOut.clear()
+  progCarried.clear()
   progLayersHeardOut.clear()
   for (const e of [...overlayPool]) if (e.layer) removeOverlayEntry(e)
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
@@ -2129,7 +2148,12 @@ function progLayersSync(atSec: number): void {
   if (timingMode !== "audioFirst" || !programme || !activeContext || !Number.isFinite(atSec)) return
   const playing = progLayersMayPlay()
   const due = new Map<string, ProgLayerRef>()
-  for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) due.set(layerKey(l), l)
+  for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) {
+    // (The muted rule): one on a muted track is not due — but it is made
+    // ready all the same (decoded), so it can come in when it is unmuted.
+    if (trackPlays(l.slot)) due.set(layerKey(l), l)
+    else if (!l.tail && !progLeftOut.has(layerKey(l))) decodeAhead(layerFire(l, Math.max(0, atSec - l.startSec)), l.cell, activeContext, l.startSec)
+  }
   // (Review, Nov 9): one pushed out while heard and since over, or moved, is forgotten.
   for (const key of [...progLayersHeardOut]) if (!due.has(key)) progLayersHeardOut.delete(key)
   for (const entry of [...overlayPool]) {
@@ -2195,12 +2219,6 @@ function progLayersSync(atSec: number): void {
         // AQU-2501 (stage 2): one memory can hold, not there by its moment, is
         // a hold — everything waits for it — never a cold player.
         if (memoryHolds(plan, l.cell)) {
-          // (The muted rule): one on a muted track holds nothing, and gets no
-          // player: it joins from memory, where the run is, once it lands.
-          if (!slotAudible(audibility, l.slot)) {
-            decodeAhead(plan, l.cell, activeContext, l.startSec)
-            continue
-          }
           // (One of the next line's is waited for by that line's own gate.)
           const playing = progCurrentSlot()
           if (playing && l.startSec >= playing.startSec + playing.slotLenSec - 0.001) continue
@@ -2562,6 +2580,8 @@ interface HoldNeed {
   want?: (fresh?: boolean) => void
   /** The address it is read from: its progress is its patience (findings 2, 3). */
   url?: string
+  /** The track it is on: muted during the hold, it is no longer waited for. */
+  slot?: string
 }
 
 interface ProgGate {
@@ -2600,9 +2620,6 @@ interface ProgGate {
   /** AQU-2204: a pause left before the take is waited out once it opens —
    *  never while it holds (`progArmLead`). */
   lead?: true
-  /** (The muted rule): its own take is on a muted track and was not in
-   *  memory, so it is not waited for: the line keeps its time without it. */
-  mutedTake?: true
 }
 
 let progGate: ProgGate | null = null
@@ -2691,6 +2708,8 @@ function progLeadEnd(lead: ProgLead): void {
   const sourcePlaying = Boolean(
     currentAudio && !currentAudio.paused && slot.sourceWindow && currentAudio.currentTime < slot.sourceWindow.end,
   )
+  // (The muted rule): a muted take is not played — the original plays on.
+  if (sourcePlaying && target && !trackPlays(RECORDING_SLOT)) return
   // Nothing sounding (or no take any more): land on the take's start like a seek.
   if (!sourcePlaying || !target) {
     void progPlaySlot(progIndex, slot.startSec + leadSec, true, lead.explicit)
@@ -2741,7 +2760,7 @@ function progGateSideFailed(gate: ProgGate, side: "source" | "target"): void {
   // to have it (a take that failed while it held, or after the patience) —
   // and (stage 2 fix review, finding 2) a take said to be left out is left
   // out until a jump. (One that failed while paused is tried again by Play.)
-  if (gate.wantPlay && (side === "target" || audibility.source)) progSaySkipped(gate.cellId)
+  if (gate.wantPlay) progSaySkipped(gate.cellId)
   if (gate.wantPlay && side === "target") progLeaveOutOwnTake(gate.cellId)
   // Start without the dead side once nothing else is pending — the same
   // degrade-to-what-plays rule progEffectiveClock encodes for a vanished dub.
@@ -2857,13 +2876,14 @@ function progClockNeed(cellId: string): HoldNeed | null {
 function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
   const out: HoldNeed[] = []
   for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) {
-    // (The muted rule): a take on a muted track holds nothing.
-    if (l.tail || progLeftOut.has(layerKey(l)) || !slotAudible(audibility, l.slot)) continue
+    // (The muted rule): a take on a muted track is not played, so not held for.
+    if (l.tail || progLeftOut.has(layerKey(l)) || !trackPlays(l.slot)) continue
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
     out.push({
       want: (fresh) => decodeAhead(plan, l.cell, ctx, l.startSec, fresh),
       url: plan.url,
+      slot: l.slot,
       cellId: l.cellId,
       // In memory, or memory cannot hold it after all (a player plays it).
       state: () => (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell) ? "ready" : "waiting"),
@@ -2947,20 +2967,141 @@ function progGateTimeout(gate: ProgGate): void {
   progGateMaybeOpen(gate)
 }
 
+/** The lines whose own take was left out, and the programme second each keeps
+ *  its time to (moving on, decided once — `progCarriedUntil`). Forgotten with
+ *  `progLeftOut`. */
+const progCarried = new Map<string, number>()
+
 /**
- * MOVING ON (stage 2 review, findings 5 and 13): does anything still sound in
- * what is left of this line from `atSec` — the music under it, a take on
- * another track — so the line keeps its time without what was left out? (The
- * muted rule: after a line's own take is left out, `ownLeftOut`, only what the
- * person can hear counts; the original carries a line by itself only while it
- * plays and can be heard.)
+ * A line with nothing of its own to start from `atSec` — nothing due there, or
+ * what was due did not come: does it keep its time, held in silence on the
+ * clock as the timeline draws it, or does the run go straight on to the next?
+ *
+ * Not played is not gone (the muted rule): a take or an original laid there on
+ * a muted track, a take on another track, the line's take still to come at its
+ * end — the line keeps its time. Muting never moves the playhead.
+ *
+ * MOVING ON (stage 2 review, findings 5 and 13; stage 3 review, finding 4):
+ * once its own take is LEFT OUT (`ownLeftOut`), it keeps its time only as far
+ * as something the person can hear is laid in it (`progCarriedUntil`), and
+ * the run goes straight on from there.
  */
-function progHeardOnFrom(slot: ProgrammeSlot, atSec: number, ownLeftOut: boolean): boolean {
+function progLineKeepsTime(slot: ProgrammeSlot, atSec: number, ownLeftOut: boolean, originalAlive = true): boolean {
   const endSec = slot.startSec + slot.slotLenSec
   if (endSec - atSec <= HOLD_MIN_SEC) return false
-  const el = currentAudio
-  if (el && !el.paused && audibility.source && slot.sourceWindow && el.currentTime < slot.sourceWindow.end) return true
-  return layersSoundIn(progLayers, atSec, endSec, (l) => progLeftOut.has(layerKey(l)) || (ownLeftOut && !slotAudible(audibility, l.slot)))
+  const original = originalAlive && slot.sourceWindow != null && atSec < slot.startSec + slot.sourceLenSec - HOLD_MIN_SEC
+  if (ownLeftOut) return progCarriedUntil(slot, atSec, original) - atSec > HOLD_MIN_SEC
+  const take = slot.targetWindow != null && atSec < slot.startSec + (slot.targetLeadSec ?? 0) + slot.targetLenSec - HOLD_MIN_SEC
+  return take || original || progSlotHolds(slot, atSec)
+}
+
+/**
+ * MOVING ON, decided ONCE, when a line's own take is left out: the line keeps
+ * its time to the end of what the person can hear laid in the rest of it —
+ * its original's window (`original`: its player did not fail), a take on
+ * another track — neither muted, and no further than the line's end; at once
+ * when nothing is. Kept (`progCarried`): muting or unmuting afterwards never
+ * moves the playhead, and nothing asks again on every beat.
+ */
+function progCarriedUntil(slot: ProgrammeSlot, atSec: number, original: boolean): number {
+  const known = progCarried.get(slot.cellId)
+  if (known != null) return known
+  const endSec = slot.startSec + slot.slotLenSec
+  let until = original && trackPlays(null) ? Math.min(endSec, slot.startSec + slot.sourceLenSec) : atSec
+  for (const l of progLayers.layers) {
+    if (l.startSec >= endSec) break
+    if (l.endSec <= atSec || progLeftOut.has(layerKey(l)) || !trackPlays(l.slot)) continue
+    until = Math.max(until, Math.min(endSec, l.endSec))
+  }
+  progCarried.set(slot.cellId, until)
+  return until
+}
+
+/** Hold a line with nothing of its own sounding, in silence on the clock: to
+ *  its end, or — its own take left out — to where what is heard in it ends,
+ *  then straight on (moving on). */
+function progHoldLine(slot: ProgrammeSlot, atSec: number, explicit: boolean): void {
+  const endSec = slot.startSec + slot.slotLenSec
+  const until = progCarried.get(slot.cellId)
+  if (until != null && until < endSec - PROG_END_EPS_SEC) progArmHold(slot, atSec, explicit, until, () => progAdvance(true))
+  else progArmHold(slot, atSec, explicit)
+}
+
+/**
+ * The muted rule's change, following the recordings: a track muted or
+ * unmuted while the run is on a line. What plays on a track now muted, or was
+ * handed over for it, goes (the original's players are paused). During a hold,
+ * the line opens again where it holds, so what it waits for is what is due
+ * now — muting what was all it waited for ends it. Otherwise what an unmuted
+ * track has due now starts where the run is: a take in memory joined at its
+ * place on the clock, anything else through the ordinary hold. The playhead
+ * keeps its place, and a line its time.
+ */
+function progAudibilityChanged(): void {
+  if (timingMode !== "audioFirst" || progIndex < 0 || !programme) return
+  const slot = progCurrentSlot()
+  const cell = slot ? activeContext?.cells.find((c) => c.id === slot.cellId) : undefined
+  if (!slot || !cell) return
+  for (const e of [...overlayPool]) if (!trackPlays(e.slot)) removeOverlayEntry(e)
+  if (!trackPlays(null)) {
+    progQuiet(currentAudio)
+    progQuietSpare()
+  }
+  const gate = progGate
+  if (gate) {
+    void progPlaySlot(progIndex, slot.startSec + gate.into, gate.wantPlay, gate.explicit)
+    return
+  }
+  if (state.kind !== "playing") return // paused: Play opens what is due then
+  const live = progLiveSec()
+  progLayersSync(live) // a take on another track joins where the run is, or holds
+  if (progGate || progCurrentSlot() !== slot) return
+  const into = live - slot.startSec
+  const lead = slot.targetLeadSec ?? 0
+  const target = slot.targetWindow ? progTargetFor(cell) : null
+  const takeDue = Boolean(
+    target && trackPlays(RECORDING_SLOT) && !progMainEntry(slot.cellId) && !progTakeAfterLine(slot) &&
+    !progLeftOut.has(progOwnTakeKey(slot.cellId, target)) && into >= lead && into < lead + slot.targetLenSec - HOLD_MIN_SEC,
+  )
+  const originalDue = Boolean(
+    slot.sourceWindow && trackPlays(null) && (!currentAudio || currentAudio.paused) && into < slot.sourceLenSec - HOLD_MIN_SEC,
+  )
+  if (takeDue && !originalDue && target) {
+    progCueTarget(slot, cell, target, into - lead, null)
+    const entry = progMainEntry(slot.cellId)
+    if (entry?.memory && progStartOwnFromMemory(entry, slot)) {
+      progPrepareAhead()
+      return
+    }
+    if (entry) removeOverlayEntry(entry)
+  }
+  if (takeDue || originalDue) {
+    progHoldMidLine(live)
+    return
+  }
+  progPrepareAhead() // an unmuted track's next takes, handed over again
+}
+
+/**
+ * …and following the source: what plays on a track now muted goes, and a hold
+ * no longer waits for it; what an unmuted track has due now is fired where the
+ * master is (under a film, at the film's next report, which plans again).
+ */
+function dubAudibilityChanged(): void {
+  const ctx = activeContext
+  if (timingMode === "audioFirst" || !ctx) return
+  for (const e of [...overlayPool]) if (!trackPlays(e.slot)) removeOverlayEntry(e)
+  if (dubHold) {
+    dubHold.plans = dubHold.plans.filter((p) => trackPlays(p.slot))
+    dubRecheckHold()
+  }
+  const clock = liveDubClock()
+  if (externalDubs || currentIndex < 0 || !clock) return
+  for (const slot of targetSlots) {
+    if (!trackPlays(slot)) continue
+    const plan = planTargetOverlay(ctx.cells, currentIndex, soundingKeys(), "advance", clock.sec, { slot })
+    if (plan.kind === "fire") executeFire(plan)
+  }
 }
 
 /** Decision 2026-08-05: a definitively missing clip on an EXPLICIT start
@@ -3043,14 +3184,9 @@ function progStartSides(gate: ProgGate): void {
   const srcAlive = currentAudio != null && currentAudio.error == null
   const srcEl = gate.dueSource && srcAlive ? currentAudio : null
   if (gate.dueSource && !srcAlive) gate.dueSource = false
-  // (Stage 2 fix review, finding 5; the owner's open call, built to the
-  // recommended answer): once the line's own take is LEFT OUT, only what the
-  // person can hear keeps the line's time — a muted original carries it no
-  // more than a muted track's take does.
   const cellNow = activeContext?.cells.find((c) => c.id === gate.cellId)
   const ownTake = cellNow ? progTargetFor(cellNow) : null
   const ownLeftOut = ownTake != null && progLeftOut.has(progOwnTakeKey(gate.cellId, ownTake))
-  const srcCarries = srcEl != null && (audibility.source || !ownLeftOut)
 
   if (!gate.wantPlay) {
     progClock = null // AQU-2501: cued, not running
@@ -3075,22 +3211,23 @@ function progStartSides(gate: ProgGate): void {
     removeOverlayEntry(dubMem)
     dubMem = null
   }
-  if (!dubEl && !dubMem && !srcCarries) {
-    // (Stage 2 review, findings 5 and 13): MOVING ON. What did not come is
-    // left out, and everything else keeps its place: a take on another track
-    // that sounds in the rest of this line (the music under it) carries the
-    // line on the clock, in step, without the missing take — as a line with
-    // nothing of its own under a layer is held. Only when nothing else at all
-    // would sound here does Play go straight to the next line. (It used to
-    // jump always, and the music, held there, came back a line late for the
-    // rest of the run.) After a take was left out, a muted track's take is
-    // not "something sounds" (above); a line whose own take is muted, and so
-    // was not waited for, keeps its time as if it played.
+  // MOVING ON (stage 3 review, finding 4): a line whose own take was left out
+  // is decided now, once (`progLineKeepsTime`) — so a mute afterwards, of the
+  // original carrying it above all, never moves the playhead.
+  if (ownLeftOut) progLineKeepsTime(slot, slot.startSec + into, true, srcEl != null)
+  if (!dubEl && !dubMem && !srcEl) {
+    // (Stage 2 review, findings 5 and 13): what did not come is left out, and
+    // everything else keeps its place: a take on another track that sounds in
+    // the rest of this line (the music under it) carries the line on the
+    // clock, in step, without the missing take — as a line with nothing of its
+    // own under a layer is held. Only when nothing else at all would sound
+    // here does Play go straight to the next line. (It used to jump always,
+    // and the music, held there, came back a line late for the rest of the run.)
     const at = slot.startSec + into
-    if (gate.mutedTake ? slot.startSec + slot.slotLenSec - at > HOLD_MIN_SEC : progHeardOnFrom(slot, at, ownLeftOut)) {
+    if (progLineKeepsTime(slot, at, ownLeftOut, false)) {
       progEnsureClock(at)
       setState({ kind: "playing", ...progStateCell() })
-      progArmHold(slot, at, gate.explicit)
+      progHoldLine(slot, at, gate.explicit)
       progLayersSync(at)
       progPrepareAhead()
       return
@@ -3181,6 +3318,15 @@ function progCheckBoundary(): void {
     const atSec = progClock ? live : slot.startSec + (slot.targetLeadSec ?? 0) + (clipSec - win.start)
     if (progRingOn(slot, entry, atSec)) return
   }
+  // MOVING ON: a line whose own take was left out ends where what is heard in
+  // it ends — decided once, when it was left out (`progCarriedUntil`) — and
+  // the run goes straight on from there.
+  const carried = progCarried.get(slot.cellId)
+  if (progClock && !progLead && carried != null && carried < slot.startSec + slot.slotLenSec - PROG_END_EPS_SEC && live >= carried - PROG_END_EPS_SEC) {
+    progQuiet(currentAudio)
+    progAdvance(true)
+    return
+  }
   // AQU-2501: the programme's clock ends a line its own take clocks, so the
   // next line's take comes in at its moment; a player that started a little
   // late plays its last moment out under it (`progRingOut`).
@@ -3209,14 +3355,6 @@ function progCheckBoundary(): void {
     // (Stage 3): with the clock, the clock ends the line; the original goes quiet.
     if (!progClock && progEffectiveClock(slot) === "source") progLineEnded(slot.startSec + slot.sourceLenSec)
     else progQuiet(el)
-  }
-  // MOVING ON (stage 3): a line whose own take was left out keeps its time only
-  // while something the person can hear still sounds in it — the original's
-  // part, the music under it; once nothing does, Play goes straight on.
-  if (progClock && progIndex >= 0 && progCurrentSlot() === slot && !progLead) {
-    const cell = activeContext?.cells.find((c) => c.id === slot.cellId)
-    const take = cell ? progTargetFor(cell) : null
-    if (take && progLeftOut.has(progOwnTakeKey(slot.cellId, take)) && !progHeardOnFrom(slot, progLiveSec(), true)) progAdvance(true)
   }
 }
 
@@ -3516,7 +3654,8 @@ function progTakeAhead(next: ProgrammeSlot, dueSec: number, dueAt: number): void
   if (!ctx || !win || progTakeAfterLine(next)) return
   const cell = ctx.cells.find((c) => c.id === next.cellId)
   const take = cell ? progTargetFor(cell) : null
-  if (!cell || !take || progLeftOut.has(progOwnTakeKey(next.cellId, take))) return
+  // (The muted rule): handed to the mixer is played; a muted track's is not.
+  if (!cell || !take || progLeftOut.has(progOwnTakeKey(next.cellId, take)) || !trackPlays(RECORDING_SLOT)) return
   const had = overlayPool.find((e) => e.cellId === next.cellId && !e.layer && !e.ringOut)
   const plan = progOwnPlan(next, take, win.start)
   const sound = memorySoundFor(plan, cell)
@@ -3665,9 +3804,14 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // a take that stops short (its player failed, its recording shorter than
   // measured) leaves the rest of its line to the clock, as the timeline draws
   // it, and the next line comes in at its place. The one authority decides now.
-  // A take that FAILED is left out (above): its line keeps its time only while
-  // something the person can hear still sounds in it (progCheckBoundary).
+  // A take that FAILED is left out (above): its line keeps its time only if
+  // something the person can hear is laid in the rest of it — decided now,
+  // once (moving on, `progLineKeepsTime`).
   if (progClock) {
+    if (reason === "error" && !progLineKeepsTime(slot, progLiveSec(), true, currentAudio?.error == null)) {
+      progAdvance(true)
+      return
+    }
     progCheckBoundary()
     return
   }
@@ -3867,9 +4011,9 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
   // slow network) while its line plays: a moment not ready — everything
   // holds there, and its line opens again at that moment once it can play.
   audio.onwaiting = () => {
-    // (Finding 8): a muted original's stall holds nothing.
-    // (Stage 2 fix review, finding 9): nor one still landing a seek of ours.
-    if (!playing() || timingMode !== "audioFirst" || progGate || !audibility.source || audio.seeking) return
+    // (Stage 2 fix review, finding 9): not one still landing a seek of ours.
+    // (A muted original is not played: the muted rule.)
+    if (!playing() || timingMode !== "audioFirst" || progGate || audio.seeking) return
     const slot = progCurrentSlot()
     if (slot?.sourceWindow && audio.currentTime < slot.sourceWindow.end) progHoldMidLine(progLiveSec())
   }
@@ -4050,7 +4194,7 @@ async function progPlaySlot(
   const clockAtOpen = seamless ? progClockSec() : null
   const onTime = clockAtOpen == null || clockAtOpen - slot.startSec <= ADOPT_SEEK_SLOP_SEC
   const before = progCurrentSlot()
-  const spareTaken = seamless && autoplay && atProgrammeSec == null && onTime && progTakeSpare(slot)
+  const spareTaken = seamless && autoplay && atProgrammeSec == null && onTime && trackPlays(null) && progTakeSpare(slot)
   const srcPlan: FreeSourceAdvancePlan = spareTaken
     ? (currentAudio!.paused ? { kind: "wake", intoSec: 0 } : { kind: "continue", intoSec: 0 })
     : seamless && autoplay && atProgrammeSec == null
@@ -4123,11 +4267,13 @@ async function progPlaySlot(
   pendingEarlyDubs = [] // belt-and-braces: dubbing-only state, dead in audio-first
 
   // (Stage 2 fix review, finding 2): a take left out of the run is not cued,
-  // nor held for, again until a jump.
+  // nor held for, again until a jump. (The muted rule): nor is one on a muted
+  // track, nor a muted original — they are not played.
+  const leftOut = Boolean(target && progLeftOut.has(progOwnTakeKey(slot.cellId, target)))
   const dubDue = Boolean(
-    takeHere && target && !leadAhead && into < leadSec + slot.targetLenSec && !progLeftOut.has(progOwnTakeKey(slot.cellId, target)),
+    takeHere && target && !leadAhead && into < leadSec + slot.targetLenSec && !leftOut && trackPlays(RECORDING_SLOT),
   )
-  const sourceDue = Boolean(slot.sourceWindow && into < slot.sourceLenSec)
+  const sourceDue = Boolean(slot.sourceWindow && into < slot.sourceLenSec && trackPlays(null))
 
   // Park the clock at the landing position. Under a gate this is where the
   // playhead honestly WAITS (state "loading" — no rAF extrapolation) instead
@@ -4186,11 +4332,12 @@ async function progPlaySlot(
   if (!dubDue && !sourceDue) {
     progQuiet(currentAudio)
     // AQU-2252: …but a layer sounds here — hold the line in silence under it.
-    // AQU-2432: or the line's own take comes in at its end.
-    if (progSlotHolds(slot, at) || (!takeHere && slot.targetWindow && slot.startSec + slot.slotLenSec - at > HOLD_MIN_SEC)) {
+    // AQU-2432: or the line's own take comes in at its end. (The muted rule):
+    // or what is laid here is muted — not played, but the line keeps its time.
+    if (progLineKeepsTime(slot, at, leftOut)) {
       progEnsureClock(at) // AQU-2501
       setState({ kind: "playing", ...progStateCell() })
-      progArmHold(slot, at, explicit)
+      progHoldLine(slot, at, explicit)
       progLayersSync(at)
       progPrepareAhead() // AQU-2501
       return
@@ -4224,10 +4371,7 @@ async function progPlaySlot(
   // A seamless source is NOT pending — the element is already in position
   // (playing or parked). It stays `dueSource` so progStartSides' bare play()
   // is the wake, and strike bookkeeping stays coherent for dub-only gates.
-  // (Stage 2 review, finding 8): a MUTED original holds nothing — it keeps no
-  // time (the study's rule [q]). It is cued and started with the line, so it
-  // is where it should be if it is unmuted, but nothing waits for it.
-  if (sourceDue && !seamlessSrc && audibility.source) gate.pending.add("source")
+  if (sourceDue && !seamlessSrc) gate.pending.add("source")
   progGate = gate
 
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
@@ -4288,12 +4432,8 @@ function progHoldAll(atSec: number, gate: ProgGate): void {
     place != null && cell && currentAudio && gate.dueSource && !gate.pending.has("source") &&
     into < slot!.sourceLenSec && currentAudio.currentTime !== place
   ) {
-    // Muted, it is put there and not waited for (finding 8).
-    if (!audibility.source) currentAudio.currentTime = place
-    else {
-      gate.pending.add("source")
-      progCueSource(cell, place, gate)
-    }
+    gate.pending.add("source")
+    progCueSource(cell, place, gate)
   }
 }
 
@@ -5043,6 +5183,12 @@ function executeFire(
   if (!ctx) return
   const cell = ctx.cells.find((c) => c.id === plan.cellId)
   if (!cell) return
+  // (The muted rule, both timings): a take on a muted track is not played —
+  // not started, held for or given a player. It is still made ready ahead.
+  if (!trackPlays(plan.slot)) {
+    if (!memorySoundFor(plan, cell)) decodeAhead(plan, cell, ctx)
+    return
+  }
   // AQU-2501 (stage 2): following the source, a take memory can hold that is
   // not ready at its moment — not in memory, or the audio clock asleep —
   // holds the master; it never gets a cold player, or a silent start.
@@ -5057,12 +5203,6 @@ function executeFire(
   const sound = memorySoundFor(plan, cell)
   const ahead = opts?.aheadOfSec != null
   if (ahead && !sound) return
-  // (The muted rule): a take memory can hold, on a muted track, not in memory
-  // yet: no player either — it comes in from memory once it lands.
-  if (!sound && !slotAudible(audibility, plan.slot) && memoryHolds(plan, cell)) {
-    decodeAhead(plan, cell, ctx)
-    return
-  }
   // Seek semantics: only the landing section's dub sounds. The fan-out has
   // already done this once for the whole moment — see `applyTargetOverlays`.
   if (plan.exclusive && !opts?.alreadySilenced) disposeAllOverlays()
@@ -5920,8 +6060,8 @@ function dubReady(plan: FirePlan): boolean {
  *  just after a seek started on a cold player. */
 function dubMustHold(plan: FirePlan): boolean {
   if (timingMode === "audioFirst" || plan.layer || dubSkipped.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return false
-  // (The muted rule): a take on a muted track holds nothing.
-  if (!slotAudible(audibility, plan.slot)) return false
+  // (The muted rule): not played, so not held for.
+  if (!trackPlays(plan.slot)) return false
   return !dubReady(plan)
 }
 
@@ -6983,14 +7123,6 @@ function progCueTarget(
       // Its line opens: one whose read failed is asked for again, once.
       decodeAhead(plan, cell, ctx, slot.startSec + into, true)
       if (!gate) return
-      // (The muted rule): on a muted track it holds nothing — the line keeps
-      // its time without it.
-      if (!slotAudible(audibility, RECORDING_SLOT)) {
-        gate.pending.delete("target")
-        gate.dueTarget = false
-        gate.mutedTake = true
-        return
-      }
       const entry: OverlayEntry = {
         cellId: slot.cellId, slot: RECORDING_SLOT, audioId: target.audioId, element: null, url: null, stopAtClipSec: win.end,
       }
@@ -7905,9 +8037,9 @@ export async function resumeQueue(): Promise<void> {
       const cell = activeContext?.cells.find((c) => c.id === slot.cellId)
       const into = Math.max(0, progress.currentTime - slot.startSec)
       const dubDue = Boolean(
-        slot.targetWindow && cell && progTargetFor(cell) && into < (slot.targetLeadSec ?? 0) + slot.targetLenSec,
+        slot.targetWindow && cell && progTargetFor(cell) && into < (slot.targetLeadSec ?? 0) + slot.targetLenSec && trackPlays(RECORDING_SLOT),
       )
-      const sourceDue = Boolean(slot.sourceWindow && into < slot.sourceLenSec)
+      const sourceDue = Boolean(slot.sourceWindow && into < slot.sourceLenSec && trackPlays(null))
       const dubReady = overlayPool.some((e) => !e.layer && e.element && e.element.readyState >= 3)
       const sourceReady = Boolean(
         currentAudio &&
@@ -7915,7 +8047,7 @@ export async function resumeQueue(): Promise<void> {
           currentAudio.currentTime < slot.sourceWindow.end &&
           currentAudio.readyState >= 3,
       )
-      if ((dubDue && !dubReady) || (sourceDue && audibility.source && !sourceReady)) {
+      if ((dubDue && !dubReady) || (sourceDue && !sourceReady)) {
         // Carry the cue's user-chosen flag: play after clicking a verse whose
         // dub 404s must SURFACE the missing clip (AQU-660 parity), not treat
         // the failure as a silent auto-advance.
@@ -7936,7 +8068,7 @@ export async function resumeQueue(): Promise<void> {
     // the ELEMENTS, not the clock — an element's own position is the truth,
     // and a dub that has finished is already out of the pool.
     let started = 0
-    if (currentAudio && slot.sourceWindow && currentAudio.currentTime < slot.sourceWindow.end) {
+    if (currentAudio && slot.sourceWindow && currentAudio.currentTime < slot.sourceWindow.end && trackPlays(null)) {
       started++
       try {
         await playOwn(currentAudio)
@@ -8011,6 +8143,7 @@ export function stopQueue(): void {
   progClearLead()
   progClearLayerTimer()
   progLeftOut.clear()
+  progCarried.clear()
   progLayersHeardOut.clear()
   progStopEndStop()
   disposeCurrent()

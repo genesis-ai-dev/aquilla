@@ -714,7 +714,9 @@ describe("everything else plays as before, now on time (AQU-2501)", () => {
     expect(layer.when - own.when).toBeCloseTo(0.3, 6)
   })
 
-  it("a take from memory keeps its take volume and its mute", async () => {
+  // (Stage 3 review, finding 5): a muted track is not played; an unmute is a
+  // change, and what is due then starts where the run is.
+  it("a take from memory keeps its take volume; muted it is let go, and unmuted it comes back where its line is, the clock untouched", async () => {
     const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2)]
     ;(cells[1].attachments as Record<string, { gainDb?: number }>)["audio-m2-1700000000-main.wav"].gainDb = -6
     startQueue(ctxFor(cells), 0)
@@ -723,9 +725,15 @@ describe("everything else plays as before, now on time (AQU-2501)", () => {
     const entry = pool().find((e) => e.cellId === "m2")!
     expect(entry.memory).toBe(true)
     setQueueAudibility({ source: true, target: false })
-    expect(pool().find((e) => e.cellId === "m2")!.muted).toBe(true)
+    expect(pool().find((e) => e.cellId === "m2")).toBeUndefined()
+    await run(0.3)
     setQueueAudibility({ source: true, target: true })
-    expect(pool().find((e) => e.cellId === "m2")!.muted).toBe(false)
+    await settle()
+    expect(pool().find((e) => e.cellId === "m2")).toMatchObject({ muted: false, memory: true })
+    const back = sourcesOf("m2").at(-1)!.started!
+    expect(back.offset).toBeCloseTo(back.when - zeroAt() - 2, 3)
+    await run(1.5)
+    expect(memStart("m3")).toEqual({ when: expect.closeTo(zeroAt() + 4, 6), offset: 0 })
   })
 })
 

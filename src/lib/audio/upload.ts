@@ -228,6 +228,10 @@ export interface FetchCellAudioArgs {
   /** AQU-2501 (stage 2): told as the bytes arrive — a download still arriving
    *  is not one that has stalled (the hold's patience counts the silence). */
   onBytes?: () => void
+  /** AQU-2501 (browser re-check, D): a failure of this take's last download
+   *  is the answer, without asking again — for the warmer, the waveform and
+   *  playback fetching ahead; a line opening, an export, a save ask afresh. */
+  orLastFailure?: boolean
 }
 
 export interface DeleteCellAudioArgs {
@@ -281,22 +285,65 @@ export async function getCellAudioStreamUrl(args: FetchCellAudioArgs): Promise<s
  * itself is dropped only when everyone waiting for it has. (Browser-fix
  * review, finding 2): the bytes are held once — one asker gets them, and only
  * each other asker a copy (a decode may take its buffer).
+ *
+ * (Browser re-check, Nov 12, C): ONE STREAM PER TAKE. A window read of a take
+ * whose whole download is on its way reads from that download: what has come
+ * is taken from it; for the rest the download stands aside (its request let
+ * go, its bytes kept), the window is read on its own, its bytes join the
+ * download where they follow on, and the download carries on from where its
+ * bytes stop. So two reads of one take never share the link, and no byte is
+ * read twice while the windows follow on (a window read ahead of it, after a
+ * seek, is read on its own and read again by the download in its turn).
+ *
+ * (D): a download that failed is the failure for those who ask after it in
+ * the background (`orLastFailure`: the warmer, the waveform, playback fetching
+ * ahead) — as a download that came is shared — until someone asks afresh (a
+ * line opening, an export) and it comes.
  */
+interface WholeWaiter {
+  resolve: (bytes: Uint8Array) => void
+  reject: (e: unknown) => void
+  onBytes?: () => void
+}
 interface WholeDownload {
-  waiters: Set<{ resolve: (bytes: Uint8Array) => void; reject: (e: unknown) => void; onBytes?: () => void }>
+  waiters: Set<WholeWaiter>
   drop: AbortController
+  /** The file's bytes so far, [0, got), in a buffer the length the server gave;
+   *  null until it answers, or when it gives no length (then nothing joins it). */
+  buf: Uint8Array | null
+  got: number
+  /** Window reads of this take on their way: while any is, it stands aside. */
+  aside: number
+  /** A window read whose bytes are joining it now (one at a time). */
+  joining: boolean
+  /** Its request now out, let go when it stands aside. */
+  request: AbortController | null
+  /** Wakes it when the last window read is done. */
+  wake: (() => void) | null
 }
 const wholeOnTheWay = new Map<string, WholeDownload>()
+const wholeFailed = new Map<string, unknown>()
+
+/** @internal — forget every download on its way and every failure (tests). */
+export function __resetTakeDownloadsForTests(): void {
+  for (const d of wholeOnTheWay.values()) d.drop.abort()
+  wholeOnTheWay.clear()
+  wholeFailed.clear()
+}
+
+const takeKey = (a: { projectId: string; fileId: string; audioId: string; ext: string }): string =>
+  `${a.projectId}/${a.fileId}/${a.audioId}.${a.ext}`
 
 /** Fetch an uploaded audio blob back from sync-worker. Returns the raw
  *  bytes; the caller wraps them in a Blob for the <audio> element. */
 export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
   const signal = args.signal
   if (signal?.aborted) return Promise.reject(new DOMException("dropped", "AbortError"))
-  const key = `${args.projectId}/${args.fileId}/${args.audioId}.${args.ext}`
+  const key = takeKey(args)
   let download = wholeOnTheWay.get(key)
   if (!download) {
-    const made: WholeDownload = { waiters: new Set(), drop: new AbortController() }
+    if (args.orLastFailure && wholeFailed.has(key)) return Promise.reject(wholeFailed.get(key))
+    const made: WholeDownload = { waiters: new Set(), drop: new AbortController(), buf: null, got: 0, aside: 0, joining: false, request: null, wake: null }
     wholeOnTheWay.set(key, made)
     const done = () => {
       if (wholeOnTheWay.get(key) === made) wholeOnTheWay.delete(key)
@@ -304,14 +351,18 @@ export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
       made.waiters.clear()
       return waiters
     }
-    fetchCellAudioOnce({ ...args, signal: made.drop.signal, onBytes: () => { for (const w of made.waiters) w.onBytes?.() } }).then(
+    runWhole(made, args).then(
       (bytes) => {
+        wholeFailed.delete(key)
         const waiters = done()
         // Every copy is made now, before any asker can hand its buffer to a decode.
         const each = waiters.map((_, i) => (i === 0 ? bytes : bytes.slice()))
         waiters.forEach((w, i) => w.resolve(each[i]))
       },
-      (e) => { for (const w of done()) w.reject(e) },
+      (e) => {
+        if (!made.drop.signal.aborted) wholeFailed.set(key, e)
+        for (const w of done()) w.reject(e)
+      },
     )
     download = made
   }
@@ -324,9 +375,9 @@ export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
       if (wholeOnTheWay.get(key) === d) wholeOnTheWay.delete(key)
       d.drop.abort()
     }
-    const waiter = {
-      resolve: (bytes: Uint8Array) => { signal?.removeEventListener("abort", onAbort); resolve(bytes) },
-      reject: (e: unknown) => { signal?.removeEventListener("abort", onAbort); reject(e) },
+    const waiter: WholeWaiter = {
+      resolve: (bytes) => { signal?.removeEventListener("abort", onAbort); resolve(bytes) },
+      reject: (e) => { signal?.removeEventListener("abort", onAbort); reject(e) },
       onBytes: args.onBytes,
     }
     d.waiters.add(waiter)
@@ -334,27 +385,111 @@ export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
   })
 }
 
-async function fetchCellAudioOnce(args: FetchCellAudioArgs): Promise<Uint8Array> {
-  const { projectId, fileId, audioId, ext, getSyncToken, signal } = args
-  const token = await getSyncToken(projectId, fileId)
-  if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
-
-  const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
-    headers: { Authorization: `Bearer ${token}` },
-    ...(signal ? { signal } : {}),
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    // F10: surface 404 as a distinct sentinel so callers can render a
-    // "deleted" state instead of a generic error / retry affordance.
-    if (res.status === 404) {
-      const err = new Error(`audio not found (404): ${text || res.statusText}`) as Error & { status: 404 }
-      err.status = 404
-      throw err
-    }
-    throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
+/** A failed answer's error: a 404 is its own sentinel (F10: the "deleted" state). */
+async function audioFetchError(res: Response): Promise<Error> {
+  const text = await res.text().catch(() => "")
+  if (res.status === 404) {
+    const err = new Error(`audio not found (404): ${text || res.statusText}`) as Error & { status: 404 }
+    err.status = 404
+    return err
   }
-  return readBody(res, args.onBytes)
+  return new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
+}
+
+/** Room in `d` for bytes up to `n`: a body that runs past the length it was
+ *  told is kept, in a bigger buffer. */
+function wholeRoom(d: WholeDownload, n: number): Uint8Array {
+  const buf = d.buf!
+  if (n <= buf.length) return buf
+  const bigger = new Uint8Array(Math.max(n, buf.length * 2))
+  bigger.set(buf.subarray(0, d.got))
+  d.buf = bigger
+  return bigger
+}
+
+/** Each chunk of a response as it comes. */
+async function eachChunk(res: Response, take: (chunk: Uint8Array) => void): Promise<void> {
+  const reader = res.body?.getReader()
+  if (!reader) {
+    take(new Uint8Array(await res.arrayBuffer()))
+    return
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    take(value)
+  }
+}
+
+/** The whole download: from the first byte, or (having stood aside) from
+ *  where its bytes stop, until every byte has come. */
+async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uint8Array> {
+  const { projectId, fileId, audioId, ext, getSyncToken } = args
+  const tell = () => { for (const w of d.waiters) w.onBytes?.() }
+  let told: number | null = null
+  let parts: Uint8Array[] | null = null
+  for (;;) {
+    if (d.aside > 0) {
+      await new Promise<void>((resume) => {
+        d.wake = resume
+        d.drop.signal.addEventListener("abort", () => resume(), { once: true })
+      })
+      d.wake = null
+    }
+    if (d.drop.signal.aborted) throw new DOMException("dropped", "AbortError")
+    if (d.buf && told != null && d.got >= told) return d.got === d.buf.length ? d.buf : d.buf.slice(0, d.got)
+    const token = await getSyncToken(projectId, fileId)
+    if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
+    if (d.aside > 0) continue
+    const request = new AbortController()
+    const onDrop = () => request.abort()
+    d.drop.signal.addEventListener("abort", onDrop, { once: true })
+    d.request = request
+    try {
+      const from = d.buf ? d.got : 0
+      const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
+        headers: { Authorization: `Bearer ${token}`, ...(from > 0 ? { Range: `bytes=${from}-` } : {}) },
+        signal: request.signal,
+      })
+      if (!res.ok) throw await audioFetchError(res)
+      let at = from
+      if (res.status !== 206) {
+        // The file from its first byte, its length told (the worker always
+        // tells it); with none, its chunks are kept and joined, and no window
+        // read can join it.
+        at = 0
+        d.got = 0
+        const n = Number(res.headers.get("Content-Length"))
+        told = Number.isSafeInteger(n) && n > 0 ? n : null
+        if (told != null && d.buf?.length !== told) {
+          try { d.buf = new Uint8Array(told) } catch { d.buf = null; told = null }
+        }
+        if (told == null) { d.buf = null; parts = [] }
+      }
+      await eachChunk(res, (chunk) => {
+        if (parts) parts.push(chunk)
+        else wholeRoom(d, at + chunk.byteLength).set(chunk, at)
+        at += chunk.byteLength
+        if (at > d.got) d.got = at
+        tell()
+      })
+      if (parts) {
+        const out = new Uint8Array(d.got)
+        let i = 0
+        for (const p of parts) { out.set(p, i); i += p.byteLength }
+        return out
+      }
+      // Ended short of its length: what came is all there is.
+      return d.got === d.buf!.length ? d.buf! : d.buf!.slice(0, d.got)
+    } catch (e) {
+      // Stood aside for a window read: it carries on when that is read.
+      if (request.signal.aborted && !d.drop.signal.aborted) continue
+      throw e
+    } finally {
+      d.drop.signal.removeEventListener("abort", onDrop)
+      if (d.request === request) d.request = null
+    }
+  }
 }
 
 /**
@@ -403,10 +538,61 @@ async function readBody(res: Response, onBytes?: () => void): Promise<Uint8Array
  * long WAV played from memory (memory-windows.ts), so nothing else of it moves.
  * The endpoint serves ranges (206, as `probeCellAudioPresent` uses); one that
  * answers with the whole file (200) is cut here. A range past the end is empty.
+ * (Browser re-check, C): read from the take's whole download when one is on
+ * its way (`rangeFromWhole`).
  */
 export async function fetchCellAudioRange(args: FetchCellAudioArgs & { start: number; end: number }): Promise<Uint8Array> {
-  const { projectId, fileId, audioId, ext, getSyncToken, signal, start, end } = args
-  if (end <= start) return new Uint8Array(0)
+  if (args.end <= args.start) return new Uint8Array(0)
+  const d = wholeOnTheWay.get(takeKey(args))
+  if (d?.buf && !d.drop.signal.aborted) return rangeFromWhole(d, args)
+  return rangeAlone(args, args.start, args.end)
+}
+
+/** A window of a take whose whole download is on its way: what has come is
+ *  taken from it; for the rest it stands aside, and the window's bytes join
+ *  it where they follow on (never lost, if the window is let go part way). */
+async function rangeFromWhole(d: WholeDownload, args: FetchCellAudioArgs & { start: number; end: number }): Promise<Uint8Array> {
+  const end = Math.min(args.end, d.buf!.length)
+  if (args.start >= end) return new Uint8Array(0)
+  if (end <= d.got) {
+    args.onBytes?.()
+    return d.buf!.slice(args.start, end)
+  }
+  d.aside++
+  d.request?.abort()
+  try {
+    if (args.start > d.got || d.joining) return await rangeAlone(args, args.start, end)
+    d.joining = true
+    try {
+      const token = await args.getSyncToken(args.projectId, args.fileId)
+      if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
+      const from = d.got
+      const res = await fetch(audioEndpoint(args.projectId, args.fileId, args.audioId, args.ext), {
+        headers: { Authorization: `Bearer ${token}`, Range: `bytes=${from}-${end - 1}` },
+        ...(args.signal ? { signal: args.signal } : {}),
+      })
+      if (!res.ok) throw await audioFetchError(res)
+      let at = res.status === 206 ? from : 0
+      await eachChunk(res, (chunk) => {
+        wholeRoom(d, at + chunk.byteLength).set(chunk, at)
+        at += chunk.byteLength
+        if (at > d.got) d.got = at
+        args.onBytes?.()
+        for (const w of d.waiters) w.onBytes?.()
+      })
+    } finally {
+      d.joining = false
+    }
+    return d.buf!.slice(args.start, Math.min(end, d.got))
+  } finally {
+    d.aside--
+    if (d.aside === 0) d.wake?.()
+  }
+}
+
+/** A range read on its own. */
+async function rangeAlone(args: FetchCellAudioArgs, start: number, end: number): Promise<Uint8Array> {
+  const { projectId, fileId, audioId, ext, getSyncToken, signal } = args
   const token = await getSyncToken(projectId, fileId)
   if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
   const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
@@ -414,15 +600,7 @@ export async function fetchCellAudioRange(args: FetchCellAudioArgs & { start: nu
     ...(signal ? { signal } : {}),
   })
   if (res.status === 416) return new Uint8Array(0)
-  if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    if (res.status === 404) {
-      const err = new Error(`audio not found (404): ${text || res.statusText}`) as Error & { status: 404 }
-      err.status = 404
-      throw err
-    }
-    throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
-  }
+  if (!res.ok) throw await audioFetchError(res)
   const bytes = await readBody(res, args.onBytes)
   if (res.status === 206) return bytes
   // AQU-2501 (stage 1 review, finding 13): the whole file came back (a 200).

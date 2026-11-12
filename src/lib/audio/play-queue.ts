@@ -3720,8 +3720,10 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // (missing vs transient) BEFORE the audioFirst guard, so dubbing-mode
   // overlay 404s badge their chip too — with zero transport change there.
   // The badge may appear a beat after the strike.
-  if (reason === "error" && !fatalExplicit) {
-    const verdict = classifyTargetFailure(entry.cellId, cause)
+  // (Browser re-check, D): the store is asked once for a failure, and every
+  // use of the answer shares it (it was asked twice for a take at its line).
+  const verdict = reason === "error" ? classifyTargetFailure(entry.cellId, cause) : null
+  if (verdict != null && !fatalExplicit) {
     const applyMark = (v: "missing" | "here" | "other") => {
       if (v === "missing") markClipMissing(entry.cellId, entry.audioId)
     }
@@ -3752,7 +3754,6 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
     const take = activeContext?.cells.find((c) => c.id === entry.cellId)
     const url = take ? progTargetFor(take)?.url : undefined
     if (url) failedUrls.add(url)
-    const verdict = classifyTargetFailure(entry.cellId, cause)
     const settle = (v: "missing" | "here" | "other") => {
       if (progGate !== gate || v === "other") return
       if (v === "missing" && fatalExplicit) {
@@ -3760,7 +3761,8 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
         progSurfaceMissing(entry.cellId)
       } else progGateSideFailed(gate, "target")
     }
-    if (typeof verdict === "string") settle(verdict)
+    if (verdict == null) progGateSideFailed(gate, "target")
+    else if (typeof verdict === "string") settle(verdict)
     else void verdict.then(settle)
     return
   }
@@ -5419,7 +5421,10 @@ function memoryFailedFor(plan: MemoryPlan, cell: CellData): boolean {
  *  `fresh`: asked as its own line opens — one whose read failed is asked for
  *  again (once); any other ask leaves it be (`failedUrls`). */
 function decodeAhead(plan: MemoryPlan, cell: CellData, ctx: PlayContext, dueSec?: number, fresh = false): void {
-  if (fresh) failedUrls.delete(plan.url)
+  if (fresh) {
+    failedUrls.delete(plan.url)
+    freshAsks.add(plan.url) // (browser re-check, D): asked again, not the last failure
+  }
   // AQU-2471 (review, Nov 9): at any other speed nothing plays from memory
   // (memorySoundFor), so nothing is decoded for it.
   if ((progress.rate || 1) !== 1 || missingUrls.has(plan.url) || failedUrls.has(plan.url)) return
@@ -5598,6 +5603,10 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
     wroteThrough(url) // (finding 10): on the device already
     return cached
   }
+  // (Browser re-check, D): a download of it that failed is the answer for
+  // fetching ahead, as for the warmer and the waveform, until its line opens
+  // and asks afresh.
+  const fresh = freshAsks.delete(url)
   const bytes = await withPatience(url, signal ?? fetchRun.signal, (own, onBytes) => fetchCellAudio({
     projectId: ctx.projectId,
     fileId: cell.fileId,
@@ -5606,6 +5615,7 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
     getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
     signal: own,
     onBytes,
+    orLastFailure: !fresh,
   })).catch((e: unknown) => noteMissing(url, e))
   // A quality-swapped twin is never written through (fetchFullBlobUrl's rule).
   // (Stage 2 review, finding 10): once its copy is there, a download fetched
@@ -5617,6 +5627,9 @@ async function loadMemoryBytes(url: string, cell: CellData, ctx: PlayContext, si
   }
   return bytes
 }
+
+/** (Browser re-check, D): the clips a line opening asked for afresh, until their download is asked for. */
+const freshAsks = new Set<string>()
 
 /** The clips this run knows the device has: fetching ahead leaves them be
  *  (their decode reads them from there when it is due). Forgotten at every
@@ -5806,6 +5819,7 @@ function abortFetches(): void {
   fetchRun = new AbortController()
   missingUrls.clear() // (finding 1): asked again from the new place
   failedUrls.clear()
+  freshAsks.clear()
   onDeviceUrls.clear()
   // Those still waiting their turn resolve to nothing (their run is over).
   for (const f of memoryBytesInFlight.values()) if (!f.started) f.start()

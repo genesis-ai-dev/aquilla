@@ -32,6 +32,7 @@ import {
   type PlayContext,
 } from "./play-queue"
 import { __resetMemoryClipsForTests } from "./memory-clips"
+import { HOLD_PATIENCE_MS } from "./hold-rules"
 import { __resetMixerForTests } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { audioCacheGet, audioCacheGetRange } from "./bytes-cache"
@@ -74,10 +75,11 @@ vi.mock("./bytes-cache", () => {
 })
 
 /** What the run told the person (stage 3 review, finding 2: a refused start is said). */
-const said = vi.hoisted(() => ({ tap: 0 }))
+const said = vi.hoisted(() => ({ tap: 0, skipped: [] as { line: string; at: number }[] }))
 vi.mock("./hold-notice", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   sayTapToHear: vi.fn(() => { said.tap++ }),
+  sayLineSkipped: vi.fn((line: string) => { said.skipped.push({ line, at: performance.now() }) }),
 }))
 
 /** How long a fake player takes to make a sound after `play()`. */
@@ -409,6 +411,7 @@ beforeEach(() => {
   streams.fail.clear()
   streams.asked = []
   said.tap = 0
+  said.skipped = []
   FakeAudio.instances = []
   FakeAudio.seeks = []
   FakeAudio.starts = []
@@ -884,7 +887,7 @@ describe("takes that must stay on a player keep time too, and the clock survives
       const ids = ["s1", "s2", "s3", "s4", "s5"]
       startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
       await settle()
-      await run(12)
+      await run(20) // line 3 holds the patience for it
       expect(streams.asked.filter((a) => a === "audio-s3-1700000000-main")).toHaveLength(2)
       expect(FakeAudio.instances.filter((a) => a.madeFor === "s3")).toHaveLength(failing === "its player" ? 2 : 0)
       expect(heardAt("s4")).not.toBeNull()
@@ -892,6 +895,27 @@ describe("takes that must stay on a player keep time too, and the clock survives
       expect(getQueueState().kind).toBe("idle")
     })
   }
+
+  // (Browser pass, Nov 12, failure 7): with the server failing for every take
+  // at 1.5×, all eight lines were named within 2 s and the run ended.
+  it("at 1.5×, every take's player failing: each line holds for its take the patience there, then is named — one line at a time, never ahead of its own line", async () => {
+    setQueueRate(1.5)
+    FakeAudio.loadSec = 0.04
+    const ids = ["f1", "f2", "f3", "f4"]
+    for (const id of ids) FakeAudio.failLoad.add(id)
+    const t0 = performance.now()
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
+    await settle()
+    await run(3)
+    expect(said.skipped).toEqual([])
+    expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "f1" })
+    await run(HOLD_PATIENCE_MS / 1000 * 2 + 1)
+    expect(said.skipped.map((x) => x.line)).toEqual(["line 1", "line 2"])
+    expect(said.skipped[1].at - said.skipped[0].at).toBeGreaterThanOrEqual(HOLD_PATIENCE_MS - 50)
+    expect(said.skipped[0].at - t0).toBeGreaterThanOrEqual(HOLD_PATIENCE_MS - 50)
+    // Asked for twice each at most: made ready ahead, then as its line opened.
+    for (const id of ["f2", "f3"]) expect(streams.asked.filter((a) => a === `audio-${id}-1700000000-main`).length).toBeLessThanOrEqual(2)
+  })
 
   // (Stage 3 review, finding 10): with no audio clock at all (no Web Audio, or
   // the microphone held before one was opened) every take is on a player and

@@ -26,7 +26,7 @@ import {
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
-import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
+import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
 
 // AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
 withQueueAudioContext()
@@ -498,21 +498,30 @@ describe("audio-first readiness gate", () => {
     expect(getQueueState().kind).toBe("playing")
   })
 
-  it("a dub that FAILS to load opens the gate with the original alone", async () => {
-    const cells = [verse("v1", 0, 3), verse("v2", 3, 7, 5_000)]
-    FakeAudio.deferSrc = dubDeferred("v2")
-    setQueueTimingMode("audioFirst")
-    startQueue(ctxFor(cells), 0)
-    await settle()
-    sourceEl()!.tick(3)
-    await settle()
-    await lineChangeWait()
-    expect(getQueueState().kind).toBe("loading")
+  // (Browser pass, Nov 12): a take that fails as its line opens is a failed
+  // read — its line holds for it until the patience runs out, as a failed
+  // download does — and only then opens with the original alone.
+  it("a dub that FAILS to load holds its line for the patience, then opens the gate with the original alone", async () => {
+    vi.useFakeTimers()
+    try {
+      const cells = [verse("v1", 0, 3), verse("v2", 3, 7, 5_000)]
+      FakeAudio.deferSrc = dubDeferred("v2")
+      setQueueTimingMode("audioFirst")
+      startQueue(ctxFor(cells), 0)
+      await vi.advanceTimersByTimeAsync(0)
+      sourceEl()!.tick(3)
+      await vi.advanceTimersByTimeAsync(0)
+      await expectSaysLoading()
 
-    dubEl("v2")!.failLoad()
-    await settle()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-    expect(sourceEl()!.paused).toBe(false)
+      dubEl("v2")!.failLoad()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(getQueueState().kind).toBe("loading")
+      await vi.advanceTimersByTimeAsync(HOLD_PATIENCE_MS)
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+      expect(sourceEl()!.paused).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("a gate that outlasts its patience starts what's ready", async () => {
@@ -795,9 +804,12 @@ describe("audio-first fortify — transport can never wedge", () => {
       expect(getQueueState()).toMatchObject({ cellId: "v1" })
       await expectSaysLoading()
 
-      // The retry dies too — NOW the verse has nothing left and we advance.
+      // The retry dies too — its line holds for it the patience (browser pass,
+      // Nov 12: a failed read), and then the verse has nothing left: on.
       dubEl("v1")!.failLoad()
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(getQueueState()).toMatchObject({ cellId: "v1" })
+      await vi.advanceTimersByTimeAsync(HOLD_PATIENCE_MS)
       expect(getQueueState()).toMatchObject({ cellId: "v2" })
     } finally {
       vi.useRealTimers()

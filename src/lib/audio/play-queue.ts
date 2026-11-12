@@ -3688,27 +3688,33 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // route to the gate (which starts what's ready) instead of advancing; both
   // its own error path and the gate acting would double-advance.
   if (gate && gateOwns) {
-    if (fatalExplicit) {
-      // HOLD the strike (state stays an honest "loading" — the chip spinner
-      // shows) while the verdict resolves: missing → surface the message
-      // immediately; anything else → today's strike-and-advance. The
-      // still-armed 6s patience timer backstops a hung probe, and the
-      // gate-identity check discards a verdict that lost to a seek-away.
-      const verdict = classifyTargetFailure(entry.cellId, cause)
-      const settle = (v: "missing" | "other") => {
-        if (progGate !== gate) return // superseded (seek-away / timeout won)
-        if (v === "missing") {
-          markClipMissing(entry.cellId, entry.audioId)
-          progSurfaceMissing(entry.cellId)
-        } else {
-          progGateSideFailed(gate, "target")
-        }
-      }
-      if (typeof verdict === "string") settle(verdict)
-      else void verdict.then(settle)
+    // (Browser pass, Nov 12): a take whose player fails as its line opens is a
+    // failed read, as a failed download is at 1×: not asked for again (it
+    // was, as its line opened), and its line holds for it until the patience
+    // runs out there — then it is left out, and the line named (the patience,
+    // progGateTimeout). Only one known never to come (a 404) is moved past at
+    // once — or, the person having chosen this line, surfaced as missing. (At
+    // another speed, with the server failing, every line used to be named
+    // within 2 s and the run ended.) The gate-identity check discards a
+    // verdict that lost to a seek-away; the patience backstops a hung probe.
+    // (Paused, it is struck as before: Play opens its line again and asks.)
+    if (!gate.wantPlay) {
+      progGateSideFailed(gate, "target")
       return
     }
-    progGateSideFailed(gate, "target")
+    const take = activeContext?.cells.find((c) => c.id === entry.cellId)
+    const url = take ? progTargetFor(take)?.url : undefined
+    if (url) failedUrls.add(url)
+    const verdict = classifyTargetFailure(entry.cellId, cause)
+    const settle = (v: "missing" | "other") => {
+      if (progGate !== gate || v !== "missing") return
+      if (fatalExplicit) {
+        markClipMissing(entry.cellId, entry.audioId)
+        progSurfaceMissing(entry.cellId)
+      } else progGateSideFailed(gate, "target")
+    }
+    if (typeof verdict === "string") settle(verdict)
+    else void verdict.then(settle)
     return
   }
   // Advancing is a PLAYING-transport act — a dub ending while paused (its last

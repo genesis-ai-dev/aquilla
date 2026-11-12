@@ -48,9 +48,14 @@ const fixtureWavs = vi.hoisted(() => new Map<string, number>())
 const streams = vi.hoisted(() => ({ fail: new Set<string>(), asked: [] as string[] }))
 /** (Browser-fix review, finding 3): the store failing (a 5xx, an outage) — asked whether it has a clip, it cannot say. */
 const store = vi.hoisted(() => ({ down: false }))
+/** (Re-check review, finding 1): lines whose next whole download fails, once each. */
+const fetchFails = vi.hoisted(() => new Set<string>())
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
+  fetchCellAudio: vi.fn(async (args: { audioId: string }) => {
+    if (fetchFails.delete(/audio-([a-z0-9]+)-/.exec(args.audioId)?.[1] ?? "")) throw new Error("audio fetch failed (503): try again")
+    return new TextEncoder().encode(args.audioId)
+  }),
   fetchCellAudioRange: vi.fn(async (args: { audioId: string; start: number; end: number }) => {
     const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
     const sec = fixtureWavs.get(args.audioId)
@@ -413,6 +418,7 @@ beforeEach(() => {
   streams.fail.clear()
   streams.asked = []
   store.down = false
+  fetchFails.clear()
   said.tap = 0
   said.skipped = []
   FakeAudio.instances = []
@@ -1399,25 +1405,29 @@ describe("review finding 7: after the page freezes, the run carries on from wher
     expect(memStart("m6")).toEqual({ when: expect.closeTo(zero + 10, 6), offset: 0 })
   })
 
-  it("a freeze that leaves the clock well into a line: that line is joined where the clock is, and the next is on its sample", async () => {
+  // (Re-check review, finding 1): a line whose take must wait — here a take
+  // on a player, made as its line opens — HOLDS, and a line that holds opens
+  // at its start: nothing sounded while it held, so its take is not started
+  // 4 s in (it used to be: the freeze's 4 s of speech were lost). The lines
+  // after follow it on the clock.
+  it("a freeze that leaves the clock well into a line whose take must wait: that line holds and opens at its start, its take from its first word, and the next follows on its sample", async () => {
     startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 6, { player: true }), bookLine("m3", 2)]), 0)
     await settle()
     await run(1)
-    const zero = zeroAt()
     ctx.currentTime += 5 // the clock wakes 4 s into line 2 (2-8 s)
     for (const a of [...FakeAudio.instances]) a.pump()
     for (const s of [...StubSource.all]) s.pump(ctx.currentTime)
     await run(0.5)
     const p2 = FakeAudio.starts.filter((x) => x.line === "p2")
     expect(p2).toHaveLength(1)
-    expect(p2[0].pos).toBeGreaterThan(3.9)
-    expect(p2[0].pos).toBeLessThan(4.1)
-    await run(4)
-    // (Stage 3): line 3 where the clock has it — the player's late start is not
-    // passed on (it rings its last moment out under line 3).
-    const m3 = memStart("m3")!.when - (zero + 8)
-    expect(m3).toBeGreaterThanOrEqual(0)
+    expect(p2[0].pos).toBeLessThan(0.01)
+    await run(8)
+    // Line 3 on the clock, 6 s after line 2 began again: the player's start
+    // delay is not passed on.
+    const m3 = memStart("m3")!.when - (p2[0].calledAt + 6)
+    expect(m3).toBeGreaterThanOrEqual(-0.012)
     expect(m3).toBeLessThanOrEqual(0.012)
+    expect(heardSourcesOf("m3")).toHaveLength(1)
   })
 })
 
@@ -2067,10 +2077,11 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     ...heardSourcesOf(id).filter((x) => x.started!.offset < 0.01),
   ]
 
-  // (Stage 3): a take on a player cannot be handed over ahead; one opened
-  // late by a long task is joined where the clock is (the freeze rule). The
-  // takes from memory after it were handed over, and play on their samples.
-  it("a 0.4 s long task at line 1's end, line 2's take on a player: line 2 is joined once, where the clock is, and line 3 from its start on its sample", async () => {
+  // (Stage 3): a take on a player cannot be handed over ahead. (Re-check
+  // review, finding 1): opened late by a long task it must wait for its
+  // player, so its line holds — and a line that holds opens at its start: the
+  // take is not started 0.4 s in. Line 3 follows it on its sample.
+  it("a 0.4 s long task at line 1's end, line 2's take on a player: line 2 holds and plays once from its start, and line 3 from its start after it", async () => {
     startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2)]), 0)
     await settle()
     await toLineOneEnd()
@@ -2078,9 +2089,9 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     await run(5)
     const p2 = FakeAudio.starts.filter((x) => x.line === "p2")
     expect(p2).toHaveLength(1)
-    expect(p2[0].pos).toBeGreaterThan(0.3)
-    expect(p2[0].pos).toBeLessThan(0.45)
+    expect(p2[0].pos).toBeLessThan(0.01)
     expect(heardFromStart("m3")).toHaveLength(1)
+    expect(memStart("m3")!.when - (p2[0].calledAt + 2)).toBeLessThanOrEqual(0.012)
     expect(getQueueState().kind).toBe("idle")
   })
 
@@ -2145,6 +2156,26 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
       expect(behindSec).toBeGreaterThanOrEqual(-0.002)
       expect(behindSec).toBeLessThanOrEqual(PLAYER_START_SEC + 0.005)
     }
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  // (Re-check review, finding 1): a line noticed late whose take is NOT ready
+  // (its read failed ahead, so its line opening asks again) holds a moment.
+  // It opens at its start: nothing sounded while it held, so its take is not
+  // started 38 ms in. One rule, with an original under the lines or none.
+  for (const withOriginal of [true, false]) it(`a line noticed 40 ms late whose take is not ready, ${withOriginal ? "over an original with gaps" : "with no original"}: it holds, then its take plays from its first sample`, async () => {
+    const cells = withOriginal
+      ? [0, 2.5, 5, 7.5].map((w, i) => recLine(`h${i + 1}`, w, w + 2, 2))
+      : ["h1", "h2", "h3", "h4"].map((id) => bookLine(id, 2))
+    fetchFails.add("h3")
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 4 - 0.01)) await run(0.001)
+    block(0.05) // line 3's change noticed 40 ms late
+    await run(5)
+    const h3 = heardSourcesOf("h3")
+    expect(h3).toHaveLength(1)
+    expect(h3[0].started!.offset).toBeLessThan(0.002)
     expect(getQueueState().kind).toBe("idle")
   })
 

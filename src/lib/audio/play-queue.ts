@@ -4204,10 +4204,15 @@ async function progPlaySlot(
   // (a line change noticed late) opens where the clock is — (browser re-check,
   // A) with the original's other player taken as with none; only an original
   // running straight on lands where it is. A line opened within the timer
-  // slack is on time: it opens at its start.
+  // slack is on time: it opens at its start. (Re-check review, finding 1): a
+  // line that has to HOLD — its own take not ready to start where the clock
+  // is — opens at its start: nothing sounds while it holds, so its take is not
+  // started that far in (40 ms late cut 38 ms of it), and everything carries
+  // on together from the line's moment, as the hold says.
   const lateSec = clockAtOpen != null ? (clockAtOpen - slot.startSec) / (progress.rate || 1) : 0
   const clockNow = seamless && !runsOn && lateSec > TIMER_SLACK_SEC ? clockAtOpen : null
-  const at = clockNow != null ? Math.max(opened, Math.min(clockNow, slot.startSec + slot.slotLenSec - 0.001)) : opened
+  const lateAt = clockNow != null ? Math.max(opened, Math.min(clockNow, slot.startSec + slot.slotLenSec - 0.001)) : opened
+  const at = lateAt > opened && !progOwnTakeReadyAt(slot, cell, lateAt) ? opened : lateAt
   const into = at - slot.startSec
   // AQU-2204: a pause someone left before the take. Until it is over the take
   // isn't due; progArmLead waits it out and brings the take in at its start.
@@ -4357,6 +4362,11 @@ async function progPlaySlot(
   if (sourceDue && !seamlessSrc) gate.pending.add("source")
   progGate = gate
 
+  // (Re-check review, finding 1): a line opened at its start while the clock
+  // is past it holds there first, so everything carries on together from its
+  // moment — its take from its first sample, the clock from the line's start.
+  const heldAtStart = at < lateAt
+  if (heldAtStart) progHoldAll(at, gate)
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
   for (const n of [...gate.needs]) n.want?.(true)
   if (sourceDue && slot.sourceWindow) {
@@ -4377,10 +4387,32 @@ async function progPlaySlot(
   // on other tracks running on into this line, the original running straight
   // on, a take ringing out) is paused there, on this line's very moment, and
   // starts again with it; Play pressed waits the same way before any sound.
-  progHoldAll(at, gate)
+  if (!heldAtStart) progHoldAll(at, gate)
   // …and what comes after it is fetched meanwhile, so the next hold is rarer.
   progStockLayers(at)
   progGateWaits(gate, Math.max(0, lateSec))
+}
+
+/**
+ * AQU-2501 (re-check review, finding 1): can this line's own take start at
+ * programme second `atSec` without waiting — handed to the mixer ahead for
+ * its moment, in memory, or on its made-ready player that need not seek —
+ * or is nothing of it due there? (False: the line holds for it.)
+ */
+function progOwnTakeReadyAt(slot: ProgrammeSlot, cell: CellData, atSec: number): boolean {
+  const win = slot.targetWindow
+  const target = win ? progTargetFor(cell) : null
+  if (!win || !target || progTakeAfterLine(slot)) return true
+  const intoTake = atSec - slot.startSec - (slot.targetLeadSec ?? 0)
+  if (intoTake < 0 || intoTake >= slot.targetLenSec || progLeftOut.has(progOwnTakeKey(slot.cellId, target))) return true
+  const prior = progMainEntry(slot.cellId)
+  if (prior && progAheadFits(prior, slot, target)) return true
+  if (memorySoundFor(progOwnPlan(slot, target, win.start + intoTake), cell) && memoryPlaybackReady()) return true
+  const el = progReady?.el
+  return Boolean(
+    el && el.error == null && el.readyState >= 3 && progReadyFits(progReady!, slot, target) &&
+    Math.abs(el.currentTime - (win.start + intoTake)) / (progress.rate || 1) <= ADOPT_SEEK_SLOP_SEC,
+  )
 }
 
 /**

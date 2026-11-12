@@ -3898,8 +3898,8 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     const d = audio.duration
     const at = Number.isFinite(d) ? Math.max(0, Math.min(target, d)) : target
     // (Stage 3 fix review round): already there (a new player, at 0) — no
-    // seek, so nothing waits for one to land.
-    if (Math.abs(audio.currentTime - at) > SAME_MOMENT_SEC) audio.currentTime = at
+    // seek, so nothing waits for one to land. (Where it is not known, it is.)
+    if (!(Math.abs(audio.currentTime - at) <= SAME_MOMENT_SEC)) audio.currentTime = at
   }
   audio.ontimeupdate = () => {
     if (!playing()) return
@@ -4122,7 +4122,7 @@ async function progPlaySlot(
   const spareTaken = !runsOn && advancing && onTime && progTakeSpare(slot)
   const seamlessSrc = spareTaken || runsOn
   // Running on, it lands where it is: the sound already heard past the seam.
-  const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) : 0
+  const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) || 0 : 0
 
   progIndex = index
   progStartEndStop() // idempotent; killed on finish/stop

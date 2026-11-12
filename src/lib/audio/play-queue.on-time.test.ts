@@ -1472,6 +1472,49 @@ describe("review finding 7: after the page freezes, the run carries on from wher
   })
 })
 
+// (Found on the hidden-lines branch, review of the merge 8c34bd788): a change
+// to the lines ABOVE the one playing moves that line, and the clock keeps its
+// place in it. Two gaps: the line's own take, handed to the mixer for its
+// first sample a moment ago and still to start, was let go with the clips the
+// re-anchor drops, and nothing handed it over again; and paused, with no clock
+// running, the playhead stayed at its old second, so Play opened the line now
+// there - the one after it. Driven here by a line removed above (a collaborator).
+describe("a line removed above the one playing (AQU-2501)", () => {
+  const four = () => ["m1", "m2", "m3", "m4"].map((id) => bookLine(id, 2))
+
+  it("just after the line opened, its take still to start: the take is heard, from its first sample, and the next line follows it", async () => {
+    const cells = four()
+    startQueue(ctxFor(cells), 2)
+    await settle()
+    const m3 = sourcesOf("m3")
+    expect(m3).toHaveLength(1)
+    expect(m3[0].started!.when).toBeGreaterThan(ctx.currentTime) // handed over, still to start
+    updateQueueCells(cells.filter((c) => c.id !== "m1"))
+    await settle()
+    await run(4.5)
+    expect(heardSourcesOf("m3").map((x) => x.started!.offset)).toEqual([expect.closeTo(0, 3)])
+    expect(heardSourcesOf("m4")).toHaveLength(1)
+    expect(memStart("m4")!.when - heardSourcesOf("m3")[0].started!.when).toBeCloseTo(2, 2)
+  })
+
+  it("while paused in that line: Play carries on in it, where it was paused, not in the line after it", async () => {
+    const cells = four()
+    startQueue(ctxFor(cells), 2)
+    await settle()
+    await run(0.5)
+    pauseQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "m3" })
+    updateQueueCells(cells.filter((c) => c.id !== "m1"))
+    await settle()
+    await resumeQueue()
+    await settle()
+    await run(0.1)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
+    expect(heardSourcesOf("m3").at(-1)!.started!.offset).toBeCloseTo(0.5, 1)
+  })
+})
+
 describe("review finding 8: a take on an added track keeps with its line's take when the line before ends short (AQU-2501)", () => {
   it("line 2's recording is 50 ms shorter than measured: line 3's take and the effect at its start still start on the same sample", async () => {
     decodedLengths.set("m2", 1.95)

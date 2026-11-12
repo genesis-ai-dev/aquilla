@@ -1722,7 +1722,7 @@ function progAudioAtOn(clock: ProgClock, sec: number): number {
 }
 
 /** The clock now reads `sec`: a side it follows, or a new speed. */
-function progReanchorClock(sec: number, rate = progClock?.rate ?? 1): void {
+function progReanchorClock(sec: number, rate = progClock?.rate ?? 1, keep: OverlayEntry | null = null): void {
   const c = progClock
   const now = c ? progAudioNow() : null
   if (!c || now == null) {
@@ -1732,9 +1732,10 @@ function progReanchorClock(sec: number, rate = progClock?.rate ?? 1): void {
   const was = c.sec + (now - c.at) * c.rate
   progClock = { sec, at: now, rate }
   // The clips handed to the mixer ahead were timed on the clock as it was:
-  // they go, and are handed over again from where it is now.
+  // they go, and are handed over again from where it is now. (`keep`: the
+  // line playing's own take, still to start, whose moment the re-anchor kept.)
   if (Math.abs(sec - was) > SAME_MOMENT_SEC || rate !== c.rate) {
-    for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
+    for (const e of [...overlayPool]) if (e !== keep && e.memory?.voice.pending()) removeOverlayEntry(e)
   }
 }
 
@@ -2022,7 +2023,12 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
   const endSec = slot.startSec + slot.slotLenSec
   const endsNow = sec >= endSec - SAME_MOMENT_SEC
   if (endsNow) sec = Math.max(slot.startSec, endSec - 2 * SCHEDULE_AHEAD_SEC * (progClock?.rate ?? 1))
-  progReanchorClock(sec)
+  // (Merge into AQU-2503, review of the merge): the line playing's own take,
+  // handed to the mixer for its first sample a moment ago and still to start,
+  // keeps that moment — the clock keeps its place in the line — so it is not
+  // let go with the rest (hiding a line above it just after it opened left
+  // the line silent: nothing hands its own take over again).
+  progReanchorClock(sec, undefined, !endsNow && sec === kept && entry?.memory?.voice.pending() ? entry : null)
   for (const e of [...overlayPool]) {
     if (!e.layer && !e.ringOut && e.memory?.when != null && e.memory.voice.pending() && e.cellId !== slot.cellId && !progAheadFitsItsLine(e)) removeOverlayEntry(e)
   }
@@ -8380,6 +8386,14 @@ function queueLinesChanged(cells: CellData[]): void {
     if (i >= 0) {
       progIndex = i
       if (clockSec != null && wasSlot) endsNow = progReflowClock(slots[i], clockSec - wasSlot.startSec)
+      // (Merge into AQU-2503, review of the merge): paused, with no clock
+      // running, the playhead keeps its place in its line the same way, so
+      // Play carries on there — not where the line used to be (a line hidden
+      // above it while paused had Play open the line after it).
+      else if (wasSlot && state.kind === "paused" && !progGate) {
+        const into = Math.max(0, Math.min(progress.currentTime - wasSlot.startSec, slots[i].slotLenSec - 0.001))
+        setProgress({ currentTime: slots[i].startSec + into })
+      }
       // FORTIFY: reconcile the SOUNDING dub against the re-flowed truth. A
       // deleted or replaced take otherwise kept its old element ringing
       // (ghost audio) — and once nothing else could sound, the transport sat

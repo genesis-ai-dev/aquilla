@@ -29,18 +29,32 @@
 // unmounted before the change, and Space, Previous and Next are the transport
 // calls its buttons make. Each of the four checks starts again from the
 // change, so none hides another (a press re-reads the place it lands on).
+//
+// AQU-2501 (merged, review of the merge): the "follows recordings" column is
+// run twice — with no audio context, its takes on players (the fallback with
+// no Web Audio), and with one, its takes the app's own clips played from
+// memory on the audio clock, as the app plays them at 1×.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
+/** (Memory column) takes whose bytes are held back, by line, until `releaseBytes`. */
+const bytesHeld = vi.hoisted(() => ({ lines: new Set<string>(), waiting: [] as (() => void)[] }))
 vi.mock("@/lib/audio/upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   probeCellAudioPresent: async () => "unknown",
   getCellAudioStreamUrl: async () => null,
+  // A take's bytes name it (the stand-in decodes them back to its line).
+  fetchCellAudio: async (args: { audioId: string }) => {
+    if (bytesHeld.lines.has(/audio-([a-z0-9]+)-/.exec(args.audioId)?.[1] ?? "")) await new Promise<void>((r) => bytesHeld.waiting.push(r))
+    return new TextEncoder().encode(args.audioId)
+  },
 }))
 vi.mock("@/lib/audio/bytes-cache", () => ({
   audioCacheGet: async () => null,
   audioCachePut: async () => undefined,
+  audioCacheHas: async () => false,
+  audioCacheGetRange: async () => null,
 }))
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: null, loading: false }),
@@ -61,6 +75,15 @@ import type { CellRow } from "@/lib/sync/cells-read-types"
 import { createLiveApplier, type AppliedEventFrame } from "@/lib/sync/live-apply"
 import { linesGoneIn } from "@/lib/timeline/media-lines"
 import { carryPlayAllOn } from "@/lib/timeline/chapter-pick"
+import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
+import { advanceQueueAudioClock, queueAudioNow, queueSources, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+/** The memory column is running: takes are the app's own clips, from memory. */
+let fromMemory = false
+const releaseBytes = () => {
+  bytesHeld.lines.clear()
+  for (const r of bytesHeld.waiting.splice(0)) r()
+}
 
 /** An audio element. `defer` holds a clip's bytes back — the queue says
  *  "loading" until `makeReady`. */
@@ -143,7 +166,13 @@ const SESSION = { jwt: "t", username: "dev", createdAt: "" } as unknown as Front
 const CLIP = "http://audio.test/clip.mp3"
 const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
 const takePlayers = (id: string) => FakeAudio.instances.filter((a) => a.src.includes(`take-${id}.`))
-const sounding = (id: string) => takePlayers(id).filter((a) => !a.paused)
+/** Line `id`'s take sounding from memory now: started, not stopped, not over. */
+const memorySounding = (id: string) => {
+  const now = queueAudioNow()
+  return queueSources.filter((s) => s.buffer?.line === id && s.started != null && s.started.when <= now + 0.02 &&
+    (s.stopsAt == null || s.stopsAt > now) && now < s.started.when + s.started.duration)
+}
+const sounding = (id: string): unknown[] => fromMemory ? memorySounding(id) : takePlayers(id).filter((a) => !a.paused)
 type Timing = "recordings" | "source" | "clips"
 /** Following the source, "clips": each line its own clip (fourth review,
  *  finding 6) — the run opens the next line's clip, never playing one on. */
@@ -160,13 +189,15 @@ const clip = (id?: string) => {
 function line(id: string, n: number, timing: Timing): CellData {
   const takeId = `audio-${id}-1700000000-take.wav`
   const source = timing !== "recordings"
+  // (Memory column) one of the app's own clips: played from memory.
+  const takeUrl = fromMemory && !source ? `frontier-audio://${takeId}` : `http://audio.test/take-${id}.wav`
   return {
     id, fileId: "f1", original: "", translated: "", cellLabel: `Line ${id}`,
     medium: source ? "media" : "text",
     startTime: n * 5, endTime: n * 5 + 5,
     selectedAudioId: takeId,
     attachments: {
-      [takeId]: { type: "audio", url: `http://audio.test/take-${id}.wav`, durationMs: 2000 },
+      [takeId]: { type: "audio", url: takeUrl, durationMs: 2000 },
       ...(timing === "source" ? { [SOURCE_ID]: { type: "audio", url: CLIP } } : {}),
       ...(timing === "clips" ? { [`audio-f1-1690000000-${id}.mp3`]: { type: "audio", url: clipUrl(id) } } : {}),
     },
@@ -252,6 +283,12 @@ async function playOut(id: string): Promise<void> {
     expect(sounding(id), `${id}'s take comes in`).toHaveLength(1)
     clip(id)!.tick(n * 5 + 5.01)
     await settle()
+  } else if (fromMemory) {
+    // On the audio clock: it is moved on past the take's end.
+    const take = memorySounding(id).at(-1)
+    expect(take, `${id}'s take plays`).toBeDefined()
+    advanceQueueAudioClock(take!.started!.when + take!.started!.duration - queueAudioNow() + 0.005)
+    await settle()
   } else {
     const take = takePlayers(id).filter((a) => !a.paused).at(-1)
     expect(take, `${id}'s take plays`).toBeDefined()
@@ -261,6 +298,10 @@ async function playOut(id: string): Promise<void> {
 }
 
 beforeEach(() => {
+  // The workspace's last answer about which lines are gone outlives a run
+  // (hidden lines' design: it publishes on every change): reset per test.
+  setQueueLinesGone(() => false)
+  releaseBytes()
   FakeAudio.instances = []
   FakeAudio.defer = () => false
   vi.stubGlobal("Audio", FakeAudio)
@@ -297,7 +338,7 @@ for (const action of ["hide", "show", "remove"] as const) {
   }
 }
 
-describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, which, t, when, view) => {
+function cellTable(action: Action, which: Which, t: Timing, when: When, view: View): void {
   const row = ROWS[action][which]!
   const want = expected(action, row)
 
@@ -310,21 +351,29 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
     for (const id of row.lines) cells[id] = line(id, Number(id.slice(1)) - 1, t)
     if (when === "loading") {
       // Following the source the recording is the master (the shared one, or
-      // the line's own clip); following the recordings the line's own take is.
-      FakeAudio.defer = t === "source" ? (src) => src === CLIP
+      // the line's own clip); following the recordings the line's own take is
+      // — on a player, or (the memory column) its bytes still to come.
+      if (fromMemory) bytesHeld.lines.add(row.playing)
+      else FakeAudio.defer = t === "source" ? (src) => src === CLIP
         : t === "clips" ? (src) => src === clipUrl(row.playing)
         : (src) => src.includes(`take-${row.playing}.`)
     }
     const { rerender, unmount } = render(strip(row.lines, row.playing))
     await settle()
+    const pressedAt = performance.now()
     fireEvent.click(screen.getByLabelText("Play all"))
     await settle()
     if (when === "loading" && t === "recordings") {
       // AQU-2501 (merged): following the recordings a line whose take is not
       // ready HOLDS — "playing" until the hold has lasted HOLD_SAYS_LOADING_MS,
-      // then "loading" — and its take has not started.
+      // then "loading" — and its take has not started. (Review of the merge,
+      // note 1): which of the two, by how long the hold has lasted; only a
+      // run slowed to within 50 ms of the threshold cannot tell.
       expect(getQueueState(), "the run holds on its line").toMatchObject({ cellId: row.playing })
-      expect(["playing", "loading"]).toContain(getQueueState().kind)
+      const heldMs = performance.now() - pressedAt
+      if (heldMs < HOLD_SAYS_LOADING_MS - 50) expect(getQueueState().kind).toBe("playing")
+      else if (heldMs > HOLD_SAYS_LOADING_MS + 50) expect(getQueueState().kind).toBe("loading")
+      else expect(["playing", "loading"]).toContain(getQueueState().kind)
       expect(sounding(row.playing), "its take has not started").toHaveLength(0)
     } else {
       expect(getQueueState(), "the run starts on its line").toMatchObject({ kind: when === "loading" ? "loading" : "playing", cellId: row.playing })
@@ -358,6 +407,7 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
   async function act_(media: { rerender: (ui: React.ReactElement) => void } | null): Promise<void> {
     await change(media?.rerender ?? null, want.left, action === "show" ? [] : row.changed)
     if (when === "loading") {
+      releaseBytes()
       for (const a of FakeAudio.instances) a.makeReady()
       FakeAudio.defer = () => false
       await settle()
@@ -443,6 +493,20 @@ describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", (action, whi
     await press("space")
     expect(getQueueState()).toMatchObject({ kind: kindAfter, cellId: want.on })
   })
+}
+
+describe.each(CELLS)("%s %s, following the %s, %s, in the %s view", cellTable)
+
+// …and the "follows recordings" column with an audio context: its takes from
+// memory on the audio clock, as at 1× in the app ("loading": the take's bytes
+// held back until the change is made).
+describe.each(CELLS.filter(([, , t]) => t === "recordings"))("%s %s, following the %s (takes from memory), %s, in the %s view", (...cell) => {
+  withQueueAudioContext({
+    decode: (bytes) => ({ duration: 2, line: /audio-([a-z0-9]+)-/.exec(new TextDecoder().decode(bytes))?.[1] ?? "" }),
+  })
+  beforeEach(() => { fromMemory = true })
+  afterEach(() => { fromMemory = false })
+  cellTable(...cell)
 })
 
 // Third review (Nov 10), finding 1: "if there is none, the run ends the way a

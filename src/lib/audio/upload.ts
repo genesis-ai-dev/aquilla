@@ -277,53 +277,61 @@ export async function getCellAudioStreamUrl(args: FetchCellAudioArgs): Promise<s
  * their way. One take is downloaded once at a time, whoever asks — playback,
  * the file's warmer, the waveform: on a slow link the same take was asked for
  * three times at once, and arrived three times later than one download would.
- * Each asker gets its own copy of the bytes (a decode may take its buffer),
- * hears the bytes arriving, and can drop its own wait; the download itself is
- * dropped only when everyone waiting for it has.
+ * Each asker hears the bytes arriving, and can drop its own wait; the download
+ * itself is dropped only when everyone waiting for it has. (Browser-fix
+ * review, finding 2): the bytes are held once — one asker gets them, and only
+ * each other asker a copy (a decode may take its buffer).
  */
-const wholeOnTheWay = new Map<string, { bytes: Promise<Uint8Array>; waiting: number; onBytes: Set<() => void>; drop: AbortController }>()
+interface WholeDownload {
+  waiters: Set<{ resolve: (bytes: Uint8Array) => void; reject: (e: unknown) => void; onBytes?: () => void }>
+  drop: AbortController
+}
+const wholeOnTheWay = new Map<string, WholeDownload>()
 
 /** Fetch an uploaded audio blob back from sync-worker. Returns the raw
  *  bytes; the caller wraps them in a Blob for the <audio> element. */
-export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
+export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
+  const signal = args.signal
+  if (signal?.aborted) return Promise.reject(new DOMException("dropped", "AbortError"))
   const key = `${args.projectId}/${args.fileId}/${args.audioId}.${args.ext}`
-  let shared = wholeOnTheWay.get(key)
-  if (!shared) {
-    const drop = new AbortController()
-    const onBytes = new Set<() => void>()
-    const entry = {
-      bytes: fetchCellAudioOnce({ ...args, signal: drop.signal, onBytes: () => { for (const f of onBytes) f() } }),
-      waiting: 0,
-      onBytes,
-      drop,
+  let download = wholeOnTheWay.get(key)
+  if (!download) {
+    const made: WholeDownload = { waiters: new Set(), drop: new AbortController() }
+    wholeOnTheWay.set(key, made)
+    const done = () => {
+      if (wholeOnTheWay.get(key) === made) wholeOnTheWay.delete(key)
+      const waiters = [...made.waiters]
+      made.waiters.clear()
+      return waiters
     }
-    void entry.bytes.then(() => {}, () => {}).finally(() => { if (wholeOnTheWay.get(key) === entry) wholeOnTheWay.delete(key) })
-    wholeOnTheWay.set(key, entry)
-    shared = entry
+    fetchCellAudioOnce({ ...args, signal: made.drop.signal, onBytes: () => { for (const w of made.waiters) w.onBytes?.() } }).then(
+      (bytes) => {
+        const waiters = done()
+        // Every copy is made now, before any asker can hand its buffer to a decode.
+        const each = waiters.map((_, i) => (i === 0 ? bytes : bytes.slice()))
+        waiters.forEach((w, i) => w.resolve(each[i]))
+      },
+      (e) => { for (const w of done()) w.reject(e) },
+    )
+    download = made
   }
-  const s = shared
-  s.waiting++
-  if (args.onBytes) s.onBytes.add(args.onBytes)
-  try {
-    const bytes = await new Promise<Uint8Array>((resolve, reject) => {
-      const signal = args.signal
-      if (signal?.aborted) {
-        reject(new DOMException("dropped", "AbortError"))
-        return
-      }
-      const onAbort = () => reject(new DOMException("dropped", "AbortError"))
-      signal?.addEventListener("abort", onAbort, { once: true })
-      s.bytes.then(resolve, reject).finally(() => signal?.removeEventListener("abort", onAbort))
-    })
-    return bytes.slice()
-  } finally {
-    s.waiting--
-    if (args.onBytes) s.onBytes.delete(args.onBytes)
-    if (s.waiting === 0 && wholeOnTheWay.get(key) === s) {
-      wholeOnTheWay.delete(key)
-      s.drop.abort()
+  const d = download
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const onAbort = () => {
+      if (!d.waiters.delete(waiter)) return
+      reject(new DOMException("dropped", "AbortError"))
+      if (d.waiters.size > 0) return
+      if (wholeOnTheWay.get(key) === d) wholeOnTheWay.delete(key)
+      d.drop.abort()
     }
-  }
+    const waiter = {
+      resolve: (bytes: Uint8Array) => { signal?.removeEventListener("abort", onAbort); resolve(bytes) },
+      reject: (e: unknown) => { signal?.removeEventListener("abort", onAbort); reject(e) },
+      onBytes: args.onBytes,
+    }
+    d.waiters.add(waiter)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
 }
 
 async function fetchCellAudioOnce(args: FetchCellAudioArgs): Promise<Uint8Array> {
@@ -353,20 +361,34 @@ async function fetchCellAudioOnce(args: FetchCellAudioArgs): Promise<Uint8Array>
  * A response's bytes. AQU-2501 (stage 2): with `onBytes`, read as they arrive
  * and told each time — a download (or a range read, review finding 2) still
  * arriving is not one that has stalled, and the hold's patience counts only
- * the silence.
+ * the silence. (Browser-fix review, finding 2): read into one buffer the
+ * length the server gives, so a long file is held once — not its chunks and
+ * then all of them joined as well. Without a length, or past it, the chunks
+ * are kept and joined.
  */
 async function readBody(res: Response, onBytes?: () => void): Promise<Uint8Array> {
   const reader = onBytes ? res.body?.getReader() : undefined
   if (!reader) return new Uint8Array(await res.arrayBuffer())
-  const parts: Uint8Array[] = []
+  const told = Number(res.headers.get("Content-Length"))
+  let whole: Uint8Array | null = null
+  if (Number.isSafeInteger(told) && told > 0) {
+    try { whole = new Uint8Array(told) } catch { whole = null }
+  }
+  let parts: Uint8Array[] = []
   let total = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    parts.push(value)
+    if (whole && total + value.byteLength > whole.byteLength) {
+      parts = [whole.subarray(0, total)]
+      whole = null
+    }
+    if (whole) whole.set(value, total)
+    else parts.push(value)
     total += value.byteLength
     onBytes!()
   }
+  if (whole) return total === whole.byteLength ? whole : whole.slice(0, total)
   const out = new Uint8Array(total)
   let at = 0
   for (const p of parts) {

@@ -39,8 +39,15 @@ describe("fetchCellAudio: one take downloaded once at a time, whoever asks", () 
     return { spy, signals, release: () => release() }
   }
 
-  it("asked for twice at once: one request, and each asker gets its own copy of the bytes", async () => {
+  /** Copies made of a whole download `size` bytes long. */
+  function wholeCopies(size: number) {
+    const slice = vi.spyOn(Uint8Array.prototype, "slice")
+    return () => slice.mock.contexts.filter((c) => (c as Uint8Array).byteLength === size).length
+  }
+
+  it("asked for twice at once: one request, and each asker gets its own bytes — the second a copy, the first the bytes themselves", async () => {
     const f = slowFetch()
+    const copies = wholeCopies(3)
     const a = fetchCellAudio(args)
     const b = fetchCellAudio(args)
     await new Promise((r) => setTimeout(r, 0))
@@ -48,8 +55,73 @@ describe("fetchCellAudio: one take downloaded once at a time, whoever asks", () 
     const [x, y] = await Promise.all([a, b])
     expect(f.spy).toHaveBeenCalledTimes(1)
     expect([...x]).toEqual([1, 2, 3])
-    expect(x).not.toBe(y)
+    expect([...y]).toEqual([1, 2, 3])
     expect(x.buffer).not.toBe(y.buffer)
+    expect(copies()).toBe(1)
+  })
+
+  // (Browser-fix review, finding 2): every whole download in the app goes
+  // through here — exports, the offline cache, transcription, the Station —
+  // and a 20-minute WAV was held twice over at its peak.
+  /** A response of these chunks, its length told by the server (or not). */
+  function chunkedFetch(chunks: number[][], told?: number) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const x of chunks) c.enqueue(new Uint8Array(x))
+          c.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: told != null ? { "Content-Length": String(told) } : {} })
+    })
+  }
+
+  it("asked for by one: read into one buffer the length the server gives, and handed over as it is — never copied", async () => {
+    chunkedFetch([[1, 2], [3, 4], [5, 6], [7, 8]], 8)
+    const copies = wholeCopies(8)
+    const x = await fetchCellAudio(args)
+    expect([...x]).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(x.buffer.byteLength).toBe(8)
+    expect(copies()).toBe(0)
+  })
+
+  it("…and no chunk is kept once it is read: each is in that buffer as it comes", async () => {
+    // Each chunk is wiped as soon as the next is asked for: one kept to be
+    // joined at the end would come back wiped.
+    const chunks = [[1, 2], [3, 4], [5, 6], [7, 8]].map((x) => new Uint8Array(x))
+    let i = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (i > 0) chunks[i - 1].fill(0)
+          if (i < chunks.length) c.enqueue(chunks[i++])
+          else c.close()
+        },
+      }, { highWaterMark: 0 })
+      return new Response(body, { status: 200, headers: { "Content-Length": "8" } })
+    })
+    expect([...await fetchCellAudio(args)]).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  })
+
+  it("a body with no length told, or one running past it: its bytes, exactly", async () => {
+    chunkedFetch([[1, 2], [3, 4], [5]])
+    expect([...await fetchCellAudio(args)]).toEqual([1, 2, 3, 4, 5])
+    vi.restoreAllMocks()
+    chunkedFetch([[1, 2], [3, 4], [5]], 3)
+    expect([...await fetchCellAudio({ ...args, audioId: "a2" })]).toEqual([1, 2, 3, 4, 5])
+    vi.restoreAllMocks()
+    chunkedFetch([[1, 2], [3]], 8)
+    const short = await fetchCellAudio({ ...args, audioId: "a3" })
+    expect([...short]).toEqual([1, 2, 3])
+    expect(short.buffer.byteLength).toBe(3)
+  })
+
+  it("an asker whose wait is already dropped: no request at all", async () => {
+    const spy = chunkedFetch([[1]], 1)
+    const gone = new AbortController()
+    gone.abort()
+    await expect(fetchCellAudio({ ...args, signal: gone.signal })).rejects.toThrow("dropped")
+    expect(spy).not.toHaveBeenCalled()
   })
 
   it("one asker dropping its wait leaves the download for the other; when everyone has dropped it, it is dropped", async () => {

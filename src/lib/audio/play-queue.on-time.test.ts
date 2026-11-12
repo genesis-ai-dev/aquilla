@@ -26,6 +26,7 @@ import {
   skipBack,
   skipForward,
   startQueue,
+  startQueueAtTime,
   stopQueue,
   updateQueueCells,
   type PlayContext,
@@ -1096,6 +1097,29 @@ describe("the player ceiling, for takes memory cannot hold (AQU-2471; AQU-2501, 
 })
 
 describe("Play on a line whose take is on the device (AQU-2501)", () => {
+  // (Browser pass, Nov 12): the page cues the run paused as it opens, before
+  // there is any audio context; that cue gave line 1's take a player, and Play
+  // started it — late (WebKit 0.18–0.49 s) and over line 2's take, or cutting
+  // out moments in (Chromium); with a new music bed, a 35 ms hold 0.4 s in.
+  for (const bed of [false, true]) {
+    it(`a line cued paused before there is any audio context (the page just opened)${bed ? ", a new music bed under it" : ""}, then Play: line 1's take from memory on its sample, never on a player, nothing held once it plays`, async () => {
+      vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => (audioId.endsWith("x-1700000000-layer") ? null : new TextEncoder().encode(audioId)))
+      resetOutputContextForTests()
+      const cells = [bookLine("m1", 2, bed ? { layerAtMs: 0, layerSec: 6 } : {}), bookLine("m2", 2), bookLine("m3", 2)]
+      startQueueAtTime(ctxFor(cells), 0, { play: false })
+      await settle()
+      expect(FakeAudio.instances).toEqual([])
+      await resumeQueue()
+      await settle()
+      await run(4.5)
+      expect(FakeAudio.starts.filter((x) => x.line === "m1")).toEqual([])
+      expect(sourcesOf("m1")).toHaveLength(1) // one sound, never held and started again
+      expect(memStart("m1")!.offset).toBe(0)
+      expect(memStart("m2")!.when - memStart("m1")!.when).toBeCloseTo(2, 6)
+      if (bed) expect(memStart("m1x")!.when).toBeCloseTo(memStart("m1")!.when, 6)
+    })
+  }
+
   it("waits a moment for its decode, then starts it from memory on the same sample as the take on another track beside it", async () => {
     vi.mocked(audioCacheGet).mockImplementation(async (audioId: string) => new TextEncoder().encode(audioId))
     startQueue(ctxFor([bookLine("m1", 2, { layerAtMs: 0, layerSec: 1 }), bookLine("m2", 2)]), 0)

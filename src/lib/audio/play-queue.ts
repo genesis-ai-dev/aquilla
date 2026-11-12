@@ -4199,7 +4199,13 @@ async function progPlaySlot(
     // explicit flag a gate would have carried.
     progClock = null // AQU-2501: cued, not running
     progCuedExplicit = explicit
-    if (dubDue && target) progCueTarget(slot, cell, target, intoTake, null)
+    // (Browser pass, Nov 12): the line's take is not cued here. Cued paused —
+    // often as the page opens, before there is any audio context to decode
+    // it into — it was given a player, and Play then started that player, so
+    // the first take after a reload was played on a player, late and over the
+    // take after it. Play opens the line through its gate, which plays the
+    // take from memory, holding until it is ready (decoded ahead meanwhile,
+    // below, when there is a context to decode into).
     if (sourceDue && slot.sourceWindow) {
       await progOpenSource(cell, slot.sourceWindow.start + into)
     } else {
@@ -6929,7 +6935,7 @@ function progCueTarget(
   cell: CellData,
   target: { audioId: string; url: string },
   into: number,
-  gate: ProgGate | null,
+  gate: ProgGate,
   mayWaitForMemory = true,
 ): void {
   const ctx = activeContext
@@ -6941,7 +6947,7 @@ function progCueTarget(
   const prior = progMainEntry(slot.cellId)
   // AQU-2501: handed to the mixer ahead, for exactly this moment of this line:
   // it is this line's take already, sounding (or about to) on its sample.
-  if (prior && gate && progAheadFits(prior, slot, target)) {
+  if (prior && progAheadFits(prior, slot, target)) {
     progGateSideReady(gate, "target")
     return
   }
@@ -6957,7 +6963,7 @@ function progCueTarget(
       }
       if (progOwnMemoryVoice(entry, plan, sound, win.start + into, null, slot.startSec + (slot.targetLeadSec ?? 0))) {
         overlayPool.push(entry)
-        if (gate) progGateSideReady(gate, "target")
+        progGateSideReady(gate, "target")
         return
       }
     }
@@ -6972,7 +6978,6 @@ function progCueTarget(
     if (mayWaitForMemory && memoryHolds(plan, cell)) {
       // Its line opens: one whose read failed is asked for again, once.
       decodeAhead(plan, cell, ctx, slot.startSec + into, true)
-      if (!gate) return
       const entry: OverlayEntry = {
         cellId: slot.cellId, slot: RECORDING_SLOT, audioId: target.audioId, element: null, url: null, stopAtClipSec: win.end,
       }
@@ -7002,26 +7007,7 @@ function progCueTarget(
   overlayPool.push(entry)
   const startAtClipSec = win.start + into
 
-  // FORTIFY: the gate-less cue (positioning while paused) still needs an
-  // onReady — if the user resumes BEFORE the resolve lands, resumeQueue can
-  // only start elements that exist, so a late-arriving dub must join by
-  // itself or the verse plays half-silent (or stalls when the dub clocks it).
-  const cueOpts = {
-    autostart: false,
-    onReady: gate
-      ? () => progGateSideReady(gate, "target")
-      : () => {
-          if (
-            timingMode === "audioFirst" &&
-            state.kind === "playing" &&
-            progCurrentSlot()?.cellId === entry.cellId &&
-            entry.element &&
-            overlayPool.includes(entry)
-          ) {
-            progPlayTake(entry, entry.element)
-          }
-        },
-  }
+  const cueOpts = { autostart: false, onReady: () => progGateSideReady(gate, "target") }
 
   if (ready?.el) {
     wireWhenAwake(entry, { element: ready.el, objectUrl: ready.objectUrl }, () => startAtClipSec, cueOpts)

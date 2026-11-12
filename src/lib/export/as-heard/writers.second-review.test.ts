@@ -251,7 +251,7 @@ describe("finding 8: By line, a cut take one of whose pieces fails — the zip, 
     expect(ticked.got.audio).toEqual([])
     expect(ticked.got.manifest).toEqual([])
     expect(ticked.got.notExported).toHaveLength(2)
-    for (const row of ticked.got.notExported) expect(row).toMatch(/this browser could not read the recording; untick Add session files, then Convert to WAV,/)
+    for (const row of ticked.got.notExported) expect(row).toMatch(/this browser could not read the recording; untick Convert to WAV \(and Add session files, which needs it\) to get/)
     expect({ files: ticked.result.files, skipped: ticked.result.skipped }).toEqual({ files: 0, skipped: 2 })
   })
 })

@@ -227,7 +227,7 @@ describe("the session-files tick on Audio by line (AQU-2502)", () => {
     await userEvent.click(tick())
     fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
     await waitFor(() => expect(screen.getByText(
-      /1 recording could not be read by this browser \(L2\), so it has no file: untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser/,
+      /1 recording could not be read by this browser \(L2\), so it has no file: untick Convert to WAV \(and Add session files, which needs it\) to get it as it was saved, or try another browser/,
     )).toBeInTheDocument())
     // The advice can be followed: session files off frees the WAV box.
     await userEvent.click(tick())

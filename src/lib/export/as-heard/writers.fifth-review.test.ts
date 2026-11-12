@@ -318,7 +318,7 @@ describe("finding 6: the WAV box ticked or not, the lists are made from the same
     expect(row("long")[col("end_seconds")]).toBe("4.3")
     expect(row("hot")[col("note")]).toBe("turned down 0.5 dB to fit; loudest at 00:00:06.000")
     expect(row("nan")[col("note")]).toBe("1 damaged sample was written as silence")
-    expect(ticked.notExported).toMatch(/^5,NO_CHARACTER,"this browser could not read the recording; untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser",.*,broken$/m)
+    expect(ticked.notExported).toMatch(/^5,NO_CHARACTER,"this browser could not read the recording; untick Convert to WAV \(and Add session files, which needs it\) to get it as it was saved, or try another browser",.*,broken$/m)
   })
 
   it("off, a take is copied as saved only when that is the file it would be; the others are written, and the broken one is copied as saved off and left out ticked", async () => {

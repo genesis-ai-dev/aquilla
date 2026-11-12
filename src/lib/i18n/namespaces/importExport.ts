@@ -917,8 +917,8 @@ export const importExport = defineNamespace({
     // files hold the WAV box ticked, so the way out names their box first,
     // in one wording that is true with them on or off.
     "importExport.status.audioNoneReadableHere": plural({
-      one: "This browser could not read the {count} recording. Untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser.",
-      other: "This browser could not read any of the {count} recordings. Untick Add session files, then Convert to WAV, to get them as they were saved, or try another browser.",
+      one: "This browser could not read the {count} recording. Untick Convert to WAV (and Add session files, which needs it) to get it as it was saved, or try another browser.",
+      other: "This browser could not read any of the {count} recordings. Untick Convert to WAV (and Add session files, which needs it) to get them as they were saved, or try another browser.",
     }),
     "importExport.status.audioNoneExportable": plural({
       one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
@@ -938,8 +938,8 @@ export const importExport = defineNamespace({
       other: "{count} recordings this browser could not read ({lines}) were copied as they were saved, not measured",
     }),
     "importExport.status.audioUnreadHereNotConverted": plural({
-      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser",
-      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Add session files, then Convert to WAV, to get them as they were saved, or try another browser",
+      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Convert to WAV (and Add session files, which needs it) to get it as it was saved, or try another browser",
+      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Convert to WAV (and Add session files, which needs it) to get them as they were saved, or try another browser",
     }),
     // AQU-2488 (fifth review, Nov 10): what an audio export did to its sound,
     // after it finishes, so nobody has to open its list to learn it.

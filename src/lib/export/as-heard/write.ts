@@ -192,7 +192,7 @@ export const NOT_EXPORTED = {
    *  decode it, so it could not be converted (the WAV box ticked). Unticked,
    *  it is copied as it was saved (`COPIED_UNREAD_NOTE`). AQU-2502: session
    *  files hold the WAV box ticked, so their box is named first. */
-  undecodable: "this browser could not read the recording; untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser",
+  undecodable: "this browser could not read the recording; untick Convert to WAV (and Add session files, which needs it) to get it as it was saved, or try another browser",
   /** AQU-2488 (fourth review, Nov 10): in either timing. Following the
    *  source a line with no time has no place on the file's clock; following
    *  its recordings the lines laid end to end are the ones with times. */

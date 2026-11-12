@@ -274,7 +274,7 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
     await waitFor(() => expect(screen.getByText(
       "Exported 1 recording. 2 recordings could not be read by this browser (L2, L3), so they have no file: "
-        + "untick Add session files, then Convert to WAV, to get them as they were saved, or try another browser.",
+        + "untick Convert to WAV (and Add session files, which needs it) to get them as they were saved, or try another browser.",
     )).toBeTruthy())
     expect(screen.queryByText(/so their lines are silent or have no file/)).toBeNull()
   })
@@ -291,7 +291,7 @@ describe("ExportDialog — unvalidated audio, before the export runs (AQU-965)",
     await chooseByLine()
     fireEvent.click(screen.getByRole("button", { name: /^Export audio$/i }))
     await waitFor(() => expect(screen.getByText(
-      "This browser could not read the 1 recording. Untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser.",
+      "This browser could not read the 1 recording. Untick Convert to WAV (and Add session files, which needs it) to get it as it was saved, or try another browser.",
     )).toBeTruthy())
   })
 

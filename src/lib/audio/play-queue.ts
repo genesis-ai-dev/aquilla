@@ -7936,6 +7936,15 @@ export async function resumeQueue(): Promise<void> {
       const el = e.element
       if (el && !e.layer) {
         started++
+        // (Stage 3 fix review, finding 9): a take on a player started its
+        // start delay late, so it was paused that far behind the clock; it
+        // carries on from where the clock is — one start delay late again,
+        // as on every line, not two (its end then over the next take's start).
+        const win = e.cellId === slot.cellId ? slot.targetWindow : null
+        if (win && peekOutputContext()) {
+          const place = win.start + (progress.currentTime - slot.startSec - (slot.targetLeadSec ?? 0))
+          if (place > win.start && place < win.end && Math.abs(el.currentTime - place) > SAME_MOMENT_SEC) el.currentTime = place
+        }
         // (Stage 3 review, finding 2): one the browser will not start pauses the run, and says so.
         progPlayTake(e, el)
       }

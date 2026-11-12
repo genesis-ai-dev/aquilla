@@ -808,6 +808,30 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(worstOverlapMs(playerSpans(ids))).toBe(0)
   })
 
+  // (Stage 3 fix review, finding 9): it used to carry on from where its player
+  // was paused — its start delay behind the clock — and start late again:
+  // two start delays behind, its end over the next take's start.
+  it("at 1.5×, Pause and Play mid-line: the take on its player carries on from where the clock is — one start delay late, as on every line — and never over the next take", async () => {
+    setQueueRate(1.5)
+    const ids = ["m1", "m2", "m3", "m4"]
+    const cells = ids.map((id) => bookLine(id, 3))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3) // line 2, halfway
+    pauseQueue()
+    await settle()
+    const pausedAt = getQueueProgress().currentTime
+    await run(1)
+    await resumeQueue()
+    await settle()
+    await run(6)
+    const m2 = FakeAudio.starts.filter((x) => x.line === "m2")
+    expect(m2).toHaveLength(2)
+    expect(Math.abs(m2[1].pos - (pausedAt - placeOf(cells, "m2")))).toBeLessThanOrEqual(0.002)
+    expect(worstOverlapMs(playerSpans(["m2", "m3"]))).toBeLessThanOrEqual(1)
+    expect(heardAt("m4")! - heardAt("m3")!).toBeCloseTo(2, 2)
+  })
+
   // (Stage 3 review, finding 1): a real player takes a while to load (40 ms in
   // Chromium from a blob, longer on Safari or an iPad). Opened cold as its line
   // opened, each line held for it — the music and the original stopped at every

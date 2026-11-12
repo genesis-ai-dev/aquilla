@@ -261,6 +261,9 @@ class FakeAudio {
   private onSeeked: (() => void)[] = []
   /** How long a seek takes to land (0: at once); played meanwhile, it says `waiting`. */
   static seekLagSec = 0
+  /** (Stage 3 fix review, finding 8): a browser that says `canplay` while a
+   *  seek is still landing (the data there was buffered). */
+  static canplayMidSeek = false
   static seeks = 0
   private lastTick = 0
   onended: (() => void) | null = null
@@ -308,7 +311,7 @@ class FakeAudio {
   }
   addEventListener(type: string, fn: () => void): void {
     // While a seek lands it can play only once it has: `canplay` then too.
-    if ((type === "seeked" || type === "canplay") && this.seeking) this.onSeeked.push(fn)
+    if ((type === "seeked" || (type === "canplay" && !FakeAudio.canplayMidSeek)) && this.seeking) this.onSeeked.push(fn)
     else if ((type === "canplay" || type === "seeked") && !FakeAudio.stuck.has(this.line)) queueMicrotask(fn)
   }
   /** Recordings whose players never get ready (a stream that never comes), by line. */
@@ -407,6 +410,7 @@ beforeEach(() => {
   FakeAudio.runs = []
   FakeAudio.stuck.clear()
   FakeAudio.seekLagSec = 0
+  FakeAudio.canplayMidSeek = false
   FakeAudio.seeks = 0
   StubSource.all = []
   lengths.clear()
@@ -1198,8 +1202,9 @@ describe("the original under lines that follow on is put back in step with its t
 
   // (Stage 3 review, finding 8): the guard that the original is not ready while
   // its seek is still landing had no test that could fail.
-  it("a seek of the original that takes 0.2 s to land: the line opened there holds for it, and the original comes in with its take — not the seek's time behind it", async () => {
+  for (const canplayMidSeek of [false, true]) it(`a seek of the original that takes 0.2 s to land${canplayMidSeek ? ", its player saying \`canplay\` before it has (stage 3 fix review, finding 8)" : ""}: the line opened there holds for it, and the original comes in with its take — not the seek's time behind it`, async () => {
     FakeAudio.seekLagSec = 0.2
+    FakeAudio.canplayMidSeek = canplayMidSeek
     const cells = [under("t0", 0, 2), under("t1", 2.5, 4.5), under("t2", 5, 7)]
     startQueue(ctxFor(cells), 0)
     await settle()

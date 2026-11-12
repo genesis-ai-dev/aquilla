@@ -806,14 +806,13 @@ function oldestPlayer(): OverlayEntry | undefined {
  * AQU-2471 (browser pass, Nov 9): room for the player a LINE'S OWN take is
  * about to take, following the recordings (one memory cannot hold). A line's
  * own new take is never kept waiting by layers. At the ceiling what gives way
- * is first a player made ready for another line's take — a head start, not
- * sound — and then the oldest layer sounding on a player: a take on another
- * track before an earlier line's own take that is ringing on under this one
- * (AQU-2432), which is the last to go.
+ * is the oldest layer sounding on a player: a take on another track before an
+ * earlier line's own take that is ringing on under this one (AQU-2432), which
+ * is the last to go. (No player made ready for another line is left by then:
+ * a line that opens lets go of one that is not its own, `progCueTarget`.)
  */
 function makeRoomForLineTake(): void {
   const full = () => playerCount() >= playerCeiling()
-  if (full()) progDropReady()
   while (full()) {
     const oldest =
       overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
@@ -6982,9 +6981,11 @@ function progCueTarget(
   // like anything else; it starts when its player starts. (Stage 3 review,
   // finding 1, the prepare-ahead rule): its player was loaded during the line
   // before, and is adopted here, ready.
+  // A line that opens without it (the run went elsewhere: a long task skipped
+  // a line, its take changed) lets it go; the next one is made ready afresh.
   const ready = progReady?.el && progReady.el.error == null && progReadyFits(progReady, slot, target) ? progReady : null
   if (ready) progReady = null
-  else if (progReady?.cellId === slot.cellId) progDropReady()
+  else progDropReady()
   makeRoomForLineTake()
   const entry: OverlayEntry = {
     cellId: slot.cellId,

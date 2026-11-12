@@ -1199,7 +1199,7 @@ function warmSplitPieces(
 /**
  * AQU-1767: the take Free timing plays for a line — its FIRST piece in the
  * recording, which names the take for a split one (buildProgramme reads the
- * same), so the pool entry, the prefetch and the reconcile all agree.
+ * same), so the pool entry, the player made ready for it and the reconcile all agree.
  */
 function progTargetFor(cell: CellData): TargetAudioRef | null {
   return resolveTargetPieces(cell)[0] ?? null
@@ -1438,8 +1438,9 @@ function progPrevPlayable(from: number): number {
   return -1
 }
 
-/** The next verse with something to HEAR, whatever the setting — what the
- *  prefetch stocks, so the take after a silent verse is warm when it's due. */
+/** The next verse with something to HEAR, whatever the setting — what is made
+ *  ready first (the prepare-ahead rule), so the take after a silent verse is
+ *  ready when it's due. */
 function progNextWithSound(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.max(0, from); i < slots.length; i++) {
@@ -1453,8 +1454,6 @@ function progFinish(): void {
   progClearGate()
   progClearLead()
   progClearLayerTimer()
-  progLeftOut.clear()
-  progCarried.clear()
   progLayersHeardOut.clear()
   progStopEndStop()
   progDropSpare() // AQU-2501 (review 2, Nov 9): the original's other player, for a line that will not come
@@ -1504,7 +1503,7 @@ function progAdvance(skip = false): void {
   // played; the line the clock is in opens there (`progPlaySlot`), joined
   // where the clock is.
   const now = progClockSec()
-  if (now != null && now >= nextSlot.startSec + nextSlot.slotLenSec - PROG_END_EPS_SEC) {
+  if (now != null && now >= nextSlot.startSec + nextSlot.slotLenSec - SAME_MOMENT_SEC) {
     progLandAtClock(now)
     return
   }
@@ -1569,9 +1568,11 @@ let progLayers: LayerSchedule = NO_LAYERS
  * Takes LEFT OUT of the run until the next jump (or Stop), by `layerKey`:
  * a layer whose clip failed to load, and (AQU-2501, stage 2 fix review,
  * finding 2) any take — a line's own too — given up on after the patience, or
- * failed as it played. One left out is not fetched, decoded, cued or held for
- * again: asked for again under the music it starved every later take of a
- * download slot, and the person had already been told it was left out.
+ * failed as it played; (stage 3 review round) following the source too, one
+ * given up on there. One left out is not fetched, decoded, cued, fired or held
+ * for again: asked for again under the music it starved every later take of a
+ * download slot, and the person had already been told it was left out. A jump
+ * forgets it (`abortFetches`).
  */
 const progLeftOut = new Set<string>()
 
@@ -1641,9 +1642,11 @@ function progSlotHolds(slot: ProgrammeSlot, atSec: number): boolean {
 // a take memory cannot hold (another speed, a clip that is not the app's, a
 // format the browser will not decode, past the budget) is on a player, and
 // starts when its player starts — its start delay after its moment, as on dev —
-// and plays out to its own end (`ringOut`); the hold waits for its player to be
-// ready like anything else. Nothing waits for a player to move, nothing is
-// started early, and nothing adds up. `progKeeper` is the one place that says
+// and plays out to its own end (`ringOut`). Its player is loaded during the
+// line before (stage 3 review: the prepare-ahead rule), so its line opens at
+// once; one not ready by its moment holds like anything else. Nothing waits
+// for a player to move, nothing is started early, and nothing adds up — one
+// start delay, the same on every line. `progKeeper` is the one place that says
 // who keeps time on a line. With no context at all (no Web Audio, or the
 // microphone held before one was opened) the lines are clocked by their sides,
 // as before.
@@ -1671,8 +1674,14 @@ let progClockShownAtMs = -Infinity
  * after the clock has ended its line.
  */
 const PLAYER_LATE_SEC = 0.3
-/** This close to its end a line has reached it (an audio clock moves in steps of about 3 ms). */
-const PROG_END_EPS_SEC = 0.003
+/**
+ * Two moments this close on the audio clock are one — it moves in steps of
+ * about 3 ms: a line or a clip this close to its end has reached it, a clock
+ * anchored again this close to where it was has not moved, a take handed over
+ * this close to its moment is on it. (Stage 3 review round: one figure where
+ * there were three, 2, 3 and 4 ms, for the same thing.)
+ */
+const SAME_MOMENT_SEC = 0.003
 
 /** The audio context's clock now. A context that stops (a phone call) stops
  *  the clock with the sound it carries. */
@@ -1709,7 +1718,7 @@ function progAnchorClock(sec: number, aheadSec = 0): void {
   // were timed on the clock as it was — a take on an added track at the start
   // of the line that now comes in early (the take before ended short) above
   // all. They go, as on any re-anchor, and are handed over again on this one.
-  if (was && Math.abs(progAudioAtOn(was, sec) - (now + aheadSec)) > 0.002) {
+  if (was && Math.abs(progAudioAtOn(was, sec) - (now + aheadSec)) > SAME_MOMENT_SEC) {
     for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
   }
 }
@@ -1731,7 +1740,7 @@ function progReanchorClock(sec: number, rate = progClock?.rate ?? 1): void {
   progClock = { sec, at: now, rate }
   // The clips handed to the mixer ahead were timed on the clock as it was:
   // they go, and are handed over again from where it is now.
-  if (Math.abs(sec - was) > 0.002 || rate !== c.rate) {
+  if (Math.abs(sec - was) > SAME_MOMENT_SEC || rate !== c.rate) {
     for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
   }
 }
@@ -1915,7 +1924,7 @@ function progPlayOut(end: number | undefined): void {
   if (!spare) return
   const el = spare.el
   const leftSec = end != null && !el.paused ? (end - el.currentTime) / (el.playbackRate || 1) : 0
-  if (leftSec <= DUB_ENDSTOP_EPS_SEC || leftSec > PLAYER_LATE_SEC) {
+  if (leftSec <= SAME_MOMENT_SEC || leftSec > PLAYER_LATE_SEC) {
     progQuiet(el)
     return
   }
@@ -1985,7 +1994,7 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
     const atClip = memory.voice.pending() ? memory.voice.positionSec() : memory.voice.positionSec() + (when - out.currentTime)
     const sound = cell ? memorySoundFor({ ...plan, startAtClipSec: atClip }, cell) : null
     entry.stopAtClipSec = win.end
-    if (sound && atClip < win.end - DUB_ENDSTOP_EPS_SEC) progOwnMemoryVoice(entry, plan, sound, atClip, when, slot.startSec + (slot.targetLeadSec ?? 0))
+    if (sound && atClip < win.end - SAME_MOMENT_SEC) progOwnMemoryVoice(entry, plan, sound, atClip, when, slot.startSec + (slot.targetLeadSec ?? 0))
   }
   // AQU-2501 (review, Nov 9), finding 4: the clock KEEPS its place in its
   // line across a re-flow — a text edit, a trim on another line, a
@@ -1998,7 +2007,7 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
   // line is; a player's reading is never followed.
   const kept = slot.startSec + intoSec
   const take = entry?.memory ? progEntryLineSec(slot, entry) : null
-  let sec = take != null && Math.abs(take - kept) > 0.002 ? take : kept
+  let sec = take != null && Math.abs(take - kept) > SAME_MOMENT_SEC ? take : kept
   // AQU-2501 (review, Nov 9), finding 1: never past the line's new end — a
   // trim that ends the take before the playhead, or a shorter take picked,
   // ends the line NOW. The clock is put just short of that end, so the next
@@ -2009,7 +2018,7 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
   // clock is — the lines sent again unchanged a few ms before a line's end
   // used to put the clock back those ms, and every line after came in later.
   const endSec = slot.startSec + slot.slotLenSec
-  const endsNow = sec >= endSec - PROG_END_EPS_SEC
+  const endsNow = sec >= endSec - SAME_MOMENT_SEC
   if (endsNow) sec = Math.max(slot.startSec, endSec - 2 * SCHEDULE_AHEAD_SEC * (progClock?.rate ?? 1))
   progReanchorClock(sec)
   for (const e of [...overlayPool]) {
@@ -2110,11 +2119,8 @@ function progClearLayerTimer(): void {
 /** A JUMP — a seek, a skip, a fresh start: every sounding layer goes, and the
  *  next sync starts what belongs where the transport landed, at its place. */
 function progLayersPurge(): void {
-  abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
-  progSaidSkipped.clear()
+  abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump — and what was left out and said is forgotten
   progClearLayerTimer()
-  progLeftOut.clear()
-  progCarried.clear()
   progLayersHeardOut.clear()
   for (const e of [...overlayPool]) if (e.layer) removeOverlayEntry(e)
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
@@ -2181,7 +2187,7 @@ function progLayersSync(atSec: number): void {
     due.delete(key)
     // At its own (live) tail trim: stop it now, not on a later tick.
     const clipSec = entryClipSec(entry)
-    if (clipSec != null && clipSec >= l.window.end - DUB_ENDSTOP_EPS_SEC) {
+    if (clipSec != null && clipSec >= l.window.end - SAME_MOMENT_SEC) {
       removeOverlayEntry(entry)
       continue
     }
@@ -2252,7 +2258,7 @@ function progRingsOutLayer(entry: OverlayEntry, key: string): boolean {
   if (!progClock || !entry.layer || !el || el.paused || !progLayerAt(key, entry.layer.startSec)) return false
   const l = progLayers.layers.find((x) => layerKey(x) === key && Math.abs(x.startSec - entry.layer!.startSec) <= 0.001)
   const stop = l ? Math.min(l.window.end, entry.stopAtClipSec ?? Infinity) : null
-  if (stop == null || el.currentTime >= stop - DUB_ENDSTOP_EPS_SEC || stop - el.currentTime > PLAYER_LATE_SEC) return false
+  if (stop == null || el.currentTime >= stop - SAME_MOMENT_SEC || stop - el.currentTime > PLAYER_LATE_SEC) return false
   entry.layer = undefined
   entry.stopAtClipSec = stop
   progRingOut(entry)
@@ -2529,13 +2535,13 @@ function progInTail(): boolean {
 // top, so the verse's two sides audibly did not start together. Now both sides
 // are CUED, the state says "loading" while anything is cold (the playhead
 // parks honestly), and the moment the last side reports ready they start as
-// one. Prefetch + the warmed byte-cache make the cold case rare.
+// one. Preparing ahead (the prepare-ahead rule) makes the cold case rare.
 //
 // Pre-merge round (Matthew's review): during CONTINUOUS playback the engine
 // never seeks — pause/unpause only. An automatic advance whose source element
 // already sits at the next verse's window start (contiguous windows into the
 // one imported file) leaves a playing element completely alone and bare-
-// play()s a parked one (planFreeSourceAdvance); the warm no-dub/prefetched
+// play()s a parked one (planFreeSourceAdvance); the warm no-dub/made-ready
 // boundary completes synchronously with no "loading" flash at all. Seeks
 // remain for explicit navigation, clip changes, gaps, and cold cueing of a
 // fresh dub element.
@@ -3023,7 +3029,7 @@ function progCarriedUntil(slot: ProgrammeSlot, atSec: number, original: boolean)
 function progHoldLine(slot: ProgrammeSlot, atSec: number, explicit: boolean): void {
   const endSec = slot.startSec + slot.slotLenSec
   const until = progCarried.get(slot.cellId)
-  if (until != null && until < endSec - PROG_END_EPS_SEC) progArmHold(slot, atSec, explicit, until, () => progAdvance(true))
+  if (until != null && until < endSec - SAME_MOMENT_SEC) progArmHold(slot, atSec, explicit, until, () => progAdvance(true))
   else progArmHold(slot, atSec, explicit)
 }
 
@@ -3322,7 +3328,7 @@ function progCheckBoundary(): void {
   // it ends — decided once, when it was left out (`progCarriedUntil`) — and
   // the run goes straight on from there.
   const carried = progCarried.get(slot.cellId)
-  if (progClock && !progLead && carried != null && carried < slot.startSec + slot.slotLenSec - PROG_END_EPS_SEC && live >= carried - PROG_END_EPS_SEC) {
+  if (progClock && !progLead && carried != null && carried < slot.startSec + slot.slotLenSec - SAME_MOMENT_SEC && live >= carried - SAME_MOMENT_SEC) {
     progQuiet(currentAudio)
     progAdvance(true)
     return
@@ -3333,7 +3339,7 @@ function progCheckBoundary(): void {
   if (progClock && progClockEndsLine(slot)) {
     const endSec = slot.startSec + slot.slotLenSec
     const leftSec = (endSec - live) / (progress.rate || 1)
-    if (leftSec <= PROG_END_EPS_SEC) {
+    if (leftSec <= SAME_MOMENT_SEC) {
       progClearRingOnTimer()
       if (entry && overlayPool.includes(entry)) progRingOut(entry)
       setProgress({ currentTime: endSec })
@@ -3445,7 +3451,7 @@ function progTakeAfterLine(slot: ProgrammeSlot): boolean {
 function progClockEndsLine(slot: ProgrammeSlot): boolean {
   // (Review, Nov 9, findings 2, 3 and 5): the clock, not a player's late
   // report, ends every line it keeps — (review 2, findings 1 and 2) one with
-  // nothing of its own sounding too (its take refused, or left out after the
+  // nothing of its own sounding too (its take stopped short, or left out after the
   // patience, its original muted), or it would sit "playing" for ever.
   if (progKeeper(slot) !== "clock" || progGate) return false
   // …except that the run's end follows its last take's sound, which plays out.
@@ -3462,7 +3468,7 @@ function progRingOut(entry: OverlayEntry): void {
   // From memory it stops on its own trim-end sample; a player with no trim at its end.
   if (!el || stop == null) return
   const leftSec = (stop - el.currentTime) / (el.playbackRate || 1)
-  if (leftSec <= DUB_ENDSTOP_EPS_SEC) {
+  if (leftSec <= SAME_MOMENT_SEC) {
     removeOverlayEntry(entry)
     return
   }
@@ -3561,7 +3567,7 @@ function progOwnMemoryStart(
     clipSec += (soonest - when) * (progress.rate || 1)
     when = soonest
   }
-  if (clipSec >= win.end - DUB_ENDSTOP_EPS_SEC) return "over"
+  if (clipSec >= win.end - SAME_MOMENT_SEC) return "over"
   return { clipSec, when, sound }
 }
 
@@ -3596,7 +3602,7 @@ function progAheadFits(e: OverlayEntry, slot: ProgrammeSlot, take: { audioId: st
   if (!m || m.when == null || !win || e.audioId !== take.audioId) return false
   if (Math.abs(m.plan.startAtClipSec - win.start) > 0.001 || Math.abs((m.plan.stopAtClipSec ?? Infinity) - win.end) > 0.001) return false
   const at = progAudioAt(slot.startSec + (slot.targetLeadSec ?? 0))
-  return at != null && Math.abs(at - m.when) < 0.002
+  return at != null && Math.abs(at - m.when) < SAME_MOMENT_SEC
 }
 
 /**
@@ -3665,7 +3671,7 @@ function progTakeAhead(next: ProgrammeSlot, dueSec: number, dueAt: number): void
   if (had) {
     // Already handed over for this moment — or for one the clock has since left.
     if (had.memory?.when == null) return
-    if (had.audioId === take.audioId && Math.abs(had.memory.when - when) < 0.002 && Math.abs(had.memory.dueSec! - dueSec) < 0.001) return
+    if (had.audioId === take.audioId && Math.abs(had.memory.when - when) < SAME_MOMENT_SEC && Math.abs(had.memory.dueSec! - dueSec) < 0.001) return
     if (!had.memory.voice.pending()) return
     removeOverlayEntry(had)
   }
@@ -4349,7 +4355,7 @@ async function progPlaySlot(
   }
 
   // The readiness gate: cue every due side, start them TOGETHER when the
-  // last one reports ready. Cached/prefetched sides report synchronously, so
+  // last one reports ready. Sides made ready ahead report synchronously, so
   // a warm boundary starts in the same tick with no loading flicker.
   const gate: ProgGate = {
     token: ++progGateSeq,
@@ -4385,8 +4391,8 @@ async function progPlaySlot(
     progQuiet(currentAudio)
   }
 
-  // Everything already in position/ready (a seamless source with no dub, or
-  // the dub adopted synchronously from prefetch before this line) → start
+  // Everything already in position/ready (a seamless source with no dub, the
+  // take handed over ahead, or its player made ready during the line before) → start
   // now, in the same tick, with no "loading" flicker.
   progGateRecheck(gate)
   if (progGate !== gate) return
@@ -5199,7 +5205,7 @@ function executeFire(
   // (Stage 2 fix review, finding 3): one given up on after the patience was
   // said to be left out: it is not heard after all — late on a cold player,
   // or from memory if it lands — until a jump.
-  if (timingMode !== "audioFirst" && !plan.layer && dubSkipped.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return
+  if (progLeftOut.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return
   const sound = memorySoundFor(plan, cell)
   const ahead = opts?.aheadOfSec != null
   if (ahead && !sound) return
@@ -5888,6 +5894,11 @@ function noteMissing(url: string, e: unknown): never {
 let fetchRun = new AbortController()
 
 function abortFetches(): void {
+  // (Stage 3 review round): the one place a jump, a Stop or a new file
+  // forgets what this run left out, and which lines it has named.
+  progLeftOut.clear()
+  progCarried.clear()
+  progSaidSkipped.clear()
   fetchRun.abort()
   fetchRun = new AbortController()
   missingUrls.clear() // (finding 1): asked again from the new place
@@ -5956,7 +5967,7 @@ function startFromMemory(
     // Fired at its moment: a layer joins where its line is by now.
     clipSec = layerJoinSec(plan, clipSec)
   }
-  if (plan.stopAtClipSec != null && clipSec >= plan.stopAtClipSec - DUB_ENDSTOP_EPS_SEC) return "over"
+  if (plan.stopAtClipSec != null && clipSec >= plan.stopAtClipSec - SAME_MOMENT_SEC) return "over"
   const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
   // (Stage 2 review, finding 12): joined partway into what it keeps — late, or
   // where a hold or a seek put it — it fades in, so the join does not click.
@@ -6043,8 +6054,6 @@ interface DubHold {
   beat: ReturnType<typeof setInterval> | null
 }
 let dubHold: DubHold | null = null
-/** Takes gone past after the patience: not held for again until a jump. */
-const dubSkipped = new Set<string>()
 
 /** Is the take this plan fires ready to start on its moment? */
 function dubReady(plan: FirePlan): boolean {
@@ -6059,7 +6068,7 @@ function dubReady(plan: FirePlan): boolean {
  *  used to hold only a master already playing, so the take due at Play or
  *  just after a seek started on a cold player. */
 function dubMustHold(plan: FirePlan): boolean {
-  if (timingMode === "audioFirst" || plan.layer || dubSkipped.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return false
+  if (timingMode === "audioFirst" || plan.layer || progLeftOut.has(overlayPieceKey(plan.cellId, plan.slot, plan.audioId))) return false
   // (The muted rule): not played, so not held for.
   if (!trackPlays(plan.slot)) return false
   return !dubReady(plan)
@@ -6146,7 +6155,7 @@ function dubHoldPatience(hold: DubHold): void {
       continue
     }
     hold.plans.splice(hold.plans.indexOf(p), 1)
-    dubSkipped.add(overlayPieceKey(p.cellId, p.slot, p.audioId))
+    progLeftOut.add(overlayPieceKey(p.cellId, p.slot, p.audioId))
     abortLoadsOf(p.url)
     progSaySkipped(p.cellId)
   }
@@ -6672,7 +6681,8 @@ function fireDueAt(dueSec: number): void {
  * (autostart: today's exact condition) and the audio-first CUE path
  * (autostart false + onReady — the readiness gate starts sides itself, so a
  * half-loaded dub can never self-start while the source is held). `media` is
- * either a resolved src (fresh element) or an ADOPTED prefetched element.
+ * either a resolved src (fresh element) or an ADOPTED made-ready player (following
+ * the source, the stash; following the recordings, the next line's take's, `progReady`).
  */
 type OverlayMedia = { resolved: ResolvedAudioSrc } | { element: HTMLAudioElement; objectUrl: string | null }
 
@@ -6726,7 +6736,7 @@ function dropOverlayMedia(media: OverlayMedia): void {
   if (media.resolved.objectUrl) URL.revokeObjectURL(media.resolved.objectUrl)
 }
 
-/** How far off an adopted prefetch element may already be and still be left
+/** How far off an adopted made-ready player may already be and still be left
  *  alone. Skipping the write costs desync: the dub starts at its stash-time
  *  position while the source is `into` seconds past the verse start, so the
  *  bar bounds how far the two sides can drift apart. The boundary poll runs
@@ -6744,7 +6754,7 @@ function wireOverlayElement(
   const audio = "element" in media ? media.element : new Audio(media.resolved.src)
   entry.element = audio
   entry.url = "element" in media ? media.objectUrl : media.resolved.objectUrl
-  // (Re-)stamp the live properties: an adopted prefetch element sat OUTSIDE
+  // (Re-)stamp the live properties: an adopted made-ready player sat OUTSIDE
   // the pool, so rate/volume/audibility sweeps that ran meanwhile missed it.
   audio.playbackRate = progress.rate
   audio.volume = progress.volume
@@ -6795,7 +6805,7 @@ function wireOverlayElement(
   }
   if (audio.readyState >= 1) {
     // Metadata already loaded (adopted element): position it NOW — its
-    // prefetch pre-seek may be stale after a re-flow — and clear any old
+    // pre-seek may be stale after a re-flow — and clear any old
     // pre-seek handler so it can't fire later with a stale offset.
     //
     // Pre-merge round: SKIP the write when the element already sits within
@@ -6876,7 +6886,7 @@ function wireOverlayElement(
   }
   if (opts.onReady) {
     const ready = opts.onReady
-    // HAVE_FUTURE_DATA now (cached bytes / adopted prefetch) or on canplay.
+    // HAVE_FUTURE_DATA now (cached bytes / an adopted made-ready player) or on canplay.
     if (audio.readyState >= 3) ready()
     else {
       audio.oncanplay = () => {
@@ -6887,8 +6897,6 @@ function wireOverlayElement(
   }
 }
 
-/** Less than this left and the dub is stopped now rather than timed again. */
-const DUB_ENDSTOP_EPS_SEC = 0.004
 
 /**
  * Stop a dubbing dub AT its trim end, not on the next timeupdate. (AQU-1767)
@@ -6898,7 +6906,7 @@ const DUB_ENDSTOP_EPS_SEC = 0.004
  * falls mid-speech: Sam's walk (2026-10-15) heard the next piece's first word
  * spoken in the gap, then again when that piece began. A timer is aimed a
  * little short of the end and re-aimed from the live clock until under
- * DUB_ENDSTOP_EPS_SEC remains, so a late timer never carries the dub past it.
+ * SAME_MOMENT_SEC remains, so a late timer never carries the dub past it.
  * Audio-first has its own 60ms authority (progCheckBoundary) and is left to it.
  */
 function armDubEndStop(entry: OverlayEntry, audio: HTMLAudioElement): void {
@@ -6909,7 +6917,7 @@ function armDubEndStop(entry: OverlayEntry, audio: HTMLAudioElement): void {
   const stop = entry.stopAtClipSec
   if (stop == null || timingMode === "audioFirst" || audio.paused || !overlayPool.includes(entry)) return
   const leftSec = (stop - audio.currentTime) / (audio.playbackRate || 1)
-  if (leftSec <= DUB_ENDSTOP_EPS_SEC) {
+  if (leftSec <= SAME_MOMENT_SEC) {
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "ended")
     return
@@ -7632,7 +7640,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
  *  killed every play control on non-media files. Returns true when the
  *  programme is live for this context; false = use the dubbing path. Always
  *  clears leftover programme machinery so a prior run's gate/interval/
- *  prefetch can't survive into (or resurrect from) the fallback. */
+ *  made-ready players can't survive into (or resurrect from) the fallback. */
 function progEngageForContext(): boolean {
   progClearGate()
   progClearLead()
@@ -7727,7 +7735,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
     progPrimeSpare() // (stage 3 review, finding 2): Play is a tap
     const start = progStartIndexFor(ctx.cells, fromIndex)
     if (start < 0) {
-      // FORTIFY: exit through progFinish so the gate/interval/prefetch die
+      // FORTIFY: exit through progFinish so the gate/interval/made-ready players die
       // with the attempt — a bare IDLE left a pending gate's timer alive,
       // which could resurrect playback from idle seconds later.
       progFinish()
@@ -7833,8 +7841,6 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
   }
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
   dubLetGoHold() // (stage 2): the new place decides afresh
-  dubSkipped.clear()
-  progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
   const idx = state.cellIndex
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
   const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
@@ -8094,7 +8100,7 @@ export async function resumeQueue(): Promise<void> {
       const el = e.element
       if (el && !e.layer) {
         started++
-        // (Review 2, Nov 9, finding 2): one the browser will not start is crossed.
+        // (Stage 3 review, finding 2): one the browser will not start pauses the run, and says so.
         progPlayTake(e, el)
       }
     }
@@ -8143,15 +8149,11 @@ export function stopQueue(): void {
   abortFetches() // AQU-2501 (stage 1 review, finding 8): and what is out is aborted
   releaseMediaKeys() // (stage 2)
   dubLetGoHold()
-  dubSkipped.clear()
-  progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
   servedWhole.clear()
   progressAt.clear()
   progClearGate()
   progClearLead()
   progClearLayerTimer()
-  progLeftOut.clear()
-  progCarried.clear()
   progLayersHeardOut.clear()
   progStopEndStop()
   disposeCurrent()
@@ -8380,8 +8382,6 @@ export function stopExternalDubs(): void {
   if (!externalDubs) return
   abortFetches() // AQU-2501 (stage 1 review, finding 8): the film going away
   dubLetGoHold()
-  dubSkipped.clear()
-  progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
   externalDubs = null
   pendingDubs = []
   disposeAllOverlays()
@@ -8448,8 +8448,6 @@ export function tickExternalDubs(sec: number): void {
       dubHold.now.clear()
       dubHold.since = performance.now()
     }
-    dubSkipped.clear()
-    progSaidSkipped.clear() // (stage 2 fix review, finding 3): said again after a jump
     disposeAllOverlays()
   }
 

@@ -1113,7 +1113,7 @@ describe("review finding 7: after the page freezes, the run carries on from wher
     expect(memStart("m6")).toEqual({ when: expect.closeTo(zero + 10, 6), offset: 0 })
   })
 
-  it("a freeze that leaves the clock more than PROG_FROZEN_SEC into a line: that line is joined where the clock is, and the next is on its sample", async () => {
+  it("a freeze that leaves the clock well into a line: that line is joined where the clock is, and the next is on its sample", async () => {
     startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 6, { player: true }), bookLine("m3", 2)]), 0)
     await settle()
     await run(1)

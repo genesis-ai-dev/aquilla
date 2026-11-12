@@ -711,7 +711,7 @@ function entryMuted(e: OverlayEntry): boolean | null {
  *  audio clock a take in memory carries on at (AQU-2501, stage 2: with the
  *  programme's clock, after a hold), as soon as it can when absent. */
 function entryPlay(e: OverlayEntry, when?: number): void {
-  if (e.element) void playOwn(e.element).catch(() => { /* user-driven, ignore */ })
+  if (e.element) void playOwn(e.element).catch(progStartRefused)
   else if (e.memory) {
     // AQU-2471 (review, Nov 9): the audio context stopped running while it was
     // paused (a phone call, the tab gone away): it carries on from its place
@@ -1772,13 +1772,44 @@ interface ProgSpare {
 }
 let progSpare: ProgSpare | null = null
 
-/** Let go of the original's other player (a jump, the run's end, a new file). */
+/** Let go of the original's other player (the run's end, a new file). */
 function progDropSpare(): void {
   const spare = progSpare
   if (!spare) return
   progSpare = null
   if (spare.outTimer != null) clearTimeout(spare.outTimer)
   progLetGoSourceEl(spare.el)
+}
+
+/** A jump (a seek, Next, Previous, a click): the other player is KEPT — it was
+ *  made, and first played, inside a tap (`progPrimeSpare`), which a new one
+ *  would not be — and waits to be sought to the window the run needs next. */
+function progUnseekSpare(): void {
+  const spare = progSpare
+  if (!spare) return
+  if (spare.outTimer != null) clearTimeout(spare.outTimer)
+  spare.outTimer = null
+  spare.cellId = null
+  progQuiet(spare.el)
+}
+
+/**
+ * (Stage 3 review, finding 2; rule [o]): the original's other player is first
+ * played INSIDE a tap, as the first one is: a browser that lets a player start
+ * only from a tap (Safari) refuses one first started from a timer. So it is
+ * made with the first (`progOpenSource`, Play's own moment) and played and
+ * paused once there, muted; and again at every tap (Play, a click, Next,
+ * Previous), in case it is new since. Played and paused at once it makes no
+ * sound, and its events are not the run's (it is not the one playing).
+ */
+function progPrimeSpare(): void {
+  const el = progSpare?.el
+  if (!el || !el.paused || !el.src || progSpare?.outTimer != null) return
+  const muted = el.muted
+  el.muted = true
+  void el.play().catch(() => { /* paused at once: the play is interrupted */ })
+  el.pause()
+  el.muted = muted
 }
 
 /** A Pause: the other player stops playing out the line before; it is sought
@@ -1821,20 +1852,26 @@ function progPrepareSpare(): void {
   if (!wanted || progSpare?.outTimer != null) return
   const clipSec = next!.sourceWindow!.start
   if (progSpare && progSpare.cellId === next!.cellId && Math.abs(progSpare.clipSec - clipSec) <= 0.001) return
-  let el = progSpare?.el
-  if (el) progSpare = { el, cellId: next!.cellId, clipSec, outTimer: null }
-  else {
-    // The same file, the same bytes: its blob, or its stream.
-    el = new Audio(src!)
-    el.preload = "auto"
-    el.playbackRate = progress.rate
-    el.volume = progress.volume
-    setPlayerMuted(el, !audibility.source)
-    mixLineElement(el, cell, url)
-    progSpare = { el, cellId: next!.cellId, clipSec, outTimer: null }
-    progWireSource(el, cell!, ctx!, { src: src!, objectUrl: null, streaming: false, frontier: null, swapped: false })
-  }
+  // (Only if the one made with the first is gone — it died — is one made here.)
+  if (!progSpare) progMakeSpare(src!, cell!, ctx!)
+  const el = progSpare!.el
+  progSpare = { el, cellId: next!.cellId, clipSec, outTimer: null }
+  el.preload = "auto"
   if (el.readyState >= 1 && Number.isFinite(el.duration)) el.currentTime = Math.min(clipSec, el.duration)
+}
+
+/** Make the original's other player: the same file, the same bytes (its blob,
+ *  or its stream), sought to nothing until a line needs it. */
+function progMakeSpare(src: string, cell: CellData, ctx: PlayContext): void {
+  progDropSpare()
+  const el = new Audio(src)
+  el.preload = "metadata"
+  el.playbackRate = progress.rate
+  el.volume = progress.volume
+  setPlayerMuted(el, !audibility.source)
+  mixLineElement(el, cell, currentAttachmentUrl)
+  progSpare = { el, cellId: null, clipSec: 0, outTimer: null }
+  progWireSource(el, cell, ctx, { src, objectUrl: null, streaming: false, frontier: null, swapped: false })
 }
 
 /** The line change: the original's other player, sought to this line's
@@ -1873,25 +1910,25 @@ function progPlayOut(end: number | undefined): void {
 }
 
 /**
- * The browser would not start a line's own take's player (no tap: Safari's
- * rule for a player started from a timer). AQU-2501 (review 2, Nov 9),
- * finding 2: the line is CROSSED IN SILENCE on the programme's clock — its
- * time passes where the timeline draws it, and the run goes on to the next
- * line, whose player gets its own try. The take is not marked missing: it is
- * there. With no programme clock (no Web Audio) nothing would cross it: it fails.
+ * A REFUSED START (stage 3 review, finding 2): the browser would not start a
+ * player of the run — a take, the original, a take on another track — for
+ * want of a tap (Safari's rule for a player first started from a timer). It is
+ * never swallowed: the run pauses where it is, and the person is told that
+ * Play carries on — the rule the audio clock that will not wake already has
+ * (`progGateTimeout`). Play is a tap, which lets the player start. (It used to
+ * be a line crossed in silence for a take, and nothing at all for the original.)
  */
-function progTakeRefused(entry: OverlayEntry, el: HTMLAudioElement, e: unknown): void {
-  // A pause, or a new src, while it started: not a refusal.
-  if (e instanceof DOMException && e.name === "AbortError") return
-  if (!overlayPool.includes(entry) || entry.element !== el || el.error != null || !el.paused) return
-  if (timingMode !== "audioFirst" || entry.layer) return
-  removeOverlayEntry(entry)
-  if (!progClock) progOnTargetFinished(entry, "error")
+function progStartRefused(e: unknown): void {
+  // A pause, a new src or a failed load while it started: not a refusal.
+  if (!(e instanceof DOMException) || e.name !== "NotAllowedError") return
+  if (timingMode !== "audioFirst" || (state.kind !== "playing" && state.kind !== "loading")) return
+  pauseQueue()
+  sayTapToHear()
 }
 
 /** Start a line's own take on a player: it sounds when its player starts. */
-function progPlayTake(entry: OverlayEntry, el: HTMLAudioElement): void {
-  void playOwn(el).catch((e: unknown) => progTakeRefused(entry, el, e))
+function progPlayTake(_entry: OverlayEntry, el: HTMLAudioElement): void {
+  void playOwn(el).catch(progStartRefused)
 }
 
 /**
@@ -2064,7 +2101,7 @@ function progLayersPurge(): void {
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
   // programme's clock is anchored again where the transport lands.
   progDropAhead()
-  progDropSpare() // (review 2, Nov 9): the original's other player was for the line after
+  progUnseekSpare() // (review 2, Nov 9): the original's other player was for the line after
   progClock = null
 }
 
@@ -3065,7 +3102,7 @@ function progStartSides(gate: ProgGate): void {
   // (a system's play). (Stage 3): a take on a player starts when its player
   // starts — nothing waits for it to move, and nothing follows it.
   if (dubEl && dubEntry && startingDub) progPlayTake(dubEntry, dubEl)
-  if (srcEl && startingSrc) void playOwn(srcEl).catch(() => { /* user-driven, ignore */ })
+  if (srcEl && startingSrc) void playOwn(srcEl).catch(progStartRefused)
   setState({ kind: "playing", ...progStateCell() })
   // From memory, on the clock: never held for its original (finding 1).
   if (dubMem) progStartOwnFromMemory(dubMem, slot)
@@ -3768,6 +3805,13 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   mixLineElement(audio, cell, currentAttachmentUrl)
   pendingStartSeconds = atClipSec
   progWireSource(audio, cell, ctx, resolved)
+  // (Stage 3 review, finding 2): the original's other player is made with it —
+  // the two of them for the whole run — and first played here, at Play's own
+  // moment, as the first is (`progPrimeSpare`).
+  if (timingMode === "audioFirst") {
+    progMakeSpare(resolved.src, cell, ctx)
+    progPrimeSpare()
+  }
   return "open"
 }
 
@@ -3905,7 +3949,7 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
           pendingStartSeconds = slot?.sourceWindow
             ? Math.min(Math.max(slot.sourceWindow.start, slot.sourceWindow.start + (progress.currentTime - slot.startSec)), slot.sourceWindow.end)
             : 0
-          if (state.kind === "playing") void playOwn(audio).catch(() => { /* user-driven */ })
+          if (state.kind === "playing") void playOwn(audio).catch(progStartRefused)
         } catch {
           if (!playing()) return
           const slot = progCurrentSlot()
@@ -3997,7 +4041,16 @@ async function progPlaySlot(
   // hold — a skip pressed exactly at a boundary still seeks.
   // AQU-2501 (review 2, Nov 9): …or the original's other player, sought to
   // this line's piece, takes over: never cued here, from its line's start.
-  const spareTaken = seamless && autoplay && atProgrammeSec == null && progTakeSpare(slot)
+  // (Stage 3 review, finding 3): …only for a line opened on time — within the
+  // slop any made-ready player is adopted as it is (ADOPT_SEEK_SLOP_SEC, as the
+  // next line's take on a player is). One opened later (a long task) is cued
+  // where the clock is, by the freeze rule below, like any late line: the other
+  // player, at its window's start, would play the whole line that late behind
+  // its take, and be cut short at its end.
+  const clockAtOpen = seamless ? progClockSec() : null
+  const onTime = clockAtOpen == null || clockAtOpen - slot.startSec <= ADOPT_SEEK_SLOP_SEC
+  const before = progCurrentSlot()
+  const spareTaken = seamless && autoplay && atProgrammeSec == null && onTime && progTakeSpare(slot)
   const srcPlan: FreeSourceAdvancePlan = spareTaken
     ? (currentAudio!.paused ? { kind: "wake", intoSec: 0 } : { kind: "continue", intoSec: 0 })
     : seamless && autoplay && atProgrammeSec == null
@@ -4006,8 +4059,11 @@ async function progPlaySlot(
           sourceClipAudioForCell(cell)?.url ?? null,
           currentAttachmentUrl,
           currentAudio,
-          // AQU-2501 (review, Nov 9), finding 3: on the programme's clock.
-          progClock ? PLAYER_LATE_SEC : undefined,
+          // AQU-2501 (review, Nov 9), finding 3: on the programme's clock, a
+          // player a little behind runs straight on — (stage 3 review round)
+          // only into a window that touches the one it plays: behind a window
+          // after a gap it is playing the gap.
+          progClock && before && progPiecesRunOn(before, slot) ? PLAYER_LATE_SEC : undefined,
         )
       : { kind: "cue" }
   const seamlessSrc = srcPlan.kind !== "cue"
@@ -4027,7 +4083,7 @@ async function progPlaySlot(
   // (a line change noticed late) opens where the clock is — or, where the
   // original runs straight on into it, where the original is (its accepted
   // overshoot, above; further on than that it is cued like any jump).
-  const clockNow = seamless && !seamlessSrc ? progClockSec() : null
+  const clockNow = seamless && !seamlessSrc ? clockAtOpen : null
   const at = clockNow != null ? Math.max(opened, Math.min(clockNow, slot.startSec + slot.slotLenSec - 0.001)) : opened
   const into = at - slot.startSec
   // AQU-2204: a pause someone left before the take. Until it is over the take
@@ -6675,7 +6731,7 @@ function wireOverlayElement(
     // AQU-2252: a layer only while the programme is PLAYING — never during a
     // readiness gate's wait, which would start it ahead of its line.
     if (entry.layer ? progLayersMayPlay() : progRunning() || (currentAudio && !currentAudio.paused) || externalDubsRunning()) {
-      void playOwn(audio).catch(() => { /* user-driven, ignore */ })
+      void playOwn(audio).catch(progStartRefused)
     }
   }
   if (opts.onReady) {
@@ -7534,6 +7590,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
   wakeMixer()
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
+    progPrimeSpare() // (stage 3 review, finding 2): Play is a tap
     const start = progStartIndexFor(ctx.cells, fromIndex)
     if (start < 0) {
       // FORTIFY: exit through progFinish so the gate/interval/prefetch die
@@ -7637,6 +7694,7 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
     // programme isn't driving — plain content playing through the dubbing
     // fallback — file-second seeking below applies as normal.)
     progSeekTo(seconds, opts.play ?? (state.kind === "playing" || state.kind === "loading"))
+    progPrimeSpare() // (stage 3 review, finding 2): a click is a tap
     return
   }
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
@@ -7704,6 +7762,7 @@ export function startQueueAtTime(ctx: PlayContext, seconds: number, opts: { play
   if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progSeekTo(seconds, opts.play ?? true)
+    progPrimeSpare() // (stage 3 review, finding 2): a click is a tap
     return
   }
   const at = Math.max(0, seconds)
@@ -7798,6 +7857,7 @@ export function pauseAllPlayback(): void {
 export async function resumeQueue(): Promise<void> {
   wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && (progGate || progIndex >= 0)) {
+    progPrimeSpare() // (stage 3 review, finding 2): Play is a tap
     // Resuming into a still-pending gate: re-arm it (and its suspended
     // patience timer) and report the honest state — the sides start together
     // the moment the gate opens.
@@ -7878,7 +7938,15 @@ export async function resumeQueue(): Promise<void> {
     let started = 0
     if (currentAudio && slot.sourceWindow && currentAudio.currentTime < slot.sourceWindow.end) {
       started++
-      try { await playOwn(currentAudio) } catch { /* user-driven, ignore */ }
+      try {
+        await playOwn(currentAudio)
+      } catch (e) {
+        // Refused even in a tap: stay paused, and say so (progStartRefused).
+        if (e instanceof DOMException && e.name === "NotAllowedError") {
+          sayTapToHear()
+          return
+        }
+      }
     }
     // AQU-2252: the line's own take only — a layer never carries a line, and
     // the sync below brings the layers back.
@@ -7976,6 +8044,7 @@ export function skipForward(): void {
       return
     }
     progLayersPurge() // AQU-2252: a jump
+    progPrimeSpare() // (stage 3 review, finding 2): a tap
     void progPlaySlot(next, null, true)
     return
   }
@@ -7994,6 +8063,7 @@ export function skipBack(): void {
     const prev = progPrevPlayable(progInTail() ? progIndex : progIndex - 1)
     if (prev < 0) return
     progLayersPurge() // AQU-2252: a jump
+    progPrimeSpare() // (stage 3 review, finding 2): a tap
     void progPlaySlot(prev, null, true)
     return
   }

@@ -64,6 +64,13 @@ vi.mock("./bytes-cache", () => {
   }
 })
 
+/** What the run told the person (stage 3 review, finding 2: a refused start is said). */
+const said = vi.hoisted(() => ({ tap: 0 }))
+vi.mock("./hold-notice", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sayTapToHear: vi.fn(() => { said.tap++ }),
+}))
+
 /** How long a fake player takes to make a sound after `play()`. */
 const PLAYER_START_SEC = 0.09
 /** (Review 2, Nov 9): each start is PLAYER_START_SEC ± this, from a seeded
@@ -154,6 +161,11 @@ class FakeAudio {
   /** (Stage 3 review, finding 1): how long a new player takes to load before
    *  it can play — `canplay` then, and not before (0: at once). */
   static loadSec = 0
+  /** (Stage 3 review, finding 2): Safari's rule — a player is refused unless it
+   *  was first played inside a tap (`inTap`); once played, it may play again. */
+  static tapRule = false
+  static inTap = false
+  private unlocked = false
   static instances: FakeAudio[] = []
   /** Every start, in order: which line, where on its clip, and when it was heard. */
   static starts: { line: string; pos: number; calledAt: number; heardAt: number; el: FakeAudio; endAt?: number }[] = []
@@ -190,8 +202,11 @@ class FakeAudio {
   onplay: (() => void) | null = null
   onplaying: (() => void) | null = null
   onpause: (() => void) | null = null
+  /** The line it was made for (its src is emptied when it is let go). */
+  readonly madeFor: string
   constructor(src: string) {
     this.src = src
+    this.madeFor = lineOf(src)
     this.duration = lengths.get(lineOf(src)) ?? 600
     FakeAudio.instances.push(this)
     if (FakeAudio.loadSec > 0) {
@@ -216,6 +231,8 @@ class FakeAudio {
   async play(): Promise<void> {
     if (!this.paused || this.src === "") return
     if (FakeAudio.refuse.has(this.line)) throw new DOMException("play() needs a tap", "NotAllowedError")
+    if (FakeAudio.tapRule && !this.unlocked && !FakeAudio.inTap) throw new DOMException("play() needs a tap", "NotAllowedError")
+    this.unlocked = true
     this.paused = false
     this.ended = false
     this.movingAt = FakeAudio.stuck.has(this.line) || this.readyState < 3 ? Infinity : Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
@@ -227,7 +244,10 @@ class FakeAudio {
   private lastStart: (typeof FakeAudio.starts)[number] | null = null
   pause(): void {
     if (this.paused) return
-    if (this.lastStart) this.lastStart.endAt = ctx.currentTime
+    // Paused before it was heard, it made no sound: no start at all (a player
+    // played and paused at once inside a tap, a start let go at once).
+    if (this.lastStart && ctx.currentTime < this.lastStart.heardAt) FakeAudio.starts.splice(FakeAudio.starts.indexOf(this.lastStart), 1)
+    else if (this.lastStart) this.lastStart.endAt = ctx.currentTime
     this.pos = this.currentTime
     this.movingAt = null
     this.paused = true
@@ -260,7 +280,7 @@ class FakeAudio {
     if (type === "canplay" && this.readyState < 3) this.canplayFns.push(fn)
     else if (type === "canplay" || type === "seeked") queueMicrotask(fn)
   }
-  removeEventListener(type: string, fn: () => void): void {
+  removeEventListener(_type: string, fn: () => void): void {
     this.canplayFns = this.canplayFns.filter((f) => f !== fn)
   }
 }
@@ -364,6 +384,9 @@ beforeEach(() => {
   FakeAudio.refuse.clear()
   FakeAudio.stuck.clear()
   FakeAudio.loadSec = 0
+  FakeAudio.tapRule = false
+  FakeAudio.inTap = false
+  said.tap = 0
   FakeAudio.instances = []
   FakeAudio.starts = []
   StubSource.all = []
@@ -1205,6 +1228,64 @@ function expectOriginalTrails(originalAt: number | null, takeAt: number): void {
 const originalHeardAt = (clipSec: number) =>
   FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - clipSec) < 0.002)?.heardAt ?? null
 
+describe("the original's two players are first played inside the Play tap, and kept for the whole run (AQU-2501, stage 3 review, finding 2)", () => {
+  // Eight lines over an original with gaps: the original jumps at every line,
+  // so its two players take turns, each playing every other line.
+  const windows = Array.from({ length: 8 }, (_, i) => i * 2.5)
+  const scene = () => windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+  const clipPlayers = () => FakeAudio.instances.filter((a) => a.madeFor === "clip")
+  /** `fn` inside a tap: its own task, and what it sets going at once. */
+  async function tap(fn: () => unknown): Promise<void> {
+    FakeAudio.inTap = true
+    await fn()
+    await settle()
+    FakeAudio.inTap = false
+  }
+  beforeEach(() => { FakeAudio.tapRule = true })
+
+  it("Play: both are made, and first played, inside the tap — so under Safari's rule every line's original is heard, none refused and nothing said", async () => {
+    const cells = scene()
+    await tap(() => startQueue(ctxFor(cells), 0))
+    await run(placeOf(cells, "r8") + 2.5)
+    for (const w of windows) expect(originalHeardAt(w)).not.toBeNull()
+    expect(clipPlayers()).toHaveLength(2)
+    expect(said.tap).toBe(0)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("…and a jump keeps them: after Next and a seek back (even outside a tap), the same two players play every line's original from there", async () => {
+    const cells = scene()
+    await tap(() => startQueue(ctxFor(cells), 0))
+    await run(3)
+    const players = clipPlayers()
+    skipForward() // to line 3
+    await settle()
+    await run(1)
+    seekQueueToTime(placeOf(cells, "r2") + 0.5)
+    await settle()
+    const from = FakeAudio.starts.length
+    await run(placeOf(cells, "r8") - placeOf(cells, "r2") + 2)
+    expect(clipPlayers()).toEqual(players)
+    const after = FakeAudio.starts.slice(from).filter((x) => x.line === "clip")
+    for (const w of windows.slice(2)) expect(after.some((x) => Math.abs(x.pos - w) < 0.002)).toBe(true)
+    expect(said.tap).toBe(0)
+  })
+
+  it("a start the browser refuses (Play pressed outside a tap) is not swallowed: the run pauses there and says Play carries on — and Play, a tap, plays every line's original from there", async () => {
+    const cells = scene()
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.5)
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "r1" })
+    expect(said.tap).toBe(1)
+    await tap(() => resumeQueue())
+    await run(placeOf(cells, "r8") + 2.5)
+    for (const w of windows.slice(1)) expect(originalHeardAt(w)).not.toBeNull()
+    expect(said.tap).toBe(1)
+    expect(getQueueState().kind).toBe("idle")
+  })
+})
+
 describe("review finding 3: lines only the original plays never add their lateness up (AQU-2501)", () => {
   it("with gaps between its lines in the recording: each original comes in on its line's moment, and the take after them where the timeline draws it", async () => {
     // Line 1 with a take; lines 2-4 not recorded yet; line 5 with a take.
@@ -1477,27 +1558,32 @@ describe("review 2, finding 2: a player that will not start, is paused by the sy
   }
 
   // Before AQU-2501 (2a4648358) the run sat "playing" at that line for ever;
-  // the last round did the same. The take is crossed in silence, on the
-  // clock, as the timeline draws it, and the run goes on.
-  it("line 2's take on a player the browser refuses to start: the line is crossed in silence, lines 3 and 4 come in on their moments, and the run ends", async () => {
+  // stage 3 crossed the line in silence, and the original's refused player was
+  // not even noticed. (Stage 3 review, finding 2): one rule for a start the
+  // browser refuses, as for an audio clock that will not wake: the run pauses
+  // there and says Play carries on — and Play is a tap, which lets it start.
+  it("line 2's take on a player the browser refuses to start: the run pauses there and says so, once, and Play starts it there and carries on to the end", async () => {
     FakeAudio.refuse.add("p2")
     const cells = [bookLine("m1", 2), bookLine("p2", 2, { player: true }), bookLine("m3", 2), bookLine("m4", 2)]
     startQueue(ctxFor(cells), 0)
     await settle()
-    await watch(9)
-    const zero = zeroAt()
-    expect(memStart("m3")).toEqual({ when: expect.closeTo(zero + 4, 2), offset: 0 })
-    expect(memStart("m4")).toEqual({ when: expect.closeTo(zero + 6, 2), offset: 0 })
-    expect(getQueueState().kind).toBe("idle")
-  })
-
-  it("…and the LAST line's: its line is crossed, then the run ends", async () => {
-    FakeAudio.refuse.add("p2")
-    startQueue(ctxFor([bookLine("m1", 2), bookLine("p2", 2, { player: true })]), 0)
+    await run(2.5)
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "p2" })
+    expect(said.tap).toBe(1)
+    expect(FakeAudio.starts.filter((x) => x.line === "p2")).toEqual([])
+    expect(sourcesOf("m3").filter((x) => x.stoppedAt == null)).toEqual([]) // nothing runs on
+    // Play: a tap.
+    FakeAudio.refuse.delete("p2")
+    await resumeQueue()
     await settle()
-    const seen = await watch(5)
-    expect(seen.some((x) => x.kind === "playing" && x.cell === "p2")).toBe(true)
+    await run(0.2)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "p2" })
+    expect(FakeAudio.starts.filter((x) => x.line === "p2").map((x) => x.pos)).toEqual([0])
+    await run(6)
+    expect(memStart("m3")!.offset).toBe(0)
+    expect(memStart("m4")!.when - memStart("m3")!.when).toBeCloseTo(2, 6)
     expect(getQueueState().kind).toBe("idle")
+    expect(said.tap).toBe(1)
   })
 
   // As the original's own player already did: headphones unplugged (Chrome on
@@ -1642,15 +1728,32 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     expect(worstOverlapMs(heardSpans(["m2", "m3"]))).toBeLessThanOrEqual(20)
   })
 
-  it("…under an original with gaps: line 2's take and its original from their starts", async () => {
+  // (Stage 3 review, finding 3): the original's other player, sought to line
+  // 2's window, is not taken for a line opened this late — it played the whole
+  // line the long task behind its take, and was cut short at its end. By the
+  // freeze rule as written, line 2's original is cued where the clock is, and
+  // the line holds for it a moment like any line, its take with it.
+  it("…under an original with gaps: line 2's take from its start on its sample, and its original where the clock is — in step with its take, not the long task behind it", async () => {
     startQueue(ctxFor([recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5, 2), recLine("r3", 5, 7, 2)]), 0)
     await settle()
     await toLineOneEnd()
     block(0.4)
     await run(5)
-    expect(heardFromStart("r2")).toHaveLength(1)
-    expect(heardSourcesOf("r2").every((x) => x.started!.offset < 0.01)).toBe(true)
-    expect(FakeAudio.starts.filter((x) => x.line === "clip" && Math.abs(x.pos - 2.5) < 0.002)).toHaveLength(1)
+    // The take, handed to the mixer ahead, came in on its sample.
+    expect(sourcesOf("r2")[0].started).toMatchObject({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
+    // Its original: not from its window's start, the long task late…
+    const clip = FakeAudio.starts.filter((x) => x.line === "clip" && x.pos > 2.5 - 0.002 && x.pos < 4.5)
+    expect(clip).toHaveLength(1)
+    expect(clip[0].pos - 2.5).toBeGreaterThan(0.3)
+    expect(clip[0].pos - 2.5).toBeLessThan(0.45)
+    // …but where its line was, with its take from there (no more behind it
+    // than any original: its player's start delay).
+    const take = heardSourcesOf("r2").find((x) => Math.abs(x.started!.offset - (clip[0].pos - 2.5)) < 0.002)!
+    expectOriginalTrails(clip[0].heardAt, take.started!.when)
+    // Line 1's original stopped where line 2's was cued: never over line 2.
+    const r1 = FakeAudio.starts.find((x) => x.line === "clip" && x.pos < 0.002)!
+    expect(r1.endAt).toBeLessThanOrEqual(clip[0].calledAt)
+    expect(getQueueState().kind).toBe("idle")
   })
 
   it("a 1.5 s stall (a slow phone): still not a frozen page — the line due is played from its start, and the line after it on its sample from there", async () => {

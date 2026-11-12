@@ -7,6 +7,7 @@
 // URL scheme stored on cell attachments stays `frontier-audio://<id>.<ext>`
 // for backwards compatibility with existing recordings.
 
+import { HOLD_PATIENCE_MS } from "./hold-rules"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
@@ -293,7 +294,9 @@ export async function getCellAudioStreamUrl(args: FetchCellAudioArgs): Promise<s
  * download where they follow on, and the download carries on from where its
  * bytes stop. So two reads of one take never share the link, and no byte is
  * read twice while the windows follow on (a window read ahead of it, after a
- * seek, is read on its own and read again by the download in its turn).
+ * seek, is read on its own and read again by the download in its turn). That
+ * holds because playback reads one window of a take at a time: a second
+ * window read while one joins reads on its own, beside it.
  *
  * (D): a download that failed is the failure for those who ask after it in
  * the background (`orLastFailure`: the warmer, the waveform, playback fetching
@@ -446,10 +449,14 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
   let parts: Uint8Array[] | null = null
   for (;;) {
     if (d.aside > 0) {
+      // (Re-check review, finding 5): its stop-listener goes with the wait.
+      let onDrop: (() => void) | null = null
       await new Promise<void>((resume) => {
         d.wake = resume
-        d.drop.signal.addEventListener("abort", () => resume(), { once: true })
+        onDrop = () => resume()
+        d.drop.signal.addEventListener("abort", onDrop, { once: true })
       })
+      d.drop.signal.removeEventListener("abort", onDrop!)
       d.wake = null
     }
     if (d.drop.signal.aborted) throw new DOMException("dropped", "AbortError")
@@ -576,12 +583,32 @@ async function rangeFromWhole(d: WholeDownload, args: FetchCellAudioArgs & { sta
   }
   d.aside++
   d.request?.abort()
+  // (Re-check review, finding 4): it stands aside only while the window read
+  // makes progress — no bytes for the hold's one patience and the download
+  // carries on beside it (an export or a save waiting on it is not held up by
+  // a read that stalls without failing; while paused nothing else frees it).
+  let aside = true
+  const standBack = () => {
+    if (!aside) return
+    aside = false
+    d.aside--
+    if (d.aside === 0) d.wake?.()
+  }
+  let stalled = setTimeout(standBack, HOLD_PATIENCE_MS)
+  const onBytes = () => {
+    clearTimeout(stalled)
+    if (aside) stalled = setTimeout(standBack, HOLD_PATIENCE_MS)
+    args.onBytes?.()
+  }
   try {
-    if (args.start > d.got || d.joining) return await rangeAlone(args, args.start, end)
+    if (args.start > d.got || d.joining) return await rangeAlone({ ...args, onBytes }, args.start, end)
     d.joining = true
     try {
       const token = await args.getSyncToken(args.projectId, args.fileId)
       if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
+      // (Finding 5): the download's bytes may have reached the window's end
+      // meanwhile; asked from past its end, the range would read the whole file.
+      if (d.got >= end) return d.buf!.slice(args.start, end)
       const from = d.got
       const res = await fetch(audioEndpoint(args.projectId, args.fileId, args.audioId, args.ext), {
         headers: { Authorization: `Bearer ${token}`, Range: `bytes=${from}-${end - 1}` },
@@ -593,7 +620,7 @@ async function rangeFromWhole(d: WholeDownload, args: FetchCellAudioArgs & { sta
         wholeRoom(d, at + chunk.byteLength).set(chunk, at)
         at += chunk.byteLength
         if (at > d.got) d.got = at
-        args.onBytes?.()
+        onBytes()
         for (const w of d.waiters) w.onBytes?.()
       })
     } finally {
@@ -601,8 +628,8 @@ async function rangeFromWhole(d: WholeDownload, args: FetchCellAudioArgs & { sta
     }
     return d.buf!.slice(args.start, Math.min(end, d.got))
   } finally {
-    d.aside--
-    if (d.aside === 0) d.wake?.()
+    clearTimeout(stalled)
+    standBack()
   }
 }
 

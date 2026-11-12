@@ -12,6 +12,7 @@
 // in plain language.
 
 import { describe, it, expect, vi, afterEach } from "vitest"
+import { HOLD_PATIENCE_MS } from "./hold-rules"
 import {
   uploadCellAudio,
   probeCellAudioPresent,
@@ -150,8 +151,9 @@ describe("fetchCellAudio: one take downloaded once at a time, whoever asks", () 
 describe("one stream per take: a window read of a take whose whole download is on its way", () => {
   const args = { projectId: "p1", fileId: "f1", audioId: "w1", ext: "wav", getSyncToken: async () => "tok" }
   const file = Uint8Array.from({ length: 1000 }, (_, i) => i % 251)
-  /** A server that sends `file` (ranges too) 100 bytes per `step()`. */
-  function server() {
+  /** A server that sends `file` (ranges too) 100 bytes per `step()`; a
+   *  range `stalls` matches never sends a byte, and never fails. */
+  function server(stalls?: (range: string | null) => boolean) {
     const requests: { range: string | null; sent: number; aborted: boolean }[] = []
     const waiting: { rec: { aborted: boolean }; send: () => void }[] = []
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
@@ -167,6 +169,7 @@ describe("one stream per take: a window read of a take whose whole download is o
         start(c) { ctrl = c },
         pull() {
           return new Promise<void>((resolve) => {
+            if (stalls?.(range)) return
             waiting.push({ rec, send: () => {
               const n = Math.min(100, to + 1 - at)
               ctrl.enqueue(file.slice(at, at + n))
@@ -186,7 +189,9 @@ describe("one stream per take: a window read of a take whose whole download is o
       if (m) headers["Content-Range"] = `bytes ${from}-${to}/${file.length}`
       return new Response(body, { status: m ? 206 : 200, headers })
     })
-    const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
+    const settle = async () => {
+      for (let i = 0; i < 6; i++) await (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise((r) => setTimeout(r, 0)))
+    }
     /** Send the next 100 bytes of whatever is being read, `n` times. */
     const step = async (n = 1) => {
       for (let i = 0; i < n; i++) {
@@ -242,6 +247,35 @@ describe("one stream per take: a window read of a take whose whole download is o
     await net.step(7)
     expect([...await whole]).toEqual([...file])
     expect(net.sent()).toBe(file.length)
+  })
+
+  // (Re-check review, finding 4): a window read that stalls without failing
+  // held the whole download aside — and an export or save waiting on it — for
+  // as long as it stalled; while paused nothing let it go.
+  it("a window read that has had no bytes for the patience: the download carries on beside it, and an export waiting on it gets the file", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const net = server((range) => range === "bytes=200-499")
+      const whole = fetchCellAudio(args)
+      await net.step(2)
+      const exportWait = fetchCellAudio(args) // an export, joined to the warmer's download
+      const window = fetchCellAudioRange({ ...args, start: 100, end: 500 })
+      void window.catch(() => {})
+      await net.settle()
+      expect(net.requests[0].aborted).toBe(true)
+      expect(net.requests[1].range).toBe("bytes=200-499")
+      await vi.advanceTimersByTimeAsync(HOLD_PATIENCE_MS - 100)
+      await net.settle()
+      expect(net.requests).toHaveLength(2) // still standing aside: the patience is not out
+      await vi.advanceTimersByTimeAsync(200)
+      await net.settle()
+      expect(net.requests[2]?.range).toBe("bytes=200-") // carries on beside the stalled read
+      await net.step(8)
+      expect([...await exportWait]).toEqual([...file])
+      expect([...await whole]).toEqual([...file])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("a window ahead of it (after a seek): read on its own while the download stands aside, then the download carries on", async () => {

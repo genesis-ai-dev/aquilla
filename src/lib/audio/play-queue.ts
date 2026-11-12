@@ -8051,6 +8051,22 @@ export function skipBack(): void {
   void playAt(prev)
 }
 
+/**
+ * AQU-2501 (stage 3 fix review, finding 6): a take's volume or fades changed —
+ * every take from memory, sounding or handed to the mixer ahead of its line,
+ * takes its level now, on its live gain, so the change is heard this time
+ * through. (A take handed over ahead is kept at a re-flow when its moment did
+ * not move; it used to be made again, with the new level.)
+ */
+function refreshMemoryLevels(): void {
+  const cells = activeContext?.cells ?? []
+  for (const e of overlayPool) {
+    if (!e.memory) continue
+    const att = cells.find((c) => c.id === e.cellId)?.attachments?.[e.audioId]
+    e.memory.voice.setLevel(clipLevelOf(att))
+  }
+}
+
 /** Refresh the queue's snapshot of cells without restarting playback.
  *  Useful when the user generates voice mid-playback and we want the queue
  *  to reflect the new attachments on the next advance. */
@@ -8061,6 +8077,7 @@ export function updateQueueCells(cells: CellData[]): void {
     // through the rest of the file and mislabel the now-playing line.
     if (!activeContext.snapshot) activeContext.cells = cells
   }
+  refreshMemoryLevels()
   // A missing-clip badge lives only as long as its cell still points at the
   // same dead clip — a new take/generation/deletion clears it here.
   sweepMissingClips(cells)
@@ -8228,6 +8245,7 @@ export function stopExternalDubs(): void {
 export function updateExternalDubCells(cells: CellData[]): void {
   if (!externalDubs || !activeContext) return
   activeContext = { ...activeContext, cells }
+  refreshMemoryLevels()
   externalDubs.restock = true
   // AQU-2471 (review, Nov 9): the clips waiting in memory for their start are
   // planned again now — the timer that hands one to the mixer can come round

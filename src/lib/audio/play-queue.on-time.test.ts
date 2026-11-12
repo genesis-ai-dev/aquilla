@@ -745,6 +745,31 @@ describe("everything else plays as before, now on time (AQU-2501)", () => {
     expect(layer.when - own.when).toBeCloseTo(0.3, 6)
   })
 
+  // (Stage 3 fix review, finding 6): a re-flow keeps a take handed over ahead
+  // when its moment did not move, so a volume change made meanwhile was not
+  // heard until the next time through.
+  it("a volume change to the next line's take, already handed to the mixer ahead, is heard this time through — on the same sound, its moment kept", async () => {
+    const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.5) // line 2 playing; line 3 handed over for its moment
+    const m3 = sourcesOf("m3")
+    expect(m3).toHaveLength(1)
+    const marks = StubGain.all.map((g) => g.gain.events.length)
+    const quieter = cells.map((c) => c.id !== "m3" ? c : {
+      ...c,
+      attachments: { "audio-m3-1700000000-main.wav": { ...(c.attachments as Record<string, object>)["audio-m3-1700000000-main.wav"], gainDb: -12 } },
+    } as unknown as CellData)
+    updateQueueCells(quieter)
+    await settle()
+    const level = Math.pow(10, -12 / 20)
+    const set = StubGain.all.some((g, i) => g.gain.events.slice(marks[i] ?? 0).some((e) => e.kind === "set" && Math.abs(e.value - level) < 1e-6))
+    expect(set).toBe(true)
+    await run(2)
+    expect(sourcesOf("m3")).toEqual(m3) // the same sound, on its sample
+    expect(memStart("m3")!.when - memStart("m2")!.when).toBeCloseTo(2, 6)
+  })
+
   it("a take from memory keeps its take volume and its mute", async () => {
     const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2)]
     ;(cells[1].attachments as Record<string, { gainDb?: number }>)["audio-m2-1700000000-main.wav"].gainDb = -6

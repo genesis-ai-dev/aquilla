@@ -835,6 +835,9 @@ export interface MemoryVoice {
   pending(): boolean
   readonly muted: boolean
   setMuted(muted: boolean): void
+  /** AQU-2501 (stage 3 fix review, finding 6): its take's volume and fades
+   *  changed: heard from now, this time through. */
+  setLevel(level: ClipLevel | null): void
   onended: (() => void) | null
   /**
    * AQU-2501 (stage 2): what it plays next has not come by its moment (a
@@ -876,7 +879,8 @@ export function createMemoryVoice(opts: {
   if (!ctx || typeof ctx.createBufferSource !== "function") return null
   const out = mixerInput(opts.trackKey)
   if (!out) return null
-  const { sound, level } = opts
+  const { sound } = opts
+  let level = opts.level
   const end = Math.min(opts.stopAtSec ?? sound.endSec, sound.endSec)
   const gain = ctx.createGain()
   gain.connect(out)
@@ -1104,6 +1108,10 @@ export function createMemoryVoice(opts: {
     setMuted(next) {
       if (muted === next) return
       muted = next
+      if (!done) reschedule()
+    },
+    setLevel(next) {
+      level = next
       if (!done) reschedule()
     },
     onended: null,

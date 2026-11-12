@@ -151,6 +151,9 @@ class FakeAudio {
   static refuse = new Set<string>()
   /** …and lines whose players say they play but never move (a stream that stalls). */
   static stuck = new Set<string>()
+  /** (Stage 3 review, finding 1): how long a new player takes to load before
+   *  it can play — `canplay` then, and not before (0: at once). */
+  static loadSec = 0
   static instances: FakeAudio[] = []
   /** Every start, in order: which line, where on its clip, and when it was heard. */
   static starts: { line: string; pos: number; calledAt: number; heardAt: number; el: FakeAudio; endAt?: number }[] = []
@@ -191,7 +194,23 @@ class FakeAudio {
     this.src = src
     this.duration = lengths.get(lineOf(src)) ?? 600
     FakeAudio.instances.push(this)
-    queueMicrotask(() => this.onloadedmetadata?.())
+    if (FakeAudio.loadSec > 0) {
+      this.readyState = 0
+      setTimeout(() => this.loaded(), FakeAudio.loadSec * 1000)
+    } else queueMicrotask(() => this.onloadedmetadata?.())
+  }
+  private canplayFns: (() => void)[] = []
+  /** Loaded: it can play, and one told to play while it loaded starts now. */
+  private loaded(): void {
+    if (this.src === "") return
+    this.readyState = 4
+    this.onloadedmetadata?.()
+    this.oncanplay?.()
+    for (const f of this.canplayFns.splice(0)) f()
+    if (!this.paused && this.movingAt === Infinity && !FakeAudio.stuck.has(this.line)) {
+      this.movingAt = ctx.currentTime + startDelay() / this.playbackRate
+      if (this.lastStart) this.lastStart.heardAt = this.movingAt
+    }
   }
   get line(): string { return lineOf(this.src) }
   async play(): Promise<void> {
@@ -199,7 +218,7 @@ class FakeAudio {
     if (FakeAudio.refuse.has(this.line)) throw new DOMException("play() needs a tap", "NotAllowedError")
     this.paused = false
     this.ended = false
-    this.movingAt = FakeAudio.stuck.has(this.line) ? Infinity : Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
+    this.movingAt = FakeAudio.stuck.has(this.line) || this.readyState < 3 ? Infinity : Math.max(ctx.currentTime + startDelay() / this.playbackRate, this.seekingUntil)
     this.lastStart = { line: this.line, pos: this.pos, calledAt: ctx.currentTime, heardAt: this.movingAt, el: this }
     FakeAudio.starts.push(this.lastStart)
     if (playEventAtOnce) this.onplay?.()
@@ -238,9 +257,12 @@ class FakeAudio {
     }
   }
   addEventListener(type: string, fn: () => void): void {
-    if (type === "canplay" || type === "seeked") queueMicrotask(fn)
+    if (type === "canplay" && this.readyState < 3) this.canplayFns.push(fn)
+    else if (type === "canplay" || type === "seeked") queueMicrotask(fn)
   }
-  removeEventListener(): void {}
+  removeEventListener(type: string, fn: () => void): void {
+    this.canplayFns = this.canplayFns.filter((f) => f !== fn)
+  }
 }
 
 /** Move time on by `sec`: the audio clock, the players and the timers together. */
@@ -341,6 +363,7 @@ beforeEach(() => {
   playEventAtOnce = false
   FakeAudio.refuse.clear()
   FakeAudio.stuck.clear()
+  FakeAudio.loadSec = 0
   FakeAudio.instances = []
   FakeAudio.starts = []
   StubSource.all = []
@@ -381,19 +404,21 @@ describe("each line's own take starts where the programme says, and the error ne
   // player, it starts when its player starts (its start delay after its line's
   // moment, as on dev) and plays out to its own end. Nothing waits for it to
   // move, nothing is started early, and the clock never follows it, so a
-  // player's lateness is never passed on. Its line holds, like any line, while
-  // its player loads (here: the few ms of the hold's own lead).
-  it("five lines on players that each take 90 ms to start: each is heard its start delay after its line's moment, every line alike, never over the one before, and nothing adds up but each line's moment of loading", async () => {
+  // player's lateness is never passed on. (Stage 3 review, finding 1): its
+  // player is loaded during the line before (the prepare-ahead rule), so its
+  // line opens at once, and nothing at all adds up.
+  it("five lines on players that each take 90 ms to start: each is heard its start delay after its line's moment, every line alike, never over the one before, and nothing adds up", async () => {
     const cells = ["p1", "p2", "p3", "p4", "p5"].map((id) => bookLine(id, 2, { player: true }))
     startQueue(ctxFor(cells), 0)
     await settle()
     await run(11)
-    // Each take against the one before: its line's length, plus at most the
-    // few ms its line held while its player loaded — never a start delay.
+    // Each take against the one before: its line's length, to the ms. (Line
+    // 1's player is started as the clock is anchored, its few ms of lead ahead,
+    // so line 2 comes those few ms more after it.)
     for (let i = 1; i < cells.length; i++) {
       const gap = heardAt(cells[i].id)! - heardAt(cells[i - 1].id)! - 2
-      expect(gap).toBeGreaterThanOrEqual(0)
-      expect(gap).toBeLessThanOrEqual(0.007)
+      expect(gap).toBeGreaterThanOrEqual(i === 1 ? 0 : -0.001)
+      expect(gap).toBeLessThanOrEqual(i === 1 ? 0.006 : 0.001)
     }
     // Each heard whole, and never over the one before.
     const spans = playerSpans(cells.map((c) => c.id))
@@ -684,22 +709,85 @@ describe("everything else plays as before, now on time (AQU-2501)", () => {
 describe("takes that must stay on a player keep time too, and the clock survives what goes wrong (AQU-2501)", () => {
   // AQU-2501 (stage 3): at another speed every take is on a player (a buffer
   // cannot change speed and keep its pitch): each starts when its player
-  // starts, the same start delay on every line, and nothing adds up.
-  it("at 1.5×, on players only: each line lasts its take at that speed, each take its start delay late, the same on every line, and nothing adds up", async () => {
+  // starts, the same start delay on every line. (Stage 3 review, finding 1):
+  // and the prepare-ahead rule loads each line's player during the line
+  // before, so nothing holds at a line change and nothing adds up.
+  it("at 1.5×, on players only: each line lasts its take at that speed, each take its start delay late, the same on every line, to the ms", async () => {
     setQueueRate(1.5)
     const ids = ["m1", "m2", "m3", "m4"]
     startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
     await settle()
     await run(8.4)
     expect(StubSource.all).toEqual([])
-    // Each against the one before: its line at that speed, plus at most the few
-    // ms its line held while its player loaded — never a start delay.
+    // Each against the one before: its line at that speed, to the ms (line 2
+    // after line 1 those few ms of the clock's lead more, as above).
     for (let i = 1; i < ids.length; i++) {
       const gap = heardAt(ids[i])! - heardAt(ids[i - 1])! - 2
-      expect(gap).toBeGreaterThanOrEqual(0)
-      expect(gap).toBeLessThanOrEqual(0.007)
+      expect(gap).toBeGreaterThanOrEqual(i === 1 ? 0 : -0.001)
+      expect(gap).toBeLessThanOrEqual(i === 1 ? 0.006 : 0.001)
     }
     expect(worstOverlapMs(playerSpans(ids))).toBe(0)
+  })
+
+  // (Stage 3 review, finding 1): a real player takes a while to load (40 ms in
+  // Chromium from a blob, longer on Safari or an iPad). Opened cold as its line
+  // opened, each line held for it — the music and the original stopped at every
+  // line change, and the waits added up line after line.
+  for (const loadMs of [40, 150]) {
+    it(`at 1.5×, on players that take ${loadMs} ms to load: each line's player is loaded during the line before, so no line after the first holds, the music under them never stops, and nothing adds up`, async () => {
+      FakeAudio.loadSec = loadMs / 1000
+      setQueueRate(1.5)
+      const ids = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"]
+      const cells = ids.map((id, i) => bookLine(id, 1.5, i === 0 ? { layerAtMs: 0, layerSec: 14 } : {}))
+      const pressed = ctx.currentTime
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      const kinds = new Set<string>()
+      for (let t = 0; t < 9; t += 0.05) {
+        await run(0.05)
+        if (ctx.currentTime - pressed > 1.2) kinds.add(getQueueState().kind)
+      }
+      // Each take against where the timeline lays it at 1.5×, from Play: the
+      // first player's load (line 1 has no line before it), then its start
+      // delay — the same on every line after it. (Line 1's player is started as
+      // the clock is anchored, its few ms of lead ahead: so it is those ms less.)
+      const late = ids.map((id) => heardAt(id)! - (pressed + placeOf(cells, id) / 1.5))
+      expect(late[0]).toBeLessThanOrEqual(loadMs / 1000 + PLAYER_START_SEC / 1.5 + 0.008)
+      expect(late[1] - late[0]).toBeGreaterThanOrEqual(0)
+      expect(late[1] - late[0]).toBeLessThanOrEqual(0.007)
+      for (let i = 2; i < ids.length; i++) expect(Math.abs(late[i] - late[1])).toBeLessThanOrEqual(0.001)
+      // Nothing held after line 1: the music under the lines played on, once.
+      expect([...kinds]).toEqual(["playing"])
+      const bed = FakeAudio.starts.filter((x) => x.line === "s1x")
+      expect(bed).toHaveLength(1)
+      expect(bed[0].endAt).toBeUndefined()
+    })
+  }
+
+  // (Stage 3 review, finding 10): with no audio clock at all (no Web Audio, or
+  // the microphone held before one was opened) every take is on a player and
+  // the takes clock their lines, as before AQU-2501 — so each line still waits
+  // its player's start delay, as on dev. Its player is loaded during the line
+  // before all the same (the prepare-ahead rule), so it waits for nothing else.
+  it("with no audio clock: the lines play in order, each take its player's start delay after the one before ended — never its load as well — and the run ends", async () => {
+    resetOutputContextForTests()
+    __resetMixerForTests()
+    vi.stubGlobal("AudioContext", undefined)
+    vi.stubGlobal("webkitAudioContext", undefined)
+    FakeAudio.loadSec = 0.04
+    const ids = ["n1", "n2", "n3", "n4", "n5", "n6"]
+    startQueue(ctxFor(ids.map((id) => bookLine(id, 2))), 0)
+    await settle()
+    await run(6 * 2 + 2)
+    expect(StubSource.all).toEqual([])
+    const starts = ids.map((id) => FakeAudio.starts.find((x) => x.line === id && x.pos < 0.05)!)
+    expect(starts.every(Boolean)).toBe(true)
+    for (let i = 1; i < ids.length; i++) {
+      const gap = starts[i].heardAt - starts[i - 1].endAt!
+      expect(gap).toBeGreaterThanOrEqual(PLAYER_START_SEC - 0.001)
+      expect(gap).toBeLessThanOrEqual(PLAYER_START_SEC + 0.002)
+    }
+    expect(getQueueState().kind).toBe("idle")
   })
 
   it("a take cut short (its player fails halfway): its line ends there, the next take follows at once, and the rest keep time from it", async () => {

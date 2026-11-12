@@ -354,17 +354,19 @@ describe("following the recordings, a clip on another track near a line change (
     setQueueLayerTrackSlots([])
   })
 
-  // AQU-2501 (stage 3): line 2's own take is on a player, opened with its line
-  // (nothing is started early, and no player is made ready ahead), so its
-  // line holds a moment while that player loads. An effect at its start,
-  // handed to the mixer ahead for its moment, is let go unheard by that hold
-  // and comes in after it, from memory, on the clock: heard once, from its
-  // start, and never stopped and started again.
-  it("an effect at the start of a line whose own take is on a player: it comes in from memory as its line opens, on the clock, once, from its start", async () => {
+  // AQU-2501 (stage 3 review, finding 1): line 2's own take is on a player,
+  // loaded during line 1 (the prepare-ahead rule), so line 2 opens at once —
+  // nothing holds. An effect at its start, handed to the mixer ahead for its
+  // moment, plays on its sample: heard once, from its start, and never
+  // stopped and started again.
+  it("an effect at the start of a line whose own take is on a player: handed to the mixer ahead, it plays on its sample as its line opens, once, from its start", async () => {
     startQueue(ctxFor([bookLine("b1", 2), bookLine("b2", 2, 0)]), 0)
     await settle()
     const zero = ctx.currentTime + 0.005 // programme 0, anchored a few ms ahead of Play
-    ctx.currentTime = zero + 2 // the audio clock runs on to line 2
+    ctx.currentTime = zero + 1.92 // the audio clock runs on to just before line 2
+    el("b1").tick(1.92)
+    await beat()
+    ctx.currentTime = zero + 2
     el("b1").tick(2)
     await beat()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
@@ -373,7 +375,7 @@ describe("following the recordings, a clip on another track near a line change (
     const made = heard()
     expect(made).toHaveLength(1)
     expect(made[0].started!.offset).toBe(0)
-    expect(made[0].started!.when).toBeGreaterThanOrEqual(ctx.currentTime)
+    expect(made[0].started!.when).toBeCloseTo(zero + 2, 6)
     ctx.currentTime += 0.3
     el("b2").tick(0.3) // line 2 is 0.3 s in
     await beat()

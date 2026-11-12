@@ -1047,7 +1047,10 @@ describe("audio-first transport — video-less subtitle import (AQU-1704)", () =
     dubEl("c2")!.tick(5)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c3" })
-    expect(getQueueProgress().currentTime).toBeCloseTo(6, 2)
+    // (On the clock, which runs: the stand-in's player is a few ms late, and
+    // the line change is noticed there.)
+    expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(6)
+    expect(getQueueProgress().currentTime).toBeLessThan(6.01)
   })
 
   // AQU-1747. The takes played back to back correctly (the test above) while

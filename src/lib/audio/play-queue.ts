@@ -1819,8 +1819,8 @@ function progUnseekSpare(): void {
  * own moment). Played and paused at once it makes no sound, and its own
  * `play` and `pause` are not the person's (`progPriming`).
  */
-function progPrimeOriginal(): void {
-  for (const el of [currentAudio, progSpare?.outTimer == null ? progSpare?.el : null]) {
+function progPrimeOriginal(otherOnly = false): void {
+  for (const el of [otherOnly ? null : currentAudio, progSpare?.outTimer == null ? progSpare?.el : null]) {
     if (!el || !el.paused || !el.src) continue
     const muted = el.muted
     el.muted = true
@@ -3868,11 +3868,11 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   pendingStartSeconds = atClipSec
   progWireSource(audio, cell, ctx, resolved)
   // (Stage 3 review, finding 2): the original's other player is made with it —
-  // the two of them for the whole run — and both are first played here, at
-  // Play's own moment (`progPrimeOriginal`).
+  // the two of them for the whole run — and first played here, at Play's own
+  // moment (`progPrimeOriginal`); this one is played by its line's start.
   if (timingMode === "audioFirst") {
     progMakeSpare(resolved.src, cell, ctx)
-    progPrimeOriginal()
+    progPrimeOriginal(true)
   }
   return "open"
 }

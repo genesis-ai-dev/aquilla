@@ -2835,18 +2835,22 @@ function progSaySkipped(cellId: string): void {
  * "loading" rule — "playing" for HOLD_SAYS_LOADING_MS, then "loading", each
  * naming the line it waits for — and the one patience.
  */
-function progGateWaits(gate: ProgGate): void {
+function progGateWaits(gate: ProgGate, lateSec = 0): void {
   if (progGate !== gate) return
   if (gate.timer == null) {
-    gate.since = performance.now()
-    gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS)
+    // (Browser pass, Nov 12): a hold at a line change noticed late began at
+    // the line's moment, when the sound stopped, not when it was noticed.
+    gate.since = performance.now() - lateSec * 1000
+    gate.timer = setTimeout(() => progGateTimeout(gate), Math.max(0, HOLD_PATIENCE_MS - lateSec * 1000))
   }
-  if (gate.loadingTimer != null) clearTimeout(gate.loadingTimer)
   setState({ kind: "playing", ...progStateCell() })
+  // …and "loading" is said HOLD_SAYS_LOADING_MS after that, once: never
+  // restarted by asking again.
+  if (gate.loadingTimer != null) return
   gate.loadingTimer = setTimeout(() => {
     gate.loadingTimer = null
     if (progGate === gate && gate.wantPlay) setState({ kind: "loading", ...progStateCell() })
-  }, HOLD_SAYS_LOADING_MS)
+  }, Math.max(0, HOLD_SAYS_LOADING_MS - (performance.now() - gate.since)))
 }
 
 /** The audio clock asleep (Safari before a tap, an iPad after a phone call):
@@ -4316,7 +4320,7 @@ async function progPlaySlot(
   progHoldAll(at, gate)
   // …and what comes after it is fetched meanwhile, so the next hold is rarer.
   progStockLayers(at)
-  progGateWaits(gate)
+  progGateWaits(gate, seamless && clockAtOpen != null ? Math.max(0, (clockAtOpen - slot.startSec) / (progress.rate || 1)) : 0)
 }
 
 /**

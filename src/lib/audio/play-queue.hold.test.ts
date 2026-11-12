@@ -1019,6 +1019,26 @@ describe("after the one patience Play moves on past what did not come, and says 
     expect(said.skipped).toEqual([])
   })
 
+  // (Browser pass, Nov 12): "loading" came 320–450 ms after the sound stopped.
+  for (const lateMs of [0, 100]) {
+    it(`"loading" shows HOLD_SAYS_LOADING_MS after the sound stops at a hold, not later${lateMs ? `, the line change noticed ${lateMs} ms late` : ""}`, async () => {
+      net.never.add("b")
+      const cells = [line("a", 3), line("b", 3), line("c", 3)]
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      while (!(ctx.currentTime >= sourcesOf("a")[0].started!.when + 3 - 0.002)) await run(0.001)
+      const heldAt = sourcesOf("a")[0].started!.when + 3 // when line 1's take stopped, on its sample
+      if (lateMs) {
+        ctx.currentTime += lateMs / 1000 // the page busy: no timer fires
+        for (const x of [...StubSource.all]) x.pump(ctx.currentTime)
+      }
+      while (kind() !== "loading" && ctx.currentTime - heldAt < 2) await run(0.001)
+      expect(kind()).toBe("loading")
+      expect((ctx.currentTime - heldAt) * 1000).toBeGreaterThanOrEqual(HOLD_SAYS_LOADING_MS - 1)
+      expect((ctx.currentTime - heldAt) * 1000).toBeLessThanOrEqual(HOLD_SAYS_LOADING_MS + 5)
+    })
+  }
+
   it("…and with nothing else to sound in that line, Play goes straight on to the next", async () => {
     net.never.add("b")
     const cells = [line("a"), line("b"), line("c")]

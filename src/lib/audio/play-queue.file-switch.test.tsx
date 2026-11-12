@@ -188,6 +188,9 @@ function Workspace({ fileId }: { fileId: string }) {
 let ranOut: string[] = []
 
 beforeEach(() => {
+  // The workspace's last answer about which lines are gone outlives a run
+  // (hidden lines' design: it publishes on every change): reset per test.
+  setQueueLinesGone(() => false)
   FakeAudio.instances = []
   vi.stubGlobal("Audio", FakeAudio)
   setQueueAudibility({ source: true, target: true })

@@ -112,6 +112,9 @@ function line(id: string, start: number, end: number, opts: { source?: boolean; 
 }
 
 beforeEach(() => {
+  // The workspace's last answer about which lines are gone outlives a run
+  // (hidden lines' design: it publishes on every change): reset per test.
+  setQueueLinesGone(() => false)
   FakeAudio.instances = []
   vi.stubGlobal("Audio", FakeAudio)
   setQueueAudibility({ source: true, target: true })

@@ -2020,24 +2020,32 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
   // more than 12 ms late; then the playing player was sought to the clock and
   // everything held for the seek — the take just starting cut out, and every
   // line after came later. Within the adopt slop the other player is taken.
-  it("over an original with gaps, every line change noticed 40 ms late: nothing holds — every take one sound, on its sample — and the other player plays each line's original from its start", async () => {
+  // (Browser-fix review, finding 1): …started where the clock is, not at its
+  // window's start, so it trails its take by its start delay only.
+  for (const lateMs of [40, 110]) it(`over an original with gaps, every line change noticed ${lateMs} ms late: nothing holds — every take one sound, on its sample — and the other player plays each line's original from where the clock is, its start delay behind its take`, async () => {
     const windows = [0, 2.5, 5, 7.5, 10, 12.5]
     const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
     startQueue(ctxFor(cells), 0)
     await settle()
     for (let i = 1; i < windows.length; i++) {
       while (!(ctx.currentTime >= zeroAt() + 2 * i - 0.01)) await run(0.001)
-      block(0.05) // the page busy: the line change is noticed 40 ms late
+      block(lateMs / 1000 + 0.01) // the page busy: the line change is noticed late
     }
     await run(3)
     const z = zeroAt()
     for (const [i, w] of windows.entries()) {
       const id = `r${i + 1}`
+      // The take: one sound, on its sample — never paused for its original.
       expect(heardSourcesOf(id)).toHaveLength(1)
       expect(memStart(id)).toEqual({ when: expect.closeTo(z + 2 * i, 6), offset: 0 })
-      // Its original from its window's start, at most the line change's lateness and a start delay after its take.
-      const clip = FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - w) < 0.002)!
-      expect(clip.heardAt - (z + 2 * i)).toBeLessThanOrEqual(0.05 + PLAYER_START_SEC + 0.005)
+      // Its original: one start in its window, from where the clock was at
+      // the line change; behind its take by its start delay, not the lateness too.
+      const clip = FakeAudio.starts.filter((x) => x.line === "clip" && x.pos > w - 0.002 && x.pos < w + 2)
+      expect(clip).toHaveLength(1)
+      if (i > 0) expect(clip[0].pos - w).toBeCloseTo(lateMs / 1000, 2)
+      const behindSec = (clip[0].heardAt - (z + 2 * i)) - (clip[0].pos - w)
+      expect(behindSec).toBeGreaterThanOrEqual(-0.002)
+      expect(behindSec).toBeLessThanOrEqual(PLAYER_START_SEC + 0.005)
     }
     expect(getQueueState().kind).toBe("idle")
   })

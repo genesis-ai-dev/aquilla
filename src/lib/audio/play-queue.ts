@@ -4124,8 +4124,8 @@ async function progPlaySlot(
   // 12) real timers notice a line change more than the 12 ms timer slack late
   // often enough that cueing the playing player then held the run for its seek
   // at most line changes, cutting into the take just starting. Taken that
-  // late, the original trails its take by the lateness plus its start delay:
-  // at worst 0.12 s more than at a line noticed on time. A line opened later
+  // late, it starts where the clock is (below), its start delay behind its
+  // take, as on any line. A line opened later
   // (a long task) has its original cued where the clock is, by the freeze rule
   // below, like any late line. A skip, a seek or a resume always cues.
   const clockAtOpen = seamless ? progClockSec() : null
@@ -4303,6 +4303,19 @@ async function progPlaySlot(
   if (sourceDue && !seamlessSrc) gate.pending.add("source")
   progGate = gate
 
+  // (Browser-fix review, finding 1): the other player, taken for a line noticed
+  // late, starts where the line is heard from — where the clock is, as its take
+  // from memory (handed over ahead, the one entry of this line's kept above)
+  // is — not at its window's start, the lateness behind its take for the
+  // whole line. It is never waited for, so nothing holds: it comes in its
+  // start delay later, in step. (A take on a player starts from its own start,
+  // as the original then does: the two together. A take not ready holds the
+  // line, and the hold puts both at its place, `progHoldAll`. A line opened
+  // within the timer slack is on time: its player is left where it was sought.)
+  if (spareTaken && clockAtOpen != null && (!dubDue || progMainEntry(slot.cellId)?.memory != null)) {
+    const lateSec = Math.min(clockAtOpen - slot.startSec, slot.sourceLenSec - 0.001)
+    if (lateSec > TIMER_SLACK_SEC) currentAudio!.currentTime = slot.sourceWindow!.start + lateSec
+  }
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
   for (const n of [...gate.needs]) n.want?.(true)
   if (sourceDue && slot.sourceWindow) {

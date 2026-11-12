@@ -110,7 +110,7 @@ describe("finding 1: a recording this browser cannot decode is never lost", () =
     const { zip, result } = await exported("wav")
     expect(zip.audio).toEqual(["en_L0001_NO_CHARACTER.wav"])
     expect(zip.notExported.map((r) => [r.cell_id, r.reason])).toEqual([
-      ["note", "this browser could not read the recording; untick Convert to WAV to get it as it was saved, or try another browser"],
+      ["note", "this browser could not read the recording; untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser"],
       ["gone", "the recording could not be read"],
     ])
     expect(result.skippedClips.map((s) => [s.cellId, s.undecodable ?? false])).toEqual([["note", true], ["gone", false]])

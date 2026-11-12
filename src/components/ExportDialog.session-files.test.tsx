@@ -193,6 +193,47 @@ describe("the session-files tick on Audio by line (AQU-2502)", () => {
     expect(stored[0]!.state.lineAudioFormat).toBe("original")
   })
 
+  // AQU-2502 (merge with the format module, Nov 9): an MP3 or an M4A can
+  // never be a session's. By line offers no other format than the WAV box,
+  // and with session files on that box is held ticked: the export is asked
+  // for WAV and for no other format.
+  it("cannot ask for session files in an MP3 or an M4A", async () => {
+    render(<ExportDialog {...FOLD} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    await userEvent.click(tick())
+    expect(screen.queryByText(/\bMP3\b|\bM4A\b/)).toBeNull()
+    expect(screen.queryByRole("radio", { name: /MP3|M4A/ })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockByLine).toHaveBeenCalledTimes(1))
+    const asked = mockByLine.mock.calls[0][0]
+    expect([asked.format, asked.audioFormat, asked.sessionFiles]).toEqual(["wav", undefined, true])
+  })
+
+  // AQU-2502 (Nov 12): a recording this browser cannot read has no file when
+  // every take is written as WAV. With session files on the WAV box is held,
+  // so the way out names the session-files box first: unticked, the WAV box
+  // can be unticked too.
+  it("with session files on, says to untick them first to get an unreadable recording as it was saved", async () => {
+    mockByLine.mockResolvedValueOnce({
+      blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
+      files: 1, clips: 2, skipped: 1,
+      skippedClips: [{ cellId: "b", audioId: "take-b", reason: "audio failed: Unable to decode audio data", undecodable: true }],
+      untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
+    })
+    render(<ExportDialog {...FOLD} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    await userEvent.click(tick())
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(screen.getByText(
+      /1 recording could not be read by this browser \(L2\), so it has no file: untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser/,
+    )).toBeInTheDocument())
+    // The advice can be followed: session files off frees the WAV box.
+    await userEvent.click(tick())
+    expect(screen.getByTestId("export-line-audio-wav")).not.toHaveAttribute("data-disabled")
+  })
+
   it("gives back a WAV box the person had ticked, ticked", async () => {
     writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "audio", audioMode: "audio-by-line", lineAudioFormat: "wav" })
     render(<ExportDialog {...DUBBING} />)

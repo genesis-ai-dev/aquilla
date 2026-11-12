@@ -913,10 +913,12 @@ export const importExport = defineNamespace({
       other: "None of the {count} recordings could be read, so the export would be empty.",
     }),
     // AQU-2488 (sixth review, Nov 11): By line with the WAV box ticked, when
-    // this browser could decode none of them.
+    // this browser could decode none of them. AQU-2502 (Nov 12): session
+    // files hold the WAV box ticked, so the way out names their box first,
+    // in one wording that is true with them on or off.
     "importExport.status.audioNoneReadableHere": plural({
-      one: "This browser could not read the {count} recording. Untick Convert to WAV to get it as it was saved, or try another browser.",
-      other: "This browser could not read any of the {count} recordings. Untick Convert to WAV to get them as they were saved, or try another browser.",
+      one: "This browser could not read the {count} recording. Untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser.",
+      other: "This browser could not read any of the {count} recordings. Untick Add session files, then Convert to WAV, to get them as they were saved, or try another browser.",
     }),
     "importExport.status.audioNoneExportable": plural({
       one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
@@ -936,8 +938,8 @@ export const importExport = defineNamespace({
       other: "{count} recordings this browser could not read ({lines}) were copied as they were saved, not measured",
     }),
     "importExport.status.audioUnreadHereNotConverted": plural({
-      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Convert to WAV to get it as it was saved, or try another browser",
-      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Convert to WAV to get them as they were saved, or try another browser",
+      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser",
+      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Add session files, then Convert to WAV, to get them as they were saved, or try another browser",
     }),
     // AQU-2488 (fifth review, Nov 10): what an audio export did to its sound,
     // after it finishes, so nobody has to open its list to learn it.
@@ -3321,8 +3323,10 @@ export const importExport = defineNamespace({
         description:
           "Part of the status message after an Audio by line export with \"Convert every recording to WAV\" ticked, only when it happened: " +
           "recordings this browser could not decode could not be converted, so they are not in the zip. It names the two ways out: " +
-          "untick the box (its label, \"Convert every recording to WAV\", shortened to \"Convert to WAV\") to get them as they were saved, " +
-          "or export from another browser. Said apart from recordings that are missing.",
+          "untick the session-files box (its label \"Add session files for studio programs\" shortened to \"Add session files\"; while it is " +
+          "ticked it holds the WAV box ticked), then the WAV box (its label, \"Convert every recording to WAV\", shortened to \"Convert to WAV\"), " +
+          "to get them as they were saved; or export from another browser. When the session-files box is already unticked, only the WAV box " +
+          "needs unticking. Said apart from recordings that are missing.",
         placeholders: {
           count: "Number of recordings this browser could not read.",
           lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
@@ -3331,8 +3335,10 @@ export const importExport = defineNamespace({
       "importExport.status.audioNoneReadableHere": {
         description:
           "Error-status message when an Audio by line export with \"Convert every recording to WAV\" ticked has nothing to write because " +
-          "this browser could decode none of the recordings, so none could be converted. It names the two ways out: untick the box (its label " +
-          "shortened to \"Convert to WAV\") to get them as they were saved, or export from another browser.",
+          "this browser could decode none of the recordings, so none could be converted. It names the two ways out: untick the session-files box " +
+          "(its label \"Add session files for studio programs\" shortened to \"Add session files\"; while it is ticked it holds the WAV box ticked), " +
+          "then the WAV box (its label shortened to \"Convert to WAV\"), to get them as they were saved; or export from another browser. " +
+          "When the session-files box is already unticked, only the WAV box needs unticking.",
         placeholders: { count: "Number of recordings, none of which this browser could read." },
       },
       "importExport.status.audioTurnedDown": {

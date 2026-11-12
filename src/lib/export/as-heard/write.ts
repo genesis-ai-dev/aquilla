@@ -190,8 +190,9 @@ export const NOT_EXPORTED = {
   unreadable: "the recording could not be read",
   /** AQU-2488 (sixth review, Nov 11): fetched, but this browser could not
    *  decode it, so it could not be converted (the WAV box ticked). Unticked,
-   *  it is copied as it was saved (`COPIED_UNREAD_NOTE`). */
-  undecodable: "this browser could not read the recording; untick Convert to WAV to get it as it was saved, or try another browser",
+   *  it is copied as it was saved (`COPIED_UNREAD_NOTE`). AQU-2502: session
+   *  files hold the WAV box ticked, so their box is named first. */
+  undecodable: "this browser could not read the recording; untick Add session files, then Convert to WAV, to get it as it was saved, or try another browser",
   /** AQU-2488 (fourth review, Nov 10): in either timing. Following the
    *  source a line with no time has no place on the file's clock; following
    *  its recordings the lines laid end to end are the ones with times. */

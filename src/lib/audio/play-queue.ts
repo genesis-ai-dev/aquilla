@@ -1819,8 +1819,8 @@ function progUnseekSpare(): void {
  * own moment). Played and paused at once it makes no sound, and its own
  * `play` and `pause` are not the person's (`progPriming`).
  */
-function progPrimeOriginal(otherOnly = false): void {
-  for (const el of [otherOnly ? null : currentAudio, progSpare?.outTimer == null ? progSpare?.el : null]) {
+function progPrimeOriginal(): void {
+  for (const el of [currentAudio, progSpare?.outTimer == null ? progSpare?.el : null]) {
     if (!el || !el.paused || !el.src) continue
     const muted = el.muted
     el.muted = true
@@ -3868,11 +3868,11 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   pendingStartSeconds = atClipSec
   progWireSource(audio, cell, ctx, resolved)
   // (Stage 3 review, finding 2): the original's other player is made with it —
-  // the two of them for the whole run — and first played here, at Play's own
-  // moment (`progPrimeOriginal`); this one is played by its line's start.
+  // the two of them for the whole run — and both are first played here, at
+  // Play's own moment (`progPrimeOriginal`).
   if (timingMode === "audioFirst") {
     progMakeSpare(resolved.src, cell, ctx)
-    progPrimeOriginal(true)
+    progPrimeOriginal()
   }
   return "open"
 }
@@ -3898,8 +3898,8 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     const d = audio.duration
     const at = Number.isFinite(d) ? Math.max(0, Math.min(target, d)) : target
     // (Stage 3 fix review round): already there (a new player, at 0) — no
-    // seek, so nothing waits for one to land. (Where it is not known, it is.)
-    if (!(Math.abs(audio.currentTime - at) <= SAME_MOMENT_SEC)) audio.currentTime = at
+    // seek, so nothing waits for one to land.
+    if (Math.abs(audio.currentTime - at) > SAME_MOMENT_SEC) audio.currentTime = at
   }
   audio.ontimeupdate = () => {
     if (!playing()) return
@@ -4104,7 +4104,10 @@ async function progPlaySlot(
   // players, in place of three tolerances. Where this line's window follows
   // straight on from the one playing (`progPiecesRunOn`), the player playing
   // it runs straight on — it is playing this line's sound, where the clock
-  // is, however late the line change was noticed — and lands where it is.
+  // is, however late the line change was noticed — and lands where it is;
+  // (stage 3 fix review 2, finding 1) while it is within PLAYER_LATE_SEC of
+  // the clock (a player started late, not one that fell behind without saying
+  // so: that one is cued where the clock is, like any late original).
   // Otherwise the other player, sought to this window while the line before
   // played, takes over only for a line opened ON TIME, within the timer slack
   // (TIMER_SLACK_SEC: a timer this close to its moment is at it); a line
@@ -4117,12 +4120,13 @@ async function progPlaySlot(
   const before = progCurrentSlot()
   const runsOn = advancing && before != null && progPiecesRunOn(before, slot) &&
     currentAudio != null && !currentAudio.ended && currentAudio.error == null &&
-    sourceClipAudioForCell(cell)?.url === currentAttachmentUrl
+    sourceClipAudioForCell(cell)?.url === currentAttachmentUrl &&
+    (clockAtOpen == null || Math.abs(slot.sourceWindow!.start + (clockAtOpen - slot.startSec) - currentAudio.currentTime) <= PLAYER_LATE_SEC)
   const onTime = clockAtOpen == null || (clockAtOpen - slot.startSec) / (progress.rate || 1) <= TIMER_SLACK_SEC
   const spareTaken = !runsOn && advancing && onTime && progTakeSpare(slot)
   const seamlessSrc = spareTaken || runsOn
   // Running on, it lands where it is: the sound already heard past the seam.
-  const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) || 0 : 0
+  const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) : 0
 
   progIndex = index
   progStartEndStop() // idempotent; killed on finish/stop

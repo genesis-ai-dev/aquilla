@@ -177,6 +177,8 @@ class FakeAudio {
   static failLoad = new Set<string>()
   private unlocked = false
   static instances: FakeAudio[] = []
+  /** Every seek, in order. */
+  static seeks: { line: string; to: number }[] = []
   /** Every start, in order: which line, where on its clip, and when it was heard. */
   static starts: { line: string; pos: number; calledAt: number; heardAt: number; el: FakeAudio; endAt?: number }[] = []
   private pos = 0
@@ -187,6 +189,7 @@ class FakeAudio {
     return Math.min(this.duration, this.pos + Math.max(0, ctx.currentTime - this.movingAt) * this.playbackRate)
   }
   set currentTime(v: number) {
+    FakeAudio.seeks.push({ line: this.line, to: v })
     this.pos = v
     // (Review 2, Nov 9): a seek on the original that takes a while (a stream).
     if (seekDelaySec > 0 && this.line === "clip") this.seekingUntil = ctx.currentTime + seekDelaySec
@@ -406,6 +409,7 @@ beforeEach(() => {
   streams.asked = []
   said.tap = 0
   FakeAudio.instances = []
+  FakeAudio.seeks = []
   FakeAudio.starts = []
   StubSource.all = []
   StubGain.all = []
@@ -1360,6 +1364,46 @@ function expectOriginalTrails(originalAt: number | null, takeAt: number): void {
 /** When the original was heard from each of these clip seconds (its line's window start). */
 const originalHeardAt = (clipSec: number) =>
   FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - clipSec) < 0.002)?.heardAt ?? null
+
+// (Stage 3 fix review 2, finding 1): where the windows touch, the original's
+// player runs straight on into the next line — while it is within
+// PLAYER_LATE_SEC (0.3 s) of the clock. One that fell behind without saying so
+// (a quiet stall, no `waiting`) used to stay behind for the rest of the run.
+describe("the original running on through windows that touch is kept within 0.3 s of the clock (AQU-2501, stage 3 fix review 2)", () => {
+  const touching = (n: number) => Array.from({ length: n }, (_, i) => recLine(`r${i + 1}`, i * 2, i * 2 + 2, 2))
+  /** How far the playing original is behind the playhead (both on the recording's clock here). */
+  const behind = (): number => {
+    const el = FakeAudio.instances.find((a) => a.line === "clip" && !a.paused)!
+    return ctx.currentTime - zeroAt() - el.currentTime
+  }
+
+  for (const rate of [1, 1.5]) {
+    it(`in step at ${rate}×: one run of one player through every line, never sought`, async () => {
+      setQueueRate(rate)
+      const cells = touching(5)
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      await run(10 / rate + 0.3)
+      expect(FakeAudio.starts.filter((x) => x.line === "clip" && (x.endAt ?? Infinity) > x.heardAt)).toHaveLength(1)
+      expect(FakeAudio.seeks.filter((x) => x.line === "clip" && x.to > 0.001)).toEqual([])
+    })
+  }
+
+  it("one that falls 0.5 s behind without saying so is cued where the clock is at the next line, and is in step from there", async () => {
+    const cells = touching(5)
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3) // line 2, 1 s in
+    FakeAudio.instances.find((a) => a.line === "clip" && !a.paused)!.stall(0.5)
+    await run(0.5)
+    expect(behind()).toBeGreaterThan(0.5)
+    while ((getQueueState() as { cellId?: string }).cellId !== "r3") await run(0.01)
+    await run(0.5)
+    expect(behind()).toBeLessThanOrEqual(PLAYER_START_SEC + 0.01)
+    await run(4)
+    expect(behind()).toBeLessThanOrEqual(PLAYER_START_SEC + 0.01)
+  })
+})
 
 describe("the original's two players take turns: the one going out plays its own window out to its end (AQU-2501, stage 3; review, finding 8)", () => {
   it("at every line change where the original jumps, the player of the line before plays its window to its end — it started its start delay late — and stops there, never cut at the swap nor running on into the gap", async () => {

@@ -15,11 +15,57 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   uploadCellAudio,
   probeCellAudioPresent,
+  fetchCellAudio,
   MAX_AUDIO_OBJECT_BYTES,
 } from "./upload"
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+// AQU-2501 (browser pass, Nov 12): on a slow link the same take was asked for
+// three times at once — playback, the file's warmer and the waveform.
+describe("fetchCellAudio: one take downloaded once at a time, whoever asks", () => {
+  const args = { projectId: "p1", fileId: "f1", audioId: "a1", ext: "wav", getSyncToken: async () => "tok" }
+  /** A response whose body comes when `release` is called. */
+  function slowFetch() {
+    let release!: () => void
+    const signals: (AbortSignal | undefined)[] = []
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      signals.push((init as RequestInit | undefined)?.signal ?? undefined)
+      await new Promise<void>((r) => { release = r })
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 })
+    })
+    return { spy, signals, release: () => release() }
+  }
+
+  it("asked for twice at once: one request, and each asker gets its own copy of the bytes", async () => {
+    const f = slowFetch()
+    const a = fetchCellAudio(args)
+    const b = fetchCellAudio(args)
+    await new Promise((r) => setTimeout(r, 0))
+    f.release()
+    const [x, y] = await Promise.all([a, b])
+    expect(f.spy).toHaveBeenCalledTimes(1)
+    expect([...x]).toEqual([1, 2, 3])
+    expect(x).not.toBe(y)
+    expect(x.buffer).not.toBe(y.buffer)
+  })
+
+  it("one asker dropping its wait leaves the download for the other; when everyone has dropped it, it is dropped", async () => {
+    const f = slowFetch()
+    const first = new AbortController()
+    const a = fetchCellAudio({ ...args, signal: first.signal })
+    const second = new AbortController()
+    const b = fetchCellAudio({ ...args, signal: second.signal })
+    await new Promise((r) => setTimeout(r, 0))
+    first.abort()
+    await expect(a).rejects.toThrow("dropped")
+    expect(f.signals[0]!.aborted).toBe(false)
+    second.abort()
+    await expect(b).rejects.toThrow("dropped")
+    expect(f.signals[0]!.aborted).toBe(true)
+  })
 })
 
 describe("probeCellAudioPresent", () => {

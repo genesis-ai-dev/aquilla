@@ -272,9 +272,61 @@ export async function getCellAudioStreamUrl(args: FetchCellAudioArgs): Promise<s
   return `${audioEndpoint(projectId, fileId, audioId, ext)}?t=${encodeURIComponent(token)}`
 }
 
+/**
+ * AQU-2501 (browser pass, Nov 12): the whole downloads of each take now on
+ * their way. One take is downloaded once at a time, whoever asks — playback,
+ * the file's warmer, the waveform: on a slow link the same take was asked for
+ * three times at once, and arrived three times later than one download would.
+ * Each asker gets its own copy of the bytes (a decode may take its buffer),
+ * hears the bytes arriving, and can drop its own wait; the download itself is
+ * dropped only when everyone waiting for it has.
+ */
+const wholeOnTheWay = new Map<string, { bytes: Promise<Uint8Array>; waiting: number; onBytes: Set<() => void>; drop: AbortController }>()
+
 /** Fetch an uploaded audio blob back from sync-worker. Returns the raw
  *  bytes; the caller wraps them in a Blob for the <audio> element. */
 export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
+  const key = `${args.projectId}/${args.fileId}/${args.audioId}.${args.ext}`
+  let shared = wholeOnTheWay.get(key)
+  if (!shared) {
+    const drop = new AbortController()
+    const onBytes = new Set<() => void>()
+    const entry = {
+      bytes: fetchCellAudioOnce({ ...args, signal: drop.signal, onBytes: () => { for (const f of onBytes) f() } }),
+      waiting: 0,
+      onBytes,
+      drop,
+    }
+    void entry.bytes.then(() => {}, () => {}).finally(() => { if (wholeOnTheWay.get(key) === entry) wholeOnTheWay.delete(key) })
+    wholeOnTheWay.set(key, entry)
+    shared = entry
+  }
+  const s = shared
+  s.waiting++
+  if (args.onBytes) s.onBytes.add(args.onBytes)
+  try {
+    const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+      const signal = args.signal
+      if (signal?.aborted) {
+        reject(new DOMException("dropped", "AbortError"))
+        return
+      }
+      const onAbort = () => reject(new DOMException("dropped", "AbortError"))
+      signal?.addEventListener("abort", onAbort, { once: true })
+      s.bytes.then(resolve, reject).finally(() => signal?.removeEventListener("abort", onAbort))
+    })
+    return bytes.slice()
+  } finally {
+    s.waiting--
+    if (args.onBytes) s.onBytes.delete(args.onBytes)
+    if (s.waiting === 0 && wholeOnTheWay.get(key) === s) {
+      wholeOnTheWay.delete(key)
+      s.drop.abort()
+    }
+  }
+}
+
+async function fetchCellAudioOnce(args: FetchCellAudioArgs): Promise<Uint8Array> {
   const { projectId, fileId, audioId, ext, getSyncToken, signal } = args
   const token = await getSyncToken(projectId, fileId)
   if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")

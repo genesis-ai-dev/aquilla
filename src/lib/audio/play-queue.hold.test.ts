@@ -839,6 +839,18 @@ describe("the patience is six seconds in which THAT thing made no progress (AQU-
     expect(ctx.currentTime - from).toBeLessThan(2 * HOLD_PATIENCE_MS / 1000 + 12 + 2)
   })
 
+  // (Browser pass, Nov 12, failure 6): a 66 s take on line 2 on a 1 Mbit/s
+  // link was left out while its first window was still arriving.
+  it("…and on line 2, after a short take on line 1: held while its header and first window arrive, never skipped", async () => {
+    net.rangeMs = 7000
+    const cells = [line("a", 2), wavLine("w", 66), line("c", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (sourcesOf("w").length === 0 && ctx.currentTime < 100 + 40) await run(0.05)
+    expect(said.skipped).toEqual([])
+    expect(sourcesOf("w")[0].started!.offset).toBe(0)
+  })
+
   it("a long take not on the device whose range reads each take longer than the patience, its bytes arriving all the while: held until it comes, never skipped", async () => {
     net.rangeMs = 7000
     const cells = [wavLine("w", 120)]

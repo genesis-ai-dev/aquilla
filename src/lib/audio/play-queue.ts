@@ -7777,7 +7777,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
   if (play) wakeMixer()
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
-    if (play) progPrimeOriginal() // (stage 3 review, finding 2): Play is a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): Play is a tap
     const start = progStartIndexFor(ctx.cells, fromIndex)
     if (start < 0) {
       // FORTIFY: exit through progFinish so the gate/interval/made-ready players die

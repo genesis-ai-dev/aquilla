@@ -34,6 +34,7 @@ import {
 import { __resetMemoryClipsForTests } from "./memory-clips"
 import { HOLD_PATIENCE_MS } from "./hold-rules"
 import { __resetMixerForTests } from "./mixer"
+import { __resetMicHoldForTests, setMicHeld } from "./mic-hold"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { audioCacheGet, audioCacheGetRange } from "./bytes-cache"
 import { decodeWavFixture, wavFixtureBytes, type FixtureBuffer } from "./__fixtures__/wav-recording"
@@ -455,6 +456,7 @@ afterEach(() => {
   __resetMemoryClipsForTests()
   __resetMixerForTests()
   resetOutputContextForTests()
+  __resetMicHoldForTests()
 })
 
 describe("each line's own take starts where the programme says, and the error never adds up (AQU-2501)", () => {
@@ -868,12 +870,22 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(heardAt("m1")! - pressed).toBeCloseTo(PLAYER_START_SEC / 1.5, 2)
   })
 
-  it("…and cued at 1×: no player is made for it (from memory at Play)", async () => {
+  // (Re-check review, finding 3): on a page with no audio context yet memory
+  // cannot say it holds the take (a cue's own decode ahead usually opens one
+  // first; nothing does while the microphone is held), and only the speed
+  // keeps a player from being made at the cue (the browser pass's item 2).
+  for (const context of ["an audio context open", "no audio context until Play"] as const) it(`…and cued at 1× with ${context}: no player is made for it (from memory at Play)`, async () => {
     FakeAudio.loadSec = 0.15
+    if (context === "no audio context until Play") {
+      resetOutputContextForTests()
+      __resetMixerForTests()
+      setMicHeld(true)
+    }
     startQueueAtTime(ctxFor(["m1", "m2"].map((id) => bookLine(id, 3))), 0, { play: false })
     await settle()
     await run(0.5)
     expect(FakeAudio.instances.filter((a) => a.madeFor === "m1")).toEqual([])
+    setMicHeld(false)
     await resumeQueue()
     await settle()
     await run(1)
@@ -1043,6 +1055,35 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(FakeAudio.seeks.filter((x) => x.line === "s3" && x.to > 0.001)).toEqual([])
     const late = ids.map((id) => heardAt(id)! - (pressed + placeOf(cells, id) / 2))
     for (const i of [3, 4, 5]) expect(Math.abs(late[i] - late[1])).toBeLessThanOrEqual(0.001)
+  })
+
+  // (Re-check review, finding 3): over an original with gaps the original's
+  // other player starts where its take is. At 2× a take's made-ready player
+  // noticed within the adopt slop is adopted as it is, from its start, so the
+  // original is too (not at the clock, 60 ms of heard time ahead of it). Past
+  // the slop the take would have to be sought — its line would hold — so the
+  // line opens at its start (finding 1), the take from its start and the
+  // original with it.
+  for (const lateMs of [60, 130]) it(`at 2×, over an original with gaps, line 3's change noticed ${lateMs} ms late: its original starts where its take is, the two together`, async () => {
+    FakeAudio.loadSec = 0.04
+    setQueueRate(2)
+    const windows = [0, 4, 8, 12, 16]
+    const cells = windows.map((w, i) => recLine(`g${i + 1}`, w, w + 3, 3))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (heardAt("g2") == null) await run(0.001)
+    while (!(ctx.currentTime >= heardAt("g2")! - PLAYER_START_SEC / 2 + 1.5 - 0.01)) await run(0.001)
+    ctx.currentTime += lateMs / 1000 + 0.01 // the page busy: line 3's change noticed late
+    for (const a of [...FakeAudio.instances]) a.pump()
+    for (const x of [...StubSource.all]) x.pump(ctx.currentTime)
+    await run(4)
+    const take = FakeAudio.starts.find((x) => x.line === "g3")!
+    const orig = FakeAudio.starts.find((x) => x.line === "clip" && x.pos >= 8 - 0.002 && x.pos < 11)!
+    // The take from its start…
+    expect(take.pos).toBeLessThan(0.002)
+    // …and the original at the take's place, both heard together.
+    expect(orig.pos - 8).toBeCloseTo(take.pos, 2)
+    expect(Math.abs(orig.heardAt - take.heardAt)).toBeLessThanOrEqual(0.003)
   })
 
   // (Stage 3 review, finding 10): with no audio clock at all (no Web Audio, or
@@ -2177,6 +2218,25 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     expect(h3).toHaveLength(1)
     expect(h3[0].started!.offset).toBeLessThan(0.002)
     expect(getQueueState().kind).toBe("idle")
+  })
+
+  // (Re-check review, finding 3): the freeze rule covers the other player as a
+  // line with no original: a line change noticed later than its piece of the
+  // original lasts (a take longer than its window) opens where the clock is,
+  // past that piece — so the other player, sought there, does not start, and
+  // nothing of the gap after it is heard.
+  it("a line change noticed later than its piece of the original lasts: its take on its sample, and the other player never starts", async () => {
+    startQueue(ctxFor([recLine("r1", 0, 2, 2), recLine("r2", 2.5, 2.7, 2), recLine("r3", 5, 7, 2)]), 0)
+    await settle()
+    await toLineOneEnd()
+    block(0.3) // line 2's change noticed about 0.28 s late; its piece is 0.2 s
+    await run(5)
+    expect(heardSourcesOf("r2")).toHaveLength(1)
+    expect(memStart("r2")).toEqual({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
+    expect(FakeAudio.starts.filter((x) => x.line === "clip" && x.pos > 2.5 - 0.002 && x.pos < 5 - 0.002)).toEqual([])
+    // Not even asked: its player is never sought past the start of its piece.
+    expect(FakeAudio.seeks.filter((x) => x.line === "clip" && x.to > 2.5 + 0.01 && x.to < 5 - 0.002)).toEqual([])
+    expect(memStart("r3")).toEqual({ when: expect.closeTo(zeroAt() + 4, 6), offset: 0 })
   })
 
   // (Stage 3 fix review, finding 4; browser pass, Nov 12): 400 and 600 ms (at

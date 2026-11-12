@@ -3130,7 +3130,7 @@ function progStartSides(gate: ProgGate): void {
   // nothing-left-to-play advance below and leave the transport "playing" in
   // silence with no clock to move it on.
   const srcAlive = currentAudio != null && currentAudio.error == null
-  let srcEl = gate.dueSource && srcAlive ? currentAudio : null
+  const srcEl = gate.dueSource && srcAlive ? currentAudio : null
   if (gate.dueSource && !srcAlive) gate.dueSource = false
   const cellNow = activeContext?.cells.find((c) => c.id === gate.cellId)
   const ownTake = cellNow ? progTargetFor(cellNow) : null
@@ -3166,14 +3166,12 @@ function progStartSides(gate: ProgGate): void {
   // is — not at its window's start, however late the change was noticed, so
   // it trails its take by its start delay only. It is never waited for, so
   // nothing holds. A line opened within the timer slack is on time: it is left
-  // where it was sought. Its window gone by on the clock, it does not start.
+  // where it was sought. (A window gone by on the clock is not due at all: the
+  // freeze rule opened the line past it — re-check review, finding 3.)
   if (gate.spare && srcEl && startingSrc && slot.sourceWindow) {
     const heardSec = dubEl && dubEntry ? progSecOfClip(dubEntry, dubEl.currentTime) : progClockSec()
     const place = slot.sourceWindow.start + Math.max(0, (heardSec ?? slot.startSec) - slot.startSec)
-    if (place >= slot.sourceWindow.end - SAME_MOMENT_SEC) {
-      srcEl = null
-      gate.dueSource = false
-    } else if ((place - srcEl.currentTime) / (progress.rate || 1) > TIMER_SLACK_SEC) srcEl.currentTime = place
+    if ((place - srcEl.currentTime) / (progress.rate || 1) > TIMER_SLACK_SEC) srcEl.currentTime = Math.min(place, slot.sourceWindow.end)
   }
   // MOVING ON (stage 3 review, finding 4): a line whose own take was left out
   // is decided now, once (`progLineKeepsTime`) — so a mute afterwards, of the

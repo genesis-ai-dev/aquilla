@@ -56,6 +56,7 @@ import {
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { advanceQueueAudioClock, heardQueueSources, queueAudioNow, queueSources, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { EDGE_FADE_SEC } from "./mixer"
 
 withQueueAudioContext({
   decode: (bytes) => {
@@ -225,6 +226,9 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     const [first] = heardQueueSources("b2x")
     pauseQueue()
     await settle()
+    // (Stage 3 review, finding 7): past the pause's fade on the stand-in's
+    // clock, whatever this machine's speed.
+    advanceQueueAudioClock(2 * EDGE_FADE_SEC)
     expect(soundingNow(first)).toBe(false)
     await run(2) // the clock runs on while paused: nothing starts
     expect(heardQueueSources("b2x")).toHaveLength(1)

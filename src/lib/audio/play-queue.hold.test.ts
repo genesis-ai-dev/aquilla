@@ -726,6 +726,29 @@ describe("a download that fails at once is asked for again only when its own lin
     }
   })
 
+  // (Stage 3 review, finding 6): it used to ask for nothing — "loading" for
+  // the whole patience with nothing out, then the take left out.
+  it("Play after a Pause during the hold for it counts as its line opening: asked for again, once — the network back, it plays", async () => {
+    net.failAlways.add("b")
+    const cells = [line("a"), line("b"), line("c")]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (cell() !== "b") await run(0.01)
+    await run(1)
+    expect(kind()).toBe("loading")
+    pauseQueue()
+    await run(3)
+    net.failAlways.delete("b") // the Wi-Fi back
+    const before = asked("b")
+    void resumeQueue()
+    await settle()
+    await run(0.3)
+    expect(asked("b")).toBe(before + 1)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b" })
+    expect(sourcesOf("b").map((s) => s.started!.offset)).toEqual([0])
+    expect(said.skipped).toEqual([])
+  })
+
   it("…and after a jump it is asked for again (once): a seek back onto its line", async () => {
     net.failAlways.add("b")
     const cells = [line("a"), line("b"), line("c")]

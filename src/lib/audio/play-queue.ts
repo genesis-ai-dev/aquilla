@@ -7999,6 +7999,12 @@ export async function resumeQueue(): Promise<void> {
       const gate = progGate
       gate.wantPlay = true
       progGateWaits(gate)
+      // (Stage 3 review, finding 6): Play into a hold counts as its line
+      // opening: what it waits for is asked for afresh — one whose read
+      // failed (the Wi-Fi back), again, once.
+      const ctx = activeContext
+      if (ctx && gate.memoryTake) decodeAhead(gate.memoryTake.plan, gate.memoryTake.cell, ctx, programme?.byCellId.get(gate.cellId)?.startSec, true)
+      for (const n of [...gate.needs]) n.want?.(true)
       progGateRecheck(gate)
       return
     }

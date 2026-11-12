@@ -2642,6 +2642,10 @@ interface ProgGate {
    *  never waited for: it is put where the line is heard from as it starts
    *  (`progStartSides`). */
   spare?: true
+  /** (Review of da4da3102): its patience was counted again from the network
+   *  coming back — once per hold, so a connection that flaps cannot hold it
+   *  for ever. */
+  patienceFromOnline?: true
 }
 
 let progGate: ProgGate | null = null
@@ -5872,19 +5876,32 @@ function progGateAskAfresh(gate: ProgGate): void {
  * so. The failed reads are forgotten, as at a Stop or a jump (one rule: "a
  * failed read is asked again when its line opens, or after a jump or Stop, or
  * once the network is back"), and a line on hold now is asked for again at
- * once, its patience counted from now. One ask: the event comes once.
+ * once. One ask per event. (Review of da4da3102): its patience is counted
+ * from the first time the network came back during that hold, and not again:
+ * with a connection that flaps (an `online` every 2 s, the server still
+ * failing) the line stayed on "loading" for ever. A hold ends at most the
+ * patience after the network first came back.
  */
 function progBackOnline(): void {
   failedUrls.clear()
   forgetTakeFailures()
   const gate = progGate
   if (timingMode !== "audioFirst" || !gate || !gate.wantPlay) return
-  if (gate.timer != null) clearTimeout(gate.timer)
-  gate.since = performance.now()
-  gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS)
+  if (!gate.patienceFromOnline) {
+    gate.patienceFromOnline = true
+    if (gate.timer != null) clearTimeout(gate.timer)
+    gate.since = performance.now()
+    gate.timer = setTimeout(() => progGateTimeout(gate), HOLD_PATIENCE_MS)
+  }
   progGateAskAfresh(gate)
 }
-;(globalThis as { addEventListener?: (type: string, fn: () => void) => void }).addEventListener?.("online", progBackOnline)
+{
+  // One listener for the page's life — the one a hot reload made before is let go.
+  const page = globalThis as { addEventListener?: (type: string, fn: () => void) => void; removeEventListener?: (type: string, fn: () => void) => void; __aqQueueOnline?: () => void }
+  if (page.__aqQueueOnline) page.removeEventListener?.("online", page.__aqQueueOnline)
+  page.__aqQueueOnline = progBackOnline
+  page.addEventListener?.("online", progBackOnline)
+}
 
 function abortFetches(): void {
   // (Stage 3 review round): the one place a jump, a Stop or a new file

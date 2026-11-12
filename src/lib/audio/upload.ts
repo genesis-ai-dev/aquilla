@@ -335,8 +335,14 @@ const wholeFailed = new Map<string, unknown>()
 export function forgetTakeFailures(): void {
   wholeFailed.clear()
 }
-// (This module is also built where there is no window: the page's own global.)
-;(globalThis as { addEventListener?: (type: string, fn: () => void) => void }).addEventListener?.("online", forgetTakeFailures)
+// (This module is also built where there is no window: the page's own global.
+// One listener for the page's life — the one a hot reload made before is let go.)
+{
+  const page = globalThis as { addEventListener?: (type: string, fn: () => void) => void; removeEventListener?: (type: string, fn: () => void) => void; __aqTakesOnline?: () => void }
+  if (page.__aqTakesOnline) page.removeEventListener?.("online", page.__aqTakesOnline)
+  page.__aqTakesOnline = forgetTakeFailures
+  page.addEventListener?.("online", forgetTakeFailures)
+}
 
 /** No access token for a take's file: nothing was asked of the store, so it is not remembered as its failure. */
 class NoAudioToken extends Error {

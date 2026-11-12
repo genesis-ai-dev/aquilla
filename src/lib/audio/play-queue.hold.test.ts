@@ -974,6 +974,47 @@ describe("takes are fetched a minute ahead, in the order they are needed, two at
     expect(said.skipped).toEqual(["line 1"])
   })
 
+  // (Review of da4da3102): a connection that flaps — an `online` every 2 s,
+  // the server still failing — held the line on "loading" for ever: each event
+  // counted the patience again. It is counted from the first one only.
+  it("the network coming back every 2 s with the server still failing: line 1 is asked again each time, and left out the patience after the first", async () => {
+    net.failAlways.add("a")
+    startQueue(ctxFor(["a", "b"].map((id) => line(id))), 0)
+    await settle()
+    await run(1)
+    const asked = net.log.filter((l) => l.line === "a").length
+    // Events at 1, 3 and 5 s; the patience from the first runs out at 7 s.
+    for (const wait of [2, 2, 1.8]) {
+      globalThis.dispatchEvent(new Event("online"))
+      await settle()
+      await run(wait)
+      expect(said.skipped).toEqual([])
+    }
+    await run(0.4)
+    expect(said.skipped).toEqual(["line 1"])
+    expect(net.log.filter((l) => l.line === "a").length).toBe(asked + 3) // one ask per event
+  })
+
+  // (Review of da4da3102, note): the failed reads forgotten when the network
+  // comes back are those of the later lines too: fetched ahead again in time.
+  it("a later line's download fails while fetched ahead, then the network comes back: it is fetched ahead again, before its line, which does not hold", async () => {
+    net.perTakeMs = 300
+    net.failOnce.add("c")
+    startQueue(ctxFor(["a", "b", "c", "d"].map((id) => line(id))), 0)
+    await settle()
+    await run(1)
+    expect(net.remembered.has("c")).toBe(true)
+    globalThis.dispatchEvent(new Event("online"))
+    await settle()
+    const kinds = new Set<string>()
+    let t = 0
+    while (kind() !== "idle" && t++ < 200) { await run(0.05); kinds.add(kind()) }
+    expect(kinds.has("loading")).toBe(false)
+    const c = sourcesOf("c")
+    expect(c.map((s) => s.started!.offset)).toEqual([0])
+    expect(c[0].started!.when - sourcesOf("b")[0].endsAt).toBeLessThan(0.02)
+  })
+
   // (Re-check review, finding 2): one rule for both memories of a failure —
   // asked again when its line opens, or after a jump or Stop.
   it("a take whose download failed ahead, then Stop and Play: it is fetched ahead again, and its line does not hold", async () => {

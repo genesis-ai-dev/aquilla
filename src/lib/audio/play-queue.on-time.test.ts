@@ -1968,10 +1968,37 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
   // line the long task behind its take, and was cut short at its end. By the
   // freeze rule as written, line 2's original is cued where the clock is, and
   // the line holds for it a moment like any line, its take with it.
-  // (Stage 3 fix review, finding 4): at 100 ms (inside the old 120 ms margin,
-  // where the other player was still taken) and at 600 ms (where the player
-  // of line 1 had played through the gap into line 2's window and ran on).
-  for (const taskSec of [0.1, 0.4, 0.6]) it(`…under an original with gaps, a ${taskSec * 1000} ms task: line 2's take from its start on its sample, and its original where the clock is — in step with its take, not the long task behind it`, async () => {
+  // (Browser pass, Nov 12, failure 1): real timers often notice a line change
+  // more than 12 ms late; then the playing player was sought to the clock and
+  // everything held for the seek — the take just starting cut out, and every
+  // line after came later. Within the adopt slop the other player is taken.
+  it("over an original with gaps, every line change noticed 40 ms late: nothing holds — every take one sound, on its sample — and the other player plays each line's original from its start", async () => {
+    const windows = [0, 2.5, 5, 7.5, 10, 12.5]
+    const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    for (let i = 1; i < windows.length; i++) {
+      while (!(ctx.currentTime >= zeroAt() + 2 * i - 0.01)) await run(0.001)
+      block(0.05) // the page busy: the line change is noticed 40 ms late
+    }
+    await run(3)
+    const z = zeroAt()
+    for (const [i, w] of windows.entries()) {
+      const id = `r${i + 1}`
+      expect(heardSourcesOf(id)).toHaveLength(1)
+      expect(memStart(id)).toEqual({ when: expect.closeTo(z + 2 * i, 6), offset: 0 })
+      // Its original from its window's start, at most the line change's lateness and a start delay after its take.
+      const clip = FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - w) < 0.002)!
+      expect(clip.heardAt - (z + 2 * i)).toBeLessThanOrEqual(0.05 + PLAYER_START_SEC + 0.005)
+    }
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  // (Stage 3 fix review, finding 4; browser pass, Nov 12): past the adopt
+  // slop (400 and 600 ms; at 600 the player of line 1 had played through the
+  // gap into line 2's window and ran on). Within it (100 ms) the other player
+  // is taken: the test above.
+  for (const taskSec of [0.4, 0.6]) it(`…under an original with gaps, a ${taskSec * 1000} ms task: line 2's take from its start on its sample, and its original where the clock is — in step with its take, not the long task behind it`, async () => {
     startQueue(ctxFor([recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5, 2), recLine("r3", 5, 7, 2)]), 0)
     await settle()
     await toLineOneEnd()

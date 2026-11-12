@@ -4109,12 +4109,15 @@ async function progPlaySlot(
   // the clock (a player started late, not one that fell behind without saying
   // so: that one is cued where the clock is, like any late original).
   // Otherwise the other player, sought to this window while the line before
-  // played, takes over only for a line opened ON TIME, within the timer slack
-  // (TIMER_SLACK_SEC: a timer this close to its moment is at it); a line
-  // opened later (a long task) has its original cued where the clock is, by
-  // the freeze rule below, like any late line — taken as it was, it stayed
-  // that late behind its take for the whole line. A skip, a seek or a resume
-  // always cues.
+  // played, takes over for a line opened within the slop any made-ready player
+  // is adopted by as it is (ADOPT_SEEK_SLOP_SEC, 0.12 s) — (browser pass, Nov
+  // 12) real timers notice a line change more than the 12 ms timer slack late
+  // often enough that cueing the playing player then held the run for its seek
+  // at most line changes, cutting into the take just starting. Taken that
+  // late, the original trails its take by the lateness plus its start delay:
+  // at worst 0.12 s more than at a line noticed on time. A line opened later
+  // (a long task) has its original cued where the clock is, by the freeze rule
+  // below, like any late line. A skip, a seek or a resume always cues.
   const clockAtOpen = seamless ? progClockSec() : null
   const advancing = seamless && autoplay && atProgrammeSec == null
   const before = progCurrentSlot()
@@ -4122,7 +4125,7 @@ async function progPlaySlot(
     currentAudio != null && !currentAudio.ended && currentAudio.error == null &&
     sourceClipAudioForCell(cell)?.url === currentAttachmentUrl &&
     (clockAtOpen == null || Math.abs(slot.sourceWindow!.start + (clockAtOpen - slot.startSec) - currentAudio.currentTime) <= PLAYER_LATE_SEC)
-  const onTime = clockAtOpen == null || (clockAtOpen - slot.startSec) / (progress.rate || 1) <= TIMER_SLACK_SEC
+  const onTime = clockAtOpen == null || clockAtOpen - slot.startSec <= ADOPT_SEEK_SLOP_SEC
   const spareTaken = !runsOn && advancing && onTime && progTakeSpare(slot)
   const seamlessSrc = spareTaken || runsOn
   // Running on, it lands where it is: the sound already heard past the seam.

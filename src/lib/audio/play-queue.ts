@@ -6,7 +6,7 @@
 
 import { useMemo, useSyncExternalStore } from "react"
 import type { CellData } from "@/hooks/useCells"
-import { fetchCellAudio, fetchCellAudioRange, getCellAudioStreamUrl, parseFrontierAudioUrl, audioIdSeededWith, probeCellAudioPresent, WholeFileAnswer } from "./upload"
+import { fetchCellAudio, fetchCellAudioRange, forgetTakeFailures, getCellAudioStreamUrl, parseFrontierAudioUrl, audioIdSeededWith, probeCellAudioPresent, WholeFileAnswer } from "./upload"
 import { activeTargetForCell, resolveTargetAudio, resolveTargetPieces, sourceClipAudioForCell, type TargetAudioRef } from "./track-audio"
 import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
@@ -5825,7 +5825,9 @@ const missingUrls = new Set<string>()
  * by fetching ahead, nor on every beat while a hold waits for it, which sent
  * hundreds of requests a second at a server that was failing. Not read by
  * `memoryHolds`: the take is still memory's, waited for, and given up on by
- * the hold's one patience.
+ * the hold's one patience. (Re-check review, finding 2): the downloads' own
+ * memory of a failure, for the warmer, the waveform and fetching ahead
+ * (upload.ts), is forgotten at the same moments.
  */
 const failedUrls = new Set<string>()
 
@@ -5853,6 +5855,7 @@ function abortFetches(): void {
   fetchRun = new AbortController()
   missingUrls.clear() // (finding 1): asked again from the new place
   failedUrls.clear()
+  forgetTakeFailures() // (re-check review, finding 2): the downloads' own memory of failures, with playback's
   freshAsks.clear()
   onDeviceUrls.clear()
   // Those still waiting their turn resolve to nothing (their run is over).

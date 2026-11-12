@@ -298,7 +298,11 @@ export async function getCellAudioStreamUrl(args: FetchCellAudioArgs): Promise<s
  * (D): a download that failed is the failure for those who ask after it in
  * the background (`orLastFailure`: the warmer, the waveform, playback fetching
  * ahead) — as a download that came is shared — until someone asks afresh (a
- * line opening, an export) and it comes.
+ * line opening, an export) and it comes. (Re-check review, finding 2): and
+ * forgotten when playback forgets its own failed reads — at every Stop and
+ * jump (`forgetTakeFailures`) — and when the browser is back online: one rule,
+ * "a failed read is asked again when its line opens, or after a jump or
+ * Stop". No access token is not a failed download: it is never remembered.
  */
 interface WholeWaiter {
   resolve: (bytes: Uint8Array) => void
@@ -323,6 +327,18 @@ interface WholeDownload {
 }
 const wholeOnTheWay = new Map<string, WholeDownload>()
 const wholeFailed = new Map<string, unknown>()
+
+/** Forget every remembered failed download: a Stop, a jump, or the network back. */
+export function forgetTakeFailures(): void {
+  wholeFailed.clear()
+}
+// (This module is also built where there is no window: the page's own global.)
+;(globalThis as { addEventListener?: (type: string, fn: () => void) => void }).addEventListener?.("online", forgetTakeFailures)
+
+/** No access token for a take's file: nothing was asked of the store, so it is not remembered as its failure. */
+class NoAudioToken extends Error {
+  constructor() { super("audio fetch: no sync token (not signed in or no project access)") }
+}
 
 /** @internal — forget every download on its way and every failure (tests). */
 export function __resetTakeDownloadsForTests(): void {
@@ -360,7 +376,7 @@ export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
         waiters.forEach((w, i) => w.resolve(each[i]))
       },
       (e) => {
-        if (!made.drop.signal.aborted) wholeFailed.set(key, e)
+        if (!made.drop.signal.aborted && !(e instanceof NoAudioToken)) wholeFailed.set(key, e)
         for (const w of done()) w.reject(e)
       },
     )
@@ -439,7 +455,7 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
     if (d.drop.signal.aborted) throw new DOMException("dropped", "AbortError")
     if (d.buf && told != null && d.got >= told) return d.got === d.buf.length ? d.buf : d.buf.slice(0, d.got)
     const token = await getSyncToken(projectId, fileId)
-    if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
+    if (!token) throw new NoAudioToken()
     if (d.aside > 0) continue
     const request = new AbortController()
     const onDrop = () => request.abort()

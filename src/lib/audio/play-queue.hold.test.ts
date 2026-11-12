@@ -59,6 +59,12 @@ const net = vi.hoisted(() => ({
   failOnce: new Set<string>(),
   /** Takes whose every download fails at once (a server error, an outage), by line. */
   failAlways: new Set<string>(),
+  /** (Re-check review, findings 2 and 3): the downloads' memory of a failure, as
+   *  upload.ts keeps it: a background ask (`orLastFailure`) gets it with no request,
+   *  until it is forgotten (`forgetTakeFailures`) or a fresh ask comes. */
+  remembered: new Set<string>(),
+  /** Each ask of a take's download, by line: whether it took the last failure as its answer. */
+  asks: [] as { line: string; orLastFailure: boolean }[],
   /** Every download aborted, by line, in order. */
   aborted: [] as string[],
   /** Long WAV recordings read a range at a time, by line: their length in seconds. */
@@ -80,8 +86,11 @@ vi.mock("./upload", async (importOriginal) => {
   const { wavFixtureBytes } = await import("./__fixtures__/wav-recording")
   return {
     ...real,
-    fetchCellAudio: vi.fn(async (args: { audioId: string; signal?: AbortSignal; onBytes?: () => void }) => {
+    forgetTakeFailures: vi.fn(() => net.remembered.clear()),
+    fetchCellAudio: vi.fn(async (args: { audioId: string; signal?: AbortSignal; onBytes?: () => void; orLastFailure?: boolean }) => {
       const line = lineOf(args.audioId + ".")
+      net.asks.push({ line, orLastFailure: Boolean(args.orLastFailure) })
+      if (args.orLastFailure && net.remembered.has(line)) throw new Error("audio fetch failed (503): try again")
       const entry = { line, landedAt: null as number | null }
       net.log.push(entry)
       net.out++
@@ -94,8 +103,10 @@ vi.mock("./upload", async (importOriginal) => {
       }
       if (net.failOnce.delete(line) || net.failAlways.has(line)) {
         net.out--
+        net.remembered.add(line)
         throw new Error("audio fetch failed (503): try again")
       }
+      net.remembered.delete(line)
       const now = performance.now()
       const held = net.never.has(line)
       const done = held ? Infinity : Math.max(net.freeAt, now) + net.perTakeMs
@@ -392,6 +403,8 @@ beforeEach(() => {
   net.waiting.clear()
   net.missing.clear()
   net.failOnce.clear()
+  net.remembered.clear()
+  net.asks = []
   net.failAlways.clear()
   net.aborted = []
   device.keeps = false
@@ -908,6 +921,47 @@ describe("takes are fetched a minute ahead, in the order they are needed, two at
     const held = await heldAhead()
     expect(held).toBeGreaterThan(0)
     expect(held).toBeLessThanOrEqual(memoryBytesFree())
+  })
+
+  // (Re-check review, finding 3): the one link between the downloads' memory
+  // of a failure and playback. A take whose download failed while fetched
+  // ahead is asked for afresh as its line opens — not answered by that
+  // failure — and plays; fetching ahead takes the failure as its answer.
+  it("a take whose download failed while fetched ahead: its line opening asks afresh, and it plays", async () => {
+    net.perTakeMs = 100
+    net.failOnce.add("b")
+    startQueue(ctxFor(["a", "b", "c"].map((id) => line(id))), 0)
+    await settle()
+    while (kind() !== "idle" && ctx.currentTime - 100 < 20) await run(0.05)
+    const asksB = net.asks.filter((x) => x.line === "b")
+    expect(asksB[0].orLastFailure).toBe(true) // fetched ahead
+    expect(asksB.some((x) => !x.orLastFailure)).toBe(true) // its line, afresh
+    expect(sourcesOf("b").map((s) => s.started!.offset)).toEqual([0])
+    expect(said.skipped).toEqual([])
+  })
+
+  // (Re-check review, finding 2): one rule for both memories of a failure —
+  // asked again when its line opens, or after a jump or Stop.
+  it("a take whose download failed ahead, then Stop and Play: it is fetched ahead again, and its line does not hold", async () => {
+    net.perTakeMs = 300
+    net.failOnce.add("c")
+    const cells = ["a", "b", "c", "d"].map((id) => line(id))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(0.5)
+    expect(net.remembered.has("c")).toBe(true)
+    stopQueue()
+    await settle()
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    const kinds = new Set<string>()
+    let t = 0
+    while (kind() !== "idle" && t++ < 400) { await run(0.05); kinds.add(kind()) }
+    // Once Play's own first take is in, nothing holds: line 3 was in memory by its moment.
+    const c = sourcesOf("c")
+    expect(c.map((s) => s.started!.offset)).toEqual([0])
+    expect(c[0].started!.when - sourcesOf("b")[0].endsAt).toBeLessThan(0.02)
+    expect(said.skipped).toEqual([])
   })
 
   it("the two download slots are always the soonest-due takes' (stage 2 fix review, finding 6): a take asked for again as its line opens takes a slot from a later one that hangs, and plays", async () => {

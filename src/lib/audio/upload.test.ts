@@ -17,6 +17,7 @@ import {
   probeCellAudioPresent,
   fetchCellAudio,
   fetchCellAudioRange,
+  forgetTakeFailures,
   __resetTakeDownloadsForTests,
   MAX_AUDIO_OBJECT_BYTES,
 } from "./upload"
@@ -280,6 +281,28 @@ describe("a download that failed is the answer for those who ask after it in the
     expect(spy).toHaveBeenCalledTimes(2)
     expect([...await fetchCellAudio({ ...args, orLastFailure: true })]).toEqual([1, 2, 3])
     expect(spy).toHaveBeenCalledTimes(3)
+  })
+
+  // (Re-check review, finding 2): forgotten when playback forgets its own
+  // failed reads — every Stop and jump — and when the browser is back online.
+  for (const how of ["a Stop or a jump", "the browser back online"] as const) it(`forgotten at ${how}: the next background ask asks the store again`, async () => {
+    const spy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("down", { status: 503 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([4, 5]), { status: 200, headers: { "Content-Length": "2" } }))
+    await expect(fetchCellAudio(args)).rejects.toThrow("503")
+    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("503")
+    if (how === "a Stop or a jump") forgetTakeFailures()
+    else globalThis.dispatchEvent(new Event("online"))
+    expect([...await fetchCellAudio({ ...args, orLastFailure: true })]).toEqual([4, 5])
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  it("no access token is not a failed download: a background ask with one asks the store", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array([6]), { status: 200, headers: { "Content-Length": "1" } }))
+    await expect(fetchCellAudio({ ...args, getSyncToken: async () => null })).rejects.toThrow("no sync token")
+    expect(spy).not.toHaveBeenCalled()
+    expect([...await fetchCellAudio({ ...args, orLastFailure: true })]).toEqual([6])
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 
   it("a wait dropped is not a failure", async () => {

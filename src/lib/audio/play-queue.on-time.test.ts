@@ -1819,19 +1819,22 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
   // line the long task behind its take, and was cut short at its end. By the
   // freeze rule as written, line 2's original is cued where the clock is, and
   // the line holds for it a moment like any line, its take with it.
-  it("…under an original with gaps: line 2's take from its start on its sample, and its original where the clock is — in step with its take, not the long task behind it", async () => {
+  // (Stage 3 fix review, finding 4): at 100 ms (inside the old 120 ms margin,
+  // where the other player was still taken) and at 600 ms (where the player
+  // of line 1 had played through the gap into line 2's window and ran on).
+  for (const taskSec of [0.1, 0.4, 0.6]) it(`…under an original with gaps, a ${taskSec * 1000} ms task: line 2's take from its start on its sample, and its original where the clock is — in step with its take, not the long task behind it`, async () => {
     startQueue(ctxFor([recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5, 2), recLine("r3", 5, 7, 2)]), 0)
     await settle()
     await toLineOneEnd()
-    block(0.4)
+    block(taskSec)
     await run(5)
     // The take, handed to the mixer ahead, came in on its sample.
     expect(sourcesOf("r2")[0].started).toMatchObject({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
     // Its original: not from its window's start, the long task late…
     const clip = FakeAudio.starts.filter((x) => x.line === "clip" && x.pos > 2.5 - 0.002 && x.pos < 4.5)
     expect(clip).toHaveLength(1)
-    expect(clip[0].pos - 2.5).toBeGreaterThan(0.3)
-    expect(clip[0].pos - 2.5).toBeLessThan(0.45)
+    expect(clip[0].pos - 2.5).toBeGreaterThan(taskSec - 0.05)
+    expect(clip[0].pos - 2.5).toBeLessThan(taskSec + 0.05)
     // …but where its line was, with its take from there (no more behind it
     // than any original: its player's start delay).
     const take = heardSourcesOf("r2").find((x) => Math.abs(x.started!.offset - (clip[0].pos - 2.5)) < 0.002)!

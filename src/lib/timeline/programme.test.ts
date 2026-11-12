@@ -260,7 +260,7 @@ describe("targetRatio — the honest replacement for the overflow warnings", () 
 
 describe("source-window contiguity (pre-merge round)", () => {
   it("adjacent tiled cells produce EXACTLY contiguous source windows — no rounding", () => {
-    // The seek-free boundary advance (planFreeSourceAdvance) relies on this:
+    // The seek-free boundary advance (play-queue's progPlaySlot) relies on this:
     // during continuous playback the source element ends verse N sitting
     // exactly where verse N+1's window begins, so no seek is ever needed.
     // buildProgramme must keep copying startTime/endTime verbatim.

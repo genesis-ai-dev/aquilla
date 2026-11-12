@@ -864,7 +864,6 @@ describe("audio-first fortify — plain content falls back to the dubbing path",
 // non-contiguous windows, and cold dub cueing. FakeAudio's seekLog is the
 // instrument: every engine write to currentTime is recorded.
 
-import { planFreeSourceAdvance, PROG_CONTIG_EPSILON_SEC } from "./play-queue"
 
 describe("audio-first seamless advance (no seeks in continuous playback)", () => {
   it("a source-clocked contiguous boundary touches the element NOT AT ALL", async () => {
@@ -962,10 +961,10 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
     const el = sourceEl()!
     const seeksBefore = el.seekLog.length
 
-    el.tick(5.02)
+    el.tick(5.01) // the line change noticed on time (within the timer slack)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-    // Playing on from 5.02 would sound the hole — the engine must seek to 6.
+    // Playing on from 5.01 would sound the hole — the engine must seek to 6.
     // (Review 2, Nov 9): on the original's other player, made ready there
     // while v1 played and started for v2; the one that played v1 stops.
     const next = sourceEl()!
@@ -974,35 +973,6 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
     expect(next.paused).toBe(false)
     expect(el.paused).toBe(true)
     void seeksBefore
-  })
-})
-
-describe("planFreeSourceAdvance (pure)", () => {
-  const win = { start: 6, end: 16 }
-  const el = (t: number, paused = false, ended = false) => ({ currentTime: t, paused, ended })
-
-  it("continue/wake at the boundary, with the overshoot as the landing offset", () => {
-    expect(planFreeSourceAdvance(win, "u", "u", el(6))).toEqual({ kind: "continue", intoSec: 0 })
-    expect(planFreeSourceAdvance(win, "u", "u", el(6.2))).toEqual({ kind: "continue", intoSec: expect.closeTo(0.2, 6) })
-    expect(planFreeSourceAdvance(win, "u", "u", el(6, true))).toEqual({ kind: "wake", intoSec: 0 })
-  })
-
-  it("cues on anything that makes playing-on wrong", () => {
-    expect(planFreeSourceAdvance(null, "u", "u", el(6))).toEqual({ kind: "cue" }) // no window
-    expect(planFreeSourceAdvance(win, null, "u", el(6))).toEqual({ kind: "cue" }) // no next url
-    expect(planFreeSourceAdvance(win, "u", null, el(6))).toEqual({ kind: "cue" }) // nothing open
-    expect(planFreeSourceAdvance(win, "u", "other", el(6))).toEqual({ kind: "cue" }) // clip change
-    expect(planFreeSourceAdvance(win, "u", "u", null)).toEqual({ kind: "cue" }) // no element
-    expect(planFreeSourceAdvance(win, "u", "u", el(6, false, true))).toEqual({ kind: "cue" }) // ended
-    expect(planFreeSourceAdvance(win, "u", "u", el(5.5))).toEqual({ kind: "cue" }) // behind (gap / early dub end)
-    expect(planFreeSourceAdvance(win, "u", "u", el(6 + PROG_CONTIG_EPSILON_SEC + 0.01))).toEqual({ kind: "cue" }) // runaway overshoot
-  })
-
-  it("tolerates sub-epsilon float noise on either side", () => {
-    const shy = planFreeSourceAdvance(win, "u", "u", el(5.96)) // −40ms: same boundary, not a gap
-    expect(shy.kind).toBe("continue")
-    expect(shy.kind === "continue" ? shy.intoSec : -1).toBe(0) // …but never a negative landing
-    expect(planFreeSourceAdvance(win, "u", "u", el(6 + PROG_CONTIG_EPSILON_SEC)).kind).toBe("continue")
   })
 })
 

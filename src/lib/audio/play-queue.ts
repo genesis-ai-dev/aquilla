@@ -1460,9 +1460,8 @@ function progFinish(): void {
  *
  * Pre-merge round: this is the ONE caller that passes `seamless` — an
  * automatic advance is the only situation where "play straight on without a
- * seek" can be correct, and planFreeSourceAdvance's position check keeps
- * every funneled-in case honest (early-ending dubs, gate-timeout parks,
- * gaps). Skips, seeks, resume re-entries and updateQueueCells all keep the
+ * seek" can be correct, and only for a line opened on time (progPlaySlot).
+ * Skips, seeks, resume re-entries and updateQueueCells all keep the
  * full cue path — a user's navigation always seeks.
  *
  * AQU-2501 (stage 3): every line ends on the programme's clock, so the next
@@ -2535,7 +2534,7 @@ function progInTail(): boolean {
 // never seeks — pause/unpause only. An automatic advance whose source element
 // already sits at the next verse's window start (contiguous windows into the
 // one imported file) leaves a playing element completely alone and bare-
-// play()s a parked one (planFreeSourceAdvance); the warm no-dub/made-ready
+// play()s a parked one (progPlaySlot); the warm no-dub/made-ready
 // boundary completes synchronously with no "loading" flash at all. Seeks
 // remain for explicit navigation, clip changes, gaps, and cold cueing of a
 // fresh dub element.
@@ -4096,40 +4095,30 @@ async function progPlaySlot(
     return
   }
 
-  // Pre-merge round: on an automatic advance, ask whether the source element
-  // is ALREADY exactly where this verse begins (contiguous windows into the
-  // one imported file — the common case). If so, it is never seeked and never
-  // re-cued: "continue" leaves a playing element completely alone, "wake"
-  // bare-play()s a parked one. The flag AND the position check must both
-  // hold — a skip pressed exactly at a boundary still seeks.
-  // AQU-2501 (review 2, Nov 9): …or the original's other player, sought to
-  // this line's piece, takes over: never cued here, from its line's start.
-  // (Stage 3 review, finding 3): …only for a line opened on time — within the
-  // slop any made-ready player is adopted as it is (ADOPT_SEEK_SLOP_SEC, as the
-  // next line's take on a player is). One opened later (a long task) is cued
-  // where the clock is, by the freeze rule below, like any late line: the other
-  // player, at its window's start, would play the whole line that late behind
-  // its take, and be cut short at its end.
+  // Pre-merge round: during continuous playback the original is never sought.
+  // (Stage 3 fix review, findings 4 and 11): one condition for each of its two
+  // players, in place of three tolerances. Where this line's window follows
+  // straight on from the one playing (`progPiecesRunOn`), the player playing
+  // it runs straight on — it is playing this line's sound, where the clock
+  // is, however late the line change was noticed — and lands where it is.
+  // Otherwise the other player, sought to this window while the line before
+  // played, takes over only for a line opened ON TIME, within the timer slack
+  // (TIMER_SLACK_SEC: a timer this close to its moment is at it); a line
+  // opened later (a long task) has its original cued where the clock is, by
+  // the freeze rule below, like any late line — taken as it was, it stayed
+  // that late behind its take for the whole line. A skip, a seek or a resume
+  // always cues.
   const clockAtOpen = seamless ? progClockSec() : null
-  const onTime = clockAtOpen == null || clockAtOpen - slot.startSec <= ADOPT_SEEK_SLOP_SEC
+  const advancing = seamless && autoplay && atProgrammeSec == null
   const before = progCurrentSlot()
-  const spareTaken = seamless && autoplay && atProgrammeSec == null && onTime && progTakeSpare(slot)
-  const srcPlan: FreeSourceAdvancePlan = spareTaken
-    ? (currentAudio!.paused ? { kind: "wake", intoSec: 0 } : { kind: "continue", intoSec: 0 })
-    : seamless && autoplay && atProgrammeSec == null
-      ? planFreeSourceAdvance(
-          slot.sourceWindow,
-          sourceClipAudioForCell(cell)?.url ?? null,
-          currentAttachmentUrl,
-          currentAudio,
-          // AQU-2501 (review, Nov 9), finding 3: on the programme's clock, a
-          // player a little behind runs straight on — (stage 3 review round)
-          // only into a window that touches the one it plays: behind a window
-          // after a gap it is playing the gap.
-          progClock && before && progPiecesRunOn(before, slot) ? PLAYER_LATE_SEC : undefined,
-        )
-      : { kind: "cue" }
-  const seamlessSrc = srcPlan.kind !== "cue"
+  const runsOn = advancing && before != null && progPiecesRunOn(before, slot) &&
+    currentAudio != null && !currentAudio.ended && currentAudio.error == null &&
+    sourceClipAudioForCell(cell)?.url === currentAttachmentUrl
+  const onTime = clockAtOpen == null || (clockAtOpen - slot.startSec) / (progress.rate || 1) <= TIMER_SLACK_SEC
+  const spareTaken = !runsOn && advancing && onTime && progTakeSpare(slot)
+  const seamlessSrc = spareTaken || runsOn
+  // Running on, it lands where it is: the sound already heard past the seam.
+  const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) : 0
 
   progIndex = index
   progStartEndStop() // idempotent; killed on finish/stop
@@ -4137,15 +4126,13 @@ async function progPlaySlot(
   // boundary) becomes the landing offset, so progress stays continuous and
   // monotonic across the seam — and it doubles as the dub's join offset.
   const opened = seamlessSrc
-    ? slot.startSec + Math.min(srcPlan.intoSec, Math.max(0, slot.slotLenSec - 0.001))
+    ? slot.startSec + Math.min(runOnSec, Math.max(0, slot.slotLenSec - 0.001))
     : Math.max(
         slot.startSec,
         Math.min(atProgrammeSec ?? slot.startSec, slot.startSec + slot.slotLenSec - 0.001),
       )
   // AQU-2501 (stage 3), the freeze rule: a line the clock reached a moment ago
-  // (a line change noticed late) opens where the clock is — or, where the
-  // original runs straight on into it, where the original is (its accepted
-  // overshoot, above; further on than that it is cued like any jump).
+  // (a line change noticed late) opens where the clock is.
   const clockNow = seamless && !seamlessSrc ? clockAtOpen : null
   const at = clockNow != null ? Math.max(opened, Math.min(clockNow, slot.startSec + slot.slotLenSec - 0.001)) : opened
   const into = at - slot.startSec
@@ -4669,70 +4656,6 @@ export function planAdvance(
     next = findNextPlayable(cells, next + 1)
   }
   return { kind: "stop" }
-}
-
-/** Free timing's seamless-advance tolerance: how far the source element may
- *  sit PAST the next verse's window start and still count as "already there".
- *  Overshoot is ≤60ms (the boundary poll) normally, up to one ~250ms
- *  timeupdate tick when the interval is starved — same bar and same rationale
- *  as REWIND_EPSILON_SEC. Note the accepted delta is audio ALREADY HEARD (the
- *  element played through the contiguous boundary), so a generous bound only
- *  mislabels which verse heard it. */
-export const PROG_CONTIG_EPSILON_SEC = REWIND_EPSILON_SEC
-
-export type FreeSourceAdvancePlan =
-  | { kind: "cue" }
-  | { kind: "continue"; intoSec: number }
-  | { kind: "wake"; intoSec: number }
-
-/**
- * Pre-merge round (Matthew's review): free timing was audibly jumpy at EVERY
- * verse boundary, because each automatic advance re-cued the source — an
- * unconditional seek (backward, by the boundary poll's overshoot, so the last
- * few tens of ms audibly REPLAYED) plus a pause/play cycle plus a fresh async
- * readiness gate, on an element that was already sitting exactly where the
- * next verse begins. Verse source windows are exactly contiguous by
- * construction (import tiles sections into an exhaustive partition), so
- * during continuous playback the engine never needs to seek at all.
- *
- * This classifies the SOURCE side of an AUTOMATIC advance by ELEMENT
- * POSITION, not window adjacency:
- *
- *   - "continue": the element is playing at the next window's start (plus
- *     accepted overshoot) — touch NOTHING; only bookkeeping moves.
- *   - "wake": the element is parked there (a dub-clocked verse quieted it at
- *     its window end) — bare play(), never a currentTime write.
- *   - "cue": everything else (no window/element/url, a different clip, the
- *     element ended, a gap, an early-ending dub that advanced before the
- *     source reached the boundary, or runaway overshoot under throttled
- *     timers) — today's full open/seek path, which is correct there.
- *
- * The position check is what makes every hostile case degrade safely: a plan
- * is only "continue"/"wake" when playing on from here is EXACTLY right.
- * Explicit navigation never reaches this planner (the seamless flag is passed
- * only by progAdvance), so a user's seek always seeks.
- */
-export function planFreeSourceAdvance(
-  nextSourceWindow: { start: number; end: number } | null,
-  nextSourceUrl: string | null,
-  currentUrl: string | null,
-  el: { currentTime: number; paused: boolean; ended: boolean } | null,
-  playingBehindOkSec = 0.05,
-): FreeSourceAdvancePlan {
-  if (!nextSourceWindow || !nextSourceUrl || !el || el.ended) return { kind: "cue" }
-  if (currentUrl == null || nextSourceUrl !== currentUrl) return { kind: "cue" }
-  const delta = el.currentTime - nextSourceWindow.start
-  // Behind the window start (early-ending dub advanced first, or a legacy
-  // gap-y import whose next window starts ahead): playing on from here would
-  // sound the WRONG verse — cue normally. AQU-2501 (review, Nov 9), finding
-  // 3: …except an original PLAYING up to that start a little behind the
-  // programme's clock (`playingBehindOkSec`: its player started late on a
-  // line the clock ended): it is the end of its own line it is playing, and
-  // it runs straight on into the next one, never seeked.
-  if (delta < -(el.paused ? 0.05 : Math.max(0.05, playingBehindOkSec))) return { kind: "cue" }
-  if (delta > PROG_CONTIG_EPSILON_SEC) return { kind: "cue" }
-  const intoSec = Math.max(0, delta)
-  return el.paused ? { kind: "wake", intoSec } : { kind: "continue", intoSec }
 }
 
 // ── Target overlay planner + executor (round 5) ─────────────────────────────

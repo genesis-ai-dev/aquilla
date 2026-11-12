@@ -915,6 +915,38 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "m3" })
   })
 
+  // (Stage 3 fix review, finding 5): a trim that put the line's end a few ms
+  // after the playhead — too close to give the take from memory its new end —
+  // left that take playing its old end, 54 ms over the next take's start.
+  for (const aheadMs of [2, 6, 9, 20]) {
+    it(`a trim that ends the playing line ${aheadMs} ms after the playhead: its take stops at its new end, and the next take comes in on its first sample`, async () => {
+      const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 2))
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      await run(3.0) // line 2, 1.0 s in, from memory
+      const zero = zeroAt()
+      const playhead = ctx.currentTime - zero
+      const endInto = playhead - 2 + aheadMs / 1000
+      const trimmed = cells.map((c) => c.id !== "m2" ? c : {
+        ...c,
+        attachments: { "audio-m2-1700000000-main.wav": { ...(c.attachments as Record<string, object>)["audio-m2-1700000000-main.wav"], trimEndMs: Math.round(endInto * 1000) } },
+      } as unknown as CellData)
+      updateQueueCells(trimmed)
+      await settle()
+      await run(1)
+      const newEnd = zero + 2 + Math.round(endInto * 1000) / 1000
+      // (Within the few ms the clock may be put back by, for the next take to
+      // be handed over on its first sample.)
+      for (const x of heardSourcesOf("m2")) {
+        const stopsAt = x.stoppedAt ?? x.started!.when + x.started!.duration
+        expect(stopsAt).toBeLessThanOrEqual(newEnd + 0.010)
+      }
+      expect(memStart("m3")!.offset).toBe(0)
+      expect(memStart("m3")!.when).toBeGreaterThanOrEqual(newEnd - 0.004)
+      expect(memStart("m3")!.when).toBeLessThanOrEqual(newEnd + 0.012)
+    })
+  }
+
   it("a take deleted while it plays goes at once, and the next line follows from there", async () => {
     const cells = ["m1", "m2", "m3"].map((id) => bookLine(id, 2))
     startQueue(ctxFor(cells), 0)

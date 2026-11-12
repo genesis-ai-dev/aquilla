@@ -3374,9 +3374,14 @@ function progRingOut(entry: OverlayEntry): void {
   entry.ringOut = true
   const el = entry.element
   const stop = entry.stopAtClipSec
-  // From memory it stops on its own trim-end sample; a player with no trim at its end.
-  if (!el || stop == null) return
-  const leftSec = (stop - el.currentTime) / (el.playbackRate || 1)
+  const memory = entry.memory
+  // From memory it stops on its own trim-end sample — (stage 3 fix review,
+  // finding 5) unless an edit moved that end too close to give it the new one
+  // (`progReflowClock`): then, as a player is, it is stopped at its new end.
+  // A player with no trim at its end plays out.
+  if (stop == null || (!el && (!memory || memory.plan.stopAtClipSec === stop))) return
+  const at = el ? el.currentTime : memory!.voice.positionSec()
+  const leftSec = (stop - at) / ((el ? el.playbackRate : progress.rate) || 1)
   if (leftSec <= SAME_MOMENT_SEC) {
     removeOverlayEntry(entry)
     return
@@ -8122,7 +8127,9 @@ export function updateQueueCells(cells: CellData[]): void {
     // (Review, Nov 9, finding 1): …and a line the edit ended is ended now —
     // its take stopped at its new end, the next one in on its first sample —
     // not at the next beat, while the old take sounds on past its trim.
-    if (endsNow && progIndex >= 0 && state.kind === "playing") progCheckBoundary()
+    // (Stage 3 fix review, finding 5): …and one whose end it brought close is
+    // looked at now too, so the timer is aimed at that end, not a beat after.
+    if (progIndex >= 0 && state.kind === "playing") progCheckBoundary()
     return
   }
   // FORTIFY (dubbing): the transport's identity is a raw index into a swapped

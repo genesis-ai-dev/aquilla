@@ -1061,7 +1061,7 @@ describe("takes that must stay on a player keep time too, and the clock survives
   // other player starts where its take is. At 2× a take's made-ready player
   // noticed within the adopt slop is adopted as it is, from its start, so the
   // original is too (not at the clock, 60 ms of heard time ahead of it). Past
-  // the slop the take would have to be sought — its line would hold — so the
+  // the slop the take would have to be sought — its line would wait — so the
   // line opens at its start (finding 1), the take from its start and the
   // original with it.
   for (const lateMs of [60, 130]) it(`at 2×, over an original with gaps, line 3's change noticed ${lateMs} ms late: its original starts where its take is, the two together`, async () => {

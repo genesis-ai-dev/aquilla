@@ -4395,7 +4395,10 @@ async function progPlaySlot(
  * AQU-2501 (re-check review, finding 1): can this line's own take start at
  * programme second `atSec` without waiting — handed to the mixer ahead for
  * its moment, in memory, or on its made-ready player that need not seek —
- * or is nothing of it due there? (False: the line holds for it.)
+ * or is nothing of it due there? (False: the line holds for it.) A player
+ * that must be sought there waits for its seek, so its line holds and opens
+ * at its start too: the run then carries on from that line's moment, every
+ * later line that much later, as after any hold.
  */
 function progOwnTakeReadyAt(slot: ProgrammeSlot, cell: CellData, atSec: number): boolean {
   const win = slot.targetWindow

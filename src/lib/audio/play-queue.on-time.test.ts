@@ -2088,7 +2088,7 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
   // line after came later. Within the adopt slop the other player is taken.
   // (Browser-fix review, finding 1): …started where the clock is, not at its
   // window's start, so it trails its take by its start delay only.
-  for (const lateMs of [40, 110]) it(`over an original with gaps, every line change noticed ${lateMs} ms late: nothing holds — every take one sound, on its sample — and the other player plays each line's original from where the clock is, its start delay behind its take`, async () => {
+  for (const lateMs of [40, 110, 240]) it(`over an original with gaps, every line change noticed ${lateMs} ms late: nothing holds — every take one sound, on its sample — and the other player plays each line's original from where the clock is, its start delay behind its take`, async () => {
     const windows = [0, 2.5, 5, 7.5, 10, 12.5]
     const cells = windows.map((w, i) => recLine(`r${i + 1}`, w, w + 2, 2))
     startQueue(ctxFor(cells), 0)
@@ -2116,27 +2116,33 @@ describe("review 2, finding 3: an ordinary hiccup never cuts a take's start or d
     expect(getQueueState().kind).toBe("idle")
   })
 
-  // (Stage 3 fix review, finding 4; browser pass, Nov 12): past the adopt
-  // slop (400 and 600 ms; at 600 the player of line 1 had played through the
-  // gap into line 2's window and ran on). Within it (100 ms) the other player
-  // is taken: the test above.
-  for (const taskSec of [0.4, 0.6]) it(`…under an original with gaps, a ${taskSec * 1000} ms task: line 2's take from its start on its sample, and its original where the clock is — in step with its take, not the long task behind it`, async () => {
+  // (Stage 3 fix review, finding 4; browser pass, Nov 12): 400 and 600 ms (at
+  // 600 the player of line 1 had played through the gap into line 2's window
+  // and ran on). (Browser re-check, Nov 12, A): past 0.12 s the playing player
+  // used to be cued where the clock is and waited for, cutting the take (236
+  // ms late in Chromium on a fresh page: a 112 ms cut, every line after 117
+  // ms late). Now the other player is taken at any lateness, from the clock.
+  for (const taskSec of [0.4, 0.6]) it(`…under an original with gaps, a ${taskSec * 1000} ms task: line 2's take one sound from its start on its sample — nothing holds — and its original from where the clock is, its start delay behind its take`, async () => {
     startQueue(ctxFor([recLine("r1", 0, 2, 2), recLine("r2", 2.5, 4.5, 2), recLine("r3", 5, 7, 2)]), 0)
     await settle()
     await toLineOneEnd()
     block(taskSec)
     await run(5)
-    // The take, handed to the mixer ahead, came in on its sample.
+    // The take, handed to the mixer ahead, came in on its sample — once.
+    expect(heardSourcesOf("r2")).toHaveLength(1)
     expect(sourcesOf("r2")[0].started).toMatchObject({ when: expect.closeTo(zeroAt() + 2, 6), offset: 0 })
     // Its original: not from its window's start, the long task late…
     const clip = FakeAudio.starts.filter((x) => x.line === "clip" && x.pos > 2.5 - 0.002 && x.pos < 4.5)
     expect(clip).toHaveLength(1)
     expect(clip[0].pos - 2.5).toBeGreaterThan(taskSec - 0.05)
     expect(clip[0].pos - 2.5).toBeLessThan(taskSec + 0.05)
-    // …but where its line was, with its take from there (no more behind it
-    // than any original: its player's start delay).
-    const take = heardSourcesOf("r2").find((x) => Math.abs(x.started!.offset - (clip[0].pos - 2.5)) < 0.002)!
-    expectOriginalTrails(clip[0].heardAt, take.started!.when)
+    // …but from where the clock was, so no more behind its take than any
+    // original: its player's start delay.
+    const behindSec = (clip[0].heardAt - (zeroAt() + 2)) - (clip[0].pos - 2.5)
+    expect(behindSec).toBeGreaterThanOrEqual(-0.002)
+    expect(behindSec).toBeLessThanOrEqual(PLAYER_START_SEC + 0.005)
+    // Line 3 on its sample: nothing was added.
+    expect(memStart("r3")).toEqual({ when: expect.closeTo(zeroAt() + 4, 6), offset: 0 })
     // Line 1's original stopped where line 2's was cued: never over line 2.
     const r1 = FakeAudio.starts.find((x) => x.line === "clip" && x.pos < 0.002)!
     expect(r1.endAt).toBeLessThanOrEqual(clip[0].calledAt)

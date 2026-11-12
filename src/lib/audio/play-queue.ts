@@ -2637,6 +2637,10 @@ interface ProgGate {
   /** AQU-2204: a pause left before the take is waited out once it opens —
    *  never while it holds (`progArmLead`). */
   lead?: true
+  /** AQU-2501: the original's other player was taken at this line change,
+   *  never waited for: it is put where the line is heard from as it starts
+   *  (`progStartSides`). */
+  spare?: true
 }
 
 let progGate: ProgGate | null = null
@@ -3125,7 +3129,7 @@ function progStartSides(gate: ProgGate): void {
   // nothing-left-to-play advance below and leave the transport "playing" in
   // silence with no clock to move it on.
   const srcAlive = currentAudio != null && currentAudio.error == null
-  const srcEl = gate.dueSource && srcAlive ? currentAudio : null
+  let srcEl = gate.dueSource && srcAlive ? currentAudio : null
   if (gate.dueSource && !srcAlive) gate.dueSource = false
   const cellNow = activeContext?.cells.find((c) => c.id === gate.cellId)
   const ownTake = cellNow ? progTargetFor(cellNow) : null
@@ -3153,6 +3157,22 @@ function progStartSides(gate: ProgGate): void {
   if (dubMem?.memory?.voice.paused && progOwnMemoryStart(dubMem, slot) === "over") {
     removeOverlayEntry(dubMem)
     dubMem = null
+  }
+  // (Browser-fix review, finding 1; browser re-check, A): the original's other
+  // player, taken at this line change, starts where the line is heard from —
+  // where its take is: on its player (one made ready, adopted as it is, from
+  // its start), or from memory on the clock, or with no take where the clock
+  // is — not at its window's start, however late the change was noticed, so
+  // it trails its take by its start delay only. It is never waited for, so
+  // nothing holds. A line opened within the timer slack is on time: it is left
+  // where it was sought. Its window gone by on the clock, it does not start.
+  if (gate.spare && srcEl && startingSrc && slot.sourceWindow) {
+    const heardSec = dubEl && dubEntry ? progSecOfClip(dubEntry, dubEl.currentTime) : progClockSec()
+    const place = slot.sourceWindow.start + Math.max(0, (heardSec ?? slot.startSec) - slot.startSec)
+    if (place >= slot.sourceWindow.end - SAME_MOMENT_SEC) {
+      srcEl = null
+      gate.dueSource = false
+    } else if ((place - srcEl.currentTime) / (progress.rate || 1) > TIMER_SLACK_SEC) srcEl.currentTime = place
   }
   // MOVING ON (stage 3 review, finding 4): a line whose own take was left out
   // is decided now, once (`progLineKeepsTime`) — so a mute afterwards, of the
@@ -4146,15 +4166,14 @@ async function progPlaySlot(
   // the clock (a player started late, not one that fell behind without saying
   // so: that one is cued where the clock is, like any late original).
   // Otherwise the other player, sought to this window while the line before
-  // played, takes over for a line opened within the slop any made-ready player
-  // is adopted by as it is (ADOPT_SEEK_SLOP_SEC, 0.12 s) — (browser pass, Nov
-  // 12) real timers notice a line change more than the 12 ms timer slack late
-  // often enough that cueing the playing player then held the run for its seek
-  // at most line changes, cutting into the take just starting. Taken that
-  // late, it starts where the clock is (below), its start delay behind its
-  // take, as on any line. A line opened later
-  // (a long task) has its original cued where the clock is, by the freeze rule
-  // below, like any late line. A skip, a seek or a resume always cues.
+  // played, takes over — (browser re-check, Nov 12, A) at every line change,
+  // however late it was noticed: it starts where the line is heard from
+  // (below), and is never waited for, so nothing holds; it comes in its start
+  // delay (and a seek on bytes it has) behind its take. (Real timers notice a
+  // line change late often enough — 236 ms on a fresh page — that cueing the
+  // playing player then held the run for its seek, cutting into the take just
+  // starting; it was done for lines more than 0.12 s late until now.) A skip,
+  // a seek or a resume always cues, and a hold waits for its seek.
   const clockAtOpen = seamless ? progClockSec() : null
   const advancing = seamless && autoplay && atProgrammeSec == null
   const before = progCurrentSlot()
@@ -4162,8 +4181,7 @@ async function progPlaySlot(
     currentAudio != null && !currentAudio.ended && currentAudio.error == null &&
     sourceClipAudioForCell(cell)?.url === currentAttachmentUrl &&
     (clockAtOpen == null || Math.abs(slot.sourceWindow!.start + (clockAtOpen - slot.startSec) - currentAudio.currentTime) <= PLAYER_LATE_SEC)
-  const onTime = clockAtOpen == null || (clockAtOpen - slot.startSec) / (progress.rate || 1) <= ADOPT_SEEK_SLOP_SEC
-  const spareTaken = !runsOn && advancing && onTime && progTakeSpare(slot)
+  const spareTaken = !runsOn && advancing && progTakeSpare(slot)
   const seamlessSrc = spareTaken || runsOn
   // Running on, it lands where it is: the sound already heard past the seam.
   const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) : 0
@@ -4180,8 +4198,12 @@ async function progPlaySlot(
         Math.min(atProgrammeSec ?? slot.startSec, slot.startSec + slot.slotLenSec - 0.001),
       )
   // AQU-2501 (stage 3), the freeze rule: a line the clock reached a moment ago
-  // (a line change noticed late) opens where the clock is.
-  const clockNow = seamless && !seamlessSrc ? clockAtOpen : null
+  // (a line change noticed late) opens where the clock is — (browser re-check,
+  // A) with the original's other player taken as with none; only an original
+  // running straight on lands where it is. A line opened within the timer
+  // slack is on time: it opens at its start.
+  const lateSec = clockAtOpen != null ? (clockAtOpen - slot.startSec) / (progress.rate || 1) : 0
+  const clockNow = seamless && !runsOn && lateSec > TIMER_SLACK_SEC ? clockAtOpen : null
   const at = clockNow != null ? Math.max(opened, Math.min(clockNow, slot.startSec + slot.slotLenSec - 0.001)) : opened
   const into = at - slot.startSec
   // AQU-2204: a pause someone left before the take. Until it is over the take
@@ -4322,6 +4344,7 @@ async function progPlaySlot(
     needs: [progClockNeed(slot.cellId), ...progLayerNeeds(at, ctx)].filter((n): n is HoldNeed => n != null),
     since: performance.now(),
     ...(leadAhead ? { lead: true as const } : {}),
+    ...(spareTaken ? { spare: true as const } : {}),
   }
   if (dubDue) gate.pending.add("target")
   // A seamless source is NOT pending — the element is already in position
@@ -4330,19 +4353,6 @@ async function progPlaySlot(
   if (sourceDue && !seamlessSrc) gate.pending.add("source")
   progGate = gate
 
-  // (Browser-fix review, finding 1): the other player, taken for a line noticed
-  // late, starts where the line is heard from — where the clock is, as its take
-  // from memory (handed over ahead, the one entry of this line's kept above)
-  // is — not at its window's start, the lateness behind its take for the
-  // whole line. It is never waited for, so nothing holds: it comes in its
-  // start delay later, in step. (A take on a player starts from its own start,
-  // as the original then does: the two together. A take not ready holds the
-  // line, and the hold puts both at its place, `progHoldAll`. A line opened
-  // within the timer slack is on time: its player is left where it was sought.)
-  if (spareTaken && clockAtOpen != null && (!dubDue || progMainEntry(slot.cellId)?.memory != null)) {
-    const lateSec = Math.min(clockAtOpen - slot.startSec, slot.sourceLenSec - 0.001)
-    if (lateSec > TIMER_SLACK_SEC) currentAudio!.currentTime = slot.sourceWindow!.start + lateSec
-  }
   if (dubDue && target) progCueTarget(slot, cell, target, intoTake, gate)
   for (const n of [...gate.needs]) n.want?.(true)
   if (sourceDue && slot.sourceWindow) {
@@ -4366,7 +4376,7 @@ async function progPlaySlot(
   progHoldAll(at, gate)
   // …and what comes after it is fetched meanwhile, so the next hold is rarer.
   progStockLayers(at)
-  progGateWaits(gate, seamless && clockAtOpen != null ? Math.max(0, (clockAtOpen - slot.startSec) / (progress.rate || 1)) : 0)
+  progGateWaits(gate, Math.max(0, lateSec))
 }
 
 /**

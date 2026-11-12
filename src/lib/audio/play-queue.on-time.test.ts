@@ -843,6 +843,38 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(heardAt("m4")! - heardAt("m3")!).toBeCloseTo(2, 2)
   })
 
+  // (Browser re-check, Nov 12, E2): at another speed the first sound came
+  // 194-317 ms after Play: line 1's player was made and loaded only then.
+  // Paused at a cue — the playhead come to rest, or the speed chosen there —
+  // its player is made ready, so Play only has to start it.
+  for (const how of ["cued at 1.5×", "cued at 1×, then 1.5× chosen"] as const) it(`at another speed, ${how}: Play starts line 1's take its start delay after the press — its player was loaded while paused`, async () => {
+    FakeAudio.loadSec = 0.15
+    if (how === "cued at 1.5×") setQueueRate(1.5)
+    startQueueAtTime(ctxFor(["m1", "m2"].map((id) => bookLine(id, 3))), 0, { play: false })
+    await settle()
+    if (how !== "cued at 1.5×") setQueueRate(1.5)
+    await run(0.5) // resting there
+    expect(FakeAudio.starts).toEqual([])
+    const pressed = ctx.currentTime
+    await resumeQueue()
+    await settle()
+    await run(1)
+    expect(heardAt("m1")! - pressed).toBeCloseTo(PLAYER_START_SEC / 1.5, 2)
+  })
+
+  it("…and cued at 1×: no player is made for it (from memory at Play)", async () => {
+    FakeAudio.loadSec = 0.15
+    startQueueAtTime(ctxFor(["m1", "m2"].map((id) => bookLine(id, 3))), 0, { play: false })
+    await settle()
+    await run(0.5)
+    expect(FakeAudio.instances.filter((a) => a.madeFor === "m1")).toEqual([])
+    await resumeQueue()
+    await settle()
+    await run(1)
+    expect(heardSourcesOf("m1")).toHaveLength(1)
+    expect(FakeAudio.starts.filter((x) => x.line === "m1")).toEqual([])
+  })
+
   // (Browser-fix review, note 5): a speed change is a change: back at 1×, the
   // take on a player from the other speed goes back to memory at its place —
   // also when the change comes just as its line opened and its player was

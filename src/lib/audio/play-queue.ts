@@ -927,6 +927,7 @@ export function setQueueRate(rate: number): void {
     memoryAhead = []
     for (const e of [...overlayPool]) if (e.memory) handMemoryToPlayer(e)
   } else progOwnTakeBackToMemory()
+  progPrepareCuedTake() // (browser re-check, E2): paused, the take Play opens
   aimTakeEdge()
 }
 
@@ -4277,6 +4278,7 @@ async function progPlaySlot(
     }
     setState({ kind: "paused", ...progStateCell() })
     progLayersSync(at)
+    progPrepareCuedTake()
     return
   }
   // A live start consumes any remembered cue-explicitness — this call's own
@@ -6914,8 +6916,36 @@ function progReadyFits(ready: ProgReady, slot: ProgrammeSlot, target: { audioId:
  */
 function progPrepareNextTake(): void {
   if (timingMode !== "audioFirst" || state.kind !== "playing" || progGate) return
+  progPrepareTake(progNextTake())
+}
+
+/**
+ * (Browser re-check, Nov 12, E2): the same rule for Play. Paused at a cue at
+ * another speed — the playhead come to rest, or the speed chosen — the take
+ * Play will open plays on a player, and its player is made ready now, at its
+ * place, so Play only has to start it. (Its first sound came 194-317 ms after
+ * Play: the player was made and loaded then.) At 1× the take is memory's and
+ * nothing is made: a player made at a cue was the first take after a reload
+ * played late on a player (browser pass, item 2).
+ */
+function progPrepareCuedTake(): void {
+  if (timingMode !== "audioFirst" || state.kind !== "paused" || progGate) return
+  const slot = progCurrentSlot()
+  const cell = slot ? activeContext?.cells.find((c) => c.id === slot.cellId) : undefined
+  const target = cell && slot?.targetWindow ? progTargetFor(cell) : null
+  // Paused in the middle of a run, its take has its player already (and the
+  // next line's may be made ready): nothing to do.
+  if (!slot || progMainEntry(slot.cellId)) return
+  if ((progress.rate || 1) === 1 || !cell || !target) {
+    progDropReady()
+    return
+  }
+  progPrepareTake({ slot, cell, target }, Math.max(0, progress.currentTime - slot.startSec - (slot.targetLeadSec ?? 0)))
+}
+
+/** Make the player of this line's own take ready, `intoTake` into it, when it plays on a player. */
+function progPrepareTake(next: { slot: ProgrammeSlot; cell: CellData; target: TargetAudioRef } | null, intoTake = 0): void {
   const ctx = activeContext
-  const next = progNextTake()
   const win = next?.slot.targetWindow
   // (Stage 3 fix review, finding 1): one whose load failed is a failed read
   // (`failedUrls`): not made again on every beat, but asked for again only
@@ -6974,7 +7004,7 @@ function progPrepareNextTake(): void {
       failedUrls.add(target.url)
       if (progReady === ready) progDropReady()
     }
-    const at = win.start
+    const at = Math.min(win.start + intoTake, win.end)
     if (at > 0) {
       el.onloadedmetadata = () => {
         const d = el.duration

@@ -4135,7 +4135,7 @@ async function progPlaySlot(
     currentAudio != null && !currentAudio.ended && currentAudio.error == null &&
     sourceClipAudioForCell(cell)?.url === currentAttachmentUrl &&
     (clockAtOpen == null || Math.abs(slot.sourceWindow!.start + (clockAtOpen - slot.startSec) - currentAudio.currentTime) <= PLAYER_LATE_SEC)
-  const onTime = clockAtOpen == null || clockAtOpen - slot.startSec <= ADOPT_SEEK_SLOP_SEC
+  const onTime = clockAtOpen == null || (clockAtOpen - slot.startSec) / (progress.rate || 1) <= ADOPT_SEEK_SLOP_SEC
   const spareTaken = !runsOn && advancing && onTime && progTakeSpare(slot)
   const seamlessSrc = spareTaken || runsOn
   // Running on, it lands where it is: the sound already heard past the seam.
@@ -6667,7 +6667,11 @@ function wireOverlayElement(
     // "loading" flip and a parked source per dubbed boundary. A genuinely
     // stale pre-seek (a re-flowed trim) is well past the bar and still seeks.
     audio.onloadedmetadata = null
-    if (Math.abs(audio.currentTime - startAtClipSec) > ADOPT_SEEK_SLOP_SEC) applySeek()
+    // (Browser pass, Nov 12): the slop is how far off it would be HEARD: at
+    // another speed a clip second is that much shorter (at 2× a line change
+    // noticed 74 ms late was 0.148 s of clip: sought, held, and every later
+    // line 110 ms later).
+    if (Math.abs(audio.currentTime - startAtClipSec) / (progress.rate || 1) > ADOPT_SEEK_SLOP_SEC) applySeek()
   } else if ("element" in media || startAtClipSec > 0.05) {
     // Join the clip at the offset. Safari rejects pre-metadata seeks (same
     // trick as the master's pendingStartSeconds). FORTIFY: an ADOPTED element

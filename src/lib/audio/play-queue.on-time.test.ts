@@ -917,6 +917,30 @@ describe("takes that must stay on a player keep time too, and the clock survives
     for (const id of ["f2", "f3"]) expect(streams.asked.filter((a) => a === `audio-${id}-1700000000-main`).length).toBeLessThanOrEqual(2)
   })
 
+  // (Browser pass, Nov 12, failure 4): in Chromium at 2× a line change noticed
+  // 74 ms late (0.148 s of the take's clip) had its made-ready player sought,
+  // the run held for the seek, and every later line was 110 ms later.
+  it("at 2×, a line change noticed 70 ms late: its take's player is adopted as it is — never sought, nothing holds — and the lines after it keep their moments", async () => {
+    FakeAudio.loadSec = 0.04
+    setQueueRate(2)
+    const ids = ["s1", "s2", "s3", "s4", "s5", "s6"]
+    const cells = ids.map((id) => bookLine(id, 3))
+    const pressed = ctx.currentTime
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (heardAt("s2") == null) await run(0.001)
+    while (!(ctx.currentTime >= heardAt("s2")! - PLAYER_START_SEC / 2 + 1.5 - 0.01)) await run(0.001)
+    // The page busy: the audio clock and the players run on, no timer fires;
+    // line 3's start is noticed 70 ms late.
+    ctx.currentTime += 0.08
+    for (const a of [...FakeAudio.instances]) a.pump()
+    for (const x of [...StubSource.all]) x.pump(ctx.currentTime)
+    await run(6)
+    expect(FakeAudio.seeks.filter((x) => x.line === "s3" && x.to > 0.001)).toEqual([])
+    const late = ids.map((id) => heardAt(id)! - (pressed + placeOf(cells, id) / 2))
+    for (const i of [3, 4, 5]) expect(Math.abs(late[i] - late[1])).toBeLessThanOrEqual(0.001)
+  })
+
   // (Stage 3 review, finding 10): with no audio clock at all (no Web Audio, or
   // the microphone held before one was opened) every take is on a player and
   // the takes clock their lines, as before AQU-2501 — so each line still waits

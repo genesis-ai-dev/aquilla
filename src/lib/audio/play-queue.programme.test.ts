@@ -581,10 +581,7 @@ describe("audio-first readiness gate", () => {
     expect(getQueueState()).toMatchObject({ cellId: "v2" })
   })
 
-  // AQU-2501 (stage 3 review, finding 5): a muted track is not played — its
-  // take holds nothing and gets no player; unmuted (a change), it is due where
-  // the run is, and the line holds for it like any line while its player loads.
-  it("a MUTED dub is not played and holds nothing; unmuted, it comes in where its line is, the line holding for its player", async () => {
+  it("a MUTED dub still gates the start — positional unmute depends on it", async () => {
     const { setQueueAudibility } = await import("./play-queue")
     setQueueAudibility({ source: true, target: false })
     try {
@@ -596,19 +593,13 @@ describe("audio-first readiness gate", () => {
       sourceEl()!.tick(3)
       await settle()
       await lineChangeWait()
-      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-      expect(dubEl("v2")).toBeUndefined()
-      sourceEl()!.tick(4)
-      setQueueAudibility({ source: true, target: true })
-      await settle()
-      await lineChangeWait()
+      // Muted or not, the verse waits for its dub so both start aligned.
       expect(getQueueState().kind).toBe("loading")
       dubEl("v2")!.makeReady()
       await settle()
-      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-      expect(dubEl("v2")!.muted).toBe(false)
+      expect(getQueueState().kind).toBe("playing")
+      expect(dubEl("v2")!.muted).toBe(true)
       expect(dubEl("v2")!.paused).toBe(false)
-      expect(dubEl("v2")!.seekLog.at(-1)).toBeGreaterThan(0.9) // joined about 1 s in
     } finally {
       setQueueAudibility({ source: true, target: true })
     }

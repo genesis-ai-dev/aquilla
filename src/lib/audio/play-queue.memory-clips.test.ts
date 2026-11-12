@@ -324,20 +324,14 @@ describe("short clips play from memory (AQU-2471)", () => {
     expect(again.started?.offset).toBeCloseTo(0.55, 3)
   })
 
-  // AQU-2501 (stage 3 review, finding 5): a muted track is not played.
-  it("its track's mute lets it go; unmuted, it comes back from memory where the film is", async () => {
+  it("its track's mute silences it without letting it go", async () => {
     await film([line("a", 10, 20, 4)])
     tickExternalDubs(10.05)
     await settle()
     setQueueAudibility({ source: true, target: false })
-    expect(pool()).toEqual([])
-    tickExternalDubs(10.5)
-    await settle()
-    expect(pool()).toEqual([])
-    setQueueAudibility({ source: true, target: true })
-    tickExternalDubs(10.8)
-    await settle()
-    expect(pool()).toMatchObject([{ cellId: "a", muted: false, memory: true }])
+    expect(pool()).toMatchObject([{ cellId: "a", muted: true, memory: true }])
+    // The take's gain is what goes to zero (the mixer's take gain).
+    expect(ctx.gains.some((g) => g.gain.value === 0)).toBe(true)
   })
 
   it("plays at its take's volume", async () => {

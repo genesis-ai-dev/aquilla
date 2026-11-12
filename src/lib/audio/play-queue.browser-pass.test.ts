@@ -620,7 +620,7 @@ describe("the main volume at 0 mutes a player straight to the output, so an iPad
     if (!awake) ctx.state = "suspended"
   }
 
-  it("a direct player is muted at 0 and heard again above it; its track muted, it is not played", async () => {
+  it("a direct player is muted at 0 and heard again above it, and its own track's mute is kept through both", async () => {
     // (Stage 2: a player only for a take memory cannot hold — a part of a
     // long webm; the page's context made, and asleep, before it is cued.)
     getOutputContext()
@@ -635,9 +635,14 @@ describe("the main volume at 0 mutes a player straight to the output, so an iPad
     setQueueVolume(0.6)
     expect(player.muted).toBe(false)
     expect(player.volume).toBeCloseTo(0.6, 6)
-    // (Stage 3 review, finding 5): the track muted, its take is not played.
+    // The track muted, then the main volume to 0 and the track back on: still silent.
     setQueueAudibility({ source: true, target: false })
-    expect(player.paused).toBe(true)
+    expect(player.muted).toBe(true)
+    setQueueVolume(0)
+    setQueueAudibility({ source: true, target: true })
+    expect(player.muted).toBe(true)
+    setQueueVolume(1)
+    expect(player.muted).toBe(false)
   })
 
   it("a player made while the main volume is at 0 starts muted; a streamed take, always direct, too", async () => {

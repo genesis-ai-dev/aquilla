@@ -21,6 +21,7 @@ import {
   seekQueueToTime,
   setExternalDubsPlaying,
   setQueueAudibility,
+  setQueueRate,
   setQueueLayerTrackSlots,
   setQueueTargetSlots,
   setQueueTimingMode,
@@ -376,6 +377,7 @@ function takeAt(id: string, t: number): number | null {
   }
   return null
 }
+const pool = () => getDubDebugSnapshot().pool
 const kind = () => getQueueState().kind
 const cell = () => (getQueueState() as { cellId?: string }).cellId
 
@@ -967,7 +969,9 @@ describe("after the one patience Play moves on past what did not come, and says 
     }
   })
 
-  it("…under a MUTED music bed (stage 2 fix review, finding 5; the recommended answer): nothing the person can hear is left in the line, so Play goes straight on to the next — the line is not crossed in silence", async () => {
+  // (Stage 3 fix review, finding 2): mute changes only what is heard — the
+  // muted bed carries the line exactly as an unmuted one does.
+  it("…under a MUTED music bed: mute changes only what is heard, so the bed carries the line on, in step, as an unmuted one does", async () => {
     net.never.add("b")
     const cells = [line("a", 3, { bedSec: 12 }), line("b", 3), line("c", 3)]
     setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
@@ -977,32 +981,37 @@ describe("after the one patience Play moves on past what did not come, and says 
     const heldFrom = ctx.currentTime
     while (cell() === "b" && ctx.currentTime - heldFrom < 30) await run(0.05)
     expect(said.skipped).toEqual(["line 2"])
+    // Line 2's own time, kept after the patience, then line 3.
     const c = sourcesOf("c").find((s) => s.started!.offset === 0)!.started!.when
-    expect(c - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+    expect(c - heldFrom).toBeGreaterThan(HOLD_PATIENCE_MS / 1000 + 2.5)
+    expect(sourcesOf("ax").length).toBeGreaterThan(0)
   })
 
-  // (Stage 3 review, finding 5: the muted rule — a muted track is not played.)
-  it("…and a take on a MUTED track that is not in memory by its moment holds nothing and is not played: the run plays on, and once it has landed and its track is unmuted it comes in where its place is", async () => {
+  // (Stage 3 fix review, finding 2): mute changes only what is heard — a take
+  // on a muted track is waited for, and plays in step, silently, exactly as an
+  // unmuted one; unmuted, it is heard at once.
+  it("…and a take on a MUTED track that is not in memory by its moment holds the line as an unmuted one does; once it lands it plays in step, silently, and unmuted it is heard at once — never started again", async () => {
     net.never.add("ax")
     const cells = [line("a", 3, { layerSec: 2 }), line("b", 3)]
     setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
     startQueue(ctxFor(cells), 0)
     await settle()
     await run(0.5)
-    expect(kind()).toBe("playing")
-    expect(sourcesOf("a").map((s) => s.started!.offset)).toEqual([0])
-    expect(sourcesOf("a")[0].stopsAt).toBeNull()
+    expect(kind()).not.toBe("idle")
+    expect(sourcesOf("a")).toEqual([]) // held for it, as for any take
     release("ax")
     await settle()
     await run(0.3)
-    expect(sourcesOf("ax")).toEqual([]) // in memory, and not played
-    setQueueAudibility({ source: true, target: true })
-    await settle()
-    await run(0.1)
     const ax = sourcesOf("ax")
     expect(ax).toHaveLength(1)
-    expect(ax[0].started!.offset).toBeCloseTo(takeAt("a", ax[0].started!.when)!, 6)
-    expect(sourcesOf("a")[0].stopsAt).toBeNull() // the line's take played on, untouched
+    expect(sourcesOf("a")[0].started!.when).toBeCloseTo(ax[0].started!.when, 6)
+    expect(pool().find((e) => e.cellId === "a" && e.slot === TRACK)?.muted).toBe(true)
+    setQueueAudibility({ source: true, target: true })
+    await settle()
+    expect(pool().find((e) => e.cellId === "a" && e.slot === TRACK)?.muted).toBe(false)
+    await run(0.3)
+    expect(sourcesOf("ax")).toEqual(ax) // the same sound, never stopped or started again
+    expect(ax[0].stopsAt).toBeNull()
     expect(said.skipped).toEqual([])
   })
 
@@ -1163,18 +1172,28 @@ describe("the original under lines that follow on is put back in step with its t
     expect(said.skipped).toEqual([])
   })
 
-  it("a line whose take is left out, with only a MUTED original under it (the recommended answer): Play goes straight on to the next line after the patience, not across it in silence", async () => {
-    setQueueAudibility({ source: false, target: true })
-    net.never.add("t1")
-    const cells = [under("t0", 0, 2), under("t1", 2, 6), under("t2", 6, 8)]
-    startQueue(ctxFor(cells), 0)
-    await settle()
-    while (cell() !== "t1") await run(0.01)
-    const heldFrom = ctx.currentTime
-    while (cell() === "t1" && ctx.currentTime - heldFrom < 30) await run(0.05)
-    expect(said.skipped).toEqual(["line 2"])
-    const t2 = sourcesOf("t2").find((x) => x.started!.offset === 0)!.started!.when
-    expect(t2 - heldFrom).toBeLessThan(HOLD_PATIENCE_MS / 1000 + 0.5)
+  // (Stage 3 fix review, finding 2): mute changes only what is heard — the
+  // muted original carries the line exactly as an unmuted one does.
+  it("a line whose take is left out, with only a MUTED original under it: the original carries the line, exactly as an unmuted one does — its time is kept, then the next line", async () => {
+    const carried = async (muted: boolean): Promise<number> => {
+      setQueueAudibility({ source: !muted, target: true })
+      net.never.add("t1")
+      said.skipped = []
+      StubSource.all = []
+      const cells = [under("t0", 0, 2), under("t1", 2, 6), under("t2", 6, 8)]
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      while (cell() !== "t1") await run(0.01)
+      const heldFrom = ctx.currentTime
+      while (cell() === "t1" && ctx.currentTime - heldFrom < 30) await run(0.05)
+      expect(said.skipped).toEqual(["line 2"])
+      const t2 = sourcesOf("t2").find((x) => x.started!.offset === 0)!.started!.when
+      stopQueue()
+      return Math.round((t2 - heldFrom) * 1000)
+    }
+    const muted = await carried(true)
+    expect(muted).toBe(await carried(false))
+    expect(muted).toBeGreaterThan(HOLD_PATIENCE_MS + 1500) // the line's time kept after the patience
   })
 
   // (Stage 3 review, finding 8): the guard that the original is not ready while
@@ -1268,21 +1287,30 @@ describe("a headphone or media-key Pause and Play are the person's Pause and Pla
     expect(handlers.get("pause")).toBeNull()
   })
 
-  // (Stage 2 review, finding 8; stage 3 review, the muted rule): a muted
-  // original is not played — no player is opened for it, nothing waits for
-  // it, and it cannot stall.
-  it("a muted original is not played: no player is opened for it, nothing waits for it, and the takes play on time", async () => {
-    setQueueAudibility({ source: false, target: true })
-    FakeAudio.stuck.add("f1")
-    startQueue(ctxFor([under("r1", 0, 2), under("r2", 2.5, 4.5)]), 0)
-    await settle()
-    await run(0.3)
-    expect(kind()).toBe("playing")
-    expect(sourcesOf("r1").map((x) => x.started!.offset)).toEqual([0])
-    expect(FakeAudio.runs.filter((x) => x.line === "f1")).toEqual([])
-    await run(2.5)
-    expect(sourcesOf("r1")[0].stopsAt).toBeNull()
-    expect(sourcesOf("r2").map((x) => x.started!.offset)).toEqual([0])
+  // (Stage 2 review, finding 8, reversed — stage 3 fix review, finding 2):
+  // mute changes only what is heard. A muted original is waited for, and
+  // plays in step with its takes, silently, exactly as an unmuted one.
+  it("a muted original is waited for and plays in step, silently, exactly as an unmuted one", async () => {
+    const positions = async (muted: boolean) => {
+      setQueueAudibility({ source: !muted, target: true })
+      FakeAudio.runs = []
+      StubSource.all = []
+      startQueue(ctxFor([under("r1", 0, 2), under("r2", 2.5, 4.5)]), 0)
+      await settle()
+      await run(5)
+      const out = {
+        takes: ["r1", "r2"].map((id) => Math.round((sourcesOf(id)[0].started!.when - sourcesOf("r1")[0].started!.when) * 1000)),
+        original: FakeAudio.runs.filter((x) => x.line === "f1").map((x) => [Math.round(x.pos * 1000), Math.round((x.heardAt - sourcesOf("r1")[0].started!.when) * 1000)]),
+        muted: FakeAudio.instances.filter((a) => a.line === "f1").map((a) => a.muted),
+      }
+      stopQueue()
+      return out
+    }
+    const muted = await positions(true)
+    const heard = await positions(false)
+    expect(muted.takes).toEqual(heard.takes)
+    expect(muted.original).toEqual(heard.original)
+    expect(muted.muted.every(Boolean)).toBe(true)
     expect(said.skipped).toEqual([])
   })
 
@@ -1414,14 +1442,19 @@ describe("following the source, the master holds — the source recording, or th
     expect(s3[0].started!.offset).toBeCloseTo(1, 1)
   })
 
-  it("…a take on a MUTED track that is not ready holds nothing: the recording plays on, and no player is made for it", async () => {
+  // (Stage 3 fix review, finding 2): mute changes only what is heard.
+  it("…a take on a MUTED track that is not ready holds the master as an unmuted one does, and plays in step, silently, once it lands", async () => {
     net.never.add("s2")
     setQueueAudibility({ source: true, target: false })
     startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6), section("s3", 6, 9)]), 0)
     await settle()
-    await run(4)
+    while (!master().paused && ctx.currentTime < 110) await run(0.01)
+    expect(master().currentTime).toBeLessThanOrEqual(3)
+    release("s2")
+    await settle()
+    await run(0.3)
     expect(master().paused).toBe(false)
-    expect(master().currentTime).toBeGreaterThan(3.5)
+    expect(sourcesOf("s2").map((s) => s.started!.offset)).toEqual([0])
     expect(FakeAudio.instances.filter((a) => a.line === "s2")).toEqual([])
     expect(said.skipped).toEqual([])
   })
@@ -1664,9 +1697,9 @@ function note(what: string, data: unknown): void {
 }
 void getDubDebugSnapshot
 
-// ── The muted rule (stage 3 review, findings 4, 5 and 14) ───────────────────
+// ── Mute changes only what is heard (stage 3 fix review, finding 2) ─────────
 
-describe("a muted track is not played, and a mute or an unmute is a change: what is due starts where the run is, and the playhead never moves (AQU-2501, stage 3 review)", () => {
+describe("mute changes only what is heard: a muted track is held for and kept in step as an unmuted one, an unmute is heard at once, and the playhead never moves (AQU-2501, stage 3 fix review, finding 2)", () => {
   const SOURCE = "audio-f1-1690000000-src.mp3"
   /** A line under the imported recording, its window [start, end), its take of `takeSec`. */
   const under = (id: string, start: number, end: number, takeSec = 2): CellData => {
@@ -1684,37 +1717,35 @@ describe("a muted track is not played, and a mute or an unmute is a change: what
   const MUTED_MAIN = { source: true, target: false }
   const ALL = { source: true, target: true }
 
-  // Finding 5a: the line's own take, muted and not in memory, used to be
-  // dropped from its line and never come in, even unmuted.
-  it("the line's own take on a muted track, not in memory by its moment: nothing waits for it; it lands, its track is unmuted, and it sounds from where its line is", async () => {
+  // Stage 3 review, finding 5a: such a take used to be dropped from its line
+  // and never come in, even unmuted.
+  it("the line's own take on a muted track, not in memory by its moment: the line holds for it as for any take; it lands and plays in step, silently; unmuted, it is heard at once — the same sound, never started again", async () => {
     net.never.add("c")
     const cells = [line("a", 3), line("b", 3), line("c", 3), line("d", 3)]
     setQueueAudibility(MUTED_MAIN)
     startQueue(ctxFor(cells), 0)
     await settle()
     while (cell() !== "c") await run(0.01)
-    const cAt = ctx.currentTime
     await run(1)
-    expect(kind()).toBe("playing") // never held for it
+    expect(kind()).toBe("loading") // held for, as for any take
     release("c")
     await settle()
     await run(0.5)
-    expect(sourcesOf("c")).toEqual([])
+    const c = sourcesOf("c")
+    expect(c.map((x) => x.started!.offset)).toEqual([0])
     setQueueAudibility(ALL)
     await settle()
-    await run(0.1)
-    const c = sourcesOf("c")
-    expect(c).toHaveLength(1)
-    expect(c[0].started!.offset).toBeCloseTo(c[0].started!.when - cAt, 1)
-    // Line 4 at its own moment, from its start: muting moved nothing.
+    expect(pool().find((e) => e.cellId === "c")?.muted).toBe(false)
+    await run(0.5)
+    expect(sourcesOf("c")).toEqual(c)
+    expect(c[0].stopsAt).toBeNull()
     while (cell() !== "d") await run(0.01)
     await run(0.1)
-    expect(sourcesOf("d")[0].started!.when - cAt).toBeCloseTo(3, 1)
+    expect(sourcesOf("d")[0].started!.when - c[0].started!.when).toBeCloseTo(3, 6)
     expect(said.skipped).toEqual([])
   })
 
-  // Finding 5b.
-  it("muting during a hold ends it when what is muted was all it waited for: the line keeps its time, in silence, and the run carries on", async () => {
+  it("muting during a hold changes nothing but what is heard: the hold goes on for what it waits for, and the line plays when it comes", async () => {
     net.never.add("b")
     const cells = [line("a", 3), line("b", 3), line("c", 3)]
     startQueue(ctxFor(cells), 0)
@@ -1724,18 +1755,18 @@ describe("a muted track is not played, and a mute or an unmute is a change: what
     expect(kind()).toBe("loading")
     setQueueAudibility(MUTED_MAIN)
     await settle()
-    await run(0.05)
-    expect(kind()).toBe("playing")
-    expect(cell()).toBe("b")
-    const heldEnd = ctx.currentTime
-    while (cell() === "b" && ctx.currentTime - heldEnd < 5) await run(0.01)
-    expect(cell()).toBe("c")
-    expect(ctx.currentTime - heldEnd).toBeGreaterThan(2.5) // line 2's time, kept
+    await run(1)
+    expect(kind()).toBe("loading")
+    release("b")
+    await settle()
+    await run(0.1)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b" })
+    expect(sourcesOf("b").map((x) => x.started!.offset)).toEqual([0])
     expect(said.skipped).toEqual([])
   })
 
-  // Finding 4: muting the original that carries a line whose take was left
-  // out used to move the playhead to the next line.
+  // Stage 3 review, finding 4: muting the original that carries a line whose
+  // take was left out used to move the playhead to the next line.
   it("muting the original that carries a line whose take was left out moves nothing: the line keeps the time decided when its take was left out", async () => {
     net.never.add("t1")
     const cells = [under("t0", 0, 2), under("t1", 2, 5), under("t2", 5, 7)]
@@ -1764,22 +1795,80 @@ describe("a muted track is not played, and a mute or an unmute is a change: what
     expect(sourcesOf("t2")[0].started!.offset).toBe(0)
   })
 
-  // Finding 14: a muted original that stalled stayed behind when unmuted.
-  it("a muted original is not played, so it cannot fall behind: unmuted mid-line it comes in where its line is, in step with its take", async () => {
+  // Stage 3 review, finding 14; stage 3 fix review, finding 2: unmuting the
+  // original used to stop the take for the original's seek.
+  it("a muted original plays in step, silently: unmuted mid-line it is heard at once — no seek, no new start, and the take never paused", async () => {
     setQueueAudibility({ source: false, target: true })
     const cells = [under("t0", 0, 3, 3), under("t1", 3, 6, 3)]
     startQueue(ctxFor(cells), 0)
     await settle()
     await run(1)
-    expect(FakeAudio.runs.filter((x) => x.line === "f1")).toEqual([])
+    // (The original's second player, primed at Play, played nothing.)
+    const heardRuns = () => FakeAudio.runs.filter((x) => x.line === "f1" && (x.endAt == null || x.endAt > x.heardAt))
+    const runs = heardRuns()
+    expect(runs).toHaveLength(1)
+    const seeks = FakeAudio.seeks
     setQueueAudibility(ALL)
     await settle()
+    expect(FakeAudio.instances.find((a) => a.line === "f1" && !a.paused)?.muted).toBe(false)
     await run(0.5)
-    const run1 = FakeAudio.runs.filter((x) => x.line === "f1").at(-1)!
-    // Where the take is when the original is heard, the original is too
-    // (within the accepted tenth: its player's start).
-    expect(Math.abs(run1.pos - takeAt("t0", run1.heardAt)!)).toBeLessThanOrEqual(0.1)
-    expect(run1.pos).toBeGreaterThan(0.9)
+    expect(heardRuns()).toEqual(runs)
+    expect(FakeAudio.seeks).toBe(seeks)
+    expect(sourcesOf("t0")).toHaveLength(1)
+    expect(sourcesOf("t0")[0].stopsAt).toBeNull()
     expect(said.skipped).toEqual([])
   })
+
+  // …and at another speed, and following the source: the unmuted take is the
+  // player (or the sound from memory) that was playing all along.
+  it("at 1.5×, the main track unmuted mid-line: its take's player, playing all along, is heard at once — nothing else stops", async () => {
+    setQueueRate(1.5)
+    setQueueAudibility(MUTED_MAIN)
+    const cells = [under("t0", 0, 3, 3), under("t1", 3, 6, 3)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(1)
+    const take = FakeAudio.instances.find((a) => a.line === "t0" && !a.paused)!
+    expect(take.muted).toBe(true)
+    const before = FakeAudio.runs.length
+    setQueueAudibility(ALL)
+    await settle()
+    expect(take.muted).toBe(false)
+    await run(0.5)
+    expect(take.paused).toBe(false)
+    expect(FakeAudio.runs.slice(before)).toEqual([]) // nothing paused or started again
+    expect(kind()).toBe("playing")
+  })
+
+  for (const rate of [1, 1.5]) {
+    it(`following the source at ${rate}×, the main track unmuted mid-take: the take, playing all along in step with the recording, is heard at once`, async () => {
+      setQueueTimingMode("dubbing")
+      setQueueRate(rate)
+      setQueueAudibility(MUTED_MAIN)
+      const SRC = "audio-f1-1690000000-src.mp3"
+      const section = (id: string, start: number, end: number): CellData => {
+        lengths.set(id, 2)
+        const takeId = `audio-${id}-1700000000-main.wav`
+        return {
+          id, fileId: "f1", original: "", translated: "", medium: "media", startTime: start, endTime: end, selectedAudioId: takeId,
+          attachments: { [takeId]: { type: "audio", url: `frontier-audio://${takeId}`, durationMs: 2000 }, [SRC]: { type: "audio", url: `frontier-audio://${SRC}` } },
+        } as unknown as CellData
+      }
+      startQueue(ctxFor([section("s1", 0, 3), section("s2", 3, 6)]), 0)
+      await settle()
+      await run(0.8)
+      const entry = pool().find((e) => e.cellId === "s1")!
+      expect(entry.muted).toBe(true)
+      const sources = sourcesOf("s1").length
+      const players = FakeAudio.instances.filter((a) => a.line === "s1").length
+      const runs = FakeAudio.runs.length
+      setQueueAudibility(ALL)
+      await settle()
+      expect(pool().find((e) => e.cellId === "s1")!.muted).toBe(false)
+      await run(0.3)
+      expect(sourcesOf("s1").length).toBe(sources)
+      expect(FakeAudio.instances.filter((a) => a.line === "s1").length).toBe(players)
+      expect(FakeAudio.runs.slice(runs).filter((x) => x.line === "s1")).toEqual([])
+    })
+  }
 })

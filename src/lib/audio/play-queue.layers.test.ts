@@ -201,22 +201,14 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     expect(layer[0].started!.offset).toBeCloseTo(2.5, 1)
   })
 
-  // AQU-2501 (stage 3 review, finding 5): a muted track is not played.
-  it("its own track's mute lets it go, and the line's take plays on; unmuted, it comes back at its place", async () => {
+  it("is silenced by its own track's mute, and the line's take is not", async () => {
     startQueueAtTime(ctxFor(book()), 3)
     await opened("b2")
     await run(0.1)
     setQueueAudibility({ source: true, target: true, bySlot: { [TRACK]: false } })
-    let pool = getDubDebugSnapshot().pool
-    expect(pool.find((e) => e.slot === TRACK)).toBeUndefined()
+    const pool = getDubDebugSnapshot().pool
+    expect(pool.find((e) => e.slot === TRACK)?.muted).toBe(true)
     expect(pool.find((e) => e.cellId === "b2" && e.slot === "recording")?.muted).toBe(false)
-    await run(0.2)
-    setQueueAudibility({ source: true, target: true })
-    await settle()
-    await run(0.05)
-    pool = getDubDebugSnapshot().pool
-    expect(pool.find((e) => e.slot === TRACK)?.muted).toBe(false)
-    expect(heardQueueSources("b2x").at(-1)!.started!.offset).toBeGreaterThan(0.25)
   })
 
   it("pauses and resumes with the transport, from where it was", async () => {

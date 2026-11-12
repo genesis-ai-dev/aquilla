@@ -1338,6 +1338,25 @@ describe("the original's two players are first played inside the Play tap, and k
     expect(said.tap).toBe(0)
   })
 
+  // (Stage 3 fix review, finding 3): under the strictest reading of Safari's
+  // rule — a tap counts only for its own task, nothing it sets going — every
+  // Play used to re-enter the line and play the original from its `seeked`,
+  // outside the tap: refused again, 58 presses in 30 s and nothing heard.
+  it("a tap that counts only for its own task: one Play after the first refusal gets the original going — both its players are first played in that tap — and every line is heard", async () => {
+    const cells = scene()
+    const tapNow = (fn: () => unknown) => { FakeAudio.inTap = true; void fn(); FakeAudio.inTap = false }
+    tapNow(() => startQueue(ctxFor(cells), 0))
+    await settle()
+    await run(0.5)
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "r1" })
+    expect(said.tap).toBe(1)
+    tapNow(() => resumeQueue())
+    await run(placeOf(cells, "r8") + 2.5)
+    for (const w of windows) expect(originalHeardAt(w)).not.toBeNull()
+    expect(said.tap).toBe(1)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
   it("a start the browser refuses (Play pressed outside a tap) is not swallowed: the run pauses there and says Play carries on — and Play, a tap, plays every line's original from there", async () => {
     const cells = scene()
     startQueue(ctxFor(cells), 0)

@@ -1799,7 +1799,7 @@ function progDropSpare(): void {
 }
 
 /** A jump (a seek, Next, Previous, a click): the other player is KEPT — it was
- *  made, and first played, inside a tap (`progPrimeSpare`), which a new one
+ *  made, and first played, inside a tap (`progPrimeOriginal`), which a new one
  *  would not be — and waits to be sought to the window the run needs next. */
 function progUnseekSpare(): void {
   const spare = progSpare
@@ -1811,23 +1811,32 @@ function progUnseekSpare(): void {
 }
 
 /**
- * (Stage 3 review, finding 2; rule [o]): the original's other player is first
- * played INSIDE a tap, as the first one is: a browser that lets a player start
- * only from a tap (Safari) refuses one first started from a timer. So it is
- * made with the first (`progOpenSource`, Play's own moment) and played and
- * paused once there, muted; and again at every tap (Play, a click, Next,
- * Previous), in case it is new since. Played and paused at once it makes no
- * sound, and its events are not the run's (it is not the one playing).
+ * (Stage 3 review, finding 2; rule [o]): the original's players are first
+ * played INSIDE a tap: a browser that lets a player start only from a tap
+ * (Safari) refuses one first started from a timer or an event. So each is
+ * played and paused once, muted, at every tap (Play, a click, Next, Previous)
+ * — (stage 3 fix review, finding 3) the one playing as well as the other, or
+ * Play re-entering a line plays it from its `seeked`, outside the tap — and
+ * the other player when it is made with the first (`progOpenSource`, Play's
+ * own moment). Played and paused at once it makes no sound, and its own
+ * `play` and `pause` are not the person's (`progPriming`).
  */
-function progPrimeSpare(): void {
-  const el = progSpare?.el
-  if (!el || !el.paused || !el.src || progSpare?.outTimer != null) return
-  const muted = el.muted
-  el.muted = true
-  void el.play().catch(() => { /* paused at once: the play is interrupted */ })
-  el.pause()
-  el.muted = muted
+function progPrimeOriginal(): void {
+  for (const el of [currentAudio, progSpare?.outTimer == null ? progSpare?.el : null]) {
+    if (!el || !el.paused || !el.src) continue
+    const muted = el.muted
+    el.muted = true
+    progPriming.add(el)
+    void el.play().catch(() => { /* paused at once: the play is interrupted */ })
+    // Not started at all (refused, no source): no events will come back.
+    if (el.paused) progPriming.delete(el)
+    else el.pause()
+    el.muted = muted
+  }
 }
+
+/** The original's players being primed, until their `pause` comes back. */
+const progPriming = new WeakSet<HTMLMediaElement>()
 
 /** A Pause: the other player stops playing out the line before; it is sought
  *  to the next line's window when the run plays again. */
@@ -3856,11 +3865,11 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   pendingStartSeconds = atClipSec
   progWireSource(audio, cell, ctx, resolved)
   // (Stage 3 review, finding 2): the original's other player is made with it —
-  // the two of them for the whole run — and first played here, at Play's own
-  // moment, as the first is (`progPrimeSpare`).
+  // the two of them for the whole run — and both are first played here, at
+  // Play's own moment (`progPrimeOriginal`).
   if (timingMode === "audioFirst") {
     progMakeSpare(resolved.src, cell, ctx)
-    progPrimeSpare()
+    progPrimeOriginal()
   }
   return "open"
 }
@@ -3926,6 +3935,7 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     if (slot?.sourceWindow && audio.currentTime < slot.sourceWindow.end) progHoldMidLine(progLiveSec())
   }
   audio.onplay = () => {
+    if (progPriming.has(audio)) return // primed in a tap: not a start
     const ours = tookOwnPlay(audio)
     if (!playing()) return
     // AQU-2501 (stage 2; round 3, finding 2): a play the queue did not ask for
@@ -3950,6 +3960,7 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     setState({ kind: "playing", ...progStateCell() })
   }
   audio.onpause = () => {
+    if (progPriming.delete(audio)) return // primed in a tap: not a pause
     const ours = tookOwnPause(audio)
     if (!playing()) return
     // AQU-2471 (review, Nov 9): the safe moment to move a direct master into
@@ -6914,6 +6925,11 @@ function progPrepareNextTake(): void {
     objectUrl: null,
   }
   progReady = ready
+  // (Stage 3 fix review, finding 3): a take's player is made — and first played
+  // — outside a tap, as the app's take players always have been, and real
+  // Safari plays them. Takes are not given reused players primed in the tap,
+  // as the original's are, until the browser pass and the iPad work show they
+  // need it; a start that is refused pauses the run and says so meanwhile.
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
@@ -7078,6 +7094,7 @@ function progCueTarget(
     wireWhenAwake(entry, { element: ready.el, objectUrl: ready.objectUrl }, () => startAtClipSec, cueOpts)
     return
   }
+  // (A new player, made and first played outside a tap: see progPrepareNextTake.)
   void (async () => {
     let resolved: ResolvedAudioSrc
     try {
@@ -7627,7 +7644,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
   wakeMixer()
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
-    progPrimeSpare() // (stage 3 review, finding 2): Play is a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): Play is a tap
     const start = progStartIndexFor(ctx.cells, fromIndex)
     if (start < 0) {
       // FORTIFY: exit through progFinish so the gate/interval/made-ready players die
@@ -7731,7 +7748,7 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
     // programme isn't driving — plain content playing through the dubbing
     // fallback — file-second seeking below applies as normal.)
     progSeekTo(seconds, opts.play ?? (state.kind === "playing" || state.kind === "loading"))
-    progPrimeSpare() // (stage 3 review, finding 2): a click is a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): a click is a tap
     return
   }
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump
@@ -7797,7 +7814,7 @@ export function startQueueAtTime(ctx: PlayContext, seconds: number, opts: { play
   if (opts.play !== false) wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progSeekTo(seconds, opts.play ?? true)
-    progPrimeSpare() // (stage 3 review, finding 2): a click is a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): a click is a tap
     return
   }
   const at = Math.max(0, seconds)
@@ -7892,7 +7909,7 @@ export function pauseAllPlayback(): void {
 export async function resumeQueue(): Promise<void> {
   wakeMixer() // AQU-2471 (review, Nov 9): see startQueue
   if (timingMode === "audioFirst" && (progGate || progIndex >= 0)) {
-    progPrimeSpare() // (stage 3 review, finding 2): Play is a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): Play is a tap
     // Resuming into a still-pending gate: re-arm it (and its suspended
     // patience timer) and report the honest state — the sides start together
     // the moment the gate opens.
@@ -7977,17 +7994,12 @@ export async function resumeQueue(): Promise<void> {
     // the ELEMENTS, not the clock — an element's own position is the truth,
     // and a dub that has finished is already out of the pool.
     let started = 0
+    // (Stage 3 fix review, finding 3): every player at once, in the tap itself
+    // — waiting for one to start played the rest outside it. One refused all
+    // the same pauses the run and says so (progStartRefused).
     if (currentAudio && slot.sourceWindow && currentAudio.currentTime < slot.sourceWindow.end) {
       started++
-      try {
-        await playOwn(currentAudio)
-      } catch (e) {
-        // Refused even in a tap: stay paused, and say so (progStartRefused).
-        if (e instanceof DOMException && e.name === "NotAllowedError") {
-          sayTapToHear()
-          return
-        }
-      }
+      void playOwn(currentAudio).catch(progStartRefused)
     }
     // AQU-2252: the line's own take only — a layer never carries a line, and
     // the sync below brings the layers back.
@@ -8082,7 +8094,7 @@ export function skipForward(): void {
       return
     }
     progLayersPurge() // AQU-2252: a jump
-    progPrimeSpare() // (stage 3 review, finding 2): a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): a tap
     void progPlaySlot(next, null, true)
     return
   }
@@ -8101,7 +8113,7 @@ export function skipBack(): void {
     const prev = progPrevPlayable(progInTail() ? progIndex : progIndex - 1)
     if (prev < 0) return
     progLayersPurge() // AQU-2252: a jump
-    progPrimeSpare() // (stage 3 review, finding 2): a tap
+    progPrimeOriginal() // (stage 3 review, finding 2): a tap
     void progPlaySlot(prev, null, true)
     return
   }

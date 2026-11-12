@@ -46,6 +46,8 @@ import type { CellData } from "@/hooks/useCells"
 const fixtureWavs = vi.hoisted(() => new Map<string, number>())
 /** (Stage 3 fix review, finding 1): audio ids whose stream address fails (a 500), and every address asked for. */
 const streams = vi.hoisted(() => ({ fail: new Set<string>(), asked: [] as string[] }))
+/** (Browser-fix review, finding 3): the store failing (a 5xx, an outage) — asked whether it has a clip, it cannot say. */
+const store = vi.hoisted(() => ({ down: false }))
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
@@ -60,7 +62,7 @@ vi.mock("./upload", async (importOriginal) => ({
     return `http://stream.test/${args.audioId}.${args.ext}`
   }),
   // A take that fails to load is asked whether it is still in the store.
-  probeCellAudioPresent: vi.fn(async () => "present"),
+  probeCellAudioPresent: vi.fn(async () => (store.down ? "unknown" : "present")),
 }))
 // The device's copy: a range of it, and whether it is there, answer as its
 // whole bytes do (AQU-2501, stage 1).
@@ -410,6 +412,7 @@ beforeEach(() => {
   FakeAudio.failLoad.clear()
   streams.fail.clear()
   streams.asked = []
+  store.down = false
   said.tap = 0
   said.skipped = []
   FakeAudio.instances = []
@@ -903,6 +906,7 @@ describe("takes that must stay on a player keep time too, and the clock survives
     FakeAudio.loadSec = 0.04
     const ids = ["f1", "f2", "f3", "f4"]
     for (const id of ids) FakeAudio.failLoad.add(id)
+    store.down = true // the server failing: asked whether it has them, it cannot say
     const t0 = performance.now()
     startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
     await settle()
@@ -915,6 +919,37 @@ describe("takes that must stay on a player keep time too, and the clock survives
     expect(said.skipped[0].at - t0).toBeGreaterThanOrEqual(HOLD_PATIENCE_MS - 50)
     // Asked for twice each at most: made ready ahead, then as its line opened.
     for (const id of ["f2", "f3"]) expect(streams.asked.filter((a) => a === `audio-${id}-1700000000-main`).length).toBeLessThanOrEqual(2)
+  })
+
+  // (Browser-fix review, finding 3): a take only a player can play whose
+  // player fails though the store has its clip — a format the browser refuses,
+  // a broken file — is known never to come: passed at once, and said, as the
+  // hold rules say. (As a player first loads, a server failing and a format
+  // refused are the same error, so the store is asked.) With the store failing
+  // too, it is a failed read: its line holds the patience.
+  for (const down of [false, true]) it(down
+    ? "…and with the store failing as well: its line holds for it the patience, then it is named and the run carries on"
+    : "at 1×, a take on a player that fails though the store has it (a format the browser refuses): passed at once and named, and the next line's take comes in at once from memory", async () => {
+    FakeAudio.loadSec = 0.04
+    store.down = down
+    FakeAudio.failLoad.add("u2")
+    const t0 = performance.now()
+    startQueue(ctxFor([bookLine("m1", 2), bookLine("u2", 2, { uncuttable: true }), bookLine("m3", 2)]), 0)
+    await settle()
+    await run(HOLD_PATIENCE_MS / 1000 + 6)
+    const named = said.skipped.filter((x) => x.line === "line 2")
+    expect(named).toHaveLength(1)
+    const m3 = heardSourcesOf("m3")
+    expect(m3).toHaveLength(1)
+    const m3At = m3[0].started!.when - zeroAt()
+    if (!down) {
+      expect(named[0].at - t0).toBeLessThan(2000 + 300)
+      expect(m3At).toBeLessThan(2 + 0.3)
+    } else {
+      expect(named[0].at - t0).toBeGreaterThanOrEqual(2000 + HOLD_PATIENCE_MS - 50)
+      expect(m3At).toBeGreaterThanOrEqual(2 + HOLD_PATIENCE_MS / 1000 - 0.05)
+    }
+    expect(getQueueState().kind).toBe("idle")
   })
 
   // (Browser pass, Nov 12, failure 4): in Chromium at 2× a line change noticed

@@ -3038,12 +3038,16 @@ function progSurfaceMissing(cellId: string): void {
  * minted blind, so a 404 usually lands as a bare `error` event) needs the
  * 1-byte probe. "unknown" NEVER reads as missing — a flaky network must
  * degrade to the transient path, byte for byte. Non-frontier URLs (blob/http)
- * can't be probed and are never "missing".
+ * can't be probed and are never "missing". AQU-2501 (browser-fix review,
+ * finding 3): "here" — a player failed, and the store answers that it has the
+ * clip: its bytes come, and the browser cannot play them (a format it
+ * refuses, a broken file). The player's own error code cannot tell this from
+ * a server failing: either, as a player first loads, is "not supported" (4).
  */
 function classifyTargetFailure(
   cellId: string,
   cause: unknown | undefined,
-): "missing" | "other" | Promise<"missing" | "other"> {
+): "missing" | "here" | "other" | Promise<"missing" | "here" | "other"> {
   if (cause !== undefined) return isMissingAudioError(cause) ? "missing" : "other"
   const ctx = activeContext
   const cell = ctx?.cells.find((c) => c.id === cellId)
@@ -3059,8 +3063,8 @@ function classifyTargetFailure(
     ext: frontier.ext,
     getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
   }).then(
-    (presence) => (presence === "missing" ? "missing" : "other"),
-    () => "other",
+    (presence) => (presence === "missing" ? "missing" : presence === "present" ? "here" : "other"),
+    () => "other" as const,
   )
 }
 
@@ -3677,7 +3681,7 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // The badge may appear a beat after the strike.
   if (reason === "error" && !fatalExplicit) {
     const verdict = classifyTargetFailure(entry.cellId, cause)
-    const applyMark = (v: "missing" | "other") => {
+    const applyMark = (v: "missing" | "here" | "other") => {
       if (v === "missing") markClipMissing(entry.cellId, entry.audioId)
     }
     if (typeof verdict === "string") applyMark(verdict)
@@ -3692,8 +3696,10 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
     // failed read, as a failed download is at 1×: not asked for again (it
     // was, as its line opened), and its line holds for it until the patience
     // runs out there — then it is left out, and the line named (the patience,
-    // progGateTimeout). Only one known never to come (a 404) is moved past at
-    // once — or, the person having chosen this line, surfaced as missing. (At
+    // progGateTimeout). Only one known never to come is moved past at once:
+    // gone from the store (a 404) — or, the person having chosen this line,
+    // surfaced as missing — or (browser-fix review, finding 3) there, and its
+    // player still failed: a format the browser refuses, a broken file. (At
     // another speed, with the server failing, every line used to be named
     // within 2 s and the run ended.) The gate-identity check discards a
     // verdict that lost to a seek-away; the patience backstops a hung probe.
@@ -3706,9 +3712,9 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
     const url = take ? progTargetFor(take)?.url : undefined
     if (url) failedUrls.add(url)
     const verdict = classifyTargetFailure(entry.cellId, cause)
-    const settle = (v: "missing" | "other") => {
-      if (progGate !== gate || v !== "missing") return
-      if (fatalExplicit) {
+    const settle = (v: "missing" | "here" | "other") => {
+      if (progGate !== gate || v === "other") return
+      if (v === "missing" && fatalExplicit) {
         markClipMissing(entry.cellId, entry.audioId)
         progSurfaceMissing(entry.cellId)
       } else progGateSideFailed(gate, "target")

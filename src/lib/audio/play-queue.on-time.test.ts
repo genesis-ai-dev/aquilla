@@ -42,6 +42,8 @@ import type { CellData } from "@/hooks/useCells"
 /** AQU-2501 (stage 1): WAV recordings whose bytes are made as they are read
  *  (__fixtures__/wav-recording), by audio id, and their length in seconds. */
 const fixtureWavs = vi.hoisted(() => new Map<string, number>())
+/** (Stage 3 fix review, finding 1): audio ids whose stream address fails (a 500), and every address asked for. */
+const streams = vi.hoisted(() => ({ fail: new Set<string>(), asked: [] as string[] }))
 vi.mock("./upload", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCellAudio: vi.fn(async (args: { audioId: string }) => new TextEncoder().encode(args.audioId)),
@@ -50,7 +52,13 @@ vi.mock("./upload", async (importOriginal) => ({
     const sec = fixtureWavs.get(args.audioId)
     return (sec != null ? wavFixtureBytes(args.audioId, sec, args.start, args.end) : null) ?? new Uint8Array(0)
   }),
-  getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => `http://stream.test/${args.audioId}.${args.ext}`),
+  getCellAudioStreamUrl: vi.fn(async (args: { audioId: string; ext: string }) => {
+    streams.asked.push(args.audioId)
+    if (streams.fail.has(args.audioId)) throw new Error("HTTP 500")
+    return `http://stream.test/${args.audioId}.${args.ext}`
+  }),
+  // A take that fails to load is asked whether it is still in the store.
+  probeCellAudioPresent: vi.fn(async () => "present"),
 }))
 // The device's copy: a range of it, and whether it is there, answer as its
 // whole bytes do (AQU-2501, stage 1).
@@ -165,6 +173,8 @@ class FakeAudio {
    *  was first played inside a tap (`inTap`); once played, it may play again. */
   static tapRule = false
   static inTap = false
+  /** (Stage 3 fix review, finding 1): lines whose players fail to load (an error, not `canplay`). */
+  static failLoad = new Set<string>()
   private unlocked = false
   static instances: FakeAudio[] = []
   /** Every start, in order: which line, where on its clip, and when it was heard. */
@@ -218,6 +228,11 @@ class FakeAudio {
   /** Loaded: it can play, and one told to play while it loaded starts now. */
   private loaded(): void {
     if (this.src === "") return
+    if (FakeAudio.failLoad.has(this.line)) {
+      this.error = { code: 2 } as never
+      this.onerror?.()
+      return
+    }
     this.readyState = 4
     this.onloadedmetadata?.()
     this.oncanplay?.()
@@ -386,6 +401,9 @@ beforeEach(() => {
   FakeAudio.loadSec = 0
   FakeAudio.tapRule = false
   FakeAudio.inTap = false
+  FakeAudio.failLoad.clear()
+  streams.fail.clear()
+  streams.asked = []
   said.tap = 0
   FakeAudio.instances = []
   FakeAudio.starts = []
@@ -805,6 +823,27 @@ describe("takes that must stay on a player keep time too, and the clock survives
       const bed = FakeAudio.starts.filter((x) => x.line === "s1x")
       expect(bed).toHaveLength(1)
       expect(bed[0].endAt).toBeUndefined()
+    })
+  }
+
+  // (Stage 3 fix review, finding 1): the made-ready player of a take whose load
+  // fails used to be made again on every 60 ms beat — 17 players and 17
+  // stream addresses a second, for as long as the line before it played.
+  for (const failing of ["its player", "its stream address"] as const) {
+    it(`at 1.5×, the next line's take whose ${failing} fails is made ready once during the line before, asked for again only as its own line opens, then left out`, async () => {
+      FakeAudio.loadSec = 0.04
+      if (failing === "its player") FakeAudio.failLoad.add("s3")
+      else streams.fail.add("audio-s3-1700000000-main")
+      setQueueRate(1.5)
+      const ids = ["s1", "s2", "s3", "s4", "s5"]
+      startQueue(ctxFor(ids.map((id) => bookLine(id, 3))), 0)
+      await settle()
+      await run(12)
+      expect(streams.asked.filter((a) => a === "audio-s3-1700000000-main")).toHaveLength(2)
+      expect(FakeAudio.instances.filter((a) => a.madeFor === "s3")).toHaveLength(failing === "its player" ? 2 : 0)
+      expect(heardAt("s4")).not.toBeNull()
+      expect(heardAt("s5")).not.toBeNull()
+      expect(getQueueState().kind).toBe("idle")
     })
   }
 

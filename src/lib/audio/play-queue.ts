@@ -6998,9 +6998,12 @@ function progPrepareNextTake(): void {
   const ctx = activeContext
   const next = progNextTake()
   const win = next?.slot.targetWindow
+  // (Stage 3 fix review, finding 1): one whose load failed is a failed read
+  // (`failedUrls`): not made again on every beat, but asked for again only
+  // when its own line opens, or after a jump or Stop.
   const onPlayer = Boolean(
     ctx && next && win && !progTakeAfterLine(next.slot) &&
-    !progLeftOut.has(progOwnTakeKey(next.slot.cellId, next.target)) &&
+    !progLeftOut.has(progOwnTakeKey(next.slot.cellId, next.target)) && !failedUrls.has(next.target.url) &&
     !memoryHolds(progOwnPlan(next.slot, next.target, win.start), next.cell),
   )
   if (!onPlayer || !ctx || !next || !win) {
@@ -7029,6 +7032,7 @@ function progPrepareNextTake(): void {
         : await resolveAudioSrc(target.url, ctx.projectId, cell.fileId, ctx.session, cell)
     } catch {
       // Its line asks again as it opens, and says why if it cannot.
+      failedUrls.add(target.url)
       if (progReady === ready) progReady = null
       return
     }
@@ -7043,6 +7047,7 @@ function progPrepareNextTake(): void {
     // One that dies while it waits (a network blip, an expired stream address)
     // is not adopted: its line opens its own.
     el.onerror = () => {
+      failedUrls.add(target.url)
       if (progReady === ready) progDropReady()
     }
     const at = win.start

@@ -1259,10 +1259,11 @@ function progRunning(): boolean {
  * consumer can mistake that 0 for the left edge of the file.
  *
  * The snapshot exclusion is the other half, and it is not theoretical: a
- * deliberate one-cell context ("play just this line") builds a one-slot
- * programme that starts at 0, so publishing its clock as a programme position
- * would yank a file-wide playhead to the left edge — exactly the bug the
- * per-take guard was added for, arriving by another route.
+ * deliberate subset of the file's lines (Play selected, AQU-2123: a range, or
+ * one line) builds a programme of its own that starts at 0, so publishing its
+ * clock as a programme position would yank a file-wide playhead to the left
+ * edge — exactly the bug the per-take guard was added for, arriving by
+ * another route.
  */
 function progOwnsProgressClock(): boolean {
   return (
@@ -8408,7 +8409,11 @@ export function updateQueueCells(cells: CellData[]): void {
   // gone since, as any run's are, so a line hidden or removed during Play
   // selected is never heard and the line playing moves on from it.
   if (activeContext != null && !activeContext.snapshot) handedCells = cells
-  queueLinesChanged(activeContext ? linesNow() : cells, cells)
+  // A missing-clip badge lives only as long as its cell still points at the
+  // same dead clip — a new take/generation/deletion clears it here, against
+  // the file's lines as the strip hands them in.
+  sweepMissingClips(cells)
+  queueLinesChanged(activeContext ? linesNow() : cells)
 }
 
 /**
@@ -8447,18 +8452,11 @@ export function setQueueLinesGone(isGone: LineGone, files?: readonly (string | n
 }
 
 /** The run's lines are now `cells`: the queue finds its place in them again
- *  (`placeInLines`) and re-reads everything that hangs off them. `fileLines`:
- *  the file's lines, when the strip has just handed them in. */
-function queueLinesChanged(cells: CellData[], fileLines?: readonly CellData[]): void {
+ *  (`placeInLines`) and re-reads everything that hangs off them. */
+function queueLinesChanged(cells: CellData[]): void {
   const before = activeContext?.cells ?? []
   if (activeContext) activeContext.cells = cells
   refreshMemoryLevels()
-  // A missing-clip badge lives only as long as its cell still points at the
-  // same dead clip — a new take/generation/deletion clears it here. Checked
-  // against the file's lines as handed in, not the run's, so Play selected (a
-  // few of them) leaves the badge on a line outside its range (AQU-2503,
-  // merge with dev).
-  if (fileLines) sweepMissingClips(fileLines)
   if (timingMode === "audioFirst" && progIndex >= 0) {
     // SUB-53: a new take or a trim re-flows the layout. Rebuild and keep the
     // transport on the SAME verse — its slot may well have moved.

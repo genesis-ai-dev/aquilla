@@ -9,8 +9,10 @@
 import { describe, expect, it } from "vitest"
 import JSZip from "jszip"
 
-import { exportAudioPerLine, perLineFileName, type PerLineClip } from "./audio-per-line"
-import { scriptureLines } from "./scripture-line-names"
+import { exportAudioPerLine } from "./audio-per-line"
+import { clipFileStem } from "./as-heard/write"
+import type { AsHeardClip } from "./as-heard/list"
+import { scriptureLabel, scriptureLines, scriptureNaming, scriptureSegment, type ScriptureLine } from "./scripture-line-names"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 
@@ -50,19 +52,46 @@ function makeWav(): Uint8Array {
   return bytes
 }
 
+// AQU-2488: the by-line export lays its lines out on the file's Timing
+// (following the recordings, the lines with no time take their turn) and
+// decodes every take to measure it.
 const base = {
   settings: SETTINGS,
   projectId: "p1",
   langCode: "Pattani Malay",
   fileBase: "LUK",
+  timing: "recordings" as const,
+  decode: async () => new Float32Array(4).fill(0.25),
   fetchBytes: async () => makeWav(),
 }
 
 const namesOf = async (blob: Blob) =>
   Object.keys((await JSZip.loadAsync(blob)).files).filter((n) => n !== "manifest.csv")
 
-const clip = (over: Partial<PerLineClip> = {}) =>
-  ({ lineNumber: 2, character: "1", ...over }) as PerLineClip
+type Clip = Pick<AsHeardClip, "cellId" | "lineNumber" | "piece" | "original" | "character">
+const clip = (over: Partial<Clip> = {}): Clip =>
+  ({ cellId: "x", lineNumber: 2, character: { key: "1", name: "1" }, ...over })
+
+/**
+ * The name the By line export gives a clip of line `x` of the file `LUK` in
+ * Pattani Malay, in the project `projectName`, where `x` sits at `scripture`
+ * in the book (`clipFileStem`, the export's one naming function). Without
+ * `scripture`, the line is not scripture.
+ */
+function perLineFileName(
+  c: Clip,
+  ext: string,
+  opts: { fileBase: string; langCode: string; projectName: string; scripture?: ScriptureLine },
+): string {
+  const naming = opts.scripture
+    ? scriptureNaming([verse("x", "LUK 1:1")], opts)!
+    : undefined
+  const at = opts.scripture
+  const scripture = naming && at
+    ? { ...naming, lines: new Map([["x", { segment: scriptureSegment(at), label: scriptureLabel(at) }]]) }
+    : undefined
+  return `${clipFileStem(c, null, `${opts.fileBase}_${opts.langCode}_`, scripture)}.${ext}`
+}
 
 describe("placing a line in the book", () => {
   it("is null for a file with no verse references", () => {
@@ -174,12 +203,16 @@ describe("the exported scripture folder", () => {
   })
 
   it("keeps the manifest's columns, and lists the new names in it", async () => {
-    const result = await exportAudioPerLine({
+    const manifestOf = async (blob: Blob) =>
+      (await (await JSZip.loadAsync(blob)).file("manifest.csv")!.async("string")).split(/\r?\n/)
+    const [classicHeader] = await manifestOf((await exportAudioPerLine({ ...base, cells })).blob)
+    const [header, first] = await manifestOf((await exportAudioPerLine({
       ...base, cells, scriptureNaming: { projectName: "Bible" },
-    })
-    const manifest = await (await JSZip.loadAsync(result.blob)).file("manifest.csv")!.async("string")
-    const [header, first] = manifest.split("\n")
-    expect(header).toBe("file,line,character,start,end,start_seconds,end_seconds,cell_id")
+    })).blob)
+    // AQU-2488: the branch's own columns, whatever they are, named the same
+    // with scripture names or without.
+    expect(header).toBe(classicHeader)
+    expect(header.startsWith("file,line,")).toBe(true)
     expect(first.startsWith("Bible_Pattani_Malay_LUK_001_000_heading.wav,1,")).toBe(true)
   })
 

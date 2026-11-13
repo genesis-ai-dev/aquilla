@@ -24,6 +24,7 @@ import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { asHeardCharacterOf, type ResolveCharacterName } from "./audio-by-character"
 import { stripInternalIds } from "./internal-id-names"
+import { scriptureNaming } from "./scripture-line-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
@@ -61,6 +62,13 @@ export interface ExportPerLineArgs {
   keepSilentLines?: boolean
   /** AQU-1575. Absent ⇒ "original". */
   format?: PerLineFormat
+  /**
+   * AQU-2560: name a scripture file's takes by project, language, book,
+   * chapter and verse (`Bible_swh_LUK_001_054`). Applies only when the file's
+   * cells carry verse references; any other file keeps its names. Absent (the
+   * Export window leaves it out on a dubbing file), every file keeps them.
+   */
+  scriptureNaming?: { projectName: string }
   /** Only approved recordings: no file for the others. */
   onlyApproved?: boolean
   approvalsNeeded?: number
@@ -101,6 +109,9 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
   // again names its files as before (`fileTitlePart`).
   const title = fileStem ? fileTitlePart(fileStem) : ""
   const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
+  const scripture = args.scriptureNaming
+    ? scriptureNaming(args.cells, { projectName: args.scriptureNaming.projectName, langCode: args.langCode }) ?? undefined
+    : undefined
   // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
   // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
   // time stamp are the same; only how each take is written differs.
@@ -113,7 +124,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
       io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
       format: args.audioFormat, onProgress: args.onProgress,
     },
-    { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix },
+    { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture },
   )
   // On every exported track (AQU-2488, review, Nov 9).
   const report = reportOf(exported)

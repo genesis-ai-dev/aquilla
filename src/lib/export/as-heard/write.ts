@@ -770,11 +770,35 @@ export interface ClipOptions {
   as: "original" | "encoded"
   /** Written before each file's name (the file and the language). */
   prefix?: string
+  /** AQU-2560: a scripture file's takes are named by verse (`ScriptureNaming`). */
+  scripture?: ScriptureNaming
+}
+
+/**
+ * AQU-2560: how Audio by line names a book of scripture's takes:
+ * `<Project>_<lang>_<BOOK>_<ccc>_<vvv>`, with `_heading` or `_added` on a line
+ * with no verse of its own (`scriptureSegment`). Handed over only for a
+ * scripture file that is not a dubbing file.
+ */
+export interface ScriptureNaming {
+  /** Written before each name: the project and the language. */
+  prefix: string
+  /** Each line's place in the book, by cell id: its name (`LUK_001_054`) and
+   *  how a person says it (`LUK 1:54`), which its stamp describes it by. */
+  lines: ReadonlyMap<string, { segment: string; label: string }>
 }
 
 /** `…L0047p2_JHN_6_5_JESUS`: the line's number among every line of the file
- *  (hidden or not), its piece, its own reference, its character. */
-export function clipFileStem(clip: Pick<AsHeardClip, "lineNumber" | "piece" | "original" | "character">, reference: string | null, prefix = ""): string {
+ *  (hidden or not), its piece, its own reference, its character. AQU-2560: a
+ *  line of a scripture file named by verse, `Bible_swh_JHN_006_005_p2`. */
+export function clipFileStem(
+  clip: Pick<AsHeardClip, "cellId" | "lineNumber" | "piece" | "original" | "character">,
+  reference: string | null,
+  prefix = "",
+  scripture?: ScriptureNaming,
+): string {
+  const verse = scripture?.lines.get(clip.cellId)
+  if (verse) return `${scripture!.prefix}${verse.segment}${clip.piece != null ? `_p${clip.piece}` : ""}`
   const line = String(clip.lineNumber).padStart(4, "0")
   const piece = clip.piece != null ? `p${clip.piece}` : ""
   const ref = reference ? `_${fileNamePart(reference, "")}`.replace(/_$/, "") : ""
@@ -831,7 +855,7 @@ export async function writeClips(
     for (const trackId of contributing) folders.set(trackId, claimFolder(fileNamePart(trackNameById(trackId), "track")))
   }
 
-  const stemOf = (clip: AsHeardClip) => clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix)
+  const stemOf = (clip: AsHeardClip) => clipFileStem(clip, referenceOf.get(clip.cellId) ?? null, ctx.prefix, ctx.scripture)
   const clipOrder = list.clips.map((_c, i) => i)
   const turnedDownClip = new Map<number, { db: number; at: number }>()
   const silencedClip = new Map<number, number>()
@@ -855,7 +879,8 @@ export async function writeClips(
       // to the file's.
       const stamp: BroadcastStamp = {
         // A hyphen, not a dash: the field is Latin-1.
-        description: `${clip.original ? "ORIGINAL" : clip.character.name} - line ${clip.lineNumber}`,
+        // AQU-2560: a scripture line by its reference, as it is named.
+        description: `${ctx.scripture?.lines.get(clip.cellId)?.label ?? (clip.original ? "ORIGINAL" : clip.character.name)} - line ${clip.lineNumber}`,
         originator: "Aquilla",
         originatorRef: clip.cellId,
         timelineStartSeconds: Math.max(0, clip.startSec + list.originSec),
@@ -937,7 +962,7 @@ export async function writeClips(
         if (name == null) {
           const stored = await store.storedBytes(i)?.catch(() => null)
           if (stored && stored.bytes.length > 0) {
-            name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ ...clip, piece: undefined }, referenceOf.get(clip.cellId) ?? null, ctx.prefix)}.${stored.ext}`)
+            name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ ...clip, piece: undefined }, referenceOf.get(clip.cellId) ?? null, ctx.prefix, ctx.scripture)}.${stored.ext}`)
             entries.push({ name, data: new Blob([stored.bytes as BlobPart], { type: audioMimeForExt(stored.ext) }) })
             if (key != null) copiedRecording.set(key, name)
           }
@@ -1005,7 +1030,7 @@ export async function writeClips(
       // Not read this time: it stays unreadable.
       if (!bytes || bytes.length === 0) continue
       const folder = folders.get(take.trackId)
-      name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ lineNumber: take.line.lineNumber, character: take.line.character }, take.line.reference, ctx.prefix)}.${parsed.ext}`)
+      name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ cellId: take.cellId, lineNumber: take.line.lineNumber, character: take.line.character }, take.line.reference, ctx.prefix, ctx.scripture)}.${parsed.ext}`)
       entries.push({ name, data: new Blob([bytes as BlobPart], { type: audioMimeForExt(parsed.ext) }) })
       copiedRecording.set(key, name)
     }

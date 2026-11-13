@@ -87,7 +87,8 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useProjectCells>)
   mockByLine.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    files: 2, clips: 2, skipped: 0, untimed: 0, untrimmed: 0,
+    // AQU-2488: the by-line export's result, as the branch's exporter gives it.
+    files: 2, clips: 2, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
   })
 })
 

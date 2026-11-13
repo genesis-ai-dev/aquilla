@@ -1819,18 +1819,6 @@ function progDropSpare(): void {
   progLetGoSourceEl(spare.el)
 }
 
-/** A jump (a seek, Next, Previous, a click): the other player is KEPT — it was
- *  made, and first played, inside a tap (`progPrimeOriginal`), which a new one
- *  would not be — and waits to be sought to the window the run needs next. */
-function progUnseekSpare(): void {
-  const spare = progSpare
-  if (!spare) return
-  if (spare.outTimer != null) clearTimeout(spare.outTimer)
-  spare.outTimer = null
-  spare.cellId = null
-  progQuiet(spare.el)
-}
-
 /**
  * (Stage 3 review, finding 2; rule [o]): the original's players are first
  * played INSIDE a tap: a browser that lets a player start only from a tap
@@ -2202,17 +2190,17 @@ function progClearLayerTimer(): void {
 
 /** A JUMP — a seek, a skip, a fresh start: every sounding layer goes, and the
  *  next sync starts what belongs where the transport landed, at its place. */
-function progLayersPurge(keepSpare = false): void {
+function progLayersPurge(): void {
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump — and what was left out and said is forgotten
   progClearLayerTimer()
   progLayersHeardOut.clear()
   for (const e of [...overlayPool]) if (e.layer) removeOverlayEntry(e)
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
-  // programme's clock is anchored again where the transport lands.
+  // programme's clock is anchored again where the transport lands. (The
+  // original's other player playing out the line before stops with them; one
+  // sought to a line's window stays sought there — nothing in a jump moves
+  // it — and is sought again only for another line: review of 705fc7ab6.)
   progDropAhead()
-  // (Review 2, Nov 9): the original's other player was for the line after —
-  // (`keepSpare`) unless that is where the run goes (`progOpenInsteadOf`).
-  if (!keepSpare) progUnseekSpare()
   progClock = null
 }
 
@@ -2229,7 +2217,7 @@ function progLayersPurge(keepSpare = false): void {
  * same way — the take never waits for its original here.
  */
 function progOpenInsteadOf(index: number, wantPlay: boolean): void {
-  progLayersPurge(true)
+  progLayersPurge()
   progIndex = -1 // no line is playing: none to run on from, none to play out
   void progPlaySlot(index, null, wantPlay, false, true)
 }

@@ -1605,6 +1605,27 @@ describe("the line playing removed, over an original (AQU-2501)", () => {
   }
 })
 
+// (Review of 705fc7ab6, Nov 13): a jump kept the original's other player but
+// forgot where it had been sought, so it was sought again - to the very window
+// it was at, after a seek inside a line - and a seek near that line's end left
+// it still seeking at the line change (0.3 s in WebKit): the original came in
+// that late. Nothing in a jump moves it; where it is sought is kept.
+describe("a seek inside a line over an original with gaps (AQU-2501)", () => {
+  it("50 ms before the line's end: the next line's original still comes in its start delay behind its take - its other player, already sought there, is not sought again", async () => {
+    seekDelaySec = 0.3
+    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.6, 4.6, 2), recLine("r3", 5.2, 7.2, 2), recLine("r4", 7.8, 9.8, 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(3)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2" })
+    seekQueueToTime(placeOf(cells, "r2") + 1.95)
+    await settle()
+    await run(1.5)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r3" })
+    expectOriginalTrails(originalHeardAt(5.2), memStart("r3")!.when)
+  })
+})
+
 // (Review of 061b17427, Nov 13): a take on another track was kept, or let go,
 // by its second on the programme, not by its sample on the audio clock. A
 // change to the lines above moves every line's second, so one still on its

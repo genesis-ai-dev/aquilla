@@ -11,7 +11,7 @@ import { activeTargetForCell, resolveTargetAudio, resolveTargetPieces, sourceCli
 import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import { effectiveAttachmentDurationMs, targetChipGeom, targetDueSec } from "@/lib/timeline/lane-timing"
-import { filmIsBehindSlot, filmOverRun, playedProgramme, slotAtProgrammeSec, whatSlotPlays, type Programme, type ProgrammeFilm, type ProgrammePiece, type ProgrammeSlot } from "@/lib/timeline/programme"
+import { filmIsBehindSlot, filmOverRun, playedProgramme, slotAtProgrammeSec, whatSlotPlays, type BuildProgrammeOptions, type Programme, type ProgrammeFilm, type ProgrammePiece, type ProgrammeSlot } from "@/lib/timeline/programme"
 import { buildLayerSchedule, layerIndexAfter, layersDueAt, layersSoundIn, lineTailAt, NO_LAYERS, type LayerSchedule, type ProgLayerRef } from "./play-queue-layers"
 import type { AudioTimingMode } from "@/lib/parsers/types"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
@@ -495,7 +495,8 @@ export function setProgrammeFilm(film: ProgrammeFilm | null, fileId: string | nu
  * The workspace's word about the linked film (see `setProgrammeFilm`), for a
  * surface showing lines: the bottom strip reads it with `filmOverRun` (the
  * length shown before anything plays reaches the film's end where Play runs
- * on to it) and `linesHaveAnythingToPlayCountingFilm` (Play is offered).
+ * on to it), and the strip and "Play selected" hand it to
+ * `linesPlaybackStopsAt` (Play is offered, and what is counted).
  */
 export function useProgrammeFilm(): ProgrammeFilm | null {
   return useSyncExternalStore(
@@ -508,14 +509,34 @@ export function useProgrammeFilm(): ProgrammeFilm | null {
   )
 }
 
+/**
+ * Sam, Nov 12 (question 44): the film is behind every run on the file's clock
+ * of the film's lines: a line of it nobody has recorded is a line, played,
+ * not skipped, as Play and Play all play it. A run of chosen lines (`only`)
+ * still ends with its lines: no run on to the film's end. A run of lines on
+ * their own (`snapshot`) has no film behind it (the review, Nov 12): its
+ * clock starts at 0:00 wherever its lines are, so the film panel keeps the
+ * picture still under it.
+ */
 function progFilmResolve(): void {
   const ctx = activeContext
   const prog = programme
   const over = timingMode === "audioFirst" && ctx && !ctx.snapshot && prog && prog.slots.length > 0
     ? filmOverRun(progFilm, ctx.cells.map((c) => c.id))
     : null
-  progFilmEndSec = over?.runsOnToSec ?? 0
+  progFilmEndSec = ctx?.only ? 0 : over?.runsOnToSec ?? 0
   progFilmCoverSec = over?.coverSec ?? 0
+}
+
+/**
+ * May the film be this run's clock where only the film plays? Only on a run
+ * of the file's lines played through (Play, Play all, Space, a click). Not on
+ * a run of chosen lines (`only`): the film follows its clock, the file's, as
+ * under a recorded line, and a line only the film plays is crossed on the
+ * queue's own timer.
+ */
+function progFilmMayBeClock(): boolean {
+  return !activeContext?.only
 }
 
 /** Is this programme second past the last line, on a run with a film to run
@@ -541,6 +562,7 @@ function progFilmPlaysUnder(slot: ProgrammeSlot): boolean {
  *  after the last line once no take on another track still plays out there.
  *  Not in the film's last moment, a still frame (`progArmFilmClock`). */
 function progFilmIsClockAt(sec: number): boolean {
+  if (!progFilmMayBeClock()) return false
   if (progFilmCoverSec - sec <= FILM_END_GUARD_SEC) return false
   if (progOverFilmTail(sec)) return !layersSoundIn(progLayers, sec + HOLD_MIN_SEC, Infinity)
   // AQU-2253 (review 2, Nov 9): a film that went quiet as a line's clock is
@@ -554,7 +576,7 @@ function progFilmIsClockAt(sec: number): boolean {
  *  second: its picture runs there (not its last moment), and it has not gone
  *  quiet. */
 function progFilmCanCarryLineAt(sec: number): boolean {
-  return !progFilmQuiet && progFilmCoverSec - sec > FILM_END_GUARD_SEC
+  return progFilmMayBeClock() && !progFilmQuiet && progFilmCoverSec - sec > FILM_END_GUARD_SEC
 }
 
 /** How long the run is: the programme, or a linked film that outlasts it. */
@@ -1481,14 +1503,26 @@ function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
   }
 }
 
-/** The next verse playback goes to, from `from` onward: one with anything to
- *  play, or — the setting off — any verse at all. -1 when done. Next/previous
- *  line, seeks past the end and the hand-on at a verse's end all ask this. */
+/** Sam, Nov 12: is this verse one of the run's? Every verse, except in a run
+ *  of chosen lines over its file's list (`PlayContext.only`). */
+function progSlotInRun(slot: ProgrammeSlot): boolean {
+  return activeContext?.only?.has(slot.cellId) ?? true
+}
+
+/** A verse playback goes to: one of the run's with anything to play, or — the
+ *  setting off — any of the run's at all. AQU-2252: a line a layer sounds in
+ *  is played, even with nothing of its own. */
+function progSlotPlayable(slot: ProgrammeSlot): boolean {
+  return progSlotInRun(slot) && (progSlotHasSound(slot) || progSlotHolds(slot, slot.startSec) || progPlaysThroughSilence(slot))
+}
+
+/** The next verse playback goes to, from `from` onward (`progSlotPlayable`).
+ *  -1 when done. Next/previous line, seeks past the end and the hand-on at a
+ *  verse's end all ask this. */
 function progNextPlayable(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.max(0, from); i < slots.length; i++) {
-    // AQU-2252: a line a layer sounds in is played, even with nothing of its own.
-    if (progSlotHasSound(slots[i]) || progSlotHolds(slots[i], slots[i].startSec) || progPlaysThroughSilence(slots[i])) return i
+    if (progSlotPlayable(slots[i])) return i
   }
   return -1
 }
@@ -1496,7 +1530,7 @@ function progNextPlayable(from: number): number {
 function progPrevPlayable(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.min(from, slots.length - 1); i >= 0; i--) {
-    if (progSlotHasSound(slots[i]) || progSlotHolds(slots[i], slots[i].startSec) || progPlaysThroughSilence(slots[i])) return i
+    if (progSlotPlayable(slots[i])) return i
   }
   return -1
 }
@@ -1506,7 +1540,7 @@ function progPrevPlayable(from: number): number {
 function progNextWithSound(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.max(0, from); i < slots.length; i++) {
-    if (progSlotHasSound(slots[i])) return i
+    if (progSlotInRun(slots[i]) && progSlotHasSound(slots[i])) return i
   }
   return -1
 }
@@ -1934,6 +1968,8 @@ function progLineEnded(atSec: number): void {
  * players sound there (but a layer still playing out).
  */
 function progEnterTail(atSec: number, autoplay: boolean, explicit: boolean): boolean {
+  // Sam, Nov 12: a run of chosen lines stops at the end of its last one.
+  if (activeContext?.only) return false
   const prog = programme
   const lastIndex = (prog?.slots.length ?? 0) - 1
   const last = prog?.slots[lastIndex]
@@ -3311,6 +3347,18 @@ export interface PlayContext {
    *  bar's keep-cells-fresh effect must NOT swap the full file list in, or
    *  single-line play marches on through the file. */
   snapshot?: boolean
+  /**
+   * Sam, Nov 12 (question 44): a run of chosen lines over their file's list,
+   * following the recordings ("Play selected" on a file with a linked film).
+   * `cells` is the file's list as Play plays it, so the run's clock is the
+   * file's and the film follows it, shown and heard, as under Play all. It
+   * plays only these lines, stepping over the others (the playhead and the
+   * film jump between chosen lines that are not next to each other), and
+   * stops at the end of the last one: no run on to the film's end, and Play
+   * all does not go on into the next chapter. It starts at its first chosen
+   * stop in the order it plays them, whatever start it is handed.
+   */
+  only?: ReadonlySet<string>
 }
 
 let activeContext: PlayContext | null = null
@@ -5487,7 +5535,10 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
     progForgetFilmQuiet()
-    const start = progStartIndexFor(ctx.cells, fromIndex)
+    // The check of the q44 fixes (Nov 12): a run of chosen lines starts at
+    // its own first chosen stop, in the order it plays them; it only moves
+    // forward from where it starts, so a start in another order loses lines.
+    const start = ctx.only ? progNextPlayable(0) : progStartIndexFor(ctx.cells, fromIndex)
     if (start < 0) {
       // FORTIFY: exit through progFinish so the gate/interval/prefetch die
       // with the attempt — a bare IDLE left a pending gate's timer alive,
@@ -5498,6 +5549,20 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
     }
     void progPlaySlot(start, null, true, explicit)
     return
+  }
+  // The second check of the q44 fixes (Nov 13): the line-by-line path knows
+  // nothing of chosen lines (a file whose lines cannot be laid out, a take
+  // never measured on a file with no times), so there a run of chosen lines
+  // is the chosen lines on their own, as on a file with no film. The last
+  // check (Nov 13): played line by line, as the file's lines are here, not
+  // asked again (the chosen lines alone can be laid out, and an unrecorded one
+  // then played with the film while "Play selected", asked line by line, did
+  // not count it).
+  if (ctx.only) {
+    const { only, ...rest } = ctx
+    ctx = { ...rest, cells: ctx.cells.filter((c) => only.has(c.id)), snapshot: true }
+    activeContext = ctx
+    fromIndex = 0
   }
   const start = findNextPlayable(ctx.cells, Math.max(0, fromIndex))
   if (start < 0) {
@@ -5993,39 +6058,77 @@ export function updateQueueCells(cells: CellData[]): void {
   }
 }
 
-/** Whether THIS cell has playable audio. AQU-2123: the selection toolbar's
- *  "Play selected" states how many of the chosen lines a range run will
- *  actually sound, so it needs the per-cell answer the list predicate below
- *  was already computing one cell at a time. AQU-2253: what the queue plays
- *  for the line, so a line with only its original counts (see below). */
-export function hasPlayableAudio(cell: CellData): boolean {
-  return masterAudioForCell(cell) !== undefined
+/**
+ * What `linesPlaybackStopsAt` is asked with: everything the queue's answer
+ * turns on, handed over so no caller depends on what the queue was last told
+ * (the check of the q44 fixes, Nov 12: a React caller reads each one and
+ * works the stops out again when one changes).
+ */
+export interface PlaybackAsk {
+  /** The file follows its recordings (its timing control). */
+  freeTiming: boolean
+  /** The added tracks laid in with the lines (the workspace's
+   *  `programmeTracks`); none when absent. */
+  tracks?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">
+  /** The workspace's word about the linked film (`useProgrammeFilm`). */
+  film: ProgrammeFilm | null
+  /** "Skip lines with nothing to play" (`useSkipSilentLinesPref`). */
+  skipSilent: boolean
 }
 
-/** Whether any cell in the list has playable audio. Drives the bar's
- *  Play button enablement.
+/** What the queue has been told, as a `PlaybackAsk`: for a caller outside
+ *  React (an event handler, a test), which asks at the moment it acts. */
+export function queuePlaybackAsk(): PlaybackAsk {
+  return {
+    freeTiming: timingMode === "audioFirst",
+    tracks: { layerSlots: targetSlots.filter((slot) => !isDefaultTrackSlot(slot)), layerTrackSlots },
+    film: progFilm,
+    skipSilent: getSkipSilentLinesPref(),
+  }
+}
+
+/**
+ * The lines of this list that playback stops at, decided as the queue decides
+ * them (Sam, Nov 12, question 44, and the review of it). Following the
+ * recordings, laid out as the queue plays them (`playedProgramme`), a line is
+ * a stop when it has a take, an original or a take on another track to hear,
+ * or a linked film behind it (`whatSlotPlays`, with how far the film plays
+ * behind these lines, `filmOverRun`: a line laid out past the film's end has
+ * none), or, with "Skip lines with nothing to play" off, when it is anything
+ * but a hidden line (`progPlaysThroughSilence`). Following the source, and on
+ * a file the queue plays line by line, the lines with a take or an original
+ * (`masterAudioForCell`).
  *
- *  AQU-2253 (Sam, Nov 9): "recorded or source". What the queue plays for a
- *  line (`masterAudioForCell`): a section of an imported recording plays its
- *  original whether or not that is the line's selected audio, so a line with
- *  only its original is something to play here too, as it is to the queue,
- *  which never skips it. */
-export function hasAnyPlayableAudio(cells: CellData[]): boolean {
-  return cells.some(hasPlayableAudio)
+ * One answer for every surface that asks the queue's question before asking
+ * the queue: "Play selected" counts the chosen lines among these, the bottom
+ * strip offers Play when there is one, and a chapter picked while Play all
+ * plays is played when it has one. Asked with everything it turns on (`ask`).
+ */
+export function linesPlaybackStopsAt(cells: readonly CellData[], ask: PlaybackAsk): ReadonlySet<string> {
+  const played = ask.freeTiming ? playedProgramme(cells, ask.tracks) : null
+  if (!played || played.programme.slots.length === 0) {
+    return new Set(cells.filter((c) => masterAudioForCell(c) !== undefined).map((c) => c.id))
+  }
+  const coverSec = filmOverRun(ask.film, cells.map((c) => c.id)).coverSec
+  const stops = new Set<string>()
+  for (const slot of played.programme.slots) {
+    const plays = whatSlotPlays(slot, played.hiddenCellIds, played.underLayers, coverSec)
+    if (plays === "sound" || plays === "film" || (plays === "nothing" && !ask.skipSilent)) stops.add(slot.cellId)
+  }
+  return stops
 }
 
 // ── AQU-2253 (review 2, Nov 9): "is there anything to play in these lines?" ──
 //
 // Two questions, asked by different callers, so they have two names:
 //
-//  - `linesHaveAnythingToPlayCountingFilm`: a take, an original, OR a linked
-//    film playing behind the lines (the workspace's word, `setProgrammeFilm`;
-//    following the recordings the film is their source, `whatSlotPlays`).
-//    Asked where a PERSON picks the lines to play: the bottom strip's Play
-//    (is it offered), and a chapter picked in the chapter picker while Play
-//    all plays (lib/timeline/chapter-pick's `planChapterPick`). A chapter
-//    only the film can play is played when someone asks for it: the film is
-//    behind its lines and the lines nobody recorded are crossed with it.
+//  - `linesPlaybackStopsAt` (above): the queue's own answer, the film behind
+//    the lines counted. Asked where a PERSON picks the lines to play: the
+//    bottom strip's Play, "Play selected", and a chapter picked in the
+//    chapter picker while Play all plays (lib/timeline/chapter-pick's
+//    `planChapterPick`). A chapter only the film can play is played when
+//    someone asks for it: the film is behind its lines and the lines nobody
+//    recorded are crossed with it.
 //
 //  - `linesHaveAnythingOfTheirOwnToPlay`: a take or an original, the film
 //    NOT counted. Asked by Play all's own move into the next chapter when a
@@ -6038,19 +6141,12 @@ export function hasAnyPlayableAudio(cells: CellData[]): boolean {
 //    own, and a chapter only the film could play ends it there, as before.
 
 /**
- * A take, an original, or a linked film behind these lines: what a person
- * pressing Play (or picking the chapter) gets played. See above.
- */
-export function linesHaveAnythingToPlayCountingFilm(cells: CellData[], film: ProgrammeFilm | null = progFilm): boolean {
-  return linesHaveAnythingOfTheirOwnToPlay(cells) || filmOverRun(film, cells.map((c) => c.id)).coverSec > 0
-}
-
-/**
  * A take or an original of the lines' own, the film not counted: what Play
- * all asks of the next chapter before it goes on into it. See above.
+ * all asks of the next chapter before it goes on into it. See above. (What
+ * the queue plays for a line itself, `masterAudioForCell`.)
  */
 export function linesHaveAnythingOfTheirOwnToPlay(cells: CellData[]): boolean {
-  return hasAnyPlayableAudio(cells)
+  return cells.some((c) => masterAudioForCell(c) !== undefined)
 }
 
 // ── Dubs over a linked picture (AQU-646 round 5) ────────────────────────────

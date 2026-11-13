@@ -679,9 +679,11 @@ describe("MediaVideoPane", () => {
         beforeEach(() => vi.useFakeTimers())
         afterEach(() => vi.useRealTimers())
         const tick = (n = 1) => act(() => { vi.advanceTimersByTime(1000 * n) })
-        /** A film that claims to be running and whose clock does not move. */
+        /** A film that claims to be running and whose clock does not move,
+         *  over film it has loaded. */
         const wedge = (video: HTMLVideoElement) => {
           Object.defineProperty(video, "duration", { value: 27, configurable: true })
+          Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => 27 }, configurable: true })
           Object.defineProperty(video, "readyState", { value: 4, configurable: true })
           Object.defineProperty(video, "seeking", { value: false, configurable: true })
           Object.defineProperty(video, "paused", { value: false, configurable: true })
@@ -720,6 +722,23 @@ describe("MediaVideoPane", () => {
           clockAt(4.0, "playing", false)
           view.rerender(following())
           tick(10)
+          expect(video.load).not.toHaveBeenCalled()
+        })
+
+        // AQU-2253 (review, Nov 13): a film that loads nothing, where it is the
+        // clock: after a minute the transport pauses and the panel says why.
+        it("that loads nothing for a minute pauses the transport and says the film isn't arriving", () => {
+          const view = render(following())
+          const video = wedge(screen.getByTestId("video-pane-media") as HTMLVideoElement)
+          Object.defineProperty(video, "buffered", { value: { length: 0, start: () => 0, end: () => 0 }, configurable: true })
+          clockAt(9.0, "loading")
+          view.rerender(following())
+          tick(30)
+          expect(pauseQueue).not.toHaveBeenCalled()
+          tick(32)
+          expect(pauseQueue).toHaveBeenCalled()
+          expect(screen.getByTestId("video-pane-not-arriving")).toHaveTextContent("The film isn't arriving. Check the connection, then press Play.")
+          expect(screen.queryByTestId("video-pane-play-gesture")).toBeNull()
           expect(video.load).not.toHaveBeenCalled()
         })
       })
@@ -1482,9 +1501,10 @@ describe("a stalled picture is noticed, and gets out of it", () => {
       onVideoPlaying,
     }
     const view = render(<MediaVideoPane {...props} />)
-    /** Make an element look like one that is running. */
+    /** Make an element look like one that is running, over film it has loaded. */
     const equip = (video: HTMLVideoElement, at = 12) => {
       Object.defineProperty(video, "readyState", { value: 4, configurable: true })
+      Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => 60 }, configurable: true })
       Object.defineProperty(video, "seeking", { value: false, configurable: true, writable: true })
       Object.defineProperty(video, "paused", { value: false, configurable: true, writable: true })
       Object.defineProperty(video, "ended", { value: false, configurable: true, writable: true })
@@ -1497,7 +1517,7 @@ describe("a stalled picture is noticed, and gets out of it", () => {
     const element = () => equip(screen.getByTestId("video-pane-media") as HTMLVideoElement)
     const video = element()
     const press = (nonce: number) => view.rerender(<MediaVideoPane {...props} togglePlay={{ nonce }} />)
-    return { video, press, view, onVideoPlaying, equip }
+    return { video, press, view, onVideoPlaying, equip, props }
   }
 
   beforeEach(() => {
@@ -1534,6 +1554,116 @@ describe("a stalled picture is noticed, and gets out of it", () => {
     expect(video.currentTime).toBe(12)
   })
 
+  // AQU-2253 (browser pass, Nov 11: 4-hls-stream in WebKit): a film that has
+  // played out what it loaded is waiting on the network. It shows the spinner
+  // and is nudged (asked to fetch again where it is), but what it has loaded is
+  // never thrown away to reopen or rebuild it, and it carries on when the
+  // network does.
+  it("waits with the spinner, nudged once, for a film that has played out what it loaded", () => {
+    const { video, press } = mount()
+    Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => 12 }, configurable: true })
+    press(1)
+    const before = (video.play as ReturnType<typeof vi.fn>).mock.calls.length
+    tick(STALL_TICKS)
+    expect(getVideoBuffering()).toBe(true)
+    expect((video.play as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before)
+    tick(30)
+    expect(video.load).not.toHaveBeenCalled()
+    expect(screen.getByTestId("video-pane-media")).toBe(video)
+    expect(screen.queryByTestId("video-pane-play-gesture")).toBeNull()
+    expect(getVideoBuffering()).toBe(true)
+    video.currentTime = 13
+    tick(1)
+    expect(getVideoBuffering()).toBe(false)
+  })
+
+  // AQU-2253 (review, Nov 13; probes P4, P5): waiting on the network has a
+  // ceiling. A film that loads nothing for a minute stops, is paused, and the
+  // pane says why in place of "Click to start"; Play tries again from the start.
+  const EMPTY = { length: 0, start: () => 0, end: () => 0 }
+  it("P4: a film that loads nothing waits a minute with the spinner, then stops and says the film isn't arriving", () => {
+    const onVideoPlaying = vi.fn()
+    const { video, press } = mount({ onVideoPlaying })
+    Object.defineProperty(video, "buffered", { value: EMPTY, configurable: true })
+    press(1)
+    tick(30)
+    expect(getVideoBuffering()).toBe(true)
+    expect(screen.queryByTestId("video-pane-not-arriving")).toBeNull()
+    tick(32)
+    expect(screen.getByTestId("video-pane-not-arriving")).toHaveTextContent("The film isn't arriving. Check the connection, then press Play.")
+    expect(screen.queryByTestId("video-pane-play-gesture")).toBeNull()
+    expect(getVideoBuffering()).toBe(false)
+    expect(video.pause).toHaveBeenCalled()
+    expect(onVideoPlaying).toHaveBeenLastCalledWith(false)
+    expect(video.load).not.toHaveBeenCalled()
+    expect(screen.getByTestId("video-pane-media")).toBe(video)
+  })
+
+  it("Play after 'not arriving' tries again from the start of the ladder", () => {
+    const { video, press } = mount()
+    Object.defineProperty(video, "buffered", { value: EMPTY, configurable: true })
+    press(1)
+    tick(62)
+    expect(screen.getByTestId("video-pane-not-arriving")).toBeInTheDocument()
+    ;(video.play as ReturnType<typeof vi.fn>).mockClear()
+    press(2)
+    expect(screen.queryByTestId("video-pane-not-arriving")).toBeNull()
+    expect(video.play).toHaveBeenCalled()
+    ;(video.play as ReturnType<typeof vi.fn>).mockClear()
+    tick(3) // a baseline, two frozen samples: the nudge again
+    expect(getVideoBuffering()).toBe(true)
+    expect(video.play).toHaveBeenCalled()
+  })
+
+  // AQU-2253 (re-review, Nov 13): the message is about film not arriving, so
+  // it goes the moment film arrives. The connection came back and a click on
+  // the ruler loaded the frame there: the frame shows, not the dark message.
+  it("after the message, a scrub while stopped lands on film that has arrived: the message goes", () => {
+    const { video, press, view, props } = mount()
+    Object.defineProperty(video, "buffered", { value: EMPTY, configurable: true })
+    press(1)
+    tick(62)
+    expect(screen.getByTestId("video-pane-not-arriving")).toBeInTheDocument()
+    tick(10) // still nothing: it stays
+    expect(screen.getByTestId("video-pane-not-arriving")).toBeInTheDocument()
+    Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => 60 }, configurable: true })
+    view.rerender(<MediaVideoPane {...props} togglePlay={{ nonce: 1 }} seekSec={{ sec: 20, nonce: 7 }} />)
+    tick(2)
+    expect(screen.queryByTestId("video-pane-not-arriving")).toBeNull()
+    // Stopped it stays: the frame is shown, nothing starts by itself.
+    expect(getVideoBuffering()).toBe(false)
+  })
+
+  it("P5: a wedge over loaded film climbs to a rebuild; a rebuilt player that loads nothing stops after a minute the same way", () => {
+    const m = mount()
+    m.press(1)
+    tick(STALL_TICKS) // nudge
+    tick(2) // reopen
+    expect(m.video.load).toHaveBeenCalled()
+    tick(3) // rebuild
+    const rebuilt = m.equip(screen.getByTestId("video-pane-media") as HTMLVideoElement)
+    expect(rebuilt).not.toBe(m.video)
+    Object.defineProperty(rebuilt, "buffered", { value: EMPTY, configurable: true })
+    tick(30)
+    expect(screen.queryByTestId("video-pane-play-gesture")).toBeNull()
+    expect(getVideoBuffering()).toBe(true)
+    tick(32)
+    expect(screen.getByTestId("video-pane-not-arriving")).toBeInTheDocument()
+    expect(screen.queryByTestId("video-pane-play-gesture")).toBeNull()
+  })
+
+  it("P6: the same rebuilt player over loaded film still ends with 'Click to start'", () => {
+    const m = mount()
+    m.press(1)
+    tick(8)
+    const rebuilt = screen.getByTestId("video-pane-media") as HTMLVideoElement
+    expect(rebuilt).not.toBe(m.video)
+    m.equip(rebuilt)
+    tick(3)
+    expect(screen.getByTestId("video-pane-play-gesture")).toBeInTheDocument()
+    expect(screen.queryByTestId("video-pane-not-arriving")).toBeNull()
+  })
+
   it("says nothing about a film the user paused", () => {
     const { video, press } = mount()
     press(1)
@@ -1547,7 +1677,9 @@ describe("a stalled picture is noticed, and gets out of it", () => {
     const { video, press } = mount()
     press(1)
     Object.defineProperty(video, "seeking", { value: true, configurable: true })
-    tick(10)
+    // Over film it has loaded (the mount's), a seek has SEEK_STUCK_MS to land
+    // before it counts as stuck: the next tests.
+    tick(4)
     expect(getVideoBuffering()).toBe(false)
   })
 

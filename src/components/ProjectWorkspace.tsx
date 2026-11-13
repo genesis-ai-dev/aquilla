@@ -226,7 +226,7 @@ import { CloneVoiceModalHost } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   setQueueTargetSlots, setQueueLayerTrackSlots, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
-  onQueueRanOut, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm } from "@/lib/audio/play-queue"
+  onQueueRanOut, queuePlaybackAsk, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm } from "@/lib/audio/play-queue"
 import {
   chapterOfCell, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
   timelineChaptersOf, type TimelineChapter,
@@ -271,9 +271,10 @@ import { useTargetKeyTermHighlightPreference } from "@/hooks/useTargetKeyTermHig
 import { useProjectPermissions } from "@/hooks/useProjectPermissions"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
+import { sessionKey } from "@/lib/frontier/session-store"
 import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
 import { runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
-import { lineWordsToast, transcribeRunProgressTitle, transcribeRunToast } from "@/lib/audio/transcribe-report"
+import { endTranscribeRunToast, lineWordsToast, transcribeRunProgressTitle } from "@/lib/audio/transcribe-report"
 import { runLineWords, wordsOf, type LineWordsIdentity } from "@/lib/audio/line-words-run"
 import type { StoredTranscribeRun, TranscribeRunHandle, TranscribeRunKind } from "@/lib/audio/transcribe-runs"
 import { findLineWordsRun, pageIsLeaving } from "@/lib/audio/transcribe-runs"
@@ -3643,27 +3644,25 @@ export function ProjectWorkspace() {
    * it says how many landed and how many did not, with a Retry for just
    * those. Never a flat "Transcribed N" over a run where some failed.
    * `quiet` (the selected sections, which never had a toast) speaks only
-   * when something went wrong.
+   * when a row failed (`transcribeRunToast`).
    */
   const showTranscribeRunEnd = useCallback((
     report: TranscribeRunReport,
     opts: { kind: TranscribeRunKind; fileId: string; fileName: string; toastId: string | null; quiet?: boolean },
   ) => {
-    const said = transcribeRunToast(report, { kind: opts.kind, ...(opts.kind === "import" ? { fileName: opts.fileName } : {}) })
-    if (!said) return
-    if (opts.quiet && said.type === "success") return
-    // A failed row from before a reload has only its id; the Retry finds it
-    // again in the file it is on.
-    const retryCells = report.failed.flatMap((f) => (f.cell ? [f.cell] : []))
-    const actionProps = said.retryLabel && retryCells.length > 0
-      ? {
-          children: said.retryLabel,
-          onClick: () => retryTranscribeRowsRef.current(retryCells, opts.kind, opts.fileId, opts.fileName),
-        }
-      : undefined
-    const content = { type: said.type, title: said.title, description: said.description, actionProps }
-    if (opts.toastId !== null) toast.update(opts.toastId, content)
-    else toast.add(content)
+    // With nothing to say (a quiet run that went well), its progress toast,
+    // which a run carried on after a reload has, is closed.
+    endTranscribeRunToast(
+      report,
+      {
+        kind: opts.kind,
+        ...(opts.kind === "import" ? { fileName: opts.fileName } : {}),
+        ...(opts.quiet ? { quiet: true } : {}),
+        progressToastId: opts.toastId,
+      },
+      toast,
+      (cells) => retryTranscribeRowsRef.current(cells, opts.kind, opts.fileId, opts.fileName),
+    )
   }, [])
 
   /**
@@ -12502,8 +12501,9 @@ export function ProjectWorkspace() {
     recordingsFailed: audioValidationFailed || (audioCueSibling != null && cueAudioFailed),
     version: [workspaceAudioByCellId, audioValidationByCellId, audioCueCells, cellStoreVersion],
     // AQU-2375 (review, Nov 9): only the person who started a run carries it
-    // on, and a run over takes only in the language it was started in.
-    username: frontierSession?.username ?? null,
+    // on (by the account's key, AQU-2534), and a run over takes only in the
+    // language it was started in.
+    username: frontierSession ? sessionKey(frontierSession) : null,
     lane: activeLane,
     carryOn: (run, handle) => {
       // AQU-2426: one line's words, carried on window by window.
@@ -15411,6 +15411,8 @@ export function ProjectWorkspace() {
       pickedKey: key,
       playingKey: queueChapterKeyRef.current,
       queueKind: getQueueState().kind,
+      // What the queue was told: the pick asks at the moment it is made.
+      ask: queuePlaybackAsk(),
     })
     return applyChapterPick(plan, { lines: run?.cells ?? [], ...chapterPickRunRef.current })
   }, [])
@@ -15428,7 +15430,8 @@ export function ProjectWorkspace() {
   })
   useEffect(() => onQueueRanOut((ctx) => {
     const run = chapterRunRef.current
-    if (!run || ctx.snapshot) return
+    // Sam, Nov 12: nor a run of chosen lines ("Play selected").
+    if (!run || ctx.snapshot || ctx.only) return
     const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
     if (!played) return
     const linesOf = (chapter: TimelineChapter) => scopeCells(run.cells, chapter)
@@ -18588,6 +18591,9 @@ export function ProjectWorkspace() {
                   prepareBulkRepetitions={prepareBulkRepetitions}
                   reportBulkRepetitions={reportBulkRepetitions}
                   audioMode={lens === "audio"}
+                  playbackLines={playbackCells}
+                  freeTiming={timingMode === "audioFirst"}
+                  programmeTracks={programmeTracks}
                   audioOnlyLane={activeLaneDelivers === "audio"}
                   orderedBy={activeFile ? fileOrderedBy(activeFile) : undefined}
                   onVoiceTogether={async (sel) => {

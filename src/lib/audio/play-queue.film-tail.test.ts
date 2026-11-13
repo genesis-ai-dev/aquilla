@@ -23,7 +23,8 @@ import {
   getQueueProgress,
   getQueueState,
   linesHaveAnythingOfTheirOwnToPlay,
-  linesHaveAnythingToPlayCountingFilm,
+  linesPlaybackStopsAt,
+  queuePlaybackAsk,
   onQueueRanOut,
   pauseQueue,
   resumeQueue,
@@ -49,6 +50,7 @@ import {
 } from "./play-queue"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { nextChapterForPlayAll } from "@/lib/timeline/chapter-pick"
+import { videoSyncAction } from "@/components/timeline/video-sync"
 import { chapterOfCell, scopeCells, type TimelineChapter } from "@/lib/timeline/sequence-timeline"
 import type { CellData } from "@/hooks/useCells"
 
@@ -1615,12 +1617,12 @@ describe("Skip lines with nothing to play lands only where there is nothing at a
     // it asks for something of the chapter's own, which it has not.
     it("a chapter with nothing recorded: the film to play when someone asks for it, nothing of its own for Play all", () => {
       const unrecordedChapter = [line("b3"), line("b4")]
-      expect(linesHaveAnythingToPlayCountingFilm(unrecordedChapter, null)).toBe(false)
+      expect(linesPlaybackStopsAt(unrecordedChapter, { ...queuePlaybackAsk(), film: null }).size > 0).toBe(false)
       bookFilm(60)
-      expect(linesHaveAnythingToPlayCountingFilm(unrecordedChapter)).toBe(true)
+      expect(linesPlaybackStopsAt(unrecordedChapter, queuePlaybackAsk()).size > 0).toBe(true)
       expect(linesHaveAnythingOfTheirOwnToPlay(unrecordedChapter)).toBe(false)
       // Another file's film does not count.
-      expect(linesHaveAnythingToPlayCountingFilm([line("x1")])).toBe(false)
+      expect(linesPlaybackStopsAt([line("x1")], queuePlaybackAsk()).size > 0).toBe(false)
     })
   })
 })
@@ -1748,7 +1750,7 @@ describe("Play all on a book with a linked film goes on only into a chapter with
   it("A. nothing recorded: the chapter Play was pressed on plays with the film, and Play all stops after it", async () => {
     bookWith(["c1a", "c1b", "c2a", "c2b", "c3a", "c3b"].map((id) => line(id)), 600)
     // Play is offered on the chapter: the film is behind its lines.
-    expect(linesHaveAnythingToPlayCountingFilm(chapter("LUK 1"))).toBe(true)
+    expect(linesPlaybackStopsAt(chapter("LUK 1"), queuePlaybackAsk()).size > 0).toBe(true)
     startQueue(ctxFor(chapter("LUK 1")), 0)
     await wait(1_000)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c1a" })
@@ -2120,5 +2122,260 @@ describe("a line under the film whose take gives up is crossed with the film, ne
     expect(getQueueProgress().filmClock).toBe(false)
     await wait(2_000)
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+  })
+})
+
+// Sam, Nov 12 (question 44): one rule for a file with a linked film: a line
+// nobody has recorded has something to play, the film, so "Play selected" and
+// Next and Previous treat it as a line, as Play and Play all already do. The
+// browser pass on the joined copy saw "Play selected" count and play lines 1
+// and 3 of three, skipping line 2 under the film. "Play selected" there is a
+// run of chosen lines over the file's list (`only`): on the file's clock, so
+// the film follows it, shown and heard, as under a recorded line; it steps
+// over the lines not chosen and stops at the end of the last chosen one.
+describe("an unrecorded line under the film is a line: Play selected, and the question asked line by line", () => {
+  // b1 recorded 2 s [0, 2); b2 a stand-in [2, 3.5); b3 recorded 1 s [3.5, 4.5).
+  const chosen = () => [line("b1", 2_000), line("b2"), line("b3", 1_000)]
+  const only = (...ids: string[]) => ({ only: new Set(ids) })
+  /** What the film panel does with the queue's word (video-sync.ts): it
+   *  follows the run when its clock is the file's, and is held still when not. */
+  const panel = () => {
+    const p = getQueueProgress()
+    return videoSyncAction({
+      kind: getQueueState().kind, clockIsFileTime: p.programmeClock, tickSec: p.currentTime, videoSec: 0,
+      prevTickSec: null, prevTickAt: null, now: 0, rate: 1, duration: 600, lastSeekAt: null, filmIsClock: p.filmClock,
+    }).kind
+  }
+
+  it("Play selected plays the unrecorded line with the film following the run, then the next one", async () => {
+    const cells = chosen()
+    linkFilm(10, cells)
+    startQueue(ctxFor(cells, only("b1", "b2", "b3")), 0, true)
+    await wait()
+    expect(panel()).not.toBe("pause")
+    el("b1")!.tick(2)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    // The file's clock: the film follows it (not held still), on the queue's
+    // own timer, the film never the run's clock.
+    expect(getQueueProgress()).toMatchObject({ programmeClock: true, filmClock: false })
+    expect(panel()).not.toBe("pause")
+    await wait(1_000)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(getQueueProgress().currentTime).toBeCloseTo(3, 1)
+    expect(film.sec).toBeCloseTo(3, 0)
+    await wait(750)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(el("b3")!.paused).toBe(false)
+  })
+
+  it("between chosen lines that are not next to each other the run, and the film with it, jump", async () => {
+    // b1 [0, 2); b2 recorded 3 s [2, 5), not chosen; b3 a stand-in [5, 6.5).
+    const cells = [line("b1", 2_000), line("b2", 3_000), line("b3")]
+    linkFilm(20, cells)
+    startQueue(ctxFor(cells, only("b1", "b3")), 0, true)
+    await wait()
+    el("b1")!.tick(2)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(getQueueProgress().currentTime).toBeCloseTo(5, 1)
+    expect(el("b2")).toBeUndefined()
+    await wait(500)
+    expect(film.sec).toBeCloseTo(5.5, 0)
+  })
+
+  it("stops at the end of the last chosen line: no run on to the film's end, and the panel lets go", async () => {
+    const cells = [line("b1", 2_000), line("b2"), line("b3", 1_000)]
+    linkFilm(20, cells)
+    startQueue(ctxFor(cells, only("b1", "b2")), 0, true)
+    await wait()
+    el("b1")!.tick(2)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    await wait(1_600)
+    expect(getQueueState().kind).toBe("idle")
+    expect(el("b3")).toBeUndefined()
+    expect(panel()).toBe("pause")
+  })
+
+  // The check of the q44 fixes (Nov 12), NOTE C: a run of chosen lines
+  // starts at its own first chosen stop, in the order Play plays the lines
+  // (here their sequence), wherever the list or the table put them: the queue
+  // only moves forward from where it starts.
+  it("a run of chosen lines starts at the first chosen line in the order Play plays them, and reaches every one", async () => {
+    const a = { ...line("a1", 1_000), sequenceIndex: 2 } as CellData
+    const b = { ...line("a2", 1_000), sequenceIndex: 1 } as CellData
+    const c = { ...line("a3", 1_000), sequenceIndex: 3 } as CellData
+    const cells = [a, b, c] // Play plays a2, a1, a3
+    linkFilm(60, cells)
+    startQueue(ctxFor(cells, only("a1", "a2")), 0, true)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a2" })
+    el("a2")!.tick(1)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a1" })
+  })
+
+  // The second check of the q44 fixes (Nov 13), SHOULD: on a file with no
+  // times, a take whose length was never measured means the lines cannot be
+  // laid out (`playedProgramme` is null) and the queue plays line by line, a
+  // path that knows nothing of chosen lines: "Play selected 2" on verses 3-4
+  // played from verse 1 through the chapter. There the chosen lines play on
+  // their own, as on a file with no film.
+  it("a book whose lines can't be laid out (a take of unknown length): Play selected of b3, b4 plays b3, then b4, and stops", async () => {
+    const b2 = line("b2", 1_000)
+    const att = b2.attachments![`audio-b2-1700000000-take.webm`] as unknown as Record<string, unknown>
+    delete att.durationMs
+    const cells = [line("b1", 1_000), b2, line("b3", 1_000), line("b4", 1_000), line("b5", 1_000)]
+    linkFilm(60, cells)
+    startQueue(ctxFor(cells, only("b3", "b4")), 0, true)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    // Line by line: each take plays to its own end.
+    el("b3")!.onended?.()
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b4" })
+    el("b4")!.onended?.()
+    await wait()
+    expect(getQueueState().kind).toBe("idle")
+    expect(el("b5")).toBeUndefined()
+  })
+
+  // The q44 fixes' last check (Nov 13): the run above re-asked the queue with
+  // the chosen lines alone, and those CAN be laid out, so an unrecorded chosen
+  // line played with the film while "Play selected" (asked line by line over
+  // the file's lines) did not count it: with Skip off, "Play selected 1"
+  // played two lines. The run now goes on line by line, chosen lines only:
+  // what it plays is what was counted.
+  it("a book whose lines can't be laid out, Skip off: Play selected plays exactly the chosen lines it counts", async () => {
+    setSkipSilentLinesPref(false)
+    const b2 = line("b2", 1_000)
+    delete (b2.attachments![`audio-b2-1700000000-take.webm`] as unknown as Record<string, unknown>).durationMs
+    const cells = [line("b1", 1_000), b2, line("b3", 1_000), line("b4"), line("b5", 1_000)]
+    linkFilm(60, cells)
+    const counted = ["b3", "b4"].filter((id) => linesPlaybackStopsAt(cells, queuePlaybackAsk()).has(id))
+    startQueue(ctxFor(cells, only("b3", "b4")), 0, true)
+    await wait()
+    const played: string[] = []
+    for (let i = 0; i < 40 && getQueueState().kind !== "idle"; i++) {
+      const id = (getQueueState() as { cellId?: string }).cellId
+      if (id && played.at(-1) !== id) played.push(id)
+      if (i === 0) el("b3")!.onended?.() // line by line: the take plays to its own end
+      await wait(100)
+    }
+    expect(counted).toEqual(["b3"])
+    expect(played).toEqual(counted)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("Next inside Play selected steps onto the unrecorded line, and never onto one not chosen", async () => {
+    const cells = [...chosen(), line("b4", 1_000)]
+    linkFilm(10, cells)
+    startQueue(ctxFor(cells, only("b1", "b2", "b4")), 0, true)
+    await wait()
+    skipForward()
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    skipForward()
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b4" })
+  })
+
+  // The review (Nov 12), N9: a run of lines on their own has no film behind
+  // it. Its clock starts at 0:00 wherever its lines are, so the film panel
+  // keeps the picture still under it; crossing an unrecorded line there was
+  // silence over a still picture. "Play selected" on a film file is always a
+  // run of the lines Play plays (`only`), so such a run is the old one.
+  it("a run of lines on their own has no film behind it: an unrecorded line is skipped, as with no film", async () => {
+    const cells = chosen()
+    linkFilm(10, cells)
+    startQueue(ctxFor(cells, { snapshot: true }), 0, true)
+    await wait()
+    el("b1")!.tick(2)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+  })
+
+  // The review (Nov 12): what Play selected counts, and Previous while stopped
+  // asks, is one answer with the queue's: the lines playback stops at, laid
+  // out as the queue plays them (`linesPlaybackStopsAt`).
+  it("the lines playback stops at count the unrecorded line the film plays behind", () => {
+    const cells = chosen()
+    linkFilm(10, cells)
+    expect([...linesPlaybackStopsAt(cells, queuePlaybackAsk())]).toEqual(["b1", "b2", "b3"])
+    // Play all's own move into the next chapter still asks without the film.
+    expect(linesHaveAnythingOfTheirOwnToPlay([cells[1]!])).toBe(false)
+  })
+
+  it("…but not a line laid out past the film's end, which the queue skips: started there, the run plays the last line that is a stop", async () => {
+    // a1 recorded 2 s [0, 2); a2 a stand-in [2, 3.5), the film's to 3 s; a3 a stand-in [3.5, 5), past it.
+    const cells = [line("a1", 2_000), line("a2"), line("a3")]
+    linkFilm(3, cells)
+    const stops = linesPlaybackStopsAt(cells, queuePlaybackAsk())
+    expect([...stops]).toEqual(["a1", "a2"])
+    const last = cells.map((c) => c.id).lastIndexOf([...stops].pop()!)
+    startQueue(ctxFor(cells), last)
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "a2" })
+  })
+
+  it("with Skip off, every line is a stop, as the queue plays them through", () => {
+    setSkipSilentLinesPref(false)
+    const cells = [line("a1", 2_000), line("a2"), line("a3")]
+    linkFilm(3, cells)
+    expect([...linesPlaybackStopsAt(cells, queuePlaybackAsk())]).toEqual(["a1", "a2", "a3"])
+  })
+
+  it("uses the timing it is handed: following the source the film is not counted", () => {
+    const cells = chosen()
+    linkFilm(10, cells)
+    expect([...linesPlaybackStopsAt(cells, { ...queuePlaybackAsk(), freeTiming: false })]).toEqual(["b1", "b3"])
+  })
+
+  describe("on a file with no film nothing changes: an unrecorded line has nothing to play", () => {
+    it("Play selected skips it", async () => {
+      const cells = chosen()
+      startQueue(ctxFor(cells, { snapshot: true }), 0, true)
+      await wait()
+      el("b1")!.tick(2)
+      await wait()
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    })
+
+    it("it is not a line playback stops at", () => {
+      expect([...linesPlaybackStopsAt(chosen(), queuePlaybackAsk())]).toEqual(["b1", "b3"])
+    })
+  })
+})
+
+// The second check of the q44 fixes (Nov 13), NOTE 4: a line whose only take
+// is on an added track, dragged wholly before the line, has nothing sounding
+// inside it. The queue crosses it at once; `linesPlaybackStopsAt` counted it
+// as a stop, because the layout called any take of the line's own on another
+// track "sound" wherever it sat. Now "sound" from a take on another track
+// means one sounding inside the line (`underLayers`), for both.
+describe("a line whose only take is on an added track, placed wholly before the line", () => {
+  // c1 recorded 2 s [0, 2). c2: nothing on the main track, a 0.4 s take on
+  // Track 1 placed 1.5 s before c2's start: it sounds at [0.5, 0.9), inside
+  // c1. c3 recorded 1 s.
+  const cellsOf = () => {
+    const c2 = line("c2", undefined, 400)
+    const layer = c2.attachments![`audio-c2-1700000500-track.webm`] as unknown as Record<string, unknown>
+    layer.targetOffsetMs = -1_500
+    return [line("c1", 2_000), c2, line("c3", 1_000)]
+  }
+  beforeEach(() => {
+    setQueueTargetSlots(["recording", TRACK])
+    setQueueLayerTrackSlots([TRACK])
+  })
+
+  it("is no stop for the helper, as the queue crosses it", async () => {
+    const cells = cellsOf()
+    expect(linesPlaybackStopsAt(cells, queuePlaybackAsk()).has("c2")).toBe(false)
+    startQueue(ctxFor(cells), 0)
+    await wait()
+    el("c1")!.tick(2)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c3" })
   })
 })

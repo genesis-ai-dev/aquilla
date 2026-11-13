@@ -17,8 +17,8 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  hasAnyPlayableAudio, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
-  setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells, useProgrammeFilm, linesHaveAnythingToPlayCountingFilm,
+  linesPlaybackStopsAt, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells, useProgrammeFilm,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
 import { useTransportForFile } from "@/hooks/useTransportForFile"
@@ -29,6 +29,7 @@ import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/
 import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { filmOverRun, layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
+import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -193,12 +194,19 @@ export function VoicePlaybackBar({
   // virtual clock to the queue. A press in that window went to the engine that
   // was about to lose the file, so nothing sounded (AQU-1643).
   // AQU-2253 (Sam, Nov 9): …or a linked film playing behind the lines, their
-  // source (`linesHaveAnythingToPlayCountingFilm`, the queue's own answer for
-  // a person pressing Play): with nothing recorded yet, Play was off here and
-  // the film could not be watched.
+  // source: with nothing recorded yet, Play was off here and the film could
+  // not be watched. Following the source the film is not the queue's to play
+  // here: the lines' own takes and originals alone. Nov 12 (the review of
+  // question 44): one call, the queue's own answer for these lines, with this
+  // bar's timing and tracks (`linesPlaybackStopsAt`).
+  // The check of the q44 fixes (Nov 12): with "Skip lines with nothing to
+  // play" read here and handed on, so a change to it moves Play at once.
+  const skipSilent = useSkipSilentLinesPref()
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo || (filmCounts ? linesHaveAnythingToPlayCountingFilm(cells, film) : hasAnyPlayableAudio(cells))),
-    [audioLoaded, drivesVideo, filmCounts, film, cells],
+    () => audioLoaded && (drivesVideo || linesPlaybackStopsAt(cells, {
+      freeTiming: filmCounts, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,
+    }).size > 0),
+    [audioLoaded, drivesVideo, filmCounts, film, cells, programmeTracks, skipSilent],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined

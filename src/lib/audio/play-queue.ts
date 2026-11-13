@@ -2053,11 +2053,39 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number, wasLenSec = Infin
   // is let go, and handed over again (it used to be every one: the line's own
   // take was then never handed over again, and a later line's was handed over
   // from "now", late).
+  const wasSec = progClockSec()
   progReanchorClock(sec, undefined, false)
+  // (Review of 061b17427, Nov 13): …and a take on another track the same way:
+  // it is on its sample of the audio clock, so its place moves with the
+  // clock's (the layers' sync, after this, keeps it while a layer is placed
+  // there still, and starts it again at its place where none is).
+  if (wasSec != null) progLayersMoveWithClock(sec - wasSec)
   for (const e of [...overlayPool]) {
     if (!e.layer && !e.ringOut && e.memory?.when != null && e.memory.voice.pending() && e.cellId !== slot.cellId && !progAheadFitsItsLine(e)) removeOverlayEntry(e)
   }
   return endsNow
+}
+
+/**
+ * AQU-2501 (review of 061b17427, Nov 13): the programme's clock was put
+ * `shiftSec` on, at the same moment of the audio clock (a re-flow). Every take
+ * on another track in the pool, sounding or handed to the mixer ahead, is
+ * where it was on the audio clock — so its place on the programme is that much
+ * on too. The one rule for every clip: kept while it is on its sample (a
+ * change to the lines above moves every line's second and the clock's alike,
+ * and it is kept), let go where it is not (the line playing moved under the
+ * clock — its take dragged, or trimmed to end now — and it starts again at its
+ * place). It used to be kept by its second on the programme: cut and started
+ * again 5 ms later in the first case, played at its old moment in the second.
+ */
+function progLayersMoveWithClock(shiftSec: number): void {
+  if (shiftSec === 0) return
+  for (const e of overlayPool) {
+    if (!e.layer) continue
+    e.layer = { ...e.layer, startSec: e.layer.startSec + shiftSec }
+    const m = e.memory
+    if (m?.plan.layer) m.plan = { ...m.plan, layer: { ...m.plan.layer, startSec: m.plan.layer.startSec + shiftSec } }
+  }
 }
 
 /** Where on the programme a line's own take is while it SOUNDS; null while it

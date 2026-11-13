@@ -1586,6 +1586,106 @@ describe("the line playing removed, over an original with gaps (AQU-2501)", () =
   })
 })
 
+// (Review of 061b17427, Nov 13): a take on another track was kept, or let go,
+// by its second on the programme, not by its sample on the audio clock. A
+// change to the lines above moves every line's second, so one still on its
+// sample was cut and started again a few ms later (a hole in a music bed, an
+// effect late or cut and joined again); and one the change moved off its
+// sample (the playing line's own take dragged, or trimmed to end before the
+// playhead) kept its second, so it played at its old moment - or twice. A
+// take on another track keeps its sample as a line's own take does, and only
+// while that sample is its place.
+describe("a take on another track keeps its sample across a change to the lines, and only while that is its place (AQU-2501)", () => {
+  /** The audio clock and the clips run on; nothing on the page runs. */
+  const busy = (sec: number) => { ctx.currentTime += sec }
+
+  it("a music bed laid on line 2, sounding under line 3, when line 1 is removed: one unbroken sound", async () => {
+    const cells = [bookLine("m1", 2), bookLine("m2", 2, { layerAtMs: 0, layerSec: 6 }), bookLine("m3", 2), bookLine("m4", 2), bookLine("m5", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 5)) await run(0.001)
+    const z = zeroAt()
+    updateQueueCells(cells.filter((c) => c.id !== "m1"))
+    await run(3)
+    expect(sourcesOf("m2x").map((s) => ({ when: s.started!.when, offset: s.started!.offset }))).toEqual([{ when: expect.closeTo(z + 2, 6), offset: 0 }])
+    expect(heardSourcesOf("m3")).toHaveLength(1)
+  })
+
+  it("an effect sounding in the line playing when line 1 is removed: one unbroken sound", async () => {
+    const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2, { layerAtMs: 1000, layerSec: 0.8 }), bookLine("m4", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 5.2)) await run(0.001)
+    const z = zeroAt()
+    updateQueueCells(cells.filter((c) => c.id !== "m1"))
+    await run(2)
+    expect(sourcesOf("m3x").map((s) => ({ when: s.started!.when, offset: s.started!.offset }))).toEqual([{ when: expect.closeTo(z + 5, 6), offset: 0 }])
+  })
+
+  const fiveWithEffect = () => ["m1", "m2", "m3", "m4", "m5"].map((id) => bookLine(id, 2, id === "m4" ? { layerAtMs: 0, layerSec: 1 } : {}))
+  const edits: Record<string, (c: CellData[]) => CellData[]> = {
+    "line 1 removed": (c) => c.filter((x) => x.id !== "m1"),
+    "a line added above": (c) => [bookLine("m0", 2), ...c],
+    "line 1's take trimmed": (c) => withTake(c, "m1", { trimEndMs: 1500 }),
+  }
+  for (const [what, edit] of Object.entries(edits)) {
+    for (const [ms, pageBusy] of [[-2, false], [2, false], [45, false], [10, true]] as const) {
+      it(`an effect at line 4's first sample, ${what} ${Math.abs(ms)} ms ${ms < 0 ? "before" : "after"} it${pageBusy ? " (the page busy)" : ""}: on that sample, once, with line 4's take`, async () => {
+        const cells = fiveWithEffect()
+        startQueue(ctxFor(cells), 0)
+        await settle()
+        if (pageBusy) {
+          while (!(ctx.currentTime >= zeroAt() + 6 - 0.015)) await run(0.001)
+          busy(0.015 + ms / 1000)
+        } else {
+          while (!(ctx.currentTime >= zeroAt() + 6 + ms / 1000 - 0.0005)) await run(0.001)
+        }
+        const z = zeroAt()
+        updateQueueCells(edit(cells))
+        await run(3)
+        const at = (line: string) => heardSourcesOf(line).map((s) => ({ when: s.started!.when, offset: s.started!.offset }))
+        expect(at("m4")).toEqual([{ when: expect.closeTo(z + 6, 3), offset: expect.closeTo(0, 3) }])
+        expect(at("m4x")).toEqual([{ when: expect.closeTo(z + 6, 3), offset: expect.closeTo(0, 3) }])
+        expect(at("m5")).toEqual([{ when: expect.closeTo(z + 8, 3), offset: 0 }])
+      })
+    }
+  }
+
+  it("the playing line's take dragged 0.2 s later, 50 ms before its effect is due: the effect comes in where the line now puts it, joined that far in - not at its old moment", async () => {
+    const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2, { layerAtMs: 1000, layerSec: 0.5 }), bookLine("m4", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 4.95)) await run(0.001)
+    const z = zeroAt()
+    expect(sourcesOf("m3x").map((s) => s.started!.when)).toEqual([expect.closeTo(z + 5, 6)]) // handed over ahead
+    updateQueueCells(withTake(cells, "m3", { recordingsOffsetMs: 200 }))
+    await run(2)
+    // Line 3's take sounds on, so the line now began 0.2 s before it did, and
+    // its effect, 1 s into the line, belongs at z + 4.8 - already gone by.
+    expect(heardSourcesOf("m3")).toHaveLength(1)
+    const fx = heardSourcesOf("m3x").map((s) => s.started!)
+    expect(fx).toHaveLength(1)
+    expect(fx[0].when - fx[0].offset).toBeCloseTo(z + 4.8, 3)
+  })
+
+  it("the playing line's take trimmed to end before the playhead while its effect at 1.9 s is handed over: the effect is heard once, at its place after the new end", async () => {
+    const cells = [bookLine("m1", 2), bookLine("m2", 2), bookLine("m3", 2, { layerAtMs: 1900, layerSec: 0.5 }), bookLine("m4", 2)]
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 5.85)) await run(0.001)
+    const z = zeroAt()
+    expect(sourcesOf("m3x").map((s) => s.started!.when)).toEqual([expect.closeTo(z + 5.9, 6)]) // handed over ahead
+    updateQueueCells(withTake(cells, "m3", { trimEndMs: 1500 }))
+    await run(2)
+    // Line 3 now ends at once; line 4 comes in on its first sample, and the
+    // effect - 1.9 s into line 3, now 1.5 s long - 0.4 s after it.
+    expect(memStart("m4")!.offset).toBe(0)
+    const fx = heardSourcesOf("m3x").map((s) => s.started!)
+    expect(fx).toHaveLength(1)
+    expect(fx[0].when - fx[0].offset - memStart("m4")!.when).toBeCloseTo(0.4, 3)
+  })
+})
+
 describe("review finding 8: a take on an added track keeps with its line's take when the line before ends short (AQU-2501)", () => {
   it("line 2's recording is 50 ms shorter than measured: line 3's take and the effect at its start still start on the same sample", async () => {
     decodedLengths.set("m2", 1.95)

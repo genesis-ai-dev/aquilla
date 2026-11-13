@@ -1566,24 +1566,43 @@ describe("a line removed above the one playing (AQU-2501)", () => {
 // Its other player had been sought to that line's window already: the next
 // line opens as at a line change, the take at once and never waiting for its
 // original, which comes in its start delay behind.
-describe("the line playing removed, over an original with gaps (AQU-2501)", () => {
-  it("the next line's take comes in at once, and its original its start delay behind it", async () => {
-    seekDelaySec = 0.06
-    const cells = [recLine("r1", 0, 2, 2), recLine("r2", 2.6, 4.6, 2), recLine("r3", 5.2, 7.2, 2), recLine("r4", 7.8, 9.8, 2)]
-    startQueue(ctxFor(cells), 0)
-    await settle()
-    while (!(ctx.currentTime >= zeroAt() + 2.8)) await run(0.001)
-    const removedAt = ctx.currentTime
-    updateQueueCells(cells.filter((c) => c.id !== "r2"))
-    await run(3)
-    expect(getQueueState()).toMatchObject({ cellId: expect.stringMatching(/^r[34]$/) })
-    const take = memStart("r3")!
-    expect(take.offset).toBe(0)
-    expect(take.when - removedAt).toBeLessThanOrEqual(0.012)
-    const clip = FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - 5.2) < 0.01)!
-    expect(clip.heardAt - take.when).toBeGreaterThanOrEqual(-0.002)
-    expect(clip.heardAt - take.when).toBeLessThanOrEqual(PLAYER_START_SEC + 0.005)
-  })
+// (Review of 705fc7ab6, Nov 13): …and wherever that other player was not
+// sought there — lines that touch in the recording (it is never sought: one
+// player runs on), or a line removed just after it opened (the other player
+// still playing out the line before) — the take still waited for the
+// original's seek: 65 ms here, up to 0.3 s in WebKit. At a move-on the take
+// never waits for its original, whichever player plays it.
+describe("the line playing removed, over an original (AQU-2501)", () => {
+  const gaps = () => [recLine("r1", 0, 2, 2), recLine("r2", 2.6, 4.6, 2), recLine("r3", 5.2, 7.2, 2), recLine("r4", 7.8, 9.8, 2)]
+  const touching = () => [recLine("r1", 0, 2, 2), recLine("r2", 2, 4, 2), recLine("r3", 4, 6, 2), recLine("r4", 6, 8, 2)]
+  for (const [name, lines, intoSec, r3Window] of [
+    ["the next line's take comes in at once, and its original its start delay behind it", gaps, 0.8, 5.2],
+    ["…removed 50 ms after it opened, the original's other player still playing out the line before: the same", gaps, 0.05, 5.2],
+    ["…over lines that touch in the recording, where the other player is never sought: the same", touching, 0.8, 4],
+  ] as const) {
+    it(name, async () => {
+      seekDelaySec = 0.06
+      const cells = lines()
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      while (!(ctx.currentTime >= zeroAt() + 2 + intoSec)) await run(0.001)
+      expect(getQueueState()).toMatchObject({ cellId: "r2" })
+      const removedAt = ctx.currentTime
+      updateQueueCells(cells.filter((c) => c.id !== "r2"))
+      await run(3)
+      expect(getQueueState()).toMatchObject({ cellId: expect.stringMatching(/^r[34]$/) })
+      const take = memStart("r3")!
+      expect(take.offset).toBe(0)
+      expect(take.when - removedAt).toBeLessThanOrEqual(0.012)
+      expect(heardSourcesOf("r3")).toHaveLength(1)
+      const clip = FakeAudio.starts.find((x) => x.line === "clip" && Math.abs(x.pos - r3Window) < 0.01)!
+      expect(clip).toBeDefined()
+      expect(clip.heardAt - take.when).toBeGreaterThanOrEqual(-0.002)
+      expect(clip.heardAt - take.when).toBeLessThanOrEqual(PLAYER_START_SEC + 0.005)
+      // …and the line after it on its sample from there.
+      expect(memStart("r4")!.when - take.when).toBeCloseTo(2, 6)
+    })
+  }
 })
 
 // (Review of 061b17427, Nov 13): a take on another track was kept, or let go,

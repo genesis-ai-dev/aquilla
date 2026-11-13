@@ -2153,7 +2153,7 @@ function progClearLayerTimer(): void {
 
 /** A JUMP — a seek, a skip, a fresh start: every sounding layer goes, and the
  *  next sync starts what belongs where the transport landed, at its place. */
-function progLayersPurge(): void {
+function progLayersPurge(keepSpare = false): void {
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump — and what was left out and said is forgotten
   progClearLayerTimer()
   progLayersHeardOut.clear()
@@ -2161,8 +2161,26 @@ function progLayersPurge(): void {
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
   // programme's clock is anchored again where the transport lands.
   progDropAhead()
-  progUnseekSpare() // (review 2, Nov 9): the original's other player was for the line after
+  // (Review 2, Nov 9): the original's other player was for the line after —
+  // (`keepSpare`) unless that is where the run goes (`progOpenInsteadOf`).
+  if (!keepSpare) progUnseekSpare()
   progClock = null
+}
+
+/**
+ * AQU-2501 (fourth browser run, Nov 13, 15-f): the line playing has gone —
+ * removed, merged, its time cleared — and Play goes on with line `index` now.
+ * A jump for everything timed (what is out, the layers, the clips handed over
+ * ahead), but for the original a line change: its other player, sought to
+ * that line's window while the line before played, takes over, never waited
+ * for, and the take comes in at once. (Cued and waited for, as at a seek, the
+ * take waited out the original's seek: 55-93 ms of silence over an original
+ * with gaps.)
+ */
+function progOpenInsteadOf(index: number, wantPlay: boolean): void {
+  progLayersPurge(true)
+  progIndex = -1 // no line is playing: none to run on from, none to play out
+  void progPlaySlot(index, null, wantPlay, false, true)
 }
 
 /** AQU-2501: let go of every line's own take handed to the mixer ahead of its
@@ -8362,8 +8380,7 @@ export function updateQueueCells(cells: CellData[]): void {
       const from = Math.min(progIndex, Math.max(0, slots.length - 1))
       const next = slots.length > 0 ? progNextPlayable(from) : -1
       if (next >= 0) {
-        progLayersPurge() // AQU-2252: a jump
-        void progPlaySlot(next, null, state.kind === "playing")
+        progOpenInsteadOf(next, state.kind === "playing")
       } else {
         progFinish()
       }

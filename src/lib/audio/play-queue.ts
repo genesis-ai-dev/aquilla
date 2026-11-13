@@ -1802,18 +1802,6 @@ function progDropSpare(): void {
   progLetGoSourceEl(spare.el)
 }
 
-/** A jump (a seek, Next, Previous, a click): the other player is KEPT — it was
- *  made, and first played, inside a tap (`progPrimeOriginal`), which a new one
- *  would not be — and waits to be sought to the window the run needs next. */
-function progUnseekSpare(): void {
-  const spare = progSpare
-  if (!spare) return
-  if (spare.outTimer != null) clearTimeout(spare.outTimer)
-  spare.outTimer = null
-  spare.cellId = null
-  progQuiet(spare.el)
-}
-
 /**
  * (Stage 3 review, finding 2; rule [o]): the original's players are first
  * played INSIDE a tap: a browser that lets a player start only from a tap
@@ -1915,6 +1903,27 @@ function progTakeSpare(slot: ProgrammeSlot): boolean {
   pendingStartSeconds = null
   progSpare = old ? { el: old, cellId: null, clipSec: 0, outTimer: null } : null
   if (old) progPlayOut(left?.sourceWindow?.end)
+  return true
+}
+
+/**
+ * AQU-2501 (review of 705fc7ab6, Nov 13): the line playing has gone, and the
+ * original's other player is not sought to the next line's window — the lines
+ * touch in the recording (it never is: one player runs on), or it is still
+ * playing out the line before. The player that played the line gone is
+ * stopped and sought there instead, and is taken as the other one would be:
+ * started where the line is heard, never waited for (`gate.spare`). Not a
+ * player of another file, nor one that has failed: that line's original is
+ * opened as at any jump.
+ */
+function progSeekSourceHere(slot: ProgrammeSlot, cell: CellData): boolean {
+  const el = currentAudio
+  const url = sourceClipAudioForCell(cell)?.url
+  if (timingMode !== "audioFirst" || !el || el.error != null || !slot.sourceWindow || !url || url !== currentAttachmentUrl) return false
+  if (el.readyState < 1 || !Number.isFinite(el.duration) || masterInSleepingMixer(el)) return false
+  progQuiet(el)
+  el.currentTime = Math.min(slot.sourceWindow.start, el.duration)
+  pendingStartSeconds = null
   return true
 }
 
@@ -2036,11 +2045,39 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number, wasLenSec = Infin
   // is let go, and handed over again (it used to be every one: the line's own
   // take was then never handed over again, and a later line's was handed over
   // from "now", late).
+  const wasSec = progClockSec()
   progReanchorClock(sec, undefined, false)
+  // (Review of 061b17427, Nov 13): …and a take on another track the same way:
+  // it is on its sample of the audio clock, so its place moves with the
+  // clock's (the layers' sync, after this, keeps it while a layer is placed
+  // there still, and starts it again at its place where none is).
+  if (wasSec != null) progLayersMoveWithClock(sec - wasSec)
   for (const e of [...overlayPool]) {
     if (!e.layer && !e.ringOut && e.memory?.when != null && e.memory.voice.pending() && e.cellId !== slot.cellId && !progAheadFitsItsLine(e)) removeOverlayEntry(e)
   }
   return endsNow
+}
+
+/**
+ * AQU-2501 (review of 061b17427, Nov 13): the programme's clock was put
+ * `shiftSec` on, at the same moment of the audio clock (a re-flow). Every take
+ * on another track in the pool, sounding or handed to the mixer ahead, is
+ * where it was on the audio clock — so its place on the programme is that much
+ * on too. The one rule for every clip: kept while it is on its sample (a
+ * change to the lines above moves every line's second and the clock's alike,
+ * and it is kept), let go where it is not (the line playing moved under the
+ * clock — its take dragged, or trimmed to end now — and it starts again at its
+ * place). It used to be kept by its second on the programme: cut and started
+ * again 5 ms later in the first case, played at its old moment in the second.
+ */
+function progLayersMoveWithClock(shiftSec: number): void {
+  if (shiftSec === 0) return
+  for (const e of overlayPool) {
+    if (!e.layer) continue
+    e.layer = { ...e.layer, startSec: e.layer.startSec + shiftSec }
+    const m = e.memory
+    if (m?.plan.layer) m.plan = { ...m.plan, layer: { ...m.plan.layer, startSec: m.plan.layer.startSec + shiftSec } }
+  }
 }
 
 /** Where on the programme a line's own take is while it SOUNDS; null while it
@@ -2136,17 +2173,17 @@ function progClearLayerTimer(): void {
 
 /** A JUMP — a seek, a skip, a fresh start: every sounding layer goes, and the
  *  next sync starts what belongs where the transport landed, at its place. */
-function progLayersPurge(keepSpare = false): void {
+function progLayersPurge(): void {
   abortFetches() // AQU-2501 (stage 1 review, finding 8): a jump — and what was left out and said is forgotten
   progClearLayerTimer()
   progLayersHeardOut.clear()
   for (const e of [...overlayPool]) if (e.layer) removeOverlayEntry(e)
   // AQU-2501: …and so do a take ringing out and one handed over ahead; the
-  // programme's clock is anchored again where the transport lands.
+  // programme's clock is anchored again where the transport lands. (The
+  // original's other player playing out the line before stops with them; one
+  // sought to a line's window stays sought there — nothing in a jump moves
+  // it — and is sought again only for another line: review of 705fc7ab6.)
   progDropAhead()
-  // (Review 2, Nov 9): the original's other player was for the line after —
-  // (`keepSpare`) unless that is where the run goes (`progOpenInsteadOf`).
-  if (!keepSpare) progUnseekSpare()
   progClock = null
 }
 
@@ -2158,10 +2195,12 @@ function progLayersPurge(keepSpare = false): void {
  * that line's window while the line before played, takes over, never waited
  * for, and the take comes in at once. (Cued and waited for, as at a seek, the
  * take waited out the original's seek: 55-93 ms of silence over an original
- * with gaps.)
+ * with gaps.) (Review of 705fc7ab6): where that player was not sought there,
+ * the one that played the line gone is sought there instead and taken the
+ * same way — the take never waits for its original here.
  */
 function progOpenInsteadOf(index: number, wantPlay: boolean): void {
-  progLayersPurge(true)
+  progLayersPurge()
   progIndex = -1 // no line is playing: none to run on from, none to play out
   void progPlaySlot(index, null, wantPlay, false, true)
 }
@@ -2655,9 +2694,10 @@ interface ProgGate {
   /** AQU-2204: a pause left before the take is waited out once it opens —
    *  never while it holds (`progArmLead`). */
   lead?: true
-  /** AQU-2501: the original's other player was taken at this line change,
-   *  never waited for: it is put where the line is heard from as it starts
-   *  (`progStartSides`). */
+  /** AQU-2501: the original's other player was taken at this line change —
+   *  or, moving on from a line that has gone, the one that played it, sought
+   *  here then (`progSeekSourceHere`) — never waited for: it is put where the
+   *  line is heard from as it starts (`progStartSides`). */
   spare?: true
   /** (Review of da4da3102): its patience was counted again from the network
    *  coming back — once per hold, so a connection that flaps cannot hold it
@@ -4211,7 +4251,11 @@ async function progPlaySlot(
     currentAudio != null && !currentAudio.ended && currentAudio.error == null &&
     sourceClipAudioForCell(cell)?.url === currentAttachmentUrl &&
     (clockAtOpen == null || Math.abs(slot.sourceWindow!.start + (clockAtOpen - slot.startSec) - currentAudio.currentTime) <= PLAYER_LATE_SEC)
-  const spareTaken = !runsOn && advancing && progTakeSpare(slot)
+  // (Review of 705fc7ab6, Nov 13): moving on from a line that has gone (no
+  // line before: `progOpenInsteadOf`), the player playing it is free, and
+  // where the other one was not sought here it is sought here now and taken
+  // the same way — so the take never waits for its original at a move-on.
+  const spareTaken = !runsOn && advancing && (progTakeSpare(slot) || (before == null && progSeekSourceHere(slot, cell)))
   const seamlessSrc = spareTaken || runsOn
   // Running on, it lands where it is: the sound already heard past the seam.
   const runOnSec = runsOn ? Math.max(0, currentAudio!.currentTime - slot.sourceWindow!.start) : 0

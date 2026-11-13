@@ -4658,9 +4658,10 @@ export interface PlayContext {
   /** FORTIFY: a deliberate subset of the file's lines — Play selected
    *  (AQU-2123), a range or one line. The bar's keep-cells-fresh effect must
    *  NOT swap the full file list in, or the run marches on through the file;
-   *  and the workspace does not carry it on into the next chapter. A line gone
-   *  from its file (hidden or removed) still leaves it, as from any run
-   *  (AQU-2503). */
+   *  and the workspace does not carry it on into the next chapter. Its lines
+   *  are still kept fresh, each chosen line's copy taken from the strip, and a
+   *  line gone from its file (hidden or removed) still leaves it, as from any
+   *  run (AQU-2503). */
   snapshot?: boolean
 }
 
@@ -8402,13 +8403,21 @@ function refreshMemoryLevels(): void {
  *  Useful when the user generates voice mid-playback and we want the queue
  *  to reflect the new attachments on the next advance. */
 export function updateQueueCells(cells: CellData[]): void {
-  // FORTIFY: a snapshot run (Play selected, AQU-2123) must NOT be handed the
-  // full file list — that made a chosen range march on through the rest of
-  // the file and mislabel the now-playing line. Its lines stay the ones it
-  // was handed at the click. AQU-2503 (merge with dev, Nov 13): less the ones
-  // gone since, as any run's are, so a line hidden or removed during Play
-  // selected is never heard and the line playing moves on from it.
+  // The run's lines are the fresh lines the strip hands in, and Play selected
+  // follows the same rule as Play all, limited to its own lines. FORTIFY: a
+  // snapshot run (Play selected, AQU-2123) must NOT take the full file list —
+  // that made a chosen range march on through the rest of the file and
+  // mislabel the now-playing line. It keeps the lines chosen at the click, in
+  // their order, each one's fresh copy taken from the strip, so a take
+  // re-recorded, deleted or dragged mid-run is heard as it is now. A chosen
+  // line the strip leaves out (hidden or removed) keeps its old copy, and
+  // `linesNow` drops it as gone (AQU-2503).
   if (activeContext != null && !activeContext.snapshot) handedCells = cells
+  else if (activeContext != null) {
+    const byId = new Map(cells.map((c) => [c.id, c]))
+    const fresh = handedCells.map((c) => byId.get(c.id) ?? c)
+    if (fresh.some((c, i) => c !== handedCells[i])) handedCells = fresh
+  }
   // A missing-clip badge lives only as long as its cell still points at the
   // same dead clip — a new take/generation/deletion clears it here, against
   // the file's lines as the strip hands them in.

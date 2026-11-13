@@ -27,6 +27,7 @@ vi.mock("./bytes-cache", () => ({
 }))
 
 import {
+  getDubDebugSnapshot,
   getMissingClipCells,
   getQueueState,
   hasPlayableAudio,
@@ -79,8 +80,11 @@ class FakeAudio {
     this.src = src
     FakeAudio.instances.push(this)
   }
+  /** Did it ever play? */
+  played = false
   play(): Promise<void> {
     this.paused = false
+    this.played = true
     this.onClock.played(this.currentTime)
     this.onplay?.()
     return Promise.resolve()
@@ -152,6 +156,9 @@ function line(id: string, start: number, end: number, opts: { source?: boolean }
     },
   } as unknown as CellData
 }
+
+/** The imported recording's player. */
+const master = () => FakeAudio.instances.find((a) => a.src === CLIP)!
 
 /** Every run that ran out, as the workspace hears it. */
 let ranOut: { ctx: PlayContext; ran: RanOut }[] = []
@@ -310,7 +317,6 @@ describe("Play selected, following the recordings", () => {
 
 describe("Play selected, following the source (one recording under the lines)", () => {
   const sections = () => Array.from({ length: 10 }, (_, i) => line(`s${i + 1}`, i * 5, i * 5 + 5, { source: true }))
-  const master = () => FakeAudio.instances.find((a) => a.src === CLIP)!
 
   it("line 5 hidden while line 2 plays: its take is not heard when the recording gets there (P6)", async () => {
     const all = sections()
@@ -412,6 +418,115 @@ describe("Play selected, following the source (one recording under the lines)", 
     expect(carryPlayAllOn(openSections, ranOut[0].ctx, ranOut[0].ran)).toBeNull()
     await settle()
     expect(getQueueState().kind).toBe("idle")
+  })
+})
+
+// Play selected follows Play all's rule for the lines it was handed: each
+// chosen line is the fresh copy the strip hands in — a take re-recorded,
+// deleted or dragged mid-run is heard as it is now — and the run stays its
+// own chosen lines.
+describe("Play selected takes the chosen lines' fresh copies", () => {
+  // A take that arrives mid-run plays on a player, from its bytes: which
+  // player is which take is read back from the bytes it was made from.
+  const made: { url: string; blob: Blob }[] = []
+  beforeEach(() => {
+    made.length = 0
+    const create = URL.createObjectURL.bind(URL)
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob: Blob | MediaSource) => {
+      const url = create(blob)
+      if (blob instanceof Blob) made.push({ url, blob })
+      return url
+    })
+  })
+  afterEach(() => vi.restoreAllMocks())
+  /** The players of take `audioId`. */
+  async function playersOf(audioId: string): Promise<FakeAudio[]> {
+    const urls: string[] = []
+    for (const m of made) if ((await m.blob.text()).includes(audioId)) urls.push(m.url)
+    return FakeAudio.instances.filter((a) => urls.includes(a.src))
+  }
+  /** Was line `line`'s new take (`retake`) heard, from memory or on a player? */
+  const heardNew = async (line: string) => heard(`${line}n`) || (await playersOf(`audio-${line}n-`)).some((a) => a.played)
+
+  /** Line `c` re-recorded: a new take replaces its old one. */
+  const retake = (c: CellData): CellData => {
+    const id = `audio-${c.id}n-1800000000-new.wav`
+    return { ...c, selectedAudioId: id, attachments: { [id]: { type: "audio", url: `frontier-audio://${id}`, durationMs: 2000 } } } as unknown as CellData
+  }
+
+  it("following the recordings, line 5 re-recorded while line 2 plays: the new take is heard, not the old", async () => {
+    setQueueTimingMode("audioFirst")
+    const all = book()
+    startQueue(rangeOf(pick(all, ["v2", "v5", "v10"])), 0, true)
+    await opened("v2")
+    updateQueueCells(all.map((c) => (c.id === "v5" ? retake(c) : c)))
+    await settle()
+    await run(2.1)
+    await run(0.3)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v5" })
+    expect(await heardNew("v5"), "the new take").toBe(true)
+    expect(heard("v5"), "the old take").toBe(false)
+  })
+
+  it("following the recordings, line 5's take deleted while line 2 plays: it is not heard, and the range plays on to line 10", async () => {
+    setQueueTimingMode("audioFirst")
+    const all = book()
+    startQueue(rangeOf(pick(all, ["v2", "v5", "v10"])), 0, true)
+    await opened("v2")
+    updateQueueCells(all.map((c) => (c.id === "v5" ? ({ ...c, selectedAudioId: undefined, attachments: {} } as unknown as CellData) : c)))
+    await settle()
+    await run(2.1)
+    await opened("v10")
+    await run(2.5)
+    expect(heard("v5"), "the deleted take").toBe(false)
+    expect(heard("v10")).toBe(true)
+    for (const other of ["v1", "v3", "v4", "v6", "v7", "v8", "v9"]) expect(heard(other), other).toBe(false)
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("following the source, a chip dragged while its take waits to start moves that start (a take on a player)", async () => {
+    // Line 5 (20 s to 25 s) has a take on a player, placed 1 s into the line.
+    const takeId = "audio-s5-1700000000-take.wav"
+    const all = Array.from({ length: 10 }, (_, i) => line(`s${i + 1}`, i * 5, i * 5 + 5, { source: true }))
+    const placed = (offsetMs: number): CellData => ({
+      ...all[4],
+      attachments: {
+        [takeId]: { type: "audio", url: "http://audio.test/take-s5.wav", durationMs: 2000, targetOffsetMs: offsetMs },
+        [SOURCE_ID]: { type: "audio", url: CLIP },
+      },
+    }) as unknown as CellData
+    all[4] = placed(1000)
+    startQueue(rangeOf([all[4]]), 0, true)
+    await settle()
+    master().onloadedmetadata?.()
+    master().tick(20.2)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s5" })
+    expect(getDubDebugSnapshot().pendingDub).toMatchObject({ cellId: "s5" })
+    expect(getDubDebugSnapshot().pendingDub!.dueSec).toBeCloseTo(21, 2)
+    // The chip is dragged 2 s later; the strip hands the file in.
+    updateQueueCells(all.map((c) => (c.id === "s5" ? placed(3000) : c)))
+    await settle()
+    expect(getDubDebugSnapshot().pendingDub!.dueSec).toBeCloseTo(23, 2)
+  })
+
+  it("the fresh copies never widen the range: a line outside it, changed, is still not played", async () => {
+    setQueueTimingMode("audioFirst")
+    const all = book()
+    startQueue(rangeOf(pick(all, ["v2", "v5"])), 0, true)
+    await opened("v2")
+    updateQueueCells(all.map((c) => (c.id === "v3" || c.id === "v5" ? retake(c) : c)))
+    await settle()
+    await run(2.1)
+    await run(0.3)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v5" })
+    expect(await heardNew("v5")).toBe(true)
+    expect(heard("v5")).toBe(false)
+    await run(2.5)
+    expect(getQueueState().kind).toBe("idle")
+    expect(made.length, "only line 5's new take was made into a player").toBe(1)
+    expect(heard("v3")).toBe(false)
+    expect(ranOut[0].ctx.cells.map((c) => c.id)).toEqual(["v2", "v5"])
   })
 })
 

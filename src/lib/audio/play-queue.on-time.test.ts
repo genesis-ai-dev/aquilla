@@ -207,6 +207,10 @@ class FakeAudio {
     if (this.movingAt != null) this.movingAt = Math.max(this.movingAt, ctx.currentTime, this.seekingUntil)
   }
   private seekingUntil = -Infinity
+  /** (Fourth browser run, 15-f): the original's seek still landing — a cue
+   *  waits for it (its `seeked`, and a `canplay` while it lands). */
+  get seeking(): boolean { return this.line === "clip" && ctx.currentTime < this.seekingUntil }
+  private seekedFns: (() => void)[] = []
   duration: number
   paused = true
   ended = false
@@ -290,6 +294,7 @@ class FakeAudio {
   }
   /** The media thread: its end, and a timeupdate about four times a second. */
   pump(): void {
+    if (this.seekedFns.length > 0 && !this.seeking) for (const f of this.seekedFns.splice(0)) f()
     if (this.paused || this.src === "") return
     if (this.currentTime >= this.duration) {
       if (this.lastStart) this.lastStart.endAt = this.movingAt! + (this.duration - this.pos) / this.playbackRate
@@ -306,7 +311,8 @@ class FakeAudio {
     }
   }
   addEventListener(type: string, fn: () => void): void {
-    if (type === "canplay" && this.readyState < 3) this.canplayFns.push(fn)
+    if ((type === "canplay" || type === "seeked") && this.seeking) this.seekedFns.push(fn)
+    else if (type === "canplay" && this.readyState < 3) this.canplayFns.push(fn)
     else if (type === "canplay" || type === "seeked") queueMicrotask(fn)
   }
   removeEventListener(_type: string, fn: () => void): void {
@@ -1481,6 +1487,44 @@ describe("review finding 7: after the page freezes, the run carries on from wher
 // there - the one after it. Driven here by a line removed above (a collaborator).
 describe("a line removed above the one playing (AQU-2501)", () => {
   const four = () => ["m1", "m2", "m3", "m4"].map((id) => bookLine(id, 2))
+  /** The audio clock and the clips run on; nothing on the page runs — no
+   *  timer, and no clip's "ended" handled (the page busy). */
+  const busy = (sec: number) => { ctx.currentTime += sec }
+
+  // (Fourth browser run, Nov 13, 14-d): the queue turns to a line 41-50 ms
+  // after its take has started (the take was handed to the mixer ahead), so
+  // a change made then reached it while it still had the line before as the
+  // line playing, past that line's end. The clock was put back to just short
+  // of that end, as if the edit had ended the line, and the next take, timed
+  // on the clock as it was, no longer fitted its line when the queue turned
+  // to it: it was stopped and joined again 5 ms later - a hole in it.
+  it("reaching the queue 20 ms after the next line's take started, before the queue turned to it: that take is one unbroken sound from its first sample", async () => {
+    const cells = ["m1", "m2", "m3", "m4", "m5"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 6 - 0.015)) await run(0.001)
+    busy(0.035) // to 20 ms past line 4's first sample
+    expect(getQueueState()).toMatchObject({ cellId: "m3" }) // not turned to line 4 yet
+    updateQueueCells(cells.filter((c) => c.id !== "m1"))
+    await run(5)
+    expect(heardSourcesOf("m4").map((x) => x.started!.offset)).toEqual([expect.closeTo(0, 3)])
+    expect(memStart("m4")!.when).toBeCloseTo(zeroAt() + 6, 6)
+    expect(memStart("m5")!.when).toBeCloseTo(zeroAt() + 8, 6)
+  })
+
+  // (14-d, WebKit): a change reaching the queue a moment before the next
+  // line's first sample let its take, handed over for that sample, go with
+  // every clip still to start, and it was handed over again from "now": late.
+  it("reaching the queue 2 ms before the next line's first sample: its take starts on that sample", async () => {
+    const cells = ["m1", "m2", "m3", "m4", "m5"].map((id) => bookLine(id, 2))
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    while (!(ctx.currentTime >= zeroAt() + 6 - 0.0025)) await run(0.0005)
+    updateQueueCells(cells.filter((c) => c.id !== "m1"))
+    await run(5)
+    expect(heardSourcesOf("m4")).toHaveLength(1)
+    expect(memStart("m4")).toEqual({ when: expect.closeTo(zeroAt() + 6, 6), offset: 0 })
+  })
 
   it("just after the line opened, its take still to start: the take is heard, from its first sample, and the next line follows it", async () => {
     const cells = four()

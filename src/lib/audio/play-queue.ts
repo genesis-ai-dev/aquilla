@@ -1739,7 +1739,7 @@ function progAudioAtOn(clock: ProgClock, sec: number): number {
 }
 
 /** The clock now reads `sec`: a side it follows, or a new speed. */
-function progReanchorClock(sec: number, rate = progClock?.rate ?? 1, keep: OverlayEntry | null = null): void {
+function progReanchorClock(sec: number, rate = progClock?.rate ?? 1, letGoAhead = true): void {
   const c = progClock
   const now = c ? progAudioNow() : null
   if (!c || now == null) {
@@ -1749,10 +1749,10 @@ function progReanchorClock(sec: number, rate = progClock?.rate ?? 1, keep: Overl
   const was = c.sec + (now - c.at) * c.rate
   progClock = { sec, at: now, rate }
   // The clips handed to the mixer ahead were timed on the clock as it was:
-  // they go, and are handed over again from where it is now. (`keep`: the
-  // line playing's own take, still to start, whose moment the re-anchor kept.)
-  if (Math.abs(sec - was) > SAME_MOMENT_SEC || rate !== c.rate) {
-    for (const e of [...overlayPool]) if (e !== keep && e.memory?.voice.pending()) removeOverlayEntry(e)
+  // they go, and are handed over again from where it is now. (`letGoAhead`
+  // false: a re-flow, which lets go only those that no longer fit their line.)
+  if (letGoAhead && (Math.abs(sec - was) > SAME_MOMENT_SEC || rate !== c.rate)) {
+    for (const e of [...overlayPool]) if (e.memory?.voice.pending()) removeOverlayEntry(e)
   }
 }
 
@@ -2002,7 +2002,7 @@ function progClockHandOver(next: ProgrammeSlot): void {
  * whose end moved is given its new end; a take handed over ahead for a later
  * line whose moment moved is let go and handed over again at its new moment.
  */
-function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
+function progReflowClock(slot: ProgrammeSlot, intoSec: number, wasLenSec = Infinity): boolean {
   const entry = progMainEntry(slot.cellId)
   const win = slot.targetWindow
   const memory = entry?.memory
@@ -2037,15 +2037,23 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
   // (Stage 3 review round): only an end the edit put at or before where the
   // clock is — the lines sent again unchanged a few ms before a line's end
   // used to put the clock back those ms, and every line after came in later.
+  // (Fourth browser run, 14-d): …and only where the edit ended it. A clock
+  // already past the line's end before the edit (the queue turns to a line
+  // 41-50 ms after its take started, the take handed over ahead) keeps its
+  // place, so the next line, its take sounding on its sample, is turned to as
+  // it is: put back, it no longer fitted, and its take was joined again 5 ms
+  // later — a hole in it.
   const endSec = slot.startSec + slot.slotLenSec
-  const endsNow = sec >= endSec - SAME_MOMENT_SEC
+  const endsNow = intoSec < wasLenSec - SAME_MOMENT_SEC && sec >= endSec - SAME_MOMENT_SEC
   if (endsNow) sec = Math.max(slot.startSec, endSec - 2 * SCHEDULE_AHEAD_SEC * (progClock?.rate ?? 1))
-  // (Merge into AQU-2503, review of the merge): the line playing's own take,
-  // handed to the mixer for its first sample a moment ago and still to start,
-  // keeps that moment — the clock keeps its place in the line — so it is not
-  // let go with the rest (hiding a line above it just after it opened left
-  // the line silent: nothing hands its own take over again).
-  progReanchorClock(sec, undefined, !endsNow && sec === kept && entry?.memory?.voice.pending() ? entry : null)
+  // (14-d; review of the merge 8c34bd788): the clock keeps its place in the
+  // line, and everything laid after it moved with it, so a clip handed to the
+  // mixer ahead keeps its moment — the line playing's own take, a later line's
+  // a moment before its first sample. Only one that no longer fits its line
+  // is let go, and handed over again (it used to be every one: the line's own
+  // take was then never handed over again, and a later line's was handed over
+  // from "now", late).
+  progReanchorClock(sec, undefined, false)
   for (const e of [...overlayPool]) {
     if (!e.layer && !e.ringOut && e.memory?.when != null && e.memory.voice.pending() && e.cellId !== slot.cellId && !progAheadFitsItsLine(e)) removeOverlayEntry(e)
   }
@@ -2057,7 +2065,9 @@ function progReflowClock(slot: ProgrammeSlot, intoSec: number): boolean {
 function progEntryLineSec(slot: ProgrammeSlot, entry: OverlayEntry): number | null {
   const win = slot.targetWindow
   const clip = progSoundingClipSec(entry)
-  if (!win || clip == null) return null
+  // (Fourth browser run, 14-d): a take played to its end says nothing of where
+  // its line is now (its end not handled yet: the page busy).
+  if (!win || clip == null || clip >= win.end - SAME_MOMENT_SEC) return null
   return slot.startSec + (slot.targetLeadSec ?? 0) + (clip - win.start)
 }
 
@@ -3640,8 +3650,16 @@ function progTakeAhead(next: ProgrammeSlot, dueSec: number, dueAt: number): void
   if (!sound || !out || when == null) return
   if (had) {
     // Already handed over for this moment — or for one the clock has since left.
+    // (Fourth browser run, 14-d): the moment is its sample on the audio clock
+    // — a change to the lines above moves every line's programme second, and
+    // a clip on its sample still is on it; it used to be let go a moment
+    // before its first sample, and its line then joined it late.
     if (had.memory?.when == null) return
-    if (had.audioId === take.audioId && Math.abs(had.memory.when - when) < SAME_MOMENT_SEC && Math.abs(had.memory.dueSec! - dueSec) < 0.001) return
+    if (had.audioId === take.audioId && Math.abs(had.memory.when - when) < SAME_MOMENT_SEC &&
+      Math.abs(had.memory.plan.startAtClipSec - win.start) <= 0.001 && Math.abs((had.memory.plan.stopAtClipSec ?? Infinity) - win.end) <= 0.001) {
+      had.memory.dueSec = dueSec
+      return
+    }
     if (!had.memory.voice.pending()) return
     removeOverlayEntry(had)
   }
@@ -8303,7 +8321,7 @@ export function updateQueueCells(cells: CellData[]): void {
     let endsNow = false
     if (i >= 0) {
       progIndex = i
-      if (clockSec != null && wasSlot) endsNow = progReflowClock(slots[i], clockSec - wasSlot.startSec)
+      if (clockSec != null && wasSlot) endsNow = progReflowClock(slots[i], clockSec - wasSlot.startSec, wasSlot.slotLenSec)
       // (Merge into AQU-2503, review of the merge): paused, with no clock
       // running, the playhead keeps its place in its line the same way, so
       // Play carries on there — not where the line used to be (a line hidden

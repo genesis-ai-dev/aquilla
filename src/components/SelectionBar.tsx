@@ -30,6 +30,7 @@ import { useAudioValidationCommit } from "@/lib/audio/audio-validation-commit"
 import { isBulkAudioValidatableByMe, isBulkAudioUnvalidatableByMe } from "@/lib/review/bulk-audio-validation"
 import { fileHasAudio as fileHasAnyAudio } from "@/lib/audio/file-has-audio"
 import { hasPlayableAudio, startQueue } from "@/lib/audio/play-queue"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
 import { audioEntryFromCell, audioValidationTakes } from "@/lib/audio/audio-validation-permissions"
@@ -345,9 +346,13 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // the order the user picked the lines — so shift-clicking verse 10 and then
   // verse 2 would otherwise play 10 before 2. A range run is "verses 2 to 10",
   // never "the order I happened to click".
+  //
+  // AQU-2503: less the hidden lines. The workspace hands the queue no hidden
+  // line, and a lead with "Show hidden cells" on can select across them. A
+  // hidden line is not a silent one: the silent ones still go (below).
   const playbackRange = useMemo(() => {
     const rank = new Map(fileCellIds.map((id, i) => [id, i]))
-    return [...selectedCellsWithAudio].sort(
+    return selectedCellsWithAudio.filter(isVisibleCell).sort(
       (a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
     )
   }, [selectedCellsWithAudio, fileCellIds])
@@ -371,10 +376,11 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
    *     all" deliberately does;
    *   - `updateQueueCells` refuses to clobber a snapshot context's cells, so
    *     the playback bar's keep-cells-fresh effect cannot swap the whole file
-   *     back in and march the run past verse 10.
+   *     back in and march the run past verse 10. A line hidden or removed
+   *     during the run still leaves it, as from Play all (AQU-2503).
    * It also keeps the file-wide playhead from being yanked to the left edge
-   * (`progOwnsProgressClock`). This is the same contract a single line's own
-   * play button already uses; a range is just a longer deliberate subset.
+   * (`progOwnsProgressClock`). One line chosen is the same run, one line long
+   * (a line's own play button no longer starts a snapshot, AQU-1758).
    */
   const onPlaySelected = useCallback(() => {
     if (!session?.jwt) return

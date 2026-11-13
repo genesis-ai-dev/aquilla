@@ -1296,6 +1296,28 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-2", "cell-3"])
   })
 
+  it("leaves a hidden line out: with \"Show hidden cells\" on, only the visible lines selected go to the queue (AQU-2503)", async () => {
+    // A lead with hidden cells shown selects verses 1 to 3; verse 2 is hidden.
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
+    const store = new CellStore()
+    store.setRuntime({ projectId: "proj-1", fileId: "file-1", username: "alice", requiredValidations: 1, auditStats: new Map(), showHidden: true })
+    store.replaceRows(
+      makeRows(THREE).map((row) => (row.cellId === "cell-2" && row.side === "source" ? { ...row, hidden: true } : row)),
+      { full: true, maxServerSeq: 1 },
+    )
+    renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+      audioMode: true, session: SESSION, cellStore: store, audioByCellId: audioMapFor(["cell-1", "cell-2", "cell-3"]),
+    })
+
+    // The badge counts the lines it will sound: not the hidden one.
+    expect(playButton().textContent).toContain("2")
+    await userEvent.setup().click(playButton())
+
+    const [ctx] = vi.mocked(startQueue).mock.calls[0]
+    expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-3"])
+    expect(ctx.snapshot).toBe(true)
+  })
+
   it("is disabled, and says why, when not one selected line has audio", async () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
     renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {

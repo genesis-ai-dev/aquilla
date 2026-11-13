@@ -4654,9 +4654,12 @@ export interface PlayContext {
   session: FrontierSession
   /** Called when a cell starts playing — useful for scrolling into view. */
   onCellChange?: (cellIndex: number, cellId: string) => void
-  /** FORTIFY: a deliberate one-cell context ("play just this line") — the
-   *  bar's keep-cells-fresh effect must NOT swap the full file list in, or
-   *  single-line play marches on through the file. */
+  /** FORTIFY: a deliberate subset of the file's lines — Play selected
+   *  (AQU-2123), a range or one line. The bar's keep-cells-fresh effect must
+   *  NOT swap the full file list in, or the run marches on through the file;
+   *  and the workspace does not carry it on into the next chapter. A line gone
+   *  from its file (hidden or removed) still leaves it, as from any run
+   *  (AQU-2503). */
   snapshot?: boolean
 }
 
@@ -8398,12 +8401,14 @@ function refreshMemoryLevels(): void {
  *  Useful when the user generates voice mid-playback and we want the queue
  *  to reflect the new attachments on the next advance. */
 export function updateQueueCells(cells: CellData[]): void {
-  // FORTIFY: a single-cell snapshot (a line's own play button) must NOT be
-  // clobbered with the full file list — that made "play this line" march on
-  // through the rest of the file and mislabel the now-playing line.
-  const run = activeContext != null && !activeContext.snapshot
-  if (run) handedCells = cells
-  queueLinesChanged(run ? linesNow() : cells)
+  // FORTIFY: a snapshot run (Play selected, AQU-2123) must NOT be handed the
+  // full file list — that made a chosen range march on through the rest of
+  // the file and mislabel the now-playing line. Its lines stay the ones it
+  // was handed at the click. AQU-2503 (merge with dev, Nov 13): less the ones
+  // gone since, as any run's are, so a line hidden or removed during Play
+  // selected is never heard and the line playing moves on from it.
+  if (activeContext != null && !activeContext.snapshot) handedCells = cells
+  queueLinesChanged(activeContext ? linesNow() : cells, cells)
 }
 
 /**
@@ -8435,21 +8440,25 @@ export function setQueueLinesGone(isGone: LineGone, files?: readonly (string | n
     }
   }
   const ctx = activeContext
-  if (!ctx || ctx.snapshot || externalDubs || !("cellId" in state) || state.cellId == null) return
+  if (!ctx || externalDubs || !("cellId" in state) || state.cellId == null) return
   const next = linesNow()
   if (next.length === ctx.cells.length && next.every((c, i) => c === ctx.cells[i])) return
   queueLinesChanged(next)
 }
 
 /** The run's lines are now `cells`: the queue finds its place in them again
- *  (`placeInLines`) and re-reads everything that hangs off them. */
-function queueLinesChanged(cells: CellData[]): void {
+ *  (`placeInLines`) and re-reads everything that hangs off them. `fileLines`:
+ *  the file's lines, when the strip has just handed them in. */
+function queueLinesChanged(cells: CellData[], fileLines?: readonly CellData[]): void {
   const before = activeContext?.cells ?? []
-  if (activeContext && !activeContext.snapshot) activeContext.cells = cells
+  if (activeContext) activeContext.cells = cells
   refreshMemoryLevels()
   // A missing-clip badge lives only as long as its cell still points at the
-  // same dead clip — a new take/generation/deletion clears it here.
-  sweepMissingClips(cells)
+  // same dead clip — a new take/generation/deletion clears it here. Checked
+  // against the file's lines as handed in, not the run's, so Play selected (a
+  // few of them) leaves the badge on a line outside its range (AQU-2503,
+  // merge with dev).
+  if (fileLines) sweepMissingClips(fileLines)
   if (timingMode === "audioFirst" && progIndex >= 0) {
     // SUB-53: a new take or a trim re-flows the layout. Rebuild and keep the
     // transport on the SAME verse — its slot may well have moved.
@@ -8520,7 +8529,7 @@ function queueLinesChanged(cells: CellData[]): void {
   // Following the source: the line playing found again by its id, and the
   // trim window refreshed, so retiming the playing section applies to its
   // end-stop.
-  if (!activeContext?.snapshot && (state.kind === "playing" || state.kind === "paused" || state.kind === "loading")) {
+  if (state.kind === "playing" || state.kind === "paused" || state.kind === "loading") {
     const at = placeInLines(before, cells, state.cellId)
     if (!at.moved) {
       currentIndex = at.index

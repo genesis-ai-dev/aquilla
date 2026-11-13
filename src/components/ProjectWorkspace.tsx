@@ -192,6 +192,7 @@ import {
   fetchDeletedFilesWithProjectToken,
   pushedRollupProgress,
   canRestructureTracks,
+  timelineTakeDrags,
   resolveTakeLine,
   historyFileName,
   buildRouteScopedTokenFetcher,
@@ -18448,10 +18449,14 @@ export function ProjectWorkspace() {
                     // rule, which lets maintainers through so an import's
                     // retimes are not caught by the lock.
                     timingLocked={timingLocked}
-                    onRetimeTarget={handleRetimeTarget}
-                    onMoveTakeRooms={handleMoveTakeRooms}
+                    // AQU-2432 (browser pass, Nov 11): a take is moved or
+                    // trimmed only by someone who can save it.
+                    {...timelineTakeDrags(project?.syncRole?.level ?? null, {
+                      onRetimeTarget: handleRetimeTarget,
+                      onMoveTakeRooms: handleMoveTakeRooms,
+                      onTrimTarget: handleTrimTarget,
+                    })}
                     onRetimeCue={handleRetimeAudioCue}
-                    onTrimTarget={handleTrimTarget}
                     onCutTargets={handleCutTargets}
                     onRegenerateVoice={handleRegenerateTimelineVoice}
                     onChangeVoice={handleChangeTimelineVoice}

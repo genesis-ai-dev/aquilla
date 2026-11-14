@@ -693,13 +693,15 @@ function clearTakeEdge(): void {
  * Aim the take-edge timer at the next place a line's own take stops sounding:
  * the start of a split's gap, or the end of its trim. The tick it fires steps
  * over the gap or ends the line, the same as a timeupdate there would — only
- * on time.
+ * on time. A selected-lines run's part of the source recording gets the same
+ * timer (AQU-2579): its jump to the next chosen line lands at the part's end,
+ * so none of the line in between is heard.
  */
 function aimTakeEdge(): void {
   clearTakeEdge()
   const audio = currentAudio
   const w = currentTrim
-  if (!audio || audio.paused || !w?.take) return
+  if (!audio || audio.paused || !w || !(w.take || activeContext?.snapshot)) return
   const now = audio.currentTime
   let edge = w.end
   for (const g of w.gaps ?? []) if (g.start > now && g.start < edge) edge = g.start
@@ -707,6 +709,9 @@ function aimTakeEdge(): void {
   const rate = audio.playbackRate || 1
   takeEdgeTimer = setTimeout(() => {
     takeEdgeTimer = null
+    // Aimed for a line that is no longer current (a jump on the same
+    // recording moves the element without re-aiming): aim again, don't end it.
+    if (currentTrim !== w) return aimTakeEdge()
     queueTickAt?.(Math.max(currentAudio?.currentTime ?? edge, edge))
   }, ((edge - now) / rate) * 1000)
 }
@@ -2510,9 +2515,11 @@ export interface PlayContext {
   session: FrontierSession
   /** Called when a cell starts playing — useful for scrolling into view. */
   onCellChange?: (cellIndex: number, cellId: string) => void
-  /** FORTIFY: a deliberate one-cell context ("play just this line") — the
-   *  bar's keep-cells-fresh effect must NOT swap the full file list in, or
-   *  single-line play marches on through the file. */
+  /** A deliberate subset of lines — today only Play selected (SelectionBar).
+   *  The run plays those lines and only those: the bar's keep-cells-fresh
+   *  effect must NOT swap the full file list in, the run does not roll on
+   *  into the next chapter, and following the source it seeks past what lies
+   *  between two chosen lines, at the exact end of each part (AQU-2579). */
   snapshot?: boolean
 }
 
@@ -2672,12 +2679,17 @@ export function planSeek(
  * open it; nothing left → stop. On legacy gap-y files the next window starts
  * ahead of the current position — no seek is planned, so the gap audio simply
  * plays through (the data-migration-free fix for pre-tiling imports).
+ *
+ * AQU-2579: a selected-lines run (`onlyItsLines`, a snapshot context) plays
+ * only its lines — what lies between two chosen lines is not one of them, so
+ * the next one further on than the rewind tolerance is sought to as well.
  */
 export function planAdvance(
   cells: CellData[],
   currentIdx: number,
   attachmentUrl: string | null,
   currentTimeSeconds: number,
+  onlyItsLines = false,
 ): AdvancePlan {
   let next = findNextPlayable(cells, currentIdx + 1)
   // AQU-981: one recording shared by several lines (a range uploaded as one
@@ -2696,7 +2708,8 @@ export function planAdvance(
     }
     if (!sameClip || !w) return { kind: "open", index: next }
     if (w.end > currentTimeSeconds) {
-      return w.start < currentTimeSeconds - REWIND_EPSILON_SEC
+      const ahead = w.start - currentTimeSeconds
+      return ahead < -REWIND_EPSILON_SEC || (onlyItsLines && ahead > REWIND_EPSILON_SEC)
         ? { kind: "seamless", index: next, seekTo: w.start }
         : { kind: "seamless", index: next }
     }
@@ -4120,7 +4133,8 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   const applyAdvance = (plan: AdvancePlan, atSec?: number): void => {
     if (plan.kind === "seamless") {
       // Same clip: audio keeps playing straight through the boundary — just
-      // make the next cell current (and rewind only for a real overlap).
+      // make the next cell current (and seek only for a real overlap, or to
+      // the next chosen line of a selected-lines run — AQU-2579).
       adoptCell(plan.index, plan.seekTo, "advance", plan.seekTo ?? atSec)
       return
     }
@@ -4166,7 +4180,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // reaching the window end as this cell's "ended" and advance. A line's own
     // take ends at its trim the same way.
     if (currentTrim && atSec >= currentTrim.end) {
-      applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec), atSec)
+      applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec, activeContext?.snapshot), atSec)
       aimDueTimer()
       return
     }
@@ -4208,7 +4222,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   audio.onended = () => {
     if (seq !== currentSeq) return
     const at = Number.isFinite(audio.duration) ? audio.duration : Number.POSITIVE_INFINITY
-    applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at))
+    applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at, activeContext?.snapshot))
   }
   let triedBlobFallback = false
   audio.onerror = () => {

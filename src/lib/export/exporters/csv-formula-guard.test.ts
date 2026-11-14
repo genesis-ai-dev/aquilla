@@ -257,30 +257,11 @@ describe("every CSV/TSV writer guards a leading formula character (AQU-2593)", (
 })
 
 describe("AQU-2593 (review): what the guard leaves alone", () => {
-  it("the audio manifest names a generated file exactly as it is in the zip, even one starting with -", () => {
-    const csv = buildManifestCsv(
-      [{ name: "-_Prologue_es_L0001_JESUS.wav", clip: { cellId: "q1", lineNumber: 1, character: "- Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
-      true,
-    )
-    const row = parseRows(csv, ",")[1]
-    expect(row[0]).toBe("-_Prologue_es_L0001_JESUS.wav")
-    expect(row).toContain("'- Jesus")
-  })
-
-  it("a generated name that carries typed text (a target language as typed) is still guarded", () => {
-    const csv = buildManifestCsv(
-      [{ name: "@SUM(1+1)_L0001_JESUS.wav", typedLead: true, clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
-      true,
-    )
-    expect(parseRows(csv, ",")[1][0]).toBe("'@SUM(1+1)_L0001_JESUS.wav")
-  })
-
-  it("a generated name with a non-ASCII or spaced language still matches its file in the zip", () => {
-    const csv = buildManifestCsv(
-      [{ name: "-_Prologue_Português (Brasil)_L0001_Jesus.wav", typedLead: false, clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
-      true,
-    )
-    expect(parseRows(csv, ",")[1][0]).toBe("-_Prologue_Português (Brasil)_L0001_Jesus.wav")
+  it("the audio manifest guards its file column like every other cell, typed language or not", () => {
+    const rows = ["-_Prologue_es_L0001_JESUS.wav", "-_Prologue_1+cmd|x_L0001_JESUS.wav", "@SUM(1+1)_L0001_JESUS.wav", "Genesis_es_L0001_X.wav"].map((name) =>
+      ({ name, clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }))
+    const files = parseRows(buildManifestCsv(rows, true), ",").slice(1).map((r) => r[0])
+    expect(files).toEqual(["'-_Prologue_es_L0001_JESUS.wav", "'-_Prologue_1+cmd|x_L0001_JESUS.wav", "'@SUM(1+1)_L0001_JESUS.wav", "Genesis_es_L0001_X.wav"])
   })
 
   it("a negative number stays a number", async () => {

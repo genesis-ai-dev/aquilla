@@ -287,16 +287,15 @@ export function perLineFileName(
   return `${stem}${opts.langCode}_L${line}${piece}_${characterFileKey(clip.character)}.${ext}`
 }
 
-function csvCell(value: string | number | null, guard = true): string {
+function csvCell(value: string | number | null): string {
   if (value == null) return ""
   // AQU-2593: a track or character name that starts with a formula character
-  // gets the shared spreadsheet guard; numbers pass as they are. The file
-  // column is built from cleaned parts and must match the file in the zip
-  // exactly ("-_Prologue_…wav"), so it is guarded only when the target
-  // language, carried as typed, leads the name (a file with no readable name
-  // and no track folder: `typedLead`). A CR is quoted too, or a spreadsheet
-  // reads it as the end of the row.
-  const text = typeof value === "string" && guard ? neutralizeFormulaLeader(value) : String(value)
+  // gets the shared spreadsheet guard, the file column too (the target
+  // language goes into file names as typed); numbers pass as they are. A
+  // file whose name starts with a formula character is therefore listed with
+  // an apostrophe in front, the one rule every CSV the app writes follows.
+  // A CR is quoted too, or a spreadsheet reads it as the end of the row.
+  const text = typeof value === "string" ? neutralizeFormulaLeader(value) : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
@@ -318,7 +317,7 @@ export function timecode(sec: number | null): string {
  * says what a folder of audio files cannot.
  */
 export function buildManifestCsv(
-  rows: { name: string; clip: PerLineClip; typedLead?: boolean }[],
+  rows: { name: string; clip: PerLineClip }[],
   /**
    * Did the archive get folders? THE SIDECAR DESCRIBES THE ARCHIVE, so this is
    * handed down rather than worked out again here (2026-08-27).
@@ -341,9 +340,9 @@ export function buildManifestCsv(
   const header = foldered
     ? "file,track,line,character,start,end,start_seconds,end_seconds,cell_id"
     : "file,line,character,start,end,start_seconds,end_seconds,cell_id"
-  const body = rows.map(({ name, clip, typedLead }) =>
+  const body = rows.map(({ name, clip }) =>
     [
-      csvCell(name, typedLead === true),
+      csvCell(name),
       // The REAL track name, not the sanitised folder: the sidecar is where the
       // name someone typed survives a filesystem that could not hold it.
       ...(foldered ? [csvCell(clip.trackName ?? "")] : []),
@@ -403,7 +402,7 @@ export async function exportAudioPerLine(
   if (toWav && !decode) throw new Error("audio by line: the WAV format needs a decoder")
   const clips = collectPerLineClips(args.cells, args.settings, args.resolveName, args.tracks)
   const zip = new JSZip()
-  const manifest: { name: string; clip: PerLineClip; typedLead?: boolean }[] = []
+  const manifest: { name: string; clip: PerLineClip }[] = []
   const cellById = new Map(args.cells.map((c) => [c.id, c]))
   const scripture = args.scriptureNaming ? scriptureLines(args.cells) : null
   const used = new Set<string>()
@@ -592,9 +591,6 @@ export async function exportAudioPerLine(
         projectName: args.scriptureNaming?.projectName,
         scripture: scripture?.get(clip.cellId),
       })
-      // AQU-2593: the classic name carries the target language as typed; with
-      // no file stem and no folder in front, that typed text leads the name.
-      const typedLead = !folder && !scripture?.get(clip.cellId) && args.langCode !== "" && name.startsWith(args.langCode)
       // Prefixed BEFORE the collision check, so `used` keys on the full path:
       // two tracks may legitimately hold the same line's take under the same
       // file name, and those are different files rather than a collision.
@@ -615,7 +611,7 @@ export async function exportAudioPerLine(
       }
       used.add(name.toLowerCase())
       zip.file(name, bytes)
-      manifest.push({ name, clip, typedLead })
+      manifest.push({ name, clip })
     } catch (err) {
       console.warn(`[audio-per-line] skipping ${clip.audioId} (${clip.cellId}):`, err)
       skipped += 1

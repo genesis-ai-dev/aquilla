@@ -267,6 +267,14 @@ describe("AQU-2593 (review): what the guard leaves alone", () => {
     expect(row).toContain("'- Jesus")
   })
 
+  it("a generated name that carries typed text (a target language as typed) is still guarded", () => {
+    const csv = buildManifestCsv(
+      [{ name: "@SUM(1+1)_L0001_JESUS.wav", clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
+      true,
+    )
+    expect(parseRows(csv, ",")[1][0]).toBe("'@SUM(1+1)_L0001_JESUS.wav")
+  })
+
   it("a negative number stays a number", async () => {
     const { toCsvLine } = await import("@/lib/progress/progress-csv")
     expect(toCsvLine([-5, "-5"])).toBe("-5,'-5")

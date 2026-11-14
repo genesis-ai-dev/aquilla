@@ -291,8 +291,10 @@ function csvCell(value: string | number | null, guard = true): string {
   if (value == null) return ""
   // AQU-2593: a track or character name that starts with a formula character
   // gets the shared spreadsheet guard; numbers pass as they are. The file
-  // column does not: it is the name the export generated ([\w.-/] only, so no
-  // formula call), and it must match the file in the zip exactly. A CR is
+  // column skips it only when the name is plain characters ([\w./-], so no
+  // formula call can be in it), so that "-_Prologue_…wav" matches the file in
+  // the zip exactly; a name carrying typed text (a target language as typed,
+  // on a file with no readable name) is guarded like any other cell. A CR is
   // quoted too, or a spreadsheet reads it as the end of the row.
   const text = typeof value === "string" && guard ? neutralizeFormulaLeader(value) : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
@@ -341,7 +343,7 @@ export function buildManifestCsv(
     : "file,line,character,start,end,start_seconds,end_seconds,cell_id"
   const body = rows.map(({ name, clip }) =>
     [
-      csvCell(name, false),
+      csvCell(name, !/^[\w./-]+$/.test(name)),
       // The REAL track name, not the sanitised folder: the sidecar is where the
       // name someone typed survives a filesystem that could not hold it.
       ...(foldered ? [csvCell(clip.trackName ?? "")] : []),

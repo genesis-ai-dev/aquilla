@@ -26,7 +26,10 @@ export function StationScroll({ ed }: { ed: StationEditor }) {
   if (zoom <= 1) return null
   const max = Math.max(0, ed.length - w)
   return (
-    <div className="shrink-0 px-3 pt-2">
+    // AQU-2498 (review, Nov 9): left to right, like the waveform it scrolls.
+    // A browser mirrors a range input under `<html dir="rtl">`, so dragging
+    // it right moved the view back.
+    <div dir="ltr" className="shrink-0 px-3 pt-2">
       <input
         type="range"
         min={0}
@@ -132,7 +135,16 @@ export function StationTransport({
 
   return (
     <>
-      <div data-testid="station-transport" className="relative flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2.5 pb-1.5">
+      {/* `dir="ltr"` (AQU-2498, review, Nov 9): the transport runs left to
+          right in every language, as the timeline (AQU-2340) and the play
+          strip (AQU-2434) do. Mirrored by an Arabic or Urdu `<html dir="rtl">`,
+          the End field sat left of Start while the Start flag on the waveform
+          is on the left, and zoom − and + swapped. Its words are English for
+          now (the Station's keys have no translations); one translated later
+          keeps its own direction with `dir="auto"` where it is written. The
+          speed menu opens in a portal and follows the interface. Keep `rtl:`
+          classes out: they match anything under `<html dir="rtl">`. */}
+      <div dir="ltr" data-testid="station-transport" className="relative flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2.5 pb-1.5">
         {/* Item 24 */}
         <button
           type="button"

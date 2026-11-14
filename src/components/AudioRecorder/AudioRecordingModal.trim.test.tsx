@@ -152,6 +152,25 @@ beforeEach(() => {
 })
 
 describe("the take after Stop", () => {
+  // AQU-2498 (review, Nov 9): in an Arabic or Urdu interface the readout sat
+  // in the dialog's right-to-left paragraph, where a run of numbers and dashes
+  // is laid out right to left: "0:03.1 · 0:03.3 – 0:00.2", end first. It is
+  // its own left-to-right run, as the Station's and the timeline's readouts
+  // are (AQU-2340); the row around it keeps the interface's direction.
+  it("in a right-to-left interface, reads start, end and length left to right", async () => {
+    document.documentElement.dir = "rtl"
+    try {
+      render(modalEl())
+      await previewShown()
+      const readout = screen.getByTestId("rec-trim-readout")
+      expect(readout.closest("[dir]")?.getAttribute("dir")).toBe("ltr")
+      expect(readout).toHaveTextContent("0:00.2 – 0:03.3 · 0:03.1")
+      expect(readout.parentElement?.closest("[dir]")?.getAttribute("dir")).not.toBe("ltr")
+    } finally {
+      document.documentElement.dir = ""
+    }
+  })
+
   it("is drawn with its lines at the window it would be born with", async () => {
     render(modalEl())
     await previewShown()

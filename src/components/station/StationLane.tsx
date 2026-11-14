@@ -135,7 +135,13 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
   const inserted = ed.placed.filter((g) => g.ins && g.t1 > va && g.t0 < vb)
 
   return (
-    <div className="relative flex min-h-[190px] flex-1 flex-col px-3 pt-[62px]">
+    // `dir="ltr"` (AQU-2498, review, Nov 9): the lane is time, left to right
+    // in every language, as the timeline is (AQU-2340). The waveform, the
+    // flags and the ruler are placed with `left:` and never flipped, but the
+    // actions over a selection followed `<html dir="rtl">`, and their range
+    // read end-first (0:08.8–0:04.5). The Insert menu opens inline here, so
+    // it is pinned with it; its words are English for now.
+    <div dir="ltr" className="relative flex min-h-[190px] flex-1 flex-col px-3 pt-[62px]">
       <div
         ref={setBox}
         role="group"

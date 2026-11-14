@@ -1421,6 +1421,9 @@ export function ProjectOverview() {
       // AQU-955: and the same text set, for the same reason — the panel and
       // the row must agree about whether this file has text work at all.
       textFiles={planTextFiles}
+      // AQU-2498 (review, Nov 9): Mark done pauses on what counts as done in
+      // this language, the same choice the board reads.
+      delivers={planDelivers}
       assignments={
         <PlanAssignments
           assignments={selectedUnitAssignments}

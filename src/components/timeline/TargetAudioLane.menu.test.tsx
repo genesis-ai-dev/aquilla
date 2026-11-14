@@ -641,6 +641,25 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     }
   })
 
+  it("a keyboard user opens and shuts the (i) with Enter and Space, the menu staying open", async () => {
+    const reason = NEED_CONTRIBUTOR("Viewers")
+    const actions = menuActions({ refusals: { rename: reason } })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={actions} />,
+    )
+    rightClick("tl-target-c1", 80)
+    await screen.findByTestId("tl-take-menu-rename")
+    const info = screen.getByRole("button", { name: "About Rename…" })
+    const text = screen.getByTestId("tl-take-menu-rename-reason")
+    info.focus()
+    await userEvent.keyboard("{Enter}")
+    expect(text).toHaveAttribute("data-open", "true")
+    await userEvent.keyboard(" ")
+    expect(text).toHaveAttribute("data-open", "false")
+    expect(screen.getByTestId("tl-take-menu-rename")).toBeInTheDocument()
+    expect(actions.rename).not.toHaveBeenCalled()
+  })
+
   it("a refused Remove my approval keeps its name, with the reason behind its (i)", async () => {
     const reason = NEED_REVIEWER("Commenters")
     const actions = menuActions({ refusals: { vote: reason }, voteState: vi.fn(() => ({ canVote: true, voted: true })) })

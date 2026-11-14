@@ -146,6 +146,22 @@ describe("OverflowMenu item (i)", () => {
     expect(screen.getByRole("menuitem", { name: "Draft as you read" })).toHaveAccessibleDescription("Drafts each line as you reach it.")
   })
 
+  // A keyboard user Tabs to the (i); Enter and Space open and shut it there,
+  // and the menu stays open (the menu's own keys must not swallow them).
+  it("opens and shuts the (i) with Enter and Space, the menu staying open", async () => {
+    const onClick = vi.fn()
+    await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", onClick, testId: "captions" }])
+    const info = screen.getByRole("button", { name: "About Attach captions" })
+    const text = document.getElementById(info.getAttribute("aria-controls")!)!
+    info.focus()
+    await userEvent.keyboard("{Enter}")
+    expect(text).toHaveAttribute("data-open", "true")
+    await userEvent.keyboard(" ")
+    expect(text).toHaveAttribute("data-open", "false")
+    expect(screen.getByRole("menuitem", { name: "Attach captions" })).toBeInTheDocument()
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it("says why a greyed-out item is off behind its (i), not on hover", async () => {
     await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", testId: "captions" }])
     const item = screen.getByRole("menuitem", { name: "Attach captions" })

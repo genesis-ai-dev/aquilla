@@ -40,6 +40,12 @@ export function InfoToggle({ open, onToggle, label, controls, testId }: {
         e.stopPropagation()
         onToggle()
       }}
+      onKeyDown={(e) => {
+        // Inside a menu, the menu's own keys cancel Enter and Space, so a
+        // keyboard user could reach the (i) and not open it. Kept here, they
+        // press the button: the text opens and shuts, the menu stays open.
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation()
+      }}
       className={cn(
         "inline-flex shrink-0 rounded-sm p-0.5 hover:text-foreground",
         open ? "text-foreground" : "text-muted-foreground",

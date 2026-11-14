@@ -157,3 +157,19 @@ describe("AQU-1311 (check): the delimiter is the one that keeps the rows' column
     expect(strings.map((s) => s.translated)).toEqual(prose.map((r) => r[1]))
   })
 })
+
+describe("AQU-1311 (second check): files dev read right still read right", () => {
+  it("a headerless comma CSV with a Word tab in every row stays comma-separated", () => {
+    const text = ["L0,Hello 0,Bon\tjour 0", "L1,Hello 1,Bon\tjour 1", "L2,Hello 2,Bon\tjour 2"].join("\n") + "\n"
+    expect(parseCsvToSheet(text, "x.csv").rows).toEqual([["L0", "Hello 0", "Bon\tjour 0"], ["L1", "Hello 1", "Bon\tjour 1"], ["L2", "Hello 2", "Bon\tjour 2"]])
+  })
+  it("a one-column file where one line holds a tab keeps that line whole", () => {
+    // As a spreadsheet writes it: a line with a comma in it is quoted.
+    const text = ['"In the beginning, God created"', "And God said", "Let there be\tlight", '"And there was light, and it was good"', "Evening"].join("\n") + "\n"
+    expect(parseCsvToSheet(text, "x.csv").rows.map((r) => r.length)).toEqual([1, 1, 1, 1, 1])
+  })
+  it("a TSV whose untranslated rows drop their trailing tab stays tab-separated", () => {
+    const text = ["source\ttarget", "One, two\tUn, deux", "Three, four", "Five, six", "Seven, eight"].join("\n") + "\n"
+    expect(parseCsvToSheet(text, "x.tsv").rows[1]).toEqual(["One, two", "Un, deux"])
+  })
+})

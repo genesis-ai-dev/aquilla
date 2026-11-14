@@ -290,9 +290,10 @@ export const audio = defineNamespace({
     // strip along the bottom (takes / recording format / recorder settings).
     // Keys above with near-identical wording belong to the pre-rebuild layout
     // and are still translated; these are the strings the dialog renders now.
-    "audio.recordingModal.collapseFilmAriaLabel": "Hide the film",
-    "audio.recordingModal.collapseFilmButton": "Collapse film",
-    "audio.recordingModal.expandFilmAriaLabel": "Show the film",
+    // AQU-2575: the media view's panels' words, Hide film and Show film.
+    "audio.recordingModal.collapseFilmAriaLabel": "Hide film",
+    "audio.recordingModal.collapseFilmButton": "Hide film",
+    "audio.recordingModal.expandFilmAriaLabel": "Show film",
     "audio.recordingModal.prevLineTooltip": "Previous line (⌥←)",
     "audio.recordingModal.nextLineTooltip": "Next line (⌥→)",
     "audio.recordingModal.veryShortWindowTitle":
@@ -2227,16 +2228,17 @@ export const audio = defineNamespace({
         description:
           "Screen-reader name of the small button in the top-right corner of the " +
           "film panel that hides the film, leaving the narrow recorder column on " +
-          "its own. Its visible caption is the shorter " +
-          "audio.recordingModal.collapseFilmButton; this is the fuller phrase " +
-          "assistive tech reads instead.",
+          "its own. Its visible caption, audio.recordingModal.collapseFilmButton, " +
+          "is the same words; both match the media view's Hide film " +
+          "(editor.dock.filmHide), so translate them alike.",
       },
       "audio.recordingModal.expandFilmAriaLabel": {
         description:
           "Screen-reader name of the button in the recorder's header that brings " +
           "the film back beside the recorder after it was hidden. Only offered " +
           "when this line actually has a film. Its visible caption is the single " +
-          "word 'Video'.",
+          "word 'Film' (editor.timeline.videoPaneTitle). Matches the media view's " +
+          "Show film (editor.dock.filmShow), so translate them alike.",
       },
       "audio.recordingModal.lineCounter": {
         description:

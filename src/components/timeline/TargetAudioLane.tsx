@@ -79,6 +79,7 @@ import { takeBadgeState } from "@/components/cell/audio-validation-state"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
+import type { TakeMenuRefusals } from "./take-menu-refusals"
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
  *  button is drawn around it (board 54); the bar's height is its target. */
@@ -309,6 +310,12 @@ export interface TakeMenuActions {
   vote?(cellId: string, audioId: string, validated: boolean): void
   /** Whether you may vote on this take, and whether you already have. */
   voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  /**
+   * AQU-2585: why Split here, Re-record, Rename, Delete take or the approval
+   * cannot run for this person. Each refused item stays, greyed out, with its
+   * reason as the label, the way a blocked Change voice gives its reason.
+   */
+  refusals?: TakeMenuRefusals
 }
 
 /**
@@ -1796,6 +1803,8 @@ function TargetAudioChip({
       ? t("editor.voice.changeVoiceUpToDate", { name: changeVoice?.voiceName ?? "" })
       : null
   const canSplit = Boolean(onCutTarget) && editable
+  // AQU-2585: what this person's role cannot do from here, and why.
+  const refused = takeMenu?.refusals ?? {}
   return (
     <>
     <ContextMenu
@@ -1847,21 +1856,25 @@ function TargetAudioChip({
         {canSplit && (
           <ContextMenuItem
             data-testid="tl-take-menu-split"
-            disabled={menuSplitAtMs == null}
-            onClick={() => { if (menuSplitAtMs != null) onCutTarget?.(cell.id, audioId, menuSplitAtMs) }}
+            disabled={menuSplitAtMs == null || refused.split != null}
+            onClick={() => { if (menuSplitAtMs != null && refused.split == null) onCutTarget?.(cell.id, audioId, menuSplitAtMs) }}
           >
             <Scissors className="h-3.5 w-3.5" />
             {/* No "S" hint: S splits the selected take at the PLAYHEAD; this
                 splits where you right-clicked (Sam, 2026-10-14). Opened from
                 the take's ⋯ there is no click point, so it splits at the
                 playhead (AQU-1758). */}
-            {t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")}
+            {refused.split ?? t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")}
           </ContextMenuItem>
         )}
         {takeMenu?.reRecord && !hiddenLine && (
-          <ContextMenuItem data-testid="tl-take-menu-rerecord" onClick={() => takeMenu.reRecord?.(cell.id)}>
+          <ContextMenuItem
+            data-testid="tl-take-menu-rerecord"
+            disabled={refused.reRecord != null}
+            onClick={() => { if (refused.reRecord == null) takeMenu.reRecord?.(cell.id) }}
+          >
             <Mic className="h-3.5 w-3.5" />
-            {t("editor.timeline.takeMenuReRecord")}
+            {refused.reRecord ?? t("editor.timeline.takeMenuReRecord")}
           </ContextMenuItem>
         )}
         {takeMenu?.regenerate && (
@@ -1906,11 +1919,12 @@ function TargetAudioChip({
             <ContextMenuSeparator />
             <ContextMenuItem
               data-testid="tl-take-menu-vote"
-              onClick={() => takeMenu?.vote?.(cell.id, audioId, !vote.voted)}
+              disabled={refused.vote != null}
+              onClick={() => { if (refused.vote == null) takeMenu?.vote?.(cell.id, audioId, !vote.voted) }}
             >
               {vote.voted ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
               {/* A piece is approved on its own (decision 7). */}
-              {t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")}
+              {refused.vote ?? t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")}
             </ContextMenuItem>
           </>
         )}
@@ -1918,22 +1932,26 @@ function TargetAudioChip({
         {takeMenu?.rename && (
           <ContextMenuItem
             data-testid="tl-take-menu-rename"
+            disabled={refused.rename != null}
             // A piece is renamed on its own, from the name it is shown by
             // (decision 7).
-            onClick={() => takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)}
+            onClick={() => {
+              if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)
+            }}
           >
             <Pencil className="h-3.5 w-3.5" />
-            {t("editor.timeline.takeMenuRename")}
+            {refused.rename ?? t("editor.timeline.takeMenuRename")}
           </ContextMenuItem>
         )}
         {takeMenu?.remove && (
           <ContextMenuItem
             variant="destructive"
             data-testid="tl-take-menu-delete"
-            onClick={() => takeMenu.remove?.(cell.id, audioId)}
+            disabled={refused.remove != null}
+            onClick={() => { if (refused.remove == null) takeMenu.remove?.(cell.id, audioId) }}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            {t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")}
+            {refused.remove ?? t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")}
           </ContextMenuItem>
         )}
       </ContextMenuContent>

@@ -543,3 +543,120 @@ describe("TargetAudioLane — the silence inside a split take (AQU-1758)", () =>
     expect(screen.getByTestId("tl-target-c1-p2").style.left).toBe("80px")
   })
 })
+
+/**
+ * AQU-2585 (Sam, Nov 13, question 47): Split here, Re-record, Rename, Delete
+ * take and Approve this take stay in the menu for people who cannot do them,
+ * greyed out, with the app's role sentence as their label (a disabled menu
+ * item opens no tooltip, so the reason is the label, as Change voice's is).
+ * The sentences are the role policy's own floors: every audio write needs
+ * Contributor, an approval needs Reviewer.
+ */
+describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
+  const NEED_CONTRIBUTOR = (who: string) => `${who} cannot perform this action — you need at least Contributor access.`
+  const NEED_REVIEWER = (who: string) => `${who} cannot perform this action — you need at least Reviewer access.`
+  const REFUSED: Record<string, { refusals: NonNullable<TakeMenuActions["refusals"]>; voteWorks: boolean }> = {
+    viewer: {
+      refusals: {
+        split: NEED_CONTRIBUTOR("Viewers"), reRecord: NEED_CONTRIBUTOR("Viewers"), rename: NEED_CONTRIBUTOR("Viewers"),
+        remove: NEED_CONTRIBUTOR("Viewers"), vote: NEED_REVIEWER("Viewers"),
+      },
+      voteWorks: false,
+    },
+    commenter: {
+      refusals: {
+        split: NEED_CONTRIBUTOR("Commenters"), reRecord: NEED_CONTRIBUTOR("Commenters"), rename: NEED_CONTRIBUTOR("Commenters"),
+        remove: NEED_CONTRIBUTOR("Commenters"), vote: NEED_REVIEWER("Commenters"),
+      },
+      voteWorks: false,
+    },
+    reviewer: {
+      refusals: {
+        split: NEED_CONTRIBUTOR("Reviewers"), reRecord: NEED_CONTRIBUTOR("Reviewers"), rename: NEED_CONTRIBUTOR("Reviewers"),
+        remove: NEED_CONTRIBUTOR("Reviewers"),
+      },
+      voteWorks: true,
+    },
+  }
+  // test id → the refusal it shows, the handler it must not reach.
+  const ITEMS = [
+    ["split", "split"],
+    ["rerecord", "reRecord"],
+    ["rename", "rename"],
+    ["delete", "remove"],
+    ["vote", "vote"],
+  ] as const
+
+  const isDisabled = (el: HTMLElement) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("data-disabled")
+
+  it.each(Object.keys(REFUSED))("a %s sees each item they cannot use greyed with the reason, and a click does nothing", async (role) => {
+    const { refusals, voteWorks } = REFUSED[role]
+    const onCutTarget = vi.fn()
+    const actions = menuActions({ refusals })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={onCutTarget} takeMenu={actions} />,
+    )
+    for (const [id, key] of ITEMS) {
+      rightClick("tl-target-c1", 80)
+      const item = await screen.findByTestId(`tl-take-menu-${id}`)
+      const reason = refusals[key]
+      if (reason == null) {
+        expect(isDisabled(item), id).toBe(false)
+        continue
+      }
+      expect(isDisabled(item), id).toBe(true)
+      expect(item.textContent, id).toBe(reason)
+      fireEvent.click(item)
+    }
+    expect(onCutTarget).not.toHaveBeenCalled()
+    expect(actions.reRecord).not.toHaveBeenCalled()
+    expect(actions.rename).not.toHaveBeenCalled()
+    expect(actions.remove).not.toHaveBeenCalled()
+    if (voteWorks) {
+      rightClick("tl-target-c1", 80)
+      const vote = await screen.findByTestId("tl-take-menu-vote")
+      expect(vote.textContent).toContain("Approve this take")
+      fireEvent.click(vote)
+      expect(actions.vote).toHaveBeenCalledWith("c1", TAKE, true)
+    } else {
+      expect(actions.vote).not.toHaveBeenCalled()
+    }
+  })
+
+  it("a refused Remove my approval is greyed with the reason too", async () => {
+    const reason = NEED_REVIEWER("Commenters")
+    const actions = menuActions({ refusals: { vote: reason }, voteState: vi.fn(() => ({ canVote: true, voted: true })) })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={actions} />,
+    )
+    rightClick("tl-target-c1", 80)
+    const vote = await screen.findByTestId("tl-take-menu-vote")
+    expect(isDisabled(vote)).toBe(true)
+    expect(vote.textContent).toBe(reason)
+    fireEvent.click(vote)
+    expect(actions.vote).not.toHaveBeenCalled()
+  })
+
+  it.each(["contributor", "project lead"])("a %s, refused nothing, uses every item as before", async () => {
+    const onCutTarget = vi.fn()
+    const actions = menuActions({ refusals: {} })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={onCutTarget} takeMenu={actions} />,
+    )
+    const labels: Record<string, string> = {
+      split: "Split here", rerecord: "Re-record this line", rename: "Rename…", delete: "Delete take", vote: "Approve this take",
+    }
+    for (const [id] of ITEMS) {
+      rightClick("tl-target-c1", 80)
+      const item = await screen.findByTestId(`tl-take-menu-${id}`)
+      expect(isDisabled(item), id).toBe(false)
+      expect(item.textContent, id).toBe(labels[id])
+      fireEvent.click(item)
+    }
+    expect(onCutTarget).toHaveBeenCalledTimes(1)
+    expect(actions.reRecord).toHaveBeenCalledWith("c1")
+    expect(actions.rename).toHaveBeenCalledWith("c1", TAKE, "Take 1")
+    expect(actions.remove).toHaveBeenCalledWith("c1", TAKE)
+    expect(actions.vote).toHaveBeenCalledWith("c1", TAKE, true)
+  })
+})

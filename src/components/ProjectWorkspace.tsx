@@ -366,6 +366,7 @@ import { GENERATED_VOICE_SLOT, programmeTrackSlots, RECORDING_SLOT, slotForTrack
 import type { AiDraftProvenance } from "@/lib/sync/outbox-types"
 import { TimelineEditor } from "@/components/timeline/TimelineEditor"
 import type { ChangeVoiceMenuState } from "@/components/timeline/TargetAudioLane"
+import { takeMenuRefusals } from "@/components/timeline/take-menu-refusals"
 import { applyPresenceFrame, applyLockClaimed, applyLockReleased } from "@/lib/sync/cell-lock-state"
 import { canPerform, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor } from "@/lib/sync/role-policy"
 import { laneComboboxOptions } from "@/components/lane-options"
@@ -13316,6 +13317,13 @@ export function ProjectWorkspace() {
     },
     [project, activeFileId, myScopes, activeLane, readTake, currentUsername, getTokenForProjectFile, t],
   )
+  // AQU-2585: the take menu's Split here, Re-record, Rename, Delete take and
+  // approval, greyed out with the reason for a role the policy refuses.
+  const timelineRoleLevel = project?.syncRole?.level ?? null
+  const timelineTakeMenuRefusals = useMemo(
+    () => takeMenuRefusals(t, timelineRoleLevel),
+    [t, timelineRoleLevel],
+  )
   const handleRegenerateTimelineVoice = useCallback(
     async (cellId: string, slot: string, opts?: { voiceId?: string }) => {
       if (!project || !frontierSession) return
@@ -18304,6 +18312,7 @@ export function ProjectWorkspace() {
                     onRemoveTake={handleRemoveTimelineTake}
                     onVoteTake={handleVoteTimelineTake}
                     voteStateFor={timelineVoteState}
+                    takeMenuRefusals={timelineTakeMenuRefusals}
                     onEditInStation={STATION_PICKS.wayIn.takeMenuItem ? handleEditInStation : undefined}
                     onTakeChosen={handleTakeChosen}
                     onHistoryResult={reportHistory}

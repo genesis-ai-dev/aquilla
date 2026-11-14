@@ -167,6 +167,7 @@ import { useOnline } from "@/hooks/useOnline"
 import { TimelineRuler } from "./TimelineRuler"
 import { TimelineLane } from "./TimelineLane"
 import { TargetAudioLane, type ChangeVoiceMenuState, type TakeMenuActions, type TargetAudioItem } from "./TargetAudioLane"
+import type { TakeMenuRefusals } from "./take-menu-refusals"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
 import { TimelinePlayhead } from "./TimelinePlayhead"
 import { MediaTextHeader, TimelineTimingRow } from "./TimelineChipStrip"
@@ -296,6 +297,10 @@ export interface TimelineEditorProps {
   /** AQU-2327: a plain click chose a take (the Station follows it while it shows). */
   onTakeChosen?(cellId: string, audioId: string): void
   voteStateFor?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  /** AQU-2585: why the take menu's Split here, Re-record, Rename, Delete take
+   *  or approval cannot run for this person; each is greyed out with it.
+   *  Absent: they all run. */
+  takeMenuRefusals?: TakeMenuRefusals
   /** AQU-1767: what Undo/Redo from the toolbar did, so the workspace can say
    *  so (the same report the keyboard shortcut gives). Absent = no buttons. */
   onHistoryResult?(which: "undo" | "redo", result: HistoryResult): void
@@ -1288,6 +1293,7 @@ export function TimelineEditor({
   onEditInStation,
   onTakeChosen,
   voteStateFor,
+  takeMenuRefusals,
   onHistoryResult,
   onTogglePlay,
   onRequestLinkVideo,
@@ -2843,6 +2849,7 @@ export function TimelineEditor({
           ...(onRemoveTake ? { remove: onRemoveTake } : {}),
           ...(onEditInStation ? { editInStation: onEditInStation } : {}),
           ...(onVoteTake && voteStateFor ? { vote: onVoteTake, voteState: voteStateFor } : {}),
+          ...(takeMenuRefusals ? { refusals: takeMenuRefusals } : {}),
         }
       : undefined
   const cutOne = canCut && onCutTargets

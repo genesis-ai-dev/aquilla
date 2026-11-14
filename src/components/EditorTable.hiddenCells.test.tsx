@@ -351,7 +351,7 @@ describe("EditorTable — a revealed parked row", () => {
   // entry still hands focus back to the button, as the menu always has.
   // Merge of dev: the menu opens from a right-click on the source column (dev's
   // 6f7ece01a), which is the menu's trigger now; there is no menu button.
-  it("after Show cell or Hide cell, focus is on the row, where Space plays; another entry still returns it to where the menu was opened", async () => {
+  it("after Show cell or Hide cell, focus goes to the row, where Space plays; after another entry, back to the source column the menu was opened on", async () => {
     const store = makeStore({ hidden: true, showHidden: true })
     // A maintainer, who also has "Set a new milestone…" to compare with.
     renderTable({ project: projectAt(ROLE.MAINTAINER), cellStore: store }, { onSetCellHidden: () => {}, onSetMilestone: () => {} })

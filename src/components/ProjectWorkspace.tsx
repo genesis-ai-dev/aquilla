@@ -15032,8 +15032,8 @@ export function ProjectWorkspace() {
   // nothing). The timeline, the bottom strip's Play all and every timeline
   // seek share ONE list of lines (`timelineCells`), so the programme they
   // each lay out is the same one. On a book, headings follow "Count headings
-  // as translatable content" and hidden lines stay off unless recorded
-  // (lib/timeline/sequence-timeline.ts).
+  // as translatable content", and a hidden line is never on it, recorded or
+  // not (AQU-2503; lib/timeline/sequence-timeline.ts).
   const sequenceTimeline = timelineEditorVisible && !activeFileTimeOrdered
   const [chosenScopeKey, setChosenScopeKey] = useState<string | null>(null)
   // The lines a book's timeline may draw at all, before any chapter.
@@ -16944,8 +16944,8 @@ export function ProjectWorkspace() {
     if (videoIsTransport) return
     if (!project?.id) return
     const qs = getQueueState()
-    // AQU-1758: the timeline's own lines — on a book, its chapter — so the
-    // seconds it hands over mean the same thing to the queue.
+    // AQU-1758: the timeline's own lines — on a book, every chapter, on one
+    // clock — so the seconds it hands over mean the same thing to the queue.
     const activeForThisFile =
       (qs.kind === "playing" || qs.kind === "paused" || qs.kind === "loading") &&
       timelineCells.some((c) => c.id === qs.cellId)

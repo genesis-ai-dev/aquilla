@@ -1,0 +1,99 @@
+// AQU-1311: the CSV/TSV export prefixes a field that starts with =, +, -, @,
+// tab or CR with an apostrophe (formula-injection guard, AQU-1281). Reading a
+// CSV or TSV back must drop that one apostrophe, so export → import gives back
+// the text that was exported, on every reader: the source import
+// (parseCsvBilingual, also what the sync worker's Agent API parse runs through
+// parseTextFormat) and the sheet readers behind the paired, spreadsheet and
+// column-mapping imports (parseCsvToSheet).
+import { describe, it, expect } from "vitest"
+import { exportCsv } from "@/lib/export/exporters/csv"
+import { exportTsv } from "@/lib/export/exporters/tsv"
+import type { CellData } from "@/hooks/useCells"
+import { parseCsvBilingual } from "./csv-bilingual"
+import { parseCsvToSheet } from "./spreadsheet"
+import { parseTextFormat } from "./parse-text-formats"
+
+function makeCell(overrides: Partial<CellData>): CellData {
+  return {
+    id: "cell-1",
+    fileId: "file-1",
+    original: "Hello world",
+    translated: "Bonjour monde",
+    context: "",
+    group: "GEN 1:1",
+    type: "text",
+    status: "unvalidated",
+    validationStatus: "none",
+    activeValidators: [],
+    validationHistory: [],
+    history: [],
+    threads: [],
+    ...overrides,
+  }
+}
+
+// One line per character the export neutralizes, on both sides.
+const LINES: Array<{ group: string; original: string; translated: string }> = [
+  { group: "L1", original: "= sign first", translated: '=HYPERLINK("http://example.com","x")' },
+  { group: "L2", original: "+1 more", translated: "+ plus" },
+  { group: "L3", original: "- Hello", translated: "- Bonjour" },
+  { group: "L4", original: "@mention", translated: "@SUM(A1)" },
+  { group: "L5", original: "\tindented", translated: "\ttabbed" },
+  { group: "L6", original: "\rcarriage", translated: "\rretour" },
+  { group: "-intro", original: "plain", translated: "simple" },
+]
+
+const CELLS = LINES.map((l, i) => makeCell({ id: `c${i}`, ...l }))
+
+const FORMATS = [
+  { name: "CSV", fileType: "csv" as const, exporter: exportCsv },
+  { name: "TSV", fileType: "tsv" as const, exporter: exportTsv },
+]
+
+describe("AQU-1311: export then import gives back the exported lines", () => {
+  for (const { name, fileType, exporter } of FORMATS) {
+    it(`${name}: the sheet reader returns every field exactly as it was`, async () => {
+      const text = await exporter(CELLS).text()
+      // The export still carries the guard.
+      expect(text).toContain("'- Bonjour")
+      const rows = parseCsvToSheet(text, `x.${fileType}`).rows
+      expect(rows[0]).toEqual(["id", "source", "target"])
+      expect(rows.slice(1)).toEqual(LINES.map((l) => [l.group, l.original, l.translated]))
+    })
+
+    it(`${name}: the source import returns the lines (after its usual trim)`, async () => {
+      const text = await exporter(CELLS).text()
+      const strings = parseCsvBilingual(text)
+      expect(strings.map((s) => [s.group, s.original, s.translated])).toEqual(
+        LINES.map((l) => [l.group, l.original.trim(), l.translated.trim()]),
+      )
+    })
+
+    it(`${name}: the shared text-format parse (client and Agent API) returns the lines`, async () => {
+      const text = await exporter(CELLS).text()
+      const [result] = parseTextFormat({ fileType, text, name: `x.${fileType}` })
+      expect(result.strings.map((s) => s.translated)).toEqual(LINES.map((l) => l.translated.trim()))
+    })
+  }
+})
+
+describe("AQU-1311: only the export's apostrophe is dropped", () => {
+  it("keeps an apostrophe that is not followed by a character the export guards", () => {
+    const csv = "id,source,target\nL1,'Tis the season,'Tis la saison\nL2,' spaced,'\n"
+    expect(parseCsvToSheet(csv, "x.csv").rows[1]).toEqual(["L1", "'Tis the season", "'Tis la saison"])
+    expect(parseCsvToSheet(csv, "x.csv").rows[2]).toEqual(["L2", "' spaced", "'"])
+    const strings = parseCsvBilingual(csv)
+    expect(strings[0].original).toBe("'Tis the season")
+    expect(strings[0].translated).toBe("'Tis la saison")
+  })
+
+  it("drops only one of two leading apostrophes", () => {
+    const csv = "id,source,target\nL1,''- Bonjour,''=1+1\n"
+    expect(parseCsvToSheet(csv, "x.csv").rows[1]).toEqual(["L1", "'- Bonjour", "'=1+1"])
+    const tsv = "id\tsource\ttarget\nL1\t''- Bonjour\t''@x\n"
+    expect(parseCsvToSheet(tsv, "x.tsv").rows[1]).toEqual(["L1", "'- Bonjour", "'@x"])
+    const strings = parseCsvBilingual(csv)
+    expect(strings[0].original).toBe("'- Bonjour")
+    expect(strings[0].translated).toBe("'=1+1")
+  })
+})

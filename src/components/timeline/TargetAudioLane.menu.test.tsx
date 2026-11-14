@@ -7,6 +7,9 @@ vi.mock("@/lib/audio/transport-pause", () => ({ pauseAllTransports: vi.fn() }))
 import { TargetAudioLane, type ChangeVoiceMenuState, type TakeMenuActions } from "./TargetAudioLane"
 import type { CellData } from "@/hooks/useCells"
 import { renderWithTooltips } from "@/test-utils/tooltip"
+import { takeMenuRefusals } from "./take-menu-refusals"
+import { ROLE } from "@/lib/sync/role-policy"
+import { translate } from "@/lib/i18n/translate"
 
 const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
 const TAKE = "audio-c1-1700000000-take.wav"
@@ -671,9 +674,16 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     expect(actions.vote).not.toHaveBeenCalled()
   })
 
-  it.each(["contributor", "project lead"])("a %s, refused nothing, sees no (i) and uses every item as before", async () => {
+  // The role's own refusals, read off the real policy and the real English
+  // catalog, as the workspace computes them.
+  it.each([
+    ["contributor", ROLE.CONTRIBUTOR],
+    ["project lead", ROLE.PROJECT_LEAD],
+  ] as const)("a %s, refused nothing, sees no (i) and uses every item as before", async (_role, level) => {
     const onCutTarget = vi.fn()
-    const actions = menuActions({ refusals: {} })
+    const refusals = takeMenuRefusals((key, vars) => translate(undefined, key, vars), level)
+    expect(refusals).toEqual({})
+    const actions = menuActions({ refusals })
     render(
       <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={onCutTarget} takeMenu={actions} />,
     )

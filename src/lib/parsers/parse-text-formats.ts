@@ -206,7 +206,7 @@ export function parseTextFormat(req: TextParseRequest): ParsedTextFileResult[] {
       return [{ name, strings: extractSbvStrings(text) }]
     case "csv":
     case "tsv":
-      return [{ name, strings: parseCsvBilingual(text) }]
+      return [{ name, strings: parseCsvBilingual(text, fileType === "tsv" ? "\t" : undefined) }]
     case "usfm": {
       // Multi-book files (concatenated with \id boundaries) split here so each
       // book becomes its own result — matches Paratext convention.

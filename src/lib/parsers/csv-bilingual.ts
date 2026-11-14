@@ -32,13 +32,22 @@ import { restoreFormulaLeader } from "../export/exporters/csv-safety"
 // ─── RFC-4180 parser ─────────────────────────────────────────────────────────
 
 /**
+ * AQU-1311 (review): a .tsv is tab-separated by name, so its tab is never
+ * out-voted by the commas in its prose. Anything else (a .csv, which some
+ * tools also write with tabs) keeps the count below.
+ */
+export function delimiterForFileName(fileName: string): "\t" | undefined {
+  return fileName.toLowerCase().endsWith(".tsv") ? "\t" : undefined
+}
+
+/**
  * Parse a single CSV/TSV string into rows of fields.
  * Handles:
  *   - Comma and tab delimiters (auto-detected)
  *   - Double-quoted fields with embedded commas, tabs, newlines
  *   - Doubled-quote escaping inside quoted fields ("")
  */
-export function parseCsvRows(text: string): string[][] {
+export function parseCsvRows(text: string, delimiter?: "," | "\t"): string[][] {
   // Strip leading BOM (U+FEFF) — present in UTF-8 BOM and UTF-16 files after
   // TextDecoder decodes them. Without this strip, the first field of the first
   // row starts with an invisible BOM character that breaks header detection and
@@ -47,12 +56,16 @@ export function parseCsvRows(text: string): string[][] {
     text = text.slice(1)
   }
 
-  // Detect delimiter: if tabs are more prevalent than commas in the first
-  // 1024 chars, use tab; otherwise use comma.
-  const sample = text.slice(0, 1024)
-  const tabCount = (sample.match(/\t/g) || []).length
-  const commaCount = (sample.match(/,/g) || []).length
-  const delimiter = tabCount > commaCount ? "\t" : ","
+  // The file's own type names its delimiter (AQU-1311 review: a TSV of prose
+  // has more commas than tabs, so a guess read it as a CSV and lost every
+  // line). With no type to go by: if tabs are more prevalent than commas in
+  // the first 1024 chars, use tab; otherwise use comma.
+  if (delimiter === undefined) {
+    const sample = text.slice(0, 1024)
+    const tabCount = (sample.match(/\t/g) || []).length
+    const commaCount = (sample.match(/,/g) || []).length
+    delimiter = tabCount > commaCount ? "\t" : ","
+  }
 
   const rows: string[][] = []
   let row: string[] = []
@@ -224,8 +237,8 @@ function detectLayout(headerRow: string[] | null, contentRow: string[]): ColLayo
  * Parse a CSV or TSV bilingual file.
  * Auto-detects delimiter, optional header row, and optional leading id column.
  */
-export function parseCsvBilingual(text: string): TranslatableString[] {
-  const rows = parseCsvRows(text)
+export function parseCsvBilingual(text: string, delimiter?: "," | "\t"): TranslatableString[] {
+  const rows = parseCsvRows(text, delimiter)
   if (rows.length === 0) return []
 
   // Filter out completely-empty rows

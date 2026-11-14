@@ -99,3 +99,41 @@ describe("AQU-1311: only the export's apostrophe is dropped", () => {
     expect(strings[0].translated).toBe("'=1+1")
   })
 })
+
+describe("AQU-1311 (review): a TSV of ordinary prose, with more commas than tabs, still reads as a TSV", () => {
+  const PROSE = [
+    { group: "GEN 1:1", original: "In the beginning, God created the heavens, the earth, and all that is in them.", translated: "- Au commencement, Dieu créa les cieux, la terre, et tout ce qu’ils contiennent." },
+    { group: "GEN 1:2", original: "Now the earth was formless, empty, and dark, and the Spirit hovered.", translated: "La terre était informe, vide, et sombre, et l’Esprit planait." },
+  ]
+  const cells = PROSE.map((l, i) => makeCell({ id: `p${i}`, ...l }))
+
+  it("the shared text-format parse (client and Agent API) returns every line", async () => {
+    const tsv = await (await exportTsv(cells)).text()
+    const strings = parseTextFormat({ fileType: "tsv", text: tsv, name: "prose.tsv" })[0].strings
+    expect(strings.map((s) => [s.original, s.translated])).toEqual(PROSE.map((l) => [l.original, l.translated]))
+  })
+
+  it("the sheet reader returns every field exactly as it was", async () => {
+    const tsv = await (await exportTsv(cells)).text()
+    const rows = parseCsvToSheet(tsv, "prose.tsv").rows
+    expect(rows.slice(1).map((r) => r.slice(1, 3))).toEqual(PROSE.map((l) => [l.original, l.translated]))
+  })
+})
+
+describe("AQU-1311 (review): the export's exact output", () => {
+  it("guards a value that starts with apostrophes before a guarded character with one more apostrophe", async () => {
+    const csv = await (await exportCsv([makeCell({ id: "q", group: "Q1", original: "'- quoted", translated: "- dash" })])).text()
+    expect(csv).toContain("''- quoted")
+    expect(csv).toContain("'- dash")
+  })
+})
+
+describe("AQU-1311 (review): a CSV of ours saved as .xlsx in Excel", () => {
+  it("drops the export's apostrophe from cell text, and keeps a cell's own", async () => {
+    const { buildXlsx } = await import("@/lib/export/xlsx-write")
+    const { parseXlsxToSheets } = await import("./spreadsheet")
+    const blob = await buildXlsx([{ name: "Sheet1", headers: ["id", "source", "target"], rows: [[{ value: "L1" }, { value: "'Tis the season" }, { value: "'- Bonjour" }]] }])
+    const [sheet] = await parseXlsxToSheets(await blob.arrayBuffer())
+    expect(sheet.rows[1]).toEqual(["L1", "'Tis the season", "- Bonjour"])
+  })
+})

@@ -17,6 +17,7 @@ import {
 } from "@/lib/sync/cell-audio-read-types"
 // AQU-1571: one floor table for text and audio, as the server keeps one.
 import { VALIDATION_ROLE_FLOOR } from "@/lib/review/text-validation-policy"
+import { requiredRoleFor } from "@/lib/sync/role-policy"
 import { pieceNames } from "@/lib/audio/take-groups"
 
 /**
@@ -105,9 +106,10 @@ export interface TakeBlock {
 }
 
 /**
- * The project-wide half of the question: role floor, then the named-validator
- * allowlist. Neither depends on which take is being looked at, so it is
- * resolved once per project rather than once per take.
+ * The project-wide half of the question: role floor (the server's Reviewer
+ * floor for an audio vote, or the project's minimum if higher), then the
+ * named-validator allowlist. Neither depends on which take is being looked
+ * at, so it is resolved once per project rather than once per take.
  */
 export function audioValidationScope(
   project: Pick<ProjectRecord, "validationRoleFloorAudio" | "validationNamedUsersAudio">,
@@ -116,9 +118,16 @@ export function audioValidationScope(
   // A local or git project has no role ladder at all; everything is allowed,
   // exactly as it is for text.
   if (policy.roleLevel !== null) {
+    // AQU-2588: the floor is the higher of the event's own (Reviewer, which
+    // the server applies to every audio vote) and the project's minimum. The
+    // project's alone left a project with no minimum offering Approve to a
+    // Viewer, whose press the server then refused.
     const floorName = project.validationRoleFloorAudio
-    const floor = floorName ? VALIDATION_ROLE_FLOOR[floorName] : undefined
-    if (floor !== undefined && policy.roleLevel < floor) {
+    const floor = Math.max(
+      requiredRoleFor("cell.audio.validate") ?? 0,
+      (floorName ? VALIDATION_ROLE_FLOOR[floorName] : undefined) ?? 0,
+    )
+    if (policy.roleLevel < floor) {
       return { canValidate: false, reason: "role" }
     }
   }

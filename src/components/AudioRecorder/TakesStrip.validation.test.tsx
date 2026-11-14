@@ -137,4 +137,29 @@ describe("TakesStrip — audio validation", () => {
     await userEvent.click(screen.getByTestId("audio-validation-button"))
     expect(emitValidate).not.toHaveBeenCalled()
   })
+
+  // AQU-2588: a Viewer on a project that sets no minimum role is below the
+  // server's fixed Reviewer floor. The circled take used to say "Click to
+  // validate" and take the press, which then did nothing. It now reads as it
+  // does for anyone below a project's own minimum: no vote to give, and the
+  // list says why.
+  it("offers a Viewer no vote on a project that sets no minimum", async () => {
+    render(
+      <I18nProvider>
+        <TakesStrip
+          projectId="p1"
+          project={{ id: "p1", name: "P", syncRole: { level: 100 } } as unknown as ProjectRecord}
+          fileId="f1" cellId="c1"
+          takes={[take({ audioId: "b", validatorCount: 0, validators: [] })]}
+          selectedAudioId="b" author="ana" session={null}
+        />
+      </I18nProvider>,
+    )
+    const mark = screen.getByTestId("audio-validation-button")
+    expect(mark).toHaveAttribute("aria-label", "Audio not validated — c1.")
+    await userEvent.click(mark)
+    const list = await screen.findByRole("dialog")
+    expect(within(list).getByText("Audio validation unavailable")).toBeInTheDocument()
+    expect(emitValidate).not.toHaveBeenCalled()
+  })
 })

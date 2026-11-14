@@ -168,3 +168,11 @@ describe("AQU-1311 (second check): files dev read right still read right", () =>
     expect(parseCsvToSheet(text, "x.tsv").rows[1]).toEqual(["One, two", "Un, deux"])
   })
 })
+
+describe("AQU-1311 (check): our own CSV export quotes a tab", () => {
+  it("a field holding a tab is quoted, so even a reader told it is a TSV keeps the field whole", async () => {
+    const csv = await (await exportCsv([makeCell({ id: "t", group: "T1", original: "Bon\tjour", translated: "Hel\tlo" })])).text()
+    expect(csv.split(/\r?\n/)[1]).toBe('T1,"Bon\tjour","Hel\tlo"')
+    expect(parseCsvToSheet(csv, "renamed.tsv").rows[1]).toEqual(["T1", "Bon\tjour", "Hel\tlo"])
+  })
+})

@@ -1,5 +1,6 @@
 // Bilingual CSV exporter: RFC 4180-compliant. Fields are quoted only when they
-// contain a comma, double-quote, or newline.
+// contain a comma, double-quote, newline or tab (AQU-1311: a tab too, so a
+// reader that takes the file for tab-separated never splits a field).
 // SWARM-TODO(export): lossy — inline markup (bold, italics, footnote markers)
 // is stripped; only plain text values are emitted.
 import type { CellData } from "@/hooks/useCells"
@@ -8,7 +9,7 @@ import { neutralizeFormulaLeader } from "./csv-safety"
 
 function csvField(value: string): string {
   const safe = neutralizeFormulaLeader(value)
-  if (safe.includes('"') || safe.includes(",") || safe.includes("\n") || safe.includes("\r")) {
+  if (safe.includes('"') || safe.includes(",") || safe.includes("\n") || safe.includes("\r") || safe.includes("\t")) {
     return `"${safe.replace(/"/g, '""')}"`
   }
   return safe

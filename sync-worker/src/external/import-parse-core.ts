@@ -244,6 +244,14 @@ function resolveFileType(
 
   const { detectedFormat } = detectFormat(text.slice(0, 64 * 1024), bytes, artifactName)
   const mapped = DETECTED_TO_PARSE[detectedFormat]
+  // AQU-1311: "tsv" makes the CSV/TSV reader split on tabs, so it comes from
+  // the caller or the file's name, never from the sniffer's one-line guess:
+  // a CSV or TSV named .tsv is read as "tsv", any other as "csv", where the
+  // reader decides the separator as it always has (both go to the same reader).
+  if (mapped === 'tsv' || mapped === 'csv') {
+    const named = artifactName.toLowerCase().endsWith('.tsv') ? 'tsv' : 'csv'
+    return { ok: true, fileType: named as ServerParseFileType, detectedFormat }
+  }
   if (mapped) return { ok: true, fileType: mapped, detectedFormat }
   return {
     ok: false,

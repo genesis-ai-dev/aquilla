@@ -17,7 +17,7 @@ import {
 } from "@/lib/sync/cell-audio-read-types"
 // AQU-1571: one floor table for text and audio, as the server keeps one.
 import { VALIDATION_ROLE_FLOOR } from "@/lib/review/text-validation-policy"
-import { requiredRoleFor } from "@/lib/sync/role-policy"
+import { canPerform, requiredRoleFor } from "@/lib/sync/role-policy"
 import { pieceNames } from "@/lib/audio/take-groups"
 
 /**
@@ -181,6 +181,11 @@ export function audioValidationTakes(
 ): AudioValidationTake[] {
   if (!entry) return []
   const scope = audioValidationScope(project, policy)
+  // AQU-2588: taking back your own vote is the event's role floor and nothing
+  // else, as on the server (route.ts applies the project's minimum, its named
+  // list and self-validation to casting a vote only). Project-wide, like the
+  // scope, so it is resolved once.
+  const canWithdraw = canPerform("cell.audio.unvalidate", policy.roleLevel)
   // AQU-1767: a piece goes by its take's name, numbered by where it sits.
   const names = pieceNames(Object.values(entry.attachments))
   const selected = selectedDubTakes(entry)
@@ -205,6 +210,7 @@ export function audioValidationTakes(
       isGenerated: Boolean(take.voiceId),
       canValidate: verdict.canValidate,
       ...(verdict.reason ? { blockedReason: reasonText(verdict.reason) } : {}),
+      canWithdraw,
     }
   })
 }
@@ -215,6 +221,13 @@ export function audioValidationTakes(
  * take answers for itself alone (decision 7, replacing Sam's 2026-10-15 ruling
  * that a piece answered for its whole take). A take the line does not measure
  * (not selected, or the source clip) takes no vote.
+ *
+ * `canVote` is whether the press the menu would offer is allowed: taking the
+ * vote back when they have one (`canWithdraw`), casting one when they have not
+ * (`canValidate`). AQU-2588: it used to be `canValidate` for both, which hid
+ * "Remove approval" from a Reviewer below a higher project minimum, or on
+ * their own recording after self-validation was turned off — removals the
+ * server accepts.
  */
 export function takeVoteState(
   entry: CellAudioEntry | undefined,
@@ -223,8 +236,10 @@ export function takeVoteState(
   audioId: string,
 ): { canVote: boolean; voted: boolean } {
   const take = audioValidationTakes(entry, project, policy, () => "")
-    .find((x) => x.audioId === audioId && x.canValidate)
-  return { canVote: take != null, voted: take != null && take.validators.includes(policy.username) }
+    .find((x) => x.audioId === audioId)
+  if (!take) return { canVote: false, voted: false }
+  const voted = take.validators.includes(policy.username)
+  return { canVote: voted ? take.canWithdraw : take.canValidate, voted }
 }
 
 /** Where a take a line's audio check stands for LIVES: the row's own cell, or
@@ -313,6 +328,7 @@ export function lineValidationTakes<C extends OwnedCell>(
         isGenerated: false,
         canValidate: false,
         blockedReason: reasonText("unrecorded"),
+        canWithdraw: false,
         unrecorded: true,
       })
       continue

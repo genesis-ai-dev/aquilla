@@ -117,6 +117,53 @@ describe("canValidateTake — self-validation", () => {
   })
 })
 
+// AQU-2588 (review question 2): taking back your OWN vote. The server's
+// cell.audio.unvalidate applies only its Reviewer floor to that; the project's
+// minimum, its named-validator list and the self-validation switch are rules
+// about CASTING a vote (route.ts). So one rule on every surface: you may take
+// back a vote you hold when your role reaches the unvalidate floor.
+describe("taking back your own audio vote", () => {
+  const entry = (validators: string[], recordedBy = "bo") =>
+    ({
+      attachments: { a: { audioId: "a", slot: "recording", validatorCount: validators.length, validators, recordedBy } },
+      selectedBySlot: { recording: "a" },
+      selectedAudioId: "a",
+      selectedGeneratedVoiceAudioId: null,
+      audioTimings: {},
+    }) as unknown as CellAudioEntry
+  const strict = {
+    validationRoleFloorAudio: "maintainer" as const,
+    validationNamedUsersAudio: ["cy"],
+    allowSelfValidationAudio: false,
+  }
+
+  it("lets a Reviewer take theirs back below a higher minimum, off the list, on their own recording", () => {
+    const [take] = audioValidationTakes(entry(["ana"], "ana"), strict, policy({ roleLevel: ROLE.REVIEWER }), reason)
+    expect(take.canValidate).toBe(false)
+    expect(take.canWithdraw).toBe(true)
+    expect(takeVoteState(entry(["ana"], "ana"), strict, policy({ roleLevel: ROLE.REVIEWER }), "a"))
+      .toEqual({ canVote: true, voted: true })
+  })
+
+  it("refuses a Viewer or Commenter who still holds a vote from a higher role", () => {
+    for (const roleLevel of [ROLE.VIEWER, ROLE.COMMENTER]) {
+      const [take] = audioValidationTakes(entry(["ana"]), {}, policy({ roleLevel }), reason)
+      expect(take.canWithdraw).toBe(false)
+      expect(takeVoteState(entry(["ana"]), {}, policy({ roleLevel }), "a")).toEqual({ canVote: false, voted: true })
+    }
+  })
+
+  it("lets anyone take theirs back on a project with no roles", () => {
+    const [take] = audioValidationTakes(entry(["ana"], "ana"), strict, policy({ roleLevel: null }), reason)
+    expect(take.canWithdraw).toBe(true)
+  })
+
+  it("still offers a vote only to who may cast one, when there is none to take back", () => {
+    expect(takeVoteState(entry([]), strict, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(entry([]), {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false })
+  })
+})
+
 describe("audioValidationTakes", () => {
   const entry = (attachments: Record<string, unknown>, selected: Record<string, string>) =>
     ({
@@ -242,7 +289,10 @@ describe("takeVoteState", () => {
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 1, validators: ["ana"] } }, { recording: "a" })
     expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true })
     expect(takeVoteState(whole, {}, policy({ username: "cy" }), "a")).toEqual({ canVote: true, voted: false })
-    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: false, voted: false })
+    // Below the project's minimum: no vote to cast, but your own may still be
+    // taken back (AQU-2588; the server's unvalidate ignores the minimum).
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy({ username: "cy" }), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: true, voted: true })
   })
 
   // AQU-2588: the timeline take menu's Approve, for a Viewer on a project

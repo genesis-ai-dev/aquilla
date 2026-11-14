@@ -17,6 +17,8 @@ import {
   canImportSourceFiles,
   importDenialFloor,
 } from "./role-policy"
+// The server's own table, read directly so the two cannot drift unnoticed.
+import { REQUIRED_ROLE as SERVER_REQUIRED_ROLE } from "../../../sync-worker/src/events/role-policy"
 
 describe("role-policy (client mirror)", () => {
   it("mirrors the server's required roles for the kinds that broke in prod", () => {
@@ -509,5 +511,16 @@ describe("importDenialFloor", () => {
     expect(importDenialFloor()).toBe(ROLE.PROJECT_LEAD)
     expect(importDenialFloor(ROLE.CONTRIBUTOR)).toBe(ROLE.PROJECT_LEAD)
     expect(importDenialFloor(9999)).toBe(ROLE.PROJECT_LEAD)
+  })
+})
+
+// AQU-2588 (review question 3): the audio vote's floor is read from this
+// mirror by audioValidationScope and every surface's Approve / Remove, so a
+// drift from the server would quietly offer (or hide) a vote the server
+// decides otherwise. Pinned to the server's table, not to a number.
+describe("audio vote floors match the server", () => {
+  it.each(["cell.audio.validate", "cell.audio.unvalidate"] as const)("%s", (kind) => {
+    expect(requiredRoleFor(kind)).not.toBeNull()
+    expect(requiredRoleFor(kind)).toBe(SERVER_REQUIRED_ROLE[kind])
   })
 })

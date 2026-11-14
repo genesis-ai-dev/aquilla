@@ -48,13 +48,13 @@ vi.mock("react-resizable-panels", async (importOriginal) => {
 
 const START = { timelineHeight: 304, videoWidth: 288 }
 
-type Props = { fileId: string; filmPresent?: boolean }
+type Props = { fileId: string; filmPresent?: boolean; covered?: boolean }
 
 /** The dock beside a left panel that really folds and reopens, open on Files. */
-function useDockBesideLeftPanel({ fileId, filmPresent = true }: Props) {
+function useDockBesideLeftPanel({ fileId, filmPresent = true, covered }: Props) {
   const [tab, setTab] = useState<string | null>("files")
   const left = useMemo(() => ({ tab, isRail: true, setTab }), [tab])
-  const dock = useMediaDock({ fileId, timelineStacked: true, filmPresent, start: START, left })
+  const dock = useMediaDock({ fileId, timelineStacked: true, filmPresent, start: START, left, covered })
   return { dock, leftTab: tab, setLeftTab: setTab }
 }
 
@@ -411,6 +411,23 @@ describe("useMediaDock", () => {
       expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
       expect(result.current.dock.layout.fullUndo).toEqual([])
     })
+  })
+
+  // AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+  // whole media view. Its layout keys rearranged a view nobody could see, and
+  // ⌘⇧F went to full screen here instead of to the search across all files.
+  it("leaves its keys alone while the search results cover the view, and takes them back after", () => {
+    writeStoredDock("f1", { ...startDockLayout(), folded: { tl: true, ll: false, lr: false } })
+    const { result, rerender } = setup()
+    rerender({ fileId: "f1", covered: true })
+    press(FULL_SCREEN)
+    expect(result.current.dock.fullRegion).toBeNull()
+    press(SHOW_TIMELINE)
+    expect(result.current.dock.view.isOpen("tl")).toBe(false)
+
+    rerender({ fileId: "f1", covered: false })
+    press(FULL_SCREEN)
+    expect(result.current.dock.fullRegion).toBe("tl")
   })
 
   // Review finding 3: the sizes went on in the switch's first commit, which

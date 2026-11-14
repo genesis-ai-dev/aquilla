@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import {
+  MEDIA_VIEW_BODY_CLASS,
   canRestore,
   dockView,
   enterFullScreen,
@@ -207,5 +208,23 @@ describe("the docking model", () => {
       localStorage.setItem("aquilla:mediaDock:f1", "{not json")
       expect(readStoredDock("f1")).toBeNull()
     })
+  })
+})
+
+// AQU-2341: the expanded search results cover the media view from a sibling
+// layer at z-20. The ruler, the playhead and the resize grips inside the view
+// are z-20 as well and come later in the page, so without a stacking context of
+// their own they won the tie and drew over the results (and could be grabbed
+// through them). Paint order is the browser's; what is pinned here is the class
+// that decides it.
+describe("the media view's body under the search results (AQU-2341)", () => {
+  it("is its own stacking context", () => {
+    expect(MEDIA_VIEW_BODY_CLASS.split(/\s+/)).toContain("isolate")
+  })
+  it("keeps the box it had: it still fills the column and may shrink", () => {
+    expect(MEDIA_VIEW_BODY_CLASS.split(/\s+/)).toEqual(expect.arrayContaining(["min-h-0", "flex-1"]))
+  })
+  it("adds no z-index of its own, which would lift it back over the results", () => {
+    expect(MEDIA_VIEW_BODY_CLASS).not.toMatch(/(^|\s)-?z-/)
   })
 })

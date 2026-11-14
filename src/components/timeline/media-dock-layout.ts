@@ -51,6 +51,26 @@ export interface DockLayout {
 // (video-pane-layout.ts), so nobody's remembered sizes are lost to this. With
 // neither, a file starts from its kind's sizes (media-layout-start.ts).
 
+/**
+ * The classes on the box that holds the whole media view below its top bar:
+ * the timeline, the grip under it, and the row of panels (AQU-2341).
+ *
+ * `isolate` makes that box its own stacking context, and that is the whole fix
+ * for a bug, not tidiness. The expanded search results cover the view from a
+ * sibling layer at `z-20`. Without the isolate, everything in here ranked
+ * against that layer directly, and several things in here are `z-20` too and
+ * come later in the page, so they won the tie: the timeline's ruler and
+ * playhead, the grip between the timeline and the panels, the grip between the
+ * panels, and the film's hidden controls all drew over the results, and the
+ * ruler and the grips could be grabbed through them. Isolated, the box ranks
+ * as one layer under the results however its insides are numbered.
+ *
+ * Menus, popovers and tooltips opened from in here are unaffected: they render
+ * in a portal under `<body>`. Full screen is a fold of the other regions, so
+ * it never needs to rise out of this box either.
+ */
+export const MEDIA_VIEW_BODY_CLASS = "isolate min-h-0 flex-1"
+
 /** Every file starts here: the film bottom left, the text bottom right, and
  *  the Station a tab behind the text (AQU-2327). */
 export function startDockLayout(): DockLayout {

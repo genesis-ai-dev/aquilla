@@ -7389,6 +7389,61 @@ describe("TimelineEditor — splitting takes (AQU-1767)", () => {
   })
 })
 
+// AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+// whole media view, and the timeline stays mounted underneath. Its keys are
+// heard on the window, so they kept working out of sight: Space on a blank
+// spot in the results started playback, and S cut the selected take unseen.
+describe("TimelineEditor — under the expanded search results (AQU-2341)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  const TAKE_ID = "audio-m2-1700000000-take.wav"
+  const takeCell = () =>
+    cell({
+      id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20,
+      selectedAudioId: TAKE_ID,
+      attachments: { [TAKE_ID]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+    })
+  const view = (covered: boolean, on: { onTogglePlay: () => void; onSeekToTime: () => void; onCutTargets: () => void }) => (
+    <TimelineEditor
+      fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]} covered={covered}
+      onRetimeSubtitle={() => {}} {...on}
+    />
+  )
+  /** The playhead 2 s into the take, and the take selected: S would cut it. */
+  const readyToCut = () => {
+    fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: 12 * 38 })
+    fireEvent.click(screen.getByTestId("tl-target-m2"))
+  }
+
+  it("Space and ⌘Enter do not reach the covered timeline, and do again once it is back in view", () => {
+    const on = { onTogglePlay: vi.fn(), onSeekToTime: vi.fn(), onCutTargets: vi.fn() }
+    const { rerender } = render(view(true, on))
+    fireEvent.keyDown(document.body, { key: " " })
+    expect(on.onTogglePlay).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true })
+    expect(on.onSeekToTime).not.toHaveBeenCalled()
+
+    rerender(view(false, on))
+    fireEvent.keyDown(document.body, { key: " " })
+    expect(on.onTogglePlay).toHaveBeenCalledTimes(1)
+  })
+
+  it("S does not cut the selected take, and B does not arm the blade, while covered", () => {
+    const on = { onTogglePlay: vi.fn(), onSeekToTime: vi.fn(), onCutTargets: vi.fn() }
+    const { rerender } = render(view(false, on))
+    readyToCut()
+
+    rerender(view(true, on))
+    fireEvent.keyDown(window, { key: "s" })
+    expect(on.onCutTargets).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(screen.getByTestId("tl-blade-toggle")).toHaveAttribute("aria-pressed", "false")
+
+    rerender(view(false, on))
+    fireEvent.keyDown(window, { key: "s" })
+    expect(on.onCutTargets).toHaveBeenCalledTimes(1)
+  })
+})
+
 // AQU-1684 (Sam's decision): each person hides lanes on their own screen, per
 // file, stored on the device like folder collapse. A lane never vanishes
 // without trace — "Hidden tracks (N)" lists it to show again — and one that is

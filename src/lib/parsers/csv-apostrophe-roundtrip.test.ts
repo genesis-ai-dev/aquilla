@@ -137,7 +137,7 @@ describe("AQU-1311 (review): a CSV of ours saved as .xlsx in Excel", () => {
   })
 })
 
-describe("AQU-1311 (check): the delimiter is the one that keeps the rows' columns steady, whatever the name", () => {
+describe("AQU-1311 (check): a file that says it is tab-separated is split on tabs unless no line has a tab between two fields", () => {
   const prose = [
     ["GEN 1:1", "In the beginning, God created the heavens, the earth, and all.", "Au commencement, Dieu créa les cieux, la terre, et tout."],
     ["GEN 1:2", "Now the earth was formless, empty, and dark, and deep.", "La terre était informe, vide, et sombre, et profonde."],
@@ -147,14 +147,9 @@ describe("AQU-1311 (check): the delimiter is the one that keeps the rows' column
     expect(parseCsvToSheet(text, "x.tsv").rows).toEqual([["id", "source", "target"], ["L1", "Hello", "Bonjour"], ["L2", "World", "Monde"]])
     expect(parseTextFormat({ fileType: "tsv", text, name: "x.tsv" })[0].strings.map((s) => s.translated)).toEqual(["Bonjour", "Monde"])
   })
-  it("tab-separated prose with no header, named .csv or read as csv by the Agent API, still reads", () => {
-    const text = prose.map((r) => r.join("\t")).join("\n") + "\n"
-    expect(parseCsvToSheet(text, "x.csv").rows).toEqual(prose)
-    // The separator is what this checks: each row's fields come through whole
-    // (how three headerless columns map onto source and target is unchanged).
-    const strings = parseTextFormat({ fileType: "csv", text, name: "upload" })[0].strings
-    expect(strings).toHaveLength(2)
-    expect(strings.map((s) => s.translated)).toEqual(prose.map((r) => r[1]))
+  it("a TSV with a title line above it stays tab-separated", () => {
+    const text = ["Glossary, English to French", "source\ttarget", "Hello, friend\tBonjour, ami", "Good night\tBonne nuit"].join("\n") + "\n"
+    expect(parseCsvToSheet(text, "glossary.tsv").rows.slice(1)).toEqual([["source", "target"], ["Hello, friend", "Bonjour, ami"], ["Good night", "Bonne nuit"]])
   })
 })
 

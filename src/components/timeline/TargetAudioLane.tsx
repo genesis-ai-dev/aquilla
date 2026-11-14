@@ -2155,8 +2155,10 @@ export function TargetAudioLane({
   // SUB-51: a record button hiding in the empty space under each dub-free
   // section. Rendered BEFORE the chips and with no z-index, so a real chip —
   // including an overlong neighbour painting across — always wins the pointer.
+  // AQU-2585: left off, like the take bar's mic, for a role the take menu
+  // refuses Re-record: its take could not be saved.
   const emptySlots =
-    editable && onOpenRecording
+    editable && onOpenRecording && takeMenu?.refusals?.reRecord == null
       ? (emptyCells ?? []).flatMap((cell) => {
           // A hidden line is not recorded onto from the timeline.
           if (isHiddenCell(cell)) return []

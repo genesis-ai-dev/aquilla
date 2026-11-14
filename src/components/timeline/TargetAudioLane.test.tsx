@@ -1192,6 +1192,19 @@ describe("TargetAudioLane — empty-slot record button (SUB-51)", () => {
     expect(screen.getByTestId("tl-target-empty-c9-record")).toBeInTheDocument()
   })
 
+  it("is left off for a role the take menu refuses Re-record (AQU-2585)", () => {
+    render(
+      <TargetAudioLane
+        {...base}
+        items={[]}
+        emptyCells={[emptyCell("c9")]}
+        onOpenRecording={vi.fn()}
+        takeMenu={{ refusals: { reRecord: "Viewers cannot perform this action — you need at least Contributor access." } }}
+      />,
+    )
+    expect(screen.queryByTestId("tl-target-empty-c9-record")).not.toBeInTheDocument()
+  })
+
   it("opens the recorder on that cell and selects it, without seeking", () => {
     const onOpenRecording = vi.fn()
     const onSelect = vi.fn()

@@ -1027,8 +1027,10 @@ function TargetAudioChip({
   const barRecord = barFit.record
   const barMore = barFit.more
   const barHasHover = barPlay || barRecord || barMore
+  // AQU-2585: not for a role the take menu refuses Rename; the double-click
+  // is then the chip's own, the jump to the line.
   const renameFromBar =
-    editable && !blade && takeMenu?.rename
+    editable && !blade && takeMenu?.rename && takeMenu.refusals?.rename == null
       ? (e: React.MouseEvent) => {
           e.stopPropagation()
           // A piece is renamed on its own, from the name it is shown by

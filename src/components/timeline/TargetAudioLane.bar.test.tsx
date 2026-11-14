@@ -480,3 +480,37 @@ describe("what the bar leaves alone", () => {
     expect(chip.contains(bar())).toBe(true)
   })
 })
+
+// AQU-2585: the bar's own ways into Rename and the recorder follow the take
+// menu's refusals, so a role the menu greys is not offered them here either.
+describe("the bar for someone the take menu refuses (AQU-2585)", () => {
+  const REASON = "Viewers cannot perform this action — you need at least Contributor access."
+
+  it("a double-click on the name does not open Rename; it jumps to the line as off the name", () => {
+    const actions = menu({ refusals: { rename: REASON } })
+    const onSeek = vi.fn()
+    render(<TargetAudioLane {...base} items={[item()]} takeMenu={actions} onSeek={onSeek} />)
+    fireEvent.doubleClick(screen.getByTestId("tl-target-c1-name"))
+    expect(actions.rename).not.toHaveBeenCalled()
+    expect(onSeek).toHaveBeenCalledWith("c1")
+  })
+
+  it("a double-click that reaches the chip over the name does not open Rename either", () => {
+    const actions = menu({ refusals: { rename: REASON } })
+    const onSeek = vi.fn()
+    render(<TargetAudioLane {...base} items={[item()]} takeMenu={actions} onSeek={onSeek} />)
+    const name = screen.getByTestId("tl-target-c1-name")
+    name.getBoundingClientRect = () => ({ left: 405, top: 11, right: 450, bottom: 25, width: 45, height: 14, x: 405, y: 11, toJSON: () => ({}) })
+    fireEvent.doubleClick(screen.getByTestId("tl-target-c1"), { clientX: 420, clientY: 18 })
+    expect(actions.rename).not.toHaveBeenCalled()
+    expect(onSeek).toHaveBeenCalledWith("c1")
+  })
+
+  it("someone refused nothing keeps both", () => {
+    const actions = menu({ refusals: {} })
+    render(<TargetAudioLane {...base} items={[item()]} takeMenu={actions} onOpenRecording={vi.fn()} />)
+    expect(screen.getByTestId("tl-target-c1-record")).toBeInTheDocument()
+    fireEvent.doubleClick(screen.getByTestId("tl-target-c1-name"))
+    expect(actions.rename).toHaveBeenCalledWith("c1", TAKE, "Take 2")
+  })
+})

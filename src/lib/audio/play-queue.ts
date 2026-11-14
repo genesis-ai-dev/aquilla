@@ -4642,10 +4642,14 @@ export function hasPlayableAudio(cell: CellData): boolean {
   return pickPlayableAudio(cell) !== undefined
 }
 
-/** Whether any cell in the list has playable audio. Drives the bar's
- *  Play button enablement. */
-export function hasAnyPlayableAudio(cells: CellData[]): boolean {
-  return cells.some(hasPlayableAudio)
+/** Whether a run of these lines has anything to play: a line with playable
+ *  audio, or, with "Skip lines with nothing to play" off (`skipSilent`
+ *  false), any line that is not hidden, which plays in silence for its time
+ *  (AQU-2251). A hidden line plays nothing whichever way the setting is.
+ *  Question 59 (Sam): the one rule for the bar's Play button, the chapter
+ *  picker and Play all's run into the next chapter (lib/timeline/chapter-pick). */
+export function hasAnyPlayableAudio(cells: readonly CellData[], skipSilent: boolean): boolean {
+  return cells.some((cell) => hasPlayableAudio(cell) || (!skipSilent && !isHiddenCell(cell)))
 }
 
 // ── Dubs over a linked picture (AQU-646 round 5) ────────────────────────────

@@ -29,6 +29,7 @@ import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/
 import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
+import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { fmtClock } from "@/components/timeline/format"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
@@ -179,9 +180,13 @@ export function VoicePlaybackBar({
   // makes the cells file-timed, which hands the file from the picture or the
   // virtual clock to the queue. A press in that window went to the engine that
   // was about to lose the file, so nothing sounded (AQU-1643).
+  // Question 59: with "Skip lines with nothing to play" off, lines nobody has
+  // recorded play in silence for their time, so there is something to play —
+  // the same rule the chapter picker and Play all's next chapter use.
+  const skipSilent = useSkipSilentLinesPref()
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo || hasAnyPlayableAudio(cells)),
-    [audioLoaded, drivesVideo, cells],
+    () => audioLoaded && (drivesVideo || hasAnyPlayableAudio(cells, skipSilent)),
+    [audioLoaded, drivesVideo, cells, skipSilent],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined

@@ -4,9 +4,22 @@
 // and picking the chapter that is playing changes nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { applyChapterPick, planChapterPick, rowEndsPlayback } from "./chapter-pick"
-import type { TimelineChapter } from "./sequence-timeline"
-import { getQueueState, setQueueTimingMode, startQueue, stopQueue, type PlayContext } from "@/lib/audio/play-queue"
+import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback } from "./chapter-pick"
+import { scopeCells, type TimelineChapter } from "./sequence-timeline"
+import {
+  getQueueState,
+  hasAnyPlayableAudio,
+  onQueueRanOut,
+  setQueueTimingMode,
+  startQueue,
+  stopQueue,
+  type PlayContext,
+} from "@/lib/audio/play-queue"
+import {
+  getSkipSilentLinesPref,
+  resetSkipSilentLinesPrefCacheForTests,
+  setSkipSilentLinesPref,
+} from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
 
 class FakeAudio {
@@ -47,6 +60,11 @@ class FakeAudio {
     if (type === "canplay" || type === "seeked") queueMicrotask(() => fn())
   }
   removeEventListener(): void {}
+  /** A timeupdate tick — playback progress, not a seek. */
+  tick(t: number): void {
+    this.currentTime = t
+    this.ontimeupdate?.()
+  }
 }
 
 /** A verse of a book, recorded: a take of 2 s. */
@@ -70,7 +88,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0)
 
 describe("planChapterPick", () => {
   const plan = (pickedKey: string, playingKey: string | null, queueKind: ReturnType<typeof getQueueState>["kind"]) =>
-    planChapterPick({ chapters: CHAPTERS, lines: RUTH, pickedKey, playingKey, queueKind })
+    planChapterPick({ chapters: CHAPTERS, lines: RUTH, pickedKey, playingKey, queueKind, skipSilent: true })
 
   it("while playing another chapter: play the picked one", () => {
     expect(plan("RUT 2", "RUT 1", "playing")).toEqual({ kind: "play", chapter: CHAPTERS[1] })
@@ -89,7 +107,7 @@ describe("planChapterPick", () => {
   it("a picked chapter with nothing to play: stop", () => {
     const silent = [...RUTH.slice(0, 2), { ...verse("r2v1"), selectedAudioId: undefined, attachments: {} } as unknown as CellData]
     expect(
-      planChapterPick({ chapters: CHAPTERS, lines: silent, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing" }),
+      planChapterPick({ chapters: CHAPTERS, lines: silent, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing", skipSilent: true }),
     ).toEqual({ kind: "stop" })
   })
 })
@@ -116,7 +134,9 @@ describe.each([
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r1v1" })
 
-    const plan = planChapterPick({ chapters: CHAPTERS, lines: RUTH, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: getQueueState().kind })
+    const plan = planChapterPick({
+      chapters: CHAPTERS, lines: RUTH, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: getQueueState().kind, skipSilent: true,
+    })
     applyChapterPick(plan, { lines: RUTH, projectId: "p1", session })
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1", cellIndex: 2 })
@@ -155,5 +175,121 @@ describe("a row of another chapter, while playback is paused (AQU-1758)", () => 
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "r1v2" })
     expect(rowEndsPlayback({ rowKey: "RUT 2", playingKey: "RUT 1", queueKind: getQueueState().kind })).toBe(true)
+  })
+})
+
+// Question 59 (Sam): with "Skip lines with nothing to play" OFF, Play all goes
+// on into a chapter nobody has recorded yet and plays its lines in silence for
+// their time, as it plays a silent line inside a chapter. ON, such a chapter is
+// stepped over, as before. Play, the chapter picker and Play all's run into the
+// next chapter ask the one question — does this chapter have anything to play
+// — of the one helper, with the setting handed in.
+describe("Play all into a chapter nobody has recorded (question 59)", () => {
+  /** A verse nobody has recorded: a stand-in of 1.5 s on the timeline. */
+  const unrecorded = (id: string) => ({ ...verse(id), selectedAudioId: undefined, attachments: {} }) as unknown as CellData
+  const BOOK_CHAPTERS: TimelineChapter[] = [
+    { key: "RUT 1", cellIds: ["r1v1", "r1v2"] },
+    { key: "RUT 2", cellIds: ["r2v1", "r2v2"] },
+    { key: "RUT 3", cellIds: ["r3v1"] },
+  ]
+  // Ruth 2 has no recording; Ruth 1 and 3 do.
+  const BOOK = [verse("r1v1"), verse("r1v2"), unrecorded("r2v1"), unrecorded("r2v2"), verse("r3v1")]
+  // Ruth 2 and 3 have no recording.
+  const BOOK_UNRECORDED_TAIL = [...BOOK.slice(0, 4), unrecorded("r3v1")]
+  const chapter = (key: string) => BOOK_CHAPTERS.find((c) => c.key === key)!
+  const sounding = () => FakeAudio.instances.filter((a) => !a.paused)
+  let book: CellData[] = BOOK
+  let offRanOut: () => void = () => {}
+
+  beforeEach(() => {
+    FakeAudio.instances = []
+    vi.stubGlobal("Audio", FakeAudio)
+    localStorage.removeItem("aq.skip-silent-lines.v1")
+    resetSkipSilentLinesPrefCacheForTests()
+    vi.useFakeTimers()
+    setQueueTimingMode("audioFirst")
+    book = BOOK
+    // The workspace's own hand-on, reading the setting when the run ends.
+    offRanOut = onQueueRanOut((ctx) => { carryPlayAllOn({ chapters: BOOK_CHAPTERS, cells: book }, ctx, getSkipSilentLinesPref()) })
+  })
+  afterEach(() => {
+    offRanOut()
+    stopQueue()
+    setQueueTimingMode("dubbing")
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    localStorage.removeItem("aq.skip-silent-lines.v1")
+    resetSkipSilentLinesPrefCacheForTests()
+  })
+
+  /** Play all of Ruth 1, played to its end. */
+  async function playRuthOne(): Promise<void> {
+    startQueue({ cells: scopeCells(book, chapter("RUT 1")), projectId: "p1", session }, 0)
+    await settle()
+    take("r1v1")!.tick(2)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r1v2" })
+    take("r1v2")!.tick(2)
+    await settle()
+  }
+
+  it("Skip off: goes on into the unrecorded chapter, plays its lines' time in silence, then rolls on again", async () => {
+    setSkipSilentLinesPref(false)
+    await playRuthOne()
+
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
+    expect(sounding()).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1_550)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v2" })
+    expect(sounding()).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(1_550)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r3v1" })
+    expect(take("r3v1")?.paused).toBe(false)
+  })
+
+  it("Skip on: the unrecorded chapter is stepped over, as before", async () => {
+    setSkipSilentLinesPref(true)
+    await playRuthOne()
+
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r3v1" })
+    expect(take("r3v1")?.paused).toBe(false)
+  })
+
+  it("Skip off: a book whose remaining chapters are all unrecorded plays to its end in silence, then stops", async () => {
+    setSkipSilentLinesPref(false)
+    book = BOOK_UNRECORDED_TAIL
+    await playRuthOne()
+
+    for (const id of ["r2v1", "r2v2", "r3v1"]) {
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: id })
+      expect(sounding()).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1_550)
+    }
+    await settle()
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it("Skip on: the same book ends after Ruth 1", async () => {
+    setSkipSilentLinesPref(true)
+    book = BOOK_UNRECORDED_TAIL
+    await playRuthOne()
+    expect(getQueueState().kind).toBe("idle")
+  })
+
+  it.each([
+    ["off", false],
+    ["on", true],
+  ] as const)("Play, the chapter picker and Play all agree about Ruth 2 with Skip %s", (_label, skipSilent) => {
+    const ruthTwo = scopeCells(BOOK, chapter("RUT 2"))
+    // Play (the bar's button): enabled exactly when the chapter has something to play.
+    expect(hasAnyPlayableAudio(ruthTwo, skipSilent)).toBe(!skipSilent)
+    // The chapter picker, during Play all of Ruth 1: goes there or stops.
+    expect(
+      planChapterPick({ chapters: BOOK_CHAPTERS, lines: BOOK, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing", skipSilent }).kind,
+    ).toBe(skipSilent ? "stop" : "play")
+    // Play all, at the end of Ruth 1: on into Ruth 2, or over it to Ruth 3.
+    const ranOut: PlayContext = { cells: scopeCells(BOOK, chapter("RUT 1")), projectId: "p1", session }
+    expect(carryPlayAllOn({ chapters: BOOK_CHAPTERS, cells: BOOK }, ranOut, skipSilent)?.key).toBe(skipSilent ? "RUT 3" : "RUT 2")
   })
 })

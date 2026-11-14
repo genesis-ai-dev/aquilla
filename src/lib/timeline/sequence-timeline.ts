@@ -115,8 +115,9 @@ export function scopeCells<T extends CellData>(cells: readonly T[], scope: Timel
 /**
  * Where Play all goes once a chapter has played to its end: the next chapter
  * after `key` with anything to play (`hasPlayable` decides), or null at the
- * end of the file. A chapter nobody has recorded yet is stepped over, as
- * playback steps over an unrecorded verse.
+ * end of the file. A chapter with nothing to play is stepped over, as
+ * playback steps over a verse with nothing to play (chapter-pick's
+ * `carryPlayAllOn` asks play-queue's `hasAnyPlayableAudio`).
  */
 export function nextPlayableChapter(
   chapters: readonly TimelineChapter[],

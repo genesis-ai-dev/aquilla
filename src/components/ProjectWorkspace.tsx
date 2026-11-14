@@ -227,14 +227,15 @@ import { CloneVoiceModalHost } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   setQueueTargetSlots, setQueueLayerTrackSlots, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
-  hasAnyPlayableAudio, onQueueRanOut, stopQueue, useQueueStateValue } from "@/lib/audio/play-queue"
+  onQueueRanOut, stopQueue, useQueueStateValue } from "@/lib/audio/play-queue"
 import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import {
-  chapterOfCell, nextPlayableChapter, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
+  chapterOfCell, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
   timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
-import { applyChapterPick, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
+import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
+import { getSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
 import { useHeldCellIdOnClock, useTransportStateForFile, type UseTransportForFileArgs } from "@/hooks/useTransportForFile"
 import { usePauseAudioWhenHidden } from "@/hooks/usePauseAudioWhenHidden"
@@ -14869,6 +14870,7 @@ export function ProjectWorkspace() {
       pickedKey: key,
       playingKey: queueChapterKeyRef.current,
       queueKind: getQueueState().kind,
+      skipSilent: getSkipSilentLinesPref(),
     })
     return applyChapterPick(plan, { lines: run?.cells ?? [], ...chapterPickRunRef.current })
   }, [])
@@ -14904,21 +14906,13 @@ export function ProjectWorkspace() {
       if (rowEndsPlayback({ rowKey: chapter.key, playingKey: queueChapterKeyRef.current, queueKind: getQueueState().kind })) stopQueue()
     }
   })
+  // Question 59: with "Skip lines with nothing to play" off, that includes a
+  // chapter nobody has recorded, played in silence (lib/timeline/chapter-pick).
   useEffect(() => onQueueRanOut((ctx) => {
     const run = chapterRunRef.current
-    if (!run || ctx.snapshot) return
-    const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
-    if (!played) return
-    // A run that already holds the later chapters plays them itself. Starting
-    // the next chapter here would begin it again after the book had finished.
-    const last = chapterOfCell(run.chapters, ctx.cells[ctx.cells.length - 1]?.id)
-    if (last && last.key !== played.key) return
-    const linesOf = (chapter: TimelineChapter) => scopeCells(run.cells, chapter)
-    const next = nextPlayableChapter(run.chapters, played.key, (chapter) => hasAnyPlayableAudio(linesOf(chapter)))
-    if (!next) return
-    setChosenScopeKey(next.key)
-    // After the queue's own bookkeeping for the run that ended.
-    queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0))
+    if (!run) return
+    const next = carryPlayAllOn(run, ctx, getSkipSilentLinesPref())
+    if (next) setChosenScopeKey(next.key)
   }), [])
 
   // A REMOTE mode change gets an acknowledged heads-up — deferred while the

@@ -214,3 +214,41 @@ for (const mode of ["dubbing", "audioFirst"] as const) {
     })
   })
 }
+
+describe("Play selected, following the source: a seek that comes without the timeline's lines (review note 1)", () => {
+  it("a moment before a chosen line's start goes to that line's start — line 5 is never marked while line 4 plays", async () => {
+    await playSelected()
+    seekQueueToTime(17) // inside line 4, no `ordinary`: the run cannot hand over to ordinary Play
+    await settle()
+    expect(at()).toEqual({ kind: "playing", cellId: "s5", sec: 20 })
+  })
+
+  it("a moment inside a chosen line still seeks there", async () => {
+    await playSelected()
+    seekQueueToTime(22)
+    await settle()
+    expect(at()).toEqual({ kind: "playing", cellId: "s5", sec: 22 })
+  })
+})
+
+describe("Play selected, following the recordings: a click past the file's last line (review note 2)", () => {
+  beforeEach(() => setQueueTimingMode("audioFirst"))
+
+  it("the file's last line is not chosen: ordinary Play there, on line 10", async () => {
+    const file = tiled()
+    startQueue(selected(pick(file, ["s2", "s5", "s8"])), 0, true)
+    await settle()
+    seekQueueToTime(55, { ordinary: playAll(file) }) // past the file's end (50 s)
+    await settle()
+    expect(at().cellId, "ordinary Play's last line, not line 8's last moment").toBe("s10")
+    expect(master().currentTime).toBeCloseTo(50, 1)
+  })
+
+  it("the file's last line is chosen: the run lands on its last moment", async () => {
+    const file = await playSelected()
+    seekQueueToTime(55, { ordinary: playAll(file) })
+    await settle()
+    expect(at().cellId).toBe("s10")
+    expect(master().currentTime).toBeCloseTo(50, 1)
+  })
+})

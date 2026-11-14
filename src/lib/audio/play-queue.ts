@@ -4285,6 +4285,11 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean; ordinar
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
   const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
   if (plan.kind === "none") return
+  // Question 57 review: a selected-lines run plays only its lines, so a
+  // moment before the chosen line found goes to that line's start — the line
+  // marked is the line heard.
+  const runLine = ctx.snapshot ? trimWindowForCell(ctx.cells[plan.index]) : null
+  if (runLine && plan.seconds < runLine.start) plan.seconds = runLine.start
   if (!currentAudio) {
     // Still loading — reopen at the target instead of racing the resolve.
     void playAt(plan.index, { atSeconds: plan.seconds, autoplay: wantPlay, explicit: true })
@@ -4317,13 +4322,21 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean; ordinar
  * clock — or null when the line ordinary Play would be on there is not one of
  * the run's. Following the source both speak file seconds. Following the
  * recordings the run lays only its own lines end to end, so a second inside
- * one of them moves to the same place in that line's slot of the run. A
- * second no line owns is handed back as it is.
+ * one of them moves to the same place in that line's slot of the run, and a
+ * second past the file's last line is the run's only when that line is the
+ * run's last. Any other second no line owns is handed back as it is.
  */
 function runSecondAt(file: CellData[], seconds: number): number | null {
   if (timingMode === "audioFirst" && programme && programme.slots.length > 0) {
     const whole = playedProgramme(file, progTracks())?.programme
     const fileSlot = whole ? slotAtProgrammeSec(whole, seconds) : null
+    if (whole && !fileSlot && seconds >= whole.totalSec) {
+      // Past the file's last line: the run's own past-the-end only when that
+      // line is the run's last too; otherwise ordinary Play's.
+      const fileLast = whole.slots[whole.slots.length - 1]?.cellId
+      const runLast = programme.slots[programme.slots.length - 1]?.cellId
+      return fileLast != null && fileLast === runLast ? programme.totalSec + (seconds - whole.totalSec) : null
+    }
     if (!fileSlot) return seconds
     const runSlot = programme.byCellId.get(fileSlot.cellId)
     if (!runSlot) return null

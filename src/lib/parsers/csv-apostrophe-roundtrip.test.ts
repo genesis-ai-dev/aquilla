@@ -41,6 +41,8 @@ const LINES: Array<{ group: string; original: string; translated: string }> = [
   { group: "L5", original: "\tindented", translated: "\ttabbed" },
   { group: "L6", original: "\rcarriage", translated: "\rretour" },
   { group: "-intro", original: "plain", translated: "simple" },
+  // A line that really starts with an apostrophe before a guarded character.
+  { group: "L7", original: "'- quoted dash", translated: "''= two" },
 ]
 
 const CELLS = LINES.map((l, i) => makeCell({ id: `c${i}`, ...l }))

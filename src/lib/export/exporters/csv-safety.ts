@@ -16,7 +16,12 @@
 const FORMULA_LEADER_CHARS = new Set(["=", "+", "-", "@", "\t", "\r"])
 
 export function neutralizeFormulaLeader(value: string): string {
-  if (value.length > 0 && FORMULA_LEADER_CHARS.has(value[0])) {
+  // AQU-1311: a value that is apostrophes followed by a guarded character
+  // gets one more apostrophe too, so restoreFormulaLeader gives it back
+  // exactly (`'- x` exports as `''- x` and reads back as `'- x`).
+  let i = 0
+  while (value[i] === "'") i++
+  if (i < value.length && FORMULA_LEADER_CHARS.has(value[i])) {
     return `'${value}`
   }
   return value

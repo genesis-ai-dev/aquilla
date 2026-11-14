@@ -287,12 +287,14 @@ export function perLineFileName(
   return `${stem}${opts.langCode}_L${line}${piece}_${characterFileKey(clip.character)}.${ext}`
 }
 
-function csvCell(value: string | number | null): string {
+function csvCell(value: string | number | null, guard = true): string {
   if (value == null) return ""
-  // AQU-2593: a file, track or character name that starts with a formula
-  // character gets the shared spreadsheet guard; numbers pass as they are.
-  // A CR is quoted too, or a spreadsheet reads it as the end of the row.
-  const text = typeof value === "string" ? neutralizeFormulaLeader(value) : String(value)
+  // AQU-2593: a track or character name that starts with a formula character
+  // gets the shared spreadsheet guard; numbers pass as they are. The file
+  // column does not: it is the name the export generated ([\w.-/] only, so no
+  // formula call), and it must match the file in the zip exactly. A CR is
+  // quoted too, or a spreadsheet reads it as the end of the row.
+  const text = typeof value === "string" && guard ? neutralizeFormulaLeader(value) : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
@@ -339,7 +341,7 @@ export function buildManifestCsv(
     : "file,line,character,start,end,start_seconds,end_seconds,cell_id"
   const body = rows.map(({ name, clip }) =>
     [
-      csvCell(name),
+      csvCell(name, false),
       // The REAL track name, not the sanitised folder: the sidecar is where the
       // name someone typed survives a filesystem that could not hold it.
       ...(foldered ? [csvCell(clip.trackName ?? "")] : []),

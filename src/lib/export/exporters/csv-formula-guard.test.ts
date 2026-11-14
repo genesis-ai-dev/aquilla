@@ -177,7 +177,9 @@ const WRITERS: { name: string; delimiter: string; write: (value: string) => stri
     delimiter: ",",
     write: (v) =>
       buildManifestCsv(
-        [{ name: v, clip: { cellId: "q1", lineNumber: 1, character: v, trackName: v, startSec: 0, endSec: 1 } as never }],
+        // The file column is the name the export itself generated ([\w.-/] only), so
+        // the typed text goes in the track and character columns.
+        [{ name: "Genesis_es_L0001_X.wav", clip: { cellId: "q1", lineNumber: 1, character: v, trackName: v, startSec: 0, endSec: 1 } as never }],
         true,
       ),
   },
@@ -251,5 +253,22 @@ describe("every CSV/TSV writer guards a leading formula character (AQU-2593)", (
       expect(cells, writer.name).toContain("Genesis")
       expect(cells.some((cell) => cell.startsWith("'")), writer.name).toBe(false)
     }
+  })
+})
+
+describe("AQU-2593 (review): what the guard leaves alone", () => {
+  it("the audio manifest names a generated file exactly as it is in the zip, even one starting with -", () => {
+    const csv = buildManifestCsv(
+      [{ name: "-_Prologue_es_L0001_JESUS.wav", clip: { cellId: "q1", lineNumber: 1, character: "- Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
+      true,
+    )
+    const row = parseRows(csv, ",")[1]
+    expect(row[0]).toBe("-_Prologue_es_L0001_JESUS.wav")
+    expect(row).toContain("'- Jesus")
+  })
+
+  it("a negative number stays a number", async () => {
+    const { toCsvLine } = await import("@/lib/progress/progress-csv")
+    expect(toCsvLine([-5, "-5"])).toBe("-5,'-5")
   })
 })

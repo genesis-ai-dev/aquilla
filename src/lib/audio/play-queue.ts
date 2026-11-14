@@ -2543,12 +2543,17 @@ export function planSeek(
  * open it; nothing left → stop. On legacy gap-y files the next window starts
  * ahead of the current position — no seek is planned, so the gap audio simply
  * plays through (the data-migration-free fix for pre-tiling imports).
+ *
+ * AQU-2579: a selected-lines run (`onlyItsLines`, a snapshot context) plays
+ * only its lines — what lies between two chosen lines is not one of them, so
+ * the next one further on than the rewind tolerance is sought to as well.
  */
 export function planAdvance(
   cells: CellData[],
   currentIdx: number,
   attachmentUrl: string | null,
   currentTimeSeconds: number,
+  onlyItsLines = false,
 ): AdvancePlan {
   let next = findNextPlayable(cells, currentIdx + 1)
   // AQU-981: one recording shared by several lines (a range uploaded as one
@@ -2567,7 +2572,8 @@ export function planAdvance(
     }
     if (!sameClip || !w) return { kind: "open", index: next }
     if (w.end > currentTimeSeconds) {
-      return w.start < currentTimeSeconds - REWIND_EPSILON_SEC
+      const ahead = w.start - currentTimeSeconds
+      return ahead < -REWIND_EPSILON_SEC || (onlyItsLines && ahead > REWIND_EPSILON_SEC)
         ? { kind: "seamless", index: next, seekTo: w.start }
         : { kind: "seamless", index: next }
     }
@@ -3944,7 +3950,8 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   const applyAdvance = (plan: AdvancePlan, atSec?: number): void => {
     if (plan.kind === "seamless") {
       // Same clip: audio keeps playing straight through the boundary — just
-      // make the next cell current (and rewind only for a real overlap).
+      // make the next cell current (and seek only for a real overlap, or to
+      // the next chosen line of a selected-lines run — AQU-2579).
       adoptCell(plan.index, plan.seekTo, "advance", plan.seekTo ?? atSec)
       return
     }
@@ -3990,7 +3997,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // reaching the window end as this cell's "ended" and advance. A line's own
     // take ends at its trim the same way.
     if (currentTrim && atSec >= currentTrim.end) {
-      applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec), atSec)
+      applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec, activeContext?.snapshot), atSec)
       aimDueTimer()
       return
     }
@@ -4032,7 +4039,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   audio.onended = () => {
     if (seq !== currentSeq) return
     const at = Number.isFinite(audio.duration) ? audio.duration : Number.POSITIVE_INFINITY
-    applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at))
+    applyAdvance(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at, activeContext?.snapshot))
   }
   let triedBlobFallback = false
   audio.onerror = () => {

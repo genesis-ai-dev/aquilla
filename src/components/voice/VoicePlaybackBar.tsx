@@ -17,7 +17,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  hasAnyPlayableAudio, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  hasAnyPlayableAudio, playsSilentLines, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
   setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
@@ -180,13 +180,15 @@ export function VoicePlaybackBar({
   // makes the cells file-timed, which hands the file from the picture or the
   // virtual clock to the queue. A press in that window went to the engine that
   // was about to lose the file, so nothing sounded (AQU-1643).
-  // Question 59: with "Skip lines with nothing to play" off, lines nobody has
-  // recorded play in silence for their time, so there is something to play —
-  // the same rule the chapter picker and Play all's next chapter use.
+  // Question 59: with "Skip lines with nothing to play" off, following the
+  // recordings, lines nobody has recorded play in silence for their time, so
+  // there is something to play — the same rule the chapter picker and Play
+  // all's next chapter use. Following the source the queue plays none.
   const skipSilent = useSkipSilentLinesPref()
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo || hasAnyPlayableAudio(cells, skipSilent)),
-    [audioLoaded, drivesVideo, cells, skipSilent],
+    () => audioLoaded && (drivesVideo ||
+      hasAnyPlayableAudio(cells, playsSilentLines(skipSilent, freeTiming ? "audioFirst" : "dubbing"))),
+    [audioLoaded, drivesVideo, cells, skipSilent, freeTiming],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined

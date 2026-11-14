@@ -77,6 +77,7 @@ import { pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { __resetPlaybackSourceForTests, setPlaybackSource } from "@/lib/audio/playback-source"
+import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 
 function cell(over: Partial<CellData> = {}): CellData {
   return {
@@ -115,6 +116,25 @@ describe("VoicePlaybackBar", () => {
     const play = screen.getByLabelText("Play all") as HTMLButtonElement
     expect(play.disabled).toBe(false)
     expect(screen.getByText("Press play to listen")).toBeTruthy()
+  })
+
+  // Question 59: with "Skip lines with nothing to play" off, the queue plays
+  // a line nobody has recorded through in silence only when the file follows
+  // its recordings. There, Play is enabled on a file with no takes; following
+  // the source the queue would play nothing, so Play stays greyed out.
+  it.each([
+    ["following the recordings: enabled", true, false],
+    ["following the source: still greyed out", false, true],
+  ] as const)("with Skip off and no takes, %s", (_label, freeTiming, disabled) => {
+    setSkipSilentLinesPref(false)
+    try {
+      render(
+        <VoicePlaybackBar cells={[cell()]} projectId="p" session={null} settings={undefined} freeTiming={freeTiming} />,
+      )
+      expect((screen.getByLabelText("Play all") as HTMLButtonElement).disabled).toBe(disabled)
+    } finally {
+      setSkipSilentLinesPref(true)
+    }
   })
 
   // AQU-1643: a source clip arriving with the read hands the file from the

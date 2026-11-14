@@ -10,6 +10,7 @@ import {
   getQueueState,
   hasAnyPlayableAudio,
   onQueueRanOut,
+  playsSilentLines,
   setQueueTimingMode,
   startQueue,
   stopQueue,
@@ -283,7 +284,7 @@ describe("Play all into a chapter nobody has recorded (question 59)", () => {
   ] as const)("Play, the chapter picker and Play all agree about Ruth 2 with Skip %s", (_label, skipSilent) => {
     const ruthTwo = scopeCells(BOOK, chapter("RUT 2"))
     // Play (the bar's button): enabled exactly when the chapter has something to play.
-    expect(hasAnyPlayableAudio(ruthTwo, skipSilent)).toBe(!skipSilent)
+    expect(hasAnyPlayableAudio(ruthTwo, playsSilentLines(skipSilent, "audioFirst"))).toBe(!skipSilent)
     // The chapter picker, during Play all of Ruth 1: goes there or stops.
     expect(
       planChapterPick({ chapters: BOOK_CHAPTERS, lines: BOOK, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing", skipSilent }).kind,
@@ -291,5 +292,57 @@ describe("Play all into a chapter nobody has recorded (question 59)", () => {
     // Play all, at the end of Ruth 1: on into Ruth 2, or over it to Ruth 3.
     const ranOut: PlayContext = { cells: scopeCells(BOOK, chapter("RUT 1")), projectId: "p1", session }
     expect(carryPlayAllOn({ chapters: BOOK_CHAPTERS, cells: BOOK }, ranOut, skipSilent)?.key).toBe(skipSilent ? "RUT 3" : "RUT 2")
+  })
+
+  // The visible change: Play all runs the whole book, and a pick of a chapter
+  // nobody has recorded, with Skip off, goes there and plays it in silence.
+  it("Skip off: picking the unrecorded chapter during Play all of the whole book goes there, in silence", async () => {
+    setSkipSilentLinesPref(false)
+    startQueue({ cells: BOOK, projectId: "p1", session }, 0)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r1v1" })
+
+    const plan = planChapterPick({
+      chapters: BOOK_CHAPTERS, lines: BOOK, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: getQueueState().kind, skipSilent: false,
+    })
+    expect(plan).toEqual({ kind: "play", chapter: chapter("RUT 2") })
+    applyChapterPick(plan, { lines: BOOK, projectId: "p1", session })
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
+    expect(sounding()).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v2" })
+    expect(sounding()).toHaveLength(0)
+    // Then on to Ruth 3's recording.
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r3v1" })
+    expect(take("r3v1")?.paused).toBe(false)
+  })
+
+  // Following the source the queue never plays a silent line through, so a
+  // chapter nobody has recorded has nothing to play whichever way Skip is.
+  describe("following the source, with Skip off", () => {
+    beforeEach(() => {
+      setQueueTimingMode("dubbing")
+    })
+
+    it("the queue plays silent lines only following the recordings, with Skip off", () => {
+      expect(playsSilentLines(false, "audioFirst")).toBe(true)
+      expect(playsSilentLines(true, "audioFirst")).toBe(false)
+      expect(playsSilentLines(false, "dubbing")).toBe(false)
+      expect(playsSilentLines(true, "dubbing")).toBe(false)
+    })
+
+    it("Play, the chapter picker and Play all agree that Ruth 2 has nothing to play", () => {
+      const ruthTwo = scopeCells(BOOK, chapter("RUT 2"))
+      expect(hasAnyPlayableAudio(ruthTwo, playsSilentLines(false, "dubbing"))).toBe(false)
+      expect(
+        planChapterPick({ chapters: BOOK_CHAPTERS, lines: BOOK, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing", skipSilent: false }),
+      ).toEqual({ kind: "stop" })
+      const ranOut: PlayContext = { cells: scopeCells(BOOK, chapter("RUT 1")), projectId: "p1", session }
+      expect(carryPlayAllOn({ chapters: BOOK_CHAPTERS, cells: BOOK }, ranOut, false)?.key).toBe("RUT 3")
+    })
   })
 })

@@ -19229,7 +19229,7 @@ export function ProjectWorkspace() {
               // the panels, so no fold or full screen ever hides it.
               <VoicePlaybackBar
                 variant="strip"
-                // AQU-1758: on a book, the chapter on the timeline.
+                // AQU-1758: on a book, every chapter, as the timeline shows them.
                 cells={timelineBarCells}
                 projectId={project.id}
                 session={frontierSession ?? null}

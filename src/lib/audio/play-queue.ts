@@ -1103,7 +1103,18 @@ function progSlotHasSound(slot: ProgrammeSlot): boolean {
  * planTargetOverlay holds back only its take (play-queue.hidden-lines.test.ts).
  */
 function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
-  return slotHasNothingToPlay(slot, progHiddenCellIds, progUnderLayers) && !getSkipSilentLinesPref()
+  return slotHasNothingToPlay(slot, progHiddenCellIds, progUnderLayers) && playsSilentLines(getSkipSilentLinesPref(), timingMode)
+}
+
+/**
+ * Question 59: does the queue play a line with nothing to hear through in
+ * silence? Only following the recordings, with "Skip lines with nothing to
+ * play" off. Following the source it never does (the file's own clock, or the
+ * built-in one, decides that). The one answer for the queue here, the bar's
+ * Play button, the chapter picker and Play all's next chapter.
+ */
+export function playsSilentLines(skipSilent: boolean, mode: AudioTimingMode): boolean {
+  return !skipSilent && mode === "audioFirst"
 }
 
 /** The next verse playback goes to, from `from` onward: one with anything to
@@ -2356,10 +2367,11 @@ export function getQueueTimingMode(): AudioTimingMode {
 // ── AQU-1758: playback that ran off the end of its lines ────────────────────
 //
 // Not a stop and not a pause: the last line played out and there was nothing
-// after it. A book's timeline holds one chapter, and so does the run it
-// starts, so this is where the workspace carries Play all on into the next
-// chapter. Listeners are told after the queue has gone idle, so starting a new
-// run from one is safe.
+// after it. A book's timeline holds every chapter, and so does the run it
+// starts, so a run that ends here has played to the end of the book. A run
+// of one chapter is the only kind the workspace carries on into the next
+// chapter (lib/timeline/chapter-pick `carryPlayAllOn`). Listeners are told
+// after the queue has gone idle, so starting a new run from one is safe.
 const ranOutListeners = new Set<(ctx: PlayContext) => void>()
 
 /** Hear when a run plays to the end of its lines. Returns the unsubscribe. */
@@ -4643,13 +4655,13 @@ export function hasPlayableAudio(cell: CellData): boolean {
 }
 
 /** Whether a run of these lines has anything to play: a line with playable
- *  audio, or, with "Skip lines with nothing to play" off (`skipSilent`
- *  false), any line that is not hidden, which plays in silence for its time
- *  (AQU-2251). A hidden line plays nothing whichever way the setting is.
+ *  audio, or, where the queue plays silent lines through (`playsSilent`, from
+ *  `playsSilentLines`), any line that is not hidden, which plays in silence
+ *  for its time (AQU-2251). A hidden line plays nothing whichever way.
  *  Question 59 (Sam): the one rule for the bar's Play button, the chapter
  *  picker and Play all's run into the next chapter (lib/timeline/chapter-pick). */
-export function hasAnyPlayableAudio(cells: readonly CellData[], skipSilent: boolean): boolean {
-  return cells.some((cell) => hasPlayableAudio(cell) || (!skipSilent && !isHiddenCell(cell)))
+export function hasAnyPlayableAudio(cells: readonly CellData[], playsSilent: boolean): boolean {
+  return cells.some((cell) => hasPlayableAudio(cell) || (playsSilent && !isHiddenCell(cell)))
 }
 
 // ── Dubs over a linked picture (AQU-646 round 5) ────────────────────────────

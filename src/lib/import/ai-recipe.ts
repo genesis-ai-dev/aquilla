@@ -2,6 +2,7 @@ import { v7 as uuidv7 } from "uuid"
 import { AUTH_BASE } from "@/lib/frontier/auth"
 import type { CellType, FileType, TranslatableString } from "@/lib/parsers/types"
 import type { DeclarativeImportRecipe } from "./normalized-manifest"
+import { restoreFormulaLeader } from "@/lib/export/exporters/csv-safety"
 
 export type ImportContentCategory =
   | "scripture"
@@ -276,7 +277,9 @@ function recordsFor(text: string, config: AiRecipeConfig): { records: RecordValu
     case "paragraph":
       return { records: text.split(/(?:\r?\n){2,}/).map((part) => part.trim()).filter(Boolean) }
     case "delimited": {
-      const rows = parseDelimited(text, config.delimiter ?? "\t")
+      // AQU-1311: drop the apostrophe our CSV/TSV export puts before =, +, -,
+      // @, tab or CR, as every other CSV/TSV reader does (parseCsvRows).
+      const rows = parseDelimited(text, config.delimiter ?? "\t").map((row) => row.map(restoreFormulaLeader))
       const headers = config.hasHeader ? rows.shift()?.map((cell) => cell.trim()) : undefined
       return { records: rows, ...(headers ? { headers } : {}) }
     }

@@ -1302,3 +1302,53 @@ describe("a YouTube link over an uploaded recording", () => {
     expect(screen.queryByTestId("video-sound-source-picker")).toBeNull()
   })
 })
+
+// Dev-port review, round 2 (Nov 14): following the source, a hold pauses the
+// recording the picture follows, and the queue says "playing" for the hold's
+// first 250 ms before "loading". The picture followed `playing`, so it ran on
+// past the held sound. A held queue is a paused one to the picture: its
+// progress says `held` (play-queue `QueueProgress.held`).
+describe("a slaved picture while the queue it follows is held", () => {
+  beforeEach(() => {
+    mockQueue = {
+      active: false, playing: false, running: false, cellId: null, kind: "idle", errorMessage: null,
+      progress: { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false },
+    }
+    mockAudibility = { source: true, target: true }
+  })
+
+  const mount = () => {
+    const view = renderPane()
+    expect(screen.getByTestId("tl-video-pane")).toHaveAttribute("data-video-state", "slaved")
+    const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+    Object.defineProperty(video, "readyState", { value: 4, configurable: true })
+    Object.defineProperty(video, "seeking", { value: false, configurable: true })
+    Object.defineProperty(video, "paused", { value: true, configurable: true })
+    Object.defineProperty(video, "duration", { value: 60, configurable: true })
+    const play = vi.fn(() => Promise.resolve())
+    const pause = vi.fn()
+    video.play = play as unknown as HTMLVideoElement["play"]
+    video.pause = pause as unknown as HTMLVideoElement["pause"]
+    return { view, play, pause }
+  }
+  const at = (sec: number, held: boolean) =>
+    ({ currentTime: sec, duration: 0, rate: 1, volume: 1, programmeClock: false, held })
+
+  it("plays with the queue, and stands still from the hold's first moment, though the queue still says playing", () => {
+    const { view, play, pause } = mount()
+    sounding("c1", { progress: at(2, false) })
+    view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={CELLS} />)
+    expect(play).toHaveBeenCalled()
+    play.mockClear()
+    pause.mockClear()
+    // The hold: the recording paused at 2.5 s, the queue still "playing".
+    sounding("c1", { progress: at(2.5, true) })
+    view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={CELLS} />)
+    expect(play).not.toHaveBeenCalled()
+    expect(pause).toHaveBeenCalled()
+    // It plays on with the recording when the hold ends.
+    sounding("c1", { progress: at(2.5, false) })
+    view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={CELLS} />)
+    expect(play).toHaveBeenCalled()
+  })
+})

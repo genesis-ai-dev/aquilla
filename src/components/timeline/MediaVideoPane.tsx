@@ -700,13 +700,19 @@ export function MediaVideoPane({
   // never disagree about what the queue is doing.
   const tickSec = queue.progress.currentTime
   const rate = queue.progress.rate
+  // A held queue is a paused one to the picture (dev-port review, round 2):
+  // following the source, a hold pauses the recording, though the queue says
+  // "playing" for the hold's first HOLD_SAYS_LOADING_MS (play-queue
+  // `QueueProgress.held`). The picture stands with the sound.
+  const held = queue.progress.held === true
+  const queuePlays = queue.playing && !held
   useEffect(() => {
     const video = videoRef.current
     if (!video || !slaved || failed) return
     const now = Date.now()
     const prev = prevTickRef.current
     const action = videoSyncAction({
-      kind: queue.kind,
+      kind: held ? "paused" : queue.kind,
       clockIsFileTime,
       tickSec,
       videoSec: video.currentTime,
@@ -738,10 +744,10 @@ export function MediaVideoPane({
       }
     }
 
-    wantPlayRef.current = queue.playing
-    if (queue.playing) requestPlay(video)
+    wantPlayRef.current = queuePlays
+    if (queuePlays) requestPlay(video)
     else video.pause()
-  }, [slaved, failed, queue.kind, queue.playing, clockIsFileTime, tickSec, rate, mediaEpoch, requestPlay])
+  }, [slaved, failed, held, queue.kind, queuePlays, clockIsFileTime, tickSec, rate, mediaEpoch, requestPlay])
 
   // Playback speed. Set both, because `defaultPlaybackRate` is what survives a
   // load, and re-apply whenever the element reloads. This is the STARTING

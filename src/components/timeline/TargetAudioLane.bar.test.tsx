@@ -506,6 +506,16 @@ describe("the bar for someone the take menu refuses (AQU-2585)", () => {
     expect(onSeek).toHaveBeenCalledWith("c1")
   })
 
+  // The bar leaves out a glyph a person cannot use (as on a timeline they
+  // cannot edit); it has no greyed glyphs.
+  it("leaves the record button off, as on a timeline they cannot edit", () => {
+    render(
+      <TargetAudioLane {...base} items={[item()]} takeMenu={menu({ refusals: { reRecord: REASON } })} onOpenRecording={vi.fn()} />,
+    )
+    expect(screen.queryByTestId("tl-target-c1-record")).toBeNull()
+    expect(screen.getByTestId("tl-target-c1-more")).toBeInTheDocument()
+  })
+
   it("someone refused nothing keeps both", () => {
     const actions = menu({ refusals: {} })
     render(<TargetAudioLane {...base} items={[item()]} takeMenu={actions} onOpenRecording={vi.fn()} />)

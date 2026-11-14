@@ -958,7 +958,10 @@ function TargetAudioChip({
   // narrow take gets the same button; only a row too short for badges hides it.
   const showMoreButton = hasMenu && fitsBadges
   // AQU-2235: where it fits is the name bar's call now (`barRecord` below).
+  // AQU-2585: left off, as on a timeline you cannot edit, for a role the take
+  // menu refuses Re-record (the bar draws no greyed glyphs).
   const canRecordHere = !hiddenLine && editable && Boolean(onOpenRecording) && fitsBadges
+    && takeMenu?.refusals?.reRecord == null
 
   // ── AQU-2235 (Sam, Oct 28, board 54): THE NAME BAR ─────────────────────────
   // "We go with medium. We go with the bar name from the take. Double clicking

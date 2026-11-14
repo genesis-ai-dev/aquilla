@@ -9,6 +9,7 @@ import {
   getQueueState,
   planAdvance,
   setQueueTimingMode,
+  skipBack,
   startQueue,
   stopQueue,
   type PlayContext,
@@ -181,6 +182,24 @@ describe("Play selected, following the source: each jump is on time (AQU-2579 re
     master().tick(47)
     await vi.advanceTimersByTimeAsync(3_000) // line 10's end
     expect(getQueueState().kind, "the last chosen line stops exactly at its end").toBe("idle")
+  })
+
+  it("a skip back in the last instant of a line re-aims the timer at the new line's end — the run does not jump on", async () => {
+    vi.useFakeTimers()
+    startQueue(selected(pick(tiled(), ["s2", "s5", "s10"])), 0, true)
+    await flush()
+    master().tick(7) // a timeupdate in the middle of line 2
+    await vi.advanceTimersByTimeAsync(3_000) // line 2's end: on to line 5
+    expect(at()).toEqual({ cellId: "s5", sec: 20 })
+    master().tick(24.95) // line 5's last instant; the timer is aimed at 25 s
+    skipBack() // back to line 2 on the same recording, before any timeupdate
+    await flush()
+    expect(at()).toEqual({ cellId: "s2", sec: 5 })
+    await vi.advanceTimersByTimeAsync(100) // past where line 5's timer was aimed
+    expect(at(), "line 2 still playing, not treated as over").toEqual({ cellId: "s2", sec: 5 })
+    master().tick(7)
+    await vi.advanceTimersByTimeAsync(3_000) // line 2's own end
+    expect(at()).toEqual({ cellId: "s5", sec: 20 })
   })
 })
 

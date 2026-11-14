@@ -692,6 +692,9 @@ function aimTakeEdge(): void {
   const rate = audio.playbackRate || 1
   takeEdgeTimer = setTimeout(() => {
     takeEdgeTimer = null
+    // Aimed for a line that is no longer current (a jump on the same
+    // recording moves the element without re-aiming): aim again, don't end it.
+    if (currentTrim !== w) return aimTakeEdge()
     queueTickAt?.(Math.max(currentAudio?.currentTime ?? edge, edge))
   }, ((edge - now) / rate) * 1000)
 }

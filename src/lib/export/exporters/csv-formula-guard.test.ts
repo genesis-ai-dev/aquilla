@@ -269,10 +269,18 @@ describe("AQU-2593 (review): what the guard leaves alone", () => {
 
   it("a generated name that carries typed text (a target language as typed) is still guarded", () => {
     const csv = buildManifestCsv(
-      [{ name: "@SUM(1+1)_L0001_JESUS.wav", clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
+      [{ name: "@SUM(1+1)_L0001_JESUS.wav", typedLead: true, clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
       true,
     )
     expect(parseRows(csv, ",")[1][0]).toBe("'@SUM(1+1)_L0001_JESUS.wav")
+  })
+
+  it("a generated name with a non-ASCII or spaced language still matches its file in the zip", () => {
+    const csv = buildManifestCsv(
+      [{ name: "-_Prologue_Português (Brasil)_L0001_Jesus.wav", typedLead: false, clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }],
+      true,
+    )
+    expect(parseRows(csv, ",")[1][0]).toBe("-_Prologue_Português (Brasil)_L0001_Jesus.wav")
   })
 
   it("a negative number stays a number", async () => {

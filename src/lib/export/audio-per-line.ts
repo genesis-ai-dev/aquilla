@@ -291,11 +291,11 @@ function csvCell(value: string | number | null, guard = true): string {
   if (value == null) return ""
   // AQU-2593: a track or character name that starts with a formula character
   // gets the shared spreadsheet guard; numbers pass as they are. The file
-  // column skips it only when the name is plain characters ([\w./-], so no
-  // formula call can be in it), so that "-_Prologue_…wav" matches the file in
-  // the zip exactly; a name carrying typed text (a target language as typed,
-  // on a file with no readable name) is guarded like any other cell. A CR is
-  // quoted too, or a spreadsheet reads it as the end of the row.
+  // column is built from cleaned parts and must match the file in the zip
+  // exactly ("-_Prologue_…wav"), so it is guarded only when the target
+  // language, carried as typed, leads the name (a file with no readable name
+  // and no track folder: `typedLead`). A CR is quoted too, or a spreadsheet
+  // reads it as the end of the row.
   const text = typeof value === "string" && guard ? neutralizeFormulaLeader(value) : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
@@ -318,7 +318,7 @@ export function timecode(sec: number | null): string {
  * says what a folder of audio files cannot.
  */
 export function buildManifestCsv(
-  rows: { name: string; clip: PerLineClip }[],
+  rows: { name: string; clip: PerLineClip; typedLead?: boolean }[],
   /**
    * Did the archive get folders? THE SIDECAR DESCRIBES THE ARCHIVE, so this is
    * handed down rather than worked out again here (2026-08-27).
@@ -341,9 +341,9 @@ export function buildManifestCsv(
   const header = foldered
     ? "file,track,line,character,start,end,start_seconds,end_seconds,cell_id"
     : "file,line,character,start,end,start_seconds,end_seconds,cell_id"
-  const body = rows.map(({ name, clip }) =>
+  const body = rows.map(({ name, clip, typedLead }) =>
     [
-      csvCell(name, !/^[\w./-]+$/.test(name)),
+      csvCell(name, typedLead === true),
       // The REAL track name, not the sanitised folder: the sidecar is where the
       // name someone typed survives a filesystem that could not hold it.
       ...(foldered ? [csvCell(clip.trackName ?? "")] : []),
@@ -403,7 +403,7 @@ export async function exportAudioPerLine(
   if (toWav && !decode) throw new Error("audio by line: the WAV format needs a decoder")
   const clips = collectPerLineClips(args.cells, args.settings, args.resolveName, args.tracks)
   const zip = new JSZip()
-  const manifest: { name: string; clip: PerLineClip }[] = []
+  const manifest: { name: string; clip: PerLineClip; typedLead?: boolean }[] = []
   const cellById = new Map(args.cells.map((c) => [c.id, c]))
   const scripture = args.scriptureNaming ? scriptureLines(args.cells) : null
   const used = new Set<string>()
@@ -592,6 +592,9 @@ export async function exportAudioPerLine(
         projectName: args.scriptureNaming?.projectName,
         scripture: scripture?.get(clip.cellId),
       })
+      // AQU-2593: the classic name carries the target language as typed; with
+      // no file stem and no folder in front, that typed text leads the name.
+      const typedLead = !folder && !scripture?.get(clip.cellId) && args.langCode !== "" && name.startsWith(args.langCode)
       // Prefixed BEFORE the collision check, so `used` keys on the full path:
       // two tracks may legitimately hold the same line's take under the same
       // file name, and those are different files rather than a collision.
@@ -612,7 +615,7 @@ export async function exportAudioPerLine(
       }
       used.add(name.toLowerCase())
       zip.file(name, bytes)
-      manifest.push({ name, clip })
+      manifest.push({ name, clip, typedLead })
     } catch (err) {
       console.warn(`[audio-per-line] skipping ${clip.audioId} (${clip.cellId}):`, err)
       skipped += 1

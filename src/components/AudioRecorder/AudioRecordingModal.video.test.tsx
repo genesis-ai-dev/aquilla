@@ -152,7 +152,7 @@ describe("AudioRecordingModal — the film", () => {
   })
 
   // AQU-2260 (Sam, Oct 29): a hover may only NAME an icon-only button. These
-  // two carry their own words ("Hide film", "Film").
+  // two carry their own words ("Hide film", "Show film").
   it("the film's hide and show buttons have no hover", async () => {
     const user = userEvent.setup()
     renderWithTooltips(modal(projectWithFilm))
@@ -165,6 +165,7 @@ describe("AudioRecordingModal — the film", () => {
     expect(screen.queryByRole("tooltip")).toBeNull()
     fireEvent.click(collapse)
     const expand = screen.getByTestId("rec-expand-video")
+    expect(expand).toHaveTextContent(/^Show film$/)
     expect(expand).toHaveAccessibleName("Show film")
     await user.hover(expand)
     await act(() => new Promise((r) => setTimeout(r, 30)))

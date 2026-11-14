@@ -2101,7 +2101,7 @@ export function AudioRecordingModal({
                   aria-label={t("audio.recordingModal.expandFilmAriaLabel")}
                   className="h-7 shrink-0 gap-1.5 px-2 text-[11px] text-muted-foreground/70"
                 >
-                  <Maximize2 className="h-3.5 w-3.5" /> {t("editor.timeline.videoPaneTitle")}
+                  <Maximize2 className="h-3.5 w-3.5" /> {t("editor.dock.filmShow")}
                 </Button>
               )}
               <AppTooltip content={t("audio.recordingModal.closeTooltip")}>

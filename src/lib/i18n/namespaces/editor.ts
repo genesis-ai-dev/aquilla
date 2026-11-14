@@ -4036,7 +4036,9 @@ export const editor = defineNamespace({
         description: "Item in the film button's menu that hides the film's panel. Its twin is editor.dock.filmShow.",
       },
       "editor.dock.filmShow": {
-        description: "Item in the film button's menu that shows the hidden film panel again. Its twin is editor.dock.filmHide.",
+        description:
+          "Item in the film button's menu that shows the hidden film panel again. Its twin is editor.dock.filmHide. " +
+          "Also the caption of the recording window's button that brings the film back beside the recorder.",
       },
       "editor.timeline.folderExpandAria": {
         description:

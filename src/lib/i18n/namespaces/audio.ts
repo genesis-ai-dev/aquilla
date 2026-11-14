@@ -2236,9 +2236,8 @@ export const audio = defineNamespace({
         description:
           "Screen-reader name of the button in the recorder's header that brings " +
           "the film back beside the recorder after it was hidden. Only offered " +
-          "when this line actually has a film. Its visible caption is the single " +
-          "word 'Film' (editor.timeline.videoPaneTitle). Matches the media view's " +
-          "Show film (editor.dock.filmShow), so translate them alike.",
+          "when this line actually has a film. Its visible caption is the media " +
+          "view's own Show film (editor.dock.filmShow), so translate them alike.",
       },
       "audio.recordingModal.lineCounter": {
         description:

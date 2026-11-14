@@ -1531,13 +1531,13 @@ export const editor = defineNamespace({
     "editor.dock.film": "Film",
     "editor.dock.bottomLeft": "Bottom left",
     "editor.dock.bottomRight": "Bottom right",
-    "editor.dock.fullScreenTip": "Full screen: fold everything else ({keys})",
+    "editor.dock.fullScreenTip": "Full screen: hide everything else ({keys})",
     "editor.dock.restoreTip": "Restore the other panels ({keys})",
     "editor.dock.restore": "Restore the other panels",
     "editor.dock.restoreShort": "Restore",
-    "editor.dock.foldAreaTip": "Fold this area ({keys}). Nothing is left behind; the Panels button brings it back.",
-    "editor.dock.foldTimelineTip": "Fold the timeline ({keys}). Nothing is left behind; the Panels button brings it back.",
-    "editor.dock.foldTimeline": "Fold the timeline",
+    "editor.dock.foldAreaTip": "Hide this area ({keys}). Nothing is left behind; the Panels button brings it back.",
+    "editor.dock.foldTimelineTip": "Hide timeline ({keys}). Nothing is left behind; the Panels button brings it back.",
+    "editor.dock.foldTimeline": "Hide timeline",
     "editor.dock.moreTip": "Move this panel, or more",
     "editor.dock.timelineMoreTip": "Timeline settings",
     // Sentence case mid-sentence (Sam, Oct 27): "Move to bottom left".
@@ -1554,11 +1554,11 @@ export const editor = defineNamespace({
     "editor.dock.panels": "Panels",
     "editor.dock.panelsTip": "Panels · {keys}",
     "editor.dock.whereTimeline": "Across the top",
-    "editor.dock.stateFolded": "folded",
+    "editor.dock.stateFolded": "hidden",
     "editor.dock.stateBehind": "a tab behind {panel}",
     "editor.dock.stateFull": "full screen",
     "editor.dock.filmHiddenByTiming": "Hidden while the file follows its recordings",
-    "editor.dock.fullNote": "Full screen folded {folded}. Restoring unfolds just those.",
+    "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
@@ -1576,14 +1576,14 @@ export const editor = defineNamespace({
       "Reset layout returns to the starting layout for a scripture book: the timeline tall above the text.",
     "editor.dock.startPlain":
       "Reset layout returns to the starting layout: the timeline above the film and the text, at their usual sizes.",
-    "editor.dock.keysHint": "Panels {panels} · Full screen {full} · Fold {fold} · Restore {restore}",
+    "editor.dock.keysHint": "Panels {panels} · Full screen {full} · Hide {fold} · Restore {restore}",
     "editor.dock.statusTip": "Status: click for the details",
     "editor.dock.statusTitle": "{file} · status",
     "editor.dock.lastSaved": "Last saved {when}",
     "editor.dock.statusCloseNote": "Esc or a click elsewhere closes this.",
     "editor.dock.filmChange": "Change or clear the film…",
-    "editor.dock.filmHide": "Fold the film",
-    "editor.dock.filmShow": "Show the film panel",
+    "editor.dock.filmHide": "Hide film",
+    "editor.dock.filmShow": "Show film",
     "editor.timeline.folderExpandAria": "Show the tracks in {name}",
     "editor.timeline.folderCollapseAria": "Hide the tracks in {name}",
     "editor.timeline.trackMenuAria": "Track options for {name}",
@@ -3801,44 +3801,44 @@ export const editor = defineNamespace({
       "editor.dock.fullScreenTip": {
         description:
           "Tooltip and screen-reader name of a panel's full-screen button: it " +
-          "folds every other panel (and the left sidebar) so this one fills the " +
+          "hides every other panel (and the left sidebar) so this one fills the " +
           "media view. Not browser full screen — the window does not change.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.restoreTip": {
         description:
           "Tooltip and screen-reader name of that same button while its panel is " +
-          "full screen: it unfolds exactly the panels full screen folded.",
+          "full screen: it shows again exactly the panels full screen hid.",
         placeholders: { keys: "The key that does the same, 'Esc'. Never translate." },
       },
       "editor.dock.restore": {
         description:
           "Screen-reader name of the Restore button in the Panels menu, which " +
-          "unfolds the panels full screen folded, putting the media view back " +
+          "shows again the panels full screen hid, putting the media view back " +
           "as it was.",
       },
       "editor.dock.foldAreaTip": {
         description:
-          "Tooltip and screen-reader name of an area's fold button (a minus " +
+          "Tooltip and screen-reader name of an area's hide button (a minus " +
           "sign): the area disappears completely, and the Panels button at the " +
           "top right of the media view brings it back.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.foldTimelineTip": {
         description:
-          "Tooltip and screen-reader name of the timeline's fold button (a minus " +
+          "Tooltip and screen-reader name of the timeline's hide button (a minus " +
           "sign beside 'Tracks'): the timeline disappears completely, and the " +
           "Panels button brings it back.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.foldTimeline": {
-        description: "Menu item in the timeline's ⋯ menu that folds the timeline away completely.",
+        description: "Menu item in the timeline's ⋯ menu that hides the timeline completely. Its twin in the Panels menu shows it again.",
       },
       "editor.dock.moreTip": {
         description:
           "Tooltip and screen-reader name of the ⋯ button on a panel's strip, " +
           "which opens a menu to move the panel to the other area, make it full " +
-          "screen or fold it.",
+          "screen or hide it.",
       },
       "editor.dock.timelineMoreTip": {
         description:
@@ -3899,7 +3899,7 @@ export const editor = defineNamespace({
       "editor.dock.panels": {
         description:
           "Label of the button at the top right of the media view that lists its " +
-          "panels, shows any that are folded, and resets the layout — and the heading " +
+          "panels, shows any that are hidden, and resets the layout — and the heading " +
           "over the list of panels in its menu (shown in capitals there).",
         maxLength: 14,
       },
@@ -3910,12 +3910,12 @@ export const editor = defineNamespace({
       "editor.dock.whereTimeline": {
         description:
           "Where the timeline is, in the hover text of its row in the Panels menu: it " +
-          "always runs across the top of the media view and never moves (it can only be folded).",
+          "always runs across the top of the media view and never moves (it can only be hidden).",
       },
       "editor.dock.stateFolded": {
         description:
           "Lower-case word joined after a place with ' · ' in a Panels menu row's tooltip " +
-          "(e.g. 'Bottom left · folded'): the panel is folded away.",
+          "(e.g. 'Bottom left · hidden'): the panel is hidden.",
       },
       "editor.dock.stateBehind": {
         description:
@@ -3926,7 +3926,7 @@ export const editor = defineNamespace({
       "editor.dock.stateFull": {
         description:
           "Lower-case words joined after a place with ' · ' in a Panels menu row's tooltip: " +
-          "this panel is full screen, everything else folded.",
+          "this panel is full screen, everything else hidden.",
       },
       "editor.dock.filmHiddenByTiming": {
         description:
@@ -3942,14 +3942,14 @@ export const editor = defineNamespace({
       },
       "editor.dock.restoreShort": {
         description:
-          "The Restore button on that line: unfolds what full screen folded. Its screen-reader " +
+          "The Restore button on that line: shows again what full screen hid. Its screen-reader " +
           "name is editor.dock.restore. Short.",
         maxLength: 12,
       },
       "editor.dock.fullNote": {
         description:
           "Opened by the (i) on the full-screen line in the Panels menu, beneath that line: what " +
-          "full screen folded, and that restoring unfolds only those.",
+          "full screen hid, and that restoring shows only those.",
         placeholders: {
           folded:
             "A comma-separated list built from 'the timeline', 'the bottom left', " +
@@ -3957,18 +3957,18 @@ export const editor = defineNamespace({
         },
       },
       "editor.dock.foldedTimeline": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote).",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote).",
       },
       "editor.dock.foldedBottomLeft": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote): the bottom-left area.",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote): the bottom-left area.",
       },
       "editor.dock.foldedBottomRight": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote): the bottom-right area.",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote): the bottom-right area.",
       },
       "editor.dock.foldedLeftPanel": {
         description:
-          "One entry in the list of what full screen folded (see editor.dock.fullNote): " +
-          "the app's left sidebar (files, search, voices…), folded to its icons.",
+          "One entry in the list of what full screen hid (see editor.dock.fullNote): " +
+          "the app's left sidebar (files, search, voices…), narrowed to its icons.",
       },
       "editor.dock.resetLayout": {
         description:
@@ -3978,7 +3978,7 @@ export const editor = defineNamespace({
       "editor.dock.fullInfoAria": {
         description:
           "Screen-reader name of the small (i) button on the full-screen line in the Panels menu, " +
-          "which opens what full screen folded (editor.dock.fullNote) beneath the line.",
+          "which opens what full screen hid (editor.dock.fullNote) beneath the line.",
       },
       "editor.dock.resetInfoAria": {
         description:
@@ -4008,7 +4008,7 @@ export const editor = defineNamespace({
         placeholders: {
           panels: "Shortcut, e.g. ⌘\\. Never translate.",
           full: "Shortcut, e.g. ⌘⇧F. Never translate.",
-          fold: "Shortcut, e.g. ⌘⇧H. Never translate.",
+          fold: "Shortcut for Hide, e.g. ⌘⇧H. Never translate.",
           restore: "Shortcut, 'Esc'. Never translate.",
         },
       },
@@ -4032,10 +4032,10 @@ export const editor = defineNamespace({
         description: "Item in the film button's menu that opens the dialog to change or clear the linked video.",
       },
       "editor.dock.filmHide": {
-        description: "Item in the film button's menu that folds the film's panel away.",
+        description: "Item in the film button's menu that hides the film's panel. Its twin is editor.dock.filmShow.",
       },
       "editor.dock.filmShow": {
-        description: "Item in the film button's menu that brings the folded film panel back.",
+        description: "Item in the film button's menu that shows the hidden film panel again. Its twin is editor.dock.filmHide.",
       },
       "editor.timeline.folderExpandAria": {
         description:

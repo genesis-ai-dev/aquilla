@@ -7453,8 +7453,8 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     fireEvent.click(sources)
     const menu = await screen.findByRole("menu")
     const text = menu.textContent ?? ""
-    // The film (its name, Change, Fold), then the other sources.
-    const order = ["a.mp4", "Change", "Fold the film", "Sources", "Audio cues"].map((word) => text.indexOf(word))
+    // The film (its name, Change, Hide), then the other sources.
+    const order = ["a.mp4", "Change", "Hide film", "Sources", "Audio cues"].map((word) => text.indexOf(word))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     fireEvent.click(within(menu).getByTestId("top-film-hide"))
@@ -7484,6 +7484,19 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     fireEvent.click(sources)
     fireEvent.click(within(await screen.findByRole("menu")).getByTestId("top-film-change"))
     expect(onLink).toHaveBeenCalled()
+  })
+
+  // AQU-2575: a hidden film comes back with "Show film", the twin of "Hide film".
+  it("offers Show film while the film is hidden", async () => {
+    const film = { name: "a.mp4", hiddenByTiming: false, showing: false, onHide: vi.fn(), onShow: vi.fn() }
+    drawBar({ film })
+    fireEvent.click(await screen.findByTestId("tl-sources-menu"))
+    const menu = await screen.findByRole("menu")
+    const show = within(menu).getByTestId("top-film-show")
+    expect(show).toHaveTextContent(/^Show film$/)
+    expect(menu.textContent ?? "").not.toMatch(/fold/i)
+    fireEvent.click(show)
+    expect(film.onShow).toHaveBeenCalled()
   })
 
   it("with the setting off, a file without a film has no Sources at all, as before", async () => {

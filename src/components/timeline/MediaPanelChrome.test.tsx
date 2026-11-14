@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react"
 import { layoutGlyphShape, MediaAreaStrip, MediaLayoutGlyph, PanelControlButtons, TimelineMenu } from "./MediaPanelChrome"
 import { filmLabelFor } from "./MediaTopBar"
 import { dockView, foldRegion, movePanel, startDockLayout, type DockLayout } from "./media-dock-layout"
+import { en } from "@/lib/i18n/messages/en"
 import type { MediaDock } from "./useMediaDock"
 
 function fakeDock(layout: DockLayout, extra: Partial<MediaDock> = {}): MediaDock {
@@ -27,8 +28,8 @@ describe("an area's strip", () => {
     const controls = screen.getByTestId("dock-controls-ll")
     const order = Array.from(controls.querySelectorAll("button")).map((b) => b.getAttribute("data-testid"))
     expect(order).toEqual(["dock-full-ll", "dock-fold-ll", "dock-more-ll"])
-    expect(screen.getByTestId("dock-full-ll")).toHaveAccessibleName(/^Full screen: fold everything else/)
-    expect(screen.getByTestId("dock-fold-ll")).toHaveAccessibleName(/Nothing is left behind; the Panels button brings it back\.$/)
+    expect(screen.getByTestId("dock-full-ll")).toHaveAccessibleName(/^Full screen: hide everything else/)
+    expect(screen.getByTestId("dock-fold-ll")).toHaveAccessibleName(/^Hide this area \(.+\)\. Nothing is left behind; the Panels button brings it back\.$/)
     fireEvent.click(screen.getByTestId("dock-fold-ll"))
     expect(dock.fold).toHaveBeenCalledWith("ll")
   })
@@ -99,6 +100,7 @@ describe("the timeline's corner controls", () => {
     render(<PanelControlButtons region="tl" controls={controls} foldTip="Fold" compact menu={<TimelineMenu controls={controls} compact />} />)
     expect(screen.queryByTestId("dock-fold-tl")).toBeNull()
     fireEvent.click(screen.getByTestId("dock-more-tl"))
+    expect(screen.getByTestId("dock-menu-fold-tl")).toHaveTextContent(/^Hide timeline/)
     fireEvent.click(screen.getByTestId("dock-menu-fold-tl"))
     expect(controls.onFold).toHaveBeenCalled()
   })
@@ -182,5 +184,21 @@ describe("the map icon on Move to <area> (Sam, Oct 27: one frame, the target sol
     const item = screen.getByTestId("dock-move-lr")
     expect(item).toHaveAccessibleName("Move to bottom left")
     expect(item.querySelector('[data-testid="layout-glyph"]')).toBeInTheDocument()
+  })
+})
+
+// AQU-2575 (open question 70): every panel says Hide and Show. In a partner
+// demo "Fold the film" read as nothing anyone says, so no Media view panel
+// control, menu item or note says fold any more.
+describe("the Media view's panel words", () => {
+  it("say Hide and Show, never fold", () => {
+    expect(en["editor.dock.filmHide"]).toBe("Hide film")
+    expect(en["editor.dock.filmShow"]).toBe("Show film")
+    expect(en["editor.dock.foldTimeline"]).toBe("Hide timeline")
+    expect(en["editor.dock.foldTimelineTip"]).toMatch(/^Hide timeline \(\{keys\}\)\./)
+    const dock = Object.entries(en).filter(([key]) => key.startsWith("editor.dock."))
+    // {fold} and {folded} are placeholder names, not words anyone reads.
+    const read = (text: unknown) => JSON.stringify(text).replace(/\{\w+\}/g, "")
+    expect(dock.filter(([, text]) => /\b(un)?fold/i.test(read(text))).map(([key]) => key)).toEqual([])
   })
 })

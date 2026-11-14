@@ -176,3 +176,11 @@ describe("AQU-1311 (check): our own CSV export quotes a tab", () => {
     expect(parseCsvToSheet(csv, "renamed.tsv").rows[1]).toEqual(["T1", "Bon\tjour", "Hel\tlo"])
   })
 })
+
+describe("AQU-1311 (check): the count ignores tabs and commas inside quoted fields", () => {
+  it("our own CSV with several tabs inside its cells reads back whole", async () => {
+    const cells = [0, 1, 2].map((i) => makeCell({ id: `m${i}`, group: `M${i}`, original: `a\tb\tc\td ${i}`, translated: `w\tx\ty\tz ${i}` }))
+    const csv = await (await exportCsv(cells)).text()
+    expect(parseCsvToSheet(csv, "x.csv").rows.slice(1)).toEqual([0, 1, 2].map((i) => [`M${i}`, `a\tb\tc\td ${i}`, `w\tx\ty\tz ${i}`]))
+  })
+})

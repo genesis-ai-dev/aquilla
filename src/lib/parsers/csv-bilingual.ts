@@ -55,12 +55,17 @@ export function parseCsvRows(text: string, saysTab = false): string[][] {
  * the caller has read as TSV) is split on tabs, unless no line has a tab
  * between two fields. A TSV of prose has more commas than tabs, so the count
  * below read it as a CSV and lost every line. Anything else is decided as it
- * always was: more tabs than commas in the first 1024 characters means tab.
+ * always was: more tabs than commas in the first 1024 characters means tab
+ * (tabs inside quoted fields do not count).
  */
 function detectDelimiter(text: string, saysTab: boolean): "," | "\t" {
   if (saysTab && splitRows(text.slice(0, 8192), "\t").some((row) => row.length >= 2)) return "\t"
+  // Tabs are counted outside quoted fields only (AQU-1311): a quoted tab is
+  // text, never a separator, and our CSV export quotes every field holding a
+  // tab. Commas are counted as dev counts them.
   const head = text.slice(0, 1024)
-  return (head.match(/\t/g) || []).length > (head.match(/,/g) || []).length ? "\t" : ","
+  const tabs = (head.replace(/"(?:[^"]|"")*"/g, "").match(/\t/g) || []).length
+  return tabs > (head.match(/,/g) || []).length ? "\t" : ","
 }
 
 /** A file whose name says it is tab-separated. */

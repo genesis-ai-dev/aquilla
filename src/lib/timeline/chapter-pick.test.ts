@@ -4,7 +4,7 @@
 // and picking the chapter that is playing changes nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { applyChapterPick, planChapterPick, rowEndsPlayback } from "./chapter-pick"
+import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback, type OpenBook } from "./chapter-pick"
 import type { TimelineChapter } from "./sequence-timeline"
 import { getQueueState, setQueueTimingMode, startQueue, stopQueue, type PlayContext } from "@/lib/audio/play-queue"
 import type { CellData } from "@/hooks/useCells"
@@ -155,5 +155,37 @@ describe("a row of another chapter, while playback is paused (AQU-1758)", () => 
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "r1v2" })
     expect(rowEndsPlayback({ rowKey: "RUT 2", playingKey: "RUT 1", queueKind: getQueueState().kind })).toBe(true)
+  })
+})
+
+// Dev's whole-book timeline (Keean, merged Nov 14): Play all, a chapter pick
+// and Space on the timeline hand the queue the whole book, so a run that
+// already holds the later chapters plays them itself. Carrying on into the
+// next chapter when it ran out would start that chapter again after the book
+// had finished (dev-port review, SHOULD 2).
+describe("Play all carrying on into the next chapter (carryPlayAllOn)", () => {
+  const book: OpenBook = { fileId: "f1", chapters: CHAPTERS, cells: RUTH }
+  beforeEach(() => {
+    FakeAudio.instances = []
+    vi.stubGlobal("Audio", FakeAudio)
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    stopQueue()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("a run of the whole book, both chapters, carries on into nothing and starts nothing", async () => {
+    expect(carryPlayAllOn(book, { cells: RUTH, projectId: "p1", session }, { playing: true })).toBeNull()
+    await settle()
+    expect(getQueueState().kind).toBe("idle")
+    expect(FakeAudio.instances).toEqual([])
+  })
+
+  it("a run of one chapter carries on into the next, from its first line", async () => {
+    expect(carryPlayAllOn(book, { cells: RUTH.slice(0, 2), projectId: "p1", session }, { playing: true })).toEqual(CHAPTERS[1])
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
   })
 })

@@ -13,7 +13,9 @@
 // recordings plays hands the queue a new timing, and the queue stops (as on
 // dev, where this is the same). A file with the same timing leaves Play all
 // playing the book, and a verse hidden before the switch stays unheard.
-// Neither ever carries the book on into its next chapter.
+// Neither ever starts a chapter of the book again: the strip hands the queue
+// the whole book, as the timeline has it (dev's whole-book timeline), so a
+// run plays every chapter itself and nothing carries it on afterwards.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
@@ -177,8 +179,9 @@ function Workspace({ fileId }: { fileId: string }) {
     ranOut.push(ctx.cells.map((c) => c.id).join(","))
     carryPlayAllOn(bookRef.current, ctx, ran)
   }), [])
-  // On the book, the strip has the chapter on the timeline: chapter 1.
-  const barCells = useMemo(() => (chapters.length > 0 ? merged.filter((c) => CHAPTERS[0].cellIds.includes(c.id)) : merged), [chapters.length, merged])
+  // The strip has what the timeline has: the whole file, every chapter of a
+  // book (dev's whole-book timeline, merged Nov 14).
+  const barCells = merged
   return (
     <TooltipProvider delay={0}>
       <VoicePlaybackBar variant="strip" cells={barCells} projectId="p1" session={SESSION} settings={undefined} freeTiming={timingMode === "audioFirst"} startCellId={null} />
@@ -228,7 +231,7 @@ describe("another file opened while Play all plays a book that follows its recor
     expect(sounding("b1")).toHaveLength(0)
   })
 
-  it("a file following its recordings too: Play all plays on, a verse hidden before is never heard, and the book's next chapter is not started", async () => {
+  it("a file following its recordings too: Play all plays on through the whole book, a verse hidden before is never heard, and nothing starts the book again", async () => {
     const { rerender } = render(<Workspace fileId="book" />)
     await playBook()
     act(() => { storeOf!.applyOptimisticCellHidden("a3", true) })
@@ -242,9 +245,18 @@ describe("another file opened while Play all plays a book that follows its recor
     await playOut("a2")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a4" })
     expect(players("a3").filter((a) => !a.paused)).toHaveLength(0)
+    // The run is the whole book, so it plays chapter 2 itself, once…
     await playOut("a4")
-    expect(ranOut).toEqual(["a1,a2,a4"])
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    await playOut("b1")
+    await playOut("b2")
+    expect(ranOut).toEqual(["a1,a2,a4,b1,b2"])
+    // …and when it has played out, nothing starts it again.
+    const madeForB1 = players("b1").length
+    for (let i = 0; i < 4; i++) await settle()
     expect(getQueueState().kind).toBe("idle")
+    expect(ranOut).toHaveLength(1)
+    expect(players("b1")).toHaveLength(madeForB1)
     expect(sounding("b1")).toHaveLength(0)
   })
 })

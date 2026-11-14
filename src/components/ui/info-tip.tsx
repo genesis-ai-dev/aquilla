@@ -44,7 +44,9 @@ export function InfoToggle({ open, onToggle, label, controls, testId }: {
         // Inside a menu, the menu's own keys cancel Enter and Space, so a
         // keyboard user could reach the (i) and not open it. Kept here, they
         // press the button: the text opens and shuts, the menu stays open.
-        if (e.key === "Enter" || e.key === " ") e.stopPropagation()
+        // Outside a menu the keys go on as before (Space still stops a
+        // Station recording wherever the focus is).
+        if ((e.key === "Enter" || e.key === " ") && e.currentTarget.closest('[role="menu"]')) e.stopPropagation()
       }}
       className={cn(
         "inline-flex shrink-0 rounded-sm p-0.5 hover:text-foreground",

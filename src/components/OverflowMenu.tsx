@@ -3,8 +3,7 @@ import type { VariantProps } from "class-variance-authority"
 import { MoreHorizontal } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
-import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { MenuItemBody } from "@/components/ui/menu-item-body"
 import { cn } from "@/lib/utils"
 import { toSections } from "./overflow-menu-sections"
 import {
@@ -98,50 +97,21 @@ interface Props {
 /**
  * A row's icon and label, with an (i) when the row has something to explain:
  * what it does (`description`), or why it is greyed out (`disabledReason`).
- * AQU-2260 (Sam, Oct 29): a click on the (i) opens the text in place, under
- * the label, inside the menu, and a second click shuts it; it never runs the
- * row, and hovering shows nothing. It used to be a tooltip that also toggled on
- * click, floating to the right. The text is the row's accessible description,
- * so a screen reader hears it whether or not it is open.
+ * The (i) itself is `MenuItemBody` (AQU-2260), shared with the timeline's take
+ * menu (AQU-2585).
  */
 function ItemBody({ item, textId }: { item: OverflowMenuItem; textId: string | undefined }) {
-  const t = useT()
-  const [open, toggle] = useInfoOpen()
   const why = item.disabled ? item.disabledReason : undefined
   const texts = [item.description, why].filter((x): x is string => Boolean(x))
   return (
-    <>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex items-center gap-1.5">
-          {item.icon && <item.icon className="h-4 w-4" />}
-          <span className="flex-1">{item.label}</span>
-          {textId && texts.length > 0 && (
-            // A disabled row takes no pointer events; its (i) takes them back.
-            <span className="pointer-events-auto ms-auto" data-testid={item.testId && `${item.testId}-info`}>
-              <InfoToggle
-                open={open}
-                onToggle={toggle}
-                label={t("common.aboutAria", { name: item.label ?? "" })}
-                controls={textId}
-              />
-            </span>
-          )}
-        </span>
-        {textId && texts.length > 0 && (
-          <InfoReveal
-            open={open}
-            id={textId}
-            testId={item.testId && `${item.testId}-reason`}
-            className="max-w-64 text-xs leading-snug font-normal text-muted-foreground"
-          >
-            <span className="flex flex-col gap-1 pt-0.5">
-              {texts.map((text) => <span key={text}>{text}</span>)}
-            </span>
-          </InfoReveal>
-        )}
-      </span>
-      {item.badge}
-    </>
+    <MenuItemBody
+      icon={item.icon && <item.icon className="h-4 w-4" />}
+      label={item.label}
+      texts={texts}
+      textId={textId}
+      testId={item.testId}
+      badge={item.badge}
+    />
   )
 }
 

@@ -11,7 +11,7 @@
 // when their sections touch, the midpoint of overlap-within-the-gap when they
 // don't) — with an outward chevron on the cut; hover restores the true length.
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { AudioLines, AudioWaveform, Check, CheckCheck, ChevronsLeft, ChevronsRight, CloudAlert, CloudUpload, Ellipsis, GraduationCap, Mic, Pencil, Play, Scissors, Sparkles, Square, Trash2, VolumeX, X } from "lucide-react"
 import {
@@ -80,6 +80,7 @@ import { isHiddenCell } from "@/lib/cells/hidden"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
 import type { TakeMenuRefusals } from "./take-menu-refusals"
+import { MenuItemBody } from "@/components/ui/menu-item-body"
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
  *  button is drawn around it (board 54); the bar's height is its target. */
@@ -462,6 +463,8 @@ function TargetAudioChip({
   // when the menu opens, so the menu draws with the point it will use.
   const contextXRef = useRef<number | null>(null)
   const [menuSplitAtMs, setMenuSplitAtMs] = useState<number | null>(null)
+  // AQU-2585: names the reason a refused take-menu item opens from its (i).
+  const reasonIdBase = useId()
   const [drag, setDrag] = useState<{ mode: ChipDragMode; dx: number } | null>(null)
   /**
    * AQU-646 stage 5: is THIS chip's own preview sounding?
@@ -1805,6 +1808,27 @@ function TargetAudioChip({
   const canSplit = Boolean(onCutTarget) && editable
   // AQU-2585: what this person's role cannot do from here, and why.
   const refused = takeMenu?.refusals ?? {}
+  // A refused item keeps its own name, greyed out, and says why behind a
+  // click (i), the ⋯ menu's rule (AQU-2260): the reason is the item's
+  // accessible description and its label stays its name. An item that runs
+  // draws exactly as before.
+  const reasonId = (item: keyof TakeMenuRefusals) => `${reasonIdBase}-${item}-reason`
+  const refusedAria = (item: keyof TakeMenuRefusals, label: string) =>
+    refused[item] == null ? {} : { "aria-describedby": reasonId(item), "aria-label": label }
+  const itemBody = (item: keyof TakeMenuRefusals, testId: string, icon: ReactNode, label: string) => {
+    const reason = refused[item]
+    return reason == null
+      ? <>{icon}{label}</>
+      : <MenuItemBody icon={icon} label={label} texts={[reason]} textId={reasonId(item)} testId={testId} />
+  }
+  const splitLabel = t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")
+  const voteLabel = vote
+    // A piece is approved on its own (decision 7).
+    ? t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")
+    : ""
+  const renameLabel = t("editor.timeline.takeMenuRename")
+  const deleteLabel = t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")
+  const reRecordLabel = t("editor.timeline.takeMenuReRecord")
   return (
     <>
     <ContextMenu
@@ -1858,13 +1882,13 @@ function TargetAudioChip({
             data-testid="tl-take-menu-split"
             disabled={menuSplitAtMs == null || refused.split != null}
             onClick={() => { if (menuSplitAtMs != null && refused.split == null) onCutTarget?.(cell.id, audioId, menuSplitAtMs) }}
+            {...refusedAria("split", splitLabel)}
           >
-            <Scissors className="h-3.5 w-3.5" />
             {/* No "S" hint: S splits the selected take at the PLAYHEAD; this
                 splits where you right-clicked (Sam, 2026-10-14). Opened from
                 the take's ⋯ there is no click point, so it splits at the
                 playhead (AQU-1758). */}
-            {refused.split ?? t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")}
+            {itemBody("split", "tl-take-menu-split", <Scissors className="h-3.5 w-3.5" />, splitLabel)}
           </ContextMenuItem>
         )}
         {takeMenu?.reRecord && !hiddenLine && (
@@ -1872,9 +1896,9 @@ function TargetAudioChip({
             data-testid="tl-take-menu-rerecord"
             disabled={refused.reRecord != null}
             onClick={() => { if (refused.reRecord == null) takeMenu.reRecord?.(cell.id) }}
+            {...refusedAria("reRecord", reRecordLabel)}
           >
-            <Mic className="h-3.5 w-3.5" />
-            {refused.reRecord ?? t("editor.timeline.takeMenuReRecord")}
+            {itemBody("reRecord", "tl-take-menu-rerecord", <Mic className="h-3.5 w-3.5" />, reRecordLabel)}
           </ContextMenuItem>
         )}
         {takeMenu?.regenerate && (
@@ -1921,10 +1945,9 @@ function TargetAudioChip({
               data-testid="tl-take-menu-vote"
               disabled={refused.vote != null}
               onClick={() => { if (refused.vote == null) takeMenu?.vote?.(cell.id, audioId, !vote.voted) }}
+              {...refusedAria("vote", voteLabel)}
             >
-              {vote.voted ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
-              {/* A piece is approved on its own (decision 7). */}
-              {refused.vote ?? t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")}
+              {itemBody("vote", "tl-take-menu-vote", vote.voted ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />, voteLabel)}
             </ContextMenuItem>
           </>
         )}
@@ -1938,9 +1961,9 @@ function TargetAudioChip({
             onClick={() => {
               if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)
             }}
+            {...refusedAria("rename", renameLabel)}
           >
-            <Pencil className="h-3.5 w-3.5" />
-            {refused.rename ?? t("editor.timeline.takeMenuRename")}
+            {itemBody("rename", "tl-take-menu-rename", <Pencil className="h-3.5 w-3.5" />, renameLabel)}
           </ContextMenuItem>
         )}
         {takeMenu?.remove && (
@@ -1949,9 +1972,9 @@ function TargetAudioChip({
             data-testid="tl-take-menu-delete"
             disabled={refused.remove != null}
             onClick={() => { if (refused.remove == null) takeMenu.remove?.(cell.id, audioId) }}
+            {...refusedAria("remove", deleteLabel)}
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            {refused.remove ?? t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")}
+            {itemBody("remove", "tl-take-menu-delete", <Trash2 className="h-3.5 w-3.5" />, deleteLabel)}
           </ContextMenuItem>
         )}
       </ContextMenuContent>

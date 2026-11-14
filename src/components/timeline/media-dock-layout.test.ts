@@ -5,8 +5,10 @@ import {
   enterFullScreen,
   foldRegion,
   fullScreenRegion,
+  leftPanelOpened,
   movePanel,
   readStoredDock,
+  reopenWhenBlank,
   restoreFromFullScreen,
   showPanel,
   startDockLayout,
@@ -75,11 +77,62 @@ describe("the docking model", () => {
       expect(fullScreenRegion(dockView(layout, FILM), true)).toBe("lr")
     })
 
-    it("showing or unfolding anything else ends it and drops the note", () => {
+    // AQU-2497 (review, Nov 9): it used to drop the whole note, so the rest
+    // could no longer be restored.
+    it("showing or unfolding something else ends full screen and takes only that off the note", () => {
       const { layout } = enterFullScreen(startDockLayout(), FILM, "tl", "files")
-      expect(showPanel(layout, "film").fullUndo).toEqual([])
-      expect(unfoldRegion(layout, "lr").fullUndo).toEqual([])
-      expect(movePanel(layout, "text", "ll").fullUndo).toEqual([])
+      expect(showPanel(layout, "film").fullUndo).toEqual(["lr", "left:files"])
+      expect(unfoldRegion(layout, "lr").fullUndo).toEqual(["ll", "left:files"])
+      // The text moved onto the film's folded area: that area opens, and the
+      // text's own area is gone with nothing in it.
+      expect(movePanel(layout, "text", "ll").fullUndo).toEqual(["lr", "left:files"])
+      expect(leftPanelOpened(layout).fullUndo).toEqual(["ll", "lr"])
+      expect(leftPanelOpened(startDockLayout())).toEqual(startDockLayout())
+    })
+
+    it("can be restored while anything on the note is still folded, not only while one region has the whole view", () => {
+      const { layout } = enterFullScreen(startDockLayout(), FILM, "tl", "files")
+      // The text shown again: two regions open, the film and the left panel still folded.
+      const text = showPanel(layout, "text")
+      expect(fullScreenRegion(dockView(text, FILM), true)).toBeNull()
+      expect(canRestore(dockView(text, FILM), true)).toBe(true)
+      // The left panel open again (a reload): the film is still folded.
+      expect(canRestore(dockView(leftPanelOpened(text), FILM), false)).toBe(true)
+      // Only the left panel left on the note: restorable while it is folded.
+      const film = showPanel(text, "film")
+      expect(film.fullUndo).toEqual(["left:files"])
+      expect(canRestore(dockView(film, FILM), true)).toBe(true)
+      expect(canRestore(dockView(film, FILM), false)).toBe(false)
+      // Everything open again by hand: the note is empty, nothing to restore.
+      expect(leftPanelOpened(film).fullUndo).toEqual([])
+      // A region on the note that this file no longer has brings nothing back.
+      const filmOnly = showPanel(leftPanelOpened(layout), "text")
+      expect(filmOnly.fullUndo).toEqual(["ll"])
+      expect(canRestore(dockView(filmOnly, NO_FILM), false)).toBe(false)
+    })
+
+    // AQU-2497 (review, Nov 9): an old note was added to, so Esc reopened what
+    // the person had kept folded since.
+    it("a full screen begun from a layout that is not full screen starts a fresh note", () => {
+      // Long ago: full screen, a reload, ⌥2. The text is still folded and on the note.
+      const old = { ...startDockLayout(), folded: { tl: false, ll: false, lr: true }, fullUndo: ["lr" as const] }
+      const { layout } = enterFullScreen(old, FILM, "tl", "files")
+      expect(layout.fullUndo).toEqual(["ll", "left:files"])
+      expect(dockView(restoreFromFullScreen(layout).layout, FILM).openRegions).toEqual(["tl", "ll"])
+      // Full screen by hand (everything else folded), with the left panel open: still fresh.
+      const byHand = { ...startDockLayout(), folded: { tl: false, ll: true, lr: true }, fullUndo: ["lr" as const] }
+      expect(enterFullScreen(byHand, FILM, "tl", "files").layout.fullUndo).toEqual(["left:files"])
+    })
+
+    it("full screen on another region while full screen is on keeps the first note, so Restore goes back to where it began", () => {
+      const first = enterFullScreen(startDockLayout(), FILM, "tl", "files").layout
+      // The left panel is folded now, so no tab is passed.
+      const second = enterFullScreen(first, FILM, "ll", null).layout
+      expect(fullScreenRegion(dockView(second, FILM), true)).toBe("ll")
+      expect(second.fullUndo).toEqual(["lr", "left:files", "tl"])
+      const back = restoreFromFullScreen(second)
+      expect(dockView(back.layout, FILM).openRegions).toEqual(["tl", "ll", "lr"])
+      expect(back.leftTab).toBe("files")
     })
 
     // Review, Oct 29: Alt+1 on a full-screen timeline dropped the note, so
@@ -94,6 +147,38 @@ describe("the docking model", () => {
       const tabs = movePanel(startDockLayout(), "text", "ll")
       const { layout } = enterFullScreen(tabs, FILM_TEXT, "ll", null)
       expect(showPanel(layout, "film").fullUndo).toEqual(["tl"])
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): the film removed while it had the whole view.
+  describe("never blank", () => {
+    it("with nothing open, what full screen folded comes back, and the left panel's tab", () => {
+      const { layout } = enterFullScreen(startDockLayout(), FILM, "ll", "files")
+      expect(dockView(layout, FILM).openRegions).toEqual(["ll"])
+      // The film goes: its area no longer exists, and nothing is open.
+      expect(dockView(layout, NO_FILM).openRegions).toEqual([])
+      const mended = reopenWhenBlank(layout, NO_FILM)
+      expect(dockView(mended.layout, NO_FILM).openRegions).toEqual(["tl", "lr"])
+      expect(mended.leftTab).toBe("files")
+      expect(mended.layout.fullUndo).toEqual([])
+    })
+
+    it("keeps a fold full screen did not make", () => {
+      // The timeline folded by hand, then the film in full screen.
+      const start = foldRegion(startDockLayout(), FILM, "tl")
+      const { layout } = enterFullScreen(start, FILM, "ll", null)
+      const mended = reopenWhenBlank(layout, NO_FILM)
+      expect(dockView(mended.layout, NO_FILM).openRegions).toEqual(["lr"])
+    })
+
+    it("with no note to go by, opens everything there is", () => {
+      const byHand = foldRegion(foldRegion(startDockLayout(), FILM, "tl"), FILM, "lr")
+      expect(dockView(reopenWhenBlank(byHand, NO_FILM).layout, NO_FILM).openRegions).toEqual(["tl", "lr"])
+    })
+
+    it("changes nothing while something is open", () => {
+      const { layout } = enterFullScreen(startDockLayout(), FILM, "ll", "files")
+      expect(reopenWhenBlank(layout, FILM)).toEqual({ layout, leftTab: null })
     })
   })
 

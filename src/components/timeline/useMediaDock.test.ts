@@ -48,18 +48,18 @@ vi.mock("react-resizable-panels", async (importOriginal) => {
 
 const START = { timelineHeight: 304, videoWidth: 288 }
 
-type Props = { fileId: string }
+type Props = { fileId: string; filmPresent?: boolean }
 
 /** The dock beside a left panel that really folds and reopens, open on Files. */
-function useDockBesideLeftPanel({ fileId }: Props) {
+function useDockBesideLeftPanel({ fileId, filmPresent = true }: Props) {
   const [tab, setTab] = useState<string | null>("files")
   const left = useMemo(() => ({ tab, isRail: true, setTab }), [tab])
-  const dock = useMediaDock({ fileId, timelineStacked: true, filmPresent: true, start: START, left })
-  return { dock, leftTab: tab }
+  const dock = useMediaDock({ fileId, timelineStacked: true, filmPresent, start: START, left })
+  return { dock, leftTab: tab, setLeftTab: setTab }
 }
 
-const setup = (fileId = "f1") =>
-  renderHook((p: Props) => useDockBesideLeftPanel(p), { initialProps: { fileId } })
+const setup = (fileId = "f1", filmPresent = true) =>
+  renderHook((p: Props) => useDockBesideLeftPanel(p), { initialProps: { fileId, filmPresent } as Props })
 
 /** A key pressed with the focus outside every region. */
 const press = (init: KeyboardEventInit) =>
@@ -68,7 +68,38 @@ const press = (init: KeyboardEventInit) =>
   })
 const FULL_SCREEN = { code: "KeyF", key: "F", metaKey: true, shiftKey: true }
 const SHOW_TIMELINE = { code: "Digit1", key: "1", altKey: true }
+const SHOW_FILM = { code: "Digit2", key: "2", altKey: true }
+const SHOW_TEXT = { code: "Digit3", key: "3", altKey: true }
 const ESC = { code: "Escape", key: "Escape" }
+
+/**
+ * Esc pressed, cancelable as a real key is, with the focus in a region (blade
+ * mode is the timeline's) or in none (a toast's Esc). Returns what a later
+ * Esc listener on the window saw: Record now, a toast and a selection of lines
+ * each stand down when the key was already taken (`defaultPrevented`).
+ */
+function escThenLaterListenerSaw(region: "tl" | "ll" | "lr" | null): boolean[] {
+  const seen: boolean[] = []
+  const later = (e: KeyboardEvent) => {
+    if (e.key === "Escape") seen.push(e.defaultPrevented)
+  }
+  window.addEventListener("keydown", later)
+  const box = document.createElement("div")
+  if (region) box.dataset.mediaRegion = region
+  const inside = document.createElement("button")
+  box.appendChild(inside)
+  document.body.appendChild(box)
+  inside.focus()
+  try {
+    act(() => {
+      inside.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...ESC }))
+    })
+  } finally {
+    window.removeEventListener("keydown", later)
+    box.remove()
+  }
+  return seen
+}
 
 const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())))
 
@@ -136,6 +167,249 @@ describe("useMediaDock", () => {
       press(ESC)
       expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
       expect(result.current.leftTab).toBe("files")
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): the note of what full screen folded is kept
+  // until everything on it is open again. It was dropped whole by anything
+  // that opened one thing, and the left panel opens on every load. Once full
+  // screen has ended, the way back is the Panels menu's Restore, not Esc.
+  describe("the way back from full screen survives (AQU-2497)", () => {
+    it("a reload: the left panel opening on load takes only itself off the note", () => {
+      const first = setup()
+      press(FULL_SCREEN)
+      expect(first.result.current.dock.layout.fullUndo).toEqual(["ll", "lr", "left:files"])
+      first.unmount()
+
+      // The reload: the same file, the left panel open on Files again.
+      const { result } = setup()
+      expect(result.current.leftTab).toBe("files")
+      expect(result.current.dock.view.openRegions).toEqual(["tl"])
+      expect(result.current.dock.layout.fullUndo).toEqual(["ll", "lr"])
+      expect(result.current.dock.canRestore).toBe(true)
+
+      // The left panel is open: nothing has the whole view, so Esc leaves the
+      // layout alone, and the Panels menu's Restore is the way back.
+      press(ESC)
+      expect(result.current.dock.view.openRegions).toEqual(["tl"])
+      act(() => result.current.dock.restore())
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
+      expect(result.current.dock.layout.fullUndo).toEqual([])
+      expect(result.current.dock.canRestore).toBe(false)
+    })
+
+    it("⌥1 from the Text in full screen, with the timeline folded before: Restore still brings back the film and the left panel", () => {
+      writeStoredDock("f1", { ...startDockLayout(), folded: { tl: true, ll: false, lr: false } })
+      const { result } = setup()
+      // The focus is in the Text (bottom right).
+      const text = document.createElement("div")
+      text.dataset.mediaRegion = "lr"
+      const inside = document.createElement("button")
+      text.appendChild(inside)
+      document.body.appendChild(text)
+      inside.focus()
+      try {
+        press(FULL_SCREEN)
+        expect(result.current.dock.fullRegion).toBe("lr")
+        // The timeline was folded already: full screen folded the film and the left panel.
+        expect(result.current.dock.layout.fullUndo).toEqual(["ll", "left:files"])
+
+        press(SHOW_TIMELINE)
+        expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+        expect(result.current.dock.layout.fullUndo).toEqual(["ll", "left:files"])
+        expect(result.current.dock.canRestore).toBe(true)
+
+        press(ESC)
+        expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+        act(() => result.current.dock.restore())
+        expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
+        expect(result.current.leftTab).toBe("files")
+        expect(result.current.dock.layout.fullUndo).toEqual([])
+      } finally {
+        text.remove()
+      }
+    })
+
+    it("a panel shown by hand comes off the note; the rest is still restored", () => {
+      const { result } = setup()
+      press(FULL_SCREEN) // the timeline
+      act(() => result.current.dock.show("text"))
+      expect(result.current.dock.layout.fullUndo).toEqual(["ll", "left:files"])
+      expect(result.current.dock.canRestore).toBe(true)
+      // The last region opened by hand: only the left panel is left to restore.
+      act(() => result.current.dock.show("film"))
+      expect(result.current.dock.layout.fullUndo).toEqual(["left:files"])
+      expect(result.current.dock.canRestore).toBe(true)
+      press(ESC)
+      expect(result.current.leftTab).toBeNull()
+      act(() => result.current.dock.restore())
+      expect(result.current.leftTab).toBe("files")
+      expect(result.current.dock.layout.fullUndo).toEqual([])
+      expect(result.current.dock.canRestore).toBe(false)
+    })
+
+    it("the note goes once everything on it is open again, and a later fold by hand does not bring it back", () => {
+      const { result } = setup()
+      press(FULL_SCREEN) // the timeline
+      act(() => result.current.dock.show("film"))
+      // A glance at the film, folded again by hand: Esc brings back the text
+      // and the left panel, and the film stays as the person left it.
+      act(() => result.current.dock.fold("ll"))
+      expect(result.current.dock.fullRegion).toBe("tl")
+      expect(result.current.dock.layout.fullUndo).toEqual(["lr", "left:files"])
+      press(ESC)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+      expect(result.current.leftTab).toBe("files")
+
+      // Full screen again, and everything opened again one at a time, the
+      // left panel last, on another tab: nothing is left on the note.
+      act(() => result.current.dock.show("film"))
+      press(FULL_SCREEN)
+      act(() => result.current.dock.show("text"))
+      act(() => result.current.dock.show("film"))
+      expect(result.current.dock.layout.fullUndo).toEqual(["left:files"])
+      act(() => result.current.setLeftTab("voices"))
+      expect(result.current.dock.layout.fullUndo).toEqual([])
+      act(() => result.current.dock.fold("ll"))
+      expect(result.current.dock.canRestore).toBe(false)
+      press(ESC)
+      expect(result.current.dock.view.isOpen("ll")).toBe(false)
+      expect(result.current.leftTab).toBe("voices")
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): the note now outlives full screen, so Esc took
+  // it as a way back for weeks: it unfolded panels in layouts that do not look
+  // like full screen, and took the Esc meant for blade mode, a selection, a
+  // toast or Record now. Esc restores only while one region has the whole
+  // view; at any other time it leaves the layout alone, and the way back is
+  // the Panels menu's Restore.
+  describe("Esc restores only while one region has the whole view (AQU-2497)", () => {
+    it("full screen, a reload, ⌥2, then Esc in blade mode: the Esc is the timeline's, and the menu's Restore still brings the text back", () => {
+      const first = setup()
+      press(FULL_SCREEN)
+      first.unmount()
+      const { result } = setup() // the reload: the left panel opens on Files
+      press(SHOW_FILM)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll"])
+      expect(result.current.dock.fullRegion).toBeNull()
+      expect(result.current.dock.layout.fullUndo).toEqual(["lr"])
+
+      expect(escThenLaterListenerSaw("tl")).toEqual([false])
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll"])
+      expect(result.current.dock.layout.fullUndo).toEqual(["lr"])
+
+      expect(result.current.dock.canRestore).toBe(true)
+      act(() => result.current.dock.restore())
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
+      expect(result.current.dock.canRestore).toBe(false)
+    })
+
+    it("after full screen has ended, Esc with the focus outside the Station reaches Record now (and a toast)", () => {
+      const { result } = setup()
+      press(FULL_SCREEN) // the timeline
+      press(SHOW_TEXT) // the text and the Station's area open again; the film still folded
+      expect(result.current.dock.fullRegion).toBeNull()
+      expect(result.current.dock.canRestore).toBe(true)
+
+      expect(escThenLaterListenerSaw("tl")).toEqual([false])
+      expect(escThenLaterListenerSaw(null)).toEqual([false])
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+      expect(result.current.leftTab).toBeNull()
+    })
+
+    it("while one region has the whole view, Esc is still the way back, and only the dock acts on it", () => {
+      const { result } = setup()
+      press(FULL_SCREEN)
+      expect(escThenLaterListenerSaw("tl")).toEqual([true])
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
+      expect(result.current.leftTab).toBe("files")
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): a full screen begun from a layout that was not
+  // full screen added to whatever old note was left, so Esc reopened what the
+  // person had kept folded since.
+  describe("a fresh full screen starts a fresh note (AQU-2497)", () => {
+    it("an old note from long ago (the text kept folded since): full screen, Esc, and the text stays folded", () => {
+      writeStoredDock("f1", { ...startDockLayout(), folded: { tl: false, ll: false, lr: true }, fullUndo: ["lr"] })
+      const { result } = setup()
+      press(FULL_SCREEN) // the timeline
+      expect(result.current.dock.layout.fullUndo).toEqual(["ll", "left:files"])
+      press(ESC)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll"])
+      expect(result.current.leftTab).toBe("files")
+      expect(result.current.dock.canRestore).toBe(false)
+    })
+
+    it("two full screens in a row with a fold by hand between: the second restores only what it folded", () => {
+      const { result } = setup()
+      press(FULL_SCREEN)
+      press(ESC)
+      act(() => result.current.dock.fold("lr"))
+      press(FULL_SCREEN)
+      expect(result.current.dock.layout.fullUndo).toEqual(["ll", "left:files"])
+      press(ESC)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll"])
+      expect(result.current.leftTab).toBe("files")
+    })
+
+    it("the first full screen ended by hand, the text folded by hand, then full screen again: Esc goes back to just before the second", () => {
+      const { result } = setup()
+      press(FULL_SCREEN) // the film, the text and the left panel fold
+      press(SHOW_FILM)
+      press(SHOW_TEXT)
+      expect(result.current.dock.layout.fullUndo).toEqual(["left:files"])
+      act(() => result.current.dock.fold("lr"))
+      press(FULL_SCREEN)
+      expect(result.current.dock.layout.fullUndo).toEqual(["ll"])
+      press(ESC)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll"])
+      // The left panel was already folded when this full screen began.
+      expect(result.current.leftTab).toBeNull()
+    })
+  })
+
+  // AQU-2497 (review, Nov 9): the film in full screen, then the film removed
+  // (Change video › Clear, Undo of "Link film", a teammate clearing it): the
+  // film's area stopped existing with the timeline and the text still folded,
+  // so nothing was open, Esc did nothing, and the blank view was saved.
+  describe("the media view is never blank (AQU-2497)", () => {
+    const stored = () => JSON.parse(localStorage.getItem("aquilla:mediaDock:f1") ?? "null")
+
+    it("the film removed while it has the whole view: what full screen folded comes back", () => {
+      const { result, rerender } = setup()
+      act(() => result.current.dock.toggleFull("ll"))
+      expect(result.current.dock.fullRegion).toBe("ll")
+      expect(result.current.leftTab).toBeNull()
+
+      rerender({ fileId: "f1", filmPresent: false })
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+      expect(result.current.dock.view.isShowing("text")).toBe(true)
+      expect(result.current.leftTab).toBe("files")
+      expect(result.current.dock.layout.fullUndo).toEqual([])
+      // …and what is saved is that, not the blank view.
+      expect(stored().folded).toEqual({ tl: false, ll: false, lr: false })
+
+      // The film linked again (Redo): it shows beside the others.
+      rerender({ fileId: "f1", filmPresent: true })
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "ll", "lr"])
+    })
+
+    it("the film removed while the others were folded by hand: everything there is opens", () => {
+      const { result, rerender } = setup()
+      act(() => result.current.dock.fold("tl"))
+      act(() => result.current.dock.fold("lr"))
+      expect(result.current.dock.view.openRegions).toEqual(["ll"])
+      rerender({ fileId: "f1", filmPresent: false })
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+    })
+
+    it("a file saved blank before this fix opens with its timeline and text", () => {
+      writeStoredDock("f1", { ...startDockLayout(), folded: { tl: true, ll: false, lr: true }, fullUndo: ["tl", "lr", "left:files"] })
+      const { result } = setup("f1", false)
+      expect(result.current.dock.view.openRegions).toEqual(["tl", "lr"])
+      expect(result.current.dock.layout.fullUndo).toEqual([])
     })
   })
 

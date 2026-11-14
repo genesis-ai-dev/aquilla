@@ -12,8 +12,10 @@
 // FOLDED, and a folded region takes no space at all. Full screen is not a
 // mode: it is folding every other region (and the left panel) and keeping a
 // note of exactly what was folded, so "Restore the other panels" can unfold
-// just those. Anything else that unfolds a region ends full screen and drops
-// the note.
+// just those. Opening one of them by hand takes only that one off the note
+// (AQU-2497); the note goes once everything on it is open again. Esc restores
+// only while one region has the whole view; after that the Panels menu's
+// Restore does. A fresh full screen starts a fresh note.
 
 // The Station (AQU-2327) is a tab beside Lines (the text): Sam, Oct 28.
 export type DockPanel = "film" | "text" | "station"
@@ -136,24 +138,34 @@ export function foldRegion(layout: DockLayout, presence: DockPresence, region: D
   return next
 }
 
-/** Unfold a region by hand. Ends full screen: the note goes with it. A region
- *  already open unfolds nothing, so it ends nothing either: showing the
- *  timeline while it is the full-screen region keeps the way back. */
+/**
+ * AQU-2497 (review, Nov 9): opening one thing full screen folded takes only
+ * that thing off the note, and the rest can still be restored. The note was
+ * dropped whole, so ⌥1 on a timeline folded before full screen, or the left
+ * panel opening on a reload, lost the way back to everything else.
+ */
+const offTheNote = (next: DockLayout, entry: DockRegion | "left"): void => {
+  next.fullUndo = next.fullUndo.filter((u) => (entry === "left" ? !u.startsWith("left:") : u !== entry))
+}
+
+/** Unfold a region by hand. It comes off full screen's note; the rest stays
+ *  (AQU-2497). A region already open unfolds nothing, so it changes nothing:
+ *  showing the timeline while it is the full-screen region keeps the way back. */
 export function unfoldRegion(layout: DockLayout, region: DockRegion): DockLayout {
   if (!layout.folded[region]) return layout
   const next = clone(layout)
   next.folded[region] = false
-  next.fullUndo = []
+  offTheNote(next, region)
   return next
 }
 
-/** Show a panel: its area unfolds and it becomes the area's tab. Showing
- *  something that was folded ends full screen. */
+/** Show a panel: its area unfolds and it becomes the area's tab. An area that
+ *  was folded comes off full screen's note (AQU-2497). */
 export function showPanel(layout: DockLayout, panel: DockPanel): DockLayout {
   const area = DOCK_AREAS.find((a) => layout.areas[a].includes(panel))
   if (!area) return layout
   const next = clone(layout)
-  if (next.folded[area]) next.fullUndo = []
+  if (next.folded[area]) offTheNote(next, area)
   next.folded[area] = false
   next.active[area] = panel
   return next
@@ -170,8 +182,18 @@ export function movePanel(layout: DockLayout, panel: DockPanel, to: DockArea): D
   }
   next.areas[to] = [...next.areas[to], panel]
   next.active[to] = panel
-  if (next.folded[to]) next.fullUndo = []
+  if (next.folded[to]) offTheNote(next, to)
   next.folded[to] = false
+  return next
+}
+
+/** The left panel was opened by hand (or opens on a reload): it comes off
+ *  full screen's note, and the regions on it can still be restored
+ *  (AQU-2497). The same layout back when it was not on the note. */
+export function leftPanelOpened(layout: DockLayout): DockLayout {
+  if (!layout.fullUndo.some((u) => u.startsWith("left:"))) return layout
+  const next = clone(layout)
+  offTheNote(next, "left")
   return next
 }
 
@@ -183,16 +205,31 @@ export function fullScreenRegion(view: DockView, leftFolded: boolean): DockRegio
   return view.openRegions.length === 1 && leftFolded ? view.openRegions[0] : null
 }
 
-/** Full screen with something to restore: the stored note is the way back. */
+/**
+ * Something full screen folded is still folded, so the Panels menu's Restore
+ * has something to bring back. AQU-2497 (review, Nov 9): not only while one
+ * region has the whole view. After ⌥1 the timeline and the text show and the
+ * film is still folded; after a reload the left panel is open and the film
+ * and the text are still folded. `leftFolded`: the left panel sits folded on
+ * its rail (a narrow window's sheet is never folded by full screen).
+ * Esc is narrower: it also needs `fullScreenRegion` (useMediaDock).
+ */
 export function canRestore(view: DockView, leftFolded: boolean): boolean {
-  return fullScreenRegion(view, leftFolded) !== null && view.layout.fullUndo.length > 0
+  return view.layout.fullUndo.some((u) =>
+    u.startsWith("left:") ? leftFolded : view.exists(u as DockRegion) && !view.isOpen(u as DockRegion),
+  )
 }
 
 /**
  * Give a region the whole view: fold every other open region and, when it is
- * open, the left panel (`leftTab`: the tab it shows). Keeps the note of what
- * it folded on top of any note already there, so pressing full screen on a
- * second region from full screen still restores the original arrangement.
+ * open, the left panel (`leftTab`: the tab it shows; null while it is folded
+ * or a narrow window's sheet). Pressing full screen on a second region FROM
+ * full screen keeps the note already there, so Restore still goes back to the
+ * original arrangement.
+ *
+ * AQU-2497 (review, Nov 9): a full screen begun from any other layout starts
+ * a fresh note. The note outlives full screen now, and an old one was added
+ * to, so Esc then reopened what the person had kept folded since.
  */
 export function enterFullScreen(
   layout: DockLayout,
@@ -203,7 +240,8 @@ export function enterFullScreen(
   const v = dockView(layout, presence)
   if (!v.exists(region)) return { layout, foldLeft: false }
   const next = clone(layout)
-  const undo: UndoEntry[] = [...next.fullUndo].filter((u) => u !== region)
+  const fromFullScreen = fullScreenRegion(v, leftTab === null) !== null
+  const undo: UndoEntry[] = fromFullScreen ? next.fullUndo.filter((u) => u !== region) : []
   next.folded[region] = false
   for (const r of DOCK_REGIONS) {
     if (r === region || !v.isOpen(r)) continue
@@ -228,6 +266,25 @@ export function restoreFromFullScreen(layout: DockLayout): { layout: DockLayout;
   }
   next.fullUndo = []
   return { layout: next, leftTab }
+}
+
+/**
+ * AQU-2497 (review, Nov 9): the media view is never blank. A region stops
+ * existing when its last panel goes (the film removed while it sat alone in
+ * its area), and if everything else was folded, nothing was left open: no
+ * panel to press Restore on, and Esc had nothing to act on. With nothing
+ * open, what full screen folded comes back (its note says what, the left
+ * panel's tab too); with no note, or one that opens nothing, everything there
+ * is opens. The same layout comes back when something is open.
+ */
+export function reopenWhenBlank(layout: DockLayout, presence: DockPresence): { layout: DockLayout; leftTab: string | null } {
+  if (dockView(layout, presence).openRegions.length > 0) return { layout, leftTab: null }
+  const restored = restoreFromFullScreen(layout)
+  if (dockView(restored.layout, presence).openRegions.length > 0) return restored
+  const next = clone(layout)
+  next.folded = { tl: false, ll: false, lr: false }
+  next.fullUndo = []
+  return { layout: next, leftTab: restored.leftTab }
 }
 
 /** Names for the Panels menu's note: what full screen folded. */

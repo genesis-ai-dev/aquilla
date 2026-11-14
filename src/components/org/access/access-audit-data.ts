@@ -6,6 +6,7 @@
 import { roleLabel } from "@/components/access/labels"
 import { FRONTIER_API_URL } from "@/lib/sync/sync-token"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
 
 export type AuditRoleSource = "override" | "group" | "org" | "creator" | "platform"
 
@@ -78,7 +79,12 @@ export function auditTeamLabel(t: TFunction, team: AccessAuditTeam): string {
   return t("org.accessAudit.teamMembership", { name: team.name, role: roleLabel(t, team.roleLevel) })
 }
 
-const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+// AQU-2593: a name that starts with a formula character gets the shared
+// spreadsheet guard before it is quoted.
+const csvCell = (raw: string) => {
+  const v = neutralizeFormulaLeader(raw)
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+}
 
 /** One row per lane grant. A project with no lane grants still gets a row,
  *  and a person with no project access still gets a row. */

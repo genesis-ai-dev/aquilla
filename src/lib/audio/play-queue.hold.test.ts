@@ -1522,6 +1522,22 @@ describe("a headphone or media-key Pause and Play are the person's Pause and Pla
     stopQueue()
     expect(session.playbackState).toBe("none")
   })
+
+  // Merge of dev: an unchanged state is not published (Keean's `sameState`),
+  // and the keys still follow it. Play with nothing to play claims the keys
+  // and lands on idle again, which lets them go.
+  it("Play with nothing to play lets the keys go again", async () => {
+    const handlers = new Map<string, (() => void) | null>()
+    const session = { playbackState: "none" as string, setActionHandler: (a: string, h: (() => void) | null) => handlers.set(a, h) }
+    vi.stubGlobal("navigator", { ...navigator, mediaSession: session })
+    expect(kind()).toBe("idle")
+    startQueue(ctxFor([{ id: "nothing", fileId: "f1", original: "", translated: "" } as CellData]), 0)
+    await settle()
+    expect(kind()).toBe("idle")
+    expect(handlers.get("play")).toBeNull()
+    expect(handlers.get("pause")).toBeNull()
+    expect(session.playbackState).toBe("none")
+  })
 })
 
 // ── Following the source ────────────────────────────────────────────────────

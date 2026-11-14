@@ -60,7 +60,15 @@ export function applyChapterPick(
 ): boolean {
   if (plan.kind === "show") return false
   if (plan.kind === "play" && run.projectId && run.session) {
-    startQueue({ cells: scopeCells(run.lines, plan.chapter), projectId: run.projectId, session: run.session }, 0)
+    // The timeline is the whole book, so the run is the whole book too.
+    // Starting at this chapter's first line keeps the playhead on the same
+    // seconds the timeline drew.
+    const firstId = scopeCells(run.lines, plan.chapter)[0]?.id
+    const at = firstId == null ? -1 : run.lines.findIndex((cell) => cell.id === firstId)
+    startQueue(
+      { cells: [...run.lines], projectId: run.projectId, session: run.session },
+      at < 0 ? 0 : at,
+    )
     return true
   }
   stopQueue()
@@ -114,6 +122,11 @@ export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: Ran
   if (!first || first.fileId !== book.fileId) return null
   const played = chapterOfCell(book.chapters, first.id)
   if (!played) return null
+  // A run that already holds the later chapters plays them itself (the
+  // timeline, and Play all with it, is the whole book). Starting the next
+  // chapter here would begin it again after the book had finished.
+  const last = chapterOfCell(book.chapters, ctx.cells[ctx.cells.length - 1]?.id)
+  if (last && last.key !== played.key) return null
   const linesOf = (chapter: TimelineChapter) => scopeCells(book.cells, chapter)
   const next = nextPlayableChapter(book.chapters, played.key, (chapter) => hasAnyPlayableAudio(linesOf(chapter)))
   if (!next) return null

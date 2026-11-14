@@ -1,5 +1,5 @@
 /**
- * AQU-1422: "Hide cell" / "Show cell" in the source cell's three-dot menu.
+ * AQU-1422: "Hide cell" / "Show cell" in the source cell's context menu.
  *
  * The rules pinned here, and why each one earns a test:
  *
@@ -179,7 +179,7 @@ const rowEl = (cellId: string) => document.querySelector(`[data-cell-id="${cellI
  *  state ride, because it is the one that spans source, target and gutter. */
 const gridEl = (cellId: string) => rowEl(cellId).querySelector("[data-grid-row]") as HTMLElement
 const openMenu = (cellId: string) => {
-  fireEvent.click(within(rowEl(cellId)).getByTestId(`cell-menu-${cellId}`))
+  fireEvent.contextMenu(within(rowEl(cellId)).getByTestId(`cell-menu-${cellId}`))
 }
 /** Menus are a popup layer, so entries are found on `screen`, not in the row. */
 const hiddenEntry = () => screen.findByTestId("cell-menu-toggle-hidden")
@@ -349,7 +349,9 @@ describe("EditorTable — a revealed parked row", () => {
   // second one picked "Edit source text". It goes back to the row, where a
   // click on the line leaves it and where Space plays and pauses. Another
   // entry still hands focus back to the button, as the menu always has.
-  it("after Show cell or Hide cell, focus is on the row, where Space plays; another entry still returns it to the menu's button", async () => {
+  // Merge of dev: the menu opens from a right-click on the source column (dev's
+  // 6f7ece01a), which is the menu's trigger now; there is no menu button.
+  it("after Show cell or Hide cell, focus is on the row, where Space plays; another entry still returns it to where the menu was opened", async () => {
     const store = makeStore({ hidden: true, showHidden: true })
     // A maintainer, who also has "Set a new milestone…" to compare with.
     renderTable({ project: projectAt(ROLE.MAINTAINER), cellStore: store }, { onSetCellHidden: () => {}, onSetMilestone: () => {} })
@@ -372,7 +374,6 @@ describe("EditorTable — a revealed parked row", () => {
     openMenu("cue-a")
     fireEvent.click(await screen.findByTestId("cell-menu-set-milestone"))
     await waitFor(() => expect(document.activeElement).toBe(within(rowEl("cue-a")).getByTestId("cell-menu-cue-a")))
-    expect(spacebarShouldToggle({ code: "Space", key: " ", target: document.activeElement })).toBe(false)
   })
 
   it("does not render at all while the reveal is off — and so carries no badge", async () => {

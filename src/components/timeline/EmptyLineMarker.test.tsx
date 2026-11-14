@@ -12,6 +12,7 @@ vi.mock("@/lib/i18n/I18nProvider", async (importOriginal) => {
 })
 
 import { EmptyLineMarker } from "./EmptyLineMarker"
+import { TimelineOrigin } from "./timeline-origin"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import type { EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import type { CellData } from "@/hooks/useCells"
@@ -105,5 +106,21 @@ describe("the marker where a hidden line lives (AQU-2503)", () => {
     render(<EmptyLineMarker marker={hiddenSpec()} selected={false} onSelect={() => {}} lineOnly />)
     expect(screen.getByTestId("tl-line-marker-b-line")).toBeInTheDocument()
     expect(screen.queryByTestId("tl-line-marker-b-tab")).toBeNull()
+  })
+})
+
+// Merge of dev (Keean's clipped lane columns): a time column is one slice
+// wide, and everything in it is drawn from that column's left edge. The
+// marker is placed in canvas pixels, so it takes the column's origin off, as
+// every chip does; its line keeps its place inside the marker.
+describe("the marker inside a time column", () => {
+  it("is drawn from the column's left edge", () => {
+    render(
+      <TimelineOrigin px={60}>
+        <EmptyLineMarker marker={spec(0)} selected={false} onSelect={() => {}} />
+      </TimelineOrigin>,
+    )
+    expect(screen.getByTestId("tl-line-marker-b").style.left).toBe("34px")
+    expect(screen.getByTestId("tl-line-marker-b-line").style.left).toBe("6px")
   })
 })

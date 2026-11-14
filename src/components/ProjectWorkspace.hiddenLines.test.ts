@@ -249,7 +249,7 @@ describe("playback is told which lines are gone, in every view", () => {
   // chapter of the book that is open only (run with the real queue in
   // play-queue.line-changes.test.tsx).
   it("Play all carries on into the next chapter of the book that is open", () => {
-    has("chapterRunRef.current = timelineScopes.length > 0 ? { fileId: activeFileId ?? null, chapters: timelineScopes, cells: timelineLines } : null")
+    has("chapterRunRef.current = timelineScopes.length > 0 ? { fileId: activeFileId ?? null, chapters: timelineScopes, cells: timelineLines, onScreen: timelineChapter } : null")
     has("const next = carryPlayAllOn(chapterRunRef.current, ctx, ran) if (next) setChosenScopeKey(next.key)")
   })
 })

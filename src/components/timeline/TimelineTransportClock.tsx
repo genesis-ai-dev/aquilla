@@ -89,8 +89,11 @@ export function TimelineTransportClock({
   // Parking matters, not just withholding seconds: the playhead extrapolates
   // from its last anchor while playing, so running it against a position
   // nobody updates draws steady, confident, wrong motion.
+  // A hold parks it too, from its first moment: the queue's state says
+  // "playing" for a hold's first HOLD_SAYS_LOADING_MS, but its clock stands
+  // still (play-queue `QueueProgress.held`; dev-port review, SHOULD 1).
   const transportPlaying = queueActive
-    ? queuePlaying && queueClockOnTimeline
+    ? queuePlaying && queueClockOnTimeline && !queueProgress.held
     : videoClockSec != null
       ? videoPlaying
       : virtualPlaying

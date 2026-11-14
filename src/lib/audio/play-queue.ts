@@ -293,6 +293,15 @@ export interface QueueProgress {
    * set per call site, so it cannot drift from whichever path wrote the value.
    */
   programmeClock: boolean
+  /**
+   * AQU-2501, review of the dev port (Nov 14), SHOULD 1: the run is held — a
+   * gate waiting for what its moment needs (`progGateWaits`), or the source's
+   * master stopped for a take (`dubHold`). The clock stands still meanwhile,
+   * though the state says "playing" for the hold's first HOLD_SAYS_LOADING_MS
+   * (the one "loading" rule), so a consumer drawing a moving playhead parks it
+   * on this. Derived in one place (`queueHolds`), as `programmeClock` is.
+   */
+  held?: boolean
 }
 
 let progress: QueueProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
@@ -305,8 +314,18 @@ function setProgress(patch: Partial<QueueProgress>): void {
   // each of the ~15 writers: the programme and dubbing paths both write
   // `currentTime`, and a writer that forgot the tag would silently hand a
   // per-clip second to a consumer painting a programme position. (AQU-1747)
-  progress = { ...progress, ...patch, programmeClock: progOwnsProgressClock() }
+  progress = { ...progress, ...patch, programmeClock: progOwnsProgressClock(), held: queueHolds() }
   notifyProgress()
+}
+
+/** Review SHOULD 1 (Nov 14): is the run held? See `QueueProgress.held`. */
+function queueHolds(): boolean {
+  return progGate?.waits === true || dubHold != null
+}
+
+/** A hold began or ended: its progress says so (`QueueProgress.held`). */
+function publishHeld(): void {
+  if ((progress.held === true) !== queueHolds()) setProgress({})
 }
 
 export function subscribeQueueProgress(listener: () => void): () => void {
@@ -2716,6 +2735,9 @@ interface ProgGate {
    *  definitively missing clip surfaces its state here instead of the verse
    *  being silently skipped (auto-advance is still allowed to skip). */
   explicit: boolean
+  /** Review SHOULD 1 (Nov 14): it has waited (`progGateWaits`) — a hold,
+   *  not a gate that opened at once. */
+  waits?: true
   /** AQU-2501 (stage 2): what else the moment needs (`HoldNeed`), asked again
    *  whenever something lands in memory and on every beat. */
   needs: HoldNeed[]
@@ -2850,6 +2872,7 @@ function progLeadEnd(lead: ProgLead): void {
     since: performance.now(),
   }
   progGate = gate
+  publishHeld()
   progCueTarget(slot, cell, target, 0, gate)
   progGateRecheck(gate)
   if (progGate !== gate) return
@@ -2861,6 +2884,7 @@ function progClearGate(): void {
   if (progGate?.timer != null) clearTimeout(progGate.timer)
   if (progGate?.loadingTimer != null) clearTimeout(progGate.loadingTimer)
   progGate = null
+  publishHeld()
 }
 
 function progGateSideReady(gate: ProgGate, side: "source" | "target"): void {
@@ -2967,6 +2991,8 @@ function progGateWaits(gate: ProgGate, lateSec = 0): void {
     gate.since = performance.now() - lateSec * 1000
     gate.timer = setTimeout(() => progGateTimeout(gate), Math.max(0, HOLD_PATIENCE_MS - lateSec * 1000))
   }
+  gate.waits = true
+  publishHeld()
   setState({ kind: "playing", ...progStateCell() })
   // …and "loading" is said HOLD_SAYS_LOADING_MS after that, once: never
   // restarted by asking again.
@@ -4469,6 +4495,7 @@ async function progPlaySlot(
   // is the wake, and strike bookkeeping stays coherent for dub-only gates.
   if (sourceDue && !seamlessSrc) gate.pending.add("source")
   progGate = gate
+  publishHeld()
 
   // (Re-check review, finding 1): a line opened at its start while the clock
   // is past it holds there first, so everything carries on together from its
@@ -6331,6 +6358,7 @@ function dubHoldFor(plan: FirePlan, now = false): void {
     saidLoading: false, loadingTimer: null, patience: null, beat: null,
   }
   dubHold = hold
+  publishHeld()
   // The person's Play and Pause on a film or the clock come here while it holds.
   setHeldIntentListener(dubHoldWant)
   dubHoldMaster()
@@ -6391,6 +6419,7 @@ function dubDropHold(): DubHold | null {
   const hold = dubHold
   if (!hold) return null
   dubHold = null
+  publishHeld()
   dubHoldStopWaiting(hold)
   if (hold.beat != null) clearInterval(hold.beat)
   setHeldIntentListener(null)

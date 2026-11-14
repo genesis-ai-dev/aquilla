@@ -22,6 +22,7 @@ describe("takeMenuRefusals (AQU-2585)", () => {
     expect(takeMenuRefusals(t, level)).toEqual({
       split: contributor(who),
       reRecord: contributor(who),
+      regenerate: contributor(who),
       rename: contributor(who),
       remove: contributor(who),
       ...(voteRefused ? { vote: reviewer(who) } : {}),

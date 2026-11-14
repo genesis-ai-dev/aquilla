@@ -17,6 +17,8 @@ import { denialMessageForEvent, type DenialT } from "@/lib/permissions/denial"
 export interface TakeMenuRefusals {
   split?: string
   reRecord?: string
+  /** Regenerate voice saves a new AI take: an attach, like Re-record. */
+  regenerate?: string
   rename?: string
   remove?: string
   /** Approve this take and Remove my approval (both Reviewer in the policy). */
@@ -27,6 +29,7 @@ export interface TakeMenuRefusals {
 const TAKE_MENU_WRITES: Record<keyof TakeMenuRefusals, string> = {
   split: "cell.audio.cut",
   reRecord: "cell.audio.attach",
+  regenerate: "cell.audio.attach",
   rename: "cell.audio.rename",
   remove: "cell.audio.remove",
   vote: "cell.audio.validate",

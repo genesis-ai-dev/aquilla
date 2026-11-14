@@ -562,21 +562,21 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
   const REFUSED: Record<string, { refusals: NonNullable<TakeMenuActions["refusals"]>; voteWorks: boolean }> = {
     viewer: {
       refusals: {
-        split: NEED_CONTRIBUTOR("Viewers"), reRecord: NEED_CONTRIBUTOR("Viewers"), rename: NEED_CONTRIBUTOR("Viewers"),
+        split: NEED_CONTRIBUTOR("Viewers"), reRecord: NEED_CONTRIBUTOR("Viewers"), regenerate: NEED_CONTRIBUTOR("Viewers"), rename: NEED_CONTRIBUTOR("Viewers"),
         remove: NEED_CONTRIBUTOR("Viewers"), vote: NEED_REVIEWER("Viewers"),
       },
       voteWorks: false,
     },
     commenter: {
       refusals: {
-        split: NEED_CONTRIBUTOR("Commenters"), reRecord: NEED_CONTRIBUTOR("Commenters"), rename: NEED_CONTRIBUTOR("Commenters"),
+        split: NEED_CONTRIBUTOR("Commenters"), reRecord: NEED_CONTRIBUTOR("Commenters"), regenerate: NEED_CONTRIBUTOR("Commenters"), rename: NEED_CONTRIBUTOR("Commenters"),
         remove: NEED_CONTRIBUTOR("Commenters"), vote: NEED_REVIEWER("Commenters"),
       },
       voteWorks: false,
     },
     reviewer: {
       refusals: {
-        split: NEED_CONTRIBUTOR("Reviewers"), reRecord: NEED_CONTRIBUTOR("Reviewers"), rename: NEED_CONTRIBUTOR("Reviewers"),
+        split: NEED_CONTRIBUTOR("Reviewers"), reRecord: NEED_CONTRIBUTOR("Reviewers"), regenerate: NEED_CONTRIBUTOR("Reviewers"), rename: NEED_CONTRIBUTOR("Reviewers"),
         remove: NEED_CONTRIBUTOR("Reviewers"),
       },
       voteWorks: true,
@@ -586,6 +586,7 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
   const ITEMS = [
     ["split", "split", "Split here"],
     ["rerecord", "reRecord", "Re-record this line"],
+    ["regenerate", "regenerate", "Regenerate voice"],
     ["rename", "rename", "Rename…"],
     ["delete", "remove", "Delete take"],
     ["vote", "vote", "Approve this take"],
@@ -631,6 +632,7 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     }
     expect(onCutTarget).not.toHaveBeenCalled()
     expect(actions.reRecord).not.toHaveBeenCalled()
+    expect(actions.regenerate).not.toHaveBeenCalled()
     expect(actions.rename).not.toHaveBeenCalled()
     expect(actions.remove).not.toHaveBeenCalled()
     if (voteWorks) {

@@ -1834,6 +1834,7 @@ function TargetAudioChip({
   const renameLabel = t("editor.timeline.takeMenuRename")
   const deleteLabel = t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")
   const reRecordLabel = t("editor.timeline.takeMenuReRecord")
+  const regenerateLabel = t("editor.timeline.takeMenuRegenerate")
   return (
     <>
     <ContextMenu
@@ -1907,9 +1908,13 @@ function TargetAudioChip({
           </ContextMenuItem>
         )}
         {takeMenu?.regenerate && (
-          <ContextMenuItem data-testid="tl-take-menu-regenerate" onClick={() => takeMenu.regenerate?.(cell.id)}>
-            <Sparkles className="h-3.5 w-3.5" />
-            {t("editor.timeline.takeMenuRegenerate")}
+          <ContextMenuItem
+            data-testid="tl-take-menu-regenerate"
+            disabled={refused.regenerate != null}
+            onClick={() => { if (refused.regenerate == null) takeMenu.regenerate?.(cell.id) }}
+            {...refusedAria("regenerate", regenerateLabel)}
+          >
+            {itemBody("regenerate", "tl-take-menu-regenerate", <Sparkles className="h-3.5 w-3.5" />, regenerateLabel)}
           </ContextMenuItem>
         )}
         {/* AQU-2026: Change voice for THIS line, beside Regenerate. The Audio

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { expectClickNote, expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
+import { expectClickNote, expectDisabledNote, expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
+import { toast } from "@/components/ui/toast"
 import { TimelineEditor } from "./TimelineEditor"
 import { MediaTopBar } from "./MediaTopBar"
 import type { CellData } from "@/hooks/useCells"
@@ -6017,6 +6018,111 @@ describe("TimelineEditor — splitting takes (AQU-1767)", () => {
     expect(cuts[0]).toMatchObject({ cellId: "b1", audioId: BOOK_TAKE })
     expect(cuts[0].atMs).toBeGreaterThan(1900)
     expect(cuts[0].atMs).toBeLessThan(2100)
+  })
+})
+
+// AQU-2585: below Contributor a take cannot be split (cell.audio.cut), and
+// the S key and the blade say so the way the take menu does, instead of
+// cutting a take that springs back with an error only in the browser log.
+// S and B show the reason in the app's error toast; the blade button is
+// greyed with the reason behind a click; the corner ⋯'s blade item keeps its
+// name with the reason behind its (i).
+describe("TimelineEditor — splitting refused below Contributor (AQU-2585)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  afterEach(() => { vi.restoreAllMocks() })
+  const REASON = "Viewers cannot perform this action — you need at least Contributor access."
+  const TAKE_ID = "audio-m2-1700000000-take.wav"
+  const takeCell = () =>
+    cell({
+      id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20,
+      selectedAudioId: TAKE_ID,
+      attachments: { [TAKE_ID]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+    })
+  const renderRefused = (refusals: { split?: string } = { split: REASON }) => {
+    const onCutTargets = vi.fn()
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+        onRetimeSubtitle={() => {}} onCutTargets={onCutTargets} takeMenuRefusals={refusals}
+      />,
+    )
+    const playheadTo = (sec: number) => fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: sec * 38 })
+    return { onCutTargets, playheadTo, chip: () => screen.getByTestId("tl-target-m2") }
+  }
+
+  it("S does not split a selected take under the playhead, and says why in the error toast", () => {
+    const added = vi.spyOn(toast, "add")
+    const { onCutTargets, playheadTo, chip } = renderRefused()
+    playheadTo(12)
+    fireEvent.click(chip())
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+    expect(added).toHaveBeenCalledWith({ type: "error", title: REASON })
+  })
+
+  it("S with nothing to split stays silent, as it is for everyone", () => {
+    const added = vi.spyOn(toast, "add")
+    const { onCutTargets } = renderRefused()
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+    expect(added).not.toHaveBeenCalled()
+  })
+
+  it("B does not turn the blade on, and says why in the error toast", () => {
+    const added = vi.spyOn(toast, "add")
+    renderRefused()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(screen.getByTestId("tl-blade-toggle")).toHaveAttribute("aria-pressed", "false")
+    expect(added).toHaveBeenCalledWith({ type: "error", title: REASON })
+  })
+
+  it("greys the blade button, with the reason behind a click", async () => {
+    renderRefused()
+    const blade = screen.getByTestId("tl-blade-toggle")
+    expect(blade).toBeDisabled()
+    await expectDisabledNote(blade, REASON)
+  })
+
+  it("still offers Split here in the take's menu, greyed, with the reason behind its (i)", async () => {
+    const { chip } = renderRefused()
+    fireEvent.pointerDown(chip(), { button: 2, clientX: 80, pointerId: 1 })
+    fireEvent.contextMenu(chip(), { button: 2, clientX: 80 })
+    const split = await screen.findByTestId("tl-take-menu-split")
+    expect(split.getAttribute("aria-disabled") === "true" || split.hasAttribute("data-disabled")).toBe(true)
+    expect(split).toHaveAccessibleDescription(REASON)
+    expect(screen.getByTestId("tl-take-menu-split-info")).toBeInTheDocument()
+  })
+
+  it("in the media view, the corner ⋯'s blade keeps its name, greyed, with the reason behind its (i)", async () => {
+    renderWithTooltips(
+      <>
+        <MediaTopBar afterTools={<span />} trailing={<span />} />
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+          onRetimeSubtitle={() => {}} onHistoryResult={vi.fn()} onCutTargets={vi.fn()}
+          takeMenuRefusals={{ split: REASON }}
+        />
+      </>,
+    )
+    const item = inTimelineSettings(() => screen.getByTestId("tl-menu-blade"))
+    expect(item).toHaveAttribute("aria-disabled", "true")
+    expect(item).toHaveAccessibleName("Blade: cut a take where you click")
+    expect(item).toHaveAccessibleDescription(REASON)
+    const text = screen.getByTestId("tl-menu-blade-reason")
+    expect(text).toHaveAttribute("data-open", "false")
+    await userEvent.click(within(screen.getByTestId("tl-menu-blade-info")).getByRole("button"))
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(text).toHaveTextContent(REASON)
+  })
+
+  it("someone who may split sees no change: B turns the blade on and nothing is said", () => {
+    const added = vi.spyOn(toast, "add")
+    renderRefused({})
+    const blade = screen.getByTestId("tl-blade-toggle")
+    expect(blade).not.toBeDisabled()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(blade).toHaveAttribute("aria-pressed", "true")
+    expect(added).not.toHaveBeenCalled()
   })
 })
 

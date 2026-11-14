@@ -8,6 +8,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -168,6 +169,8 @@ import { TimelineRuler } from "./TimelineRuler"
 import { TimelineLane } from "./TimelineLane"
 import { TargetAudioLane, type ChangeVoiceMenuState, type TakeMenuActions, type TargetAudioItem } from "./TargetAudioLane"
 import type { TakeMenuRefusals } from "./take-menu-refusals"
+import { MenuItemBody } from "@/components/ui/menu-item-body"
+import { toast } from "@/components/ui/toast"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
 import { TimelinePlayhead } from "./TimelinePlayhead"
 import { MediaTextHeader, TimelineTimingRow } from "./TimelineChipStrip"
@@ -1405,6 +1408,8 @@ export function TimelineEditor({
   // AQU-1767: the blade. Personal and per-session — a tool in your hand, not a
   // setting — and off whenever cutting is not possible here.
   const [bladeOn, setBladeOn] = useState(false)
+  // AQU-2585: names the reason the corner ⋯'s blade item opens from its (i).
+  const bladeReasonId = useId()
   // AQU-1767 (Sam, 2026-10-14): the take a click selected — a line on one
   // track. S splits it at the playhead. It lapses the moment the selected line
   // is a different one, and a click on a card or row drops it.
@@ -2778,7 +2783,12 @@ export function TimelineEditor({
   // the take's pieces and the layout lays them end to end in its slot, where
   // the joined clip plays them) — an audio Bible book, which has no times and
   // so can only follow its recordings, was left unable to split at all.
-  const canCut = Boolean(onCutTargets) && editable
+  // AQU-2585: below Contributor a cut is refused (cell.audio.cut), so the
+  // blade is greyed with the reason, B and S say it in the error toast, and
+  // the take menu's Split here stays, greyed, with it behind its (i).
+  const splitRefusal = takeMenuRefusals?.split ?? null
+  const cutOffered = Boolean(onCutTargets) && editable
+  const canCut = cutOffered && splitRefusal == null
   const bladeActive = bladeOn && canCut
   // AQU-1767 (Sam, 2026-10-14): S splits the SELECTED take at the PLAYHEAD,
   // and nothing else — "splitting should never take place where the mouse is
@@ -2809,17 +2819,19 @@ export function TimelineEditor({
   const splitAtPlayheadRef = useRef(selectedTakeCutAtPlayhead)
   splitAtPlayheadRef.current = selectedTakeCutAtPlayhead
   useEffect(() => {
-    if (!canCut) return
+    if (!cutOffered) return
     function onKeyDown(event: KeyboardEvent) {
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTextEntryTarget(event.target)) return
       if (event.key === "b" || event.key === "B") {
         event.preventDefault()
+        if (splitRefusal) { toast.add({ type: "error", title: splitRefusal }); return }
         setBladeOn((on) => !on)
       } else if (event.key === "s" || event.key === "S") {
         const cut = splitAtPlayheadRef.current()
         if (!cut || !onCutTargets) return
         event.preventDefault()
+        if (splitRefusal) { toast.add({ type: "error", title: splitRefusal }); return }
         onCutTargets([cut])
       } else if (event.key === "Escape") {
         setBladeOn(false)
@@ -2827,7 +2839,7 @@ export function TimelineEditor({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [canCut, onCutTargets])
+  }, [cutOffered, splitRefusal, onCutTargets])
   // AQU-1767 (Sam, 2026-10-14): a take's right-click menu, per track slot.
   const [renamingTake, setRenamingTake] = useState<{ cellId: string; audioId: string; label: string } | null>(null)
   const takeMenuFor = (slot: string): TakeMenuActions | undefined =>
@@ -2852,7 +2864,8 @@ export function TimelineEditor({
           ...(takeMenuRefusals ? { refusals: takeMenuRefusals } : {}),
         }
       : undefined
-  const cutOne = canCut && onCutTargets
+  // Offered even when refused: the menu greys Split here with the reason.
+  const cutOne = cutOffered && onCutTargets
     ? (cellId: string, audioId: string, atMs: number) => onCutTargets([{ cellId, audioId, atMs }])
     : undefined
   const runHistory = (which: "undo" | "redo") => {
@@ -4549,9 +4562,25 @@ export function TimelineEditor({
             disabled={!canCut}
             onCheckedChange={(on) => setBladeOn(on)}
             data-testid="tl-menu-blade"
+            // AQU-2585: refused, it keeps its name, the reason behind its (i).
+            {...(splitRefusal
+              ? { "aria-describedby": bladeReasonId, "aria-label": t("editor.timeline.bladeToggleAria") }
+              : {})}
           >
-            <Scissors />
-            {t("editor.timeline.bladeToggleAria")}
+            {splitRefusal ? (
+              <MenuItemBody
+                icon={<Scissors />}
+                label={t("editor.timeline.bladeToggleAria")}
+                texts={[splitRefusal]}
+                textId={bladeReasonId}
+                testId="tl-menu-blade"
+              />
+            ) : (
+              <>
+                <Scissors />
+                {t("editor.timeline.bladeToggleAria")}
+              </>
+            )}
           </DropdownMenuCheckboxItem>
         )}
       </DropdownMenuGroup>
@@ -4780,9 +4809,11 @@ export function TimelineEditor({
         <>
           <AppTooltip
             content={
-              bladeActive
-                ? t("editor.timeline.bladeOnTooltip")
-                : t("editor.timeline.bladeOffTooltip")
+              // AQU-2585: greyed below Contributor, it says why on a click.
+              splitRefusal
+                ?? (bladeActive
+                  ? t("editor.timeline.bladeOnTooltip")
+                  : t("editor.timeline.bladeOffTooltip"))
             }
           >
             <button

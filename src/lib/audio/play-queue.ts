@@ -1047,6 +1047,11 @@ function progStateCell(): { cellIndex: number; cellId: string } {
   return { cellIndex: idx, cellId: slot?.cellId ?? "" }
 }
 
+/** The added tracks the programme is laid out with (AQU-2252). */
+function progTracks(): { layerSlots: string[]; layerTrackSlots: readonly string[] } {
+  return { layerSlots: targetSlots.filter((slot) => !isDefaultTrackSlot(slot)), layerTrackSlots }
+}
+
 /** Rebuild the layout from the live cells. Cheap and pure — nothing is stored,
  *  so a trim or a new take just re-flows on the next call. */
 function progRebuild(): void {
@@ -1078,10 +1083,7 @@ function progRebuild(): void {
   // original, and one with no original is skipped.
   // AQU-2251: the same answer the timeline's ⋯ asks before it offers "Skip
   // lines with nothing to play", so the row and the playback cannot disagree.
-  const played = playedProgramme(ctx.cells, {
-    layerSlots: targetSlots.filter((slot) => !isDefaultTrackSlot(slot)),
-    layerTrackSlots,
-  })
+  const played = playedProgramme(ctx.cells, progTracks())
   if (!played) {
     programme = null
     progHiddenCellIds = new Set()
@@ -4427,11 +4429,26 @@ export function seekQueueInCell(cellId: string, seconds: number): boolean {
  * click-a-section all route through this. `play`: true = ensure playing,
  * false = cue paused, undefined = preserve the current playing/paused state.
  * No-op when the queue is idle — use startQueueAtTime from idle.
+ *
+ * Question 57: `ordinary` is what Play hands the queue on the surface the
+ * seek comes from (the timeline's lines), and `seconds` speaks its clock.
+ * During a selected-lines run, a seek to a moment outside the run's lines
+ * ends the run and starts ordinary Play there — `startQueueAtTime`, the same
+ * call Play makes — playing or paused as the run was. A seek inside one of
+ * its lines stays in the run.
  */
-export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}): void {
+export function seekQueueToTime(seconds: number, opts: { play?: boolean; ordinary?: PlayContext } = {}): void {
   const ctx = activeContext
   if (!ctx) return
   if (state.kind === "idle" || state.kind === "error") return
+  if (ctx.snapshot && opts.ordinary) {
+    const inRun = runSecondAt(opts.ordinary.cells, seconds)
+    if (inRun == null) {
+      startQueueAtTime(opts.ordinary, seconds, { play: opts.play ?? (state.kind === "playing" || state.kind === "loading") })
+      return
+    }
+    seconds = inRun
+  }
   if (timingMode === "audioFirst" && programme && programme.slots.length > 0) {
     // SUB-53: `seconds` is a PROGRAMME second here — the ruler, the playhead
     // and the transport all speak that clock in audio-first. (When the
@@ -4444,6 +4461,11 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
   const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
   if (plan.kind === "none") return
+  // Question 57 review: a selected-lines run plays only its lines, so a
+  // moment before the chosen line found goes to that line's start — the line
+  // marked is the line heard.
+  const runLine = ctx.snapshot ? trimWindowForCell(ctx.cells[plan.index]) : null
+  if (runLine && plan.seconds < runLine.start) plan.seconds = runLine.start
   if (!currentAudio) {
     // Still loading — reopen at the target instead of racing the resolve.
     void playAt(plan.index, { atSeconds: plan.seconds, autoplay: wantPlay, explicit: true })
@@ -4468,6 +4490,37 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
   // A seek is a user-chosen target (AQU-660): if the destination clip's bytes
   // are missing, surface that there instead of skipping to a neighbour.
   void playAt(plan.index, { atSeconds: plan.seconds, autoplay: wantPlay, explicit: true })
+}
+
+/**
+ * Question 57: a second on the clock of the whole of `file` (what ordinary
+ * Play would play), as a second on the running selected-lines run's own
+ * clock — or null when the line ordinary Play would be on there is not one of
+ * the run's. Following the source both speak file seconds. Following the
+ * recordings the run lays only its own lines end to end, so a second inside
+ * one of them moves to the same place in that line's slot of the run, and a
+ * second past the file's last line is the run's only when that line is the
+ * run's last. Any other second no line owns is handed back as it is.
+ */
+function runSecondAt(file: CellData[], seconds: number): number | null {
+  if (timingMode === "audioFirst" && programme && programme.slots.length > 0) {
+    const whole = playedProgramme(file, progTracks())?.programme
+    const fileSlot = whole ? slotAtProgrammeSec(whole, seconds) : null
+    if (whole && !fileSlot && seconds >= whole.totalSec) {
+      // Past the file's last line: the run's own past-the-end only when that
+      // line is the run's last too; otherwise ordinary Play's.
+      const fileLast = whole.slots[whole.slots.length - 1]?.cellId
+      const runLast = programme.slots[programme.slots.length - 1]?.cellId
+      return fileLast != null && fileLast === runLast ? programme.totalSec + (seconds - whole.totalSec) : null
+    }
+    if (!fileSlot) return seconds
+    const runSlot = programme.byCellId.get(fileSlot.cellId)
+    if (!runSlot) return null
+    return runSlot.startSec + Math.min(Math.max(0, seconds - fileSlot.startSec), Math.max(0, runSlot.slotLenSec - 0.001))
+  }
+  const i = findCellAtTime(file, seconds)
+  if (i < 0) return seconds
+  return (activeContext?.cells ?? []).some((c) => c.id === file[i].id) ? seconds : null
 }
 
 function syncPlayState(wantPlay: boolean): void {

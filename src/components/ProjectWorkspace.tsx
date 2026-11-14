@@ -16926,16 +16926,17 @@ export function ProjectWorkspace() {
     const activeForThisFile =
       (qs.kind === "playing" || qs.kind === "paused" || qs.kind === "loading") &&
       timelineCells.some((c) => c.id === qs.cellId)
+    // What Play hands the queue here. Question 57: during Play selected, a
+    // seek outside the chosen lines plays from there as this — ordinary Play.
+    const ordinary = frontierSession?.jwt
+      ? { cells: timelineCells, projectId: project.id, session: frontierSession }
+      : undefined
     if (activeForThisFile) {
-      seekQueueToTime(sec)
+      seekQueueToTime(sec, { ordinary })
       return
     }
-    if (!frontierSession?.jwt) return // cueing needs a session to mint audio tokens
-    startQueueAtTime(
-      { cells: timelineCells, projectId: project.id, session: frontierSession },
-      sec,
-      { play: false },
-    )
+    if (!ordinary) return // cueing needs a session to mint audio tokens
+    startQueueAtTime(ordinary, sec, { play: false })
   }, [project?.id, timelineCells, frontierSession, videoIsTransport, virtualIsTransport, recordingCellId, videoSeek])
 
   /** AQU-1117: "Play from this cue" — the same routing as an ordinary seek,

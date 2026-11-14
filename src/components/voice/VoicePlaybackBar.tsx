@@ -323,8 +323,19 @@ export function VoicePlaybackBar({
     // The same controls as the bar below, wired identically (the comments on
     // each are there). A container query drops the time first when the view
     // is narrow; the buttons stay. No scrubber: the timeline is the scrubber.
+    //
+    // `dir="ltr"` (AQU-2434): the strip runs left to right in every language,
+    // as media controls do and as the timeline above it does (AQU-2340).
+    // Mirrored by an Arabic or Urdu `<html dir="rtl">`, Next would sit left of
+    // Play, its arrow pointing back at it, while the playhead moves right; the
+    // speed and volume would swap ends with the time. Nothing in here is
+    // words, so nothing takes a direction of its own; the tooltips and menus
+    // opened from it render in a portal under `<html>` and still follow the
+    // interface. Keep `rtl:` classes out: Tailwind's `rtl:` matches anything
+    // under `[dir="rtl"]`, so one would still flip an icon in here.
     return (
       <div
+        dir="ltr"
         data-testid="media-play-strip"
         className="@container relative flex h-8 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
@@ -366,7 +377,7 @@ export function VoicePlaybackBar({
             compact
             volume={volume}
             muted={drivesVideo ? !sourceAudible : volume === 0}
-            what={drivesVideo ? "the film's own sound" : "playback"}
+            what={drivesVideo ? "filmSound" : "playback"}
             onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
               if (drivesVideo && fileId) {
@@ -474,7 +485,7 @@ export function VoicePlaybackBar({
             // takes playing over the picture are untouched — which is exactly
             // what an operator wants and could not tell from the word "Mute".
             // Driving the queue it is the queue's own volume, i.e. everything.
-            what={drivesVideo ? "the film's own sound" : "playback"}
+            what={drivesVideo ? "filmSound" : "playback"}
             onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
               if (drivesVideo && fileId) {
@@ -625,15 +636,22 @@ function VolumeControl({
   /** What goes quiet, named. This button silences DIFFERENT things depending on
    *  which engine is driving, and it used to say only "Mute" — so on a film with
    *  takes playing over it there was no way to tell, before clicking, whether
-   *  you were about to lose the picture's sound or your own recordings. */
-  what: string
+   *  you were about to lose the picture's sound or your own recordings.
+   *
+   *  AQU-2434 (review, Nov 9): which of the two, not its English name. The
+   *  name used to be glued on after a translated verb, so Arabic read
+   *  "كتم الصوت the film's own sound"; each sentence is one catalog string. */
+  what: "filmSound" | "playback"
   onChange: (v: number) => void
   onToggleMute: () => void
   /** The media view's strip: the speaker alone, and it mutes where it sits. */
   compact?: boolean
 }) {
   const t = useT()
-  const label = `${muted ? t("audio.playbackBar.unmute") : t("audio.playbackBar.mute")} ${what}`
+  const label =
+    what === "filmSound"
+      ? t(muted ? "audio.playbackBar.unmuteFilmSound" : "audio.playbackBar.muteFilmSound")
+      : t(muted ? "audio.playbackBar.unmutePlayback" : "audio.playbackBar.mutePlayback")
   const speaker = (
     <AppTooltip content={label}>
       <Button

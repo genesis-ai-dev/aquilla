@@ -676,13 +676,15 @@ function clearTakeEdge(): void {
  * Aim the take-edge timer at the next place a line's own take stops sounding:
  * the start of a split's gap, or the end of its trim. The tick it fires steps
  * over the gap or ends the line, the same as a timeupdate there would — only
- * on time.
+ * on time. A selected-lines run's part of the source recording gets the same
+ * timer (AQU-2579): its jump to the next chosen line lands at the part's end,
+ * so none of the line in between is heard.
  */
 function aimTakeEdge(): void {
   clearTakeEdge()
   const audio = currentAudio
   const w = currentTrim
-  if (!audio || audio.paused || !w?.take) return
+  if (!audio || audio.paused || !w || !(w.take || activeContext?.snapshot)) return
   const now = audio.currentTime
   let edge = w.end
   for (const g of w.gaps ?? []) if (g.start > now && g.start < edge) edge = g.start
@@ -2381,9 +2383,11 @@ export interface PlayContext {
   session: FrontierSession
   /** Called when a cell starts playing — useful for scrolling into view. */
   onCellChange?: (cellIndex: number, cellId: string) => void
-  /** FORTIFY: a deliberate one-cell context ("play just this line") — the
-   *  bar's keep-cells-fresh effect must NOT swap the full file list in, or
-   *  single-line play marches on through the file. */
+  /** A deliberate subset of lines — today only Play selected (SelectionBar).
+   *  The run plays those lines and only those: the bar's keep-cells-fresh
+   *  effect must NOT swap the full file list in, the run does not roll on
+   *  into the next chapter, and following the source it seeks past what lies
+   *  between two chosen lines, at the exact end of each part (AQU-2579). */
   snapshot?: boolean
 }
 

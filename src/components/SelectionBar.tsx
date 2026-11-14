@@ -365,16 +365,20 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
    * the last one — the Chinese Lg Project team leads' way of reviewing a
    * recorded range (verses 2-10) without clicking every line's own play.
    *
-   * `snapshot: true` is what bounds the run, and it is doing two jobs:
+   * `snapshot: true` is what bounds the run to the chosen lines, and it is
+   * doing three jobs:
    *   - ProjectWorkspace's `onQueueRanOut` listener ignores a snapshot context,
    *     so a range run does NOT roll on into the next chapter the way "Play
    *     all" deliberately does;
    *   - `updateQueueCells` refuses to clobber a snapshot context's cells, so
    *     the playback bar's keep-cells-fresh effect cannot swap the whole file
-   *     back in and march the run past verse 10.
+   *     back in and march the run past verse 10;
+   *   - following the source, the queue jumps from the end of one chosen
+   *     line's part of the recording to the start of the next chosen line's,
+   *     so the lines in between are not heard (AQU-2579; Play all plays gaps
+   *     through).
    * It also keeps the file-wide playhead from being yanked to the left edge
-   * (`progOwnsProgressClock`). This is the same contract a single line's own
-   * play button already uses; a range is just a longer deliberate subset.
+   * (`progOwnsProgressClock`). Play selected is the only caller that sets it.
    */
   const onPlaySelected = useCallback(() => {
     if (!session?.jwt) return

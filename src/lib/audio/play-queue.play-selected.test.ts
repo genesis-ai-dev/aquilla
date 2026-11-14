@@ -109,8 +109,14 @@ beforeEach(() => {
 afterEach(() => {
   stopQueue()
   setQueueTimingMode("dubbing")
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
+
+/** Fake timers: let the queue's awaits and zero-delay timers run. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(0)
+}
 
 describe("Play selected, following the source (AQU-2579)", () => {
   it("lines 2, 5 and 10: only their parts are heard — the recording jumps to 5's start, then 10's", async () => {
@@ -153,7 +159,46 @@ describe("Play selected, following the source (AQU-2579)", () => {
   })
 })
 
+describe("Play selected, following the source: each jump is on time (AQU-2579 review)", () => {
+  // A browser's timeupdate comes about every 250 ms. If the jump waited for
+  // it, up to a quarter second of the line in between would be heard first.
+  it("the move to line 5 happens at line 2's end, before any of line 3 plays; the run stops at line 10's end", async () => {
+    vi.useFakeTimers()
+    startQueue(selected(pick(tiled(), ["s2", "s5", "s10"])), 0, true)
+    await flush()
+    expect(at()).toEqual({ cellId: "s2", sec: 5 })
+
+    master().tick(7) // a timeupdate in the middle of line 2
+    await vi.advanceTimersByTimeAsync(2_990)
+    expect(at().cellId, "still line 2 just before its end").toBe("s2")
+    await vi.advanceTimersByTimeAsync(10) // exactly line 2's end, no timeupdate
+    expect(at(), "nothing of line 3 (10 s on) played: the jump lands at line 2's end").toEqual({ cellId: "s5", sec: 20 })
+
+    master().tick(22)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(at()).toEqual({ cellId: "s10", sec: 45 })
+
+    master().tick(47)
+    await vi.advanceTimersByTimeAsync(3_000) // line 10's end
+    expect(getQueueState().kind, "the last chosen line stops exactly at its end").toBe("idle")
+  })
+})
+
 describe("Play all, following the source — unchanged", () => {
+  it("sets no edge timer: the recording plays straight through each boundary and the next line is adopted on the timeupdate", async () => {
+    vi.useFakeTimers()
+    startQueue(playAll(tiled()), 0, true)
+    await flush()
+    const seeks = master().seekLog.length
+    master().tick(3)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(at().cellId, "no timer moves Play all on").toBe("s1")
+    master().tick(5.2)
+    await flush()
+    expect(at()).toEqual({ cellId: "s2", sec: 5.2 })
+    expect(master().seekLog.length).toBe(seeks)
+  })
+
   it("on a file with gaps the gap audio plays through: the next line is adopted with no seek", async () => {
     // A pre-tiling import: 1 s of recording between each line and the next.
     const gappy = Array.from({ length: 4 }, (_, i) => section(`g${i + 1}`, i * 5, i * 5 + 4))

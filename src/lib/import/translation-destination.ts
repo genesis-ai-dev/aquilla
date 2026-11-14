@@ -122,7 +122,7 @@ export async function uploadBookIds(file: File): Promise<string[]> {
   try {
     if (USFM_EXTENSIONS.has(ext)) return usfmBookIds(decodeImportText(await file.arrayBuffer(), file.name))
     if (ext === "csv" || ext === "tsv") {
-      return sheetBookIds(parseCsvRows(decodeImportText(await file.arrayBuffer(), file.name), ext === "tsv" ? "\t" : undefined))
+      return sheetBookIds(parseCsvRows(decodeImportText(await file.arrayBuffer(), file.name)))
     }
     if (ext === "xlsx") {
       const sheets = await parseXlsxToSheets(await file.arrayBuffer())

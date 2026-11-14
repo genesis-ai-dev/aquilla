@@ -15,7 +15,7 @@
  */
 
 import JSZip from "jszip"
-import { delimiterForFileName, parseCsvRows } from "./csv-bilingual"
+import { parseCsvRows } from "./csv-bilingual"
 import { restoreFormulaLeader } from "../export/exporters/csv-safety"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import { assertSafeArchiveInputSize, assertSafeZipArchive } from "./zip-safety"
@@ -172,7 +172,7 @@ export interface SpreadsheetSheet {
  * Parse a CSV string into a single sheet.
  */
 export function parseCsvToSheet(text: string, fileName: string): SpreadsheetSheet {
-  const rows = parseCsvRows(text, delimiterForFileName(fileName))
+  const rows = parseCsvRows(text)
   return { name: fileName, rows }
 }
 

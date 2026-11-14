@@ -13,7 +13,7 @@
 // translated.
 
 import { mentionDisplayText } from "./comment-helpers"
-import { CSV_EOL, toSafeCsvLine } from "@/lib/progress/progress-csv"
+import { CSV_EOL, toCsvLine } from "@/lib/progress/progress-csv"
 import type { CommentRecord } from "@/lib/sync/comments-read-types"
 
 /** One thread as the page has it on screen, with its labels already resolved. */
@@ -108,8 +108,8 @@ export function commentThreadCsvRows(thread: CommentCsvThread): string[][] {
  */
 export function commentThreadsToCsv(threads: readonly CommentCsvThread[]): string {
   const lines = [
-    toSafeCsvLine(COMMENTS_CSV_HEADER),
-    ...threads.flatMap((thread) => commentThreadCsvRows(thread).map(toSafeCsvLine)),
+    toCsvLine(COMMENTS_CSV_HEADER),
+    ...threads.flatMap((thread) => commentThreadCsvRows(thread).map(toCsvLine)),
   ]
   return lines.join(CSV_EOL)
 }

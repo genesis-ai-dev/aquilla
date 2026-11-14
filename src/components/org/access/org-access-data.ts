@@ -9,6 +9,7 @@ import { formatScopePath } from "@/lib/access/scope-path"
 import type { AccessChainEntry, ScopeRef } from "@/lib/access/types"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { originLabel, roleLabel } from "@/components/access/labels"
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
 
 export interface DirectGrantee { userId: string; displayName: string; roleLevel: number }
 export interface AccessTreeNode { scope: ScopeRef; children: AccessTreeNode[]; directGrantees: DirectGrantee[] }
@@ -21,7 +22,12 @@ export async function fetchOrgAccess(jwt: string, orgId: number, apiUrl: string 
   return (await res.json()) as OrgAccessPayload
 }
 
-const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+// AQU-2593: a name that starts with a formula character gets the shared
+// spreadsheet guard before it is quoted.
+const csvCell = (raw: string) => {
+  const v = neutralizeFormulaLeader(raw)
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+}
 
 /** One row per (person, grant). Scope column is formatScopePath — the same
  *  bytes the chips and breadcrumbs render (spec §3.9). */

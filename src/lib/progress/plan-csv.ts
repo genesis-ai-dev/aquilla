@@ -15,6 +15,7 @@ import {
 } from "@/lib/plan/plan-status"
 import { progressPercent } from "./progress-percent"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
 
 const HEADER = [
   "Unit",
@@ -51,7 +52,10 @@ const STATUS_TEXT: Record<PlanUnitStatus, string> = {
   not_started: "Not started",
 }
 
-function escapeCell(value: string): string {
+function escapeCell(raw: string): string {
+  // AQU-2593: a unit label or a "done by" name that starts with a formula
+  // character gets the shared spreadsheet guard before it is quoted.
+  const value = neutralizeFormulaLeader(raw)
   return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 }
 

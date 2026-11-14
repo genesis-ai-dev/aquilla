@@ -50,6 +50,7 @@ import { readWavFormat, trimWav, withBwfTimestamp } from "./audio-bwf"
 import { targetChipGeom } from "@/lib/timeline/lane-timing"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import { stripInternalIds } from "./internal-id-names"
+import { neutralizeFormulaLeader } from "./exporters/csv-safety"
 import { scriptureLabel, scriptureLines, scriptureSegment, type ScriptureLine } from "./scripture-line-names"
 import { defaultTrackTakeId, isSilencedForExport } from "./audio-validation-scope"
 import {
@@ -288,8 +289,11 @@ export function perLineFileName(
 
 function csvCell(value: string | number | null): string {
   if (value == null) return ""
-  const text = String(value)
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  // AQU-2593: a file, track or character name that starts with a formula
+  // character gets the shared spreadsheet guard; numbers pass as they are.
+  // A CR is quoted too, or a spreadsheet reads it as the end of the row.
+  const text = typeof value === "string" ? neutralizeFormulaLeader(value) : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 /** Seconds as `HH:MM:SS.mmm`, the form every subtitle and edit tool reads. */

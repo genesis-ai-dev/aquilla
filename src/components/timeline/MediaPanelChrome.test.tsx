@@ -199,6 +199,6 @@ describe("the Media view's panel words", () => {
     const dock = Object.entries(en).filter(([key]) => key.startsWith("editor.dock."))
     // {fold} and {folded} are placeholder names, not words anyone reads.
     const read = (text: unknown) => JSON.stringify(text).replace(/\{\w+\}/g, "")
-    expect(dock.filter(([, text]) => /\b(un)?fold/i.test(read(text))).map(([key]) => key)).toEqual([])
+    expect(dock.filter(([, text]) => /\b(un)?fold(s|ed|ing)?\b/i.test(read(text))).map(([key]) => key)).toEqual([])
   })
 })

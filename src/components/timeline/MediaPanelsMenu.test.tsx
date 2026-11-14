@@ -127,7 +127,7 @@ describe("MediaPanelsMenu", () => {
     fireEvent.click(info)
     expect(info).toHaveAttribute("aria-expanded", "true")
     expect(folded).toHaveAttribute("data-open", "true")
-    expect(folded).toHaveTextContent("Full screen hid the bottom left, the bottom right, the left panel. Restoring shows just those.")
+    expect(folded).toHaveTextContent("Full screen hid the bottom left, the bottom right, the left panel (down to its icons). Restoring shows just those.")
     expect(dock.restore).not.toHaveBeenCalled()
     fireEvent.click(info)
     expect(info).toHaveAttribute("aria-expanded", "false")

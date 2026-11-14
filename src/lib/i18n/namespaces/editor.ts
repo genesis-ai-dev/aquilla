@@ -1564,7 +1564,7 @@ export const editor = defineNamespace({
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
     "editor.dock.foldedBottomRight": "the bottom right",
-    "editor.dock.foldedLeftPanel": "the left panel",
+    "editor.dock.foldedLeftPanel": "the left panel (down to its icons)",
     "editor.dock.resetLayout": "Reset layout",
     "editor.dock.resetInfoAria": "About your layout",
     "editor.dock.rememberedNote": "Remembered for you, for this file. Your teammates keep their own arrangement of {file}.",
@@ -3953,7 +3953,7 @@ export const editor = defineNamespace({
         placeholders: {
           folded:
             "A comma-separated list built from 'the timeline', 'the bottom left', " +
-            "'the bottom right' and 'the left panel'.",
+            "'the bottom right' and 'the left panel (down to its icons)'.",
         },
       },
       "editor.dock.foldedTimeline": {
@@ -3968,7 +3968,8 @@ export const editor = defineNamespace({
       "editor.dock.foldedLeftPanel": {
         description:
           "One entry in the list of what full screen hid (see editor.dock.fullNote): " +
-          "the app's left sidebar (files, search, voices…), narrowed to its icons.",
+          "the app's left sidebar (files, search, voices…). Full screen does not hide it " +
+          "completely, it narrows it to its column of icons, so the entry says so in brackets.",
       },
       "editor.dock.resetLayout": {
         description:

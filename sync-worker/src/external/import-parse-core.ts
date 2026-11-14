@@ -366,6 +366,15 @@ export async function parseArtifactToCells(
   const resolved = resolveFileType(opts.fileType, text, bytes, row.name)
   if (!resolved.ok) return { ok: false, response: resolved.response }
   const { fileType, detectedFormat } = resolved
+  // AQU-1311: "tsv" makes the CSV/TSV reader split on tabs, so for parsing it
+  // comes from the caller or the file's name, never from the sniffer's
+  // one-line guess: a guessed CSV or TSV is parsed as "tsv" when it is named
+  // .tsv and as "csv" otherwise (both go to the same reader, which then
+  // decides as it always has). The stored kind stays what was detected.
+  const parseAs: ServerParseFileType =
+    detectedFormat !== null && (fileType === 'tsv' || fileType === 'csv')
+      ? ((row.name.toLowerCase().endsWith('.tsv') ? 'tsv' : 'csv') as ServerParseFileType)
+      : fileType
   const excludeFrontMatter = await resolveExcludeFrontMatter(db, projectId, opts.excludeFrontMatter)
 
   let results: ParsedTextFileResult[]
@@ -373,7 +382,7 @@ export async function parseArtifactToCells(
     results = BINARY_PARSE_FILE_TYPES.has(fileType)
       ? await parseBinaryFormat(fileType, buffer, row.name)
       : parseTextFormat({
-          fileType: fileType as TextParseFileType,
+          fileType: parseAs as TextParseFileType,
           text,
           name: row.name,
           excludeFrontMatter: excludeFrontMatter.value,

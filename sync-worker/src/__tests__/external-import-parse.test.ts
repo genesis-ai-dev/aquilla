@@ -310,6 +310,34 @@ describe('artifact parse — preview (REST)', () => {
     expect(body.sampleCells[2].content).toBe('One, two')
   })
 
+  it('AQU-1311: a CSV whose first row has a stray tab is not split on tabs', async () => {
+    const csv = 'Hello\tthere,Bonjour\nGood night,Bonne nuit\nOne more,Encore un\n'
+    const artifactId = await upload(env, leadToken, 'pairs.csv', csv, 'text/csv')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Hello\tthere', 'Good night', 'One more'])
+  })
+
+  it('AQU-1311: a tab-separated .txt keeps the detected kind "tsv", as on dev', async () => {
+    const tsv = 'Hello\tBonjour\nGood night\tBonne nuit\n'
+    const artifactId = await upload(env, leadToken, 'pairs.txt', tsv, 'text/plain')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('tsv')
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Hello', 'Good night'])
+  })
+
+  it('AQU-1311: a .tsv of prose is split on tabs', async () => {
+    const tsv = 'In the beginning, God created, and all.\tAu commencement, Dieu créa, et tout.\nThe earth was formless, empty, and dark.\tLa terre était informe, vide, et sombre.\n'
+    const artifactId = await upload(env, leadToken, 'prose.tsv', tsv, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['In the beginning, God created, and all.', 'The earth was formless, empty, and dark.'])
+  })
+
   it('honors an explicit fileType override where sniffing would misclassify', async () => {
     // .properties content sniffs as plaintext (no commas/tabs/JSON markers).
     const artifactId = await upload(

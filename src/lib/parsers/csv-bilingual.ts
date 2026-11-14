@@ -27,6 +27,7 @@
 
 import { v4 as uuid } from "uuid"
 import type { TranslatableString } from "./core-types"
+import { restoreFormulaLeader } from "../export/exporters/csv-safety"
 
 // ─── RFC-4180 parser ─────────────────────────────────────────────────────────
 
@@ -37,7 +38,7 @@ import type { TranslatableString } from "./core-types"
  *   - Double-quoted fields with embedded commas, tabs, newlines
  *   - Doubled-quote escaping inside quoted fields ("")
  */
-export function parseCsvRows(text: string): string[][] {
+export function parseCsvRows(text: string, saysTab = false): string[][] {
   // Strip leading BOM (U+FEFF) — present in UTF-8 BOM and UTF-16 files after
   // TextDecoder decodes them. Without this strip, the first field of the first
   // row starts with an invisible BOM character that breaks header detection and
@@ -46,13 +47,34 @@ export function parseCsvRows(text: string): string[][] {
     text = text.slice(1)
   }
 
-  // Detect delimiter: if tabs are more prevalent than commas in the first
-  // 1024 chars, use tab; otherwise use comma.
-  const sample = text.slice(0, 1024)
-  const tabCount = (sample.match(/\t/g) || []).length
-  const commaCount = (sample.match(/,/g) || []).length
-  const delimiter = tabCount > commaCount ? "\t" : ","
+  return splitRows(text, detectDelimiter(text, saysTab))
+}
 
+/**
+ * AQU-1311 (review): a file that says it is tab-separated (a .tsv, or a file
+ * the caller has read as TSV) is split on tabs, unless no line has a tab
+ * between two fields. A TSV of prose has more commas than tabs, so the count
+ * below read it as a CSV and lost every line. Anything else is decided as it
+ * always was: more tabs than commas in the first 1024 characters means tab
+ * (tabs inside quoted fields do not count).
+ */
+function detectDelimiter(text: string, saysTab: boolean): "," | "\t" {
+  if (saysTab && splitRows(text.slice(0, 8192), "\t").some((row) => row.length >= 2)) return "\t"
+  // Tabs are counted outside quoted fields only (AQU-1311): a quoted tab is
+  // text, never a separator, and our CSV export quotes every field holding a
+  // tab. Commas are counted as dev counts them.
+  const head = text.slice(0, 1024)
+  const tabs = (head.replace(/"(?:[^"]|"")*"/g, "").match(/\t/g) || []).length
+  return tabs > (head.match(/,/g) || []).length ? "\t" : ","
+}
+
+/** A file whose name says it is tab-separated. */
+export function namedTabSeparated(fileName: string): boolean {
+  return fileName.toLowerCase().endsWith(".tsv")
+}
+
+/** RFC-4180-style split of `text` into rows of fields on `delimiter`. */
+function splitRows(text: string, delimiter: "," | "\t"): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let field = ""
@@ -124,7 +146,9 @@ export function parseCsvRows(text: string): string[][] {
     rows.push(row)
   }
 
-  return rows
+  // AQU-1311: drop the apostrophe our export puts before =, +, -, @, tab or
+  // CR, so every CSV/TSV reader built on this parser gets the exported text.
+  return rows.map((r) => r.map(restoreFormulaLeader))
 }
 
 // ─── header detection ────────────────────────────────────────────────────────
@@ -221,8 +245,8 @@ function detectLayout(headerRow: string[] | null, contentRow: string[]): ColLayo
  * Parse a CSV or TSV bilingual file.
  * Auto-detects delimiter, optional header row, and optional leading id column.
  */
-export function parseCsvBilingual(text: string): TranslatableString[] {
-  const rows = parseCsvRows(text)
+export function parseCsvBilingual(text: string, saysTab = false): TranslatableString[] {
+  const rows = parseCsvRows(text, saysTab)
   if (rows.length === 0) return []
 
   // Filter out completely-empty rows

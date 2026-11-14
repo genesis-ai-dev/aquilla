@@ -15,7 +15,8 @@
  */
 
 import JSZip from "jszip"
-import { parseCsvRows } from "./csv-bilingual"
+import { namedTabSeparated, parseCsvRows } from "./csv-bilingual"
+import { restoreFormulaLeader } from "../export/exporters/csv-safety"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import { assertSafeArchiveInputSize, assertSafeZipArchive } from "./zip-safety"
 export { parseCsvRows }
@@ -171,8 +172,17 @@ export interface SpreadsheetSheet {
  * Parse a CSV string into a single sheet.
  */
 export function parseCsvToSheet(text: string, fileName: string): SpreadsheetSheet {
-  const rows = parseCsvRows(text)
+  const rows = parseCsvRows(text, namedTabSeparated(fileName))
   return { name: fileName, rows }
+}
+
+/**
+ * AQU-1311 (review): a CSV of ours opened in Excel and saved as .xlsx keeps
+ * the export's guard apostrophe as cell text (Excel needs none in a cell it
+ * stores as text), so it is dropped here as on a CSV read.
+ */
+function restoreSheet(rows: string[][]): string[][] {
+  return rows.map((row) => row.map(restoreFormulaLeader))
 }
 
 /**
@@ -235,7 +245,7 @@ export async function parseXlsxToSheets(buffer: ArrayBuffer): Promise<Spreadshee
     if (!path) continue
     const sheetXml = await readEntry(path)
     if (!sheetXml) continue
-    const rows = parseSheetXml(sheetXml, sharedStrings)
+    const rows = restoreSheet(parseSheetXml(sheetXml, sharedStrings))
     sheets.push({ name: meta.name, rows })
   }
 
@@ -245,7 +255,7 @@ export async function parseXlsxToSheets(buffer: ArrayBuffer): Promise<Spreadshee
     while (true) {
       const sheetXml = await readEntry(`xl/worksheets/sheet${i}.xml`)
       if (!sheetXml) break
-      const rows = parseSheetXml(sheetXml, sharedStrings)
+      const rows = restoreSheet(parseSheetXml(sheetXml, sharedStrings))
       sheets.push({ name: `Sheet${i}`, rows })
       i++
     }

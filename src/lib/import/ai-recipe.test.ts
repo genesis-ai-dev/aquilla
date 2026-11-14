@@ -66,6 +66,42 @@ describe("AI-assisted declarative import recipes", () => {
     })
   })
 
+  it("drops the apostrophe a CSV export puts before a formula character (AQU-1311)", () => {
+    const result = applyDeclarativeRecipe([
+      "reference,source,target,speaker",
+      "GEN 1:1,'Tis the season,'- Bonjour,'@Narrator",
+      "GEN 1:2,''=1+1,'+ plus,",
+    ].join("\n"), classification({
+      recordMode: "delimited",
+      delimiter: ",",
+      hasHeader: true,
+      sourceField: "source",
+      targetField: "target",
+      referenceField: "reference",
+      speakerField: "speaker",
+    }, "scripture"))
+
+    expect(result.map((s) => [s.original, s.translated])).toEqual([
+      ["'Tis the season", "- Bonjour"],
+      ["'=1+1", "+ plus"],
+    ])
+    expect(result[0].speaker).toBe("@Narrator")
+  })
+
+  it("keeps a leading apostrophe in a |-separated list, which our export never writes (AQU-1311 review)", () => {
+    const result = applyDeclarativeRecipe([
+      "source|target",
+      "'-ism|'-isme",
+    ].join("\n"), classification({
+      recordMode: "delimited",
+      delimiter: "|",
+      hasHeader: true,
+      sourceField: "source",
+      targetField: "target",
+    }, "scripture"))
+    expect(result.map((s) => [s.original, s.translated])).toEqual([["'-ism", "'-isme"]])
+  })
+
   it("applies JSON-array paths and subtitle timestamps without executing code", () => {
     const source = JSON.stringify({ cues: [{
       text: "Hello",

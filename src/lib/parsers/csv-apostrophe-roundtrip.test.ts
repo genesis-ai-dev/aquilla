@@ -138,10 +138,6 @@ describe("AQU-1311 (review): a CSV of ours saved as .xlsx in Excel", () => {
 })
 
 describe("AQU-1311 (check): a file that says it is tab-separated is split on tabs unless no line has a tab between two fields", () => {
-  const prose = [
-    ["GEN 1:1", "In the beginning, God created the heavens, the earth, and all.", "Au commencement, Dieu créa les cieux, la terre, et tout."],
-    ["GEN 1:2", "Now the earth was formless, empty, and dark, and deep.", "La terre était informe, vide, et sombre, et profonde."],
-  ]
   it("a comma-separated file named .tsv still reads", () => {
     const text = "id,source,target\nL1,Hello,Bonjour\nL2,World,Monde\n"
     expect(parseCsvToSheet(text, "x.tsv").rows).toEqual([["id", "source", "target"], ["L1", "Hello", "Bonjour"], ["L2", "World", "Monde"]])

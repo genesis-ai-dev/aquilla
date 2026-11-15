@@ -1,13 +1,10 @@
-// AQU-2498 (review, Nov 9): the playback bar's volume can be dragged, in the
-// media view's strip and in the full bar, in either direction.
-//
-// The strip's volume popover showed the speaker alone: the popover was 48 px
-// wide and the slider in it 0 px, so the volume could not be dragged at all.
-// And in Arabic or Urdu a press landed at the other end from where it was
-// made. The page lays nothing out here, so a press is measured against a
-// control given 100 px by hand.
+// AQU-2498 (review, Nov 9): the full playback bar's volume can be dragged in
+// either direction: in Arabic or Urdu a press landed at the other end from
+// where it was made. (The media view's strip has no slider: its speaker mutes
+// where it sits.) The page lays nothing out here, so a press is measured
+// against a control given 100 px by hand.
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render } from "@testing-library/react"
 import type { CellData } from "@/hooks/useCells"
 
 // No session → no audio read; the bar draws from the `cells` prop alone.
@@ -37,39 +34,10 @@ function pressNearTheLeft() {
   fireEvent.pointerUp(document, { button: 0, clientX: 20, clientY: 5 })
 }
 
-async function openStripVolume() {
-  render(<VoicePlaybackBar variant="strip" cells={[cell]} projectId="p" session={null} settings={undefined} />)
-  fireEvent.click(screen.getByTestId("transport-volume"))
-  await screen.findByRole("button", { name: /^Mute/ })
-  return sliderRoot()
-}
-
 describe("VoicePlaybackBar — volume", () => {
   afterEach(() => {
     document.documentElement.dir = ""
     vi.mocked(setQueueVolume).mockClear()
-  })
-
-  it("the strip's popover holds a slider of its own width, beside the speaker", async () => {
-    const root = await openStripVolume()
-    expect(root.closest("[data-slot='popover-content']")).not.toBeNull()
-    expect(root.className.split(/\s+/)).toContain("w-28")
-    // A full width of a popover that sizes itself to what it holds is nothing.
-    expect(root.className).not.toMatch(/(^|\s)(\S+:)?w-full(\s|$)/)
-  })
-
-  it("the strip's slider sets the volume where it is pressed, left to right", async () => {
-    await openStripVolume()
-    pressNearTheLeft()
-    expect(setQueueVolume).toHaveBeenLastCalledWith(0.2)
-  })
-
-  it("the strip's slider sets the volume where it is pressed, right to left", async () => {
-    // The popup opens in the interface's direction, so it is drawn from the right.
-    document.documentElement.dir = "rtl"
-    await openStripVolume()
-    pressNearTheLeft()
-    expect(setQueueVolume).toHaveBeenLastCalledWith(0.8)
   })
 
   it("the full bar's slider keeps its own width and sets the volume where it is pressed, both ways", () => {

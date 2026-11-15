@@ -5,7 +5,7 @@
 // still follows the interface: its tooltips and menus render in a portal under
 // `<html>`. Paint is the browser's; what is pinned here is the markup.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen } from "@testing-library/react"
 import { renderWithTooltips, expectTooltip } from "@/test-utils/tooltip"
 import type { CellData } from "@/hooks/useCells"
 
@@ -13,13 +13,6 @@ import type { CellData } from "@/hooks/useCells"
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: null, loading: false }),
 }))
-
-// The provider is what sets `<html dir>` from the interface language; here it
-// reports whatever direction the test set there.
-vi.mock("@/lib/i18n/I18nProvider", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/i18n/I18nProvider")>()
-  return { ...actual, useI18n: () => ({ ...actual.useI18n(), dir: document.documentElement.dir || "ltr" }) }
-})
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
 
@@ -65,28 +58,5 @@ describe("the media view's playback strip stays left to right in a right-to-left
     const speed = await screen.findByRole("button", { name: "0.5x" })
     expect(strip.contains(speed)).toBe(false)
     expect(speed.closest("[dir]")).toBe(document.documentElement)
-  })
-
-  it("hangs the volume slider in over the strip from the speaker at its right end", async () => {
-    renderStrip()
-    fireEvent.click(screen.getByTestId("transport-volume"))
-    const mute = await screen.findByRole("button", { name: "Mute playback" })
-    const popup = mute.closest("[data-slot='popover-content']") as HTMLElement
-    expect(screen.getByTestId("media-play-strip").contains(popup)).toBe(false)
-    expect(popup.closest("[dir]")).toBe(document.documentElement)
-    // Start and end are read in the popup's own direction, which is the
-    // interface's. Right to left, the start is the right edge: the one the
-    // speaker sits on.
-    await waitFor(() => expect(popup.getAttribute("data-align")).toBe("start"))
-  })
-})
-
-describe("the media view's playback strip in a left-to-right interface (AQU-2434)", () => {
-  it("lines the volume slider up with the speaker's right edge, which is its end", async () => {
-    renderWithTooltips(<VoicePlaybackBar variant="strip" cells={[cell]} projectId="p" session={null} settings={undefined} />)
-    fireEvent.click(screen.getByTestId("transport-volume"))
-    const mute = await screen.findByRole("button", { name: "Mute playback" })
-    const popup = mute.closest("[data-slot='popover-content']") as HTMLElement
-    await waitFor(() => expect(popup.getAttribute("data-align")).toBe("end"))
   })
 })

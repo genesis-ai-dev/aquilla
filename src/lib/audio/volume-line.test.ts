@@ -53,6 +53,11 @@ describe("what the server and the client accept", () => {
     expect(lineProblem(L([1200, 0]), { durationMs: 1000 })).toBe("outside")
     expect(lineProblem(L([0, LINE_MAX_DB + 0.5]))).toBe("range")
     expect(lineProblem(L([0, LINE_MIN_DB - 0.5]))).toBe("range")
+    // Coordinator, Nov 19: points dip to −24 dB (a ducked breath); the top stays +6.
+    expect(LINE_MIN_DB).toBe(-24)
+    expect(LINE_MAX_DB).toBe(6)
+    expect(lineProblem(L([0, -24], [10, -13], [20, 6]))).toBeNull()
+    expect(lineProblem(L([0, -24.5]))).toBe("range")
     expect(lineProblem([{ atMs: 0, db: Number.NaN }])).toBe("malformed")
     expect(lineProblem([{ atMs: 1.5, db: 0 }])).toBe("malformed")
     expect(lineProblem(Array.from({ length: LINE_MAX_POINTS + 1 }, (_, i) => ({ atMs: i, db: 0 })))).toBe("too-many")
@@ -60,7 +65,8 @@ describe("what the server and the client accept", () => {
   })
 
   it("normalizes what a drag gives it: whole ms, sorted, clamped, empty = no line", () => {
-    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -20 }])).toEqual(L([10, LINE_MIN_DB], [20, LINE_MAX_DB]))
+    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -30 }])).toEqual(L([10, LINE_MIN_DB], [20, LINE_MAX_DB]))
+    expect(normalizeLine(L([10, -20]))).toEqual(L([10, -20]))
     expect(normalizeLine([])).toBeNull()
     expect(normalizeLine(null)).toBeNull()
     // Two points on the same ms: the later one wins.

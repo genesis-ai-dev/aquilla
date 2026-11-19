@@ -137,7 +137,7 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
       line([500, 0], [400, 0]),
       line([500, 0], [500, -1]),
       line([0, 7]),
-      line([0, -13]),
+      line([0, -25]),
       line([-5, 0]),
       [{ atMs: 1.5, db: 0 }],
       [{ atMs: 1, db: '0' }],
@@ -148,6 +148,8 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
       expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints }), stmts)).toThrow(/malformed/)
     }
     expect(lineProblem(shape)).toBeNull()
+    // Points dip to −24 dB (the flat volume stays −12…+6).
+    expect(lineProblem(line([0, -24], [10, -13]))).toBeNull()
   })
 
   it('refuses a line past the end of the take\'s recording: nothing changes', async () => {

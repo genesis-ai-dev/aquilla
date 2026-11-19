@@ -25,7 +25,7 @@ import { defaultTrackTakeId } from "./audio-validation-scope"
 import { NO_CHARACTER, asHeardTracksFromCells, buildAsHeardList, type AsHeardArgs, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
-import { fileTitlePart } from "./as-heard/write"
+import { fileTitlePart, withoutPathParts } from "./as-heard/write"
 import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
 import type { AudioFileFormat } from "@/lib/export/audio-format/formats"
 import { effectiveAttachmentDurationMs } from "@/lib/timeline/lane-timing"
@@ -460,7 +460,9 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
   // review, Nov 10) a long one cut by its own length alone, so an export made
   // again names its files as before (`fileTitlePart`).
   const title = fileStem ? fileTitlePart(fileStem) : ""
-  const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
+  // AQU-2595 (review, Nov 19): the language, typed by a person, never makes a
+  // folder or a step up in any name built on this prefix.
+  const prefix = `${title ? `${title}_` : ""}${withoutPathParts(args.langCode)}_`
   if (args.singleTrack) {
     // AQU-2650: the whole episode as one file, the voices only.
     const mixed = await exportAsHeard(

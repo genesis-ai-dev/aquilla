@@ -456,3 +456,25 @@ describe("what is actually inside the zip", () => {
     expect(result.clips).toBe(1)
   })
 })
+
+// AQU-2595 (review, Nov 19): the language is typed by a person and starts
+// every stem's name. A "/" or "\" in it made a folder of the zip
+// (`MAT_a/b_JESUS.wav`), and a ".." a step up. Cleaned once, where the
+// prefix is built, by the rule clipFileStem uses: each becomes "_".
+describe("a language name holding a slash, a backslash or '..' (AQU-2595)", () => {
+  it.each(["a/b", "a\\b", "..", "x/../../y"])("names every stem in the zip's top folder, with %s", async (langCode) => {
+    const result = await run({ cells: [timed("c1", 0, 1)], langCode, fileBase: "MAT" })
+    const names = await stemNames(result.blob)
+    expect(names.length).toBeGreaterThan(0)
+    for (const name of names) {
+      expect(name).not.toMatch(/[\\/]/)
+      expect(name).not.toContain("..")
+      expect(name.startsWith("MAT_")).toBe(true)
+    }
+  })
+
+  it("keeps a language name in another script whole", async () => {
+    const names = await stemNames((await run({ cells: [timed("c1", 0, 1)], langCode: "عربي", fileBase: "MAT" })).blob)
+    expect(names).toEqual(["MAT_عربي_Mary.wav"])
+  })
+})

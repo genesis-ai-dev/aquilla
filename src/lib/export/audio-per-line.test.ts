@@ -1020,3 +1020,19 @@ describe("fetching ahead", () => {
     expect(entry._data.compression.magic).toBe("\x00\x00")
   })
 })
+
+// AQU-2595 (review, Nov 19): the language starts every name this export
+// writes (and, on the session-files branch, the session files' names too).
+// A "/", a "\" or a ".." in it never makes a folder or a step up.
+describe("a language name holding a slash, a backslash or '..' (AQU-2595)", () => {
+  it.each(["a/b", "a\\b", "..", "x/../../y"])("keeps every file in its own place, with %s", async (langCode) => {
+    const { audio } = await unzip((await exportAudioPerLine({ ...base, cells: [withTake("c1", 0)], langCode, fileBase: "MAT" })).blob)
+    expect(audio.length).toBeGreaterThan(0)
+    for (const name of audio) {
+      expect(name.split("/").slice(-1)[0]).toMatch(/^MAT_/)
+      expect(name.split("/").length).toBeLessThanOrEqual(2)
+      expect(name).not.toContain("\\")
+      expect(name).not.toContain("..")
+    }
+  })
+})

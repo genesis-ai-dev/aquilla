@@ -808,13 +808,15 @@ export function clipFileStem(
 }
 
 /**
- * AQU-2595: THE PARTS BEFORE A CLIP'S OWN NAME — the file and the language,
+ * AQU-2595: THE PARTS BEFORE A FILE'S OWN NAME — the file and the language,
  * or a scripture file's project and language — come from what a person typed.
  * A slash or a backslash in them would put the file in another folder of the
  * zip, and a ".." would step out of it when unpacked; each becomes "_". Every
- * other letter stays, in any script, so nothing else is renamed.
+ * other letter stays, in any script, so nothing else is renamed. (AQU-2595,
+ * review, Nov 19: the exporters clean the language with it where they build
+ * every name's prefix, stems and session files included.)
  */
-function withoutPathParts(prefix: string): string {
+export function withoutPathParts(prefix: string): string {
   return prefix.replace(/[\\/]/g, "_").replace(/\.{2,}/g, "_")
 }
 

@@ -28,7 +28,7 @@ import { scriptureNaming } from "./scripture-line-names"
 import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
-import { fileTitlePart, type ClipFileRecord } from "./as-heard/write"
+import { fileTitlePart, withoutPathParts, type ClipFileRecord } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
 
 /**
@@ -108,7 +108,9 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
   // review, Nov 10) a long one cut by its own length alone, so an export made
   // again names its files as before (`fileTitlePart`).
   const title = fileStem ? fileTitlePart(fileStem) : ""
-  const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
+  // AQU-2595 (review, Nov 19): the language, typed by a person, never makes a
+  // folder or a step up in any name built on this prefix.
+  const prefix = `${title ? `${title}_` : ""}${withoutPathParts(args.langCode)}_`
   const scripture = args.scriptureNaming
     ? scriptureNaming(args.cells, { projectName: args.scriptureNaming.projectName, langCode: args.langCode }) ?? undefined
     : undefined

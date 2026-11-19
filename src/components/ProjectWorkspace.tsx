@@ -496,6 +496,7 @@ import { LIVING_MEMORY_ICON } from "./LivingMemoryButton"
 import { SuggestionBanner } from "./SuggestionBanner"
 import { ConfirmActionDialog as ConfirmActionDialogImpl } from "./ConfirmActionDialog"
 import { ShowLineDialog, showLineNameFor, type ShowLineName } from "./timeline/ShowLineDialog"
+import { createPendingShowLineStore } from "@/components/show-line-pending"
 import { hideLineResets, planShowLine, pressShowLine, recordingsRunFor, showLineInputFor, type ShowChoice, type ShowChoiceId, type ShowLinePlan } from "@/lib/timeline/show-line"
 import { changeVisibility, placeChangeOf, placesPutBack, putBackPlaces, showLineStepHandlers, showLineWithWrites, showWritesAnything, type ShowLineStepContext, type WrittenWith } from "@/lib/history/show-line-steps"
 import { LinkVideoTimingDialog as LinkVideoTimingDialogImpl } from "./timeline/LinkVideoTimingDialog"
@@ -17422,16 +17423,10 @@ export function ProjectWorkspace() {
   // The lines are read ON DEMAND from the store and the always-loaded audio
   // read — never `audioMergedCells`, which is empty while no timeline is on
   // screen: "Show cell" is most often pressed in the Text table.
-  const [pendingShowLine, setPendingShowLine] = useState<{
-    cellId: string
-    plan: Extract<ShowLinePlan, { kind: "choose" } | { kind: "over" }>
-    /** The file it was opened in: it writes to no other (review, finding 10). */
-    fileId: string | null
-    /** The plan changed while it was open, and these are the new choices. */
-    changed?: boolean
-    /** The choice the person had made, when it asks again. */
-    choiceId?: ShowChoiceId | null
-  } | null>(null)
+  // AQU-2654 ratchet: a store, not workspace state (show-line-pending.ts).
+  const [showLineStore] = useMemo(() => [createPendingShowLineStore()], [])
+  const pendingShowLine = useSyncExternalStore(showLineStore.subscribe, showLineStore.get, showLineStore.get)
+  const setPendingShowLine = showLineStore.set
   // Review (Nov 10), finding 10: another file is another file's lines.
   useEffect(() => { setPendingShowLine(null) }, [activeFileId])
   const showLineNameOf = (cellId: string): ShowLineName => {

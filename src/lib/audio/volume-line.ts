@@ -191,7 +191,37 @@ export function normalizeLine(points: readonly GainPoint[] | null | undefined): 
     byMs.set(Math.max(0, roundTimeMs(p.atMs)), toStored(db))
   }
   const out = [...byMs].sort((a, b) => a[0] - b[0]).map(([atMs, db]) => ({ atMs, db }))
-  return out.length > 0 ? out.slice(0, LINE_MAX_POINTS) : null
+  return out.length > 0 ? thinLine(out) : null
+}
+
+/** How far the line would move at `p` if it were dropped (dB; silence weighs heavily). */
+function dropCost(prev: GainPoint, p: GainPoint, next: GainPoint): number {
+  const without = segmentDb(prev, next, p.atMs)
+  if (p.db == null) return without === -Infinity ? 0 : 1000
+  if (without === -Infinity) return 1000
+  return Math.abs(without - p.db)
+}
+
+/**
+ * Review S3: a line held to `max` points by dropping, one at a time, the
+ * point whose loss moves the line least (in dB, a silent run read through the
+ * floor) — never its ends, never a cut at the tail, and every time kept to
+ * the microsecond. A line within the limit comes back as it is.
+ */
+export function thinLine(points: GainPoint[], max = LINE_MAX_POINTS): GainPoint[] {
+  if (points.length <= max) return points
+  const pts = points.slice()
+  const cost = pts.map((p, i) => (i === 0 || i === pts.length - 1 ? Infinity : dropCost(pts[i - 1], p, pts[i + 1])))
+  while (pts.length > max) {
+    let best = 1
+    for (let i = 2; i < pts.length - 1; i++) if (cost[i] < cost[best]) best = i
+    pts.splice(best, 1)
+    cost.splice(best, 1)
+    for (const i of [best - 1, best]) {
+      if (i > 0 && i < pts.length - 1) cost[i] = dropCost(pts[i - 1], pts[i], pts[i + 1])
+    }
+  }
+  return pts
 }
 
 /** The whole line moved up or down by `deltaDb`, held at the top; silence stays silence. */
@@ -302,7 +332,9 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
   while (lean.length > 1 && lean[lean.length - 1].db === lean[lean.length - 2].db) lean.pop()
   if (lean[0].db != null && lean.every((p) => p.db === lean[0].db)) return { points: null, flatDb: lean[0].db }
   const lastPart = live[live.length - 1]
-  return { points: lean, flatDb: storedFlatDb(lean, live[0].atMs, lastPart.atMs + (lastPart.toMs - lastPart.fromMs)) }
+  // Review S3: a join of long lines is thinned to the limit, never refused.
+  const held = thinLine(lean)
+  return { points: held, flatDb: storedFlatDb(held, live[0].atMs, lastPart.atMs + (lastPart.toMs - lastPart.fromMs)) }
 }
 
 /**

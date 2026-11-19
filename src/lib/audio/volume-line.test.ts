@@ -306,12 +306,13 @@ describe("a line with too many points", () => {
     const dense = [...wavy(550), ...Array.from({ length: 50 }, (_, i) => ({ atMs: 6000 + i * 10, db: -12 }))]
     const thin = normalizeLine(dense)!
     expect(thin).toHaveLength(LINE_MAX_POINTS)
-    expect(thin[0]).toEqual(dense[0].atMs === 0 ? { atMs: 0, db: Math.round(dense[0].db * 100) / 100 } : thin[0])
+    expect(thin[0].atMs).toBe(0)
     expect(thin.at(-1)!.atMs).toBe(6490)
     // The tail at −12 is still there (no truncation).
     expect(lineDbAt(thin, 6200)).toBeCloseTo(-12, 6)
+    // And it still draws the same curve, to a few hundredths of a dB.
     let worst = 0
-    for (let t = 0; t < 6490; t += 3) worst = Math.max(worst, Math.abs(lineDbAt(thin, t) - lineDbAt(normalizeLine(dense.slice(0, 0).concat(dense)) ?? [], t)))
+    for (let t = 0; t < 6490; t += 3) worst = Math.max(worst, Math.abs(lineDbAt(thin, t) - lineDbAt(dense, t)))
     expect(lineProblem(thin)).toBeNull()
     expect(worst).toBeLessThan(0.05)
   })

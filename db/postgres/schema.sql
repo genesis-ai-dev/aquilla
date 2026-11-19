@@ -719,7 +719,9 @@ CREATE TABLE IF NOT EXISTS cell_audio_cut_votes (
     archived_ts   BIGINT NOT NULL,
     gain_db       REAL,
     fade_in_ms    BIGINT,
-    fade_out_ms   BIGINT
+    fade_out_ms   BIGINT,
+    -- AQU-2668 (0207): the take's volume line, kept with its level.
+    gain_points_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cell_audio_cut_votes_cut
     ON cell_audio_cut_votes (project_id, file_id, cell_id, piece_id, kind);
@@ -1170,6 +1172,11 @@ CREATE TABLE cell_audio (
     loudness_from_ms   BIGINT,
     loudness_to_ms     BIGINT,
     even_target_lufs   REAL,
+    -- AQU-2668 (0207): the take's volume LINE — JSON points [{atMs, db}] on its
+    -- recording's clock, straight in dB between them; NULL = no line (flat at
+    -- gain_db, which then holds the line's average for older copies). Written
+    -- by cell.audio.gain (absent keeps it) and split by cell.audio.cut.
+    gain_points_json   TEXT,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id)
 );
 

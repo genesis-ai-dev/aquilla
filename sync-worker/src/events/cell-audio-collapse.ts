@@ -13,6 +13,8 @@
 // an extra target-audio track arrived with its slot intact and was pointed at
 // by nothing at all.
 
+import { parseStoredLine, type GainPointPayload } from './volume-line'
+
 interface AudioRowRaw {
   cell_id: string
   audio_id: string
@@ -39,6 +41,8 @@ interface AudioRowRaw {
   loudness_from_ms?: number | string | null
   loudness_to_ms?: number | string | null
   even_target_lufs?: number | null
+  /** AQU-2668 (0207): the take's volume line, JSON text. Optional, absent = none. */
+  gain_points_json?: string | null
   timings_json: string | null
   selected: number
   created_ts: number
@@ -101,6 +105,9 @@ export interface AttachmentOut {
   loudnessFromMs?: number
   loudnessToMs?: number
   evenTargetLufs?: number
+  /** AQU-2668: present only when the take has a volume line — points on its
+   *  recording's clock; then `gainDb` is the line's average (older copies). */
+  gainPoints?: GainPointPayload[]
   /**
    * AQU-490: how many people have validated this take, and who.
    *
@@ -274,6 +281,10 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       ...(r.loudness_from_ms != null ? { loudnessFromMs: Number(r.loudness_from_ms) } : {}),
       ...(r.loudness_to_ms != null ? { loudnessToMs: Number(r.loudness_to_ms) } : {}),
       ...(r.even_target_lufs != null ? { evenTargetLufs: Number(r.even_target_lufs) } : {}),
+      ...(() => {
+        const gainPoints = parseStoredLine(r.gain_points_json)
+        return gainPoints ? { gainPoints } : {}
+      })(),
       // AQU-490. The defaults are the pre-0096 reading of a row: no votes, a
       // dub, no known recorder. `role` is narrowed rather than cast, so a
       // value the schema's CHECK could not produce still lands on 'dub' — the

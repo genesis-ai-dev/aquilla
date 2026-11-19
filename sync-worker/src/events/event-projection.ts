@@ -62,6 +62,7 @@ import {
 
 export { laneIdResolveBinds, laneIdResolveSql } from './lane-id-sql'
 import { buildFileRevisionIndexStmts } from './file-revision-sql'
+import { lineEndMs, storedLine } from './volume-line'
 
 // AQU-1693: a concept's Bible entity link. Nothing upstream validates an
 // app-pushed term.* payload, so the projector coerces it: a malformed value
@@ -2438,20 +2439,34 @@ case 'cell.audio.attach': {
       if (!event.fileId || !event.cellId) {
         throw new Error(`cell.audio.gain event ${event.id} is missing fileId or cellId`)
       }
+      // AQU-2668: and its volume LINE (events/volume-line.ts). Stated (a list,
+      // or null/[] for none) it is written with the rest; ABSENT it is kept,
+      // so an older client's volume or fade edit never wipes a line it can't
+      // see. A line past the end of the take's recording is refused whole: the
+      // statement changes nothing.
+      const statesLine = Object.prototype.hasOwnProperty.call(p, 'gainPoints')
+      const lineJson = statesLine ? storedLine(p.gainPoints, `cell.audio.gain event ${event.id}`) : null
+      const endMs = lineEndMs(lineJson)
       stmts.push(
         db
           .prepare(
-            `UPDATE cell_audio SET gain_db = ?, fade_in_ms = ?, fade_out_ms = ?
-              WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
+            `UPDATE cell_audio SET gain_db = ?, fade_in_ms = ?, fade_out_ms = ?,
+                    gain_points_json = CASE WHEN ? THEN ? ELSE gain_points_json END
+              WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
+                AND (?::bigint IS NULL OR duration_ms IS NULL OR ?::bigint <= duration_ms)`,
           )
           .bind(
             p.gainDb ?? null,
             p.fadeInMs ?? null,
             p.fadeOutMs ?? null,
+            statesLine,
+            lineJson,
             event.projectId,
             event.fileId,
             event.cellId,
             p.audioId,
+            endMs,
+            endMs,
           ),
       )
       return ['cell_audio']
@@ -2556,6 +2571,12 @@ case 'cell.audio.attach': {
         throw new Error(`cell.audio.cut event ${event.id} has a malformed payload`)
       }
       const atMs = Math.round(p.atMs)
+      // AQU-2668: the take's volume line, split at the cut by the client (each
+      // half with a point at the cut). Absent: the first piece keeps its line
+      // and the new piece gets the same one — on the recording's clock it
+      // plays the same.
+      const firstLine = p.firstGainPoints != null ? storedLine(p.firstGainPoints, `cell.audio.cut event ${event.id}`) : null
+      const secondLine = p.secondGainPoints != null ? storedLine(p.secondGainPoints, `cell.audio.cut event ${event.id}`) : null
       const cutEvent = { id: event.id, projectId: event.projectId, fileId: event.fileId, cellId: event.cellId, serverTs: event.serverTs, serverSeq: event.serverSeq }
       // 0. AQU-2492: the Redo. The piece is a removed piece of this take,
       //    over the same bytes, starting at the cut and running to the take's
@@ -2594,14 +2615,16 @@ case 'cell.audio.attach': {
               reference_audio_id, duration_ms, timings_json, selected, deleted, event_id,
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
               created_by, role, target_offset_ms, recordings_offset_ms, piece_of,
-              loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs
+              loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs,
+              gain_points_json
             )
             SELECT a.project_id, a.file_id, a.cell_id, ?, a.slot, a.url, a.mime_type, a.voice_id,
                    a.reference_audio_id, a.duration_ms, a.timings_json, a.selected, 0, ?,
                    ?, a.lane_id, ?, a.trim_end_ms, COALESCE(?, a.label), 0,
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,
                    COALESCE(a.piece_of, a.audio_id),
-                   a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs
+                   a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs,
+                   COALESCE(?, a.gain_points_json)
               FROM cell_audio a
              WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
                AND a.deleted = 0 AND a.role = 'dub'
@@ -2615,6 +2638,7 @@ case 'cell.audio.attach': {
             event.serverTs,
             atMs,
             p.newLabel ?? null,
+            secondLine,
             event.projectId,
             event.fileId,
             event.cellId,
@@ -2642,13 +2666,15 @@ case 'cell.audio.attach': {
       stmts.push(
         db
           .prepare(
-            `UPDATE cell_audio SET trim_end_ms = ?, label = COALESCE(?, label)
+            `UPDATE cell_audio SET trim_end_ms = ?, label = COALESCE(?, label),
+                    gain_points_json = COALESCE(?, gain_points_json)
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
                 AND ${cutLanded}`,
           )
           .bind(
             atMs,
             p.firstLabel ?? null,
+            firstLine,
             event.projectId,
             event.fileId,
             event.cellId,

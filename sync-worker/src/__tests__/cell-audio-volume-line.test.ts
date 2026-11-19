@@ -1,0 +1,218 @@
+// AQU-2668 (Sam, Nov 19): a take's volume is a LINE of points (time on the
+// take's recording, dB), stored on the take (cell_audio.gain_points_json,
+// migration 0207) through the take's volume event, `cell.audio.gain`.
+//
+//   - No points = the take's flat volume (gain_db), exactly as before.
+//   - Old clients send no `gainPoints`: their volume and fade edits keep the
+//     line, and they read the take back without it.
+//   - The server checks every line: sorted, on the recording, within the
+//     volume's limits, at most LINE_MAX_POINTS.
+//   - A cut splits the line (the client sends each piece's half); a cut from
+//     an older client gives the new piece the take's whole line, which plays
+//     the same because the points are on the recording's clock.
+//   - Undoing a cut gives the take back the line it had before.
+//
+// Asserted on the ROWS and on the read route (real Postgres via PGlite).
+import { describe, it, expect, beforeEach, afterAll } from 'vitest'
+import { buildEventProjectionStmts, type PersistedEvent } from '../events/event-projection'
+import { makeTestDb, type TestDb } from './helpers/pg-test-db'
+import { makeTestToken } from './helpers/auth'
+import { handleCellAudioReadRequest } from '../events/cell-audio-read-route'
+import { LINE_MAX_POINTS, lineProblem } from '../events/volume-line'
+import type { EventKind } from '../events/types'
+
+const P = 'proj-line'
+const F = 'file-a'
+const C = 'cell-1'
+const SECRET = 'audio-line-secret'
+const SRC_LANE = 'aa00bb11'
+const DEFAULT_LANE = 'cc22dd33'
+
+let h: TestDb
+let seq = 0
+
+async function seedLanes() {
+  await h.pg.exec(`INSERT INTO lanes (id, project_id, role, name, lang_code, legacy_tag) VALUES
+    ('${SRC_LANE}', '${P}', 'source', 'English', 'en', NULL),
+    ('${DEFAULT_LANE}', '${P}', 'target', 'Arabic', 'ar', '')`)
+}
+
+beforeEach(async () => {
+  if (!h) {
+    h = await makeTestDb()
+    await seedLanes()
+    return
+  }
+  await h.reset()
+  await seedLanes()
+})
+
+afterAll(async () => {
+  await h?.close()
+})
+
+function event<K extends EventKind>(kind: K, payload: unknown): PersistedEvent<K> {
+  seq += 1
+  return {
+    id: `evt-${seq}`, schemaVersion: 1, projectId: P, fileId: F, cellId: C, parentId: null,
+    kind, author: 'sam', payload, clientTs: 1_000 + seq, serverTs: 2_000 + seq, serverSeq: seq,
+  } as PersistedEvent<K>
+}
+
+async function project<K extends EventKind>(kind: K, payload: unknown): Promise<void> {
+  const e = event(kind, payload)
+  // The event's row in the log, as the live route writes it first (an undo of
+  // a cut asks the log which cut made the piece).
+  await h.pg.query(
+    `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq)
+     VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10) ON CONFLICT (id) DO NOTHING`,
+    [e.id, e.projectId, e.fileId, e.cellId, e.kind, e.author, JSON.stringify(e.payload), e.clientTs, e.serverTs, e.serverSeq ?? 0],
+  )
+  const stmts: AquillaStatement[] = []
+  buildEventProjectionStmts(h.db, e, stmts)
+  await h.db.batch(stmts)
+}
+
+type Pt = { atMs: number; db: number }
+const line = (...p: [number, number][]): Pt[] => p.map(([atMs, db]) => ({ atMs, db }))
+const attach = (audioId: string) =>
+  project('cell.audio.attach', { audioId, url: `https://r2.invalid/${audioId}`, slot: 'recording', durationMs: 6_000, label: 'Take 1' })
+const gain = (audioId: string, extra: Record<string, unknown> = {}) =>
+  project('cell.audio.gain', { audioId, gainDb: null, fadeInMs: null, fadeOutMs: null, ...extra })
+
+async function stored(audioId: string): Promise<{ points: Pt[] | null; gain: number | null; fadeIn: number | null }> {
+  const r = (await h.pg.query<Record<string, unknown>>(
+    `SELECT gain_points_json, gain_db, fade_in_ms FROM cell_audio WHERE audio_id = $1`, [audioId],
+  )).rows[0]
+  return {
+    points: r.gain_points_json == null ? null : JSON.parse(String(r.gain_points_json)),
+    gain: r.gain_db == null ? null : Number(r.gain_db),
+    fadeIn: r.fade_in_ms == null ? null : Number(r.fade_in_ms),
+  }
+}
+
+async function read(): Promise<Record<string, { gainPoints?: Pt[]; gainDb?: number }>> {
+  const token = await makeTestToken(SECRET, { projectId: P, fileId: F })
+  const res = await handleCellAudioReadRequest(
+    new Request(`https://sync.invalid/api/v1/projects/${P}/files/${F}/audio-attachments`, { headers: { Authorization: `Bearer ${token}` } }),
+    { AQUILLA_PG: h.db, SYNC_SECRET_KEY: SECRET },
+  )
+  const body = (await res!.json()) as { cells: Record<string, { attachments: Record<string, { gainPoints?: Pt[]; gainDb?: number }> }> }
+  return body.cells[C].attachments
+}
+
+describe('a take\'s volume line (cell.audio.gain)', () => {
+  const shape = line([500, 0], [1_500, -6], [3_000, 2])
+
+  it('is stored on the take with its average as the flat volume, and every device reads it back', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -1.5, gainPoints: shape })
+    expect(await stored('take-a')).toEqual({ points: shape, gain: -1.5, fadeIn: null })
+    expect((await read())['take-a']).toMatchObject({ gainPoints: shape, gainDb: -1.5 })
+  })
+
+  it('no points is no line: the take reads back with its flat volume alone', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -3 })
+    expect(await stored('take-a')).toMatchObject({ points: null, gain: -3 })
+    expect((await read())['take-a'].gainPoints).toBeUndefined()
+  })
+
+  it('an older client\'s edit (no gainPoints) keeps the line; null clears it', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -1.5, gainPoints: shape })
+    await gain('take-a', { gainDb: -1.5, fadeInMs: 200 })
+    expect(await stored('take-a')).toEqual({ points: shape, gain: -1.5, fadeIn: 200 })
+    await gain('take-a', { gainDb: -1.5, fadeInMs: 200, gainPoints: null })
+    expect(await stored('take-a')).toEqual({ points: null, gain: -1.5, fadeIn: 200 })
+    // An empty list is no line too.
+    await gain('take-a', { gainDb: -1.5, gainPoints: shape })
+    await gain('take-a', { gainDb: -1.5, gainPoints: [] })
+    expect((await stored('take-a')).points).toBeNull()
+  })
+
+  it('refuses a line that is unsorted, out of the limits, too long or not numbers', () => {
+    const stmts: AquillaStatement[] = []
+    const bad = [
+      line([500, 0], [400, 0]),
+      line([500, 0], [500, -1]),
+      line([0, 7]),
+      line([0, -13]),
+      line([-5, 0]),
+      [{ atMs: 1.5, db: 0 }],
+      [{ atMs: 1, db: '0' }],
+      'loud',
+      Array.from({ length: LINE_MAX_POINTS + 1 }, (_, i) => ({ atMs: i, db: 0 })),
+    ]
+    for (const gainPoints of bad) {
+      expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints }), stmts)).toThrow(/malformed/)
+    }
+    expect(lineProblem(shape)).toBeNull()
+  })
+
+  it('refuses a line past the end of the take\'s recording: nothing changes', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -3, gainPoints: shape })
+    await gain('take-a', { gainDb: 0, fadeInMs: 100, gainPoints: line([0, 0], [6_001, -3]) })
+    expect(await stored('take-a')).toEqual({ points: shape, gain: -3, fadeIn: null })
+    // Its last ms is still inside.
+    await gain('take-a', { gainDb: 0, gainPoints: line([0, 0], [6_000, -3]) })
+    expect((await stored('take-a')).points).toEqual(line([0, 0], [6_000, -3]))
+  })
+})
+
+describe('a cut splits the line', () => {
+  const shape = line([0, 0], [1_000, -6], [3_000, 0])
+  const first = line([0, 0], [1_000, -6], [2_000, -3])
+  const second = line([2_000, -3], [3_000, 0])
+
+  it('stores each piece\'s half, with the point at the cut on both', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, gainPoints: shape })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    expect((await stored('take-a')).points).toEqual(first)
+    expect((await stored('take-b')).points).toEqual(second)
+  })
+
+  it('a cut from an older client gives the new piece the take\'s whole line', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, gainPoints: shape })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b' })
+    expect((await stored('take-a')).points).toEqual(shape)
+    expect((await stored('take-b')).points).toEqual(shape)
+  })
+
+  it('refuses a malformed half', () => {
+    const stmts: AquillaStatement[] = []
+    expect(() => buildEventProjectionStmts(h.db, event('cell.audio.cut', { audioId: 'a', atMs: 2_000, newAudioId: 'b', firstGainPoints: line([5, 0], [1, 0]) }), stmts)).toThrow(/malformed/)
+  })
+
+  it('a refused cut changes neither line', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, gainPoints: shape })
+    // 50 ms from the start: inside CUT_MIN_PIECE_MS, refused.
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 50, newAudioId: 'take-b', firstGainPoints: line([0, 0], [50, 0]), secondGainPoints: line([50, 0]) })
+    expect((await stored('take-a')).points).toEqual(shape)
+  })
+
+  it('undoing the cut gives the take back its whole line', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, gainPoints: shape })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    await project('cell.audio.uncut', { audioId: 'take-a', pieceAudioId: 'take-b', trimStartMs: null, trimEndMs: null })
+    expect((await stored('take-a')).points).toEqual(shape)
+  })
+
+  it('a Redo after the joined take\'s line was changed is refused', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, gainPoints: shape })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    await project('cell.audio.uncut', { audioId: 'take-a', pieceAudioId: 'take-b', trimStartMs: null, trimEndMs: null })
+    const changed = line([0, -3], [3_000, -3])
+    await gain('take-a', { gainDb: -2.5, gainPoints: changed })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    const b = (await h.pg.query<{ deleted: number }>(`SELECT deleted FROM cell_audio WHERE audio_id = 'take-b'`)).rows[0]
+    expect(b.deleted).toBe(1)
+    expect((await stored('take-a')).points).toEqual(changed)
+  })
+})

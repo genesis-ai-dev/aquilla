@@ -761,6 +761,16 @@ export interface EventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /**
+     * AQU-2668 (Sam, Nov 19): the take's volume LINE — points `{ atMs, db }`
+     * on its recording's clock, straight in dB between them
+     * (events/volume-line.ts checks it). With points, they are the volume
+     * and `gainDb` is their average: what an older copy plays. null or []
+     * clears the line (flat at `gainDb`). ABSENT KEEPS IT: every client
+     * before AQU-2668 sends none, and its fade or volume edit must not wipe
+     * a line it cannot see.
+     */
+    gainPoints?: Array<{ atMs: number; db: number }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -839,6 +849,15 @@ export interface EventPayloads {
     newLabel?: string
     /** Optional rename of the first piece in the same step ("Take 3 · 1"). */
     firstLabel?: string
+    /**
+     * AQU-2668: the take's volume line split at the cut (the app's
+     * `splitLineAt`): each piece's half, with a point at the cut on both.
+     * Absent (an older client, or a take with no line): the first piece keeps
+     * its line and the new piece gets the same line, which plays the same,
+     * since the points are on the recording's clock.
+     */
+    firstGainPoints?: Array<{ atMs: number; db: number }> | null
+    secondGainPoints?: Array<{ atMs: number; db: number }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */

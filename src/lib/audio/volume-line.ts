@@ -17,7 +17,8 @@
 // plays (it ignores the points), and what weak hardware falls back to: the
 // writer stores the line's average there (lineAverageDb).
 //
-// THE LIMITS are the Station's volume's (useStationEditor: −12…+6 dB). The
+// THE LIMITS: points range from −24 to +6 dB, so a line can duck a breath;
+// the flat volume (gain_db, the Station's control) stays −12…+6. The
 // sync worker imports this file for its own check (events/volume-line.ts), so
 // the two can never disagree. Keep it pure: no imports.
 
@@ -28,7 +29,7 @@ export interface GainPoint {
 }
 
 /** The quietest a point may be, dB. */
-export const LINE_MIN_DB = -12
+export const LINE_MIN_DB = -24
 /** The loudest a point may be, dB. */
 export const LINE_MAX_DB = 6
 /** The most points a take's line may hold. */

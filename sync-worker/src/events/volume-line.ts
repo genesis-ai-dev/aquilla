@@ -2,8 +2,8 @@
 // model, the limits and the check live in the app's src/lib/audio/volume-line.ts.
 //
 // A line is a list of points `{ atMs, db }`: whole ms on the take's recording,
-// strictly increasing, each within the take volume's limits (the Station's
-// −12…+6 dB), at most LINE_MAX_POINTS. null or [] = no line (flat at gain_db).
+// strictly increasing, each within −24…+6 dB (the flat volume stays −12…+6),
+// at most LINE_MAX_POINTS. null or [] = no line (flat at gain_db).
 // Whether the points fit inside the recording is checked against the row
 // (its duration), in SQL, by the statement that writes them.
 

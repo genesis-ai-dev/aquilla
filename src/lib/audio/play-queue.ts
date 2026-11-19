@@ -567,7 +567,28 @@ export function __resetPlayerCeilingForTests(): void {
 function soundingKeys(): ReadonlySet<string> {
   // AQU-1767: each entry answers for its track AND for its own piece, so a cut
   // line's second piece is not mistaken for the first one still ringing.
-  return new Set(overlayPool.flatMap((e) => [`${e.cellId}\u0000${e.slot}`, overlayPieceKey(e.cellId, e.slot, e.audioId)]))
+  const keys = new Set(overlayPool.flatMap((e) => [`${e.cellId}\u0000${e.slot}`, overlayPieceKey(e.cellId, e.slot, e.audioId)]))
+  // AQU-2501 (Nov 19): …and what has been heard to its end counts as sounding.
+  for (const k of heardToEnd) keys.add(k)
+  return keys
+}
+
+/**
+ * AQU-2501 (Nov 19): the takes (and pieces) that have played to their own end
+ * since the last jump or line change. The planner is stateless: "not sounding,
+ * and the playhead inside it" means "start it" — and a picture says where it
+ * is a little after it was there, so a tick landing just before a take's end,
+ * after its audio had played out on the audio clock, started its tail again
+ * (a blip of a few ms; with the picture frozen a moment, most of a second
+ * heard twice). What has been heard is remembered, and never started again
+ * until a jump (`disposeAllOverlays`) or a change to the lines lets it go.
+ */
+const heardToEnd = new Set<string>()
+
+/** A take, or a piece of one, played to its own end (not failed, not cut off). */
+function noteHeardToEnd(entry: OverlayEntry): void {
+  heardToEnd.add(overlayKey(entry.cellId, entry.slot))
+  heardToEnd.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
 }
 
 /** AQU-1767: one PIECE of a cut take on one track. */
@@ -824,6 +845,7 @@ function makeRoomForLineTake(): void {
 }
 
 function disposeAllOverlays(): void {
+  heardToEnd.clear() // AQU-2501: a jump, a stop, a file switch — heard afresh from here
   while (overlayPool.length > 0) removeOverlayEntry(overlayPool[overlayPool.length - 1])
   disposeDubStash()
   progDropReady() // AQU-2501: the next line's take's player made ready
@@ -6082,6 +6104,7 @@ function startFromMemory(
   if (!voice) return "unavailable"
   entry.memory = { voice, plan, dueSec: when != null ? (aheadOfSec ?? (onClock != null ? plan.layer!.startSec : null)) : null }
   voice.onended = () => {
+    noteHeardToEnd(entry) // AQU-2501 (Nov 19)
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "ended")
   }
@@ -6941,6 +6964,7 @@ function wireOverlayElement(
     }
   }
   audio.onended = () => {
+    noteHeardToEnd(entry) // AQU-2501 (Nov 19)
     removeOverlayEntry(entry)
     progOnTargetFinished(entry, "ended")
   }
@@ -8558,6 +8582,7 @@ export function stopExternalDubs(): void {
 export function updateExternalDubCells(cells: CellData[]): void {
   if (!externalDubs || !activeContext) return
   activeContext = { ...activeContext, cells }
+  heardToEnd.clear() // AQU-2501 (Nov 19): a take moved or re-recorded may be heard again
   refreshMemoryLevels()
   externalDubs.restock = true
   // AQU-2471 (review, Nov 9): the clips waiting in memory for their start are

@@ -7,8 +7,8 @@
 //
 //     recording
 //       → evening-out correction      (its own stage, from its own field)
-//       → the take's own volume       (gain_db, the Station's line)
-//         and fades
+//       → the take's own volume       (AQU-2668: its volume LINE,
+//         and fades                    volume-line.ts; no points = gain_db)
 //       → track volume → main volume  (the mixer's track and master nodes)
 //       → peak guard                  (the mixer's limiter / exports' guardPeak)
 //
@@ -43,6 +43,7 @@
 // simply starts playing at the target.
 
 import { SILENT_LUFS } from "./loudness"
+import { lineAverageDb, lineDbAt, type GainPoint } from "./volume-line"
 
 /** The level takes are evened out to unless the caller names another. */
 export const DEFAULT_EVEN_TARGET_LUFS = -16
@@ -63,6 +64,18 @@ export interface TakeGainFields {
   truePeakDb?: number | null
   /** The target it was evened out to, LUFS (cell.audio.even); null = not evened out. */
   evenTargetLufs?: number | null
+  /** AQU-2668: its volume line, on the recording's clock; absent/empty = flat at `gainDb`. */
+  gainPoints?: readonly GainPoint[] | null
+  /** The kept part (for the line's average and the fades). */
+  trimStartMs?: number | null
+  trimEndMs?: number | null
+  durationMs?: number | null
+}
+
+/** The fields the gain at a moment reads: the stages, and the fades. */
+export interface TakeLineFields extends TakeGainFields {
+  fadeInMs?: number | null
+  fadeOutMs?: number | null
 }
 
 export type GainStage = { stage: "evenOut" | "ownVolume"; db: number }
@@ -70,8 +83,11 @@ export type GainStage = { stage: "evenOut" | "ownVolume"; db: number }
 export interface TakeGain {
   /** What the take's stages add up to, dB (before its fades and the track). */
   gainDb: number
-  /** Its own volume, dB (stage 2). */
+  /** Its own volume, dB (stage 2): its flat volume, or (AQU-2668) its line's
+   *  average over the kept part when it has a line. */
   ownDb: number
+  /** AQU-2668: its volume line (stage 2), null = flat at `ownDb`. */
+  line: readonly GainPoint[] | null
   /** The evening-out correction, dB (stage 1; 0 when not evened, not measured or silent). */
   correctionDb: number
   /** The take's stages in the order they apply. */
@@ -110,11 +126,14 @@ export function evenOutCorrection(att: TakeGainFields | null | undefined): { cor
 
 /** The whole answer: the take's stages, what they add up to, and why. */
 export function takeGain(att: TakeGainFields | null | undefined): TakeGain {
-  const ownDb = num(att?.gainDb) ?? 0
+  const line = lineOf(att)
+  const flat = num(att?.gainDb) ?? 0
+  const ownDb = line ? lineAverageDb(line, ...keptSpanMs(att, line)) : flat
   const { correctionDb, wantedDb, held } = evenOutCorrection(att)
   return {
     gainDb: correctionDb + ownDb,
     ownDb,
+    line,
     correctionDb,
     stages: [{ stage: "evenOut", db: correctionDb }, { stage: "ownVolume", db: ownDb }],
     wantedDb,
@@ -127,5 +146,56 @@ export function takeGain(att: TakeGainFields | null | undefined): TakeGain {
 /** What the take's stages add up to, dB: the number the mixer's take node
  *  and every export apply (then its fades, then the track and main). */
 export function takeGainDb(att: TakeGainFields | null | undefined): number {
+  return takeGain(att).gainDb
+}
+
+// ——— AQU-2668: the take's volume is a line ———————————————————————————————
+
+/** The take's stored line, or null when it has none (flat at gain_db). */
+export function lineOf(att: TakeGainFields | null | undefined): readonly GainPoint[] | null {
+  const p = att?.gainPoints
+  return Array.isArray(p) && p.length > 0 ? p : null
+}
+
+/** The kept part on the recording's clock, ms; its end unknown = the line's last point. */
+function keptSpanMs(att: TakeGainFields | null | undefined, line: readonly GainPoint[]): [number, number] {
+  const from = Math.max(0, num(att?.trimStartMs) ?? 0)
+  const to = num(att?.trimEndMs) ?? num(att?.durationMs) ?? null
+  if (to != null && to > from) return [from, to]
+  return [Math.min(from, line[0].atMs), Math.max(from, line[line.length - 1].atMs)]
+}
+
+/**
+ * The take's level at `ms` of its recording, dB, before its fades: the
+ * evening-out correction, then its volume line (or its flat volume when it has
+ * no line). The fades go on top (`takeGainAt`), then the track and main.
+ */
+export function takeLineDbAt(att: TakeGainFields | null | undefined, ms: number): number {
+  return evenOutCorrection(att).correctionDb + lineDbAt(lineOf(att), ms, num(att?.gainDb) ?? 0)
+}
+
+/**
+ * THE GAIN AT A MOMENT of the take (`ms` on its recording's clock), as a
+ * multiplier: the correction plus the line, with the fades on top inside the
+ * kept part. The one rule the mixer schedules, every export renders and the
+ * Station draws.
+ */
+export function takeGainAt(att: TakeLineFields | null | undefined, ms: number): number {
+  let g = Math.pow(10, takeLineDbAt(att, ms) / 20)
+  const start = Math.max(0, num(att?.trimStartMs) ?? 0)
+  const end = num(att?.trimEndMs) ?? num(att?.durationMs) ?? null
+  const fin = num(att?.fadeInMs) ?? 0
+  const fout = num(att?.fadeOutMs) ?? 0
+  if (fin > 0 && ms < start + fin) g *= Math.max(0, Math.min(1, (ms - start) / fin))
+  if (fout > 0 && end != null && ms > end - fout) g *= Math.max(0, Math.min(1, (end - ms) / fout))
+  return g
+}
+
+/**
+ * The take as ONE flat level, dB, correction included: its flat volume, or its
+ * line's average over the kept part. What weak hardware plays when the line
+ * can't be scheduled (Sam's standing rule: play, never fail).
+ */
+export function takeFlatDb(att: TakeGainFields | null | undefined): number {
   return takeGain(att).gainDb
 }

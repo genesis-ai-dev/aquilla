@@ -675,8 +675,17 @@ describe("TranscribeEditor — hidden lines (AQU-2503)", () => {
   // line, whoever runs it and wherever it is run from — as in the Text table,
   // where a hidden row in a selection is left out of the bulk run.
   it("Transcribe all leaves a hidden row out", async () => {
+    // The pass that starts as the view opens (Fast)…
+    const fast = render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
+    await waitFor(() => expect(asrCalls).toEqual(["a"]))
+    await screen.findByTestId("transcribe-run-all")
+    expect(asrCalls).toEqual(["a"])
+    fast.unmount()
+    // …and the button (Smart, which waits for it).
+    act(() => setTranscribeSpeed("u", "smart"))
+    asrCalls.length = 0
     render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
-    fireEvent.click(screen.getByTestId("transcribe-run-all"))
+    fireEvent.click(await screen.findByTestId("transcribe-run-all"))
     await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
     expect(asrCalls).toEqual(["a"])
   })

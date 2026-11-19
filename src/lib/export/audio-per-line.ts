@@ -508,7 +508,7 @@ export async function exportAudioPerLine(
           trimStartMs: attachment?.trimStartMs,
           trimEndMs: attachment?.trimEndMs,
         })
-        const kept = applyClipLevelPcm(win.isFull ? pcm : pcm.subarray(win.start, win.end), TARGET_RATE, attachment)
+        const kept = applyClipLevelPcm(win.isFull ? pcm : pcm.subarray(win.start, win.end), TARGET_RATE, attachment, win.isFull ? 0 : (win.start / TARGET_RATE) * 1000)
         bytes = new Uint8Array(await encodeWavPcm16(kept, TARGET_RATE).arrayBuffer())
         ext = "wav"
       } else {

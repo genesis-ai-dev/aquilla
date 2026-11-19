@@ -22,6 +22,7 @@
 // that much before it ends here too, and the two are mixed, as playback plays
 // them (overlap-mix.ts).
 
+import type { GainPoint } from "@/lib/audio/volume-line"
 import { applyClipLevelPcm, levelFields } from "@/lib/export/clip-level"
 import JSZip from "jszip"
 
@@ -56,6 +57,8 @@ export interface ChapterClip {
   gainDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
+  /** AQU-2668: its volume line, the correction already in each point (levelFields). */
+  gainPoints?: GainPoint[] | null
   /**
    * AQU-965: validated-only withdrew this take, so the stitch writes a GAP of
    * its length here instead of its audio.
@@ -86,7 +89,7 @@ export type ChapterClipPart =
   /** AQU-2432: the take after this starts this long before the take before
    *  it ends, mixed with it. */
   | { kind: "overlap"; ms: number }
-  | ({ kind: "take" } & Pick<ChapterClip, "audioId" | "url" | "trimStartMs" | "trimEndMs" | "silenced" | "durationMs" | "gainDb" | "fadeInMs" | "fadeOutMs">)
+  | ({ kind: "take" } & Pick<ChapterClip, "audioId" | "url" | "trimStartMs" | "trimEndMs" | "silenced" | "durationMs" | "gainDb" | "fadeInMs" | "fadeOutMs" | "gainPoints">)
 
 export interface GroupAudioByChapterOptions {
   /**
@@ -453,7 +456,7 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
    */
   const takeSamples = async (
     cell: CellData,
-    take: Pick<ChapterClip, "cellId" | "audioId" | "url" | "trimStartMs" | "trimEndMs" | "silenced" | "durationMs" | "gainDb" | "fadeInMs" | "fadeOutMs">,
+    take: Pick<ChapterClip, "cellId" | "audioId" | "url" | "trimStartMs" | "trimEndMs" | "silenced" | "durationMs" | "gainDb" | "fadeInMs" | "fadeOutMs" | "gainPoints">,
   ): Promise<{ samples: Float32Array; silenced: boolean } | null> => {
     // AQU-965: a withdrawn take is a GAP OF ITS OWN LENGTH, so the verses
     // around it stay where the reader heard them. Written straight from the
@@ -496,7 +499,7 @@ export async function exportAudioByChapter(args: ExportChapterArgs): Promise<Exp
         trimEndMs: take.trimEndMs,
       })
       // AQU-2327: its volume and fades, as the timeline plays them.
-      const slice = applyClipLevelPcm(win.isFull ? pcm : pcm.subarray(win.start, win.end), TARGET_RATE, take)
+      const slice = applyClipLevelPcm(win.isFull ? pcm : pcm.subarray(win.start, win.end), TARGET_RATE, take, win.isFull ? 0 : (win.start / TARGET_RATE) * 1000)
       // Withdrawn, and its length was not known up front — so it was decoded
       // only to measure. The samples are discarded; the gap they sized ships.
       return take.silenced

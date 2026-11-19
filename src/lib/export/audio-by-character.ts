@@ -24,6 +24,7 @@
 // The orchestrator takes an injected decode/fetch so tests can supply fakes;
 // production wires real Web Audio + sync-worker fetch.
 
+import type { GainPoint } from "@/lib/audio/volume-line"
 import { applyClipLevelPcm, guardPeak, levelFields } from "@/lib/export/clip-level"
 import JSZip from "jszip"
 import { resolvePcmWindow } from "@/lib/audio/pcm-window"
@@ -68,6 +69,8 @@ export interface CharacterClip {
   gainDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
+  /** AQU-2668: its volume line, the correction already in each point (levelFields). */
+  gainPoints?: GainPoint[] | null
 }
 
 export interface CharacterGroup {
@@ -621,8 +624,10 @@ export async function exportAudioByCharacter(
           })
           const kept = win.isFull ? pcm : pcm.subarray(win.start, win.end)
           // AQU-2327: its volume and fades, as the timeline plays them.
-          const audible = applyClipLevelPcm(kept, TARGET_RATE, clip)
-          placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...((clip.gainDb ?? 0) > 0 ? { raised: true } : {}) })
+          const audible = applyClipLevelPcm(kept, TARGET_RATE, clip, win.isFull ? 0 : (win.start / TARGET_RATE) * 1000)
+          // AQU-2668: raised anywhere along its line counts too.
+          const raised = (clip.gainDb ?? 0) > 0 || (clip.gainPoints ?? []).some((p) => p.db > 0)
+          placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...(raised ? { raised: true } : {}) })
         }
       } catch (err) {
         console.warn(`[audio-by-character] skipping clip ${clip.audioId} (${clip.cellId}):`, err)

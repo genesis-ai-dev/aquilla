@@ -351,7 +351,7 @@ describe("EditorTable — a revealed parked row", () => {
   // entry still hands focus back to the button, as the menu always has.
   // Merge of dev: the menu opens from a right-click on the source column (dev's
   // 6f7ece01a), or from its three-dot button (dev's AQU-2657).
-  it("after Show cell or Hide cell, focus goes to the row, where Space plays; after another entry, back to the source column the menu was opened on", async () => {
+  it("after Show cell, Hide cell or any other entry, focus goes to the row, where Space plays, never back to the menu", async () => {
     const store = makeStore({ hidden: true, showHidden: true })
     // A maintainer, who also has "Set a new milestone…" to compare with.
     renderTable({ project: projectAt(ROLE.MAINTAINER), cellStore: store }, { onSetCellHidden: () => {}, onSetMilestone: () => {} })
@@ -373,9 +373,9 @@ describe("EditorTable — a revealed parked row", () => {
     trigger.focus()
     openMenu("cue-a")
     fireEvent.click(await screen.findByTestId("cell-menu-set-milestone"))
-    // Merge of dev (Nov 19): the source column has its three-dot button again
-    // (dev's AQU-2657), and the menu hands focus back to it, inside the column.
-    await waitFor(() => expect(document.activeElement).toBe(within(rowEl("cue-a")).getByTestId("cell-menu-button-cue-a")))
+    // Nov 19: one rule for every entry, so dev's three-dot button (AQU-2657)
+    // never gets focus back and Space never reopens the menu.
+    await waitFor(() => expect(document.activeElement).toBe(gridEl("cue-a")))
   })
 
   it("does not render at all while the reveal is off — and so carries no badge", async () => {

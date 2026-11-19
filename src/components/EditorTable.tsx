@@ -4396,15 +4396,9 @@ function CellSourceMenu({
   // goes back to the row, where Space plays and pauses, not to where the menu
   // was opened from. (On the old menu button, the next Space reopened the menu
   // and a second one picked "Edit source text": during Play, a person pressing
-  // Space to pause edited a line instead.) Every other entry returns focus as
-  // the menu always has.
-  const toggledHiddenRef = useRef(false)
+  // Space to pause edited a line instead.) Nov 19: the same for every entry,
+  // so the three-dot button never gets focus back (see `finalFocus`).
   const toggleHidden = onToggleHidden
-    ? () => {
-        toggledHiddenRef.current = true
-        onToggleHidden()
-      }
-    : undefined
   const [menuOpen, setMenuOpen] = useState(false)
   // Was the menu open when this press began? Pressing the button while its
   // menu is open dismisses the menu first (an outside press), so the click
@@ -4520,13 +4514,16 @@ function CellSourceMenu({
           className="min-w-[13rem]"
           onClick={(e) => e.stopPropagation()}
           finalFocus={() => {
-            if (!toggledHiddenRef.current) return true
-            toggledHiddenRef.current = false
-            // Not out of a window the Show opened, and not onto a row that
+            // One rule for every entry: focus goes to the row, where Space
+            // plays and pauses, never back to the menu's button (where the
+            // next Space would reopen the menu). Not out of a window an entry
+            // opened or a field it started editing, and not onto a row that
             // has left the table (a line hidden with "Show hidden cells" off).
-            if (document.activeElement?.closest("[role='dialog'], [role='alertdialog']")) return false
+            const active = document.activeElement as HTMLElement | null
+            if (active?.closest("[role='dialog'], [role='alertdialog']")) return false
+            if (active && (active.isContentEditable || active.matches("input, textarea, select"))) return false
             const row = rowElement?.()
-            return row?.isConnected ? row : false
+            return row?.isConnected ? row : true
           }}
         >
           {(onToggleSourceEdit || sourceEditDisabledReason) && (

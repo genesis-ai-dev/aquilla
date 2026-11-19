@@ -351,7 +351,7 @@ describe("a take's volume line on playback", () => {
     vi.stubGlobal("AudioContext", function AC(this: unknown) {
       return {
         state: "running", currentTime: 0, destination: { name: "out" },
-        // master, track, the take's fade node, then the line node (which won't connect).
+        // master, the take's fade node, its track, then the line node (which won't connect).
         createGain: () => { const i = gains++; return node(`gain${i}`, i === 3) },
         createDynamicsCompressor: () => node("guard"),
         createMediaElementSource: () => node("source"),
@@ -360,7 +360,7 @@ describe("a take's volume line on playback", () => {
     } as unknown as typeof AudioContext)
     const { el } = element(1.5, false)
     expect(mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))).toBe(true)
-    expect(links).toContain("gain2→gain1")
+    expect(links).toContain("gain1→gain2")
     expect(sets.some((v) => Math.abs(v - amp(avg)) < 1e-6)).toBe(true)
   })
 

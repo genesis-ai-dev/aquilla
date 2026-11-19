@@ -99,6 +99,8 @@ interface Route {
   clip: GainNode
   /** AQU-2668: the take's volume-line node, after `clip`; made when first needed. */
   line: GainNode | null
+  /** Review S5: making the line node failed once; the take plays flat. */
+  lineFailed?: boolean
   /** Where the take's nodes go (its track). */
   out: AudioNode
   level: ClipLevel | null
@@ -170,17 +172,30 @@ function canScheduleLine(p: AudioParam): boolean {
   return typeof p.exponentialRampToValueAtTime === "function" && !isLowMemoryActive()
 }
 
-/** The take's line node, put in after its fade node the first time it is needed. */
+/** The take's line node, put in after its fade node the first time it is
+ *  needed. Review S5: a swap that fails part-way puts the fade node straight
+ *  back on its track, so the take plays (flat at its average), never silent,
+ *  and isn't tried again. */
 function lineNodeOf(r: Route, ctx: AudioContext): GainNode | null {
   if (r.line) return r.line
+  if (r.lineFailed) return null
+  let n: GainNode | null = null
   try {
-    const n = ctx.createGain()
+    n = ctx.createGain()
     r.clip.disconnect()
     r.clip.connect(n)
     n.connect(r.out)
     r.line = n
     return n
   } catch {
+    r.lineFailed = true
+    try { n?.disconnect() } catch { /* never wired */ }
+    try {
+      r.clip.disconnect()
+      r.clip.connect(r.out)
+    } catch {
+      // Nothing more can be done for this element: it keeps what it has.
+    }
     return null
   }
 }
@@ -198,7 +213,18 @@ function lineNodeOf(r: Route, ctx: AudioContext): GainNode | null {
  */
 function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, line: readonly GainPoint[]): boolean {
   const n = lineNodeOf(r, ctx)
-  if (!n || !canScheduleLine(n.gain)) return false
+  if (!n) return false
+  if (!canScheduleLine(n.gain)) {
+    // Review S2: let go of what the node holds (low-memory mode switched on
+    // mid-play), or the line would stack on the average the fade node takes.
+    try {
+      n.gain.cancelScheduledValues(ctx.currentTime)
+      n.gain.setValueAtTime(1, ctx.currentTime)
+    } catch {
+      // A node that can't be set at all: nothing was scheduled on it either.
+    }
+    return false
+  }
   const p = n.gain
   const now = ctx.currentTime
   const pos = el.currentTime

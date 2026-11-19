@@ -33,7 +33,8 @@
 // so the two can never disagree. Keep it pure: no imports.
 
 export interface GainPoint {
-  /** On the take's recording clock, whole ms. */
+  /** On the take's recording clock, ms, to the microsecond (Sam, Nov 19:
+   *  sample-level zoom places a point on one sample, at any rate). */
   atMs: number
   /** dB, at most LINE_MAX_DB; null = silence (−∞). */
   db: number | null
@@ -43,6 +44,11 @@ export interface GainPoint {
 export const LINE_MAX_DB = 6
 /** The most points a take's line may hold. */
 export const LINE_MAX_POINTS = 500
+/** The latest a point may sit, ms (24 h): a ceiling so no time overflows the
+ *  server's arithmetic. Only ever widen it: a rebuild re-checks old events. */
+export const LINE_MAX_MS = 86_400_000
+/** A time as a point keeps it: ms to the microsecond (0.001 ms). */
+export const roundTimeMs = (ms: number): number => Math.round(ms * 1000) / 1000
 /** A join's ramp at each seam, ms (Sam: "so there's no click"). */
 export const SEAM_RAMP_MS = 10
 /** Where a ramp into or out of silence bottoms out, dB (a gain of 1e-4) —
@@ -144,9 +150,9 @@ export function storedFlatDb(points: readonly GainPoint[], fromMs: number, toMs:
 export type LineProblem = "malformed" | "unsorted" | "outside" | "range" | "too-many"
 
 /**
- * What is wrong with a line, or null when it may be stored: points with whole
- * ms in strictly increasing order, on the recording (0 to its length when it
- * is known), each a finite dB no louder than LINE_MAX_DB or null (silence),
+ * What is wrong with a line, or null when it may be stored: points with
+ * times to the microsecond in strictly increasing order, on the recording (0
+ * to its length when it is known, and never past LINE_MAX_MS), each a finite dB no louder than LINE_MAX_DB or null (silence),
  * at most LINE_MAX_POINTS. The server runs this same function (sync-worker
  * events/volume-line.ts).
  */
@@ -158,9 +164,10 @@ export function lineProblem(points: unknown, take?: { durationMs?: number | null
   for (const p of points as unknown[]) {
     if (!p || typeof p !== "object") return "malformed"
     const { atMs, db } = p as Record<string, unknown>
-    if (typeof atMs !== "number" || !Number.isInteger(atMs)) return "malformed"
+    if (typeof atMs !== "number" || !Number.isFinite(atMs)) return "malformed"
     if (db !== null && (typeof db !== "number" || !Number.isFinite(db))) return "malformed"
-    if (atMs < 0 || (take?.durationMs != null && atMs > take.durationMs)) return "outside"
+    if (atMs < 0 || atMs > LINE_MAX_MS || (take?.durationMs != null && atMs > take.durationMs)) return "outside"
+    if (Math.abs(atMs * 1000 - Math.round(atMs * 1000)) > 1e-3) return "malformed"
     if (db !== null && db > LINE_MAX_DB) return "range"
     if (atMs <= prev) return "unsorted"
     prev = atMs
@@ -172,8 +179,8 @@ const round2 = (x: number) => Math.round(x * 100) / 100
 /** A level as a point stores it, held at the top and rounded; −∞ is silence. */
 const toStored = (db: number): number | null => (db === -Infinity ? null : round2(Math.min(LINE_MAX_DB, db)))
 
-/** A line as it may be stored: whole ms, sorted, held at the top, silence as
- *  null, one point per ms (the later wins); empty = null (no line). */
+/** A line as it may be stored: times to the microsecond, sorted, held at the
+ *  top, silence as null, one point per time (the later wins); empty = null. */
 export function normalizeLine(points: readonly GainPoint[] | null | undefined): GainPoint[] | null {
   if (!isLine(points)) return null
   const byMs = new Map<number, number | null>()
@@ -181,7 +188,7 @@ export function normalizeLine(points: readonly GainPoint[] | null | undefined): 
     if (!Number.isFinite(p.atMs)) continue
     const db = p.db == null ? -Infinity : p.db
     if (Number.isNaN(db) || db === Infinity) continue
-    byMs.set(Math.max(0, Math.round(p.atMs)), toStored(db))
+    byMs.set(Math.max(0, roundTimeMs(p.atMs)), toStored(db))
   }
   const out = [...byMs].sort((a, b) => a[0] - b[0]).map(([atMs, db]) => ({ atMs, db }))
   return out.length > 0 ? out.slice(0, LINE_MAX_POINTS) : null
@@ -206,7 +213,7 @@ export function sameLine(a: readonly GainPoint[] | null | undefined, b: readonly
  */
 export function splitLineAt(points: readonly GainPoint[] | null | undefined, atMs: number): { first: GainPoint[] | null; second: GainPoint[] | null } {
   if (!isLine(points)) return { first: null, second: null }
-  const at = Math.round(atMs)
+  const at = roundTimeMs(atMs)
   const edge = { atMs: at, db: toStored(lineDbAt(points, at)) }
   const on = points.find((p) => p.atMs === at)
   const cutPoint = on ? { ...on } : edge
@@ -243,7 +250,7 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
   const at = (part: StitchPart, joinedMs: number) => lineDbAt(part.points, part.fromMs + (joinedMs - part.atMs), part.flatDb)
   const out: GainPoint[] = []
   const push = (atMs: number, db: number) => {
-    const t = Math.round(atMs)
+    const t = roundTimeMs(atMs)
     const prev = out[out.length - 1]
     if (prev && t <= prev.atMs) {
       if (t === prev.atMs) prev.db = toStored(db)

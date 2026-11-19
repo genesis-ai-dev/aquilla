@@ -2453,7 +2453,7 @@ case 'cell.audio.attach': {
             `UPDATE cell_audio SET gain_db = ?, fade_in_ms = ?, fade_out_ms = ?,
                     gain_points_json = CASE WHEN ? THEN ? ELSE gain_points_json END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
-                AND (?::bigint IS NULL OR duration_ms IS NULL OR ?::bigint <= duration_ms)`,
+                AND (?::double precision IS NULL OR duration_ms IS NULL OR ?::double precision <= duration_ms)`,
           )
           .bind(
             p.gainDb ?? null,

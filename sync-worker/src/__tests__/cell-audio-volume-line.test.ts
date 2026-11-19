@@ -140,7 +140,7 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
       [{ atMs: 0, db: Number.NEGATIVE_INFINITY }],
       [{ atMs: 0, db: '-inf' }],
       line([-5, 0]),
-      [{ atMs: 1.5, db: 0 }],
+      [{ atMs: 1.5555, db: 0 }],
       [{ atMs: 1, db: '0' }],
       'loud',
       Array.from({ length: LINE_MAX_POINTS + 1 }, (_, i) => ({ atMs: i, db: 0 })),

@@ -2,7 +2,8 @@
 -- like Pro Tools' clip-gain line or REAPER's take envelope (Sam, Nov 19).
 --
 --   cell_audio.gain_points_json   the line: JSON points [{"atMs":…,"db":…}],
---                                 whole ms on the take's RECORDING clock (the
+--                                 ms to the microsecond (1234.567; never
+--                                 whole ms only) on the take's RECORDING clock (the
 --                                 trim's clock), strictly increasing, each
 --                                 at most +6 dB, or "db": null for silence
 --                                 (−∞; JSON has no −Infinity), at most 500;

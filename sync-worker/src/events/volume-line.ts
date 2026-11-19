@@ -1,7 +1,8 @@
 // AQU-2668 (Sam, Nov 19): the server's side of a take's volume line. The
 // model, the limits and the check live in the app's src/lib/audio/volume-line.ts.
 //
-// A line is a list of points `{ atMs, db }`: whole ms on the take's recording,
+// A line is a list of points `{ atMs, db }`: ms to the microsecond (never
+// rounded to whole ms; Sam, Nov 19) on the take's recording, at most 24 h,
 // strictly increasing, each at most +6 dB or null for silence (−∞; Sam,
 // Nov 19), at most LINE_MAX_POINTS. The flat volume stays −12…+6. null or [] = no line (flat at gain_db).
 // Whether the points fit inside the recording is checked against the row

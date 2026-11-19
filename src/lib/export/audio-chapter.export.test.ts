@@ -343,6 +343,8 @@ describe("exportAudioByChapter — an unrecorded verse whose room was closed (AQ
   const run = (cells: CellData[]) =>
     exportAudioByChapter({
       cells,
+      // AQU-2488: a book follows its recordings.
+      timing: "recordings",
       projectId: "p1",
       fetchBytes: async ({ audioId }) => new TextEncoder().encode(audioId),
       decode: async (bytes) => {

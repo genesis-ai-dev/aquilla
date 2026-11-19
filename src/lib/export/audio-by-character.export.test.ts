@@ -302,6 +302,9 @@ describe("what is actually inside the zip", () => {
     const progress: [number, number][] = []
     const result = await exportAudioByCharacter({
       cells: [verse("v1"), verse("v2")],
+      // AQU-2488: a file that follows its source; one following its
+      // recordings gives every take a place.
+      timing: "source",
       settings: SETTINGS,
       projectId: "p1",
       langCode: "swh",
@@ -315,7 +318,8 @@ describe("what is actually inside the zip", () => {
     })
     expect(fetched).toEqual([])
     expect(result).toMatchObject({ clips: 2, untimed: 2, skipped: 0, characters: 0 })
-    expect(progress.at(-1)).toEqual([2, 2])
+    // AQU-2488: progress counts the recordings the export places; none here.
+    expect(progress).toEqual([])
   })
 
   // ── The mix contains what you hear (Sam, 2026-08-27) ─────────────────────

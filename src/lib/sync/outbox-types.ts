@@ -604,6 +604,9 @@ export interface OutboxEventPayloads {
      *  the first piece keeps the line and the new piece gets a copy. */
     firstGainPoints?: GainPoint[] | null
     secondGainPoints?: GainPoint[] | null
+    /** Review N2: the line the halves were split from; they land only while
+     *  the take still has it. */
+    splitFromGainPoints?: readonly GainPoint[] | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */

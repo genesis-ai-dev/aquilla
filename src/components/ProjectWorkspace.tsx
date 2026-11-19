@@ -4929,7 +4929,9 @@ export function ProjectWorkspace() {
         atMs,
         newAudioId,
         ...labels,
-        ...(halves.first && halves.second ? { firstGainPoints: halves.first, secondGainPoints: halves.second } : {}),
+        // Review N2: with the line they came from, so a colleague's newer line
+        // is never overwritten.
+        ...(halves.first && halves.second ? { firstGainPoints: halves.first, secondGainPoints: halves.second, splitFromGainPoints: att.gainPoints } : {}),
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })

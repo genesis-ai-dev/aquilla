@@ -2579,6 +2579,13 @@ case 'cell.audio.attach': {
       // plays the same.
       const firstLine = p.firstGainPoints != null ? storedLine(p.firstGainPoints, `cell.audio.cut event ${event.id}`) : null
       const secondLine = p.secondGainPoints != null ? storedLine(p.secondGainPoints, `cell.audio.cut event ${event.id}`) : null
+      // Review N2: the halves name the line they were split from, and land
+      // only while the take still has it. A colleague's newer line, landed in
+      // between, is never overwritten: both pieces keep it whole.
+      if ((firstLine != null || secondLine != null) && p.splitFromGainPoints == null) {
+        throw new Error(`cell.audio.cut event ${event.id} has a malformed payload (volume line halves without splitFromGainPoints)`)
+      }
+      const splitFrom = p.splitFromGainPoints != null ? storedLine(p.splitFromGainPoints, `cell.audio.cut event ${event.id}`) : null
       const cutEvent = { id: event.id, projectId: event.projectId, fileId: event.fileId, cellId: event.cellId, serverTs: event.serverTs, serverSeq: event.serverSeq }
       // 0. AQU-2492: the Redo. The piece is a removed piece of this take,
       //    over the same bytes, starting at the cut and running to the take's
@@ -2626,7 +2633,7 @@ case 'cell.audio.attach': {
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,
                    COALESCE(a.piece_of, a.audio_id),
                    a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs,
-                   COALESCE(?, a.gain_points_json)
+                   CASE WHEN a.gain_points_json IS NOT DISTINCT FROM ? THEN COALESCE(?, a.gain_points_json) ELSE a.gain_points_json END
               FROM cell_audio a
              WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
                AND a.deleted = 0 AND a.role = 'dub'
@@ -2640,6 +2647,7 @@ case 'cell.audio.attach': {
             event.serverTs,
             atMs,
             p.newLabel ?? null,
+            splitFrom,
             secondLine,
             event.projectId,
             event.fileId,
@@ -2669,13 +2677,14 @@ case 'cell.audio.attach': {
         db
           .prepare(
             `UPDATE cell_audio SET trim_end_ms = ?, label = COALESCE(?, label),
-                    gain_points_json = COALESCE(?, gain_points_json)
+                    gain_points_json = CASE WHEN gain_points_json IS NOT DISTINCT FROM ? THEN COALESCE(?, gain_points_json) ELSE gain_points_json END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
                 AND ${cutLanded}`,
           )
           .bind(
             atMs,
             p.firstLabel ?? null,
+            splitFrom,
             firstLine,
             event.projectId,
             event.fileId,

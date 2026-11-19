@@ -1049,6 +1049,8 @@ export interface CellAudioCutInput {
   /** AQU-2668: the piece's volume line split at the cut (`splitLineAt`). */
   firstGainPoints?: GainPoint[] | null
   secondGainPoints?: GainPoint[] | null
+  /** Review N2: the line the halves were split from (sent with them). */
+  splitFromGainPoints?: readonly GainPoint[] | null
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
   /** AQU-1612: the lane row's id, when the caller has it. Must match `targetLang`. */
@@ -1082,6 +1084,7 @@ export async function emitCellAudioCut(input: CellAudioCutInput): Promise<string
       ...(input.firstLabel ? { firstLabel: input.firstLabel } : {}),
       ...(input.firstGainPoints ? { firstGainPoints: input.firstGainPoints } : {}),
       ...(input.secondGainPoints ? { secondGainPoints: input.secondGainPoints } : {}),
+      ...(input.splitFromGainPoints ? { splitFromGainPoints: input.splitFromGainPoints } : {}),
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,

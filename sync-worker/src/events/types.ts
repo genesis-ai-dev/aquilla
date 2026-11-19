@@ -770,7 +770,7 @@ export interface EventPayloads {
      * before AQU-2668 sends none, and its fade or volume edit must not wipe
      * a line it cannot see.
      */
-    gainPoints?: Array<{ atMs: number; db: number }> | null
+    gainPoints?: Array<{ atMs: number; db: number | null }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -856,8 +856,12 @@ export interface EventPayloads {
      * its line and the new piece gets the same line, which plays the same,
      * since the points are on the recording's clock.
      */
-    firstGainPoints?: Array<{ atMs: number; db: number }> | null
-    secondGainPoints?: Array<{ atMs: number; db: number }> | null
+    firstGainPoints?: Array<{ atMs: number; db: number | null }> | null
+    secondGainPoints?: Array<{ atMs: number; db: number | null }> | null
+    /** Review N2: the line the halves were split from (required with them).
+     *  They land only while the take still has it, so a colleague's newer
+     *  line is never overwritten. */
+    splitFromGainPoints?: Array<{ atMs: number; db: number | null }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */

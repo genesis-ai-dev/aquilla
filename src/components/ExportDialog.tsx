@@ -2013,7 +2013,13 @@ export function ExportDialog({
         // REFUSE RATHER THAN DOWNLOAD NOTHING. A zip with no entries is still
         // a valid archive, and handing one over reads as success.
         if (result.characters === 0) {
-          const msg = emptyAudioMessage(result)
+          // AQU-2650 (review, Nov 19): Full episode carries the voices only. An
+          // episode whose recordings are all on music or effects tracks has
+          // recordings, as its preview says, and none of them is a voice.
+          const msg =
+            episode && result.clips === 0 && addedTrackTakes > 0
+              ? t("importExport.status.episodeVoicesOnly")
+              : emptyAudioMessage(result)
           setStatus({ kind: "error", msg })
           if (exportToastRef.current != null) {
             toast.update(exportToastRef.current, { type: "error", title: msg })

@@ -739,6 +739,8 @@ export const importExport = defineNamespace({
     "importExport.status.preparingEpisodeExport": "Preparing the full-episode file…",
     "importExport.status.buildingEpisodeFile": "Building the episode file…",
     "importExport.status.exportedEpisodeAudio": "Exported the full episode as one audio file.",
+    "importExport.status.episodeVoicesOnly":
+      "Full episode carries the voice tracks only, and this file's recordings are all on music or effects tracks.",
     "importExport.dialog.episodeEstimate": plural({
       one: "One file, about {count} minute long ({size}). {time}",
       other: "One file, about {count} minutes long ({size}). {time}",
@@ -3057,6 +3059,12 @@ export const importExport = defineNamespace({
           size: "The file's size, already formatted with its unit (for example 300 MB).",
           time: "A full sentence saying how long the export usually takes.",
         },
+      },
+      "importExport.status.episodeVoicesOnly": {
+        description:
+          "Error-status message when a Full episode audio export has nothing to write because every recording in the " +
+          "file is on a music or effects track. Full episode is one file of the voices only (the main voice track and " +
+          "any added voice tracks), so it leaves those tracks out; the other audio exports in the same dialog carry them.",
       },
       "importExport.dialog.episodeEstimateTime": {
         description:

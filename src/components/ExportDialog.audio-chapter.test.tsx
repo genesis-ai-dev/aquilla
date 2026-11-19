@@ -474,6 +474,31 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     expect(screen.getByText(/so it lines up with the film when the file follows its source\./)).toBeInTheDocument()
   })
 
+  // AQU-2650 (review, Nov 19): an episode recorded only on a music track has
+  // recordings, none of them a voice. The refusal says so, as the preview
+  // does, never "No recordings found".
+  it("refuses an episode recorded only on music by saying Full episode carries the voices only", async () => {
+    mockByCharacter.mockResolvedValue({
+      blob: new Blob([]), skipped: 0, skippedClips: [], clips: 0, characters: 0, untimed: 0, silenced: 0, peakPcmBytes: 0,
+    })
+    const onlyMusic = {
+      ...withMusic(),
+      cells: dubbing.cells.map((c) => ({
+        ...c,
+        selectedAudioId: undefined,
+        selectedBySlot: { "trk-music": `music-${c.id}` },
+        attachments: { [`music-${c.id}`]: { url: `frontier-audio://music-${c.id}.wav`, type: "audio", slot: "trk-music" } },
+      })) as unknown as CellData[],
+    }
+    render(<ExportDialog {...onlyMusic} />)
+    chooseFullEpisode()
+    expect(screen.getByTestId("export-nothing-to-preview")).toHaveTextContent(/music or effects track/)
+    fireEvent.click(screen.getByRole("button", { name: /Export audio/i }))
+    await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(1))
+    const said = "Full episode carries the voice tracks only, and this file's recordings are all on music or effects tracks."
+    await waitFor(() => expect(screen.getAllByText(said).length).toBeGreaterThan(0))
+    expect(screen.queryByText(/No recordings found/)).toBeNull()
+  })
 })
 
 // AQU-2488 (fifth review, Nov 10): what an export did to its sound is said in

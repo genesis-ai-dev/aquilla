@@ -14,7 +14,7 @@
 // caller names where its kept part starts on the recording's clock.
 
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "@/lib/audio/take-gain"
-import type { GainPoint } from "@/lib/audio/volume-line"
+import { lineDbAt, plusDb, type GainPoint } from "@/lib/audio/volume-line"
 
 export interface ClipLevelFields extends TakeGainFields {
   fadeInMs?: number | null
@@ -35,25 +35,16 @@ export function levelFields(att: ClipLevelFields | null | undefined): ClipLevelF
   const c = evenOutCorrection(att).correctionDb
   return {
     gainDb: takeGainDb(att),
-    ...(line ? { gainPoints: line.map((p) => ({ atMs: p.atMs, db: p.db + c })) } : {}),
+    ...(line ? { gainPoints: line.map((p) => plusDb(p, c)) } : {}),
     fadeInMs: att!.fadeInMs ?? null,
     fadeOutMs: att!.fadeOutMs ?? null,
   }
 }
 
-/** The line's dB at each sample, walked forward (the points are sorted). */
+/** The line's dB at each sample: the model's own reading (silence is −∞,
+ *  so it renders as exact zeros), plus the correction. */
 function lineWalker(points: readonly GainPoint[], offsetDb: number): (ms: number) => number {
-  let j = 0
-  const last = points.length - 1
-  return (ms) => {
-    if (ms <= points[0].atMs) return points[0].db + offsetDb
-    if (ms >= points[last].atMs) return points[last].db + offsetDb
-    while (j < last - 1 && points[j + 1].atMs <= ms) j++
-    while (j > 0 && points[j].atMs > ms) j--
-    const a = points[j]
-    const b = points[j + 1]
-    return a.db + ((b.db - a.db) * (ms - a.atMs)) / (b.atMs - a.atMs) + offsetDb
-  }
+  return (ms) => lineDbAt(points, ms) + offsetDb
 }
 
 /**

@@ -626,7 +626,7 @@ export async function exportAudioByCharacter(
           // AQU-2327: its volume and fades, as the timeline plays them.
           const audible = applyClipLevelPcm(kept, TARGET_RATE, clip, win.isFull ? 0 : (win.start / TARGET_RATE) * 1000)
           // AQU-2668: raised anywhere along its line counts too.
-          const raised = (clip.gainDb ?? 0) > 0 || (clip.gainPoints ?? []).some((p) => p.db > 0)
+          const raised = (clip.gainDb ?? 0) > 0 || (clip.gainPoints ?? []).some((p) => (p.db ?? -Infinity) > 0)
           placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...(raised ? { raised: true } : {}) })
         }
       } catch (err) {

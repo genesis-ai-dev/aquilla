@@ -3,7 +3,7 @@
 // the evened level; the preview plays and draws `playDb`.
 import { takeGain, type TakeGainFields } from "@/lib/audio/take-gain"
 import type { ClipLevel } from "@/lib/audio/mixer"
-import { lineAverageDb } from "@/lib/audio/volume-line"
+import { lineAverageDb, plusDb } from "@/lib/audio/volume-line"
 import { clipDb, clipFlat, type ClipMix } from "./edit-list"
 
 export function stationLevelOf(att: TakeGainFields | null | undefined): { correctionDb: number; ownDb: number; playDb: number } {
@@ -26,6 +26,6 @@ export function stationClipLevel(clip: ClipMix): ClipLevel | null {
   return {
     ...base,
     gainDb: c + lineAverageDb(clip.line, clip.trimA * 1000, clip.trimB * 1000),
-    line: clip.line.map((p) => ({ atMs: p.atMs, db: p.db + c })),
+    line: clip.line.map((p) => plusDb(p, c)),
   }
 }

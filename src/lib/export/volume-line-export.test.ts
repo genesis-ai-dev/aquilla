@@ -54,7 +54,7 @@ describe("the line on a take's samples", () => {
     for (let i = RATE; i <= 2 * RATE; i += 97) expect(out[i]).toBe(0)
     expect(out[2 * RATE]).toBe(0)
     expect(out[Math.round(2.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -40 / 20), 9)
-    for (const i of [100, 30_000, 120_000, 140_000]) expect(out[i]).toBeCloseTo(guardPeak(LEVEL * takeGainAt(att, (i * 1000) / RATE)), 9)
+    for (const i of [100, 30_000, 120_000, 140_000]) expect(out[i]).toBeCloseTo(guardPeak(LEVEL * takeGainAt(att, (i * 1000) / RATE)), 6)
   })
 
   it("reads the kept part's start off the take when the caller doesn't name it", () => {

@@ -2,8 +2,8 @@
 // model, the limits and the check live in the app's src/lib/audio/volume-line.ts.
 //
 // A line is a list of points `{ atMs, db }`: whole ms on the take's recording,
-// strictly increasing, each within −24…+6 dB (the flat volume stays −12…+6),
-// at most LINE_MAX_POINTS. null or [] = no line (flat at gain_db).
+// strictly increasing, each at most +6 dB or null for silence (−∞; Sam,
+// Nov 19), at most LINE_MAX_POINTS. The flat volume stays −12…+6. null or [] = no line (flat at gain_db).
 // Whether the points fit inside the recording is checked against the row
 // (its duration), in SQL, by the statement that writes them.
 
@@ -11,11 +11,12 @@ import { lineProblem } from '../../../src/lib/audio/volume-line'
 
 // The ONE check, shared with the app (a pure module, like event-lane), so the
 // limits can never drift apart.
-export { LINE_MAX_DB, LINE_MAX_POINTS, LINE_MIN_DB, lineProblem, type LineProblem } from '../../../src/lib/audio/volume-line'
+export { LINE_MAX_DB, LINE_MAX_POINTS, SILENCE_FLOOR_DB, lineProblem, type LineProblem } from '../../../src/lib/audio/volume-line'
 
 export interface GainPointPayload {
   atMs: number
-  db: number
+  /** null = silence (−∞): JSON has no −Infinity (Sam, Nov 19). */
+  db: number | null
 }
 
 /**

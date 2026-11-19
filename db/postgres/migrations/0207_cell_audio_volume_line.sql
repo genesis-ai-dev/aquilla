@@ -4,8 +4,10 @@
 --   cell_audio.gain_points_json   the line: JSON points [{"atMs":…,"db":…}],
 --                                 whole ms on the take's RECORDING clock (the
 --                                 trim's clock), strictly increasing, each
---                                 within −24…+6 dB, at most 500;
---                                 straight in dB between points. NULL = no
+--                                 at most +6 dB, or "db": null for silence
+--                                 (−∞; JSON has no −Infinity), at most 500;
+--                                 straight in dB between points (to a −80 dB
+--                                 floor next to silence). NULL = no
 --                                 line: the take plays flat at gain_db, as
 --                                 every take before this does. With a line,
 --                                 gain_db holds its average: what an older

@@ -31,7 +31,7 @@
 
 import { getOutputContext } from "./output-context"
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "./take-gain"
-import { lineDbAt, type GainPoint } from "./volume-line"
+import { lineDbAt, plusDb, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
 import { isLowMemoryActive } from "@/lib/perf/low-memory"
 
 /** A take's level on its own clock: its volume, its fades, its kept part. */
@@ -71,7 +71,7 @@ export function clipLevelOf(att: (TakeGainFields & {
   const level: ClipLevel = { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
   if (own) {
     const c = evenOutCorrection(att).correctionDb
-    level.line = own.map((p) => ({ atMs: p.atMs, db: p.db + c }))
+    level.line = own.map((p) => plusDb(p, c))
   }
   return level
 }
@@ -189,6 +189,12 @@ function lineNodeOf(r: Route, ctx: AudioContext): GainNode | null {
  * AQU-2668: the line from where the element is now — its level here, then a
  * ramp to each point ahead (none while paused: a hold). False when it could
  * not be scheduled; the caller then plays the take flat at its average.
+ *
+ * SILENCE (Sam, Nov 19). An exponential ramp can't reach 0, so a point that is
+ * silence (db null) is reached by a ramp to SILENCE_FLOOR_DB and set to 0 at
+ * the point; leaving silence starts again from the floor at the last silent
+ * point and ramps up from there. Straight in dB to the floor, then silent:
+ * the curve `lineDbAt` reads and every export renders.
  */
 function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, line: readonly GainPoint[]): boolean {
   const n = lineNodeOf(r, ctx)
@@ -200,11 +206,28 @@ function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, line: r
   const amp = (db: number) => Math.pow(10, db / 20)
   try {
     p.cancelScheduledValues(now)
-    p.setValueAtTime(amp(lineDbAt(line, pos * 1000)), now)
+    const here = lineDbAt(line, pos * 1000)
+    p.setValueAtTime(here === -Infinity ? 0 : amp(here), now)
     if (el.paused) return true
+    const floor = amp(SILENCE_FLOOR_DB)
+    let silent = here === -Infinity
+    let lastAt = now
     for (const pt of line) {
       const sec = pt.atMs / 1000
-      if (sec > pos) p.exponentialRampToValueAtTime(amp(pt.db), now + (sec - pos) / rate)
+      if (sec <= pos) continue
+      const at = now + (sec - pos) / rate
+      if (pt.db == null) {
+        if (!silent) {
+          p.exponentialRampToValueAtTime(floor, at)
+          p.setValueAtTime(0, at)
+          silent = true
+        }
+      } else {
+        if (silent) p.setValueAtTime(floor, lastAt)
+        p.exponentialRampToValueAtTime(amp(pt.db), at)
+        silent = false
+      }
+      lastAt = at
     }
     return true
   } catch {

@@ -1016,10 +1016,6 @@ export function ExportDialog({
     () => previewExtraStems(audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks),
     [audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks],
   )
-  const recordedLines = useMemo(
-    () => [...audioPreview, ...extraStemsPreview].reduce((n, c) => n + c.clipCount, 0),
-    [audioPreview, extraStemsPreview],
-  )
   /**
    * The same rows for the BY-LINE deliverable, which does not need a timeline.
    *
@@ -1037,10 +1033,11 @@ export function ExportDialog({
       }),
     [audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks],
   )
-  /** Takes on the default row, with or without a start time. */
+  /** Recordings, with or without a start time, the second voices' and the
+   *  music tracks' included (AQU-2488: a file recorded only on Voices 2). */
   const recordedTakes = useMemo(
-    () => linePreview.reduce((n, c) => n + c.clipCount, 0),
-    [linePreview],
+    () => [...linePreview, ...extraStemsPreview].reduce((n, c) => n + c.clipCount, 0),
+    [linePreview, extraStemsPreview],
   )
   const chapterPreview = useMemo(
     () => previewAudioByChapter(audioSourceCells, { includeChapterHeadings, tracks: exportTracks }),

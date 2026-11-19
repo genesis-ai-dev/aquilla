@@ -275,7 +275,7 @@ import { useFileSync } from "@/hooks/useFileSync"
 import { useFileMeta } from "@/hooks/useFileMeta"
 import { useCellLabelsPreference } from "@/hooks/useCellLabelsPreference"
 import { useTargetKeyTermHighlightPreference } from "@/hooks/useTargetKeyTermHighlightPreference"
-import { useProjectPermissions } from "@/hooks/useProjectPermissions"
+import { resolveEditorCapabilities, useProjectPermissions } from "@/hooks/useProjectPermissions"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
@@ -19537,6 +19537,8 @@ export function ProjectWorkspace() {
             workspace={{
               ...agentWorkbenchWorkspace,
               editable: !laneWriteFrozen,
+              // AQU-2675: the editor's own reason, not always "git".
+              readOnlyReason: resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null }).readOnlyLabel,
               onCommitTarget: handleAgentTargetCommit,
               isAnonymous: !frontierSession,
               isCompletionConfigured: sparkleReady,

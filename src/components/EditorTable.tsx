@@ -3390,6 +3390,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           canValidate={canValidate}
           canEditSource={canEditSource}
           sourceReadOnlyReason={sourceReadOnlyReason}
+          readOnlyReason={readOnlyLabel}
           onCellCommitted={onCellCommitted}
           onValidated={onValidated}
           repetitionCount={repetitionCounts?.get(cell.id)}
@@ -3545,6 +3546,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     canEdit,
     canEditSource,
     canValidate,
+    readOnlyLabel,
     cellStore,
     cellLockHolders,
     cellOpenCommentCount,
@@ -4717,6 +4719,9 @@ interface MemoizedRowProps {
    *  pencil would be, and surfaced when a mid-edit capability flip force-closes
    *  an open source editor. See useProjectPermissions.sourceReadOnlyReason. */
   sourceReadOnlyReason: string | null
+  /** AQU-2675: why target lines are not editable (the read-only banner's
+   *  reason), or null. Read by the AI-draft button's tooltip. */
+  readOnlyReason?: string | null
   /** Phase 5 / AD-9: source has advanced since this target was last committed.
    *  Resolved once per file by the parent (membership look-up) so this prop
    *  is just a stable boolean — preserves the row's React.memo invariant. */
@@ -4992,7 +4997,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
     onActivateEditor,
     getEditorActivationVersion,
     onDeactivateEditor,
-    project, username, activeLane, editable, canValidate, canEditSource, sourceReadOnlyReason, isCompletionConfigured, isCompletionAvailable,
+    project, username, activeLane, editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable,
     ruleMap, onCompleteSingle, onCompleteParagraph, onAlignStyles, paragraphGroupSize,
     paragraphDraftableCount, paragraphGroupInFlight,
     insertAboveReason, insertBelowReason, removeReason,
@@ -5106,6 +5111,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         canValidate={canValidate}
         canEditSource={canEditSource}
         sourceReadOnlyReason={sourceReadOnlyReason}
+        readOnlyReason={readOnlyReason}
         isStaleSource={isStaleSource}
         isUpstreamStaleSource={isUpstreamStaleSource}
         isCompletionConfigured={isCompletionConfigured}
@@ -5270,6 +5276,8 @@ interface EditorRowProps {
    *  hint where the pencil would be and is the message shown when a mid-edit
    *  capability flip force-closes the source editor. */
   sourceReadOnlyReason: string | null
+  /** AQU-2675: see the row wrapper's prop of the same name. */
+  readOnlyReason?: string | null
   /** Phase 5 / AD-9 — true when the source has advanced since the last
    *  target commit. Renders a small warning badge next to the validation
    *  status. Computed once-per-file by the parent. */
@@ -6288,7 +6296,7 @@ function EditorRow({
   project, cell, linkedTakes, audioColumn, audioOnlyLane = false, isEditorActive, isRowFocused,
   detailOpen, detailHasPrev, detailHasNext, onOpenCellDetail, onCloseCellDetail, onStepCellDetail,
   onRowFocusPin, onRowFocusRelease, onClearCellErrors, onActivateEditor, getEditorActivationVersion, onDeactivateEditor,
-  username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
+  username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
   completionPreview, loadingPhase,
   cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint,
   cellInfractions, waivedInfractions, ruleMap,
@@ -10186,6 +10194,7 @@ function EditorRow({
                     targetText={visibleTranslated}
                     status={cell.status}
                     editable={editable}
+                    readOnlyReason={readOnlyReason}
                     isAnonymous={Boolean(isAnonymous)}
                     isCompletionConfigured={isCompletionConfigured}
                     isCompletionAvailable={isCompletionAvailable}

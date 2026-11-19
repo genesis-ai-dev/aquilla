@@ -170,7 +170,7 @@ describe("AgentDocumentContext uses the live editor contract", () => {
     fireEvent.keyDown(target, { key: "Enter" })
     expect(row.querySelector(".ProseMirror")).not.toBeInTheDocument()
     expect(within(row).getByText("Bob is editing")).toBeInTheDocument()
-    expect(within(row).getByRole("button", { name: "Read-only (imported from git)" })).toBeDisabled()
+    expect(within(row).getByRole("button", { name: "Bob is editing" })).toBeDisabled()
     // AQU-200: comments/history live behind the rail's `⋯`; the popup portals
     // to the body, so query it off `screen` once the row's overflow is open.
     fireEvent.click(within(row).getByRole("button", { name: "More actions" }))

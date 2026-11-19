@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { ProjectRecord, ProjectPermissions } from "@/lib/parsers/types";
 import { ROLE } from "@/lib/frontier/roles";
+import { t } from "@/lib/i18n/standalone";
 
 export const defaultLocalPermissions: ProjectPermissions = {
   source: "local",
@@ -136,7 +137,7 @@ export function resolveEditorCapabilities(
         canValidate: perms.canEditContent,  // legacy: validation was gated on edit
         canEditSource,  // false for local/git projects (level === null)
         sourceReadOnlyReason,
-        readOnlyLabel: perms.canEditContent ? null : "Read-only (imported from git)",
+        readOnlyLabel: perms.canEditContent ? null : t("common.readOnlyGit"),
       }
     }
     return { canEdit: true, canValidate: true, canEditSource, sourceReadOnlyReason, readOnlyLabel: null }

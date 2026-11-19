@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { projectTranslationInstructions } from "@/lib/instructions/project-instructions"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import { patchProject } from "@/lib/store/project-index"
+import { SETTINGS_EDIT_ROLE_FLOOR } from "@/hooks/useProjectSettings"
 import { useT } from "@/lib/i18n/I18nProvider"
 
 interface SystemPromptNudgeProps {
@@ -21,6 +22,9 @@ const NUDGE_DELAY_MS = 24 * 60 * 60 * 1000
  *    every AI draft reads, resolved — so a project whose old brief or custom
  *    prompt migrates into instructions is not nagged)
  *  - the user hasn't dismissed it before
+ *  - the user may change the instructions (AQU-2675): the same project-settings
+ *    floor Living Memory → Instructions edits behind, so nobody is asked to
+ *    write something the app won't let them save
  *
  * The "eventually" nudge for founders who skipped writing AI instructions.
  * "Customize" (opens the setup checklist) OR clicking the X both stop future
@@ -28,6 +32,7 @@ const NUDGE_DELAY_MS = 24 * 60 * 60 * 1000
  */
 export function shouldShowSystemPromptNudge(project: ProjectRecord): boolean {
   if (project.defaultPromptNudgeDismissedAt) return false
+  if ((project.syncRole?.level ?? 0) < SETTINGS_EDIT_ROLE_FLOOR) return false
   if (projectTranslationInstructions(project)) return false
   const created = Date.parse(project.createdAt)
   if (!Number.isFinite(created)) return false

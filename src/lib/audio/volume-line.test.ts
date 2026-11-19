@@ -339,3 +339,19 @@ describe("a line with too many points", () => {
     expect(lineProblem(joined.points)).toBeNull()
   })
 })
+
+// Review S4: a point a hair past the take's recording (rounding on a Station
+// Save) is held at its end when the level is written, never sent past it.
+describe("a line that runs past the take's end", () => {
+  it("is held at the recording's length, keeping the level the line has there", () => {
+    const lvl = settledLevel({ gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 0], [999.5, -6], [1000.4, -12], [1200, 0]) }, { durationMs: 1000 })
+    expect(lvl.gainPoints!.at(-1)!.atMs).toBe(1000)
+    expect(lvl.gainPoints!.at(-1)!.db).toBeCloseTo(lineDbAt(L([0, 0], [999.5, -6], [1000.4, -12], [1200, 0]), 1000), 2)
+    expect(lvl.gainPoints!.every((p) => p.atMs <= 1000)).toBe(true)
+    expect(lineProblem(lvl.gainPoints, { durationMs: 1000 })).toBeNull()
+  })
+
+  it("is untouched when the length isn't known", () => {
+    expect(settledLevel({ gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 0], [5000, -6]) }, {}).gainPoints).toEqual(L([0, 0], [5000, -6]))
+  })
+})

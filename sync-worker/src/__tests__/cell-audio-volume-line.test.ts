@@ -191,11 +191,13 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
     expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: [{ atMs: 1e21, db: 0 }] }), stmts)).toThrow(/malformed/)
   })
 
-  it('refuses a line past the end of the take\'s recording: nothing changes', async () => {
+  // Review S4: a bad line never wipes the take's other settings. A line past
+  // the end of the recording is dropped alone; the volume and fades land.
+  it('drops only a line past the end of the take\'s recording: the volume and fades still land', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -3, gainPoints: shape })
-    await gain('take-a', { gainDb: 0, fadeInMs: 100, gainPoints: line([0, 0], [6_001, -3]) })
-    expect(await stored('take-a')).toEqual({ points: shape, gain: -3, fadeIn: null })
+    await gain('take-a', { gainDb: 0, fadeInMs: 100, gainPoints: line([0, 0], [6_000.001, -3]) })
+    expect(await stored('take-a')).toEqual({ points: shape, gain: 0, fadeIn: 100 })
     // Its last ms is still inside.
     await gain('take-a', { gainDb: 0, gainPoints: line([0, 0], [6_000, -3]) })
     expect((await stored('take-a')).points).toEqual(line([0, 0], [6_000, -3]))

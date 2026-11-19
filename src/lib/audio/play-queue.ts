@@ -6421,6 +6421,13 @@ function scheduleMemoryAhead(): void {
       continue
     }
     executeFire(m.plan, { aheadOfSec: m.dueSec })
+    // A take handed over ahead moves "what is next" as much as a fired one,
+    // but the film's tick never fires it, so it asks for the next takes itself
+    // (on the next tick: `memoryAhead` is replaced just below). Without this a
+    // film at 1× held for every third line, whose take was never asked for.
+    // Under the queue's own recording the due line restocks already
+    // (fireDueQueueDubs → applyTargetOverlays).
+    if (externalDubs) externalDubs.restock = true
   }
   memoryAhead = keep
 }
@@ -6605,9 +6612,10 @@ export function planUpcomingDubs(
 }
 
 /** Keep each track's next takes made and loaded; let go of every other.
- *  AQU-2471: and every short clip due in the next DECODE_AHEAD_SEC decoded
- *  into memory — one that is there needs no player made ready, and is handed
- *  to the mixer just before its start (scheduleMemoryAhead). */
+ *  AQU-2471: and every short clip due in the next DECODE_AHEAD_SEC (and
+ *  always the next STOCK_AHEAD, however far) decoded into memory — one that
+ *  is there needs no player made ready, and is handed to the mixer just
+ *  before its start (scheduleMemoryAhead). */
 function stockUpcomingDubs(cells: CellData[], atSec: number, opts?: TargetOverlayOptions): void {
   const ctx = activeContext
   if (!ctx || timingMode === "audioFirst" || !Number.isFinite(atSec)) return
@@ -6623,8 +6631,11 @@ function stockUpcomingDubs(cells: CellData[], atSec: number, opts?: TargetOverla
       const cell = byId.get(next.cellId)
       if (cell && next.plan) fetch.push({ plan: next.plan, cell, dueSec: next.dueSec })
     }
-    for (const next of upcoming) {
-      if (next.dueSec - atSec > DECODE_AHEAD_SEC) break
+    // The takes due in the next few seconds, and always the next two however
+    // far ahead they are: the line after a long gap (a scene break) is decoded
+    // during the gap, never first asked for at its own moment.
+    for (const [n, next] of upcoming.entries()) {
+      if (n >= STOCK_AHEAD && next.dueSec - atSec > DECODE_AHEAD_SEC) break
       const cell = byId.get(next.cellId)
       if (!cell || !next.plan) continue
       decodeAhead(next.plan, cell, ctx, next.dueSec)

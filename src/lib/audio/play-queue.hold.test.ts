@@ -1758,7 +1758,12 @@ describe("a linked film at 1× never waits for a take that could have been ready
    *  says where it is about four times a second, as a video's timeupdate does
    *  (started off the whole second, so no tick lands exactly on a take's end).
    *  Returns each hold: the film second it began and how long it lasted. */
-  async function playFilm(cells: CellData[], fromSec: number, toSec: number): Promise<{ atSec: number; forSec: number }[]> {
+  async function playFilm(
+    cells: CellData[],
+    fromSec: number,
+    toSec: number,
+    o: { said?: (sec: number) => number; freeze?: (sec: number) => boolean } = {},
+  ): Promise<{ atSec: number; forSec: number }[]> {
     let held = false
     const holds: { atSec: number; forSec: number }[] = []
     let heldSince = 0
@@ -1774,14 +1779,18 @@ describe("a linked film at 1× never waits for a take that could have been ready
       setExternalDubsPlaying(true)
       tickExternalDubs(film.sec)
       let sinceTick = 0
+      let frozen = 0
       while (film.sec < toSec) {
         await run(0.01)
         if (held) continue
-        film.sec += 0.01
+        // `freeze`: the picture stops moving for 1 s without pausing (a Safari wedge).
+        if (o.freeze?.(film.sec) && frozen < 100) frozen++
+        else film.sec += 0.01
         sinceTick += 0.01
         if (sinceTick >= 0.25 - 1e-9) {
           sinceTick = 0
-          tickExternalDubs(film.sec)
+          // `said`: what the picture reports — a little late, now and then.
+          tickExternalDubs((o.said ?? ((sec) => sec))(film.sec))
         }
       }
       return holds
@@ -1792,6 +1801,51 @@ describe("a linked film at 1× never waits for a take that could have been ready
   }
   /** The film second each line's take was first asked to decode. */
   const firstDecode = (id: string): number => decodes.find((d) => d.line === id)?.filmSec ?? NaN
+
+  // AQU-2501 (Nov 19): a take from memory is timed on the audio clock and
+  // leaves the pool at its own end; a picture says where it is a little after
+  // it was there. So a tick could land just before a take's end after its
+  // audio had played out: not sounding, inside it, so the planner started its
+  // tail again. A take that has played to its end is now remembered as heard
+  // until the next jump or line change, and never started again before then.
+  describe("a take that has played to its end is never started again before a jump (the restart at a take's end)", () => {
+    it("a tick 25 ms late, after the take has played out: its tail is not started again", async () => {
+      await playFilm([cue("e", 1)], 0.02, 4, { said: (sec) => (Math.abs(sec - 3.02) < 0.001 ? 2.995 : sec) })
+      expect(sourcesOf("e")).toHaveLength(1)
+    })
+
+    it("a tick 80 ms late: nothing is played again", async () => {
+      await playFilm([cue("e", 1)], 0.02, 4, { said: (sec) => (Math.abs(sec - 3.02) < 0.001 ? 2.94 : sec) })
+      expect(sourcesOf("e")).toHaveLength(1)
+    })
+
+    it("the picture freezes for 1 s without pausing, partway through a take: when it moves on, nothing of the take is played twice", async () => {
+      await playFilm([cue("e", 1)], 0.02, 5, { freeze: (sec) => sec > 2.0 && sec < 2.02 })
+      expect(sourcesOf("e")).toHaveLength(1)
+    })
+
+    it("a cut take: its second piece starts on its own start, from its own first second", async () => {
+      // Line "p": a 4 s take cut at 1.5 s — piece A at 1.0–2.5 on the film, piece B moved 1 s on, 3.5–6.0.
+      lengths.set("p", 4)
+      const A = "audio-p-1700000000-main.wav"
+      const B = "audio-p-1700000500-piece.wav"
+      const p = {
+        id: "p", fileId: "f1", original: "p", translated: "", medium: "media", startTime: 1, endTime: 6.5, selectedAudioId: A,
+        attachments: {
+          [A]: { type: "audio", url: `frontier-audio://${A}`, durationMs: 4000, trimEndMs: 1500 },
+          [B]: { type: "audio", url: `frontier-audio://${A}`, durationMs: 4000, trimStartMs: 1500, pieceOf: A, targetOffsetMs: 1000 },
+        },
+      } as unknown as CellData
+      // Another line's take is handed over at 2.40, so the next takes are asked for on the tick at 2.47, inside A's last moments.
+      const q = cue("q", 2.5)
+      const holds = await playFilm([p, q], 0.22, 7)
+      expect(holds).toEqual([])
+      const starts = sourcesOf("p").map((x) => x.started!)
+      expect(starts).toHaveLength(2)
+      expect(starts[1].offset).toBeCloseTo(1.5, 2)
+      expect(starts[1].duration).toBeCloseTo(2.5, 2)
+    })
+  })
 
   it("lines 4 s apart, every take decoding in time: across twelve lines nothing holds the film, every take is decoded before its line and plays from memory once", async () => {
     const cells = Array.from({ length: 12 }, (_, i) => cue(`l${i + 1}`, 1 + 4 * i))

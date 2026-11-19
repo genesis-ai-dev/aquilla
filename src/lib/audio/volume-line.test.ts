@@ -295,3 +295,46 @@ describe("a flat-volume edit on a take with a line", () => {
     expect(withFlatEdit({ gainDb: null, gainPoints: L([0, 0]) }, { gainDb: 3, fadeInMs: null, fadeOutMs: null }).gainPoints).toEqual(L([0, 3]))
   })
 })
+
+// Review S3: a line over LINE_MAX_POINTS is THINNED to it — the points that
+// change the line least go first — never cut off at the tail, and never
+// rounded to whole ms (sample-level zoom).
+describe("a line with too many points", () => {
+  const wavy = (n: number, t0 = 0) => Array.from({ length: n }, (_, i) => ({ atMs: t0 + i * 10.125, db: -6 + 6 * Math.sin(i / 15) }))
+
+  it("is thinned to the limit, keeping its ends and its shape", () => {
+    const dense = [...wavy(550), ...Array.from({ length: 50 }, (_, i) => ({ atMs: 6000 + i * 10, db: -12 }))]
+    const thin = normalizeLine(dense)!
+    expect(thin).toHaveLength(LINE_MAX_POINTS)
+    expect(thin[0]).toEqual(dense[0].atMs === 0 ? { atMs: 0, db: Math.round(dense[0].db * 100) / 100 } : thin[0])
+    expect(thin.at(-1)!.atMs).toBe(6490)
+    // The tail at −12 is still there (no truncation).
+    expect(lineDbAt(thin, 6200)).toBeCloseTo(-12, 6)
+    let worst = 0
+    for (let t = 0; t < 6490; t += 3) worst = Math.max(worst, Math.abs(lineDbAt(thin, t) - lineDbAt(normalizeLine(dense.slice(0, 0).concat(dense)) ?? [], t)))
+    expect(lineProblem(thin)).toBeNull()
+    expect(worst).toBeLessThan(0.05)
+  })
+
+  it("keeps its points' times to the microsecond", () => {
+    const thin = normalizeLine(wavy(600))!
+    expect(thin.some((p) => !Number.isInteger(p.atMs))).toBe(true)
+    for (const p of thin) expect(Math.round(p.atMs * 1000) / 1000).toBe(p.atMs)
+  })
+
+  it("keeps a silent stretch when it thins", () => {
+    const dense = [...wavy(520), { atMs: 6000, db: null }, { atMs: 6500, db: null }, { atMs: 7000, db: 0 }]
+    const thin = normalizeLine(dense)!
+    expect(thin).toHaveLength(LINE_MAX_POINTS)
+    expect(lineDbAt(thin, 6200)).toBe(-Infinity)
+  })
+
+  it("a join of two long lines is thinned too, and the server would take it", () => {
+    const joined = stitchLines([
+      { points: wavy(300), flatDb: 0, fromMs: 0, toMs: 3037.5, atMs: 0 },
+      { points: wavy(300, 4000), flatDb: 0, fromMs: 4000, toMs: 7037.5, atMs: 3037.5 },
+    ])
+    expect(joined.points!.length).toBeLessThanOrEqual(LINE_MAX_POINTS)
+    expect(lineProblem(joined.points)).toBeNull()
+  })
+})

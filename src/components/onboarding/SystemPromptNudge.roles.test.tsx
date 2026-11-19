@@ -34,6 +34,11 @@ describe("SystemPromptNudge audience (AQU-2675)", () => {
     expect(screen.queryByRole("button", { name: "Customize" })).not.toBeInTheDocument()
   })
 
+  it("shows nothing to a Project Lead, who can't save instructions", () => {
+    renderNudge(ROLE.PROJECT_LEAD)
+    expect(screen.queryByRole("button", { name: "Customize" })).not.toBeInTheDocument()
+  })
+
   it("shows the banner to someone who can edit the instructions", () => {
     renderNudge(ROLE.MAINTAINER)
     expect(screen.getByRole("button", { name: "Customize" })).toBeInTheDocument()

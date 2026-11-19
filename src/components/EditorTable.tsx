@@ -1563,6 +1563,13 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     archivedLaneLabel === null &&
     project.syncRole?.source === "platform" &&
     (project.syncRole.level ?? 0) < ROLE.CONTRIBUTOR
+  // AQU-2675: the read-only banner's sentence, also the reason the rows give
+  // (the AI-draft tooltip) so the two never disagree. While the languages are
+  // still loading every line is briefly read-only (AQU-1902) with no role
+  // reason, so the rows say that instead of a bare "Read-only".
+  const readOnlyBannerText = platformViewOnly ? t("editor.readOnly.platformView") : readOnlyLabel
+  const rowReadOnlyReason =
+    readOnlyBannerText ?? (languagesLoading ? t("workspace.loadingLanguagesBanner") : null)
   // Probe mic permission once (shared across all rows) so the help affordance
   // on CellAudioRecordButton activates when the user has blocked the mic.
   // AQU-1758: in Media, where the recorder opens from the rows and the
@@ -3390,7 +3397,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           canValidate={canValidate}
           canEditSource={canEditSource}
           sourceReadOnlyReason={sourceReadOnlyReason}
-          readOnlyReason={readOnlyLabel}
+          readOnlyReason={rowReadOnlyReason}
           onCellCommitted={onCellCommitted}
           onValidated={onValidated}
           repetitionCount={repetitionCounts?.get(cell.id)}
@@ -3546,7 +3553,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     canEdit,
     canEditSource,
     canValidate,
-    readOnlyLabel,
+    rowReadOnlyReason,
     cellStore,
     cellLockHolders,
     cellOpenCommentCount,
@@ -3757,13 +3764,13 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
             AQU-1463: and for an archived lane, which freezes the lane for every
             role. The testid carries which of the two it is, so a test can tell a
             lane that went read-only from a reader who always was. */}
-        {(platformViewOnly || readOnlyLabel) && (
+        {readOnlyBannerText && (
           <div
             data-testid={archivedLaneLabel !== null ? "lane-archived-banner" : "role-read-only-banner"}
             className="flex items-center gap-2 border-b bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 flex-shrink-0"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            {platformViewOnly ? t("editor.readOnly.platformView") : readOnlyLabel}
+            {readOnlyBannerText}
             {platformViewOnly && (
               <Button
                 type="button"

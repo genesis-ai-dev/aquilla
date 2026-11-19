@@ -11302,6 +11302,9 @@ export function ProjectWorkspace() {
    */
   // AQU-1902: …and, briefly, while the active lane's row is not yet known.
   const laneWriteFrozen = isReadOnly || activeLaneLock !== null || lanesPending
+  /** AQU-2675: the agent pane's role gate and read-only reason — the same
+   *  answer the editor grid gets from useEditorCapabilities. */
+  const agentCaps = resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null })
 
   /**
    * AQU-646: give a cell a TARGET ROW when it gains a recording, so that a line
@@ -19536,9 +19539,11 @@ export function ProjectWorkspace() {
             }
             workspace={{
               ...agentWorkbenchWorkspace,
-              editable: !laneWriteFrozen,
-              // AQU-2675: the editor's own reason, not always "git".
-              readOnlyReason: resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null }).readOnlyLabel,
+              // AQU-2675: the role decides too (the commit path checks it
+              // anyway), and the reason is the editor's own, not always "git".
+              editable: !laneWriteFrozen && agentCaps.canEdit,
+              readOnlyReason: agentCaps.readOnlyLabel
+                ?? (lanesPending ? t("workspace.loadingLanguagesBanner") : null),
               onCommitTarget: handleAgentTargetCommit,
               isAnonymous: !frontierSession,
               isCompletionConfigured: sparkleReady,

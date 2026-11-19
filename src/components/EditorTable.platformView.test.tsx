@@ -111,7 +111,7 @@ function makeStore(project: ProjectRecord): CellStore {
   return store
 }
 
-function renderTable(level: number, source: "server" | "platform" = "platform", archivedLaneLabel: string | null = null) {
+function renderTable(level: number, source: "server" | "platform" = "platform", archivedLaneLabel: string | null = null, languagesLoading = false) {
   const project = projectAt(level, source)
   const qc = new QueryClient()
   return render(
@@ -125,6 +125,7 @@ function renderTable(level: number, source: "server" | "platform" = "platform", 
           lanes={["", "es"]}
           archivedLanes={archivedLaneLabel ? ["es"] : []}
           archivedLaneLabel={archivedLaneLabel}
+          languagesLoading={languagesLoading}
           isCompletionConfigured={false}
           isCompletionAvailable={false}
           completing={new Map()}
@@ -184,5 +185,20 @@ describe("EditorTable — platform admin read-only banner (AQU-2003)", () => {
     renderTable(ROLE.VIEWER, "platform", "Spanish")
     expect(await screen.findByTestId("lane-archived-banner")).toHaveTextContent("Spanish")
     expect(screen.queryByTestId("platform-view-enter-code")).not.toBeInTheDocument()
+  })
+
+  // AQU-2675: the AI-draft button gives the banner's reason, not "git".
+  it("gives the admin-code reason on the AI-draft button", async () => {
+    renderTable(ROLE.VIEWER)
+    await screen.findByTestId("role-read-only-banner")
+    expect(
+      screen.getByRole("button", { name: "You're viewing this project as a platform admin. Changes need the admin code." }),
+    ).toBeDisabled()
+  })
+
+  it("says the languages are loading, not just read-only, while they load", async () => {
+    renderTable(ROLE.CONTRIBUTOR, "server", null, true)
+    await screen.findByText("bonjour")
+    expect(screen.getByRole("button", { name: "Loading language lanes… editing starts in a moment." })).toBeDisabled()
   })
 })

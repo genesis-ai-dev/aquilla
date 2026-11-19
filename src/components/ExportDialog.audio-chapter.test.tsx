@@ -334,7 +334,8 @@ describe("the dubbing audio card offers the chapter stitch", () => {
   it("offers Full episode and downloads it as one WAV with every line on one track", async () => {
     mockByCharacter.mockResolvedValue({
       blob: new Blob([new Uint8Array([1])], { type: "audio/wav" }),
-      skipped: 0, clips: 2, characters: 1, untimed: 0,
+      fileName: "episode_und_full-episode.wav",
+      skipped: 0, skippedClips: [], clips: 2, characters: 1, untimed: 0, silenced: 0, peakPcmBytes: 0,
     })
     render(<ExportDialog {...dubbing} />)
     const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
@@ -359,6 +360,24 @@ describe("the dubbing audio card offers the chapter stitch", () => {
       expect.stringMatching(/_full-episode\.wav$/),
       analytics,
     )
+  })
+
+  // AQU-2650 on the as-heard engine: the file is named by what the export
+  // wrote, so a Full episode written as MP3 is downloaded as one.
+  it("names the Full episode download by the file written: an MP3 is .mp3", async () => {
+    mockByCharacter.mockResolvedValue({
+      blob: new Blob([new Uint8Array([1])], { type: "audio/mpeg" }),
+      fileName: "episode_und_full-episode.mp3",
+      skipped: 0, skippedClips: [], clips: 2, characters: 1, untimed: 0, silenced: 0, peakPcmBytes: 0,
+    })
+    render(<ExportDialog {...dubbing} />)
+    const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
+    if (!card.open) fireEvent.click(card.querySelector("summary")!)
+    fireEvent.click(screen.getByRole("radio", { name: /^Full episode/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Export audio/i }))
+    fireEvent.click(await screen.findByRole("button", { name: "Start export" }))
+    await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(1))
+    expect(mockDownload).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/_full-episode\.mp3$/), analytics)
   })
 
   it("exports nothing when the full-episode confirm step is cancelled", async () => {

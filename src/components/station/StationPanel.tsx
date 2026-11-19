@@ -24,7 +24,7 @@ import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
 import { decodeToMono48k } from "@/lib/audio/decode-mono"
 import { draftKey, readDraft } from "@/lib/station/drafts"
 import { lineThroughEdits, mapWindow, type EditOp } from "@/lib/station/edit-list"
-import { settledLevel } from "@/lib/audio/volume-line"
+import { settledLevel, withFlatEdit } from "@/lib/audio/volume-line"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
 import { loadStationPcm, pcmKey, putStationPcm } from "@/lib/station/load"
 import { renderSegments } from "@/lib/station/render"
@@ -309,8 +309,10 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           : { gainDb: p.att.gainDb ?? null, fadeInMs: p.att.fadeInMs ?? null, fadeOutMs: p.att.fadeOutMs ?? null }
         // AQU-2668: and its volume line, carried through the edits onto the
         // new recording's clock (its average stored as the flat volume).
-        const level = p.att.gainPoints?.length
-          ? settledLevel({ ...flatLevel, gainPoints: lineThroughEdits(p.att.gainPoints, p.att.gainDb ?? 0, ed.placed, BASE_SRC).points }, { trimStartMs, trimEndMs, durationMs: Math.round(L * 1000) })
+        // Review M1: a flat-volume change made here moves the line first.
+        const recLine = withFlatEdit(p.att, flatLevel).gainPoints ?? p.att.gainPoints
+        const level = recLine?.length
+          ? settledLevel({ ...flatLevel, gainPoints: lineThroughEdits(recLine, p.att.gainDb ?? 0, ed.placed, BASE_SRC).points }, { trimStartMs, trimEndMs, durationMs: Math.round(L * 1000) })
           : flatLevel
         return {
           fileId: p.fileId,

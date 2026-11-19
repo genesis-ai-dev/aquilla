@@ -325,3 +325,21 @@ export function settledLevel<T extends { gainDb: number | null; gainPoints?: rea
   const flat = storedFlatDb(points, from, to)
   return { ...level, gainDb: flat === 0 ? null : flat, gainPoints: points }
 }
+
+/**
+ * Review M1: a flat-volume edit (the Station's volume drag, − and +, or the
+ * level its Save carries) on a take with a line moves the WHOLE LINE by the
+ * change (`shiftLine`), so it is heard; written alone it would only change the
+ * stored average, which nothing new plays. A level that names a line already,
+ * no change to the flat volume, or a take with no line: the level as it is.
+ * Callers settle the result (`settledLevel`).
+ */
+export function withFlatEdit<T extends { gainDb: number | null; gainPoints?: readonly GainPoint[] | null }>(
+  stored: { gainDb?: number | null; gainPoints?: readonly GainPoint[] | null },
+  level: T,
+): T & { gainPoints?: readonly GainPoint[] | null } {
+  if (level.gainPoints !== undefined || !isLine(stored.gainPoints)) return level
+  const delta = (level.gainDb ?? 0) - (stored.gainDb ?? 0)
+  if (delta === 0) return level
+  return { ...level, gainPoints: shiftLine(stored.gainPoints, delta) }
+}

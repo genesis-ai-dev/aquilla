@@ -1,5 +1,5 @@
 import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
-import { settledLevel, splitLineAt } from "@/lib/audio/volume-line"
+import { settledLevel, splitLineAt, withFlatEdit } from "@/lib/audio/volume-line"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -4570,7 +4570,8 @@ export function ProjectWorkspace() {
       // AQU-2668: a level that names a volume line is settled first (the line
       // normalized, its average stored as the flat volume for older copies),
       // and the step keeps the line it replaces. One edit, one step.
-      const next = settledLevel(level, before.att)
+      // Review M1: a flat-volume edit on a take with a line moves the line.
+      const next = settledLevel(withFlatEdit(before.att, level), before.att)
       const was: TakeLevel = {
         gainDb: before.att.gainDb ?? null, fadeInMs: before.att.fadeInMs ?? null, fadeOutMs: before.att.fadeOutMs ?? null,
         ...(next.gainPoints !== undefined ? { gainPoints: before.att.gainPoints ?? null } : {}),

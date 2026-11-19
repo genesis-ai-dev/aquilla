@@ -313,6 +313,57 @@ describe("a take's volume line on playback", () => {
     expect(mine[3].t).toBeCloseTo(11.5, 9)
   })
 
+  // Review S2: low-memory mode switched on mid-session. The line node must
+  // let go of its schedule (back to 1), or the line stacks on its average.
+  it("switching to low-memory mode mid-play resets the line node, so only the average plays", () => {
+    const { calls } = stubContext()
+    const { el, fire } = element(1.5, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
+    const node = lineNode(calls)!
+    calls.length = 0
+    setLowMemoryMode("on")
+    try {
+      fire("seeked")
+      const mine = calls.filter((c) => c.node === node)
+      expect(mine.map((c) => c.op)).toEqual(["cancel", "set"])
+      expect(mine[1].v).toBe(1)
+      expect(calls.filter((c) => c.node !== node && c.op === "set").some((c) => Math.abs(c.v! - amp(avg)) < 1e-6)).toBe(true)
+    } finally {
+      setLowMemoryMode("auto")
+    }
+  })
+
+  // Review S5: a failed node swap never leaves the take cut off the graph.
+  it("a line node that can't be wired in leaves the take connected, flat at its average", () => {
+    const links: string[] = []
+    let gains = 0
+    const sets: number[] = []
+    const node = (name: string, failConnect = false) => ({
+      name,
+      gain: { value: 1, setValueAtTime: (v: number) => sets.push(v), cancelScheduledValues: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+      connect: (to: { name?: string }) => {
+        if (failConnect) throw new Error("no")
+        links.push(`${name}→${to.name ?? "out"}`)
+      },
+      disconnect: () => { for (let i = links.length - 1; i >= 0; i--) if (links[i].startsWith(`${name}→`)) links.splice(i, 1) },
+    })
+    vi.stubGlobal("AudioContext", function AC(this: unknown) {
+      return {
+        state: "running", currentTime: 0, destination: { name: "out" },
+        // master, track, the take's fade node, then the line node (which won't connect).
+        createGain: () => { const i = gains++; return node(`gain${i}`, i === 3) },
+        createDynamicsCompressor: () => node("guard"),
+        createMediaElementSource: () => node("source"),
+        resume: () => Promise.resolve(),
+      }
+    } as unknown as typeof AudioContext)
+    const { el } = element(1.5, false)
+    expect(mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))).toBe(true)
+    expect(links).toContain("gain2→gain1")
+    expect(sets.some((v) => Math.abs(v - amp(avg)) < 1e-6)).toBe(true)
+  })
+
   it("a silent line plays silence where it can't be scheduled", () => {
     const l = clipLevelOf({ gainPoints: [{ atMs: 0, db: null }], trimEndMs: 1000 })!
     expect(l.gainDb).toBe(-Infinity)

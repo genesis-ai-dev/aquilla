@@ -81,10 +81,17 @@ export interface AsHeardExport extends AsHeardWritten {
  * and the Clips writer may still copy it as saved: `unreadTakesToCopy`.)
  */
 export async function measureTakes(
-  args: Pick<AsHeardArgs, "cells" | "tracks" | "includeHiddenLines">,
+  args: Pick<AsHeardArgs, "cells" | "tracks" | "includeHiddenLines"> & Partial<Pick<AsHeardArgs, "timing">>,
   io: AsHeardIo,
 ): Promise<{ cells: CellData[]; unreadable: MeasuredUnread[] }> {
-  const { unmeasured } = buildAsHeardList({ ...args, timing: "source" })
+  // AQU-2578: following the source, a take on a line with no time has no
+  // place whatever its length, so it is never fetched to be measured (a
+  // Bible book's thousand verses were downloaded only to be left out).
+  const cellOf = new Map(args.cells.map((c) => [c.id, c]))
+  const unmeasured = buildAsHeardList({ ...args, timing: "source" }).unmeasured.filter((u) => {
+    const cell = cellOf.get(u.cellId)
+    return !(args.timing === "source" && cell && !hasTiming(cell))
+  })
   if (unmeasured.length === 0) return { cells: [...args.cells], unreadable: [] }
   const byCell = new Map<string, string[]>()
   for (const u of unmeasured) byCell.set(u.cellId, [...(byCell.get(u.cellId) ?? []), u.audioId])

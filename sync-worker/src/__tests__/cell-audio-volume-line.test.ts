@@ -73,8 +73,8 @@ async function project<K extends EventKind>(kind: K, payload: unknown): Promise<
   await h.db.batch(stmts)
 }
 
-type Pt = { atMs: number; db: number }
-const line = (...p: [number, number][]): Pt[] => p.map(([atMs, db]) => ({ atMs, db }))
+type Pt = { atMs: number; db: number | null }
+const line = (...p: [number, number | null][]): Pt[] => p.map(([atMs, db]) => ({ atMs, db }))
 const attach = (audioId: string) =>
   project('cell.audio.attach', { audioId, url: `https://r2.invalid/${audioId}`, slot: 'recording', durationMs: 6_000, label: 'Take 1' })
 const gain = (audioId: string, extra: Record<string, unknown> = {}) =>
@@ -137,7 +137,8 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
       line([500, 0], [400, 0]),
       line([500, 0], [500, -1]),
       line([0, 7]),
-      line([0, -25]),
+      [{ atMs: 0, db: Number.NEGATIVE_INFINITY }],
+      [{ atMs: 0, db: '-inf' }],
       line([-5, 0]),
       [{ atMs: 1.5, db: 0 }],
       [{ atMs: 1, db: '0' }],
@@ -148,8 +149,16 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
       expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints }), stmts)).toThrow(/malformed/)
     }
     expect(lineProblem(shape)).toBeNull()
-    // Points dip to −24 dB (the flat volume stays −12…+6).
-    expect(lineProblem(line([0, -24], [10, -13]))).toBeNull()
+    // Sam, Nov 19: from +6 down to −∞; silence is stored as `db: null`.
+    expect(lineProblem([{ atMs: 0, db: null }, { atMs: 10, db: -60 }])).toBeNull()
+  })
+
+  it('stores silence as null and reads it back the same', async () => {
+    await attach('take-a')
+    const hush = [{ atMs: 0, db: 0 }, { atMs: 500, db: null }, { atMs: 1_000, db: null }, { atMs: 1_500, db: -80 }]
+    await gain('take-a', { gainDb: -12, gainPoints: hush })
+    expect((await stored('take-a')).points).toEqual(hush)
+    expect((await read())['take-a'].gainPoints).toEqual(hush)
   })
 
   it('refuses a line past the end of the take\'s recording: nothing changes', async () => {

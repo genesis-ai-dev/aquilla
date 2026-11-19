@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest"
 import {
   LINE_MAX_DB,
   LINE_MAX_POINTS,
-  LINE_MIN_DB,
+  FLAT_MAX_DB,
+  FLAT_MIN_DB,
   SEAM_RAMP_MS,
+  SILENCE_FLOOR_DB,
+  storedFlatDb,
   lineAverageDb,
   lineDbAt,
   lineProblem,
@@ -17,7 +20,15 @@ import {
   type GainPoint,
 } from "./volume-line"
 
-const L = (...p: [number, number][]): GainPoint[] => p.map(([atMs, db]) => ({ atMs, db }))
+/** Points; `null` dB is silence (−∞), the one stored form (JSON has no −Infinity). */
+const L = (...p: [number, number | null][]): GainPoint[] => p.map(([atMs, db]) => ({ atMs, db }))
+/** The average gain over [a, b] as a dense sum, in dB — the check on the closed form. */
+const ampAvgDb = (line: GainPoint[], a: number, b: number) => {
+  let sum = 0
+  const n = 20000
+  for (let i = 0; i < n; i++) sum += Math.pow(10, lineDbAt(line, a + ((i + 0.5) * (b - a)) / n) / 20)
+  return 20 * Math.log10(sum / n)
+}
 
 describe("reading the line", () => {
   it("is straight in dB between points, and holds its ends outside them", () => {
@@ -34,13 +45,72 @@ describe("reading the line", () => {
     expect(lineDbAt([], 100)).toBe(0)
   })
 
-  it("averages over a window, time-weighted", () => {
-    // 0 dB for 1 s, then a ramp to -10 over 1 s (average -5): -2.5 over 2 s.
-    expect(lineAverageDb(L([1000, 0], [2000, -10]), 0, 2000)).toBeCloseTo(-2.5, 9)
-    expect(lineAverageDb(L([0, -6]), 0, 1000)).toBe(-6)
+  // Sam, Nov 19: silence counts, so the average is of the GAIN (amplitude),
+  // time-weighted, given back in dB.
+  it("averages the gain over a window, time-weighted, in amplitude", () => {
+    const line = L([1000, 0], [2000, -10])
+    expect(lineAverageDb(line, 0, 2000)).toBeCloseTo(ampAvgDb(line, 0, 2000), 3)
+    expect(lineAverageDb(L([0, -6]), 0, 1000)).toBeCloseTo(-6, 9)
     // Only the window counts.
-    expect(lineAverageDb(L([0, 0], [1000, -10]), 500, 1000)).toBeCloseTo(-7.5, 9)
+    expect(lineAverageDb(L([0, 0], [1000, -10]), 500, 1000)).toBeCloseTo(ampAvgDb(L([0, 0], [1000, -10]), 500, 1000), 3)
     expect(lineAverageDb(null, 0, 1000, 2)).toBe(2)
+  })
+
+})
+
+// Sam, Nov 19: a point goes from +6 dB down to −∞ (silence). Silence is stored
+// as `db: null`; the line ramps toward it straight in dB to SILENCE_FLOOR_DB
+// (−100 dB, inaudible) and is exactly silent at the point.
+describe("silence", () => {
+  it("is exactly silent at a silent point and between two of them", () => {
+    const line = L([0, 0], [1000, null], [2000, null], [3000, -6])
+    expect(lineDbAt(line, 1000)).toBe(-Infinity)
+    expect(lineDbAt(line, 1500)).toBe(-Infinity)
+    expect(lineDbAt(line, 2000)).toBe(-Infinity)
+    expect(lineDbAt(L([0, null]), 50)).toBe(-Infinity)
+  })
+
+  it("ramps toward and away from it straight in dB, through the floor", () => {
+    const line = L([0, 0], [1000, null], [2000, -6])
+    expect(SILENCE_FLOOR_DB).toBe(-100)
+    expect(lineDbAt(line, 500)).toBeCloseTo(-50, 9)
+    expect(lineDbAt(line, 999)).toBeCloseTo(-99.9, 9)
+    expect(lineDbAt(line, 1500)).toBeCloseTo(-53, 9)
+  })
+
+  it("averages in amplitude, so a silent stretch lowers the average and doesn't sink it", () => {
+    const line = L([0, 0], [900, 0], [1000, null])
+    expect(lineAverageDb(line, 0, 1000)).toBeCloseTo(ampAvgDb(line, 0, 1000), 2)
+    expect(lineAverageDb(line, 0, 1000)).toBeGreaterThan(-1)
+    expect(lineAverageDb(L([0, null]), 0, 1000)).toBe(-Infinity)
+  })
+
+  it("the flat volume stored for older copies is that average, held in −12…+6", () => {
+    expect([FLAT_MIN_DB, FLAT_MAX_DB]).toEqual([-12, 6])
+    expect(storedFlatDb(L([0, null]), 0, 1000)).toBe(FLAT_MIN_DB)
+    expect(storedFlatDb(L([0, -6], [1000, -6]), 0, 1000)).toBe(-6)
+    expect(storedFlatDb(L([0, -30]), 0, 1000)).toBe(FLAT_MIN_DB)
+  })
+
+  it("a cut at a silent stretch splits silence on both pieces", () => {
+    const { first, second } = splitLineAt(L([0, 0], [1000, null], [2000, null]), 1500)
+    expect(first).toEqual(L([0, 0], [1000, null], [1500, null]))
+    expect(second).toEqual(L([1500, null], [2000, null]))
+  })
+
+  it("moves with the line and stays silence", () => {
+    expect(shiftLine(L([0, null], [10, 0]), -3)).toEqual(L([0, null], [10, -3]))
+    expect(normalizeLine([{ atMs: 0, db: -Infinity }])).toEqual(L([0, null]))
+  })
+
+  it("a join into or out of silence ramps through the floor at the seam", () => {
+    const joined = stitchLines([
+      { points: L([0, null]), flatDb: 0, fromMs: 0, toMs: 1000, atMs: 0 },
+      { points: null, flatDb: 0, fromMs: 0, toMs: 1000, atMs: 1000 },
+    ])
+    expect(joined.points).toEqual(L([1000 - SEAM_RAMP_MS / 2, null], [1000 + SEAM_RAMP_MS / 2, 0]))
+    expect(lineDbAt(joined.points, 1000)).toBeCloseTo(SILENCE_FLOOR_DB / 2, 6)
+    expect(lineDbAt(joined.points, 500)).toBe(-Infinity)
   })
 })
 
@@ -52,12 +122,12 @@ describe("what the server and the client accept", () => {
     expect(lineProblem(L([-1, 0]))).toBe("outside")
     expect(lineProblem(L([1200, 0]), { durationMs: 1000 })).toBe("outside")
     expect(lineProblem(L([0, LINE_MAX_DB + 0.5]))).toBe("range")
-    expect(lineProblem(L([0, LINE_MIN_DB - 0.5]))).toBe("range")
-    // Coordinator, Nov 19: points dip to −24 dB (a ducked breath); the top stays +6.
-    expect(LINE_MIN_DB).toBe(-24)
+    // Sam, Nov 19: from +6 down to −∞, silence stored as null; no floor.
     expect(LINE_MAX_DB).toBe(6)
-    expect(lineProblem(L([0, -24], [10, -13], [20, 6]))).toBeNull()
-    expect(lineProblem(L([0, -24.5]))).toBe("range")
+    expect(lineProblem(L([0, null], [10, -60], [20, -13], [30, 6]))).toBeNull()
+    expect(lineProblem([{ atMs: 0, db: -Infinity }])).toBe("malformed")
+    expect(lineProblem([{ atMs: 0, db: "-inf" }])).toBe("malformed")
+    expect(lineProblem([{ atMs: 0 }])).toBe("malformed")
     expect(lineProblem([{ atMs: 0, db: Number.NaN }])).toBe("malformed")
     expect(lineProblem([{ atMs: 1.5, db: 0 }])).toBe("malformed")
     expect(lineProblem(Array.from({ length: LINE_MAX_POINTS + 1 }, (_, i) => ({ atMs: i, db: 0 })))).toBe("too-many")
@@ -65,8 +135,7 @@ describe("what the server and the client accept", () => {
   })
 
   it("normalizes what a drag gives it: whole ms, sorted, clamped, empty = no line", () => {
-    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -30 }])).toEqual(L([10, LINE_MIN_DB], [20, LINE_MAX_DB]))
-    expect(normalizeLine(L([10, -20]))).toEqual(L([10, -20]))
+    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -80 }])).toEqual(L([10, -80], [20, LINE_MAX_DB]))
     expect(normalizeLine([])).toBeNull()
     expect(normalizeLine(null)).toBeNull()
     // Two points on the same ms: the later one wins.
@@ -161,7 +230,10 @@ describe("a join stitches the lines", () => {
 describe("a level as it is written", () => {
   it("stores the line's average over the kept part as the flat volume, for copies without the line", () => {
     const lvl = settledLevel({ gainDb: null, fadeInMs: 100, fadeOutMs: null, gainPoints: L([0, 0], [1000, -6]) }, { trimStartMs: 0, trimEndMs: 1000 })
-    expect(lvl).toEqual({ gainDb: -3, fadeInMs: 100, fadeOutMs: null, gainPoints: L([0, 0], [1000, -6]) })
+    expect(lvl).toEqual({ gainDb: storedFlatDb(L([0, 0], [1000, -6]), 0, 1000), fadeInMs: 100, fadeOutMs: null, gainPoints: L([0, 0], [1000, -6]) })
+    expect(lvl.gainDb).toBeCloseTo(-2.8, 9)
+    // A silent line stores the quietest flat volume an older copy can hold.
+    expect(settledLevel({ gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, null]) }, { trimEndMs: 1000 }).gainDb).toBe(FLAT_MIN_DB)
   })
 
   it("an empty line is no line, and the flat volume stays as given", () => {
@@ -174,6 +246,6 @@ describe("a level as it is written", () => {
   })
 
   it("a line that averages to 0 dB stores no flat volume", () => {
-    expect(settledLevel({ gainDb: 4, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 3], [1000, -3]) }, { trimEndMs: 1000 }).gainDb).toBeNull()
+    expect(settledLevel({ gainDb: 4, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 0], [1000, 0]) }, { trimEndMs: 1000 }).gainDb).toBeNull()
   })
 })

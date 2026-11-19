@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest"
 import { DEFAULT_EVEN_TARGET_LUFS, MAX_EVEN_CUT_DB, MAX_EVEN_RAISE_DB, PEAK_CEILING_DBTP, takeGain, takeGainDb, takeFlatDb, takeGainAt, takeLineDbAt } from "./take-gain"
 import { SILENT_LUFS } from "./loudness"
+import { lineAverageDb } from "./volume-line"
 
 describe("a take's gain", () => {
   it("is its own volume when it isn't evened out", () => {
@@ -136,16 +137,19 @@ describe("a take's volume line", () => {
   })
 
   it("falls back to the line's average over the kept part, correction included", () => {
-    expect(takeFlatDb({ gainPoints: line, trimStartMs: 1000, trimEndMs: 2000 })).toBeCloseTo(-5, 9)
-    expect(takeFlatDb({ gainPoints: line, trimStartMs: 0, trimEndMs: 2000, loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16 })).toBeCloseTo(8 - 2.5, 9)
+    // Sam, Nov 19: the average of the GAIN, so silence counts without sinking it.
+    expect(takeFlatDb({ gainPoints: line, trimStartMs: 1000, trimEndMs: 2000 })).toBeCloseTo(lineAverageDb(line, 1000, 2000), 9)
+    expect(takeFlatDb({ gainPoints: line, trimStartMs: 0, trimEndMs: 2000, loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16 })).toBeCloseTo(8 + lineAverageDb(line, 0, 2000), 9)
+    // A silent line falls back to silence, not to a flat volume.
+    expect(takeFlatDb({ gainPoints: [{ atMs: 0, db: null }], trimEndMs: 1000 })).toBe(-Infinity)
     // Its end unknown: from its start to the line's last point.
-    expect(takeFlatDb({ gainPoints: line })).toBeCloseTo(-2.5, 9)
+    expect(takeFlatDb({ gainPoints: line })).toBeCloseTo(lineAverageDb(line, 0, 2000), 9)
   })
 
   it("reports the line and its average as the take's own volume stage", () => {
     const g = takeGain({ gainPoints: line, trimStartMs: 1000, trimEndMs: 2000 })
     expect(g.line).toEqual(line)
-    expect(g.ownDb).toBeCloseTo(-5, 9)
+    expect(g.ownDb).toBeCloseTo(lineAverageDb(line, 1000, 2000), 9)
     expect(g.stages[1]).toEqual({ stage: "ownVolume", db: g.ownDb })
     expect(takeGain({ gainDb: -2 }).line).toBeNull()
   })

@@ -65,7 +65,8 @@ describe("the joined take's level", () => {
       { gainDb: null, fromMs: 1000, toMs: 2000, atMs: 1000 },
     ])
     expect(lvl.gainPoints).toEqual([{ atMs: 1000 - SEAM_RAMP_MS / 2, db: -6 }, { atMs: 1000 + SEAM_RAMP_MS / 2, db: 0 }])
-    expect(lvl.gainDb).toBe(-3)
+    // Older copies play the average gain, held in −12…+6.
+    expect(lvl.gainDb).toBe(-2.5)
   })
 
   it("pieces at one flat volume join at that volume, with no line", () => {

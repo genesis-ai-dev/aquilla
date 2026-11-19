@@ -5,6 +5,7 @@ import { __resetMixerForTests, clipLevelOf, levelAt, mixElement, mixerInput, isM
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
 import { setLowMemoryMode } from "@/lib/perf/low-memory"
+import { lineAverageDb } from "./volume-line"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -141,6 +142,7 @@ describe("an evened-out take in an export", () => {
 describe("a take's volume line on playback", () => {
   const line = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -10 }, { atMs: 3000, db: 0 }]
   const amp = (db: number) => Math.pow(10, db / 20)
+  const avg = lineAverageDb(line, 1000, 3000)
 
   type Call = { node: string; op: string; v?: number; t?: number }
   function stubContext(opts: { noExpRamp?: boolean; throwOnRamp?: boolean } = {}) {
@@ -188,7 +190,7 @@ describe("a take's volume line on playback", () => {
   it("reads the line onto the take's level, correction included, with its average as the fallback", () => {
     const l = clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000, loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16 })!
     expect(l.line).toEqual([{ atMs: 1000, db: 8 }, { atMs: 2000, db: -2 }, { atMs: 3000, db: 8 }])
-    expect(l.gainDb).toBeCloseTo(8 - 5, 6)
+    expect(l.gainDb).toBeCloseTo(8 + lineAverageDb(line, 1000, 3000), 6)
     expect(levelAt(1.5, l)).toBeCloseTo(amp(3), 6)
     // A take with only a line (0 dB average, no fades) still has a level.
     expect(clipLevelOf({ gainPoints: [{ atMs: 0, db: 3 }, { atMs: 1000, db: -3 }], trimEndMs: 1000 })).not.toBeNull()
@@ -251,10 +253,10 @@ describe("a take's volume line on playback", () => {
       const { calls } = stubContext(opts)
       const { el } = element(1.5, false)
       expect(mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))).toBe(true)
-      // The take's fade node carries the flat average (-5 dB); nothing ramps the line.
+      // The take's fade node carries the line's average gain; nothing ramps the line.
       expect(calls.filter((c) => c.op === "exp")).toHaveLength(0)
       const sets = calls.filter((c) => c.op === "set").map((c) => c.v!)
-      expect(sets.some((v) => Math.abs(v - amp(-5)) < 1e-6)).toBe(true)
+      expect(sets.some((v) => Math.abs(v - amp(avg)) < 1e-6)).toBe(true)
     }
   })
 
@@ -265,9 +267,45 @@ describe("a take's volume line on playback", () => {
       const { el } = element(1.5, false)
       mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
       expect(calls.filter((c) => c.op === "exp")).toHaveLength(0)
-      expect(calls.filter((c) => c.op === "set").some((c) => Math.abs(c.v! - amp(-5)) < 1e-6)).toBe(true)
+      expect(calls.filter((c) => c.op === "set").some((c) => Math.abs(c.v! - amp(avg)) < 1e-6)).toBe(true)
     } finally {
       setLowMemoryMode("auto")
     }
+  })
+
+  // Sam, Nov 19: a point can be silence (−∞, stored as null). An exponential
+  // ramp can't reach 0, so it ramps to the −100 dB floor, is set to 0 at the
+  // point, and ramps up again from the floor when the line leaves silence.
+  it("ramps into silence through the floor, is 0 at the point, and ramps out from the floor", () => {
+    const floor = amp(-100)
+    const { calls } = stubContext()
+    const { el } = element(1.5, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 1000, db: 0 }, { atMs: 2000, db: null }, { atMs: 3000, db: 0 }], trimStartMs: 1000, trimEndMs: 3000 }))
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node).slice(2)
+    expect(mine.map((c) => [c.op, Math.round(c.t! * 1000) / 1000])).toEqual([["exp", 10.5], ["set", 10.5], ["set", 10.5], ["exp", 11.5]])
+    expect(mine[0].v).toBeCloseTo(floor, 12)
+    expect(mine[1].v).toBe(0)
+    expect(mine[2].v).toBeCloseTo(floor, 12)
+    expect(mine[3].v).toBeCloseTo(1, 9)
+  })
+
+  it("starting inside silence holds 0, then leaves it from the floor", () => {
+    const { calls } = stubContext()
+    const { el } = element(0.5, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 0, db: null }, { atMs: 1000, db: null }, { atMs: 2000, db: 0 }], trimEndMs: 2000 }))
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node)
+    expect(mine.map((c) => c.op)).toEqual(["cancel", "set", "set", "exp"])
+    expect(mine[1].v).toBe(0)
+    expect(mine[2].v).toBeCloseTo(amp(-100), 12)
+    expect(mine[2].t).toBeCloseTo(10.5, 9)
+    expect(mine[3].t).toBeCloseTo(11.5, 9)
+  })
+
+  it("a silent line plays silence where it can't be scheduled", () => {
+    const l = clipLevelOf({ gainPoints: [{ atMs: 0, db: null }], trimEndMs: 1000 })!
+    expect(l.gainDb).toBe(-Infinity)
+    expect(levelAt(0.5, l)).toBe(0)
   })
 })

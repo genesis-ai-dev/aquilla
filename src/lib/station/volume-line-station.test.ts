@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { clipFlat, dbToGain, gainAt, lineThroughEdits, placeSegments, segmentsOf, type ClipMix } from "./edit-list"
 import { mixWhole, viewPeaks } from "./render"
 import { stationClipLevel } from "./station-level"
-import { lineDbAt, SEAM_RAMP_MS } from "@/lib/audio/volume-line"
+import { lineAverageDb, lineDbAt, SEAM_RAMP_MS, storedFlatDb } from "@/lib/audio/volume-line"
 
 const clip = (over: Partial<ClipMix> = {}): ClipMix => ({ trimA: 0, trimB: 4, fadeIn: 0, fadeOut: 0, gainDb: 0, ...over })
 const ramp = [{ atMs: 0, db: 0 }, { atMs: 4000, db: -12 }]
@@ -15,7 +15,7 @@ const ramp = [{ atMs: 0, db: 0 }, { atMs: 4000, db: -12 }]
 describe("the line through the Station's edits", () => {
   it("is the take's line when nothing is edited", () => {
     const placed = placeSegments(segmentsOf("base", 4, []))
-    expect(lineThroughEdits(ramp, 0, placed, "base")).toEqual({ points: ramp, flatDb: -6 })
+    expect(lineThroughEdits(ramp, 0, placed, "base")).toEqual({ points: ramp, flatDb: storedFlatDb(ramp, 0, 4000) })
   })
 
   it("a deleted part closes up with a ramp across the join", () => {
@@ -56,7 +56,7 @@ describe("the Station plays and draws the shaped level", () => {
   it("the preview is handed the line (correction included) for the mixer to schedule", () => {
     const l = stationClipLevel(clip({ line: ramp, correctionDb: 2 }))!
     expect(l.line).toEqual([{ atMs: 0, db: 2 }, { atMs: 4000, db: -10 }])
-    expect(l.gainDb).toBeCloseTo(2 - 6, 6)
+    expect(l.gainDb).toBeCloseTo(2 + lineAverageDb(ramp, 0, 4000), 6)
     expect(stationClipLevel(clip())).toBeNull()
   })
 
@@ -68,6 +68,10 @@ describe("the Station plays and draws the shaped level", () => {
     expect(peaks[0]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 500)), 4)
     expect(peaks[2]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 2500)), 4)
     expect(peaks[3]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 3500)), 4)
+    // Sam, Nov 19: a silent stretch is drawn (and played) as nothing at all.
+    const hushed = viewPeaks(placed as never, lookup as never, 0, 4, 4, 1, clip({ line: [{ atMs: 0, db: 0 }, { atMs: 1000, db: null }, { atMs: 4000, db: null }] }))
+    expect(peaks[0]).toBeGreaterThan(0)
+    expect([hushed[2], hushed[3]]).toEqual([0, 0])
     const whole = mixWhole(data, 100, clip({ line: ramp, trimA: 1, trimB: 3 }))
     expect(whole[50]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 500)), 5)
   })

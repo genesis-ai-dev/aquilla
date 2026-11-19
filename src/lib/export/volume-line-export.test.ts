@@ -45,6 +45,18 @@ describe("the line on a take's samples", () => {
     expect(out[Math.round(1 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -5 / 20), 6)
   })
 
+  // Sam, Nov 19: a silent point is −∞. The export follows the same curve as
+  // playback (straight in dB toward the −100 dB floor) and silence is exact zeros.
+  it("renders silence as exact zeros, and the ramp into it through the floor", () => {
+    const att = { gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1000, db: null }, { atMs: 2000, db: null }, { atMs: 3000, db: 0 }] }
+    const out = applyClipLevelPcm(new Float32Array(3 * RATE).fill(LEVEL), RATE, att, 0)
+    expect(out[Math.round(0.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -50 / 20), 9)
+    for (let i = RATE; i <= 2 * RATE; i += 97) expect(out[i]).toBe(0)
+    expect(out[2 * RATE]).toBe(0)
+    expect(out[Math.round(2.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -50 / 20), 9)
+    for (const i of [100, 30_000, 120_000, 140_000]) expect(out[i]).toBeCloseTo(guardPeak(LEVEL * takeGainAt(att, (i * 1000) / RATE)), 9)
+  })
+
   it("reads the kept part's start off the take when the caller doesn't name it", () => {
     const kept = new Float32Array(RATE).fill(LEVEL)
     expect(applyClipLevelPcm(kept, RATE, take)[24_000]).toBeCloseTo(expected(24_000), 6)

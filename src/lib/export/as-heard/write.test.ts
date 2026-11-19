@@ -331,12 +331,16 @@ describe("file names", () => {
     expect(clipFileStem(clip, null, "حلقة_عربي/../_")).toMatch(/^حلقة_عربي/)
     // A scripture file's prefix: the project's name and the language.
     const scripture = { prefix: "Pattani/../Malay_mfa\\x_", lines: new Map([["c1", { segment: "LUK_001_054", label: "LUK 1:54" }]]) }
-    const named = clipFileStem(clip, null, "", scripture)
+    const named = clipFileStem(clip, null, "", { scripture })
     safe(named)
     expect(named).toMatch(/LUK_001_054$/)
     // Nothing else is renamed.
     expect(clipFileStem(clip, "JHN 6:5", "swh_")).toBe("swh_L0003_JHN_6_5_MARY")
-    expect(clipFileStem(clip, null, "Pattani_Malay_Bible_mfa_", { ...scripture, prefix: "Pattani_Malay_Bible_mfa_" })).toBe("Pattani_Malay_Bible_mfa_LUK_001_054")
+    expect(clipFileStem(clip, null, "Pattani_Malay_Bible_mfa_", { scripture: { ...scripture, prefix: "Pattani_Malay_Bible_mfa_" } })).toBe("Pattani_Malay_Bible_mfa_LUK_001_054")
+    // …and a clip's track after its verse, as session files name it (AQU-2502).
+    const onTrack = clipFileStem(clip, null, "", { scripture, track: "Voices 2" })
+    safe(onTrack)
+    expect(onTrack).toMatch(/LUK_001_054_Voices_2$/)
   })
 })
 

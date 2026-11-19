@@ -30,7 +30,6 @@ function world() {
     }),
     cut: vi.fn(async () => true),
     uncut: vi.fn(async () => {}),
-    newPieceId: () => "fresh",
     select: vi.fn(async (cellId, _slot, id) => {
       if (id) takes[cellId][id] = { ...takes[cellId][id], isDeleted: false }
       playing[cellId] = id

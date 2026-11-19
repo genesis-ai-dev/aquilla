@@ -49,6 +49,7 @@ import {
   chipOverlaps,
   chipTrespass,
   dualFaultMeetSec,
+  earliestSoundSec,
   maxAudibleStartSec,
   minAudibleEndSec,
   MIN_TARGET_LEN_SEC,
@@ -59,7 +60,7 @@ import type { LineRoomChange } from "@/lib/timeline/line-room"
 import { emptyLineMarkers, LINE_MARKER_TAB_PX, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import { EmptyLineMarker, markerLineName } from "./EmptyLineMarker"
 import { useEditorActions } from "@/context/EditorActionsContext"
-import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
+import { missingTakeKey, sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { canCutAt } from "@/lib/audio/cut-take"
 import { pieceTrimLimitsMs } from "@/lib/sync/cell-audio-read-types"
 import { pieceNameIn, takeBaseLabel } from "@/lib/audio/take-groups"
@@ -84,6 +85,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { takeBadgeState } from "@/components/cell/audio-validation-state"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
+import { dragSlopPx } from "@/lib/timeline/drag-slop"
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
  *  button is drawn around it (board 54); the bar's height is its target. */
@@ -145,9 +147,11 @@ export interface TargetAudioLaneProps {
   /** The verse the transport is WAITING ON (queue state "loading") — its chip
    *  shows a small spinner while the readiness gate parks. */
   loadingCellId?: string | null
-  /** Cells whose dub audio definitively 404'd — their chips carry a missing
-   *  badge (decision 2026-08-05). */
-  missingCellIds?: ReadonlySet<string>
+  /** The takes whose dub audio definitively 404'd — their chips carry a
+   *  missing badge (decision 2026-08-05). AQU-2495 (review, Nov 9): each a
+   *  `missingTakeKey(cellId, audioId)`. It was the line's id, which marked
+   *  every take of the line, on every track. */
+  missingTakeKeys?: ReadonlySet<string>
   editable: boolean
   /**
    * DOES THE THING DRIVING PLAYBACK HONOUR A DUB'S TRIMS?
@@ -215,6 +219,18 @@ export interface TargetAudioLaneProps {
    *  row reveals a record button on hover, so starting a line doesn't need a
    *  trip to the detail pane. */
   emptyCells?: CellData[]
+  /**
+   * AQU-2577: a line with no speech is drawn as a GHOST clip where its speech
+   * will land. A click picks that line for Make speech (nothing is generated
+   * by the click); with Shift, Ctrl or ⌘ held it is added to, or taken out of,
+   * the lines already picked. Absent: the empty space keeps only its hover
+   * record button.
+   */
+  onPickGhost?(cellId: string, opts: { additive: boolean }): void
+  /** The ghosts picked for Make speech: drawn selected. */
+  pickedGhostIds?: ReadonlySet<string>
+  /** The lines whose speech is being made right now: their ghost shows a spinner. */
+  makingSpeechCellIds?: ReadonlySet<string>
   /** AQU-2432 (Sam, Nov 9): draw the marker for a line of `emptyCells` whose
    *  room was closed too narrow to draw (lib/timeline/line-markers). On by
    *  default; off on a track made a layer, whose takes are not laid end to
@@ -317,15 +333,16 @@ export interface TakeMenuActions {
   regenerate?(cellId: string): void
   /**
    * AQU-2026: re-voice this line's own take into its cast voice. Nothing is
-   * synthesized from text — the words and timing are kept.
+   * synthesized from text — the words and timing are kept. AQU-2499: names
+   * the take right-clicked, so an added track's take is the one re-voiced.
    */
-  changeVoice?(cellId: string): void
+  changeVoice?(cellId: string, audioId: string): void
   /**
-   * AQU-2026: what Change voice can do on this line, or `null` to leave the
+   * AQU-2026: what Change voice can do on this take, or `null` to leave the
    * item out of the menu entirely (a line whose only sound is the film's own
    * programme audio has nothing of its own to convert).
    */
-  changeVoiceState?(cellId: string): ChangeVoiceMenuState | null
+  changeVoiceState?(cellId: string, audioId: string): ChangeVoiceMenuState | null
   /**
    * AQU-1758 / AQU-2291: "Train a voice from this recording" — New voice on
    * the Train voice tab, THIS take already added as its first recording.
@@ -362,6 +379,8 @@ export interface ChangeVoiceMenuState {
   voiceName: string
   /** Why Change voice can't run; null when it can. */
   blocker: ChangeVoiceMenuBlocker | null
+  /** AQU-2499 (review, Nov 9): on "shared", how many lines hold the recording. */
+  sharedLines?: number
 }
 
 function TargetAudioChip({
@@ -603,8 +622,9 @@ function TargetAudioChip({
       // stack and can never be intentional. The rule is symmetric: the floor
       // stops a backward drag at the previous chip's start, the ceiling stops
       // a forward drag at the next chip's start. Hard floor last: audible
-      // start ≥ trimStart ⇔ stored anchor ≥ 0, so nothing renders or persists
-      // before file time zero.
+      // start ≥ 0, so nothing sounds before file time zero. (AQU-2495, review,
+      // Nov 9: it was "≥ trimStart", which held a head-trimmed take's unheard
+      // start inside the file and kept its sound from any earlier line.)
       // `maxAudibleStartSec` / `minAudibleEndSec` ARE these two expressions,
       // extracted (see lane-timing) so the trim arms below can enforce the same
       // bound. Identical arithmetic — the second reads "this chip's END may not
@@ -645,7 +665,6 @@ function TargetAudioChip({
         lenSec: len,
         prevChipStartSec: prevChip?.start ?? null,
         nextChipStartSec,
-        trimStartSec: geom.trimStartSec,
         leadInTakeSec: pieceLead,
       })
       return { start, end: start + len }
@@ -672,8 +691,11 @@ function TargetAudioChip({
       // span the layout measures the chip against. That IS `geom.anchor` for a
       // line's main take; a layer's sample zero can sit before its line, and
       // its head trim comes back off only as far as the line's start.
+      // AQU-2495 (review, Nov 9): …nor back past the start of the file — the
+      // clip's start can sit before it now, and its sound must not. The
+      // Station's Start and the Recording tab hold to the same rule.
       const lo = Math.max(
-        geom.anchor,
+        earliestSoundSec(geom.anchor),
         freeRules ? section.start : -Infinity,
         prevChip?.start ?? -Infinity,
         pieceLimits?.minStartMs != null ? geom.anchor + pieceLimits.minStartMs / 1000 : -Infinity,
@@ -891,6 +913,8 @@ function TargetAudioChip({
     if (e.button !== 0 || e.ctrlKey) return
     e.stopPropagation()
     const startX = e.clientX
+    // AQU-2491 (review, Nov 9): a finger's tap wanders further than a mouse's.
+    const slopPx = dragSlopPx(e.pointerType)
     try {
       ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
     } catch {
@@ -900,7 +924,7 @@ function TargetAudioChip({
     movedRef.current = false
 
     const onMove = (ev: PointerEvent) => {
-      if (Math.abs(ev.clientX - startX) > 3) {
+      if (Math.abs(ev.clientX - startX) > slopPx) {
         // ON THE THRESHOLD, NOT ON POINTERDOWN. A press that never becomes a
         // drag must stay exactly the click it always was — including that it
         // does not stop the film.
@@ -922,6 +946,13 @@ function TargetAudioChip({
       window.removeEventListener("pointerup", onUp)
       window.removeEventListener("pointercancel", onCancel)
       setDrag(null)
+      // AQU-2491 (review, Nov 9): a press that never crossed the drag
+      // threshold is a click, and a click saves nothing. The threshold used to
+      // decide only "was this a click"; the release still saved the pixel or
+      // two the hand slipped, so choosing a take, or double-clicking its name
+      // to rename it, moved it in both timings (and a slip on a trim handle
+      // trimmed it).
+      if (!movedRef.current) return
       const s = proposeSpan(mode, pxToSec(ev.clientX - startX, pxPerSec))
       if (mode === "move") {
         // AQU-2215: the layout inverts the drag, because only it knows what
@@ -1893,11 +1924,12 @@ function TargetAudioChip({
   // itself.
   const audioId = chip.item.audioId
   const vote = takeMenu?.vote && takeMenu.voteState ? takeMenu.voteState(cell.id, audioId) : null
-  // AQU-2026: the per-line Change voice. The state is read off the line, not
-  // this chip: it converts the take the Audio tab's voice card would, which on
-  // a cut take is the whole take whichever piece was right-clicked.
+  // AQU-2026: the per-line Change voice. On a cut take it converts the whole
+  // take whichever piece was right-clicked. AQU-2499 (review, Nov 9): it names
+  // this chip's take, so on an added track it is that track's take, not the
+  // main track's.
   const changeVoice = takeMenu?.changeVoice && takeMenu.changeVoiceState
-    ? takeMenu.changeVoiceState(cell.id)
+    ? takeMenu.changeVoiceState(cell.id, audioId)
     : null
   // The item's reason: a voice with no trained model, a take already in this
   // voice, or a conversion already running on this line (no extra words).
@@ -1909,7 +1941,9 @@ function TargetAudioChip({
     ? t("editor.voice.changeVoiceCantRevoice", { name: changeVoice?.voiceName ?? "" })
     : changeVoiceBlocked === "up-to-date"
       ? t("editor.voice.changeVoiceUpToDate", { name: changeVoice?.voiceName ?? "" })
-      : null
+      : changeVoiceBlocked === "shared" // AQU-2499 (review, Nov 9)
+        ? t("editor.voice.changeVoiceShared", { count: changeVoice?.sharedLines ?? 2 })
+        : null
   const canSplit = Boolean(onCutTarget) && editable
   return (
     <>
@@ -1998,7 +2032,7 @@ function TargetAudioChip({
           <ContextMenuItem
             data-testid="tl-take-menu-change-voice"
             disabled={changeVoiceBlocked != null}
-            onClick={() => { if (changeVoiceBlocked == null) takeMenu.changeVoice?.(cell.id) }}
+            onClick={() => { if (changeVoiceBlocked == null) takeMenu.changeVoice?.(cell.id, audioId) }}
           >
             <AudioLines className="h-3.5 w-3.5" />
             {changeVoiceReason ?? t("editor.voice.changeVoice")}
@@ -2067,7 +2101,7 @@ export function TargetAudioLane({
   selectedId,
   selectedTakeCellId = null,
   loadingCellId,
-  missingCellIds,
+  missingTakeKeys,
   editable,
   masterHonorsTrims,
   snapEnabled,
@@ -2085,6 +2119,9 @@ export function TargetAudioLane({
   onOpenRecording,
   validationRequirementAudio,
   emptyCells,
+  onPickGhost,
+  pickedGhostIds,
+  makingSpeechCellIds,
   lineMarkers: showLineMarkers = true,
   hiddenMarkers,
   emptySpans,
@@ -2250,7 +2287,7 @@ export function TargetAudioLane({
   })
   const markedCellIds = new Set(lineMarkers.map((m) => m.cell.id))
   const emptySlots =
-    editable && onOpenRecording
+    editable && (onOpenRecording || onPickGhost)
       ? (emptyCells ?? []).flatMap((cell) => {
           // Its marker stands for it: selecting it there is how it is recorded.
           if (markedCellIds.has(cell.id)) return []
@@ -2382,10 +2419,42 @@ export function TargetAudioLane({
           key={`empty-${cell.id}`}
           data-testid={`tl-target-empty-${cell.id}`}
           style={{ left: `${leftPx - originPx}px`, width: `${widthPx}px` }}
-          className={`absolute ${TL_CHIP_BOX_CLASS} flex items-center justify-center`}
+          className={`absolute ${TL_CHIP_BOX_CLASS} flex items-center ${onPickGhost ? "justify-end pe-1" : "justify-center"}`}
           {...slotHoverProps(`empty-${cell.id}`)}
         >
-          {(() => {
+          {/* AQU-2577: the ghost of the clip this line has not got yet. It fills
+              the slot under the record button; a click picks the line. */}
+          {onPickGhost && (cell.translated?.trim() || cell.original?.trim()) && (() => {
+            const busy = makingSpeechCellIds?.has(cell.id) === true
+            const picked = pickedGhostIds?.has(cell.id) === true
+            return (
+              <button
+                type="button"
+                data-testid={`tl-target-ghost-${cell.id}`}
+                data-busy={busy ? "true" : undefined}
+                aria-pressed={picked}
+                title={t("audio.makeSpeech.ghost")}
+                aria-label={t("audio.makeSpeech.ghost")}
+                disabled={busy}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const additive = e.shiftKey || e.metaKey || e.ctrlKey
+                  if (!additive) onSelect(cell.id)
+                  onPickGhost(cell.id, { additive })
+                }}
+                className={`absolute inset-0 flex items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed px-2 text-[11px] transition-colors disabled:cursor-progress ${
+                  picked
+                    ? "border-solid border-primary bg-primary/10 text-foreground ring-2 ring-primary/30"
+                    : "border-muted-foreground/40 bg-muted/30 text-muted-foreground hover:border-primary/60 hover:bg-primary/5 hover:text-foreground"
+                }`}
+              >
+                {busy ? <Spinner className="size-3 shrink-0" /> : <Sparkles className="size-3 shrink-0" aria-hidden />}
+                {widthPx >= 110 && <span className="truncate">{t("audio.makeSpeech.title")}</span>}
+              </button>
+            )
+          })()}
+          {onOpenRecording && (() => {
             const buttonPx = slotButtonPx(chipH)
             const iconPx = slotIconPx(buttonPx)
             return (
@@ -2434,7 +2503,7 @@ export function TargetAudioLane({
               selectedTakeCellId === chip.item.cell.id ? "take" : selectedId === chip.item.cell.id ? "line" : false
             }
             loading={loadingCellId === chip.item.cell.id}
-            missing={missingCellIds?.has(chip.item.cell.id) ?? false}
+            missing={missingTakeKeys?.has(missingTakeKey(chip.item.cell.id, chip.item.audioId)) ?? false}
             editable={editable}
             snap={{ enabled: Boolean(snapEnabled), candidates: candidatesFor(chip.item.audioId, chip.section) }}
             onSelect={onSelect}

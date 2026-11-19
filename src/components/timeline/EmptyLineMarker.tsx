@@ -84,8 +84,8 @@ export function EmptyLineMarker({
   const fmt = useFormat()
   const { lineNumberFor } = useEditorActions()
   const { cell, atPx, tabLeftPx, roomSec, position } = marker
-  // Placed in canvas pixels; drawn from the left edge of the time column it
-  // is in, as every chip is.
+  // Drawn from its time column's left edge, as every chip is: a column is
+  // one slice wide and clips what lies outside it.
   const originPx = useTimelineOriginPx()
   const line = markerLineName(cell, position, t, lineNumberFor?.(cell.id))
   // AQU-2432 (review, Nov 9): the seconds in the reader's own number format,

@@ -9,6 +9,7 @@
  * testable without a component, and lets a step saved yesterday be undone
  * today by whatever workspace is open now.
  */
+import { sameLine, splitLineAt, type GainPoint } from "@/lib/audio/volume-line"
 import { completeStep, historyView, matchingSteps, recordStep, type StepHandler, type StepOutcome } from "./history"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { clearTakeUndone, markTakeUndone } from "@/lib/audio/undone-takes"
@@ -60,8 +61,30 @@ export interface CutRecord {
 }
 
 export interface TakeWindowData { cellId: string; audioId: string; before: TakeWindow; after: TakeWindow }
-/** AQU-2327: a take's volume (dB) and fades (ms), as stored (null = none). */
-export interface TakeLevel { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null }
+/** AQU-2327: a take's volume (dB) and fades (ms), as stored (null = none).
+ *  AQU-2668: and its volume line — null = none; ABSENT = the step doesn't
+ *  speak for it (a step saved before the line, or an edit of the fades or the
+ *  flat volume alone), so it is neither checked nor written. */
+export interface TakeLevel { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null; gainPoints?: GainPoint[] | null }
+
+/** Does the take have this level (AQU-2668: its line only when the level names one)? */
+export function hasTakeLevel(att: { gainDb?: number | null; fadeInMs?: number | null; fadeOutMs?: number | null; gainPoints?: readonly GainPoint[] | null }, l: TakeLevel): boolean {
+  return (att.gainDb ?? null) === l.gainDb && (att.fadeInMs ?? null) === l.fadeInMs && (att.fadeOutMs ?? null) === l.fadeOutMs &&
+    (l.gainPoints === undefined || sameLine(att.gainPoints, l.gainPoints))
+}
+
+/**
+ * What a cut at `atMs` leaves each piece of a take with this level, as this
+ * server's cut stores it: the first piece keeps the volume and fades, the
+ * second has none (AQU-2494 changes that); AQU-2668: each gets its half of
+ * the line (`splitLineAt`). A level with no line named names none here.
+ */
+export function levelsCutAt(level: TakeLevel, atMs: number): { first: TakeLevel; second: TakeLevel } {
+  const none = { gainDb: null, fadeInMs: null, fadeOutMs: null }
+  if (level.gainPoints === undefined) return { first: level, second: none }
+  const { first, second } = splitLineAt(level.gainPoints, atMs)
+  return { first: { ...level, gainPoints: first }, second: { ...none, gainPoints: second } }
+}
 /** AQU-2664: evening a take out (or clearing it): the loudness it is evened
  *  out to before and after, null = not evened out. Its own step, as it is its
  *  own stage: it never carries or checks the take's volume and fades. */
@@ -275,7 +298,7 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     const att = ctx.readTake(d.cellId, d.audioId)
     if (!att) return GONE
     if (!ctx.applyGain) return { kind: "skipped", reason: "unavailable" }
-    if ((att.gainDb ?? null) !== from.gainDb || (att.fadeInMs ?? null) !== from.fadeInMs || (att.fadeOutMs ?? null) !== from.fadeOutMs) return CHANGED
+    if (!hasTakeLevel(att, from)) return CHANGED
     await ctx.applyGain(d.cellId, d.audioId, to)
     return DONE
   }
@@ -350,11 +373,13 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
   // server's cut gives it no level). A level changed on either since is work
   // the join would throw away: the server gives the joined take the level it
   // had before the cut.
-  const sameLevel = (att: CodexCellAttachment, l: TakeLevel) =>
-    (att.gainDb ?? null) === l.gainDb && (att.fadeInMs ?? null) === l.fadeInMs && (att.fadeOutMs ?? null) === l.fadeOutMs
+  // AQU-2668: the line the cut gave each piece is the take's split at the cut
+  // (`levelsCutAt`), so that is what each must still have.
+  const sameLevel = (att: CodexCellAttachment, l: TakeLevel) => hasTakeLevel(att, l)
   const levelsIntact = (c: CutRecord, first: CodexCellAttachment, second: CodexCellAttachment | null): boolean => {
     if (!c.before.level) return true
-    return sameLevel(first, c.before.level) && (second == null || sameLevel(second, { gainDb: null, fadeInMs: null, fadeOutMs: null }))
+    const cut = levelsCutAt(c.before.level, c.atMs)
+    return sameLevel(first, cut.first) && (second == null || sameLevel(second, cut.second))
   }
   const whole = (c: CutRecord): boolean | null => {
     const first = ctx.readTake(c.cellId, c.audioId)

@@ -14,6 +14,7 @@
  * directly.
  */
 
+import type { GainPoint } from "@/lib/audio/volume-line"
 import { v7 as uuidv7 } from "uuid"
 import { enqueueOutboxEvent, enqueueOutboxEvents, type EnqueueBatchOptions } from "./outbox"
 import { getCqrsOutboxBridge } from "./cqrs-bridge"
@@ -938,6 +939,9 @@ export interface CellAudioGainInput {
   /** Fade lengths in ms; null = none. */
   fadeInMs: number | null
   fadeOutMs: number | null
+  /** AQU-2668: the volume line; null/[] clears it, undefined keeps it (sent
+   *  absent). With points, pass their average as `gainDb` (older copies). */
+  gainPoints?: GainPoint[] | null
   /** AQU-1462: lane the member was working in. */
   targetLang?: string
   /** AQU-1612: the lane row's id, when the caller has it. Must match `targetLang`. */
@@ -963,6 +967,7 @@ export async function emitCellAudioGain(input: CellAudioGainInput): Promise<stri
       gainDb: input.gainDb,
       fadeInMs: input.fadeInMs,
       fadeOutMs: input.fadeOutMs,
+      ...(input.gainPoints !== undefined ? { gainPoints: input.gainPoints && input.gainPoints.length > 0 ? input.gainPoints : null } : {}),
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
@@ -1041,6 +1046,9 @@ export interface CellAudioCutInput {
   newAudioId: string
   newLabel?: string
   firstLabel?: string
+  /** AQU-2668: the piece's volume line split at the cut (`splitLineAt`). */
+  firstGainPoints?: GainPoint[] | null
+  secondGainPoints?: GainPoint[] | null
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
   /** AQU-1612: the lane row's id, when the caller has it. Must match `targetLang`. */
@@ -1072,6 +1080,8 @@ export async function emitCellAudioCut(input: CellAudioCutInput): Promise<string
       newAudioId: input.newAudioId,
       ...(input.newLabel ? { newLabel: input.newLabel } : {}),
       ...(input.firstLabel ? { firstLabel: input.firstLabel } : {}),
+      ...(input.firstGainPoints ? { firstGainPoints: input.firstGainPoints } : {}),
+      ...(input.secondGainPoints ? { secondGainPoints: input.secondGainPoints } : {}),
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,

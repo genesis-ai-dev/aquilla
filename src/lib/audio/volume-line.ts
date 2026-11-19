@@ -17,8 +17,9 @@
 // plays (it ignores the points), and what weak hardware falls back to: the
 // writer stores the line's average there (lineAverageDb).
 //
-// THE LIMITS mirror the Station's volume (useStationEditor: −12…+6 dB) and the
-// server's check (sync-worker events/volume-line.ts) — change all three.
+// THE LIMITS are the Station's volume's (useStationEditor: −12…+6 dB). The
+// sync worker imports this file for its own check (events/volume-line.ts), so
+// the two can never disagree. Keep it pure: no imports.
 
 export interface GainPoint {
   /** On the take's recording clock, whole ms. */
@@ -26,11 +27,11 @@ export interface GainPoint {
   db: number
 }
 
-/** The quietest a point may be, dB. MUST equal the server's LINE_MIN_DB. */
+/** The quietest a point may be, dB. */
 export const LINE_MIN_DB = -12
-/** The loudest a point may be, dB. MUST equal the server's LINE_MAX_DB. */
+/** The loudest a point may be, dB. */
 export const LINE_MAX_DB = 6
-/** The most points a take's line may hold. MUST equal the server's LINE_MAX_POINTS. */
+/** The most points a take's line may hold. */
 export const LINE_MAX_POINTS = 500
 /** A join's ramp at each seam, ms (Sam: "so there's no click"). */
 export const SEAM_RAMP_MS = 10
@@ -74,7 +75,7 @@ export type LineProblem = "malformed" | "unsorted" | "outside" | "range" | "too-
  * What is wrong with a line, or null when it may be stored: points with whole
  * ms in strictly increasing order, on the recording (0 to its length when it
  * is known), each within the volume's limits, at most LINE_MAX_POINTS. The
- * server runs the same check (sync-worker events/volume-line.ts).
+ * server runs this same function (sync-worker events/volume-line.ts).
  */
 export function lineProblem(points: unknown, take?: { durationMs?: number | null }): LineProblem | null {
   if (points == null) return null
@@ -206,4 +207,25 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
   while (lean.length > 1 && lean[lean.length - 1].db === lean[lean.length - 2].db) lean.pop()
   if (lean.every((p) => p.db === lean[0].db)) return { points: null, flatDb: lean[0].db }
   return { points: lean, flatDb: round2(lineAverageDb(lean, live[0].atMs, live[live.length - 1].atMs + (live[live.length - 1].toMs - live[live.length - 1].fromMs))) }
+}
+
+/**
+ * A take's level as it is written (`cell.audio.gain`). When it names a line:
+ * the line normalized (empty = null, no line) and, with points, the flat
+ * volume set to the line's average over the take's kept part — what a copy of
+ * the app that predates the line plays (0 dB is stored as none). A level that
+ * names no line (`gainPoints` absent) is returned as it is.
+ */
+export function settledLevel<T extends { gainDb: number | null; gainPoints?: readonly GainPoint[] | null }>(
+  level: T,
+  kept: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null },
+): T & { gainPoints?: GainPoint[] | null } {
+  if (level.gainPoints === undefined) return level as T & { gainPoints?: GainPoint[] | null }
+  const points = normalizeLine(level.gainPoints)
+  if (!points) return { ...level, gainPoints: null }
+  const from = Math.max(0, kept.trimStartMs ?? 0)
+  const end = kept.trimEndMs ?? kept.durationMs ?? null
+  const to = end != null && end > from ? end : Math.max(from, points[points.length - 1].atMs)
+  const avg = Math.round(lineAverageDb(points, from, to) * 10) / 10
+  return { ...level, gainDb: avg === 0 ? null : avg, gainPoints: points }
 }

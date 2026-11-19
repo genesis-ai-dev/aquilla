@@ -13,6 +13,7 @@ import {
   splitLineAt,
   stitchLines,
   sameLine,
+  settledLevel,
   type GainPoint,
 } from "./volume-line"
 
@@ -148,5 +149,25 @@ describe("a join stitches the lines", () => {
     expect(lineProblem(joined.points)).toBeNull()
     expect(lineDbAt(joined.points, 0)).toBe(-6)
     expect(lineDbAt(joined.points, 50)).toBe(0)
+  })
+})
+
+describe("a level as it is written", () => {
+  it("stores the line's average over the kept part as the flat volume, for copies without the line", () => {
+    const lvl = settledLevel({ gainDb: null, fadeInMs: 100, fadeOutMs: null, gainPoints: L([0, 0], [1000, -6]) }, { trimStartMs: 0, trimEndMs: 1000 })
+    expect(lvl).toEqual({ gainDb: -3, fadeInMs: 100, fadeOutMs: null, gainPoints: L([0, 0], [1000, -6]) })
+  })
+
+  it("an empty line is no line, and the flat volume stays as given", () => {
+    expect(settledLevel({ gainDb: -2, fadeInMs: null, fadeOutMs: null, gainPoints: [] }, {})).toEqual({ gainDb: -2, fadeInMs: null, fadeOutMs: null, gainPoints: null })
+  })
+
+  it("leaves a level that names no line alone", () => {
+    const lvl = { gainDb: -2, fadeInMs: null, fadeOutMs: null }
+    expect(settledLevel(lvl, {})).toBe(lvl)
+  })
+
+  it("a line that averages to 0 dB stores no flat volume", () => {
+    expect(settledLevel({ gainDb: 4, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 3], [1000, -3]) }, { trimEndMs: 1000 }).gainDb).toBeNull()
   })
 })

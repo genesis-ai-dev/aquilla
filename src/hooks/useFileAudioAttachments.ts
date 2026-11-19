@@ -13,6 +13,7 @@
 // projection/read lag; then server truth wins. Deletes get their own overlay
 // so a removed clip can neither resurrect nor be "undeletable".
 
+import { sameLine } from "@/lib/audio/volume-line"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { makeAudioSyncTokenFetcher } from "@/lib/audio/sync-token-fetcher"
@@ -232,6 +233,8 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
   if (att.gainDb !== undefined && (server.gainDb ?? null) !== att.gainDb) return false
   if (att.fadeInMs !== undefined && (server.fadeInMs ?? null) !== att.fadeInMs) return false
   if (att.fadeOutMs !== undefined && (server.fadeOutMs ?? null) !== att.fadeOutMs) return false
+  // AQU-2668: and a volume-line overlay.
+  if (att.gainPoints !== undefined && !sameLine(server.gainPoints, att.gainPoints)) return false
   // AQU-2664: an even-out (or clear) overlay, and a loudness reading, by the same rule.
   if (att.evenTargetLufs !== undefined && (server.evenTargetLufs ?? null) !== att.evenTargetLufs) return false
   if (att.loudnessLufs !== undefined && att.loudnessLufs !== null && server.loudnessLufs == null) return false
@@ -722,6 +725,8 @@ export function mergeCellsWithAudio(
         ...(a.gainDb != null ? { gainDb: a.gainDb } : {}),
         ...(a.fadeInMs != null ? { fadeInMs: a.fadeInMs } : {}),
         ...(a.fadeOutMs != null ? { fadeOutMs: a.fadeOutMs } : {}),
+        // AQU-2668: its volume line.
+        ...(a.gainPoints?.length ? { gainPoints: a.gainPoints } : {}),
         // AQU-2664: its loudness reading and evened-out target.
         ...(a.loudnessLufs != null ? { loudnessLufs: a.loudnessLufs } : {}),
         ...(a.truePeakDb != null ? { truePeakDb: a.truePeakDb } : {}),

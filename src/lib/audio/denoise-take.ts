@@ -7,6 +7,7 @@
 // inject + bus poke) so the cleaned take surfaces immediately, even if the WS is
 // momentarily down.
 
+import type { GainPoint } from "@/lib/audio/volume-line"
 import type { FrontierSession } from "@/lib/frontier/types"
 import {
   buildDenoisedAudioId,
@@ -73,6 +74,9 @@ export interface DenoiseTakeArgs {
     gainDb?: number | null
     fadeInMs?: number | null
     fadeOutMs?: number | null
+    /** AQU-2668: its volume line. Cleaning keeps the length, so the line
+     *  carries over on the same clock, as the trim does. */
+    gainPoints?: GainPoint[] | null
     /** AQU-2664: the loudness it is evened out to, carried to the cleaned
      *  take. Its new audio is unmeasured until Even out measures it. */
     evenTargetLufs?: number | null
@@ -203,10 +207,11 @@ export async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeRes
         ...lane, author,
       })
     }
-    if (src && (src.gainDb != null || src.fadeInMs != null || src.fadeOutMs != null)) {
+    if (src && (src.gainDb != null || src.fadeInMs != null || src.fadeOutMs != null || src.gainPoints?.length)) {
       await emitCellAudioGain({
         projectId, fileId, cellId, audioId: fullAudioId,
         gainDb: src.gainDb ?? null, fadeInMs: src.fadeInMs ?? null, fadeOutMs: src.fadeOutMs ?? null,
+        ...(src.gainPoints?.length ? { gainPoints: src.gainPoints } : {}),
         ...lane, author,
       })
     }
@@ -236,6 +241,7 @@ export async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeRes
     ...(src?.gainDb != null ? { gainDb: src.gainDb } : {}),
     ...(src?.fadeInMs != null ? { fadeInMs: src.fadeInMs } : {}),
     ...(src?.fadeOutMs != null ? { fadeOutMs: src.fadeOutMs } : {}),
+    ...(src?.gainPoints?.length ? { gainPoints: src.gainPoints } : {}),
     ...(src?.evenTargetLufs != null ? { evenTargetLufs: src.evenTargetLufs } : {}),
   }, attachEventId)
   notifyAudioAttachmentsChanged(fileId)

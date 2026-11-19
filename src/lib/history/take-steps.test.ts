@@ -1,7 +1,7 @@
 // AQU-1767: undo and redo of trims, moves, cuts — and (phase 2) choosing,
 // deleting and renaming takes — with the "changed since" guard.
 import { beforeEach, describe, it, expect, vi } from "vitest"
-import { recordTakeWindowRun, takeStepHandlers, type CutRecord, type PieceStretch, type TakeAddData, type TakeRemoveData, type TakeStepContext } from "./take-steps"
+import { levelsCutAt, recordTakeWindowRun, takeStepHandlers, type CutRecord, type PieceStretch, type TakeAddData, type TakeRemoveData, type TakeStepContext } from "./take-steps"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import {
   historyReady,
@@ -1105,5 +1105,64 @@ describe("a run of trim nudges is one step (AQU-2492)", () => {
     nudge("b", 1000, 990, 3_700) // right after the Undo: a step of its own
     expect(matchingSteps((kind) => kind === "take.window").undo).toHaveLength(3)
     expect(matchingSteps((kind) => kind === "take.window").redo).toHaveLength(0)
+  })
+})
+
+// AQU-2668: a take's volume is a line. An edit of it is one step; a cut is
+// one step, and its Undo checks each piece still has its half of the line.
+describe("the take's volume line (AQU-2668)", () => {
+  const was = [{ atMs: 0, db: 0 }, { atMs: 3000, db: 0 }]
+  const now = [{ atMs: 0, db: 0 }, { atMs: 1000, db: -6 }, { atMs: 3000, db: 0 }]
+
+  it("an edit of the line is one step: undo puts the old line back, redo the new", async () => {
+    const takes: Takes = { a: { gainDb: -2.5, gainPoints: now } }
+    const applyGain = vi.fn(async (_c: string, id: string, l: { gainDb: number | null; gainPoints?: unknown }) => { takes[id] = { ...takes[id], ...l } as Partial<CodexCellAttachment> })
+    const { handlers } = ctxFor(takes, { applyGain })
+    const data = { cellId: "c", audioId: "a", before: { gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: was }, after: { gainDb: -2.5, fadeInMs: null, fadeOutMs: null, gainPoints: now } }
+    expect(await handlers["take.gain"].undo(data)).toEqual({ kind: "done" })
+    expect(applyGain).toHaveBeenLastCalledWith("c", "a", data.before)
+    expect(await handlers["take.gain"].redo(data)).toEqual({ kind: "done" })
+    expect(applyGain).toHaveBeenLastCalledWith("c", "a", data.after)
+  })
+
+  it("is skipped as changed once someone else changed the line", async () => {
+    const applyGain = vi.fn(async () => {})
+    const { handlers } = ctxFor({ a: { gainDb: -2.5, gainPoints: [{ atMs: 0, db: -9 }] } }, { applyGain })
+    const data = { cellId: "c", audioId: "a", before: { gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: was }, after: { gainDb: -2.5, fadeInMs: null, fadeOutMs: null, gainPoints: now } }
+    expect(await handlers["take.gain"].undo(data)).toEqual({ kind: "skipped", reason: "changed" })
+    expect(applyGain).not.toHaveBeenCalled()
+  })
+
+  it("a step saved before the line (no gainPoints) never looks at it", async () => {
+    const applyGain = vi.fn(async () => {})
+    const { handlers } = ctxFor({ a: { gainDb: -3, gainPoints: now } }, { applyGain })
+    const data = { cellId: "c", audioId: "a", before: { gainDb: null, fadeInMs: null, fadeOutMs: null }, after: { gainDb: -3, fadeInMs: null, fadeOutMs: null } }
+    expect(await handlers["take.gain"].undo(data)).toEqual({ kind: "done" })
+  })
+
+  it("splits the line at a cut the way the server stores it", () => {
+    const { first, second } = levelsCutAt({ gainDb: -2.5, fadeInMs: 100, fadeOutMs: 200, gainPoints: now }, 2000)
+    expect(first).toEqual({ gainDb: -2.5, fadeInMs: 100, fadeOutMs: 200, gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1000, db: -6 }, { atMs: 2000, db: -3 }] })
+    expect(second).toEqual({ gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: [{ atMs: 2000, db: -3 }, { atMs: 3000, db: 0 }] })
+  })
+
+  const record = (): CutRecord => ({
+    cellId: "c1", audioId: "a", atMs: 2000, newAudioId: "b",
+    before: { trimEndMs: null, label: "Take 1", targetOffsetMs: null, level: { gainDb: -2.5, fadeInMs: null, fadeOutMs: null, gainPoints: now } },
+    renamed: true,
+  })
+
+  it("undoing a cut joins the halves while each still has its half of the line", async () => {
+    const halves = levelsCutAt(record().before.level!, 2000)
+    const { ctx, handlers } = ctxFor({ a: { trimEndMs: 2000, ...halves.first }, b: { trimStartMs: 2000, pieceOf: "a", ...halves.second } })
+    expect(await handlers["take.cut"].undo({ cuts: [record()] })).toEqual({ kind: "done" })
+    expect(ctx.uncut).toHaveBeenCalledTimes(1)
+  })
+
+  it("…and is skipped once a piece's line was changed since", async () => {
+    const halves = levelsCutAt(record().before.level!, 2000)
+    const { ctx, handlers } = ctxFor({ a: { trimEndMs: 2000, ...halves.first }, b: { trimStartMs: 2000, pieceOf: "a", ...halves.second, gainPoints: [{ atMs: 2000, db: -12 }] } })
+    expect(await handlers["take.cut"].undo({ cuts: [record()] })).toEqual({ kind: "skipped", reason: "changed" })
+    expect(ctx.uncut).not.toHaveBeenCalled()
   })
 })

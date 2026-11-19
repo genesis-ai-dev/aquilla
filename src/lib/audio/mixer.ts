@@ -2,7 +2,18 @@
 // phase 1b reuses it to even out takes). Built on the ONE long-lived output
 // context (output-context.ts says why there is only one):
 //
-//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//     element ─▶ take gain (its volume, its fades) ─▶ [its volume line] ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//
+// AQU-2668: a take whose volume is a LINE (volume-line.ts) gets a second gain
+// node after its fades, made the first time it needs one, which carries the
+// line (correction included) as automation on this one shared context:
+// exponentialRampToValueAtTime between points, which is exactly a straight
+// line in dB — the same curve every export renders. The fade node then
+// carries the fades alone. Re-scheduled from where the element is on play,
+// seek, pause (a hold: the level there, nothing ahead) and rate changes.
+// WEAK HARDWARE (Sam's standing rule): where the line can't be scheduled
+// (no exponential ramp, a ramp that throws) or the device is constrained
+// (low-memory mode), the take plays flat at its line's average.
 //
 // Why a graph at all: an <audio> element's `volume` can only turn a take DOWN
 // (it stops at 1), iPhone and iPad ignore it entirely, and a fade has to land
@@ -19,7 +30,9 @@
 // and every element keeps `volume`, exactly as before.
 
 import { getOutputContext } from "./output-context"
-import { takeGainDb, type TakeGainFields } from "./take-gain"
+import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "./take-gain"
+import { lineDbAt, type GainPoint } from "./volume-line"
+import { isLowMemoryActive } from "@/lib/perf/low-memory"
 
 /** A take's level on its own clock: its volume, its fades, its kept part. */
 export interface ClipLevel {
@@ -30,6 +43,10 @@ export interface ClipLevel {
   startSec: number
   /** Null = the clip's natural end (unknown until it is measured). */
   endSec: number | null
+  /** AQU-2668: its volume line on the clip's clock (ms), correction included.
+   *  Absent = flat at `gainDb`; present, `gainDb` is its average (the
+   *  fallback where the line can't be scheduled). */
+  line?: readonly GainPoint[]
 }
 
 export const FLAT_LEVEL: ClipLevel = { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: null }
@@ -48,14 +65,21 @@ export function clipLevelOf(att: (TakeGainFields & {
   const gainDb = takeGainDb(att)
   const fadeInSec = (att.fadeInMs ?? 0) / 1000
   const fadeOutSec = (att.fadeOutMs ?? 0) / 1000
-  if (!gainDb && !fadeInSec && !fadeOutSec) return null
+  const own = lineOf(att)
+  if (!gainDb && !fadeInSec && !fadeOutSec && !own) return null
   const end = att.trimEndMs ?? att.durationMs ?? null
-  return { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
+  const level: ClipLevel = { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
+  if (own) {
+    const c = evenOutCorrection(att).correctionDb
+    level.line = own.map((p) => ({ atMs: p.atMs, db: p.db + c }))
+  }
+  return level
 }
 
-/** The level at a moment of the clip: volume, then the fades inside the kept part. */
+/** The level at a moment of the clip: volume (AQU-2668: its line), then the
+ *  fades inside the kept part. */
 export function levelAt(t: number, l: ClipLevel): number {
-  let g = Math.pow(10, (l.gainDb || 0) / 20)
+  let g = Math.pow(10, (l.line ? lineDbAt(l.line, t * 1000) : l.gainDb || 0) / 20)
   if (l.fadeInSec > 0 && t < l.startSec + l.fadeInSec) g *= Math.max(0, Math.min(1, (t - l.startSec) / l.fadeInSec))
   if (l.fadeOutSec > 0 && l.endSec != null && t > l.endSec - l.fadeOutSec) g *= Math.max(0, Math.min(1, (l.endSec - t) / l.fadeOutSec))
   return g
@@ -73,6 +97,10 @@ interface Graph {
 interface Route {
   source: MediaElementAudioSourceNode
   clip: GainNode
+  /** AQU-2668: the take's volume-line node, after `clip`; made when first needed. */
+  line: GainNode | null
+  /** Where the take's nodes go (its track). */
+  out: AudioNode
   level: ClipLevel | null
 }
 
@@ -137,6 +165,59 @@ export function isMixed(el: HTMLMediaElement | null | undefined): boolean {
   return Boolean(el && routes.has(el))
 }
 
+/** Can this param take the line, on this device? (The weak-hardware rule.) */
+function canScheduleLine(p: AudioParam): boolean {
+  return typeof p.exponentialRampToValueAtTime === "function" && !isLowMemoryActive()
+}
+
+/** The take's line node, put in after its fade node the first time it is needed. */
+function lineNodeOf(r: Route, ctx: AudioContext): GainNode | null {
+  if (r.line) return r.line
+  try {
+    const n = ctx.createGain()
+    r.clip.disconnect()
+    r.clip.connect(n)
+    n.connect(r.out)
+    r.line = n
+    return n
+  } catch {
+    return null
+  }
+}
+
+/**
+ * AQU-2668: the line from where the element is now — its level here, then a
+ * ramp to each point ahead (none while paused: a hold). False when it could
+ * not be scheduled; the caller then plays the take flat at its average.
+ */
+function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, line: readonly GainPoint[]): boolean {
+  const n = lineNodeOf(r, ctx)
+  if (!n || !canScheduleLine(n.gain)) return false
+  const p = n.gain
+  const now = ctx.currentTime
+  const pos = el.currentTime
+  const rate = el.playbackRate || 1
+  const amp = (db: number) => Math.pow(10, db / 20)
+  try {
+    p.cancelScheduledValues(now)
+    p.setValueAtTime(amp(lineDbAt(line, pos * 1000)), now)
+    if (el.paused) return true
+    for (const pt of line) {
+      const sec = pt.atMs / 1000
+      if (sec > pos) p.exponentialRampToValueAtTime(amp(pt.db), now + (sec - pos) / rate)
+    }
+    return true
+  } catch {
+    try {
+      p.cancelScheduledValues(now)
+      p.setValueAtTime(1, now)
+    } catch {
+      // A node that can't even be set leaves the fade node to carry the level.
+    }
+    return false
+  }
+}
+
 /** The schedule for an element's take gain from where it is now. */
 function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
   const p = r.clip.gain
@@ -146,7 +227,17 @@ function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
     p.setValueAtTime(0, now)
     return
   }
-  const l = r.level
+  let l = r.level
+  // AQU-2668: a line rides its own node, and the fade node carries the fades
+  // alone; where the line can't be scheduled, the take plays flat at its
+  // average (the level's gainDb) — never silent, never failing.
+  if (l?.line) {
+    const lined = scheduleLine(el, r, ctx, l.line)
+    l = lined ? { ...l, gainDb: 0, line: undefined } : { ...l, line: undefined }
+  } else if (r.line) {
+    r.line.gain.cancelScheduledValues(now)
+    r.line.gain.setValueAtTime(1, now)
+  }
   if (!l) {
     p.setValueAtTime(1, now)
     return
@@ -185,9 +276,10 @@ export function mixElement(el: HTMLMediaElement, trackKey: string, level: ClipLe
     return false
   }
   const clip = g.ctx.createGain()
+  const out = trackNode(g, trackKey)
   source.connect(clip)
-  clip.connect(trackNode(g, trackKey))
-  const r: Route = { source, clip, level }
+  clip.connect(out)
+  const r: Route = { source, clip, line: null, out, level }
   routes.set(el, r)
   el.volume = 1
   const resched = () => {

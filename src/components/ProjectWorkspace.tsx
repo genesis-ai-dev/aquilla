@@ -1,4 +1,5 @@
 import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
+import { settledLevel, splitLineAt } from "@/lib/audio/volume-line"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -4550,6 +4551,8 @@ export function ProjectWorkspace() {
         gainDb: level.gainDb,
         fadeInMs: level.fadeInMs,
         fadeOutMs: level.fadeOutMs,
+        // AQU-2668: the volume line, when the level names one (absent keeps it).
+        ...(level.gainPoints !== undefined ? { gainPoints: level.gainPoints } : {}),
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
@@ -4564,15 +4567,22 @@ export function ProjectWorkspace() {
     async (cellId: string, audioId: string, level: TakeLevel) => {
       const before = readTake(cellId, audioId)
       if (!before) return
-      const was: TakeLevel = { gainDb: before.att.gainDb ?? null, fadeInMs: before.att.fadeInMs ?? null, fadeOutMs: before.att.fadeOutMs ?? null }
+      // AQU-2668: a level that names a volume line is settled first (the line
+      // normalized, its average stored as the flat volume for older copies),
+      // and the step keeps the line it replaces. One edit, one step.
+      const next = settledLevel(level, before.att)
+      const was: TakeLevel = {
+        gainDb: before.att.gainDb ?? null, fadeInMs: before.att.fadeInMs ?? null, fadeOutMs: before.att.fadeOutMs ?? null,
+        ...(next.gainPoints !== undefined ? { gainPoints: before.att.gainPoints ?? null } : {}),
+      }
       recordStep({
         kind: "take.gain",
-        data: { cellId, audioId, before: was, after: level },
+        data: { cellId, audioId, before: was, after: next },
         labelKey: "editor.history.stepTakeLevel",
         fileId: activeFileId,
         fileName: activeFileNameRef.current,
       })
-      await applyTakeGain(cellId, audioId, level)
+      await applyTakeGain(cellId, audioId, next)
     },
     [applyTakeGain, readTake, activeFileId],
   )
@@ -4907,6 +4917,9 @@ export function ProjectWorkspace() {
       const takeFileId = owner.fileId
       const slot = att.slot ?? (audioId === owner.cell.selectedAudioId ? "recording" : "generatedVoice")
       const labels = pieceLabels(audioId, owner.cell.attachments)
+      // AQU-2668: the volume line splits at the cut, each half with a point at
+      // the cut, so each piece keeps the shape it had.
+      const halves = splitLineAt(att.gainPoints, atMs)
       const cutP = emitCellAudioCut({
         projectId: project.id,
         fileId: takeFileId,
@@ -4915,6 +4928,7 @@ export function ProjectWorkspace() {
         atMs,
         newAudioId,
         ...labels,
+        ...(halves.first && halves.second ? { firstGainPoints: halves.first, secondGainPoints: halves.second } : {}),
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
@@ -4931,6 +4945,7 @@ export function ProjectWorkspace() {
         validatorCount: firstVoters.length,
         validators: firstVoters,
         ...(labels.firstLabel ? { label: labels.firstLabel } : {}),
+        ...(halves.first ? { gainPoints: halves.first } : {}),
       }, cutP)
       injectOptimisticAudioAttachment(takeFileId, cellId, {
         ...shared,
@@ -4940,6 +4955,7 @@ export function ProjectWorkspace() {
         validators: secondVoters,
         pieceOf: att.pieceOf ?? audioId,
         ...(labels.newLabel ? { label: labels.newLabel } : {}),
+        ...(halves.second ? { gainPoints: halves.second } : {}),
         // AQU-2492 (review, Nov 9), finding 1: the cut brings this piece to
         // life, so it outranks a pending removal of it — a Redo names the
         // piece its Undo just removed, and dropping this paint hid the second
@@ -5058,7 +5074,8 @@ export function ProjectWorkspace() {
             validators: [...(cur.att.validators ?? [])],
             // AQU-2492 (review, Nov 9), finding 7: its volume and fades, which
             // the server keeps with the cut and gives back on Undo.
-            level: { gainDb: cur.att.gainDb ?? null, fadeInMs: cur.att.fadeInMs ?? null, fadeOutMs: cur.att.fadeOutMs ?? null },
+            // AQU-2668: and its volume line, which Undo gives back too.
+            level: { gainDb: cur.att.gainDb ?? null, fadeInMs: cur.att.fadeInMs ?? null, fadeOutMs: cur.att.fadeOutMs ?? null, gainPoints: cur.att.gainPoints ?? null },
           },
           renamed: pieceLabels(cut.audioId, cur.owner.cell.attachments).firstLabel != null,
         })

@@ -18,6 +18,7 @@ import {
   stitchLines,
   sameLine,
   settledLevel,
+  withFlatEdit,
   type GainPoint,
 } from "./volume-line"
 
@@ -266,5 +267,31 @@ describe("a level as it is written", () => {
 
   it("a line that averages to 0 dB stores no flat volume", () => {
     expect(settledLevel({ gainDb: 4, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 0], [1000, 0]) }, { trimEndMs: 1000 }).gainDb).toBeNull()
+  })
+})
+
+// Review M1: on a take with a line, the Station's flat controls (the volume
+// drag, − and +) and its Save move the WHOLE LINE, so the change is heard;
+// they never just rewrite the stored average.
+describe("a flat-volume edit on a take with a line", () => {
+  const take = { gainDb: -2.8, gainPoints: L([0, 0], [1000, -6], [1500, null]) }
+
+  it("moves every point by the change, silence staying silence", () => {
+    const lvl = withFlatEdit(take, { gainDb: -5.8, fadeInMs: null, fadeOutMs: null })
+    expect(lvl.gainPoints).toEqual(L([0, -3], [1000, -9], [1500, null]))
+  })
+
+  it("names no line when nothing about the flat volume changed, or the take has none", () => {
+    expect(withFlatEdit(take, { gainDb: -2.8, fadeInMs: 100, fadeOutMs: null }).gainPoints).toBeUndefined()
+    expect(withFlatEdit({ gainDb: -3 }, { gainDb: 0, fadeInMs: null, fadeOutMs: null }).gainPoints).toBeUndefined()
+  })
+
+  it("leaves a level that already names a line alone", () => {
+    const lvl = { gainDb: 0, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 2]) }
+    expect(withFlatEdit(take, lvl)).toBe(lvl)
+  })
+
+  it("a stored flat volume of none counts as 0 dB", () => {
+    expect(withFlatEdit({ gainDb: null, gainPoints: L([0, 0]) }, { gainDb: 3, fadeInMs: null, fadeOutMs: null }).gainPoints).toEqual(L([0, 3]))
   })
 })

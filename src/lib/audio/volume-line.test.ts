@@ -60,7 +60,7 @@ describe("reading the line", () => {
 
 // Sam, Nov 19: a point goes from +6 dB down to −∞ (silence). Silence is stored
 // as `db: null`; the line ramps toward it straight in dB to SILENCE_FLOOR_DB
-// (−100 dB, inaudible) and is exactly silent at the point.
+// (−80 dB, board 75's floor) and is exactly silent at the point.
 describe("silence", () => {
   it("is exactly silent at a silent point and between two of them", () => {
     const line = L([0, 0], [1000, null], [2000, null], [3000, -6])
@@ -72,10 +72,11 @@ describe("silence", () => {
 
   it("ramps toward and away from it straight in dB, through the floor", () => {
     const line = L([0, 0], [1000, null], [2000, -6])
-    expect(SILENCE_FLOOR_DB).toBe(-100)
-    expect(lineDbAt(line, 500)).toBeCloseTo(-50, 9)
-    expect(lineDbAt(line, 999)).toBeCloseTo(-99.9, 9)
-    expect(lineDbAt(line, 1500)).toBeCloseTo(-53, 9)
+    // Board 75 draws the same floor: one constant for the drawing, playback and exports.
+    expect(SILENCE_FLOOR_DB).toBe(-80)
+    expect(lineDbAt(line, 500)).toBeCloseTo(-40, 9)
+    expect(lineDbAt(line, 999)).toBeCloseTo(-79.92, 9)
+    expect(lineDbAt(line, 1500)).toBeCloseTo(-43, 9)
   })
 
   it("averages in amplitude, so a silent stretch lowers the average and doesn't sink it", () => {

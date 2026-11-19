@@ -5,7 +5,7 @@ import { __resetMixerForTests, clipLevelOf, levelAt, mixElement, mixerInput, isM
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
 import { setLowMemoryMode } from "@/lib/perf/low-memory"
-import { lineAverageDb } from "./volume-line"
+import { lineAverageDb, SILENCE_FLOOR_DB } from "./volume-line"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -274,10 +274,10 @@ describe("a take's volume line on playback", () => {
   })
 
   // Sam, Nov 19: a point can be silence (−∞, stored as null). An exponential
-  // ramp can't reach 0, so it ramps to the −100 dB floor, is set to 0 at the
+  // ramp can't reach 0, so it ramps to the −80 dB floor (board 75's), is set to 0 at the
   // point, and ramps up again from the floor when the line leaves silence.
   it("ramps into silence through the floor, is 0 at the point, and ramps out from the floor", () => {
-    const floor = amp(-100)
+    const floor = amp(SILENCE_FLOOR_DB)
     const { calls } = stubContext()
     const { el } = element(1.5, false)
     mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 1000, db: 0 }, { atMs: 2000, db: null }, { atMs: 3000, db: 0 }], trimStartMs: 1000, trimEndMs: 3000 }))
@@ -298,7 +298,7 @@ describe("a take's volume line on playback", () => {
     const mine = calls.filter((c) => c.node === node)
     expect(mine.map((c) => c.op)).toEqual(["cancel", "set", "set", "exp"])
     expect(mine[1].v).toBe(0)
-    expect(mine[2].v).toBeCloseTo(amp(-100), 12)
+    expect(mine[2].v).toBeCloseTo(amp(SILENCE_FLOOR_DB), 12)
     expect(mine[2].t).toBeCloseTo(10.5, 9)
     expect(mine[3].t).toBeCloseTo(11.5, 9)
   })

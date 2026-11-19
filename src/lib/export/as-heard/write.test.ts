@@ -313,6 +313,31 @@ describe("file names", () => {
     expect(clipFileStem(clip, "JHN 6:5", "swh_")).toBe("swh_L0047p2_JHN_6_5_JESUS")
     expect(clipFileStem({ ...clip, piece: undefined }, null)).toBe("L0047_JESUS")
   })
+
+  // AQU-2595: the language is typed by a person (and so is a scripture file's
+  // project name), and both reach every clip's name through its prefix. A
+  // slash, a backslash or a ".." in them must never put a file in another
+  // folder of the zip, or outside it when unpacked. Their letters stay.
+  it("never carry a folder or a step up out of the language or the project into a clip's name", () => {
+    const clip = { cellId: "c1", lineNumber: 3, character: { key: "m", name: "MARY" } } as Parameters<typeof clipFileStem>[0]
+    const safe = (name: string) => {
+      expect(name).not.toMatch(/[\\/]/)
+      expect(name.split(/[_]/)).not.toContain("..")
+      expect(name).not.toContain("..")
+    }
+    for (const prefix of ["ep_../../evil_", "ep_ar\\..\\x_", "ep_/etc/passwd_", "ep_ar/sa_"]) safe(clipFileStem(clip, null, prefix))
+    expect(clipFileStem(clip, null, "ep_ar/sa_")).toBe("ep_ar_sa_L0003_MARY")
+    // Non-English letters stay.
+    expect(clipFileStem(clip, null, "حلقة_عربي/../_")).toMatch(/^حلقة_عربي/)
+    // A scripture file's prefix: the project's name and the language.
+    const scripture = { prefix: "Pattani/../Malay_mfa\\x_", lines: new Map([["c1", { segment: "LUK_001_054", label: "LUK 1:54" }]]) }
+    const named = clipFileStem(clip, null, "", scripture)
+    safe(named)
+    expect(named).toMatch(/LUK_001_054$/)
+    // Nothing else is renamed.
+    expect(clipFileStem(clip, "JHN 6:5", "swh_")).toBe("swh_L0003_JHN_6_5_MARY")
+    expect(clipFileStem(clip, null, "Pattani_Malay_Bible_mfa_", { ...scripture, prefix: "Pattani_Malay_Bible_mfa_" })).toBe("Pattani_Malay_Bible_mfa_LUK_001_054")
+  })
 })
 
 describe("the format module (AQU-2489)", () => {

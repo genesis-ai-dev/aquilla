@@ -794,16 +794,28 @@ export interface ScriptureNaming {
 export function clipFileStem(
   clip: Pick<AsHeardClip, "cellId" | "lineNumber" | "piece" | "original" | "character">,
   reference: string | null,
-  prefix = "",
+  rawPrefix = "",
   scripture?: ScriptureNaming,
 ): string {
   const verse = scripture?.lines.get(clip.cellId)
-  if (verse) return `${scripture!.prefix}${verse.segment}${clip.piece != null ? `_p${clip.piece}` : ""}`
+  if (verse) return `${withoutPathParts(scripture!.prefix)}${verse.segment}${clip.piece != null ? `_p${clip.piece}` : ""}`
+  const prefix = withoutPathParts(rawPrefix)
   const line = String(clip.lineNumber).padStart(4, "0")
   const piece = clip.piece != null ? `p${clip.piece}` : ""
   const ref = reference ? `_${fileNamePart(reference, "")}`.replace(/_$/, "") : ""
   const who = clip.original ? "ORIGINAL" : characterFilePart(clip.character.name)
   return `${prefix}L${line}${piece}${ref}_${who}`
+}
+
+/**
+ * AQU-2595: THE PARTS BEFORE A CLIP'S OWN NAME — the file and the language,
+ * or a scripture file's project and language — come from what a person typed.
+ * A slash or a backslash in them would put the file in another folder of the
+ * zip, and a ".." would step out of it when unpacked; each becomes "_". Every
+ * other letter stays, in any script, so nothing else is renamed.
+ */
+function withoutPathParts(prefix: string): string {
+  return prefix.replace(/[\\/]/g, "_").replace(/\.{2,}/g, "_")
 }
 
 /**

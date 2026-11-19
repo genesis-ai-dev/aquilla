@@ -704,7 +704,6 @@ describe("buildProjectExport — the file's own Timing choice and tracks", () =>
     expect(args.tracks?.map((tr) => [tr.slot, tr.name, tr.layer])).toEqual([
       ["recording", "Target audio", false], ["trk-music", "Music", true], ["trk-v2", "Voices 2", false],
     ])
-    })
   })
 })
 

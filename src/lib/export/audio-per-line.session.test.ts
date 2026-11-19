@@ -419,3 +419,30 @@ describe("a long title: the session files are named with the audio files' cut", 
     expect(two.filter((n) => one.includes(n))).toEqual(["manifest.csv", "shared-lines.csv", "session/README.txt"].filter((n) => one.includes(n)))
   })
 })
+
+// AQU-2595 (review, Nov 19): a "/" in the language made a folder of every
+// session file (`session/MAT_a/b_session.rpp`), one level deeper than its
+// relative media links assume, so REAPER, Premiere and Resolve found every
+// take offline. The language is cleaned where the prefix is built.
+describe("a language name holding a slash, a backslash or '..' (AQU-2595)", () => {
+  it.each(["a/b", "a\\b", "..", "x/../../y"])("keeps every session file in session/ or session/xml/, its links finding every take, with %s", async (langCode) => {
+    const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), langCode, sessionFiles: true })).blob)
+    for (const name of on.names) {
+      expect(name).not.toContain("\\")
+      expect(name).not.toContain("..")
+      const parts = name.split("/")
+      if (parts[0] === "session") expect(parts.length === 2 || (parts.length === 3 && parts[1] === "xml")).toBe(true)
+      else expect(parts.length).toBeLessThanOrEqual(2)
+    }
+    const audio = on.names.filter((n) => !n.startsWith("session/") && !n.endsWith(".csv"))
+    const rppName = on.names.find((n) => /^session\/[^/]+\.rpp$/.test(n))!
+    expect(rppName).toBeDefined()
+    const rpp = await on.text(rppName)
+    const files = [...rpp.matchAll(/FILE "([^"]+)"/g)].map((m) => resolveFrom("session", m[1]))
+    expect([...files].sort()).toEqual([...audio].sort())
+    const xmlName = on.names.find((n) => /^session\/xml\/[^/]+\.xml$/.test(n))!
+    const xml = await on.text(xmlName)
+    const urls = [...xml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => resolveFrom("session/xml", decodeURIComponent(m[1])))
+    expect([...urls].sort()).toEqual([...audio].sort())
+  })
+})

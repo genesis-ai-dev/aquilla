@@ -11,6 +11,12 @@
 //   - Otherwise (pieces trimmed, or from different recordings): each piece's
 //     audible part is decoded, the parts are joined, and the result is
 //     uploaded as a WAV.
+//
+// AQU-2668 (Sam, Nov 19): the joined take's VOLUME is its pieces' volume
+// lines stitched together on its own clock (`joinedLevelOf`), with a 10 ms
+// ramp at each seam where the levels differ, so there's no click. This
+// replaces question 49's "the first piece's volume wins". A cut's two pieces,
+// unchanged since, join back into exactly the line the cut split.
 
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellData } from "@/hooks/useCells"
@@ -21,7 +27,8 @@ import { keptTakePlace, type TakePlace } from "@/lib/audio/new-take-place"
 import { targetChipGeom, targetOffsetMsFor } from "@/lib/timeline/lane-timing"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
-import { recordTakeAdded } from "@/lib/history/take-steps"
+import { recordTakeAdded, type TakeLevel } from "@/lib/history/take-steps"
+import { stitchLines, type GainPoint } from "@/lib/audio/volume-line"
 
 export interface JoinPiece {
   audioId: string
@@ -33,7 +40,46 @@ export interface JoinPiece {
   /** AQU-2491 (review, Nov 9): its own places, which the joined take keeps. */
   targetOffsetMs?: number | null
   recordingsOffsetMs?: number | null
+  /** AQU-2668: its volume (a line, or flat) and fades, which the joined take
+   *  stitches (`joinedLevelOf`). */
+  gainDb?: number | null
+  gainPoints?: readonly GainPoint[] | null
+  fadeInMs?: number | null
+  fadeOutMs?: number | null
 }
+
+/** One piece's level, and where its stretch [fromMs, toMs] of its recording
+ *  lands on the joined take's clock (`atMs`). */
+export interface JoinedPart {
+  gainDb?: number | null
+  gainPoints?: readonly GainPoint[] | null
+  fadeInMs?: number | null
+  fadeOutMs?: number | null
+  fromMs: number
+  toMs: number
+  atMs: number
+}
+
+/**
+ * AQU-2668: the joined take's level. Its volume: the pieces' lines (or flat
+ * volumes) stitched, with a ramp at each seam where they differ
+ * (`stitchLines`); one level throughout is a flat volume and no line. Its
+ * fades are unchanged: the first piece's fade in and the last fade out (the
+ * piece nearest the end that holds one — a cut on this server leaves the
+ * take's fade out on its first piece).
+ */
+export function joinedLevelOf(parts: readonly JoinedPart[]): TakeLevel {
+  const stitched = stitchLines(parts.map((p) => ({ points: p.gainPoints, flatDb: p.gainDb ?? 0, fromMs: p.fromMs, toMs: p.toMs, atMs: p.atMs })))
+  const fadeOutMs = [...parts].reverse().find((p) => p.fadeOutMs != null)?.fadeOutMs ?? null
+  return {
+    gainDb: stitched.flatDb === 0 ? null : stitched.flatDb,
+    fadeInMs: parts[0]?.fadeInMs ?? null,
+    fadeOutMs,
+    gainPoints: stitched.points,
+  }
+}
+
+const levelOfPiece = (p: JoinPiece) => ({ gainDb: p.gainDb, gainPoints: p.gainPoints, fadeInMs: p.fadeInMs, fadeOutMs: p.fadeOutMs })
 
 /** Within this many ms, two edges are the same place (rounding at the cut). */
 const EDGE_MS = 2
@@ -202,12 +248,20 @@ async function joinAs(
 ): Promise<void> {
   if (whole) {
     const last = [...args.pieces].sort((a, b) => (b.trimEndMs ?? Infinity) - (a.trimEndMs ?? Infinity))[0]
+    const durationMs = last.durationMs ?? last.trimEndMs ?? undefined
+    // AQU-2668: the same recording, so each piece's line stays where it is.
+    const level = joinedLevelOf(args.pieces.map((p) => {
+      const fromMs = p.trimStartMs ?? 0
+      const toMs = p.trimEndMs ?? p.durationMs ?? durationMs ?? fromMs
+      return { ...levelOfPiece(p), fromMs, toMs, atMs: fromMs }
+    }))
     await attachUploadedTake({
       ...common,
       audioId,
       url: whole,
       mimeType: args.pieces[0].mimeType ?? undefined,
-      durationMs: last.durationMs ?? last.trimEndMs ?? undefined,
+      durationMs,
+      level,
     })
     return
   }
@@ -216,6 +270,9 @@ async function joinAs(
   const { encodeWavPcm16 } = await import("@/lib/audio/wav-encode")
   const decoded = new Map<string, Float32Array>()
   const parts: Float32Array[] = []
+  // AQU-2668: where each piece's sound lands in the joined recording.
+  const levelParts: JoinedPart[] = []
+  let atMs = 0
   for (const piece of args.pieces) {
     let pcm = decoded.get(piece.url)
     if (!pcm) {
@@ -224,7 +281,13 @@ async function joinAs(
     }
     const from = Math.max(0, Math.round(((piece.trimStartMs ?? 0) / 1000) * TARGET_RATE))
     const to = piece.trimEndMs != null ? Math.min(pcm.length, Math.round((piece.trimEndMs / 1000) * TARGET_RATE)) : pcm.length
-    if (to > from) parts.push(pcm.subarray(from, to))
+    if (to > from) {
+      parts.push(pcm.subarray(from, to))
+      const fromMs = (from / TARGET_RATE) * 1000
+      const lenMs = ((to - from) / TARGET_RATE) * 1000
+      levelParts.push({ ...levelOfPiece(piece), fromMs, toMs: fromMs + lenMs, atMs })
+      atMs += lenMs
+    }
   }
   const joined = concatPcm(parts)
   const blob = encodeWavPcm16(joined, TARGET_RATE)
@@ -236,5 +299,6 @@ async function joinAs(
     url: result.url,
     mimeType: "audio/wav",
     durationMs: Math.round((joined.length / TARGET_RATE) * 1000),
+    level: joinedLevelOf(levelParts),
   })
 }

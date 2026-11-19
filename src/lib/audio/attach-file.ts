@@ -16,7 +16,8 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { buildAudioId, deleteCellAudio, uploadCellAudio } from "@/lib/audio/upload"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
 import { RECORDING_SLOT } from "@/lib/timeline/track-slots"
-import { emitCellAudioAttach } from "@/lib/sync/events-emit"
+import { emitCellAudioAttach, emitCellAudioGain } from "@/lib/sync/events-emit"
+import type { TakeLevel } from "@/lib/history/take-steps"
 import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { markProjectHasAudioDataSoon } from "@/lib/audio/project-audio-state"
@@ -243,6 +244,12 @@ export interface AttachUploadedTakeArgs {
   /** AQU-2491 (review, Nov 9): the take's own place, written right after the
    *  attach (lib/audio/new-take-place). Absent or null: none. */
   place?: TakePlace | null
+  /** AQU-2668: its volume (a line, or flat) and fades, sent right after the
+   *  attach as the `cell.audio.gain` the Station's Save also sends (a take's
+   *  level is its own event, never part of the attach). "Join into one
+   *  recording" gives the joined take its pieces' stitched level. (AQU-2525
+   *  adds the same field on its branch.) */
+  level?: TakeLevel | null
 }
 
 /**
@@ -282,6 +289,10 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     ...(args.targetLang ? { targetLang: args.targetLang } : {}),
     author: username,
   })
+  const level = args.level && (args.level.gainDb != null || args.level.fadeInMs != null || args.level.fadeOutMs != null || args.level.gainPoints?.length) ? args.level : null
+  const levelEventId = level
+    ? await emitCellAudioGain({ projectId, fileId, cellId, audioId, ...level, ...(args.targetLang ? { targetLang: args.targetLang } : {}), author: username })
+    : null
 
   // Flip `hasAudio` immediately — the bus poke the caller sends refetches the
   // server projection, but that races the outbox flush and would otherwise
@@ -305,6 +316,10 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     trimStartMs: null,
     trimEndMs: null,
     ...placedFields(args.place, placeEventId),
-  }, placeEventId ?? attachEventId)
+    ...(level?.gainDb != null ? { gainDb: level.gainDb } : {}),
+    ...(level?.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),
+    ...(level?.fadeOutMs != null ? { fadeOutMs: level.fadeOutMs } : {}),
+    ...(level?.gainPoints?.length ? { gainPoints: level.gainPoints } : {}),
+  }, levelEventId ?? placeEventId ?? attachEventId)
   return attachEventId
 }

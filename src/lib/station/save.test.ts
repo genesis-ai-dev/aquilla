@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const calls = vi.hoisted(() => ({ attach: [] as unknown[], place: [] as unknown[], remove: [] as unknown[], even: [] as unknown[], measure: [] as unknown[] }))
+const calls = vi.hoisted(() => ({ attach: [] as unknown[], place: [] as unknown[], remove: [] as unknown[], even: [] as unknown[], measure: [] as unknown[], gain: [] as unknown[] }))
 vi.mock("@/lib/audio/upload", () => ({
   buildAudioId: (seed: string) => `audio-${seed}`,
   uploadCellAudio: vi.fn(async (a: { audioId: string }) => ({ audioId: a.audioId, ext: "wav", url: `frontier-audio://${a.audioId}.wav` })),
@@ -12,7 +12,7 @@ vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: vi.fn(async (x: unknown) => (calls.attach.push(x), "ev")),
   emitCellAudioPlace: vi.fn(async (x: unknown) => (calls.place.push(x), "ev")),
   emitCellAudioRemove: vi.fn(async (x: unknown) => (calls.remove.push(x), "ev")),
-  emitCellAudioGain: vi.fn(async () => "ev"),
+  emitCellAudioGain: vi.fn(async (x: unknown) => (calls.gain.push(x), "ev")),
   emitCellAudioEven: vi.fn(async (x: unknown) => (calls.even.push(x), "ev")),
   emitCellAudioMeasure: vi.fn(async (x: unknown) => (calls.measure.push(x), "ev")),
 }))
@@ -40,6 +40,23 @@ describe("Save as new version", () => {
     calls.remove.length = 0
     calls.even.length = 0
     calls.measure.length = 0
+    calls.gain.length = 0
+  })
+
+  // AQU-2668: the new version keeps the take's volume line (carried through
+  // the edits onto its own clock by the caller), in the same step.
+  it("carries the volume line to the new version", async () => {
+    const line = [{ atMs: 0, db: 0 }, { atMs: 500, db: -6 }]
+    const res = await saveStationVersion({
+      projectId: "p",
+      samples: new Float32Array(48000),
+      rate: 48000,
+      placements: [{ ...base, level: { gainDb: -3, fadeInMs: null, fadeOutMs: null, gainPoints: line } }, { ...base, cellId: "c316", fromAudioId: "t1.webm" }],
+      author: "ana",
+      getSyncToken: async () => "jwt",
+      where: { fileId: "f" },
+    })
+    expect(calls.gain).toEqual([expect.objectContaining({ cellId: "c331", audioId: res.audioIds[0], gainDb: -3, gainPoints: line })])
   })
 
   // AQU-2664 review M3: an evened-out take's new version stays evened out,

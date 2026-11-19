@@ -70,7 +70,7 @@ export interface CharacterClip {
   fadeInMs?: number | null
   fadeOutMs?: number | null
   /** AQU-2668: its volume line, the correction already in each point (levelFields). */
-  gainPoints?: GainPoint[] | null
+  gainPoints?: readonly GainPoint[] | null
 }
 
 export interface CharacterGroup {

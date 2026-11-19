@@ -23,7 +23,8 @@ import { setStationUi } from "@/lib/station/ui"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
 import { decodeToMono48k } from "@/lib/audio/decode-mono"
 import { draftKey, readDraft } from "@/lib/station/drafts"
-import { mapWindow, type EditOp } from "@/lib/station/edit-list"
+import { lineThroughEdits, mapWindow, type EditOp } from "@/lib/station/edit-list"
+import { settledLevel } from "@/lib/audio/volume-line"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
 import { loadStationPcm, pcmKey, putStationPcm } from "@/lib/station/load"
 import { renderSegments } from "@/lib/station/render"
@@ -47,7 +48,7 @@ import { StationLane } from "./StationLane"
 import { StationLevels } from "./StationLevels"
 import { StationRecordBar, useStationRecorder } from "./StationRecorder"
 import { StationScroll, StationTransport } from "./StationTransport"
-import { STATION_EDIT_MAX_SEC, useStationEditor } from "./useStationEditor"
+import { BASE_SRC, STATION_EDIT_MAX_SEC, useStationEditor } from "./useStationEditor"
 import { pieceStretchOf } from "@/lib/history/take-steps"
 
 /** The Station's tab content: the open recording, or how to open one. */
@@ -300,21 +301,29 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
             )
         const slot = p.att.slot ?? "recording"
         const fromAudioId = Object.entries(p.cell.attachments ?? {}).find(([, a]) => a === p.att)?.[0] ?? target.audioId
+        const trimStartMs = w.start > 0.0005 ? Math.round(w.start * 1000) : null
+        const trimEndMs = w.end < L - 0.0005 ? Math.round(w.end * 1000) : null
+        // Its volume and fades go with it: the clip's, not the recording's.
+        const flatLevel = isOpen
+          ? { gainDb: ed.level.gainDb || null, fadeInMs: ed.level.fadeIn > 0 ? Math.round(ed.level.fadeIn * 1000) : null, fadeOutMs: ed.level.fadeOut > 0 ? Math.round(ed.level.fadeOut * 1000) : null }
+          : { gainDb: p.att.gainDb ?? null, fadeInMs: p.att.fadeInMs ?? null, fadeOutMs: p.att.fadeOutMs ?? null }
+        // AQU-2668: and its volume line, carried through the edits onto the
+        // new recording's clock (its average stored as the flat volume).
+        const level = p.att.gainPoints?.length
+          ? settledLevel({ ...flatLevel, gainPoints: lineThroughEdits(p.att.gainPoints, p.att.gainDb ?? 0, ed.placed, BASE_SRC).points }, { trimStartMs, trimEndMs, durationMs: Math.round(L * 1000) })
+          : flatLevel
         return {
           fileId: p.fileId,
           cellId: p.cell.id,
           fromAudioId: isOpen ? target.audioId : fromAudioId,
           slot,
           label: p.att.label ?? null,
-          trimStartMs: w.start > 0.0005 ? Math.round(w.start * 1000) : null,
-          trimEndMs: w.end < L - 0.0005 ? Math.round(w.end * 1000) : null,
+          trimStartMs,
+          trimEndMs,
           targetOffsetMs: p.att.targetOffsetMs ?? null,
           recordingsOffsetMs: p.att.recordingsOffsetMs ?? null,
           selectedBefore: host.selectedIn(p.cell.id, slot),
-          // Its volume and fades go with it: the clip's, not the recording's.
-          level: isOpen
-            ? { gainDb: ed.level.gainDb || null, fadeInMs: ed.level.fadeIn > 0 ? Math.round(ed.level.fadeIn * 1000) : null, fadeOutMs: ed.level.fadeOut > 0 ? Math.round(ed.level.fadeOut * 1000) : null }
-            : { gainDb: p.att.gainDb ?? null, fadeInMs: p.att.fadeInMs ?? null, fadeOutMs: p.att.fadeOutMs ?? null },
+          level,
           // AQU-2664: and its evening out.
           evenTargetLufs: p.att.evenTargetLufs ?? null,
           ...(isOpen && isPiece ? { pieceOf: pieceRoot } : {}),

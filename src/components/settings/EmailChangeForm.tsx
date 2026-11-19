@@ -13,6 +13,9 @@ import { AUTH_BASE } from "@/lib/frontier/auth"
 import { clearGoogleAttempt } from "@/lib/frontier/google-login"
 
 const messages: Record<string, MessageKey> = {
+  network_error: "auth.emailChange.networkError",
+  service_unavailable: "auth.emailChange.serviceUnavailable",
+  session_required: "auth.emailChange.sessionRequired",
   password_required: "auth.emailChange.password_required",
   incorrect_password: "auth.emailChange.incorrect_password",
   admin_verification_required: "auth.emailChange.admin_verification_required",
@@ -33,10 +36,14 @@ export function EmailChangeForm({
   passwordAvailable,
   googleLinked = false,
   onBack,
+  onSetPassword,
+  statusUnavailable = false,
 }: {
   jwt: string
   passwordAvailable: boolean
   googleLinked?: boolean
+  statusUnavailable?: boolean
+  onSetPassword: () => void
   onBack: () => void
 }) {
   const t = useT()
@@ -72,24 +79,26 @@ export function EmailChangeForm({
                 },
           ),
         },
-      )
-      const body = await response.json()
+      ).catch(() => { throw new Error("network_error") })
+      const body = await response.json().catch(() => null)
       if (!response.ok)
         throw new Error(
-          typeof body.error === "string" ? body.error : "unavailable",
+          typeof body?.error === "string" && Object.hasOwn(messages, body.error)
+            ? body.error
+            : response.status === 401 ? "session_required"
+            : response.status === 404 || response.status === 405 ? "service_unavailable"
+            : response.status === 429 ? "rate_limited"
+            : "unavailable",
         )
+      if (sent ? body?.changed !== true : body?.sent !== true) throw new Error("unavailable")
       if (sent) {
         clearGoogleAttempt()
         await removeSessionByJwt(jwt)
         navigate("/login?add=1", { replace: true, state: { emailChanged: email } })
       } else setSent(true)
     } catch (reason) {
-      setError(
-        t(
-          messages[reason instanceof Error ? reason.message : ""] ??
-            "auth.emailChange.failed",
-        ),
-      )
+      const code = reason instanceof Error ? reason.message : ""
+      setError(t(Object.hasOwn(messages, code) ? messages[code] : "auth.emailChange.failed"))
     } finally {
       setBusy(false)
       setPassword("")
@@ -97,7 +106,7 @@ export function EmailChangeForm({
   }
   if (!passwordAvailable) return <div className="flex flex-col gap-4">
     <p role="status">{t("auth.emailChange.password_required")}</p>
-    <Button type="button" variant="outline" onClick={onBack}>{t("auth.emailChange.back")}</Button>
+    <Button type="button" variant="outline" disabled={statusUnavailable} onClick={onSetPassword}>{t("auth.methods.setPassword")}</Button>
   </div>
   return (
     <form
@@ -110,7 +119,12 @@ export function EmailChangeForm({
       <p className="text-sm text-muted-foreground">
         {t("auth.emailChange.intro")}
       </p>
-      {googleLinked && <p className="text-sm" role="note">{t("auth.emailChange.unlinkWarning")}</p>}
+      {googleLinked && (
+        <div role="note" className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          <p className="font-semibold">{t("auth.emailChange.unlinkWarningTitle")}</p>
+          <p className="mt-1">{t("auth.emailChange.unlinkWarning")}</p>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}

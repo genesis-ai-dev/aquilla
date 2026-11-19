@@ -22,23 +22,27 @@ import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { assignedCastVoiceId, resolveCastVoice } from "@/lib/audio/voices"
 import { isInternalIdName, stripInternalIds } from "./internal-id-names"
 import { defaultTrackTakeId } from "./audio-validation-scope"
-import { NO_CHARACTER, asHeardTracksFromCells, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
+import { NO_CHARACTER, asHeardTracksFromCells, buildAsHeardList, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
 import { fileTitlePart } from "./as-heard/write"
 import type { ExportFormat } from "./as-heard/encode"
+import { TARGET_RATE } from "@/lib/audio/decode-mono"
 
 export interface CharacterPreview {
   key: string
   name: string
   color?: string
-  /** Lines that have a recording AND a place to put it. */
+  /** Lines this export will write: a recording AND, where the deliverable
+   *  lays takes on a timeline, a place to put it. See `PreviewAudioOptions`. */
   clipCount: number
   /** Lines belonging to this character with NOTHING recorded yet. The reason
    *  this preview exists: a character who is entirely unrecorded should be
    *  visible BEFORE the export, not discovered by opening the zip. */
   missingCount: number
-  /** Lines with a recording that cannot be placed, having no start time. */
+  /** Lines with a recording but no start time. The timeline mix cannot place
+   *  these, so there they are NOT in `clipCount`; a by-line export writes them
+   *  anyway (without a timestamp), so there they are in both. */
   untimedCount: number
   /** Sum of known attachment durations; null when any clip lacks durationMs. */
   totalDurationMs: number | null
@@ -146,6 +150,20 @@ export type ResolveCharacterName = (cell: CellData) => string | null
  * character with nothing recorded appears with a count of zero, before the
  * export runs.
  */
+export interface PreviewAudioOptions {
+  /**
+   * Does the deliverable being previewed need every take to sit on a timeline?
+   *
+   * True (the default) for the by-character mix, which lays each take on
+   * silence at its own second and so has nowhere to put a line with no start
+   * time. False for the by-line export, which copies an untimed take across
+   * as it is — the same preview used to tell a Bible book with a recording on
+   * every verse that "nothing is recorded yet", because no verse has a start
+   * time and so no take counted.
+   */
+  needsTiming?: boolean
+}
+
 export function previewAudioByCharacter(
   cells: CellData[],
   settings: ProjectTtsSettings | undefined,
@@ -156,7 +174,10 @@ export function previewAudioByCharacter(
   /** AQU-2488: the file's audio tracks. A line recorded only on an added
    *  track is recorded: the stems carry every track. Absent: the main track. */
   tracks?: readonly AsHeardTrack[],
+  /** AQU-2578: what the preview is for (By line counts a take with no time). */
+  options: PreviewAudioOptions = {},
 ): CharacterPreview[] {
+  const needsTiming = options.needsTiming ?? true
   const order: string[] = []
   const byKey = new Map<string, CharacterPreview>()
   const durationsKnown = new Map<string, boolean>()
@@ -202,7 +223,7 @@ export function previewAudioByCharacter(
 
     if (timing === "source" && cell.startTime == null) {
       row.untimedCount += 1
-      continue
+      if (needsTiming) continue
     }
     row.clipCount += 1
     const dur = attachment.durationMs
@@ -318,6 +339,14 @@ export interface ExportAudioArgs {
   clockLengthSec?: number | null
   /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
   format?: ExportFormat
+  /**
+   * AQU-2650: the whole episode as ONE file instead of a stem per character
+   * (Wendi, 2026-11-17: one file, the length of the episode, every line in
+   * its place). The blob that comes back is that file, not a zip.
+   */
+  singleTrack?: boolean
+  /** Stops the export between takes. The promise rejects with the signal's
+   *  AbortError, and nothing is downloaded. */
   signal?: AbortSignal
 }
 
@@ -335,6 +364,44 @@ export interface ExportAudioResult extends AsHeardReport {
   peakPcmBytes: number
 }
 
+/**
+ * AQU-2650: how long each take costs to fetch and decode, in seconds. Measured
+ * on two real episodes (545 and 963 takes, 265 s and 481 s, 2026-11-17). An
+ * estimate for a person deciding whether to wait, nothing more.
+ */
+export const EXPORT_SECONDS_PER_TAKE = 0.5
+
+export interface EpisodeExportEstimate {
+  /** Takes that will be placed. */
+  clips: number
+  /** How long the file will run. */
+  durationSec: number
+  /** Size of the file. */
+  bytes: number
+  /** Roughly how long the export takes. */
+  exportSec: number
+}
+
+/**
+ * AQU-2650: what the full-episode export will write, before it is run, read
+ * off the list of what plays when.
+ */
+export function estimateEpisodeExport(
+  cells: CellData[],
+  settings: ProjectTtsSettings | undefined,
+  resolveName?: ResolveCharacterName,
+): EpisodeExportEstimate {
+  const list = buildAsHeardList({ cells, timing: "source", tracks: asHeardTracksFromCells(cells), characterOf: asHeardCharacterOf(settings, resolveName) })
+  const clips = list.clips.length
+  const durationSec = clips === 0 ? 0 : list.totalSec
+  return {
+    clips,
+    durationSec,
+    bytes: clips === 0 ? 0 : 44 + Math.round(durationSec * TARGET_RATE) * 2,
+    exportSec: clips * EXPORT_SECONDS_PER_TAKE,
+  }
+}
+
 export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<ExportAudioResult> {
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
@@ -345,6 +412,32 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
   // again names its files as before (`fileTitlePart`).
   const title = fileStem ? fileTitlePart(fileStem) : ""
   const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
+  if (args.singleTrack) {
+    // AQU-2650: the whole episode as one Mix.
+    const mixed = await exportAsHeard(
+      {
+        cells: args.cells, timing: args.timing, tracks,
+        exportSlots: args.exportSlots, keepSilentLines: args.keepSilentLines,
+        characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+        onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded, clockLengthSec: args.clockLengthSec,
+        io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
+        format: args.format, onProgress: args.onProgress,
+      },
+      { shape: "mix", name: `${prefix}full-episode` },
+    )
+    const report = reportOf(mixed)
+    const entry = mixed.entries[0]
+    return {
+      blob: entry?.data ?? new Blob([]),
+      characters: entry ? 1 : 0,
+      clips: mixed.clips + report.untimed + report.notASection,
+      skipped: mixed.skipped.length,
+      skippedClips: mixed.skipped,
+      silenced: mixed.withheld,
+      peakPcmBytes: mixed.peakPcmBytes,
+      ...report,
+    }
+  }
   const exported = await exportAsHeard(
     {
       cells: args.cells, timing: args.timing, tracks,

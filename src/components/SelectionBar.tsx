@@ -671,7 +671,11 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     if (isBusy || !onVoiceTogether) return
     setRunning({ kind: "voice" })
     try {
-      await onVoiceTogether(selectedCells.filter((c) => c.type !== "paratext" && c.translated.trim()))
+      // AQU-2492 (review, Nov 9), finding 2: with their audio merged in. Its
+      // Undo gives each line back the voice it played before, read off these
+      // cells, and store cells carry no audio: a line with its own AI voice
+      // was left silent.
+      await onVoiceTogether(selectedCellsWithAudio.filter((c) => c.type !== "paratext" && c.translated.trim()))
     } catch (err) {
       // A failed "Voice together" used to end here as an unhandled rejection
       // with nothing on screen. The rows keep their own error badge with "Try
@@ -702,7 +706,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     } finally {
       setRunning({ kind: "idle" })
     }
-  }, [selectedCells, onVoiceTogether, isBusy, t, project.id, analytics])
+  }, [selectedCellsWithAudio, onVoiceTogether, isBusy, t, project.id, analytics])
 
   const onValidate = useCallback(async () => {
     if (isBusy) return
@@ -833,7 +837,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     <div
       className={cn(
         "pointer-events-auto fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-2",
-        "bottom-4 rounded-md border bg-card px-4 py-2 text-xs ring-1 ring-foreground/10",
+        "bottom-4 rounded-md border bg-card px-2 py-2 text-xs ring-1 ring-foreground/10",
       )}
       role="toolbar"
       aria-label={t("editor.selection.actions")}

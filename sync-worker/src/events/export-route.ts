@@ -30,14 +30,12 @@
 
 import { attachmentDisposition } from "./content-disposition"
 import { verifyTokenForProject } from "../auth"
+import { canReadRequestedLane, visibleLanesForRead } from "./lane-read-wall"
 import { withCors } from "../cors"
 import { ROLE } from "./role-policy"
 import { resolveExportFloor } from "./export-floor"
-import {
-  parseUsfmLossless,
-  serializeUsfmLossless,
-  countLossyVerses,
-} from "../lib/usfm-lossless"
+import { parseUsfmLossless } from "../lib/usfm-lossless"
+import { countLossyVersesWithLayout, serializeUsfmWithLayout } from "../../../db/shared/usfm-layout"
 import { findUsfmChapter, serializeUsfmChapter } from "../lib/usfm-chapter"
 import { buildUsfmExportPlan } from "./usfm-export-plan"
 import { buildPlainTextExport } from "./plaintext-export"
@@ -47,6 +45,8 @@ import { detectTextFidelity } from "../../../src/lib/export/text-fidelity"
 export interface ExportRouteEnv {
   AQUILLA_PG?: AquillaDb
   SYNC_SECRET_KEY?: string
+  /** AQU-730: "1" or "true" turns the lane read wall on. */
+  LANE_READ_WALL?: string
   SNAPSHOTS: R2Bucket
 }
 
@@ -100,6 +100,12 @@ export async function handleExportSourceRequest(
       new Response(`${floorName} role required to export`, { status: 403 }),
       request,
     )
+  }
+
+  // AQU-730 read wall: an org may lower the export floor below Maintainer, and
+  // the export overlays `lane`'s translation, which is the caller's choice.
+  if (!rawMode && !(await canReadRequestedLane(db, projectId, visibleLanesForRead(env.LANE_READ_WALL, auth.claims), lane))) {
+    return withCors(new Response("lane not readable", { status: 403 }), request)
   }
 
   const blob = await db
@@ -395,8 +401,10 @@ export async function handleExportSourceRequest(
     out = sliced.text
     lossyVerseCount = sliced.lossyVerseCount
   } else {
-    lossyVerseCount = countLossyVerses(doc, overrides)
-    out = serializeUsfmLossless(doc, overrides, edits)
+    // AQU-2559: the layout serializer, shared with the SPA's live export
+    // preview. A translated verse keeps the paragraph lines after it.
+    lossyVerseCount = countLossyVersesWithLayout(doc, overrides)
+    out = serializeUsfmWithLayout(doc, overrides, edits)
   }
 
   return withCors(

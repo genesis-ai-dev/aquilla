@@ -36,9 +36,11 @@ import { nextPlayableChapter, scopeCells, type TimelineChapter } from "./sequenc
  * AQU-2253 (review 2, Nov 9): where Play all goes when a run of one chapter
  * plays out (ProjectWorkspace's `onQueueRanOut`): the next chapter with
  * something of its OWN to play, a take or an original, or null, and Play all
- * ends there. A linked film behind a chapter does not count here: on a book
- * each chapter runs on its own clock from 0:00, so the film behind a chapter
- * nobody has recorded is only the film's opening again. (A chapter picked by
+ * ends there. A linked film behind a chapter does not count here: this move
+ * is made only by a run that does not already hold the later chapters (a run
+ * of the whole-book timeline plays them itself), one on its own clock from
+ * 0:00, where the film behind a chapter nobody has recorded is only the
+ * film's opening again. (A chapter picked by
  * hand counts the film, `planChapterPick`; play-queue's "anything to play"
  * questions say which caller asks which and why.)
  */
@@ -97,7 +99,15 @@ export function applyChapterPick(
 ): boolean {
   if (plan.kind === "show") return false
   if (plan.kind === "play" && run.projectId && run.session) {
-    startQueue({ cells: scopeCells(run.lines, plan.chapter), projectId: run.projectId, session: run.session }, 0)
+    // The timeline is the whole book, so the run is the whole book too.
+    // Starting at this chapter's first line keeps the playhead on the same
+    // seconds the timeline drew.
+    const firstId = scopeCells(run.lines, plan.chapter)[0]?.id
+    const at = firstId == null ? -1 : run.lines.findIndex((cell) => cell.id === firstId)
+    startQueue(
+      { cells: [...run.lines], projectId: run.projectId, session: run.session },
+      at < 0 ? 0 : at,
+    )
     return true
   }
   stopQueue()

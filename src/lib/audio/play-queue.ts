@@ -7,7 +7,7 @@
 import { useMemo, useSyncExternalStore } from "react"
 import type { CellData } from "@/hooks/useCells"
 import { fetchCellAudio, getCellAudioStreamUrl, parseFrontierAudioUrl, audioIdSeededWith, probeCellAudioPresent } from "./upload"
-import { activeTargetForCell, resolveTargetAudio, resolveTargetPieces, sourceClipAudioForCell, type TargetAudioRef } from "./track-audio"
+import { activeTargetForCell, missingTakeKey, resolveTargetAudio, resolveTargetPieces, sourceClipAudioForCell, type TargetAudioRef } from "./track-audio"
 import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import { effectiveAttachmentDurationMs, targetChipGeom, targetDueSec } from "@/lib/timeline/lane-timing"
@@ -28,11 +28,11 @@ import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, mixElement, setMixerVolume } from "./mixer"
 import { createMemoryVoice, decodeClipAhead, decodedClip, MEMORY_CLIP_MAX_SEC, memoryPlaybackReady, type MemoryVoice } from "./memory-clips"
 import { peekOutputContext } from "./output-context"
-import { selectQueueForFile, type QueueForFile } from "./queue-scope"
+import { selectQueueForFile, selectQueueStateForFile, type QueueForFile, type QueueStateForFile } from "./queue-scope"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { isHandheldDevice } from "@/lib/platform"
 
-export type { QueueForFile }
+export type { QueueForFile, QueueStateForFile }
 
 export type QueueState =
   | { kind: "idle" }
@@ -47,7 +47,17 @@ const listeners = new Set<() => void>()
 
 function notify(): void { for (const l of listeners) l() }
 
+function sameState(a: QueueState, b: QueueState): boolean {
+  if (a.kind !== b.kind) return false
+  if (a.kind === "error" || b.kind === "error") return a === b
+  if (a.kind === "idle" || b.kind === "idle") return true
+  return a.cellIndex === b.cellIndex && a.cellId === b.cellId
+}
+
 function setState(next: QueueState): void {
+  // An unchanged state is not published: every subscriber re-renders on a new
+  // object, and the workspace and the whole timeline are among them.
+  if (sameState(state, next)) return
   state = next
   notify()
 }
@@ -79,6 +89,12 @@ function subscribe(listener: () => void): () => void {
 
 export function useQueueState(): QueueState {
   return useSyncExternalStore(subscribe, () => state, () => IDLE)
+}
+
+/** One value read off the state. A select that returns a primitive
+ *  re-renders only when that value changes, not on every new line. */
+export function useQueueStateValue<T>(select: (state: QueueState) => T): T {
+  return useSyncExternalStore(subscribe, () => select(state), () => select(IDLE))
 }
 
 // ── Current-cell selectors (2026-08-07) ─────────────────────────────────────
@@ -168,24 +184,33 @@ export function __setQueuePlaybackForTests(next: {
   /** The run's length; left as it was when absent. */
   duration?: number
 }): void {
-  state = next.playing && next.cellId
-    ? { kind: "playing", cellIndex: 0, cellId: next.cellId }
-    : IDLE
+  // A tick on the same line publishes progress alone, as a playing element's
+  // `timeupdate` does; a fresh state object here would re-render every state
+  // subscriber on each tick, which real playback never does.
+  const nextCellId = next.playing ? next.cellId : null
+  const currentCellId = state.kind === "playing" ? state.cellId : null
+  if (nextCellId !== currentCellId || (nextCellId == null && state !== IDLE)) {
+    state = nextCellId ? { kind: "playing", cellIndex: 0, cellId: nextCellId } : IDLE
+    notify()
+  }
   progress = { ...progress, currentTime: next.currentTime, ...(next.duration != null ? { duration: next.duration } : {}) }
-  notify()
   notifyProgress()
 }
 
 // ── Missing-clip registry (decision 2026-08-05) ─────────────────────────────
 // Lines whose dub audio DEFINITIVELY 404'd (deleted, or an upload that never
 // completed) — the timeline paints a per-chip badge from this, so the user is
-// told even when the verse keeps playing on its other side. cellId → the dub
-// attachment audioId that died (the identity the clearing sweep checks).
+// told even when the verse keeps playing on its other side. One entry per
+// dead dub attachment (the identity the clearing sweep checks).
 // Never marked from a probe "unknown" (a flaky network must read as today's
 // transient behavior) and never for a pendingSync clip (an outbox take
 // legitimately 404s server-side — that is "saving", not "missing").
 
-const missingClips = new Map<string, string>()
+// AQU-2495 (review, Nov 9): kept and asked BY TAKE (`missingTakeKey`), not by
+// line. A line can hold a take on every track, and a cut take's pieces; one
+// entry per line marked them all when one file was gone, and could hold only
+// one of two dead takes.
+const missingClips = new Map<string, { cellId: string; audioId: string }>()
 const EMPTY_MISSING: ReadonlySet<string> = new Set()
 /** Cached snapshot — useSyncExternalStore needs a STABLE reference between
  *  changes or every consumer re-renders on every check. */
@@ -198,24 +223,31 @@ function notifyMissing(): void {
 }
 
 function markClipMissing(cellId: string, audioId: string): void {
-  if (missingClips.get(cellId) === audioId) return
+  if (missingClips.has(missingTakeKey(cellId, audioId))) return
   const cell = activeContext?.cells.find((c) => c.id === cellId)
   if (cell?.attachments?.[audioId]?.pendingSync) return // saving, not missing
-  missingClips.set(cellId, audioId)
+  // The pieces of a cut take are one file: gone for one, gone for all.
+  // AQU-2495 (review, Nov 9): …the pieces cut from the SAME file. A piece
+  // saved in the Station, or cleaned, is a file of its own in that take, and
+  // is marked only when its own file is gone.
+  const url = cell?.attachments?.[audioId]?.url
+  const pieces = selectedPieceIds(cell?.attachments, audioId).filter((id) => id === audioId || (url != null && cell?.attachments?.[id]?.url === url))
+  for (const id of pieces.length > 0 ? pieces : [audioId]) missingClips.set(missingTakeKey(cellId, id), { cellId, audioId: id })
   notifyMissing()
 }
 
 /** Re-derive the registry against a fresh cell list: an entry survives only
- *  while its cell still exists and still points at the SAME dead clip. */
+ *  while its cell still exists and its track still plays the SAME dead clip. */
 function sweepMissingClips(cells: readonly CellData[]): void {
   if (missingClips.size === 0) return
   const byId = new Map(cells.map((c) => [c.id, c]))
   let changed = false
-  for (const [cellId, audioId] of missingClips) {
+  for (const [key, { cellId, audioId }] of missingClips) {
     const cell = byId.get(cellId)
-    const target = cell ? resolveTargetAudio(cell) : null
-    if (!cell || target?.audioId !== audioId || cell.attachments?.[audioId]?.pendingSync) {
-      missingClips.delete(cellId)
+    const att = cell?.attachments?.[audioId]
+    const slot = att?.slot != null && !isDefaultTrackSlot(att.slot) ? att.slot : undefined
+    if (!cell || !att || att.pendingSync || !resolveTargetPieces(cell, slot).some((p) => p.audioId === audioId)) {
+      missingClips.delete(key)
       changed = true
     }
   }
@@ -227,13 +259,19 @@ function subscribeMissing(listener: () => void): () => void {
   return () => { missingListeners.delete(listener) }
 }
 
-/** Cells whose dub audio is definitively missing (server 404). */
-export function useMissingClipCells(): ReadonlySet<string> {
+/** The takes whose dub audio is definitively missing (server 404), each as
+ *  `missingTakeKey(cellId, audioId)`. */
+export function useMissingClipTakes(): ReadonlySet<string> {
   return useSyncExternalStore(subscribeMissing, () => missingSnapshot, () => EMPTY_MISSING)
 }
 
-export function getMissingClipCells(): ReadonlySet<string> {
+export function getMissingClipTakes(): ReadonlySet<string> {
   return missingSnapshot
+}
+
+/** The lines holding such a take. */
+export function getMissingClipCells(): ReadonlySet<string> {
+  return new Set([...missingClips.values()].map((m) => m.cellId))
 }
 
 /** @internal — test isolation. */
@@ -314,13 +352,20 @@ function setProgress(patch: Partial<QueueProgress>): void {
   notifyProgress()
 }
 
-function subscribeProgress(listener: () => void): () => void {
+export function subscribeQueueProgress(listener: () => void): () => void {
   progressListeners.add(listener)
   return () => { progressListeners.delete(listener) }
 }
+const subscribeProgress = subscribeQueueProgress
 
 export function useQueueProgress(): QueueProgress {
   return useSyncExternalStore(subscribeProgress, () => progress, () => progress)
+}
+
+/** One value read off the progress. A select that returns a primitive
+ *  re-renders only when that value changes, not on every tick. */
+export function useQueueProgressValue<T>(select: (progress: QueueProgress) => T): T {
+  return useSyncExternalStore(subscribeProgress, () => select(progress), () => select(progress))
 }
 
 export function getQueueProgress(): QueueProgress { return progress }
@@ -331,6 +376,12 @@ export function useQueueForFile(cellIds: ReadonlySet<string>): QueueForFile {
   const s = useQueueState()
   const p = useQueueProgress()
   return useMemo(() => selectQueueForFile(s, p, cellIds), [s, p, cellIds])
+}
+
+/** `useQueueForFile` without the clock, for a consumer that draws no time. */
+export function useQueueStateForFile(cellIds: ReadonlySet<string>): QueueStateForFile {
+  const s = useQueueState()
+  return useMemo(() => selectQueueStateForFile(s, cellIds), [s, cellIds])
 }
 
 // ── Track audibility (round 5: per-track speaker buttons) ───────────────────
@@ -1486,6 +1537,13 @@ function progSlotHasSound(slot: ProgrammeSlot): boolean {
  * planTargetOverlay holds back only its take (play-queue.hidden-lines.test.ts).
  */
 function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
+  // AQU-2432 (Sam, Nov 9): an unrecorded line whose ROOM was closed to nothing
+  // (the next take dragged earlier against it) has no time to play through —
+  // it is stepped over whichever way the setting is, so the take after it
+  // follows the take before it at once and it is never "the line playing".
+  // The merge with the film bundle: so with a linked film behind it too — the
+  // film plays on across the seam, but the line has no time of its own.
+  if (slot.slotLenSec <= HOLD_MIN_SEC) return false
   switch (whatSlotPlays(slot, progHiddenCellIds, progUnderLayers, progFilmCoverSec)) {
     // AQU-2253 (Sam, Nov 9): "the rule 'skip lines with nothing to play'
     // should only land when there is literally nothing to play: recorded or
@@ -1503,26 +1561,39 @@ function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
   }
 }
 
+/**
+ * AQU-2432 (review, Nov 9): an unrecorded line whose ROOM was closed to
+ * nothing has no time to play, so it is never a stop for Next or Previous and
+ * never the line playing — whatever sounds under it. A music clip running
+ * across the seam made it a line "held under a layer" for a tick.
+ */
+function progHasNoRoom(slot: ProgrammeSlot): boolean {
+  return slot.naturalLenSec != null && slot.slotLenSec <= HOLD_MIN_SEC
+}
+
 /** Sam, Nov 12: is this verse one of the run's? Every verse, except in a run
  *  of chosen lines over its file's list (`PlayContext.only`). */
 function progSlotInRun(slot: ProgrammeSlot): boolean {
   return activeContext?.only?.has(slot.cellId) ?? true
 }
 
-/** A verse playback goes to: one of the run's with anything to play, or — the
- *  setting off — any of the run's at all. AQU-2252: a line a layer sounds in
- *  is played, even with nothing of its own. */
-function progSlotPlayable(slot: ProgrammeSlot): boolean {
-  return progSlotInRun(slot) && (progSlotHasSound(slot) || progSlotHolds(slot, slot.startSec) || progPlaysThroughSilence(slot))
+/** Whether playback stops at this verse at all (`progNextPlayable`): one of
+ *  the run's (`progSlotInRun`, "Play selected") with room to play
+ *  (`progHasNoRoom`, AQU-2432) and anything to play, or — the setting off —
+ *  any of the run's at all. AQU-2252: a line a layer sounds in is played,
+ *  even with nothing of its own. */
+function progIsStop(slot: ProgrammeSlot): boolean {
+  if (!progSlotInRun(slot) || progHasNoRoom(slot)) return false
+  return progSlotHasSound(slot) || progSlotHolds(slot, slot.startSec) || progPlaysThroughSilence(slot)
 }
 
-/** The next verse playback goes to, from `from` onward (`progSlotPlayable`).
+/** The next verse playback goes to, from `from` onward (`progIsStop`).
  *  -1 when done. Next/previous line, seeks past the end and the hand-on at a
  *  verse's end all ask this. */
 function progNextPlayable(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.max(0, from); i < slots.length; i++) {
-    if (progSlotPlayable(slots[i])) return i
+    if (progIsStop(slots[i])) return i
   }
   return -1
 }
@@ -1530,7 +1601,7 @@ function progNextPlayable(from: number): number {
 function progPrevPlayable(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.min(from, slots.length - 1); i >= 0; i--) {
-    if (progSlotPlayable(slots[i])) return i
+    if (progIsStop(slots[i])) return i
   }
   return -1
 }
@@ -2522,11 +2593,15 @@ function progSurfaceMissing(cellId: string): void {
 function classifyTargetFailure(
   cellId: string,
   cause: unknown | undefined,
+  audioId?: string,
 ): "missing" | "other" | Promise<"missing" | "other"> {
   if (cause !== undefined) return isMissingAudioError(cause) ? "missing" : "other"
   const ctx = activeContext
   const cell = ctx?.cells.find((c) => c.id === cellId)
-  const target = cell ? resolveTargetAudio(cell) : null
+  // AQU-2495 (review, Nov 9): the take that failed is the one asked after — a
+  // voice track's take was answered with the main track's.
+  const failed = audioId ? cell?.attachments?.[audioId] : undefined
+  const target = failed && !failed.isDeleted ? { audioId: audioId!, url: failed.url } : cell ? resolveTargetAudio(cell) : null
   if (!ctx || !cell || !target) return "other"
   const frontier = parseFrontierAudioUrl(target.url)
   if (!frontier) return "other"
@@ -2766,7 +2841,17 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // AQU-2252: a layer ending ends nothing but itself. One that failed is not
   // fired again until the next jump, or it would be re-fetched every beat.
   if (entry.layer) {
-    if (reason === "error") progLayerFailed.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
+    if (reason === "error") {
+      progLayerFailed.add(overlayPieceKey(entry.cellId, entry.slot, entry.audioId))
+      // AQU-2495 (review, Nov 9): …and one whose file is gone says so on its
+      // own clip, as a line's main take does.
+      const verdict = classifyTargetFailure(entry.cellId, cause, entry.audioId)
+      const applyMark = (v: "missing" | "other") => {
+        if (v === "missing") markClipMissing(entry.cellId, entry.audioId)
+      }
+      if (typeof verdict === "string") applyMark(verdict)
+      else void verdict.then(applyMark)
+    }
     return
   }
   const gate = timingMode === "audioFirst" ? progGate : null
@@ -2780,7 +2865,7 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
   // overlay 404s badge their chip too — with zero transport change there.
   // The badge may appear a beat after the strike.
   if (reason === "error" && !fatalExplicit) {
-    const verdict = classifyTargetFailure(entry.cellId, cause)
+    const verdict = classifyTargetFailure(entry.cellId, cause, entry.audioId)
     const applyMark = (v: "missing" | "other") => {
       if (v === "missing") markClipMissing(entry.cellId, entry.audioId)
     }
@@ -2798,7 +2883,7 @@ function progOnTargetFinished(entry: OverlayEntry, reason: "ended" | "error", ca
       // immediately; anything else → today's strike-and-advance. The
       // still-armed 6s patience timer backstops a hung probe, and the
       // gate-identity check discards a verdict that lost to a seek-away.
-      const verdict = classifyTargetFailure(entry.cellId, cause)
+      const verdict = classifyTargetFailure(entry.cellId, cause, entry.audioId)
       const settle = (v: "missing" | "other") => {
         if (progGate !== gate) return // superseded (seek-away / timeout won)
         if (v === "missing") {
@@ -5929,6 +6014,16 @@ export function skipForward(): void {
     void progPlaySlot(next, null, true)
     return
   }
+  // AQU-2495 (review, Nov 9): following the recordings, with the run over
+  // (`progIndex` is -1 again), Next fell through to the line-by-line player
+  // below: line 1 played on its take's own clock, so the playhead stood still
+  // and a film following it stayed stopped. It starts the first line as Play
+  // does. (A file that plays line by line in this timing is never idle here
+  // mid-run, and `startQueue` takes that path for it as before.)
+  if (timingMode === "audioFirst" && state.kind === "idle") {
+    startQueue(activeContext, 0)
+    return
+  }
   const next = findNextPlayable(activeContext.cells, dubbingSkipAnchor() + 1)
   if (next < 0) {
     stopQueue()
@@ -6112,8 +6207,13 @@ export function linesPlaybackStopsAt(cells: readonly CellData[], ask: PlaybackAs
   const coverSec = filmOverRun(ask.film, cells.map((c) => c.id)).coverSec
   const stops = new Set<string>()
   for (const slot of played.programme.slots) {
+    // AQU-2432 (the merge with dev, Nov 19): as the queue stops (`progIsStop`),
+    // a line squeezed to no room is never a stop, and one with no time
+    // (`progPlaysThroughSilence`) is not crossed for the film or in silence.
+    if (progHasNoRoom(slot)) continue
     const plays = whatSlotPlays(slot, played.hiddenCellIds, played.underLayers, coverSec)
-    if (plays === "sound" || plays === "film" || (plays === "nothing" && !ask.skipSilent)) stops.add(slot.cellId)
+    const crossed = (plays === "film" || (plays === "nothing" && !ask.skipSilent)) && slot.slotLenSec > HOLD_MIN_SEC
+    if (plays === "sound" || crossed) stops.add(slot.cellId)
   }
   return stops
 }
@@ -6133,20 +6233,34 @@ export function linesPlaybackStopsAt(cells: readonly CellData[], ask: PlaybackAs
 //  - `linesHaveAnythingOfTheirOwnToPlay`: a take or an original, the film
 //    NOT counted. Asked by Play all's own move into the next chapter when a
 //    chapter plays out (lib/timeline/chapter-pick's `nextChapterForPlayAll`,
-//    from ProjectWorkspace's `onQueueRanOut`). On a book each chapter runs on
-//    its own clock from 0:00, so the film behind a chapter nobody has
-//    recorded is the film's opening again, under that chapter's verses:
-//    counting it, Play all ran the whole book through the film's first
-//    minutes. So Play all goes on only into a chapter with something of its
-//    own, and a chapter only the film could play ends it there, as before.
+//    from ProjectWorkspace's `onQueueRanOut`). That move is made only by a
+//    run that does not already hold the later chapters (since the
+//    whole-book timeline, a run of the timeline holds the whole book and
+//    plays them itself, under the film). A run of one chapter started on
+//    its own clock from 0:00, where the film behind a chapter nobody has
+//    recorded would be the film's opening again: so it goes on only into a
+//    chapter with something of its own.
 
 /**
  * A take or an original of the lines' own, the film not counted: what Play
  * all asks of the next chapter before it goes on into it. See above. (What
  * the queue plays for a line itself, `masterAudioForCell`.)
+ *
+ * AQU-2495 (review, Nov 9; carried in by the merge with dev, Nov 19):
+ * following the recordings, a take on an added track is the lines' own too
+ * (AQU-2252 lays the tracks into the programme), so Play all goes on into a
+ * chapter recorded only on added tracks. `ask` is the timing and tracks to
+ * answer for; absent, what the queue was told.
  */
-export function linesHaveAnythingOfTheirOwnToPlay(cells: CellData[]): boolean {
-  return cells.some((c) => masterAudioForCell(c) !== undefined)
+export function linesHaveAnythingOfTheirOwnToPlay(
+  cells: CellData[],
+  ask?: Pick<PlaybackAsk, "freeTiming" | "tracks">,
+): boolean {
+  if (cells.some((c) => masterAudioForCell(c) !== undefined)) return true
+  const { freeTiming, tracks } = ask ?? queuePlaybackAsk()
+  if (!freeTiming) return false
+  const played = playedProgramme(cells, tracks)
+  return played != null && played.underLayers.size > 0
 }
 
 // ── Dubs over a linked picture (AQU-646 round 5) ────────────────────────────

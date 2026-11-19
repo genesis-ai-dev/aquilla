@@ -28,13 +28,13 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
-function renderForm(passwordAvailable = true) {
+function renderForm(passwordAvailable = true, googleLinked = true) {
   return render(
     <MemoryRouter>
-      <EmailChangeForm
+      <EmailChangeForm onSetPassword={() => {}}
         jwt="alice-token"
         passwordAvailable={passwordAvailable}
-        googleLinked
+        googleLinked={googleLinked}
         onBack={() => {}}
       />
     </MemoryRouter>,
@@ -52,7 +52,7 @@ it("requires the destination code after ownership proof and reports success", as
     .mockResolvedValueOnce(Response.json({ sent: true }))
     .mockResolvedValueOnce(Response.json({ changed: true }))
   renderForm()
-  expect(screen.getByRole("note").textContent).toContain("disconnect Google")
+  expect(screen.getByRole("note").textContent).toContain("When you confirm your new email, Google login will be disconnected")
   fireEvent.change(screen.getByLabelText("New email"), {
     target: { value: "new@example.com" },
   })
@@ -76,6 +76,10 @@ it("requires the destination code after ownership proof and reports success", as
   )
   expect(mocks.clear).toHaveBeenCalledOnce()
   expect(mocks.remove).toHaveBeenCalledWith("alice-token")
+})
+it("does not show a Google warning when Google is not linked", () => {
+  renderForm(true, false)
+  expect(screen.queryByRole("note")).toBeNull()
 })
 it("shows an actionable dev access refusal without advancing", async () => {
   fetchMock.mockResolvedValue(
@@ -110,5 +114,35 @@ it.each([
   fireEvent.change(screen.getByLabelText("Aquilla password"), { target: { value: "secret" } })
   fireEvent.click(screen.getByRole("button", { name: "Send verification email" }))
   expect((await screen.findByRole("alert")).textContent).toContain(message)
+  expect(screen.queryByLabelText("Verification code")).toBeNull()
+})
+
+it.each([
+  [404, { error: "Not found" }, "Email changes are temporarily unavailable"],
+  [405, "Method not allowed", "Email changes are temporarily unavailable"],
+  [500, { error: "Internal server error" }, "Aquilla could not process this request"],
+  [502, "Bad gateway", "Aquilla could not process this request"],
+  [401, { error: "Token expired", code: "token_expired" }, "Please log in again"],
+  [429, {}, "Too many attempts"],
+  [200, {}, "Aquilla could not process this request"],
+] as const)("reports HTTP %s accurately without advancing or clearing the session", async (status, body, message) => {
+  fetchMock.mockResolvedValue(typeof body === "string" ? new Response(body, { status }) : Response.json(body, { status }))
+  renderForm()
+  fireEvent.change(screen.getByLabelText("New email"), { target: { value: "new@example.com" } })
+  fireEvent.change(screen.getByLabelText("Aquilla password"), { target: { value: "secret" } })
+  fireEvent.click(screen.getByRole("button", { name: "Send verification email" }))
+  expect((await screen.findByRole("alert")).textContent).toContain(message)
+  expect(screen.queryByLabelText("Verification code")).toBeNull()
+  expect(mocks.remove).not.toHaveBeenCalled()
+  expect(mocks.navigate).not.toHaveBeenCalled()
+})
+
+it.each([new TypeError("Failed to fetch"), new DOMException("Timed out", "TimeoutError")])("distinguishes transport failures from server rejections: %s", async failure => {
+  fetchMock.mockRejectedValue(failure)
+  renderForm()
+  fireEvent.change(screen.getByLabelText("New email"), { target: { value: "new@example.com" } })
+  fireEvent.change(screen.getByLabelText("Aquilla password"), { target: { value: "secret" } })
+  fireEvent.click(screen.getByRole("button", { name: "Send verification email" }))
+  expect((await screen.findByRole("alert")).textContent).toContain("We could not reach Aquilla")
   expect(screen.queryByLabelText("Verification code")).toBeNull()
 })

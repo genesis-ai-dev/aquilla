@@ -1026,6 +1026,12 @@ export function ExportDialog({
    * yet". Here every recording counts, placed or not, so the Export button is
    * live whenever one exists; the export then says why any was left out.
    */
+  /** AQU-2650 (review, Nov 19): the extra files Full episode would hold —
+   *  the second voices' only, never a music or effects track. */
+  const episodeExtraStemsPreview = useMemo(
+    () => previewExtraStems(audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks.filter((tr) => !tr.layer)),
+    [audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks],
+  )
   const linePreview = useMemo(
     () =>
       previewAudioByCharacter(audioSourceCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks, {
@@ -2650,11 +2656,16 @@ export function ExportDialog({
           // line with no time, in a file that follows its source, is left out
           // of both), so one preview describes every audio shape.
           const preview = audioPreview
+          const isEpisodeChoice = (isDubbingFile ? audioMode : format) === "audio-episode"
           // WHO IS MISSING, not just who is included (codex-editor's lesson,
           // 2026-08-18). The list used to describe only what would be written,
           // so a character with nothing recorded simply was not in it — you
           // found out by opening the zip and noticing an absence.
-          const recorded = [...preview, ...extraStemsPreview].filter((p) => p.clipCount > 0)
+          // AQU-2650 (review, Nov 19): Full episode carries the voices only, so
+          // its preview lists a second voice's file but never a music or
+          // effects track, as on dev.
+          const extras = isEpisodeChoice ? episodeExtraStemsPreview : extraStemsPreview
+          const recorded = [...preview, ...extras].filter((p) => p.clipCount > 0)
           // (A character whose every recorded line is on an added voice track
           // has no file of its own and nothing missing: its file is listed above.)
           const unrecorded = preview.filter((p) => p.clipCount === 0 && (p.missingCount > 0 || p.untimedCount > 0))

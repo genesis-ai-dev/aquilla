@@ -429,6 +429,42 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     expect(mockByCharacter).toHaveBeenCalledWith(expect.objectContaining({ singleTrack: false }))
     expect(mockDownload).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/audio-by-character\.zip$/), analytics)
   })
+
+  // AQU-2650 (review, Nov 19): Full episode carries the voices only, so its
+  // preview lists the voices only, as on dev: a second voice's file yes, the
+  // music and effects tracks no.
+  const withMusic = () => ({
+    ...dubbing,
+    timelineTracks: [
+      ...dubbing.timelineTracks,
+      { ...track("trk-v2", "Voices 2", "audio") },
+      { ...track("trk-music", "Music", "audio"), setsLineLengths: false } as unknown as TimelineTrack,
+    ],
+    cells: dubbing.cells.map((c, i) => ({
+      ...c,
+      selectedBySlot: i === 0 ? { "trk-v2": "v2-s1" } : { "trk-music": "music-s2" },
+      attachments: {
+        ...c.attachments,
+        ...(i === 0
+          ? { "v2-s1": { url: "frontier-audio://v2-s1.wav", type: "audio", slot: "trk-v2" } }
+          : { "music-s2": { url: "frontier-audio://music-s2.wav", type: "audio", slot: "trk-music" } }),
+      },
+    })) as unknown as CellData[],
+  })
+  const chooseFullEpisode = () => {
+    const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
+    if (!card.open) fireEvent.click(card.querySelector("summary")!)
+    fireEvent.click(screen.getByRole("radio", { name: /^Full episode/ }))
+  }
+
+  it("lists the voices only in Full episode's preview, not the music it leaves out", () => {
+    render(<ExportDialog {...withMusic()} />)
+    chooseFullEpisode()
+    const preview = screen.getByTestId("export-character-preview").textContent ?? ""
+    expect(preview).toContain("(no character assigned) (Voices 2)")
+    expect(preview).not.toContain("Music")
+  })
+
 })
 
 // AQU-2488 (fifth review, Nov 10): what an export did to its sound is said in

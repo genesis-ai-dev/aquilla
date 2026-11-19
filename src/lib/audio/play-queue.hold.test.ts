@@ -180,6 +180,9 @@ function release(line: string): void {
 const lengths = new Map<string, number>()
 /** Takes whose decode takes this long, by line (a long file on a slow device). */
 const slowDecode = new Map<string, number>()
+/** Every decode asked for, by line, with the film's second then (NaN: no film). */
+const decodes: { line: string; filmSec: number }[] = []
+const film = { sec: NaN }
 
 class StubParam { value = 1; setValueAtTime(v: number) { this.value = v } linearRampToValueAtTime() {} cancelScheduledValues() {} }
 class StubGain { gain = new StubParam(); connect() {} disconnect() {} }
@@ -224,6 +227,7 @@ class StubCtx {
     const wav = decodeWavFixture(b)
     if (wav) return Promise.resolve(Object.assign(wav, { line: lineOf(wav.id + ".") }) as unknown as AudioBuffer)
     const line = lineOf(new TextDecoder().decode(b))
+    decodes.push({ line, filmSec: film.sec })
     const duration = lengths.get(line) ?? 2
     const buffer = { duration, length: duration * 48000, numberOfChannels: 1, sampleRate: 48000, line } as unknown as AudioBuffer
     const ms = slowDecode.get(line)
@@ -413,6 +417,8 @@ beforeEach(() => {
   net.rangeMs = 0
   net.ranges = 0
   slowDecode.clear()
+  decodes.length = 0
+  film.sec = NaN
   net.log = []
   net.out = 0
   net.maxOut = 0
@@ -1729,6 +1735,96 @@ describe("following the source, the master holds — the source recording, or th
       stopExternalDubs()
       clearVideoControllerIf(controller)
     }
+  })
+})
+
+// ── A linked film at 1×: takes from memory never hold it when they could have been ready ──
+
+describe("a linked film at 1× never waits for a take that could have been ready: a take handed over early from memory asks for the next ones (AQU-2501, film pauses every third line)", () => {
+  /** A line on the film at `start` with its 2 s take. */
+  const cue = (id: string, start: number): CellData => {
+    lengths.set(id, 2)
+    slowDecode.set(id, 400) // every take takes a while to decode, as on a real device
+    const takeId = `audio-${id}-1700000000-main.wav`
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "media", startTime: start, endTime: start + 2.5,
+      selectedAudioId: takeId,
+      attachments: { [takeId]: { type: "audio", url: `frontier-audio://${takeId}`, durationMs: 2000 } },
+    } as unknown as CellData
+  }
+  beforeEach(() => setQueueTimingMode("dubbing"))
+
+  /** Play the film from `fromSec` to `toSec`: it moves only while not held, and
+   *  says where it is about four times a second, as a video's timeupdate does
+   *  (started off the whole second, so no tick lands exactly on a take's end).
+   *  Returns each hold: the film second it began and how long it lasted. */
+  async function playFilm(cells: CellData[], fromSec: number, toSec: number): Promise<{ atSec: number; forSec: number }[]> {
+    let held = false
+    const holds: { atSec: number; forSec: number }[] = []
+    let heldSince = 0
+    const hold = vi.fn((on: boolean) => {
+      if (on && !held) { held = true; heldSince = ctx.currentTime; holds.push({ atSec: film.sec, forSec: NaN }) }
+      if (!on && held) { held = false; holds[holds.length - 1].forSec = ctx.currentTime - heldSince }
+    })
+    const controller: VideoController = { play() {}, pause() {}, isPaused: () => held, seek() {}, setRate() {}, setVolume() {}, hold }
+    setVideoController(controller)
+    try {
+      film.sec = fromSec
+      startExternalDubs(ctxFor(cells))
+      setExternalDubsPlaying(true)
+      tickExternalDubs(film.sec)
+      let sinceTick = 0
+      while (film.sec < toSec) {
+        await run(0.01)
+        if (held) continue
+        film.sec += 0.01
+        sinceTick += 0.01
+        if (sinceTick >= 0.25 - 1e-9) {
+          sinceTick = 0
+          tickExternalDubs(film.sec)
+        }
+      }
+      return holds
+    } finally {
+      stopExternalDubs()
+      clearVideoControllerIf(controller)
+    }
+  }
+  /** The film second each line's take was first asked to decode. */
+  const firstDecode = (id: string): number => decodes.find((d) => d.line === id)?.filmSec ?? NaN
+
+  it("lines 4 s apart, every take decoding in time: across twelve lines nothing holds the film, every take is decoded before its line and plays from memory once", async () => {
+    const cells = Array.from({ length: 12 }, (_, i) => cue(`l${i + 1}`, 1 + 4 * i))
+    const holds = await playFilm(cells, 0.1, 48)
+    expect(holds).toEqual([])
+    for (let i = 0; i < 12; i++) {
+      const id = `l${i + 1}`
+      expect(firstDecode(id), id).toBeLessThan(1 + 4 * i - 0.5)
+      expect(sourcesOf(id), id).toHaveLength(1)
+    }
+    expect(FakeAudio.instances).toEqual([])
+  })
+
+  it("after a gap of more than 8 s between lines (a scene break), the next take is decoded during the gap and the film does not hold", async () => {
+    const cells = [cue("a", 1), cue("b", 5), cue("c", 20), cue("d", 24)]
+    const holds = await playFilm(cells, 0.1, 27)
+    expect(holds).toEqual([])
+    expect(firstDecode("c")).toBeLessThan(20 - 4)
+    expect(firstDecode("d")).toBeLessThan(24 - 0.5)
+    for (const id of ["a", "b", "c", "d"]) expect(sourcesOf(id), id).toHaveLength(1)
+  })
+
+  it("a take whose decode is genuinely slow still holds the film until it is ready (the fallback), then it plays from memory and the film carries on", async () => {
+    // The film starts half a second before line 1: its take cannot be ready in time.
+    const cells = [cue("a", 1), cue("b", 5)]
+    slowDecode.set("a", 1500)
+    const holds = await playFilm(cells, 0.5, 7)
+    expect(holds).toHaveLength(1)
+    expect(holds[0].atSec).toBeLessThan(1)
+    expect(holds[0].forSec).toBeGreaterThan(0.5)
+    expect(sourcesOf("a")).toHaveLength(1)
+    expect(sourcesOf("b")).toHaveLength(1)
+    expect(said.skipped).toEqual([])
   })
 })
 

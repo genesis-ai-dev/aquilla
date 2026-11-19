@@ -734,7 +734,8 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioEpisodeModeLabel": "Full episode",
     "importExport.dialog.audioEpisodeModeHint":
       "One mono file, as long as the episode, with every character's lines at their own place on " +
-      "the timeline and silence in between. Starts at 0:00, so it lines up with the film.",
+      "the timeline and silence in between. Starts at 0:00, so it lines up with the film when " +
+      "the file follows its source.",
     "importExport.status.preparingEpisodeExport": "Preparing the full-episode file…",
     "importExport.status.buildingEpisodeFile": "Building the episode file…",
     "importExport.status.exportedEpisodeAudio": "Exported the full episode as one audio file.",

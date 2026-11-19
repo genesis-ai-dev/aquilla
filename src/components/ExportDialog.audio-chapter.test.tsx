@@ -465,6 +465,15 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     expect(preview).not.toContain("Music")
   })
 
+  // AQU-2650 (review, Nov 19): Full episode follows the file's Timing choice,
+  // so it lines up with the film only when the file follows its source.
+  it("says Full episode lines up with the film when the file follows its source", () => {
+    render(<ExportDialog {...dubbing} />)
+    const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
+    if (!card.open) fireEvent.click(card.querySelector("summary")!)
+    expect(screen.getByText(/so it lines up with the film when the file follows its source\./)).toBeInTheDocument()
+  })
+
 })
 
 // AQU-2488 (fifth review, Nov 10): what an export did to its sound is said in

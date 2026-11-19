@@ -161,6 +161,36 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
     expect((await read())['take-a'].gainPoints).toEqual(hush)
   })
 
+  // Sam, Nov 19 (sample-level zoom): a point's time is kept to the microsecond,
+  // through the app, the server and a rebuild.
+  it('keeps a point at 1234.567 ms exactly, through the read and a rebuild', async () => {
+    const precise = [{ atMs: 0, db: 0 }, { atMs: 1234.567, db: -6 }]
+    const events = [
+      event('cell.audio.attach', { audioId: 'take-a', url: 'https://r2.invalid/take-a', slot: 'recording', durationMs: 6_000, label: 'Take 1' }),
+      event('cell.audio.gain', { audioId: 'take-a', gainDb: -3, fadeInMs: null, fadeOutMs: null, gainPoints: precise }),
+    ]
+    for (const e of events) {
+      const stmts: AquillaStatement[] = []
+      buildEventProjectionStmts(h.db, e, stmts)
+      await h.db.batch(stmts)
+    }
+    expect((await stored('take-a')).points).toEqual(precise)
+    expect((await read())['take-a'].gainPoints).toEqual(precise)
+    await h.reset()
+    await seedLanes()
+    for (const e of events) {
+      const stmts: AquillaStatement[] = []
+      buildEventProjectionStmts(h.db, e, stmts, { rebuild: true })
+      await h.db.batch(stmts)
+    }
+    expect((await stored('take-a')).points).toEqual(precise)
+  })
+
+  it('refuses a time past the ceiling (24 h) as malformed, never overflowing', () => {
+    const stmts: AquillaStatement[] = []
+    expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: [{ atMs: 1e21, db: 0 }] }), stmts)).toThrow(/malformed/)
+  })
+
   it('refuses a line past the end of the take\'s recording: nothing changes', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -3, gainPoints: shape })

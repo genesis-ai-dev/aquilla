@@ -4,6 +4,7 @@ import {
   LINE_MAX_DB,
   LINE_MAX_POINTS,
   FLAT_MAX_DB,
+  LINE_MAX_MS,
   FLAT_MIN_DB,
   SEAM_RAMP_MS,
   SILENCE_FLOOR_DB,
@@ -130,13 +131,24 @@ describe("what the server and the client accept", () => {
     expect(lineProblem([{ atMs: 0, db: "-inf" }])).toBe("malformed")
     expect(lineProblem([{ atMs: 0 }])).toBe("malformed")
     expect(lineProblem([{ atMs: 0, db: Number.NaN }])).toBe("malformed")
-    expect(lineProblem([{ atMs: 1.5, db: 0 }])).toBe("malformed")
+    // Sam, Nov 19 (sample-level zoom): times to the microsecond, never whole ms only.
+    expect(lineProblem([{ atMs: 1.5, db: 0 }])).toBeNull()
+    expect(lineProblem([{ atMs: 1234.567, db: 0 }])).toBeNull()
+    expect(lineProblem([{ atMs: 1234.5674, db: 0 }])).toBe("malformed")
+    expect(lineProblem([{ atMs: Number.NaN, db: 0 }])).toBe("malformed")
+    // A ceiling on time (24 h), so no point overflows the server's arithmetic.
+    expect(LINE_MAX_MS).toBe(86_400_000)
+    expect(lineProblem([{ atMs: LINE_MAX_MS, db: 0 }])).toBeNull()
+    expect(lineProblem([{ atMs: LINE_MAX_MS + 1, db: 0 }])).toBe("outside")
+    expect(lineProblem([{ atMs: 1e21, db: 0 }])).toBe("outside")
     expect(lineProblem(Array.from({ length: LINE_MAX_POINTS + 1 }, (_, i) => ({ atMs: i, db: 0 })))).toBe("too-many")
     expect(lineProblem("nope" as unknown as GainPoint[])).toBe("malformed")
   })
 
-  it("normalizes what a drag gives it: whole ms, sorted, clamped, empty = no line", () => {
-    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -80 }])).toEqual(L([10, -80], [20, LINE_MAX_DB]))
+  it("normalizes what a drag gives it: to the microsecond, sorted, clamped, empty = no line", () => {
+    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -80 }])).toEqual(L([10, -80], [20.4, LINE_MAX_DB]))
+    expect(normalizeLine(L([1234.5674, 0], [1234.5676, -3]))).toEqual(L([1234.567, 0], [1234.568, -3]))
+    expect(normalizeLine(L([1234.567, 0]))).toEqual(L([1234.567, 0]))
     expect(normalizeLine([])).toBeNull()
     expect(normalizeLine(null)).toBeNull()
     // Two points on the same ms: the later one wins.
@@ -156,6 +168,12 @@ describe("what the server and the client accept", () => {
 
 describe("a cut splits the line", () => {
   const line = L([0, 0], [1000, -6], [3000, 0])
+
+  it("splits at a fraction of a ms, kept to the microsecond", () => {
+    const { first, second } = splitLineAt(L([0, 0], [2000, -6]), 1234.567)
+    expect(first!.at(-1)!.atMs).toBe(1234.567)
+    expect(second![0].atMs).toBe(1234.567)
+  })
 
   it("adds a point at the cut on both pieces, so each keeps its shape", () => {
     const { first, second } = splitLineAt(line, 2000)

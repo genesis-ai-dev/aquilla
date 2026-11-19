@@ -57,6 +57,16 @@ describe("the line on a take's samples", () => {
     for (const i of [100, 30_000, 120_000, 140_000]) expect(out[i]).toBeCloseTo(guardPeak(LEVEL * takeGainAt(att, (i * 1000) / RATE)), 6)
   })
 
+  // Sam, Nov 19 (sample-level zoom): a point at 1234.567 ms falls between
+  // samples 59259 (1234.5625 ms) and 59260 (1234.5833 ms) at 48 kHz.
+  it("places a point to the sample: the line turns between the two samples around 1234.567 ms", () => {
+    const att = { gainPoints: [{ atMs: 1234.567, db: 0 }, { atMs: 1234.667, db: null }] }
+    const out = applyClipLevelPcm(new Float32Array(2 * RATE).fill(LEVEL), RATE, att, 0)
+    expect(out[59259]).toBeCloseTo(LEVEL, 9)
+    expect(out[59260]).toBeLessThan(LEVEL * 0.95)
+    expect(out[59260]).toBeCloseTo(LEVEL * Math.pow(10, (-80 * (1234.5833333 - 1234.567)) / 0.1 / 20), 4)
+  })
+
   it("reads the kept part's start off the take when the caller doesn't name it", () => {
     const kept = new Float32Array(RATE).fill(LEVEL)
     expect(applyClipLevelPcm(kept, RATE, take)[24_000]).toBeCloseTo(expected(24_000), 6)

@@ -290,6 +290,16 @@ describe("a take's volume line on playback", () => {
     expect(mine[3].v).toBeCloseTo(1, 9)
   })
 
+  // Sam, Nov 19 (sample-level zoom): a point's time is kept to the microsecond.
+  it("schedules a point at its exact time, to the microsecond", () => {
+    const { calls } = stubContext()
+    const { el } = element(1.0, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1234.567, db: -6 }], trimEndMs: 2000 }))
+    const ramp = calls.filter((c) => c.op === "exp").at(-1)!
+    expect(ramp.t).toBeCloseTo(10 + 0.234567, 9)
+    expect(ramp.v).toBeCloseTo(amp(-6), 9)
+  })
+
   it("starting inside silence holds 0, then leaves it from the floor", () => {
     const { calls } = stubContext()
     const { el } = element(0.5, false)

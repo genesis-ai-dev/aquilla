@@ -212,7 +212,7 @@ describe('a cut splits the line', () => {
   it('stores each piece\'s half, with the point at the cut on both', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -2.5, gainPoints: shape })
-    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second, splitFromGainPoints: shape })
     expect((await stored('take-a')).points).toEqual(first)
     expect((await stored('take-b')).points).toEqual(second)
   })
@@ -225,6 +225,24 @@ describe('a cut splits the line', () => {
     expect((await stored('take-b')).points).toEqual(shape)
   })
 
+  // Review N2: the halves were split from the line the cutter had. A
+  // colleague's newer line, landed in between, is never overwritten: both
+  // pieces keep it whole (on the recording's clock it plays the same).
+  it('never overwrites a colleague\'s newer line: both pieces keep it whole', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, gainPoints: shape })
+    const theirs = line([0, -9], [3_000, -9])
+    await gain('take-a', { gainDb: -9, gainPoints: theirs })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second, splitFromGainPoints: shape })
+    expect((await stored('take-a')).points).toEqual(theirs)
+    expect((await stored('take-b')).points).toEqual(theirs)
+  })
+
+  it('refuses halves that don\'t say which line they were split from', () => {
+    const stmts: AquillaStatement[] = []
+    expect(() => buildEventProjectionStmts(h.db, event('cell.audio.cut', { audioId: 'a', atMs: 2_000, newAudioId: 'b', firstGainPoints: first, secondGainPoints: second }), stmts)).toThrow(/malformed/)
+  })
+
   it('refuses a malformed half', () => {
     const stmts: AquillaStatement[] = []
     expect(() => buildEventProjectionStmts(h.db, event('cell.audio.cut', { audioId: 'a', atMs: 2_000, newAudioId: 'b', firstGainPoints: line([5, 0], [1, 0]) }), stmts)).toThrow(/malformed/)
@@ -234,14 +252,14 @@ describe('a cut splits the line', () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -2.5, gainPoints: shape })
     // 50 ms from the start: inside CUT_MIN_PIECE_MS, refused.
-    await project('cell.audio.cut', { audioId: 'take-a', atMs: 50, newAudioId: 'take-b', firstGainPoints: line([0, 0], [50, 0]), secondGainPoints: line([50, 0]) })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 50, newAudioId: 'take-b', firstGainPoints: line([0, 0], [50, 0]), secondGainPoints: line([50, 0]), splitFromGainPoints: shape })
     expect((await stored('take-a')).points).toEqual(shape)
   })
 
   it('undoing the cut gives the take back its whole line', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -2.5, gainPoints: shape })
-    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second, splitFromGainPoints: shape })
     await project('cell.audio.uncut', { audioId: 'take-a', pieceAudioId: 'take-b', trimStartMs: null, trimEndMs: null })
     expect((await stored('take-a')).points).toEqual(shape)
   })
@@ -249,11 +267,11 @@ describe('a cut splits the line', () => {
   it('a Redo after the joined take\'s line was changed is refused', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -2.5, gainPoints: shape })
-    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second, splitFromGainPoints: shape })
     await project('cell.audio.uncut', { audioId: 'take-a', pieceAudioId: 'take-b', trimStartMs: null, trimEndMs: null })
     const changed = line([0, -3], [3_000, -3])
     await gain('take-a', { gainDb: -2.5, gainPoints: changed })
-    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second, splitFromGainPoints: shape })
     const b = (await h.pg.query<{ deleted: number }>(`SELECT deleted FROM cell_audio WHERE audio_id = 'take-b'`)).rows[0]
     expect(b.deleted).toBe(1)
     expect((await stored('take-a')).points).toEqual(changed)

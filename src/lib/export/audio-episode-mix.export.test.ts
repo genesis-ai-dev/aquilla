@@ -160,6 +160,10 @@ describe("cancelling a Full episode export", () => {
       },
     }))
     await expect(run).rejects.toMatchObject({ name: "AbortError" })
-    expect(fetched).toBe(1)
+    // The engine reads a few recordings ahead of the one it writes (bytes
+    // only), so those already asked for may arrive; the take in hand is the
+    // last one decoded, as it was on dev, and nothing more is asked for.
+    expect(fetched).toBeLessThanOrEqual(4)
+    expect(audio.decoded.length).toBeLessThanOrEqual(1)
   })
 })

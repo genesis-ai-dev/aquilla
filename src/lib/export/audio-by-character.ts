@@ -22,12 +22,13 @@ import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { assignedCastVoiceId, resolveCastVoice } from "@/lib/audio/voices"
 import { isInternalIdName, stripInternalIds } from "./internal-id-names"
 import { defaultTrackTakeId } from "./audio-validation-scope"
-import { NO_CHARACTER, asHeardTracksFromCells, buildAsHeardList, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
+import { NO_CHARACTER, asHeardTracksFromCells, buildAsHeardList, type AsHeardArgs, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
 import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
 import { fileTitlePart } from "./as-heard/write"
-import type { ExportFormat } from "./as-heard/encode"
-import { TARGET_RATE } from "@/lib/audio/decode-mono"
+import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
+import type { AudioFileFormat } from "@/lib/export/audio-format/formats"
+import { effectiveAttachmentDurationMs } from "@/lib/timeline/lane-timing"
 
 export interface CharacterPreview {
   key: string
@@ -352,6 +353,9 @@ export interface ExportAudioArgs {
 
 export interface ExportAudioResult extends AsHeardReport {
   blob: Blob
+  /** AQU-2650: Full episode's one file, as the format names it
+   *  (`<file>_<lang>_full-episode.wav`, `.mp3`). */
+  fileName?: string
   /** Stems written. */
   characters: number
   /** Recordings the export held, written or not. */
@@ -382,22 +386,67 @@ export interface EpisodeExportEstimate {
   exportSec: number
 }
 
+/** AQU-2650: what the estimate is read from: the export's own arguments. */
+export type EpisodeEstimateArgs = Pick<
+  ExportAudioArgs,
+  "cells" | "settings" | "resolveName" | "timing" | "tracks" | "exportSlots" | "keepSilentLines" | "onlyApproved" | "approvalsNeeded" | "clockLengthSec" | "format"
+>
+
+/**
+ * AQU-2650 (Wendi, 2026-11-17): WHAT FULL EPISODE EXPORTS, the plan both the
+ * export and its estimate read. The voices only, as it was built for its
+ * partner: the main track and every added voice track, never a music or
+ * effects track (a layer). The as-heard Mix with those is By chapter's and
+ * Data egress's; the stems carry the layers too.
+ */
+function episodePlan(args: EpisodeEstimateArgs): AsHeardArgs {
+  const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
+  const voices = tracks.filter((tr) => !tr.layer && (!args.exportSlots || args.exportSlots.has(tr.slot))).map((tr) => tr.slot)
+  return {
+    cells: args.cells, timing: args.timing, tracks, exportSlots: new Set(voices), keepSilentLines: args.keepSilentLines,
+    characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+    onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded, clockLengthSec: args.clockLengthSec,
+  }
+}
+
+/** A take nobody has measured, given its line's length for the estimate
+ *  (the export decodes it to learn the real one). */
+function withStandInLengths(cells: readonly CellData[]): CellData[] {
+  return cells.map((cell) => {
+    const lineMs = cell.startTime != null && cell.endTime != null ? Math.round((cell.endTime - cell.startTime) * 1000) : 0
+    if (lineMs <= 0 || !cell.attachments) return cell
+    let attachments: CellData["attachments"] | null = null
+    for (const [id, att] of Object.entries(cell.attachments)) {
+      if (att?.type?.startsWith("audio") !== true || effectiveAttachmentDurationMs(att) != null) continue
+      attachments ??= { ...cell.attachments }
+      attachments[id] = { ...att, durationMs: (att.trimStartMs ?? 0) + lineMs }
+    }
+    return attachments ? { ...cell, attachments } : cell
+  })
+}
+
+/** How big a file of this length is, in the format asked for. */
+function fileBytes(format: AudioFileFormat, durationSec: number): number {
+  if (format.container === "wav") {
+    return 44 + Math.round(durationSec * format.sampleRate) * format.channels * (format.bitDepth / 8)
+  }
+  return Math.round((durationSec * format.bitrate) / 8)
+}
+
 /**
  * AQU-2650: what the full-episode export will write, before it is run, read
- * off the list of what plays when.
+ * off the same plan the export is written from: its takes, how long it runs
+ * (to the film's end when the file follows its source and the film's length
+ * is known), and its size in the format asked for.
  */
-export function estimateEpisodeExport(
-  cells: CellData[],
-  settings: ProjectTtsSettings | undefined,
-  resolveName?: ResolveCharacterName,
-): EpisodeExportEstimate {
-  const list = buildAsHeardList({ cells, timing: "source", tracks: asHeardTracksFromCells(cells), characterOf: asHeardCharacterOf(settings, resolveName) })
+export function estimateEpisodeExport(args: EpisodeEstimateArgs): EpisodeExportEstimate {
+  const list = buildAsHeardList(episodePlan({ ...args, cells: withStandInLengths(args.cells) }))
   const clips = list.clips.length
   const durationSec = clips === 0 ? 0 : list.totalSec
   return {
     clips,
     durationSec,
-    bytes: clips === 0 ? 0 : 44 + Math.round(durationSec * TARGET_RATE) * 2,
+    bytes: clips === 0 ? 0 : fileBytes(exportFormatOf(args.format), durationSec),
     exportSec: clips * EXPORT_SECONDS_PER_TAKE,
   }
 }
@@ -413,13 +462,10 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
   const title = fileStem ? fileTitlePart(fileStem) : ""
   const prefix = `${title ? `${title}_` : ""}${args.langCode}_`
   if (args.singleTrack) {
-    // AQU-2650: the whole episode as one Mix.
+    // AQU-2650: the whole episode as one file, the voices only.
     const mixed = await exportAsHeard(
       {
-        cells: args.cells, timing: args.timing, tracks,
-        exportSlots: args.exportSlots, keepSilentLines: args.keepSilentLines,
-        characterOf: asHeardCharacterOf(args.settings, args.resolveName),
-        onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded, clockLengthSec: args.clockLengthSec,
+        ...episodePlan({ ...args, tracks }),
         io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
         format: args.format, onProgress: args.onProgress,
       },
@@ -429,6 +475,7 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
     const entry = mixed.entries[0]
     return {
       blob: entry?.data ?? new Blob([]),
+      ...(entry ? { fileName: entry.name } : {}),
       characters: entry ? 1 : 0,
       clips: mixed.clips + report.untimed + report.notASection,
       skipped: mixed.skipped.length,

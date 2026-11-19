@@ -1571,8 +1571,17 @@ export function ExportDialog({
   }
 
   const episodeEstimate = useMemo(
-    () => estimateEpisodeExport(audioLineCells, ttsSettings, resolveCharacterName),
-    [audioLineCells, ttsSettings, resolveCharacterName],
+    // AQU-2650: read off the same plan the export is written from, with the
+    // same arguments (the voices only; the file's timing, the film's length,
+    // the approval rule).
+    () =>
+      open
+        ? estimateEpisodeExport({
+            cells: audioLineCells, settings: ttsSettings, resolveName: resolveCharacterName,
+            timing: exportTiming, tracks: exportTracks, clockLengthSec: exportClockSec, ...audioApproval,
+          })
+        : { clips: 0, durationSec: 0, bytes: 0, exportSec: 0 },
+    [open, audioLineCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks, exportClockSec, audioApproval.onlyApproved, audioApproval.approvalsNeeded],
   )
   /** "One file, about 52 minutes long (300 MB). Preparing it usually takes about 5 minutes." */
   const episodeEstimateText =
@@ -2009,7 +2018,10 @@ export function ExportDialog({
           return
         }
         const safe = buildExportStem(false) // AQU-437: user-chosen stem
-        downloadBlob(result.blob, episode ? `${safe}_full-episode.wav` : `${safe}_audio-by-character.zip`)
+        // AQU-2650: Full episode's one file keeps the extension its format
+        // gave it (.wav, or .mp3).
+        const episodeExt = result.fileName?.match(/\.[a-z0-9]+$/i)?.[0] ?? ".wav"
+        downloadBlob(result.blob, episode ? `${safe}_full-episode${episodeExt}` : `${safe}_audio-by-character.zip`)
         // Say what did NOT make it, in words. An unplaceable take is not a
         // failure to read the audio — it is a line with no place in the file,
         // and the fix is in the file rather than in the export.

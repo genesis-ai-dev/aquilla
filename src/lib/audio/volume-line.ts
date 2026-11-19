@@ -338,6 +338,18 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
 }
 
 /**
+ * Review S4: a line held inside a recording of `durationMs` (when known):
+ * the points past its end become one point at the end, at the level the line
+ * has there, so the server never refuses it for a hair of rounding.
+ */
+function heldToLength(points: readonly GainPoint[] | null | undefined, durationMs: number | null | undefined): readonly GainPoint[] | null | undefined {
+  if (!isLine(points) || durationMs == null || !(durationMs >= 0)) return points
+  if (points[points.length - 1].atMs <= durationMs) return points
+  const inside = points.filter((p) => p.atMs < durationMs)
+  return [...inside, { atMs: durationMs, db: toStored(lineDbAt(points, durationMs)) }]
+}
+
+/**
  * A take's level as it is written (`cell.audio.gain`). When it names a line:
  * the line normalized (empty = null, no line) and, with points, the flat
  * volume set to `storedFlatDb` over the take's kept part — what a copy of the
@@ -349,7 +361,7 @@ export function settledLevel<T extends { gainDb: number | null; gainPoints?: rea
   kept: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null },
 ): T & { gainPoints?: GainPoint[] | null } {
   if (level.gainPoints === undefined) return level as T & { gainPoints?: GainPoint[] | null }
-  const points = normalizeLine(level.gainPoints)
+  const points = normalizeLine(heldToLength(level.gainPoints, kept.durationMs))
   if (!points) return { ...level, gainPoints: null }
   const from = Math.max(0, kept.trimStartMs ?? 0)
   const end = kept.trimEndMs ?? kept.durationMs ?? null

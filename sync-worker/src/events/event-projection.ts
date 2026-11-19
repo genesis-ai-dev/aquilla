@@ -2442,8 +2442,9 @@ case 'cell.audio.attach': {
       // AQU-2668: and its volume LINE (events/volume-line.ts). Stated (a list,
       // or null/[] for none) it is written with the rest; ABSENT it is kept,
       // so an older client's volume or fade edit never wipes a line it can't
-      // see. A line past the end of the take's recording is refused whole: the
-      // statement changes nothing.
+      // see. Review S4: a line past the end of the take's recording is dropped
+      // ALONE (the stored line stays) — the volume and fades still land, so a
+      // bad line never wipes the take's other settings.
       const statesLine = Object.prototype.hasOwnProperty.call(p, 'gainPoints')
       const lineJson = statesLine ? storedLine(p.gainPoints, `cell.audio.gain event ${event.id}`) : null
       const endMs = lineEndMs(lineJson)
@@ -2451,22 +2452,23 @@ case 'cell.audio.attach': {
         db
           .prepare(
             `UPDATE cell_audio SET gain_db = ?, fade_in_ms = ?, fade_out_ms = ?,
-                    gain_points_json = CASE WHEN ? THEN ? ELSE gain_points_json END
-              WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
-                AND (?::double precision IS NULL OR duration_ms IS NULL OR ?::double precision <= duration_ms)`,
+                    gain_points_json = CASE
+                      WHEN ? AND (?::double precision IS NULL OR duration_ms IS NULL OR ?::double precision <= duration_ms)
+                      THEN ? ELSE gain_points_json END
+              WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
           )
           .bind(
             p.gainDb ?? null,
             p.fadeInMs ?? null,
             p.fadeOutMs ?? null,
             statesLine,
+            endMs,
+            endMs,
             lineJson,
             event.projectId,
             event.fileId,
             event.cellId,
             p.audioId,
-            endMs,
-            endMs,
           ),
       )
       return ['cell_audio']

@@ -734,6 +734,8 @@ export function mergeCellsWithAudio(
         ...(a.validators ? { validators: a.validators } : {}),
         // AQU-2296: WHEN each of them voted, for the date under each name.
         ...(a.validatorDecidedTs ? { validatorDecidedTs: a.validatorDecidedTs } : {}),
+        // AQU-2733: which vote is the automatic one, for the transcript check.
+        ...(a.autoValidators ? { autoValidators: a.autoValidators } : {}),
         ...(a.role ? { role: a.role } : {}),
         ...(a.recordedBy != null ? { recordedBy: a.recordedBy } : {}),
         // AQU-1767: which take a piece was cut from — the chips, the playback

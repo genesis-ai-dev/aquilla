@@ -1588,6 +1588,8 @@ export function AudioRecordingModal({
         recordedBy: username,
         validators: autoValidate ? [username] : [],
         validatorCount: autoValidate ? 1 : 0,
+        // AQU-2733: and that vote is the app's, not a verdict on the words.
+        ...(autoValidate ? { autoValidators: [username] } : {}),
       }, attachEventId)
       notifyAudioAttachmentsChanged(activeCell.fileId)
       // Decision 11: recording a take is one Undo step. Undo takes the take

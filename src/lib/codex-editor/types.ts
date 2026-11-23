@@ -144,6 +144,9 @@ export interface CodexCellAttachment {
    * same reason the two above are; absent draws the name with no date line.
    */
   validatorDecidedTs?: Record<string, number>;
+  /** AQU-2733: which of `validators` is the recorder's automatic vote from
+   *  when the take was made (see AudioAttachmentOut). */
+  autoValidators?: string[];
   role?: "dub" | "source";
   recordedBy?: string | null;
   /** AQU-1767: the take this one was cut from (its piece group's root). */

@@ -47,6 +47,9 @@ interface AudioRowRaw {
   /** AQU-2296: username → the server clock of that person's vote, as the
    *  route's `jsonb_object_agg(...)::text`. Absent on a hand-built row. */
   validator_decided_ts?: string | Record<string, unknown> | null
+  /** AQU-2733: which of `validators` is the recorder's automatic vote from
+   *  when the take was made. Absent on a hand-built row. */
+  auto_validators?: string[] | string | null
   /** AQU-1767: the take this row was cut from (its group's root), or null. */
   piece_of?: string | null
   /** 0186: what ASR heard, and the AI-cleanup provenance (JSON text). */
@@ -107,6 +110,12 @@ export interface AttachmentOut {
    */
   validatorDecidedTs: Record<string, number>
   /**
+   * AQU-2733: which of `validators` is the recorder's vote the app cast for
+   * them when the take was made, not one a person gave. Sent only when there
+   * is one. The transcript check leaves those out.
+   */
+  autoValidators?: string[]
+  /**
    * 'dub' — somebody's translation of this line. 'source' — the shared
    * programme audio an import attached, which sits SELECTED on every cell of a
    * media file and is therefore never counted, never validated, and never
@@ -166,6 +175,12 @@ function normalizeValidators(raw: unknown): string[] {
   // Usernames cannot contain a comma or a quote, so a plain split is enough;
   // the quotes Postgres adds around awkward values are stripped anyway.
   return inner.split(",").map((v) => v.trim().replace(/^"|"$/g, "")).filter(Boolean)
+}
+
+/** AQU-2733: present only when somebody's vote is the automatic one. */
+function autoValidatorsOf(raw: unknown): { autoValidators?: string[] } {
+  const names = normalizeValidators(raw)
+  return names.length > 0 ? { autoValidators: names } : {}
 }
 
 /**
@@ -263,6 +278,7 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       validatorCount: Number(r.validator_count ?? 0) || 0,
       validators: normalizeValidators(r.validators),
       validatorDecidedTs: normalizeValidatorStamps(r.validator_decided_ts),
+      ...autoValidatorsOf(r.auto_validators),
       role: r.role === "source" ? "source" : "dub",
       recordedBy: r.created_by ?? null,
       pieceOf: r.piece_of ?? null,

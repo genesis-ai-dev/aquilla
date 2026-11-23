@@ -48,12 +48,23 @@ export function looseWords(text: string): string[] {
 }
 
 /** Has a person approved this take? A split take counts when every piece is
- *  approved. The app's own meaning of approved: a validation vote on the take
- *  (AQU-490), which is always a person's. */
+ *  approved. The app's own meaning of approved — a validation vote on the
+ *  take (AQU-490) — minus the one vote the app casts by itself: the
+ *  recorder's, the moment a take is made (AQU-2733). Counting that one would
+ *  silence the check on nearly every recording, and the check is there to
+ *  catch a misread verse. The recorder clicking approve on their own take
+ *  later does count. */
 export function takeApproved(
-  takes: ReadonlyArray<{ validators?: readonly string[] | null; validatorCount?: number | null } | null | undefined>,
+  takes: ReadonlyArray<{
+    validators?: readonly string[] | null
+    validatorCount?: number | null
+    autoValidators?: readonly string[] | null
+  } | null | undefined>,
 ): boolean {
-  return takes.length > 0 && takes.every((t) => (t?.validators?.length ?? 0) > 0 || (t?.validatorCount ?? 0) > 0)
+  return takes.length > 0 && takes.every((t) => {
+    const auto = t?.autoValidators ?? []
+    return (t?.validators ?? []).some((name) => !auto.includes(name)) || (t?.validatorCount ?? 0) > auto.length
+  })
 }
 
 /** Does this verdict ask for a look — the amber label, the row's dot and the

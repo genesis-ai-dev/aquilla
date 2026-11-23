@@ -38,6 +38,10 @@ import {
   visibleLanesForRead,
 } from "./lane-read-wall"
 
+/** AQU-2733: how close (the recorder's own clock) a vote must follow its
+ *  take's attach to be the automatic one. The real gap is milliseconds. */
+export const AUTO_VOTE_WINDOW_MS = 5000
+
 const PATH_RE = /^\/api\/v1\/projects\/([^/]+)\/files\/([^/]+)\/audio-attachments$/
 
 
@@ -104,6 +108,18 @@ export async function handleCellAudioReadRequest(
                    WHERE project_id = a.project_id AND role = 'target' AND legacy_tag = ''))`,
   })
 
+  // AQU-2733: `auto_validators` — the recorder's vote the app cast for them
+  // the moment the take was made (AudioRecordingModal, AQU-490's fresh-take
+  // rule), told apart from one they clicked: the event that cast the vote
+  // standing in the row (its server_ts IS the row's decided_ts) was sent by
+  // the take's recorder within seconds of the take's own attach, both stamps
+  // from that one device's clock, so it holds offline too. The automatic vote
+  // follows the attach by milliseconds; a deliberate one needs the take
+  // un-approved first, which deletes the row, so the vote standing after it
+  // is the later click. Works for every take ever recorded, with no marker
+  // on the wire and no migration. A person's approval beats the transcript
+  // check; this one is the machine's, so it does not.
+  //
   // AQU-490: the votes come back in the SAME statement, aggregated in a
   // lateral rather than joined. A plain join to cell_audio_validators would
   // return one row per (take, validator) and every take with two validators
@@ -124,11 +140,20 @@ export async function handleCellAudioReadRequest(
             a.created_ts, a.validator_count, a.role, a.created_by, a.piece_of,
             a.asr_text, a.asr_model, a.transcript_ai,
             COALESCE(v.names, ARRAY[]::text[]) AS validators,
-            v.decided_ts AS validator_decided_ts
+            v.decided_ts AS validator_decided_ts,
+            COALESCE(v.auto_names, ARRAY[]::text[]) AS auto_validators
        FROM cell_audio a
        LEFT JOIN LATERAL (
          SELECT ARRAY_AGG(cav.username ORDER BY cav.decided_ts DESC) AS names,
-                jsonb_object_agg(cav.username, cav.decided_ts)::text AS decided_ts
+                jsonb_object_agg(cav.username, cav.decided_ts)::text AS decided_ts,
+                ARRAY_AGG(cav.username) FILTER (WHERE cav.username = a.created_by AND EXISTS (
+                  SELECT 1 FROM events e
+                   WHERE e.project_id = cav.project_id AND e.file_id = cav.file_id
+                     AND e.cell_id = cav.cell_id AND e.kind = 'cell.audio.validate'
+                     AND e.author = cav.username AND e.server_ts = cav.decided_ts
+                     AND e.payload::jsonb->>'audioId' = cav.audio_id
+                     AND ABS(e.client_ts - a.created_ts) <= ${AUTO_VOTE_WINDOW_MS}
+                )) AS auto_names
            FROM cell_audio_validators cav
           WHERE cav.project_id = a.project_id AND cav.file_id = a.file_id
             AND cav.cell_id = a.cell_id AND cav.audio_id = a.audio_id

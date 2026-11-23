@@ -78,6 +78,12 @@ export interface AudioAttachmentOut {
    */
   validatorDecidedTs?: Record<string, number>
   /**
+   * AQU-2733: which of `validators` is the recorder's vote the app cast for
+   * them when the take was made — not a person's verdict, so the transcript
+   * check does not count it. Absent: none (or a worker that predates it).
+   */
+  autoValidators?: string[]
+  /**
    * 'dub' is somebody's translation of this line. 'source' is the shared
    * programme audio an import attached — it sits SELECTED in the recording
    * slot on every cell of a media file, so "selected" alone can never mean "a

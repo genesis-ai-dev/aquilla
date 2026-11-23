@@ -576,6 +576,8 @@ export function applyRowOverlays(
         // "Audio validated by". Left off this list, the names arrived and the
         // dates did not: the silent drop described above, one more time.
         ...(attachment.validatorDecidedTs ? { validatorDecidedTs: attachment.validatorDecidedTs } : {}),
+        // AQU-2733: which vote is the automatic one, for the transcript check.
+        ...(attachment.autoValidators ? { autoValidators: attachment.autoValidators } : {}),
         ...(attachment.role ? { role: attachment.role } : {}),
         ...(attachment.recordedBy != null ? { recordedBy: attachment.recordedBy } : {}),
         // AQU-1767: see mergeCellsWithAudio — the same list, the same rule.

@@ -117,6 +117,7 @@ export function attachmentOutFrom(audioId: string, att: CodexCellAttachment, slo
     ...(att.validatorCount != null ? { validatorCount: att.validatorCount } : {}),
     ...(att.validators ? { validators: att.validators } : {}),
     ...(att.validatorDecidedTs ? { validatorDecidedTs: att.validatorDecidedTs } : {}),
+    ...(att.autoValidators ? { autoValidators: att.autoValidators } : {}),
     ...(att.role ? { role: att.role } : {}),
     ...(att.recordedBy != null ? { recordedBy: att.recordedBy } : {}),
     ...(att.pieceOf ? { pieceOf: att.pieceOf } : {}),

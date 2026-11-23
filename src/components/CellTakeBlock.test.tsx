@@ -8,7 +8,7 @@
 // file — which is worse than the empty tab this fixes.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, act, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { expectClickNote } from "@/test-utils/tooltip"
@@ -623,6 +623,29 @@ describe("the take that plays", () => {
     draw({ owner, timings: words("the translated lime") })
     expect(screen.queryByTestId("cell-take-verdict")).toBeNull()
     expect(screen.queryByText(/word differs/i)).toBeNull()
+  })
+
+  // AQU-2733: but the vote the app casts for a fresh recording is not a
+  // person's verdict — the check stays on until somebody gives one.
+  it("still says words differ when the only vote is the recorder's automatic one", () => {
+    const owner = cueOwner()
+    const id = owner.selectedAudioId!
+    const takes = owner.attachments as unknown as Record<string, Record<string, unknown>>
+    const base = takes[id]
+    const drawWith = (vote: Record<string, unknown>) => {
+      takes[id] = { ...base, ...vote }
+      draw({ owner, timings: words("the translated lime") })
+    }
+    drawWith({ validators: ["u"], validatorCount: 1, autoValidators: ["u"] })
+    expect(screen.getByTestId("cell-take-verdict")).toHaveTextContent(/word differs/i)
+    cleanup()
+    // The recorder approving it on purpose clears it…
+    drawWith({ validators: ["u"], validatorCount: 1 })
+    expect(screen.queryByTestId("cell-take-verdict")).toBeNull()
+    cleanup()
+    // …and un-approving brings it back.
+    drawWith({ validators: [], validatorCount: 0 })
+    expect(screen.getByTestId("cell-take-verdict")).toHaveTextContent(/word differs/i)
   })
 
   it("names who recorded it, and when the text has moved on since", () => {

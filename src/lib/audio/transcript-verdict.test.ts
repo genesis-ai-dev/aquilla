@@ -97,4 +97,16 @@ describe("transcriptVerdict — people over the machine", () => {
     expect(takeApproved([])).toBe(false)
     expect(takeApproved([{ validators: ["ana"] }, { validators: [] }])).toBe(false)
   })
+
+  // AQU-2733: the vote a fresh recording gets from the app is not a person's.
+  it("does not count the recorder's automatic vote, but does count one they give", () => {
+    const auto = { validators: ["sam"], validatorCount: 1, autoValidators: ["sam"] }
+    expect(takeApproved([auto])).toBe(false)
+    // The recorder approving on purpose (the read no longer names it automatic).
+    expect(takeApproved([{ validators: ["sam"], validatorCount: 1 }])).toBe(true)
+    // Somebody else's vote beside the automatic one.
+    expect(takeApproved([{ validators: ["ana", "sam"], validatorCount: 2, autoValidators: ["sam"] }])).toBe(true)
+    // A split take: every piece, and an automatic vote is no vote.
+    expect(takeApproved([{ validators: ["ana"] }, auto])).toBe(false)
+  })
 })

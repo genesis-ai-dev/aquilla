@@ -499,6 +499,87 @@ describe('the audio-attachments read carries votes', () => {
 })
 
 // ---------------------------------------------------------------------------
+// AQU-2733: the recorder's automatic vote, told apart from a clicked one.
+//
+// A fresh take gets its recorder's vote the moment it is made (AQU-490). That
+// vote is the app's, not a verdict on the words, so the transcript check must
+// not count it. The read names it in `autoValidators`, worked out from the
+// logged event that cast the standing vote: the recorder's own, sent within
+// seconds of the take's attach on their own clock.
+// ---------------------------------------------------------------------------
+
+describe('the read names the recorder\'s automatic vote (AQU-2733)', () => {
+  const read = async (db: AquillaDb) => {
+    const token = await makeTestToken(SECRET, { projectId: P, fileId: F })
+    const res = (await handleCellAudioReadRequest(
+      new Request(`https://w/api/v1/projects/${P}/files/${F}/audio-attachments`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET },
+    ))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      cells: Record<string, { attachments: Record<string, { validators: string[]; autoValidators?: string[] }> }>
+    }
+    return body.cells[C].attachments.a1
+  }
+
+  /** Log the event as the server would, then project it. */
+  async function logged<K extends EventKind>(db: AquillaDb, kind: K, payload: unknown, over: Partial<PersistedEvent>) {
+    const e = makeEvent(kind, payload, over)
+    await db
+      .prepare(
+        `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq)
+         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+      )
+      .bind(e.id, e.projectId, e.fileId, e.cellId, e.kind, e.author, JSON.stringify(e.payload), e.clientTs, e.serverTs, e.serverSeq)
+      .run()
+    await project(db, kind, payload, over)
+  }
+
+  /** ana records a1 at 1 000 on her clock, and the app votes for her 40 ms later. */
+  async function recorded(db: AquillaDb) {
+    await logged(db, 'cell.audio.attach', { audioId: 'a1', url: 'frontier-audio://a1', slot: 'recording' },
+      { author: 'ana', id: 'e-attach', clientTs: 1_000, serverTs: 5_000, serverSeq: 1 })
+    await logged(db, 'cell.audio.validate', { audioId: 'a1' },
+      { author: 'ana', id: 'e-auto', clientTs: 1_040, serverTs: 5_001, serverSeq: 2 })
+  }
+
+  it('names the vote cast as the take was made', async () => {
+    const { db, close } = await makeTestDb()
+    await recorded(db)
+    const take = await read(db)
+    expect(take.validators).toEqual(['ana'])
+    expect(take.autoValidators).toEqual(['ana'])
+    await close()
+  })
+
+  it('counts the recorder\'s own approval once they give it themselves', async () => {
+    const { db, close } = await makeTestDb()
+    await recorded(db)
+    await logged(db, 'cell.audio.unvalidate', { audioId: 'a1' },
+      { author: 'ana', id: 'e-un', clientTs: 90_000, serverTs: 95_000, serverSeq: 3 })
+    await logged(db, 'cell.audio.validate', { audioId: 'a1' },
+      { author: 'ana', id: 'e-click', clientTs: 91_000, serverTs: 96_000, serverSeq: 4 })
+    const take = await read(db)
+    expect(take.validators).toEqual(['ana'])
+    expect(take.autoValidators).toBeUndefined()
+    await close()
+  })
+
+  it('never names anyone else\'s vote, however soon it came', async () => {
+    const { db, close } = await makeTestDb()
+    await recorded(db)
+    await logged(db, 'cell.audio.validate', { audioId: 'a1' },
+      { author: 'bo', id: 'e-bo', clientTs: 1_050, serverTs: 5_002, serverSeq: 3 })
+    const take = await read(db)
+    expect(take.validators).toEqual(['bo', 'ana'])
+    expect(take.autoValidators).toEqual(['ana'])
+    await close()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // The validators array, as it actually arrives.
 //
 // ARRAY_AGG comes back as a real array through some drivers and as Postgres's

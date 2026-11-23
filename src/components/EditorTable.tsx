@@ -178,6 +178,7 @@ import { CellDetailDialog } from "./CellDetailDialog"
 import { CellMetadataTab, hasCellMetadata } from "./CellMetadataTab"
 import { displayFieldLabel, displayFieldValue, useCellDisplayFields } from "@/lib/store/cell-display-fields"
 import { activeWordRange, findActiveTimingIndex } from "@/lib/audio/timings"
+import { takeApproved, transcriptVerdict, verdictNeedsAttention } from "@/lib/audio/transcript-verdict"
 import { isWordSeekClick, timingFromClick } from "@/lib/audio/seek-word-click"
 import { KaraokeReadText } from "./KaraokeReadText"
 import { resolveCurrentCellIndex } from "@/lib/editor/current-index"
@@ -8547,20 +8548,22 @@ function EditorRow({
     setExpansionTab("backtranslation")
     setExpanded(true)
   }, [])
-  const transcriptText = useMemo(() => {
-    if (!cellAudioTimings || cellAudioTimings.length === 0) return ""
-    return cellAudioTimings.map((t) => t.word).join(" ")
-  }, [cellAudioTimings])
-  const transcriptMatchesCellText = useMemo(() => {
-    if (!hasAudio || !transcriptText) return true
-    const norm = (s: string) =>
-      s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").trim().replace(/\s+/g, " ")
-    return norm(transcriptText) === norm(visibleTranslated)
-  }, [hasAudio, transcriptText, visibleTranslated])
-  const transcriptNeedsAttention =
-    hasAudio &&
-    Boolean(cellAudioTimings && cellAudioTimings.length > 0) &&
-    !transcriptMatchesCellText
+  // AQU-2733: the same verdict the take's own label reads (accents and
+  // apostrophes aside, and silent once a person approved the take), so the
+  // row's dot, the tab's dot and the label can never disagree.
+  const selectedTakeAttachment = cell.selectedAudioId ? cell.attachments?.[cell.selectedAudioId] : undefined
+  const transcriptNeedsAttention = useMemo(
+    () =>
+      hasAudio &&
+      verdictNeedsAttention(
+        transcriptVerdict({
+          timings: cellAudioTimings,
+          cellText: visibleTranslated ?? "",
+          approved: takeApproved([selectedTakeAttachment]),
+        }),
+      ),
+    [hasAudio, cellAudioTimings, visibleTranslated, selectedTakeAttachment],
+  )
   const chevronAttentionDot: "red" | "amber" | "emerald" | "primary" | null =
     cellInfractions.length > 0
       ? hasMajorInfraction

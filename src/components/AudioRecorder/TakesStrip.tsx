@@ -40,7 +40,7 @@ import { originalRecordingId, pieceNames, splitTakeName, takeBaseLabel, takeRows
 import { pieceGroupOf } from "@/lib/sync/cell-audio-read-types"
 import { useRecordingTextDrift } from "@/hooks/useRecordingTextDrift"
 import type { RecordingTextDrift } from "@/lib/audio/text-drift"
-import { transcriptVerdict } from "@/lib/audio/transcript-verdict"
+import { takeApproved, transcriptVerdict } from "@/lib/audio/transcript-verdict"
 import { takeTrackVars } from "@/lib/timeline/take-colors"
 import { formatTakeSeconds, takePlayedMs } from "@/lib/audio/take-length"
 import { TakeRowWave } from "@/components/audio/TakeRowWave"
@@ -836,6 +836,7 @@ export function TakesStrip({
             ? transcriptVerdict({
                 timings: pieces.map((p) => timingsFor?.(p.audioId)).find((tm) => tm && tm.length > 0) ?? timingsFor?.(att.audioId),
                 cellText,
+                approved: takeApproved(pieces.length > 0 ? pieces : [att]),
               })
             : null
           const isPlaying = rowKey === playingId

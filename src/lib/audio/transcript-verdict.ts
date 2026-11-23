@@ -11,6 +11,9 @@ export type TranscriptVerdict =
   | { kind: "match" }
   /** They differ, by this many words: added, dropped or changed. */
   | { kind: "differs"; words: number }
+  /** They differ, and a person approved the take anyway: their verdict beats
+   *  the machine's (Sam, 2026-11-23, AQU-2733), so nothing is flagged. */
+  | { kind: "approved"; words: number }
   /** Transcribed against text that has since been shortened — the same
    *  words up to the cut, its word positions running past the text's end —
    *  so it needs transcribing again. */
@@ -21,11 +24,42 @@ export type TranscriptVerdict =
    *  heard line that performs one part of a line split across several. */
   | { kind: "unchecked" }
 
-/** Lower-case words with punctuation dropped — the transcript card's
- *  long-standing "loosely equal" rule, as a word list. */
+// Letters NFD does not split into a base and a mark.
+const UNSPLIT_LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", ħ: "h", ı: "i", ŧ: "t" }
+// Apostrophe-like letters (ʼ ʻ ʹ ʾ ʿ) are letters to Unicode, so the
+// punctuation rule alone kept them.
+const APOSTROPHE_LETTERS = /[\u02B9-\u02BF]/g
+
+/** Lower-case words with punctuation, accents and apostrophes dropped — the
+ *  transcript card's long-standing "loosely equal" rule, as a word list.
+ *  Accents too (AQU-2733): a transcriber writing "kerana" for "kěrana" heard
+ *  the word right. */
 export function looseWords(text: string): string[] {
-  const norm = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").trim().replace(/\s+/g, " ")
+  const norm = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[øłđħıŧ]/g, (c) => UNSPLIT_LETTERS[c] ?? c)
+    .replace(APOSTROPHE_LETTERS, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .trim()
+    .replace(/\s+/g, " ")
   return norm ? norm.split(" ") : []
+}
+
+/** Has a person approved this take? A split take counts when every piece is
+ *  approved. The app's own meaning of approved: a validation vote on the take
+ *  (AQU-490), which is always a person's. */
+export function takeApproved(
+  takes: ReadonlyArray<{ validators?: readonly string[] | null; validatorCount?: number | null } | null | undefined>,
+): boolean {
+  return takes.length > 0 && takes.every((t) => (t?.validators?.length ?? 0) > 0 || (t?.validatorCount ?? 0) > 0)
+}
+
+/** Does this verdict ask for a look — the amber label, the row's dot and the
+ *  Recording tab's dot all read this, so they can never disagree. */
+export function verdictNeedsAttention(verdict: TranscriptVerdict): boolean {
+  return verdict.kind === "differs" || verdict.kind === "stale"
 }
 
 /** Words to add, drop or change to turn one list into the other. */
@@ -45,6 +79,7 @@ export function transcriptVerdict({
   timings,
   cellText,
   alignedToCellText,
+  approved = false,
 }: {
   timings: ReadonlyArray<{ word: string; end: number }> | null | undefined
   /** The words the take should say, or null when nothing can say that
@@ -53,6 +88,9 @@ export function transcriptVerdict({
   /** Whether the timings' offsets point into the cell text (the heard words
    *  matched its word count). Worked out from the two when not given. */
   alignedToCellText?: boolean
+  /** A person approved the take (`takeApproved`): words that differ are
+   *  not flagged. Un-approving brings the flag back. */
+  approved?: boolean
 }): TranscriptVerdict {
   if (!timings || timings.length === 0) return { kind: "none" }
   if (cellText == null) return { kind: "unchecked" }
@@ -68,5 +106,6 @@ export function transcriptVerdict({
   // that is a wording difference, not a reason to transcribe again.
   const aligned = alignedToCellText ?? tokenizeWords(cellText).length === timings.length
   const lostTheTail = aligned && timings[timings.length - 1].end > cellText.length && transcript.startsWith(cellText)
-  return lostTheTail ? { kind: "stale" } : { kind: "differs", words }
+  if (lostTheTail) return { kind: "stale" }
+  return approved ? { kind: "approved", words } : { kind: "differs", words }
 }

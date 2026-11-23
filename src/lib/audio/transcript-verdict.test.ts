@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { looseWords, transcriptVerdict, wordDifferences } from "./transcript-verdict"
+import { looseWords, takeApproved, transcriptVerdict, verdictNeedsAttention, wordDifferences } from "./transcript-verdict"
 
 // Word timings as the transcriber stores them: `end` is a char offset into the
 // cell text when the heard words line up with it.
@@ -65,5 +65,36 @@ describe("transcriptVerdict — nothing to compare with", () => {
   })
   it("still says an untranscribed take is not transcribed", () => {
     expect(transcriptVerdict({ timings: [], cellText: null })).toEqual({ kind: "none" })
+  })
+})
+
+// AQU-2733 (Sam, 2026-11-23): a transcript in another spelling of the same
+// words is not a difference, and a person's approval beats the machine's.
+describe("transcriptVerdict — people over the machine", () => {
+  it("ignores accents and apostrophes", () => {
+    expect(looseWords("Kěrana dǐa ka'tu")).toEqual(["kerana", "dia", "katu"])
+    expect(looseWords("Ørsted Łódź řeka")).toEqual(["orsted", "lodz", "reka"])
+    expect(looseWords("Hawaiʻi kaʼu")).toEqual(["hawaii", "kau"])
+    const timings = [{ word: "kerana", end: 6 }, { word: "dia", end: 10 }, { word: "katu", end: 15 }]
+    expect(transcriptVerdict({ timings, cellText: "Kěrana dìa ka’tu", alignedToCellText: false })).toEqual({ kind: "match" })
+  })
+
+  it("does not flag an approved take whose words differ", () => {
+    const timings = [{ word: "one", end: 3 }, { word: "two", end: 7 }]
+    const differs = transcriptVerdict({ timings, cellText: "one three", alignedToCellText: false })
+    expect(differs).toEqual({ kind: "differs", words: 1 })
+    expect(verdictNeedsAttention(differs)).toBe(true)
+    const approved = transcriptVerdict({ timings, cellText: "one three", alignedToCellText: false, approved: true })
+    expect(approved).toEqual({ kind: "approved", words: 1 })
+    expect(verdictNeedsAttention(approved)).toBe(false)
+  })
+
+  it("counts a take approved when a person voted for it, and every piece of a split one", () => {
+    expect(takeApproved([{ validators: ["ana"] }])).toBe(true)
+    expect(takeApproved([{ validatorCount: 1 }])).toBe(true)
+    expect(takeApproved([{ validators: [] }])).toBe(false)
+    expect(takeApproved([undefined])).toBe(false)
+    expect(takeApproved([])).toBe(false)
+    expect(takeApproved([{ validators: ["ana"] }, { validators: [] }])).toBe(false)
   })
 })

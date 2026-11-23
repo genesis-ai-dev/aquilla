@@ -575,6 +575,18 @@ describe("the take that plays", () => {
     expect(screen.getByText(/sounds a little different/i)).toBeInTheDocument()
   })
 
+  // AQU-2733 (Sam, 2026-11-23): a person's approval beats the machine's.
+  it("does not say words differ once a person approved the take", () => {
+    const owner = cueOwner()
+    const id = owner.selectedAudioId!
+    ;(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id] = {
+      ...(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id], validators: ["ana"], validatorCount: 1,
+    }
+    draw({ owner, timings: words("the translated lime") })
+    expect(screen.queryByTestId("cell-take-verdict")).toBeNull()
+    expect(screen.queryByText(/word differs/i)).toBeNull()
+  })
+
   it("names who recorded it, and when the text has moved on since", () => {
     draw({
       provenance: {

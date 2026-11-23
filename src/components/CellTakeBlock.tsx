@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { NoteOnClick } from "@/components/ui/info-note"
 import { TakeTextVerdict } from "./audio/TakeTextVerdict"
-import { transcriptVerdict } from "@/lib/audio/transcript-verdict"
+import { takeApproved, transcriptVerdict } from "@/lib/audio/transcript-verdict"
 import type { RecordingTextDrift } from "@/lib/audio/text-drift"
 import { TakeWaveform } from "./audio/TakeWaveform"
 import { TakeTimeReadout } from "./audio/TakeTimeReadout"
@@ -484,7 +484,11 @@ function CellTakeBlockView({
   // The words heard against the words written. A source section speaks the
   // SOURCE language, so comparing it with the target text says nothing; its
   // transcript card shows as it always has.
-  const verdict = transcriptVerdict({ timings: timings as never, cellText })
+  const verdict = transcriptVerdict({
+    timings: timings as never,
+    cellText,
+    approved: takeApproved(split ?? [attachment]),
+  })
   const showVerdict = !isSection && !readOnlyTranscript
   const showTranscript = Boolean(timings && timings.length > 0) && (isSection || verdict.kind !== "match")
   const label = isSection

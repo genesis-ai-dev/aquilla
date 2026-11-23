@@ -2639,6 +2639,11 @@ export const editor = defineNamespace({
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
+    // AQU-2736: a person's work stays on screen and is named as theirs.
+    "editor.bt.glossStaleWarning": "Corrected for an earlier version of the translation",
+    "editor.bt.correctedHeading": "Back-translation (by a translator)",
+    "editor.bt.correctedDescriptor": "Written or corrected by a translator. Automatic updates leave it alone.",
+    "editor.bt.confirmReplaceCorrected": "A translator wrote this back-translation. Replace it with a new AI back-translation?",
     "editor.bt.glossEditHint":
       "Your correction replaces the gloss for everyone on this project, and " +
       "teaches these word choices to the glosses of other cells. Clear the box " +
@@ -10483,6 +10488,27 @@ export const editor = defineNamespace({
           "shown is a human correction rather than the computed gloss. A reader " +
           "who cannot tell the two apart cannot weigh either.",
         maxLength: 26,
+      },
+      "editor.bt.glossStaleWarning": {
+        description:
+          "AQU-2736. Amber note above a translator's correction of the statistical gloss when the " +
+          "translation has changed since the correction was written. The correction is still shown.",
+      },
+      "editor.bt.correctedHeading": {
+        description:
+          "AQU-2736. Heading of the back-translation section, in place of 'AI back-translation', once " +
+          "a translator has written or corrected the back-translation by hand.",
+        maxLength: 40,
+      },
+      "editor.bt.correctedDescriptor": {
+        description:
+          "AQU-2736. One line under the 'Back-translation (by a translator)' heading. Says a person " +
+          "wrote it and that automatic back-translation runs do not replace it.",
+      },
+      "editor.bt.confirmReplaceCorrected": {
+        description:
+          "AQU-2736. Browser confirm when someone presses Refresh or Regenerate on a back-translation " +
+          "a translator wrote by hand. OK replaces it with a new AI back-translation; Cancel keeps it.",
       },
       "editor.bt.glossEditHint": {
         description:

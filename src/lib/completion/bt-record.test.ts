@@ -3,6 +3,7 @@ import {
   backtranslationsReadQuery,
   isBacktranslationStale,
   overlayBacktranslation,
+  replacesHandCorrectedReading,
   readingsDisagree,
   sameTargetText,
   selectBtFewShotExamples,
@@ -243,5 +244,18 @@ describe("localStorage round-trip", () => {
 
     setClientLocalStorageOwner("alice")
     expect(readLocalBacktranslation("p", "c1")?.btText).toBe("alice reading")
+  })
+})
+
+// AQU-2736: Refresh and Regenerate ask before replacing a person's reading.
+describe("replacesHandCorrectedReading", () => {
+  const hand = { backtranslation: "house of him", backtranslationPolished: false }
+  it("is true only for Refresh or Regenerate over a hand-corrected reading", () => {
+    expect(replacesHandCorrectedReading(hand, "refresh")).toBe(true)
+    expect(replacesHandCorrectedReading(hand, "regenerate")).toBe(true)
+    expect(replacesHandCorrectedReading(hand, "read-back")).toBe(false)
+    expect(replacesHandCorrectedReading(hand, "live")).toBe(false)
+    expect(replacesHandCorrectedReading({ ...hand, backtranslationPolished: true }, "refresh")).toBe(false)
+    expect(replacesHandCorrectedReading({ backtranslation: " ", backtranslationPolished: false }, "refresh")).toBe(false)
   })
 })

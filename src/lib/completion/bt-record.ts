@@ -70,6 +70,20 @@ export function readingsDisagree(aiReading: string, statisticalGloss: string): b
   return a !== b
 }
 
+/**
+ * AQU-2736: would this action replace a reading a person wrote? Refresh and
+ * Regenerate ask first when it would; nothing else replaces one (live runs
+ * skip it, see live-bt.ts).
+ */
+export function replacesHandCorrectedReading(
+  cell: { backtranslation?: string; backtranslationPolished?: boolean },
+  source: BacktranslationActionSource,
+): boolean {
+  return (source === "refresh" || source === "regenerate")
+    && Boolean(cell.backtranslation?.trim())
+    && cell.backtranslationPolished === false
+}
+
 export function isBacktranslationStale(args: {
   record: BacktranslationRecord | undefined
   committedTranslated: string

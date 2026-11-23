@@ -8533,10 +8533,11 @@ export function ProjectWorkspace() {
   /**
    * The statistical gloss the BT tab shows for a cell.
    *
-   * Two sources, in order: a contributor's saved correction when one still
-   * describes the text on screen (AQU-1408 §1), otherwise the corpus-derived
-   * gloss computed here on demand. `corrected` says which, because the reader
-   * is being asked to trust one of them.
+   * Two sources, in order: a contributor's saved correction (AQU-1408 §1) —
+   * marked `stale` once it no longer describes the text on screen (AQU-2736),
+   * never dropped — otherwise the corpus-derived gloss computed here on
+   * demand. `corrected` says which, because the reader is being asked to
+   * trust one of them.
    */
   const getStatisticalBt = useCallback((translatedText: string, cellId: string): GlossReading => {
     if (!translatedText.trim()) return { text: "", corrected: false }

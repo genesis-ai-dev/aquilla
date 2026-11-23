@@ -126,6 +126,7 @@ import { needsLiveBacktranslation } from "@/lib/completion/live-bt"
 import { useCellMorph } from "@/hooks/useCellMorph"
 import {
   overlayBacktranslation,
+  sameTargetText,
   type BacktranslationActionSource,
   type BacktranslationRecord,
 } from "@/lib/completion/bt-record"
@@ -8542,7 +8543,8 @@ function EditorRow({
 
   // ── Compute attention signals for chevron + tab dots ──────────────────────
   const isBtStale = Boolean(
-    cell.backtranslation && cell.backtranslationForText !== visibleTranslated,
+    // Whitespace aside (AQU-2736), the same rule as the tab's own note.
+    cell.backtranslation && !sameTargetText(cell.backtranslationForText ?? "", visibleTranslated),
   )
   const openBacktranslationDetails = useCallback(() => {
     setExpansionTab("backtranslation")
@@ -10632,6 +10634,7 @@ function EditorRow({
                   backtranslationError={backtranslationError}
                   statisticalGloss={glossReading.text}
                   glossCorrected={glossReading.corrected}
+                  glossStale={glossReading.stale === true}
                   alignmentOpen={btAlignmentOpen}
                   onAlignmentOpenChange={setBtAlignmentOpen}
                   alignmentModel={alignmentModelForExpansion}

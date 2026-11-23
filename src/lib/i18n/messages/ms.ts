@@ -6004,7 +6004,6 @@ export const ms: Catalog = {
   "workspace.transcribeBadge.failed": "Transkripsi gagal",
   "workspace.transcribeBadge.doneTooltip": "Ditranskrip {words} dalam {secs}s",
   "workspace.transcriptPreview.transcribeAgain": "Transkrip lagi",
-  "workspace.transcriptPreview.useWhatWasHeard": "Gunakan apa yang didengar",
   "workspace.transcriptPreview.useAsText": "Gunakan sebagai teks",
   "workspace.errorBoundary.reload": "Muat ulang",
   "workspace.updateNotice.reloading": "Mengemas kini {app}…",

@@ -7517,7 +7517,6 @@ export const bn: Catalog = {
   "workspace.transcribeBadge.failed": "প্রতিলিপি হয়নি",
   "workspace.transcribeBadge.doneTooltip": "{secs}সে-এ {words}টির প্রতিলিপি",
   "workspace.transcriptPreview.transcribeAgain": "আবার প্রতিলিপি করুন",
-  "workspace.transcriptPreview.useWhatWasHeard": "যা শোনা গেছে তা ব্যবহার করুন",
   "workspace.transcriptPreview.useAsText": "লেখা হিসেবে ব্যবহার করুন",
   "workspace.errorBoundary.reload": "আবার লোড করুন",
   "workspace.updateNotice.reloading": "{app} হালনাগাদ হচ্ছে…",

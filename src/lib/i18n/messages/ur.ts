@@ -7490,7 +7490,6 @@ export const ur: Catalog = {
   "workspace.transcribeBadge.failed": "نقل نویسی ناکام",
   "workspace.transcribeBadge.doneTooltip": "{secs} سیکنڈ میں {words} نقل ہوئے",
   "workspace.transcriptPreview.transcribeAgain": "دوبارہ نقل کریں",
-  "workspace.transcriptPreview.useWhatWasHeard": "جو سنا گیا وہ استعمال کریں",
   "workspace.transcriptPreview.useAsText": "متن کے طور پر استعمال کریں",
   "workspace.errorBoundary.reload": "دوبارہ لوڈ",
   "workspace.updateNotice.reloading": "{app} اپ ڈیٹ ہو رہا ہے…",

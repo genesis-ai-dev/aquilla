@@ -6117,7 +6117,6 @@ export const id: Catalog = {
   "workspace.transcribeBadge.failed": "Transkripsi gagal",
   "workspace.transcribeBadge.doneTooltip": "Mentranskripsi {words} dalam {secs} dtk",
   "workspace.transcriptPreview.transcribeAgain": "Transkripsi lagi",
-  "workspace.transcriptPreview.useWhatWasHeard": "Pakai apa yang terdengar",
   "workspace.transcriptPreview.useAsText": "Jadikan sebagai teksnya",
   "workspace.errorBoundary.reload": "Muat ulang",
   "workspace.updateNotice.reloading": "Memperbarui {app}…",

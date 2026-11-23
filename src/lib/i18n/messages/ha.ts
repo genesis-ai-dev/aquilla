@@ -7501,7 +7501,6 @@ export const ha: Catalog = {
   "workspace.transcribeBadge.failed": "Rubuta sauti ya gaza",
   "workspace.transcribeBadge.doneTooltip": "An rubuta sautin kalmomi {words} a cikin {secs}s",
   "workspace.transcriptPreview.transcribeAgain": "Ku sake rubuta sauti",
-  "workspace.transcriptPreview.useWhatWasHeard": "Ku yi amfani da abin da aka ji",
   "workspace.transcriptPreview.useAsText": "Ku yi amfani da shi a matsayin rubutu",
   "workspace.errorBoundary.reload": "Ku sake loda",
   "workspace.updateNotice.reloading": "Ana sabunta {app}…",

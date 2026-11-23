@@ -843,9 +843,9 @@ export const audio = defineNamespace({
     "audio.consent.whisper.short":
       "After you save a recording, this device transcribes it automatically. The spoken words then light up in the cell as the recording plays. Recordings never leave this device.",
     "audio.consent.whisper.learnMore":
-      "A transcript preview under the cell shows whether the recording matches your text, sounds a " +
-      "little different (you can adopt what was heard), or that you edited after " +
-      "recording.\n\n{modifier}+click a word in the cell itself — not the transcript preview — to " +
+      "A transcript preview under the cell shows whether the recording matches your text, differs " +
+      "from it (on a line with no text yet, you can use the transcript as the text), or that you " +
+      "edited after recording.\n\n{modifier}+click a word in the cell itself — not the transcript preview — to " +
       "jump playback there. A plain click in the cell still places the cursor.\n\nManage or remove " +
       "this model later in Preferences → On-device AI models.",
     "audio.consent.mms.short":

@@ -79,6 +79,24 @@ export function isHumanCorrected(row: TranscriptRow, learned: readonly Correctio
   return !sameWriting(row.transcript, applyCorrections(row.heard, learned))
 }
 
+/**
+ * AQU-2733: did a person edit this take's transcript? The same test as a row's
+ * (`isHumanCorrected`), for a surface holding one take rather than a row —
+ * "Transcribe again" asks before it replaces that person's work.
+ */
+export function takeTranscriptHumanCorrected(
+  attachment: { asrText?: string | null; transcriptAi?: unknown } | null | undefined,
+  timings: ReadonlyArray<{ word: string }> | null | undefined,
+  learned: readonly CorrectionRule[],
+): boolean {
+  if (!attachment) return false
+  const transcript = (timings ?? []).map((t) => t.word).join(" ").trim()
+  return isHumanCorrected(
+    { heard: attachment.asrText?.trim() || null, transcript, aiCleaned: Boolean(attachment.transcriptAi) } as TranscriptRow,
+    learned,
+  )
+}
+
 const wordSet = (s: string): Set<string> => new Set(loose(s).split(" ").filter(Boolean))
 
 /**

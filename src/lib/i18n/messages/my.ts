@@ -6026,7 +6026,6 @@ export const my: Catalog = {
   "workspace.transcribeBadge.failed": "အရည်လျှော့ခြင်း ပျက်ကွက်သည်",
   "workspace.transcribeBadge.doneTooltip": "အုပ်စုလူမှုအုပ်စု {words} အုပ်စုလူမှုအုပ်စု {secs}s",
   "workspace.transcriptPreview.transcribeAgain": "ထပ်မံ အရည်လျှော့ပါ",
-  "workspace.transcriptPreview.useWhatWasHeard": "နားထောင်သည့် အရာ အသုံးပြုပါ",
   "workspace.transcriptPreview.useAsText": "စာသားအဖြစ် အသုံးပြုပါ",
   "workspace.errorBoundary.reload": "ပြန်စတင်ဆွဲယူ",
   "workspace.updateNotice.reloading": "{app} ကို အပ်ဒိတ်လုပ်နေသည်…",

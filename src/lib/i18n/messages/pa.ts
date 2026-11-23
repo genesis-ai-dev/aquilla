@@ -7497,7 +7497,6 @@ export const pa: Catalog = {
   "workspace.transcribeBadge.failed": "ਲਿਪੀਅੰਤਰ ਅਸਫ਼ਲ",
   "workspace.transcribeBadge.doneTooltip": "{secs} ਸਕਿੰਟ ਵਿੱਚ {words} ਲਿਪੀਅੰਤਰ",
   "workspace.transcriptPreview.transcribeAgain": "ਮੁੜ ਲਿਪੀਅੰਤਰ",
-  "workspace.transcriptPreview.useWhatWasHeard": "ਜੋ ਸੁਣਿਆ ਉਹ ਵਰਤੋ",
   "workspace.transcriptPreview.useAsText": "ਲਿਖਤ ਵਜੋਂ ਵਰਤੋ",
   "workspace.errorBoundary.reload": "ਮੁੜ ਲੋਡ",
   "workspace.updateNotice.reloading": "{app} ਅੱਪਡੇਟ ਹੋ ਰਿਹਾ ਹੈ…",

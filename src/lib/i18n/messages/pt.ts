@@ -7202,7 +7202,6 @@ export const pt: Catalog = {
   "workspace.transcribeBadge.failed": "Falha na transcrição",
   "workspace.transcribeBadge.doneTooltip": "Transcrição de {words} em {secs}s",
   "workspace.transcriptPreview.transcribeAgain": "Transcrever de novo",
-  "workspace.transcriptPreview.useWhatWasHeard": "Usar o que foi ouvido",
   "workspace.transcriptPreview.useAsText": "Usar como o texto",
   "workspace.errorBoundary.reload": "Recarregar",
   "workspace.updateNotice.reloading": "Atualizando {app}…",

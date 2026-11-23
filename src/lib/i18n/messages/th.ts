@@ -6031,7 +6031,6 @@ export const th: Catalog = {
   "workspace.transcribeBadge.failed": "การแปลงเสียงเป็นข้อความล้มเหลว",
   "workspace.transcribeBadge.doneTooltip": "ถอดความ {words} ใน {secs}s",
   "workspace.transcriptPreview.transcribeAgain": "แปลงเสียงเป็นข้อความอีกครั้ง",
-  "workspace.transcriptPreview.useWhatWasHeard": "ใช้สิ่งที่ได้ยิน",
   "workspace.transcriptPreview.useAsText": "ใช้เป็นข้อความ",
   "workspace.errorBoundary.reload": "รีโหลด",
   "workspace.updateNotice.reloading": "กำลังอัปเดต {app}…",

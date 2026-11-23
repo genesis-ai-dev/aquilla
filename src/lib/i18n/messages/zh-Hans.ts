@@ -6047,7 +6047,6 @@ export const zh_Hans: Catalog = {
   "workspace.transcribeBadge.failed": "转录失败",
   "workspace.transcribeBadge.doneTooltip": "已在 {secs} 秒内转录出 {words}",
   "workspace.transcriptPreview.transcribeAgain": "重新转录",
-  "workspace.transcriptPreview.useWhatWasHeard": "采用听到的内容",
   "workspace.transcriptPreview.useAsText": "作为文字内容",
   "workspace.errorBoundary.reload": "重新加载",
   "workspace.updateNotice.reloading": "正在更新 {app}…",

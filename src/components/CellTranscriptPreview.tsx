@@ -1,8 +1,13 @@
 // Shows what the recording sounds like for this cell — the transcript is the
 // hero, not the controls. Three calm states: a quiet "matches" reassurance, a
-// neutral "sounds a little different" with a one-tap way to adopt what was
-// heard, and an amber "you edited after recording" nudge. No tool names, no
-// word-count chips, no jargon: just the spoken words and one obvious next step.
+// neutral "doesn't match" that says plainly this is the app's automatic
+// transcript, and an amber "you edited after recording" nudge. No tool names,
+// no word-count chips, no jargon: just the spoken words and one obvious next
+// step.
+//
+// AQU-2733 (Sam, 2026-11-23): the machine never replaces a person's text in
+// one click. The transcript is offered as the text only on a line that has
+// none yet.
 
 import { forwardRef, useMemo, useState } from "react"
 import { AudioLines, AlertTriangle, RefreshCw, CornerDownLeft, Check, Pencil } from "lucide-react"
@@ -26,7 +31,7 @@ interface Props {
   editable: boolean
   onRetranscribe?: () => void
   /** Commit the transcript as the cell's target text. Receives the plain
-   *  transcript string. Surfaced when the transcript differs from the cell. */
+   *  transcript string. Offered only while the cell has no text (AQU-2733). */
   onUseAsCellText?: (transcript: string) => void
   /** Persist a corrected transcript (Whisper mistakes) without re-running ASR. */
   onCorrectTranscript?: (transcript: string) => void
@@ -93,12 +98,12 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
   }[state]
 
   const headline = state === "stale"
-    ? "You changed the text after recording"
+    ? t("workspace.transcriptPreview.headingStale")
     : state === "match"
-      ? "Your recording matches your text"
+      ? t("workspace.transcriptPreview.headingMatch")
       : cellHasText
-        ? "Your recording sounds a little different"
-        : "Here's what your recording says"
+        ? t("workspace.transcriptPreview.headingDiffers")
+        : t("workspace.transcriptPreview.headingNoText")
 
   return (
     <div
@@ -210,15 +215,13 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
               <RefreshCw /> {t("workspace.transcriptPreview.transcribeAgain")}
             </Button>
           )}
-          {state === "differs" && onUseAsCellText && (
+          {state === "differs" && !cellHasText && onUseAsCellText && (
             <Button
               size="xs"
               variant="outline"
               onClick={() => onUseAsCellText(transcript)}
             >
-              <CornerDownLeft /> {cellHasText
-                ? t("workspace.transcriptPreview.useWhatWasHeard")
-                : t("workspace.transcriptPreview.useAsText")}
+              <CornerDownLeft /> {t("workspace.transcriptPreview.useAsText")}
             </Button>
           )}
           {state === "differs" && onRetranscribe && (

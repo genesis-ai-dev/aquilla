@@ -7502,7 +7502,6 @@ export const am: Catalog = {
   "workspace.transcribeBadge.failed": "ግልባጭ አልተሳካም",
   "workspace.transcribeBadge.doneTooltip": "በ{secs}s ውስጥ {words} ተገልብጧል",
   "workspace.transcriptPreview.transcribeAgain": "እንደገና ይገልብጡ",
-  "workspace.transcriptPreview.useWhatWasHeard": "የተሰማውን ይጠቀሙ",
   "workspace.transcriptPreview.useAsText": "እንደ ጽሑፍ ይጠቀሙ",
   "workspace.errorBoundary.reload": "እንደገና ይጫኑ",
   "workspace.updateNotice.reloading": "{app}ን በማዘመን ላይ…",

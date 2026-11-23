@@ -572,7 +572,45 @@ describe("the take that plays", () => {
   it("says how many words differ and shows what was heard", () => {
     draw({ timings: words("the translated lime") })
     expect(screen.getByTestId("cell-take-verdict")).toHaveTextContent("1 word differs")
-    expect(screen.getByText(/sounds a little different/i)).toBeInTheDocument()
+    expect(screen.getByText("The automatic transcript doesn't match the text")).toBeInTheDocument()
+  })
+
+  // AQU-2733 (Sam, 2026-11-23): a person's edit beats the machine's.
+  describe("Transcribe again", () => {
+    const withHeard = (asrText: string) => {
+      const owner = cueOwner()
+      const id = owner.selectedAudioId!
+      ;(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id] = {
+        ...(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id], asrText,
+      }
+      return owner
+    }
+
+    it("asks before replacing a transcript a person edited, and keeps it on Cancel", async () => {
+      const confirm = vi.fn(() => false)
+      window.confirm = confirm
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated mine") })
+      fireEvent.click(screen.getByRole("button", { name: /transcribe again/i }))
+      expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/edited by hand/))
+      await act(async () => {})
+      expect(transcribeCalls).toHaveLength(0)
+    })
+
+    it("replaces the edited transcript once the person says OK", async () => {
+      window.confirm = vi.fn(() => true)
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated mine") })
+      fireEvent.click(screen.getByRole("button", { name: /transcribe again/i }))
+      await waitFor(() => expect(transcribeCalls).toHaveLength(1))
+    })
+
+    it("re-runs an unedited transcript without asking", async () => {
+      const confirm = vi.fn(() => false)
+      window.confirm = confirm
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated lime") })
+      fireEvent.click(screen.getByRole("button", { name: /transcribe again/i }))
+      await waitFor(() => expect(transcribeCalls).toHaveLength(1))
+      expect(confirm).not.toHaveBeenCalled()
+    })
   })
 
   // AQU-2733 (Sam, 2026-11-23): a person's approval beats the machine's.

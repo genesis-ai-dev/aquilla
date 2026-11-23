@@ -6038,7 +6038,6 @@ export const ar: Catalog = {
   "workspace.transcribeBadge.failed": "فشل تحويل الصوت",
   "workspace.transcribeBadge.doneTooltip": "تم نسخ {words} في {secs}s",
   "workspace.transcriptPreview.transcribeAgain": "تحويل الصوت مجدداً",
-  "workspace.transcriptPreview.useWhatWasHeard": "استخدم ما تم سماعه",
   "workspace.transcriptPreview.useAsText": "استخدم كنص",
   "workspace.errorBoundary.reload": "إعادة تحميل",
   "workspace.updateNotice.reloading": "جارٍ تحديث {app}…",

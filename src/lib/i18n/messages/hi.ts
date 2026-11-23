@@ -7232,7 +7232,6 @@ export const hi: Catalog = {
   "workspace.transcribeBadge.failed": "लिप्यंतरण विफल",
   "workspace.transcribeBadge.doneTooltip": "{secs} सेकंड में {words} का लिप्यंतरण",
   "workspace.transcriptPreview.transcribeAgain": "फिर लिप्यंतरण",
-  "workspace.transcriptPreview.useWhatWasHeard": "जो सुना गया वह उपयोग करें",
   "workspace.transcriptPreview.useAsText": "पाठ के रूप में उपयोग करें",
   "workspace.errorBoundary.reload": "फिर लोड करें",
   "workspace.updateNotice.reloading": "{app} अपडेट हो रहा है…",

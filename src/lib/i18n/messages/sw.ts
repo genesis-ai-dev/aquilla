@@ -7504,7 +7504,6 @@ export const sw: Catalog = {
   "workspace.transcribeBadge.failed": "Unukuzi umeshindwa",
   "workspace.transcribeBadge.doneTooltip": "Imenukuliwa {words} katika sekunde {secs}",
   "workspace.transcriptPreview.transcribeAgain": "Andika matamshi tena",
-  "workspace.transcriptPreview.useWhatWasHeard": "Tumia yaliyosikika",
   "workspace.transcriptPreview.useAsText": "Tumia kama maandishi",
   "workspace.errorBoundary.reload": "Pakia upya",
   "workspace.updateNotice.reloading": "Inasasisha {app}…",

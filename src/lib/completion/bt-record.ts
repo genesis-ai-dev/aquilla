@@ -96,11 +96,33 @@ export function toolBacktranslationRun(args: {
   cell: { backtranslation?: string; backtranslationPolished?: boolean }
   record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
 }): "read-back" | "regenerate" | "skip" {
+  if (holdsTranslatorReading(args)) return "skip"
+  return args.record ? "regenerate" : "read-back"
+}
+
+/**
+ * AQU-2736 review: what a tool's `backtranslation.save` does for one line. A
+ * tool is not a translator: what it saves is stored as machine text
+ * (`polished: true`, headed as the AI's), and it never replaces a reading a
+ * translator wrote or corrected by hand — that is skipped, as a run is.
+ */
+export function toolBacktranslationSave(args: {
+  cell: { backtranslation?: string; backtranslationPolished?: boolean }
+  record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
+}): { polished: true } | "skip" {
+  return holdsTranslatorReading(args) ? "skip" : { polished: true }
+}
+
+/** The line's reading is a translator's. The cached record is newer than the
+ *  cell view when both exist. */
+function holdsTranslatorReading(args: {
+  cell: { backtranslation?: string; backtranslationPolished?: boolean }
+  record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
+}): boolean {
   const reading = args.record
     ? { backtranslation: args.record.btText, backtranslationPolished: args.record.polished }
     : args.cell
-  if (replacesHandCorrectedReading(reading, "regenerate")) return "skip"
-  return args.record ? "regenerate" : "read-back"
+  return replacesHandCorrectedReading(reading, "regenerate")
 }
 
 export function isBacktranslationStale(args: {

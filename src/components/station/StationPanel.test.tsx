@@ -81,6 +81,21 @@ describe("the Station", () => {
     expect(screen.getByTestId("station-status").textContent).toContain("Approved")
   })
 
+  // AQU-2733 review 5: the app's automatic vote on your own fresh take is not
+  // your verdict, so the Station still offers Approve, worded to approve it
+  // yourself, and the status does not read "Approved".
+  it("a take whose only vote by you is automatic still offers Approve, to approve it yourself", () => {
+    const take = makeTake({ validators: ["ana"], validatorCount: 1, autoValidators: ["ana"] } as never)
+    const host = makeHost(take, { voteState: () => ({ canVote: true, voted: false, auto: true }) })
+    render(<StationHeader host={host} take={take} target={{ fileId: "f1", cellId: "c331", audioId: "t2.webm" }} />)
+    expect(screen.getByTestId("station-status").textContent).not.toContain("✓")
+    expect(screen.getByTestId("station-status").textContent).toContain("Approved automatically")
+    expect(screen.getByTestId("station-approve").textContent).toBe("Approve it yourself")
+    fireEvent.click(screen.getByTestId("station-approve"))
+    expect(host.vote).toHaveBeenCalledWith("c331", "t2.webm", true)
+    expect(approvalState(take.att, 1)).toEqual({ approved: false, count: 0 })
+  })
+
   it("Undo is greyed with nothing of this recording's to undo", () => {
     const take = makeTake()
     render(<StationHeader host={makeHost(take)} take={take} target={{ fileId: "f1", cellId: "c331", audioId: "t2.webm" }} />)

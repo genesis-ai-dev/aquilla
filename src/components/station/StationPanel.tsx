@@ -143,9 +143,12 @@ export function StationMessage({ text, onClose }: { text: string; onClose(): voi
   )
 }
 
-/** Has this take, or its version chain, been approved enough? (items 5, 6) */
+/** Has this take, or its version chain, been approved enough? (items 5, 6)
+ *  The app's own automatic vote on a fresh take is not a person's verdict
+ *  (AQU-2733), so it is not counted. */
 export function approvalState(att: StationTake["att"], needed: number): { approved: boolean; count: number } {
-  const count = Math.max(att.validatorCount ?? 0, att.validators?.length ?? 0)
+  const auto = att.autoValidators?.length ?? 0
+  const count = Math.max(0, Math.max(att.validatorCount ?? 0, att.validators?.length ?? 0) - auto)
   return { approved: count >= Math.max(1, needed), count }
 }
 
@@ -600,7 +603,9 @@ export function StationHeader({
   const vote = host.voteState(cellId, audioId)
   const statusText = approved
     ? `✓ ${t("editor.station.approved")}`
-    : STATION_PICKS.showApprovalCount && host.approvalsNeeded > 1 && count > 0
+    : vote.auto && count === 0 && !unsaved
+      ? `◷ ${t("editor.station.approvedAuto")}`
+      : STATION_PICKS.showApprovalCount && host.approvalsNeeded > 1 && count > 0
       ? `◷ ${t("editor.station.waitingCount", { done: count, need: host.approvalsNeeded })}`
       : `◷ ${t("editor.station.waiting")}`
 
@@ -701,7 +706,7 @@ export function StationHeader({
                 className="text-[12.5px] font-medium"
               >
                 <Check className="size-[13px]" />
-                {t("editor.station.approve")}
+                {t(vote.auto ? "editor.station.approveAuto" : "editor.station.approve")}
               </Button>
             </AppTooltip>
           ) : null}

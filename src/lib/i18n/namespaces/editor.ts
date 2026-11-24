@@ -1450,6 +1450,8 @@ export const editor = defineNamespace({
     "editor.station.approved": "Approved",
     "editor.station.version": "Version {n}",
     "editor.station.approve": "Approve",
+    "editor.station.approveAuto": "Approve it yourself",
+    "editor.station.approvedAuto": "Approved automatically",
     "editor.station.approveTip": "Approve the clip on {line} (A)",
     "editor.station.approveTakeTip": "Approve the take (A)",
     "editor.station.undoTip": "Undo your last change to this recording",
@@ -3384,6 +3386,17 @@ export const editor = defineNamespace({
       },
       "editor.station.approve": {
         description: "Button in the Station's heading that approves the open recording.",
+      },
+      "editor.station.approveAuto": {
+        description:
+          "The Station's Approve button when the only approval you have on the recording is the one the " +
+          "app gave automatically when you recorded it: pressing it makes the approval your own.",
+        maxLength: 24,
+      },
+      "editor.station.approvedAuto": {
+        description:
+          "A recording's state in the Station's heading when the only approval on it is the one the app gave " +
+          "automatically to the person who recorded it; it still waits for a person's approval. Follows a clock sign.",
       },
       "editor.station.approveTip": {
         description: "Tooltip of the Station's Approve button; A is its keyboard shortcut.",
@@ -8279,6 +8292,12 @@ export const editor = defineNamespace({
           "right-clicking: cuts the take in two where the playhead (the timeline's position " +
           "line) crosses it. Greyed out when the playhead is not on this take.",
         maxLength: 32,
+      },
+      "editor.timeline.takeMenuApproveAuto": {
+        description:
+          "Item in a take's right-click menu when the only approval you have on the take is the one the app " +
+          "gave automatically when you recorded it: choosing it makes the approval your own (it does not remove it).",
+        maxLength: 60,
       },
       "editor.timeline.takeMenuDeletePiece": {
         description:

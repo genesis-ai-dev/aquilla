@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { CellData } from "@/hooks/useCells"
 import type { CellStore } from "@/hooks/useActiveCellStore"
-import type { BacktranslationActionSource, BacktranslationRecord } from "@/lib/completion/bt-record"
+import { toolBacktranslationRun, type BacktranslationActionSource, type BacktranslationRecord } from "@/lib/completion/bt-record"
 import type { RuleInfraction, TranslationRule } from "@/lib/parsers/types"
 import type { Concept, TermMatchingSettings } from "@/lib/terminology/types"
 import type { ProjectPresenceStore, TargetPresenceSelection } from "@/lib/sync/presence-store"
@@ -389,8 +389,11 @@ export function useExtensionEditorServices(args: ExtensionEditorServicesArgs): T
     },
     backtranslate: async (cellId: string) => {
       const cell = cellOf(cellId)
-      const hasReading = argsRef.current.backtranslationCache?.has(cellId)
-      await argsRef.current.runBacktranslation(cell, hasReading ? "regenerate" : "read-back")
+      // AQU-2736: a translator's hand-corrected reading is never replaced by
+      // a tool; the call reports it skipped (false) and leaves it as it is.
+      const run = toolBacktranslationRun({ cell, record: argsRef.current.backtranslationCache?.get(cellId) })
+      if (run === "skip") return false
+      await argsRef.current.runBacktranslation(cell, run)
       return true
     },
     saveBacktranslation: (cellId: string, text: string) => {

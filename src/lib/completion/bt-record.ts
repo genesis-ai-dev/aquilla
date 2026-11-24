@@ -84,6 +84,25 @@ export function replacesHandCorrectedReading(
     && cell.backtranslationPolished === false
 }
 
+/**
+ * AQU-2736: what a tool's back-translation run (the extension bridge's
+ * `backtranslation.run`) does for one line. A reading a translator wrote or
+ * corrected by hand is never replaced by a tool: there is no one to ask, so it
+ * is skipped. Otherwise: regenerate a reading the editor holds, read back a
+ * line with none. The cached record is newer than the cell view when both
+ * exist.
+ */
+export function toolBacktranslationRun(args: {
+  cell: { backtranslation?: string; backtranslationPolished?: boolean }
+  record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
+}): "read-back" | "regenerate" | "skip" {
+  const reading = args.record
+    ? { backtranslation: args.record.btText, backtranslationPolished: args.record.polished }
+    : args.cell
+  if (replacesHandCorrectedReading(reading, "regenerate")) return "skip"
+  return args.record ? "regenerate" : "read-back"
+}
+
 export function isBacktranslationStale(args: {
   record: BacktranslationRecord | undefined
   committedTranslated: string

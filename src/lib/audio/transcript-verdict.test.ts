@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { looseWords, selectedTakeCheck, takeApproved, transcriptVerdict, verdictNeedsAttention, wordDifferences } from "./transcript-verdict"
+import { looseWords, selectedTakeCheck, takeApproved, transcriptVerdict, transcriptWordDifferences, verdictNeedsAttention, wordDifferences } from "./transcript-verdict"
 
 // Word timings as the transcriber stores them: `end` is a char offset into the
 // cell text when the heard words line up with it.
@@ -158,57 +158,53 @@ describe("selectedTakeCheck — a split take is checked whole", () => {
   })
 })
 
-// AQU-2733: an accent on a Latin, Greek or Cyrillic letter is dropped; a
-// vowel sign in an abugida (Devanagari, Thai…) is a different word, so it is
-// kept.
-describe("looseWords — accents only where they are accents", () => {
-  it("drops accents on Latin, Greek and Cyrillic letters", () => {
-    expect(looseWords("jawá")).toEqual(looseWords("jawa"))
-    expect(looseWords("oře")).toEqual(looseWords("ore"))
-    expect(looseWords("λόγος")).toEqual(looseWords("λογος"))
-    expect(looseWords("йо́д")).toEqual(looseWords("йод"))
+// AQU-2733 review 5: one rule instead of a list of scripts — marks count
+// only when the transcript writes them. A transcript with any combining mark
+// is compared with marks kept on both sides; a transcript with none at all is
+// compared with every mark dropped from both.
+describe("transcriptWordDifferences — marks count only when the transcript writes them", () => {
+  const diff = transcriptWordDifferences
+  const verdict = (heard: string, written: string) => transcriptVerdict({
+    timings: heard.split(" ").map((word, i) => ({ word, end: i })),
+    cellText: written,
+    alignedToCellText: false,
   })
 
-  it("keeps Devanagari vowel signs: कम is not काम", () => {
-    expect(looseWords("कम")).not.toEqual(looseWords("काम"))
-    expect(wordDifferences(looseWords("कम"), looseWords("काम"))).toBe(1)
+  it("Patani accents against a mark-less transcript are equal", () => {
+    expect(diff("jawa", "jawá")).toBe(0)
+    expect(diff("ore", "oře")).toBe(0)
+    expect(verdict("jawa ore", "jawá oře")).toEqual({ kind: "match" })
   })
 
-  it("keeps Thai vowel and tone marks", () => {
-    expect(looseWords("กิน")).toEqual(["กิน"])
-    expect(looseWords("ไม่")).toEqual(["ไม่"])
-    expect(looseWords("มา")).not.toEqual(looseWords("ม้า"))
-  })
-})
-
-// AQU-2733 review: every combining mark is dropped (as before AQU-2733)
-// except on the letters of scripts whose vowel signs are part of the spelling
-// (the Brahmic and Southeast Asian abugidas). Arabic harakat, Hebrew niqqud
-// and Syriac vowel points are optional pointing: a pointed verse read back
-// unpointed is the same words.
-describe("looseWords — pointing is not spelling", () => {
-  it("Arabic with harakat equals Arabic without", () => {
-    expect(looseWords("فِي البَدْءِ كَانَ الكَلِمَةُ")).toEqual(looseWords("في البدء كان الكلمة"))
-    expect(transcriptVerdict({
-      timings: "في البدء كان الكلمة".split(" ").map((word, i) => ({ word, end: i })),
-      cellText: "فِي البَدْءِ كَانَ الكَلِمَةُ",
-      alignedToCellText: false,
-    })).toEqual({ kind: "match" })
+  it("pointed Arabic, Hebrew and Syriac against an unpointed transcript are equal", () => {
+    expect(verdict("في البدء كان الكلمة", "فِي البَدْءِ كَانَ الكَلِمَةُ")).toEqual({ kind: "match" })
+    expect(diff("בראשית ברא", "בְּרֵאשִׁית בָּרָא")).toBe(0)
+    expect(diff("ܒܪܫܝܬ ܐܝܬܘܗܝ ܗܘܐ", "ܒܪܹܫܝܬ݂ ܐܝܬ݂ܘܗܝ ܗܘܵܐ")).toBe(0)
   })
 
-  it("Hebrew with niqqud equals Hebrew without", () => {
-    expect(looseWords("בְּרֵאשִׁית בָּרָא")).toEqual(looseWords("בראשית ברא"))
+  it("Hindi कम against a transcript that says काम differs: the transcript writes marks", () => {
+    expect(diff("काम", "कम")).toBe(1)
+    expect(verdict("काम", "कम")).toEqual({ kind: "differs", words: 1 })
   })
 
-  it("Syriac with vowel points equals Syriac without", () => {
-    expect(looseWords("ܒܪܹܫܝܬ݂ ܐܝܬ݂ܘܗܝ ܗܘܵܐ")).toEqual(looseWords("ܒܪܫܝܬ ܐܝܬܘܗܝ ܗܘܐ"))
+  it("Thai with its marks written keeps them, so a real difference still differs", () => {
+    expect(diff("ไม่ ม้า", "ไม่ มา")).toBe(1)
+    expect(diff("ไม่ ม้า", "ไม่ ม้า")).toBe(0)
   })
 
-  it("still keeps abugida vowel signs (Devanagari, Bengali, Tamil, Myanmar, Khmer)", () => {
-    expect(looseWords("कम")).not.toEqual(looseWords("काम"))
-    expect(looseWords("কম")).not.toEqual(looseWords("কাম"))
-    expect(looseWords("கல")).not.toEqual(looseWords("காலை"))
-    expect(looseWords("မ")).not.toEqual(looseWords("မာ"))
-    expect(looseWords("ក")).not.toEqual(looseWords("កា"))
+  it("Vietnamese tones count when the transcript writes tones", () => {
+    expect(diff("mà", "má")).toBe(1)
+    expect(diff("má", "má")).toBe(0)
+    // NFC and NFD spellings of the same word are the same word.
+    expect(diff("ma\u0301", "má")).toBe(0)
+  })
+
+  it("a Vietnamese verse with tones against a transcript with no marks at all is compared without marks", () => {
+    expect(diff("trong luc ban dau co ngoi loi", "Trong lúc ban đầu có Ngôi Lời")).toBe(0)
+  })
+
+  it("case, punctuation and apostrophes are still dropped either way", () => {
+    expect(diff("Hawaii, kau!", "Hawaiʻi kaʼu")).toBe(0)
+    expect(diff("Má, mà!", "má mà")).toBe(0)
   })
 })

@@ -31,47 +31,35 @@ const UNSPLIT_LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", ħ:
 // punctuation rule alone kept them.
 const APOSTROPHE_LETTERS = /[\u02B9-\u02BF]/g
 
-// Scripts whose vowel signs are part of the spelling: the Brahmic and
-// Southeast Asian abugidas (and Thaana, whose vowels are all marks). A mark on
-// one of their letters is a different word — कम and काम are two words — so it
-// is kept. Every other combining mark is dropped, as before AQU-2733: Latin,
-// Greek and Cyrillic accents, and the optional pointing of Arabic (harakat),
-// Hebrew (niqqud) and Syriac, which a verse can be written with or without.
-const SPELLED_WITH_MARKS = [
-  "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala",
-  "Thai", "Lao", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Sundanese", "Tai_Tham", "Tai_Viet",
-  "Tai_Le", "New_Tai_Lue", "Batak", "Buginese", "Makasar", "Lepcha", "Limbu", "Chakma", "Cham", "Kayah_Li",
-  "Rejang", "Saurashtra", "Syloti_Nagri", "Tagalog", "Hanunoo", "Buhid", "Tagbanwa", "Thaana", "Meetei_Mayek",
-  "Ahom", "Brahmi", "Kaithi", "Sharada", "Takri", "Grantha", "Tirhuta", "Newa", "Modi", "Siddham", "Dogra",
-  "Khojki", "Khudawadi", "Mahajani", "Bhaiksuki", "Soyombo", "Zanabazar_Square", "Masaram_Gondi",
-  "Gunjala_Gondi", "Dives_Akuru", "Nandinagari", "Kawi",
-]
-// An older browser that does not know a newer script's name would throw on
-// the whole class, so each name is tried on its own and the unknown ones left
-// out (iPads on old Safari).
-const KEEPS_MARKS = new RegExp(`^[${SPELLED_WITH_MARKS.map((s) => `\\p{Script=${s}}`).filter((cls) => {
-  try { new RegExp(cls, "u"); return true } catch { return false }
-}).join("")}]$`, "u")
-// A letter (or nothing) and the combining marks after it.
-const MARKS = /(\p{L}?)(\p{M}+)/gu
+const COMBINING_MARK = /\p{M}/u
 
-/** Lower-case words with punctuation, accents and apostrophes dropped — the
- *  transcript card's long-standing "loosely equal" rule, as a word list.
- *  Accents too (AQU-2733): a transcriber writing "kerana" for "kěrana" heard
- *  the word right. Vowel pointing too (Arabic, Hebrew, Syriac). Only the
- *  abugidas, whose vowel signs spell the word, keep their marks. */
-export function looseWords(text: string): string[] {
-  const norm = text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(MARKS, (_, letter: string, marks: string) => (letter && KEEPS_MARKS.test(letter) ? letter + marks : letter))
-    .replace(/[øłđħıŧ]/g, (c) => UNSPLIT_LETTERS[c] ?? c)
+/** Lower-case words with punctuation and apostrophes dropped — the transcript
+ *  card's long-standing "loosely equal" rule, as a word list. With
+ *  `keepMarks` false (the default) every combining mark goes too, and the
+ *  letters NFD does not split (ø, ł, đ…) lose theirs. */
+export function looseWords(text: string, { keepMarks = false }: { keepMarks?: boolean } = {}): string[] {
+  let norm = text.toLowerCase().normalize("NFD")
+  if (!keepMarks) norm = norm.replace(/\p{M}+/gu, "").replace(/[øłđħıŧ]/g, (c) => UNSPLIT_LETTERS[c] ?? c)
+  norm = norm
     .replace(APOSTROPHE_LETTERS, "")
     .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
     .normalize("NFC")
     .trim()
     .replace(/\s+/g, " ")
   return norm ? norm.split(" ") : []
+}
+
+/** How many words the heard text (the transcript) and the written text
+ *  differ by. One rule for every script (AQU-2733): marks count only when the
+ *  transcript writes them. A transcript with any combining mark — Hindi's
+ *  vowel signs, Thai's tones, Vietnamese tones — is compared with marks kept
+ *  on both sides, so कम and काम differ. A transcript with no marks at all is
+ *  compared with every mark dropped from both: "jawa" heard for "jawá", an
+ *  unpointed Arabic, Hebrew or Syriac transcript of a pointed verse. Every
+ *  verdict (label, row dot, tab dot, the card) comes through here. */
+export function transcriptWordDifferences(heard: string, written: string): number {
+  const keepMarks = COMBINING_MARK.test(heard.normalize("NFD"))
+  return wordDifferences(looseWords(heard, { keepMarks }), looseWords(written, { keepMarks }))
 }
 
 /** Has a person approved this take? A split take counts when every piece is
@@ -162,7 +150,7 @@ export function transcriptVerdict({
   // the text that was missing.
   if (looseWords(cellText).length === 0) return { kind: "noText" }
   const transcript = timings.map((t) => t.word).join(" ")
-  const words = wordDifferences(looseWords(transcript), looseWords(cellText))
+  const words = transcriptWordDifferences(transcript, cellText)
   if (words === 0) return { kind: "match" }
   // "Stale" only when the cell lost the tail of the text these offsets were
   // aligned to: a shortened cell, the same words up to the cut (AQU-1211). A

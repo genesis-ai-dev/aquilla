@@ -19,6 +19,8 @@ import { makeAudioSyncTokenFetcher } from "@/lib/audio/sync-token-fetcher"
 import {
   SETTLED_GRACE_MS,
   UNBOUND_TTL_MS,
+  audioVoteOf,
+  withAudioVote,
   fileHasLiveShadowEvents,
   getOptimisticShadows,
   learnShadowLanes,
@@ -126,6 +128,15 @@ function applyShadow(
       audioTimings: { ...(base.audioTimings as Record<string, unknown>), [shadow.audioId]: timings },
     }
   }
+  if (shadow.kind === "vote") {
+    // AQU-2733: a patch over a clip the read holds, like words.
+    const att = base.attachments[shadow.audioId]
+    if (!att) return base
+    return {
+      ...base,
+      attachments: { ...base.attachments, [shadow.audioId]: withAudioVote(att, shadow.username, shadow.vote) },
+    }
+  }
   if (shadow.kind === "remove") {
     const attachments = { ...base.attachments }
     delete attachments[shadow.audioId]
@@ -197,6 +208,11 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
     const read = (entry.audioTimings as Record<string, unknown>)[shadow.audioId]
     const words = Array.isArray(read) ? (read as Array<{ word?: unknown }>) : []
     return words.length === timings.length && words.every((w, i) => w.word === timings[i].word)
+  }
+  if (shadow.kind === "vote") {
+    const server = entry?.attachments[shadow.audioId]
+    if (!entry || !server) return true
+    return audioVoteOf(server, shadow.username) === shadow.vote
   }
   if (!entry) return false
   const att = shadow.att
@@ -502,7 +518,7 @@ export function useFileAudioAttachments(
           if (!shadowInLane(s, lane)) continue
           // Words for a clip this read does not hold add nothing, not even an
           // empty entry for the cell.
-          if (s.kind === "words" && !entry?.attachments[s.audioId]) continue
+          if ((s.kind === "words" || s.kind === "vote") && !entry?.attachments[s.audioId]) continue
           entry = applyShadow(entry, s, syncViewFor(s, outboxStatus))
         }
         if (entry) map.set(cellId, entry)
@@ -669,7 +685,7 @@ export function useFileAudioAttachments(
       if (!shadowInLane(shadow, lane)) return
       setByCellId((prev) => {
         // Words for a clip this read does not hold: nothing to paint.
-        if (shadow.kind === "words" && !prev.get(cellId)?.attachments[shadow.audioId]) return prev
+        if ((shadow.kind === "words" || shadow.kind === "vote") && !prev.get(cellId)?.attachments[shadow.audioId]) return prev
         const next = new Map(prev)
         // A just-injected overlay is always in flight; the next fetch re-derives
         // its real state (including AQU-924's failed case) from the outbox.

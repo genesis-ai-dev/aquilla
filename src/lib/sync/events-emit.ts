@@ -17,6 +17,7 @@
 import { v7 as uuidv7 } from "uuid"
 import { enqueueOutboxEvent, enqueueOutboxEvents, type EnqueueBatchOptions } from "./outbox"
 import { getCqrsOutboxBridge } from "./cqrs-bridge"
+import { injectOptimisticAudioVote } from "@/lib/audio/audio-attachments-bus"
 import { canAttachSourceAudio, canImportSourceFiles, canPerform, importDenialFloor, requiredRoleFor, ROLE, SOURCE_AUDIO_ATTACH_FLOOR } from "./role-policy"
 import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
 import {
@@ -1512,7 +1513,7 @@ export interface CellAudioValidateInput {
 /** Emit a `cell.audio.validate` — one person's vote on one take. */
 export async function emitCellAudioValidate(input: CellAudioValidateInput): Promise<string> {
   const analytics = posthog.scope(undefined, input.author)
-  const { eventId } = await enqueueEvent({
+  const sent = enqueueEvent({
     kind: "cell.audio.validate",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1522,6 +1523,9 @@ export async function emitCellAudioValidate(input: CellAudioValidateInput): Prom
     payload: { audioId: input.audioId, ...targetLaneFields(input), ...(input.auto ? { auto: true } : {}) },
     clientTs: input.clientTs,
   })
+  // AQU-2733: on the take at once, offline too — "N words differ" reads it.
+  injectOptimisticAudioVote(input.fileId, input.cellId, input.audioId, input.author, input.auto ? "auto" : "mine", sent.then((r) => r.eventId))
+  const { eventId } = await sent
   captureCellValidation(true, { // AQU-1572
     medium: "audio",
     projectId: input.projectId,
@@ -1548,7 +1552,7 @@ export interface CellAudioUnvalidateInput extends CellAudioValidateInput {
 /** Mirror of `emitCellAudioValidate` for withdrawing a vote. */
 export async function emitCellAudioUnvalidate(input: CellAudioUnvalidateInput): Promise<string> {
   const analytics = posthog.scope(undefined, input.author)
-  const { eventId } = await enqueueEvent({
+  const sent = enqueueEvent({
     kind: "cell.audio.unvalidate",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1562,6 +1566,8 @@ export async function emitCellAudioUnvalidate(input: CellAudioUnvalidateInput): 
     },
     clientTs: input.clientTs,
   })
+  injectOptimisticAudioVote(input.fileId, input.cellId, input.audioId, input.targetUsername || input.author, "none", sent.then((r) => r.eventId))
+  const { eventId } = await sent
   captureCellValidation(false, { // AQU-1572
     medium: "audio",
     projectId: input.projectId,

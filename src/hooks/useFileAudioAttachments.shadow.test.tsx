@@ -53,12 +53,14 @@ import {
   getOptimisticShadows,
   injectOptimisticAudioAttachment,
   injectOptimisticAudioWords,
+  injectOptimisticAudioVote,
   injectOptimisticAudioPlace,
   injectOptimisticAudioRemove,
   injectOptimisticAudioDeselect,
   notifyAudioAttachmentsChanged,
 } from "@/lib/audio/audio-attachments-bus"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
+import { takeApproved } from "@/lib/audio/transcript-verdict"
 
 const LONG: AudioAttachmentOut = {
   audioId: "audio-c1-100-long.webm", url: "frontier-audio://long", slot: "recording",
@@ -1238,5 +1240,84 @@ describe("mergeCellsWithAudio — a take's place in both timings (AQU-2267)", ()
     })
     const att = entryOf(result)?.attachments[LONG.audioId]
     expect([att?.targetOffsetMs, att?.recordingsOffsetMs]).toEqual([-1600, -600])
+  })
+})
+
+// AQU-2733 review 5: "N words differ" reads the take's votes off this store,
+// so a vote has to show here at once — a person's approve silences the flag
+// the moment they press it, offline too, and the read then confirms it.
+describe("optimistic overlay — votes on a take", () => {
+  const withVotes = (validators: string[], autoValidators: string[] = []) => cells({
+    attachments: { [LONG.audioId]: { ...LONG, validators, validatorCount: validators.length, ...(autoValidators.length ? { autoValidators } : {}) } },
+    selectedAudioId: LONG.audioId,
+  })
+
+  it("an approve shows at once, holds over a read that predates it, and yields once the server has it", async () => {
+    fetchMock.mockResolvedValue(withVotes([]))
+    const { result } = mount()
+    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+    queued("evt-vote")
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "mine", "evt-vote"))
+    expect(entryOf(result)?.attachments[LONG.audioId]).toMatchObject({ validators: ["sam"], validatorCount: 1 })
+    // No "saving" badge: the take itself is saved.
+    expect(entryOf(result)?.attachments[LONG.audioId]?.pendingSync).toBeUndefined()
+
+    // Offline: the event sits queued, a stale read keeps the vote.
+    await act(async () => { notifyAudioAttachmentsChanged("f1") })
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1))
+    expect(entryOf(result)?.attachments[LONG.audioId]?.validators).toEqual(["sam"])
+
+    delivered("evt-vote")
+    fetchMock.mockResolvedValue(withVotes(["sam"]))
+    await act(async () => { notifyAudioAttachmentsChanged("f1") })
+    await waitFor(() => expect(getOptimisticShadows("f1").size).toBe(0))
+    expect(entryOf(result)?.attachments[LONG.audioId]?.validators).toEqual(["sam"])
+  })
+
+  it("pressing approve on your automatic vote makes it yours at once", async () => {
+    fetchMock.mockResolvedValue(withVotes(["sam"], ["sam"]))
+    const { result } = mount()
+    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+    queued("evt-vote")
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "mine", "evt-vote"))
+    const att = entryOf(result)?.attachments[LONG.audioId]
+    expect(att?.validators).toEqual(["sam"])
+    expect(att?.autoValidators ?? []).toEqual([])
+    expect(att?.validatorCount).toBe(1)
+    expect(takeApproved([att])).toBe(true)
+  })
+
+  it("a withdrawal shows at once, and an Undo back to automatic brings back the automatic mark", async () => {
+    fetchMock.mockResolvedValue(withVotes(["sam", "rita"]))
+    const { result } = mount()
+    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+    queued("evt-un")
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "none", "evt-un"))
+    expect(entryOf(result)?.attachments[LONG.audioId]).toMatchObject({ validators: ["rita"], validatorCount: 1 })
+    queued("evt-auto")
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "auto", "evt-auto"))
+    expect(entryOf(result)?.attachments[LONG.audioId]).toMatchObject({ validators: ["rita", "sam"], validatorCount: 2, autoValidators: ["sam"] })
+  })
+
+  it("a vote whose write fails yields to the server at once", async () => {
+    fetchMock.mockResolvedValue(withVotes([]))
+    const { result } = mount()
+    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+    queued("evt-vote")
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "mine", "evt-vote"))
+    quarantined("evt-vote")
+    await act(async () => {
+      outbox.subscribers.forEach((cb) => cb())
+      await new Promise((r) => setTimeout(r, 400))
+    })
+    await waitFor(() => expect(entryOf(result)?.attachments[LONG.audioId]?.validators).toEqual([]))
+  })
+
+  it("paints nothing for a take the read does not hold", async () => {
+    fetchMock.mockResolvedValue(serverEmpty())
+    const { result } = mount()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "mine", "evt-vote"))
+    expect(entryOf(result)?.attachments[LONG.audioId]).toBeUndefined()
   })
 })

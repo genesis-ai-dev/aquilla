@@ -1026,6 +1026,25 @@ describe("optimistic overlay — plumbing", () => {
       expect(fetchMock.mock.calls.length).toBe(reads + 1)
     })
 
+    it("a vote in flight beside the words does not stop the reads coalescing", async () => {
+      fetchMock.mockResolvedValue(serverLongSelected())
+      const { result } = mount()
+      await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+      const reads = fetchMock.mock.calls.length
+      queued("evt-vote")
+      queued("evt-words")
+      act(() => {
+        injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "mine", "evt-vote")
+        injectOptimisticAudioWords("f1", "c1", LONG.audioId, { timings: TIMED, asrText: "eema", transcriptAi: null }, "evt-words")
+      })
+      vi.useFakeTimers()
+      for (let i = 0; i < 12; i++) {
+        act(() => notifyAudioAttachmentsChanged("f1"))
+        await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      }
+      expect(fetchMock.mock.calls.length).toBe(reads + 1)
+    })
+
     it("still reads at once on a poke when anything but words is in flight", async () => {
       fetchMock.mockResolvedValue(serverLongSelected())
       const { result } = mount()
@@ -1268,6 +1287,30 @@ describe("optimistic overlay — votes on a take", () => {
     expect(entryOf(result)?.attachments[LONG.audioId]?.validators).toEqual(["sam"])
 
     delivered("evt-vote")
+    fetchMock.mockResolvedValue(withVotes(["sam"]))
+    await act(async () => { notifyAudioAttachmentsChanged("f1") })
+    await waitFor(() => expect(getOptimisticShadows("f1").size).toBe(0))
+    expect(entryOf(result)?.attachments[LONG.audioId]?.validators).toEqual(["sam"])
+  })
+
+  it("holds over a read that arrives after the vote is sent but before the server applied it", async () => {
+    fetchMock.mockResolvedValue(withVotes([]))
+    const { result } = mount()
+    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+    queued("evt-vote")
+    act(() => injectOptimisticAudioVote("f1", "c1", LONG.audioId, "sam", "mine", "evt-vote"))
+
+    // Sent: the outbox has let go of it, but this read predates the server
+    // applying it. Only the vote check can keep the approve on screen here, so
+    // "N words differ" does not flash back.
+    delivered("evt-vote")
+    const reads = fetchMock.mock.calls.length
+    await act(async () => { notifyAudioAttachmentsChanged("f1") })
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(reads))
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(entryOf(result)?.attachments[LONG.audioId]?.validators).toEqual(["sam"])
+    expect(getOptimisticShadows("f1").size).toBe(1)
+
     fetchMock.mockResolvedValue(withVotes(["sam"]))
     await act(async () => { notifyAudioAttachmentsChanged("f1") })
     await waitFor(() => expect(getOptimisticShadows("f1").size).toBe(0))

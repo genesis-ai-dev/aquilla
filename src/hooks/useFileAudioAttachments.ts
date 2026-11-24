@@ -644,12 +644,14 @@ export function useFileAudioAttachments(
       pending.timer = setTimeout(fire, Math.max(0, wait))
     }
 
-    /** Every overlay still in flight is words on a take (and there is one). */
+    /** Every overlay still in flight is words on a take (and there is one).
+     *  A vote may ride beside them (AQU-2733): its overlay holds the vote
+     *  until a read shows it, so a later read loses nothing. */
     const onlyWordsInFlight = (): boolean => {
       let any = false
       for (const list of getOptimisticShadows(fileId).values()) {
         for (const s of list) {
-          if (s.phase === "settled") continue
+          if (s.phase === "settled" || s.kind === "vote") continue
           if (s.kind !== "words") return false
           any = true
         }

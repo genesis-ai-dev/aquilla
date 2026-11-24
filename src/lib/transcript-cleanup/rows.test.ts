@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import type { Concept } from "@/lib/terminology/types"
 import type { CorrectionRule } from "@/lib/audio/transcript-corrections"
@@ -10,6 +10,7 @@ import {
   pickCorrectedOnly,
   NO_TRANSCRIPT_ROWS,
   pickWritingSamples,
+  sectionsToTranscribe,
   stableTranscriptRows,
   transcriptRowOf,
   type TranscriptRow,
@@ -290,5 +291,30 @@ describe("stableTranscriptRows", () => {
     const swapped = stableTranscriptRows([file()[2], file()[0]], first)
     expect(swapped).not.toBe(first)
     expect(swapped.rows).toEqual([first.rows[1], first.rows[0]])
+  })
+})
+
+// AQU-2733 review: "Transcribe" on selected timeline sections re-runs ASR over
+// every one of them. A transcript a person corrected by hand is theirs: one
+// confirm naming how many, and declined, those are left out of the run.
+describe("sectionsToTranscribe", () => {
+  const edited = take("a", { heard: "in the beginnin", transcript: "In the beginning" })
+  const untouched = take("b", { heard: "was the word", transcript: "was the word" })
+  const empty = take("c")
+
+  it("runs straight through when nothing in the selection was edited by hand", () => {
+    const confirm = vi.fn(() => false)
+    expect(sectionsToTranscribe([untouched, empty], [], confirm)).toEqual([untouched, empty])
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it("asks once, naming how many, and replaces them when the person agrees", () => {
+    const confirm = vi.fn(() => true)
+    expect(sectionsToTranscribe([edited, untouched, empty], [], confirm)).toEqual([edited, untouched, empty])
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it("leaves the hand-edited ones out when the person declines", () => {
+    expect(sectionsToTranscribe([edited, untouched, empty], [], () => false)).toEqual([untouched, empty])
   })
 })

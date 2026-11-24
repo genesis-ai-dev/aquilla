@@ -281,6 +281,8 @@ import { useProjectPermissions } from "@/hooks/useProjectPermissions"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
+import { sectionsToTranscribe } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget } from "@/lib/audio/batch-audio"
 import { changeCellVoice, changeVoiceBlocker, changeVoiceSourceTake, recordingLinesOf, recordingSharedBy } from "@/lib/audio/change-voice"
 import { planChangeVoiceAll, runChangeVoiceAll } from "@/lib/audio/change-voice-batch"
@@ -14572,9 +14574,17 @@ export function ProjectWorkspace() {
       // Resolved, then de-duplicated by id: two subtitles performed by ONE
       // heard line would otherwise transcribe the same take twice, racing each
       // other for the same attachment.
-      const cells = [
+      const selected = [
         ...new Map(cellIds.flatMap((id) => takeCellsFor(id)).map((c) => [c.id, c])).values(),
       ]
+      // AQU-2733: a person's edit wins. Replacing transcripts someone
+      // corrected by hand asks once, naming how many; declined, those are
+      // left as they are and the rest still run.
+      const cells = sectionsToTranscribe(
+        selected,
+        loadTranscriptCorrections(project.id),
+        (count) => window.confirm(t("workspace.transcriptPreview.confirmReplaceEditedMany", { count })),
+      )
       if (cells.length === 0) return
       // EVERY FILE THE RUN ACTUALLY TOUCHED, not just the one on screen. The
       // takes live in the cue sibling, so notifying only the active file leaves
@@ -14603,7 +14613,7 @@ export function ProjectWorkspace() {
     [
       activeFileId, project, takeCellsFor, frontierSession,
       getTokenForProjectFile, refreshOutboxPending, revalidateCells,
-      activeSourceLanguage, activeLaneTargetLanguage, activeLane,
+      activeSourceLanguage, activeLaneTargetLanguage, activeLane, t,
     ],
   )
 

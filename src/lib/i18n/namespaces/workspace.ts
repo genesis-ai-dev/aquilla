@@ -335,6 +335,10 @@ export const workspace = defineNamespace({
     "workspace.transcriptPreview.headingDiffers": "The automatic transcript doesn't match the text",
     "workspace.transcriptPreview.headingNoText": "Automatic transcript",
     "workspace.transcriptPreview.confirmReplaceEdited": "This transcript was edited by hand. Replace it with a new automatic transcript?",
+    "workspace.transcriptPreview.confirmReplaceEditedMany": plural({
+      one: "{count} of these transcripts was edited by hand. Replace it with a new automatic transcript? Cancel keeps it and transcribes the rest.",
+      other: "{count} of these transcripts were edited by hand. Replace them with new automatic transcripts? Cancel keeps them and transcribes the rest.",
+    }),
 
     // -- ErrorBoundary --
     "workspace.errorBoundary.reload": "Reload",
@@ -1627,6 +1631,13 @@ export const workspace = defineNamespace({
         description:
           "Headline of the transcript card on a line with no text yet: the words below are the app's automatic " +
           "(speech-to-text) transcript of the recording.",
+      },
+      "workspace.transcriptPreview.confirmReplaceEditedMany": {
+        description:
+          "AQU-2733. Browser confirm when a person presses Transcribe on several selected timeline sections and some " +
+          "of their transcripts were corrected by hand. OK replaces those too; Cancel keeps them and transcribes only " +
+          "the others.",
+        placeholders: { count: "How many of the selected transcripts were edited by hand." },
       },
       "workspace.transcriptPreview.confirmReplaceEdited": {
         description:

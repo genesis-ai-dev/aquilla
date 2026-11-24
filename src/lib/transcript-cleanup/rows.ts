@@ -97,6 +97,25 @@ export function takeTranscriptHumanCorrected(
   )
 }
 
+/**
+ * AQU-2733 review: the cells a forced "Transcribe" over a selection should
+ * run on. A transcript a person corrected by hand is theirs, so when the
+ * selection holds any, `confirmReplace` is asked once with how many; declined,
+ * those cells are left out and the rest still run.
+ */
+export function sectionsToTranscribe(
+  cells: readonly CellData[],
+  learned: readonly CorrectionRule[],
+  confirmReplace: (count: number) => boolean,
+): CellData[] {
+  const edited = new Set(cells.filter((cell) => {
+    const row = transcriptRowOf(cell)
+    return row != null && isHumanCorrected(row, learned)
+  }))
+  if (edited.size === 0 || confirmReplace(edited.size)) return [...cells]
+  return cells.filter((cell) => !edited.has(cell))
+}
+
 const wordSet = (s: string): Set<string> => new Set(loose(s).split(" ").filter(Boolean))
 
 /**

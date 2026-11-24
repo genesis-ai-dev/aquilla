@@ -216,7 +216,8 @@ export function AudioValidationControl({
   // says the rest (single check: waiting on others; double: finished). That
   // is also exactly what a click does: give your vote to the tracks without
   // it. The hover list still tells the fuller story per take.
-  const mineDone = recorded.filter((take) => take.validators.includes(currentUsername)).length
+  // AQU-2733: your automatic vote is not done — only one you gave counts.
+  const mineDone = recorded.filter((take) => myTakeVote(take, currentUsername) === "mine").length
   const showFraction = recorded.length > 1 && state !== "full" && mineToGive.length > 0
   const allMine = recorded.length > 0 && mineToGive.length === 0
     && recorded.every((take) => myTakeVote(take, currentUsername) === "mine")
@@ -520,7 +521,11 @@ export function AudioValidationControl({
             {t("editor.audioValidation.validatedBy")}
           </li>
           {displayed.map((take) => {
-            const mine = myTakeVote(take, currentUsername) === "mine"
+            const myVote = myTakeVote(take, currentUsername)
+            // AQU-2733: your automatic vote carries ONE action on your name:
+            // validate it yourself, or — where you may not (self-validation
+            // off) — take it away, so it is never stranded.
+            const autoToGive = myVote === "auto" && take.canValidate && !readOnly
             const short = take.unrecorded ? 0 : Math.max(0, requirement - take.validatorCount)
             return (
               // AQU-2296: NO padding of its own. It used to carry `px-1 py-1`
@@ -568,7 +573,27 @@ export function AudioValidationControl({
                               second muted line — the same row shape the text
                               list uses, so the two popovers read alike. */}
                           <ValidatedOnLine value={take.validatorDecidedTs?.[validator]} />
+                          {validator === currentUsername && myVote === "auto" && (
+                            <span data-testid={`audio-validation-auto-${take.audioId}`} className="block text-[11px] text-muted-foreground">
+                              {t("editor.audioValidation.validatedAutomatically")}
+                            </span>
+                          )}
                         </span>
+                        {validator === currentUsername && autoToGive && (
+                          <button
+                            type="button"
+                            className="shrink-0 rounded px-1 py-0.5 text-[11px] text-green-600 hover:bg-muted/60"
+                            onClick={() => {
+                              change(take.audioId, true)
+                              if (displayed.length === 1) {
+                                if (listActionsRef.current) listActionsRef.current.close()
+                                else setPopoverOpen(false)
+                              }
+                            }}
+                          >
+                            {t("editor.audioValidation.validateItYourself")}
+                          </button>
+                        )}
                         {/* Withdrawing is NOT gated on `canValidate`. That
                             flag is false for a take you recorded yourself on
                             a project that forbids self-validation — right for
@@ -577,7 +602,7 @@ export function AudioValidationControl({
                             that setting afterwards used to strand the vote
                             with no way to remove it here. The bulk predicate
                             already refuses this gate for the same reason. */}
-                        {validator === currentUsername && !readOnly && (
+                        {validator === currentUsername && !readOnly && !autoToGive && (
                           <AppTooltip content={t("editor.validation.removeYours")}>
                             <button
                               type="button"
@@ -599,7 +624,7 @@ export function AudioValidationControl({
                     ))}
                   </ul>
                 )}
-                {!mine && take.canValidate && !readOnly && displayed.length > 1 && (
+                {myVote === "none" && take.canValidate && !readOnly && displayed.length > 1 && (
                   <button
                     type="button"
                     className="mt-0.5 rounded px-1 py-0.5 text-[11px] text-green-600 hover:bg-muted/60"

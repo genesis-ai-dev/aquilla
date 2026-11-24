@@ -887,6 +887,36 @@ describe("your automatic vote on your own fresh take", () => {
     expect(onValidationChange).toHaveBeenCalledExactlyOnceWith("a", false)
   })
 
+  // AQU-2733 review 5: your name in the list carries one action, not a trash
+  // and a "Validate this take" side by side, and the progress count does not
+  // count the automatic vote as done.
+  it("in the list your automatic vote reads 'Validated automatically' with the one action to validate it yourself", async () => {
+    const { onValidationChange } = draw([fresh(), take({ audioId: "b", label: "Second" })])
+    await userEvent.click(listInfo())
+    const list = await screen.findByRole("dialog")
+    expect(within(list).getByTestId("audio-validation-auto-a")).toHaveTextContent("Validated automatically")
+    expect(within(list).queryByRole("button", { name: /remove your validation/i })).toBeNull()
+    // The only "Validate this take" left is the other take's.
+    expect(within(list).getAllByRole("button", { name: "Validate this take" })).toHaveLength(1)
+    await userEvent.click(within(list).getByRole("button", { name: "Validate it yourself" }))
+    expect(onValidationChange).toHaveBeenCalledExactlyOnceWith("a", true)
+  })
+
+  it("where you cannot validate it yourself, the one action takes the automatic vote away", async () => {
+    const { onValidationChange } = draw([take({ ...fresh(), canValidate: false })])
+    // Nothing to give, so a press opens the list.
+    await userEvent.click(button()!)
+    const list = await screen.findByRole("dialog")
+    expect(within(list).queryByRole("button", { name: "Validate it yourself" })).toBeNull()
+    await userEvent.click(within(list).getByRole("button", { name: /remove your validation/i }))
+    expect(onValidationChange).toHaveBeenCalledExactlyOnceWith("a", false)
+  })
+
+  it("the progress count does not count your automatic vote as done", () => {
+    draw([fresh(), take({ audioId: "b", validatorCount: 1, validators: ["ana"] })], { validationRequirement: 2 })
+    expect(fraction()).toHaveTextContent("1/2")
+  })
+
   it("someone else's automatic vote does not change what a press does for you", async () => {
     const { onValidationChange } = draw([take({ audioId: "a", validatorCount: 1, validators: ["bo"], autoValidators: ["bo"] })])
     await userEvent.click(button()!)

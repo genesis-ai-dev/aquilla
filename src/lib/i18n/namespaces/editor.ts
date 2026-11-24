@@ -2365,6 +2365,8 @@ export const editor = defineNamespace({
       "Audio validated by others — {ref}. Click to add your validation.",
     "editor.audioValidation.ariaValidatedNoAction": "Audio validated — {ref}.",
     "editor.audioValidation.validateThisTake": "Validate this take",
+    "editor.audioValidation.validatedAutomatically": "Validated automatically",
+    "editor.audioValidation.validateItYourself": "Validate it yourself",
     "editor.audioValidation.validateThisPiece": "Validate this piece",
     "editor.audioValidation.ariaPiecesOneByOne":
       "You have validated {done} of {total} pieces — {ref}. Open the list to validate each piece.",
@@ -9224,6 +9226,17 @@ export const editor = defineNamespace({
         placeholders: {
           ref: "The cell's reference or fallback row number. Do not translate.",
         },
+      },
+      "editor.audioValidation.validatedAutomatically": {
+        description:
+          "AQU-2733. Under your own name in the 'Audio validated by' list when your vote on the recording is the " +
+          "one the app cast for you automatically when you recorded it — not one you gave. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.validateItYourself": {
+        description:
+          "AQU-2733. Small button beside your name in the 'Audio validated by' list when your vote is the automatic " +
+          "one: makes it your own validation. The word is 'validate', never 'approve'.",
+        maxLength: 24,
       },
       "editor.audioValidation.validateThisTake": {
         description:

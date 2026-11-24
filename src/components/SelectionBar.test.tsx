@@ -48,6 +48,7 @@ vi.mock("@/lib/posthog", () => ({
 import type { AudioAttachmentOut, CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
 import { playingInSlot } from "@/lib/history/take-steps"
+import * as historyModule from "@/lib/history/history"
 import { lineStore, type TestLine, LINE_WORDS } from "@/test-utils/line-store"
 import { createHealthCardNamer } from "@/lib/health/health-card-rows"
 
@@ -824,6 +825,29 @@ describe("SelectionBar — Validate recordings", () => {
     expect(emitCellAudioValidate).toHaveBeenCalledWith(expect.objectContaining({
       fileId: "cue-file", cellId: "cue-a", audioId: "take-c",
     }))
+    vi.restoreAllMocks()
+  })
+
+  // AQU-2733 review 5: Undo of a selection's approve (or withdrawal) of your
+  // automatic vote brings it back automatic, so the step must say it was.
+  it("records that your vote was automatic in the selection's history step", async () => {
+    selectBoth()
+    const record = vi.spyOn(historyModule, "recordGroup")
+    const auto = { validatorCount: 1, validators: ["alice"], autoValidators: ["alice"], recordedBy: "alice" }
+    const { unmount } = renderBar(makeProject(ROLE.REVIEWER), CELLS, [], "", { audioByCellId: audioMap(auto) })
+    fireEvent.click(screen.getByRole("button", { name: /^validate audio/i }))
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+    expect(record.mock.calls[0][1]).toEqual([expect.objectContaining({
+      kind: "vote.audio", data: { cellId: "cell-1", audioId: "take-1", voted: true, before: "auto" },
+    })])
+    unmount()
+    record.mockClear()
+    renderBar(makeProject(ROLE.REVIEWER), CELLS, [], "", { audioByCellId: audioMap(auto) })
+    fireEvent.click(screen.getByRole("button", { name: /remove my audio validations/i }))
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+    expect(record.mock.calls[0][1]).toEqual([expect.objectContaining({
+      kind: "vote.audio", data: { cellId: "cell-1", audioId: "take-1", voted: false, before: "auto" },
+    })])
     vi.restoreAllMocks()
   })
 

@@ -683,7 +683,8 @@ import { BatchFileModal, type BatchFileModalRequest } from "@/components/batch/B
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { visibleFootnoteEntriesFor } from "@/lib/footnotes/visible-entries"
 import { useExtensionEditorRev4 } from "./tools/useExtensionEditorRev4"
-import { audioEntryFromCell, audioValidationScope, audioValidationTakes, myTakeVote, takeVoteState } from "@/lib/audio/audio-validation-permissions"
+import { audioEntryFromCell, audioValidationScope, audioValidationTakes, myTakeVote, takeVoteState, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { audioVoteStepData, sendAudioVote } from "@/lib/history/audio-vote-step"
 import { clearSelection, getSelectedIds, setSelection } from "@/lib/audio/selection"
 import { useFileMilestones } from "@/hooks/useFileMilestones"
 import {
@@ -13324,7 +13325,7 @@ export function ProjectWorkspace() {
       // set of files precisely for that.
       const cells = audioCueCells
         ?? mergeCellsWithAudio(getActiveCells(), audioValidationByCellId)
-      const targets: Array<{ fileId: string; cellId: string; audioId: string; wasAuto: boolean }> = []
+      const targets: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
       for (const cell of cells) {
         if (!isInMemberScope(myScopes, cell.fileId, activeLane)) continue
         for (const take of audioValidationTakes(
@@ -13342,7 +13343,7 @@ export function ProjectWorkspace() {
           // approved by you — the run replaces it with your own.
           const mine = myTakeVote(take, currentUsername)
           if (mine === "mine") continue
-          targets.push({ fileId: cell.fileId, cellId: cell.id, audioId: take.audioId, wasAuto: mine === "auto" })
+          targets.push({ fileId: cell.fileId, cellId: cell.id, audioId: take.audioId, mine })
         }
       }
       if (targets.length === 0) return
@@ -13369,7 +13370,7 @@ export function ProjectWorkspace() {
               })
               recordStep({
                 kind: "vote.audio",
-                data: { cellId: target.cellId, audioId: target.audioId, voted: true, ...(target.wasAuto ? { before: "auto" as const } : {}) },
+                data: audioVoteStepData(target.cellId, target.audioId, true, target.mine),
                 labelKey: "editor.history.stepValidateAudio",
                 fileId: activeFileId,
               })
@@ -13953,11 +13954,10 @@ export function ProjectWorkspace() {
       // this vote; dropped if the vote fails.
       let settle: (ok: boolean) => void = () => {}
       // AQU-2733: Undo puts your automatic vote back as it was, automatic.
-      const wasAuto = myTakeVote(cur.att, currentUsername) === "auto"
       recordStep(
         {
           kind: "vote.audio",
-          data: { cellId, audioId, voted: validated, ...(wasAuto ? { before: "auto" as const } : {}) },
+          data: audioVoteStepData(cellId, audioId, validated, myTakeVote(cur.att, currentUsername)),
           labelKey: validated ? "editor.history.stepValidateAudio" : "editor.history.stepUnvalidateAudio",
           fileId: activeFileId,
           fileName: activeFileNameRef.current,
@@ -17210,8 +17210,9 @@ export function ProjectWorkspace() {
           if (!project?.id) return
           const owner = resolveTakeCellRef.current(cellId)
           if (!owner) return
-          const emit = to === "none" ? emitCellAudioUnvalidate : emitCellAudioValidate
-          await emit({
+          // AQU-2733: an Undo that brings back your automatic vote brings it
+          // back automatic, as it was (sendAudioVote).
+          await sendAudioVote(to, {
             projectId: project.id,
             fileId: owner.fileId,
             cellId,
@@ -17219,10 +17220,7 @@ export function ProjectWorkspace() {
             ...(activeLane ? { targetLang: activeLane } : {}),
             author: currentUsername,
             surface: "cell",
-            // AQU-2733: an Undo that brings back your automatic vote brings
-            // it back automatic, as it was.
-            ...(to === "auto" ? { auto: true } : {}),
-          })
+          }, { validate: emitCellAudioValidate, unvalidate: emitCellAudioUnvalidate })
           await commitAudioValidation([owner.fileId], { getTokenForFile: getTokenForProjectFile })
         },
         readSettings: (keys) => readProjectSettingsFor(project?.id ?? null, keys),

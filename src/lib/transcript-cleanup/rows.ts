@@ -98,6 +98,21 @@ export function takeTranscriptHumanCorrected(
 }
 
 /**
+ * AQU-2733: may this take be transcribed again? A transcript a person
+ * corrected by hand is theirs, so `confirmReplace` is asked first; an untouched
+ * one re-runs straight away. Transcribe again and the row's Retry both ask
+ * this, so neither replaces a person's words unasked.
+ */
+export function mayRetranscribeTake(
+  attachment: { asrText?: string | null; transcriptAi?: unknown } | null | undefined,
+  timings: ReadonlyArray<{ word: string }> | null | undefined,
+  learned: readonly CorrectionRule[],
+  confirmReplace: () => boolean,
+): boolean {
+  return !takeTranscriptHumanCorrected(attachment, timings, learned) || confirmReplace()
+}
+
+/**
  * AQU-2733 review: the cells a forced "Transcribe" over a selection should
  * run on. A transcript a person corrected by hand is theirs, so when the
  * selection holds any, `confirmReplace` is asked once with how many; declined,

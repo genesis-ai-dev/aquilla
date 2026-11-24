@@ -36,7 +36,7 @@ import type { RecordingTextDrift } from "@/lib/audio/text-drift"
 import { TakeWaveform } from "./audio/TakeWaveform"
 import { TakeTimeReadout } from "./audio/TakeTimeReadout"
 import { CellTranscriptPreview } from "./CellTranscriptPreview"
-import { takeTranscriptHumanCorrected } from "@/lib/transcript-cleanup/rows"
+import { mayRetranscribeTake } from "@/lib/transcript-cleanup/rows"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { CellTranscribeBadge } from "./CellTranscribeBadge"
 import { DenoiseButton } from "./audio/DenoiseButton"
@@ -312,8 +312,8 @@ function CellTakeBlockView({
     // AQU-2733: a person's edit wins — replacing a transcript someone
     // corrected by hand asks first; an untouched one re-runs straight away.
     if (
-      takeTranscriptHumanCorrected(attachment, timings as never, loadTranscriptCorrections(project.id)) &&
-      !window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited"))
+      !mayRetranscribeTake(attachment, timings as never, loadTranscriptCorrections(project.id), () =>
+        window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited")))
     ) return
     // AQU-1619: the sequence (language by provenance, run, flush, poke the
     // owner's attachment read) lives in `transcribe-take.ts`, because the

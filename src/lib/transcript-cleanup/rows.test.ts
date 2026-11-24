@@ -5,6 +5,7 @@ import type { CorrectionRule } from "@/lib/audio/transcript-corrections"
 import {
   cleanupTerms,
   isHumanCorrected,
+  mayRetranscribeTake,
   neighbourTranscripts,
   pickCleanupPairs,
   pickCorrectedOnly,
@@ -316,5 +317,25 @@ describe("sectionsToTranscribe", () => {
 
   it("leaves the hand-edited ones out when the person declines", () => {
     expect(sectionsToTranscribe([edited, untouched, empty], [], () => false)).toEqual([untouched, empty])
+  })
+})
+
+// AQU-2733 review 5: every "transcribe this take again" — the Recording tab's
+// Transcribe again and the row's Retry after a failed run — asks before
+// replacing a transcript a person corrected by hand.
+describe("mayRetranscribeTake", () => {
+  it("asks first when the transcript was corrected by hand, and goes on only on yes", () => {
+    const att = { asrText: "the translated mine" }
+    const yes = vi.fn(() => true)
+    const no = vi.fn(() => false)
+    expect(mayRetranscribeTake(att, timings("the translated lime"), [], no)).toBe(false)
+    expect(no).toHaveBeenCalledTimes(1)
+    expect(mayRetranscribeTake(att, timings("the translated lime"), [], yes)).toBe(true)
+  })
+  it("re-runs an untouched transcript without asking", () => {
+    const ask = vi.fn(() => false)
+    expect(mayRetranscribeTake({ asrText: "the translated lime" }, timings("the translated lime"), [], ask)).toBe(true)
+    expect(mayRetranscribeTake(undefined, undefined, [], ask)).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
   })
 })

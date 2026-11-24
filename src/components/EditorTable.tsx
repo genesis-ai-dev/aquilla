@@ -180,6 +180,8 @@ import { CellMetadataTab, hasCellMetadata } from "./CellMetadataTab"
 import { displayFieldLabel, displayFieldValue, useCellDisplayFields } from "@/lib/store/cell-display-fields"
 import { activeWordRange, findActiveTimingIndex } from "@/lib/audio/timings"
 import { selectedTakeCheck, transcriptVerdict, verdictNeedsAttention } from "@/lib/audio/transcript-verdict"
+import { mayRetranscribeTake } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { isWordSeekClick, timingFromClick } from "@/lib/audio/seek-word-click"
 import { KaraokeReadText } from "./KaraokeReadText"
 import { resolveCurrentCellIndex } from "@/lib/editor/current-index"
@@ -8756,6 +8758,16 @@ function EditorRow({
   // lands the timings. Without a clip there is nothing to re-run.
   const handleRetryTranscribe = useCallback(() => {
     if (!rowAudioId) return
+    // AQU-2733: as Transcribe again does — a transcript a person corrected by
+    // hand is theirs, so replacing it asks first.
+    if (
+      !mayRetranscribeTake(
+        cell.attachments?.[rowAudioId],
+        cell.audioTimings?.[rowAudioId],
+        loadTranscriptCorrections(project.id),
+        () => window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited")),
+      )
+    ) return
     void transcribeTake({
       project,
       owner: cell,
@@ -8765,7 +8777,7 @@ function EditorRow({
       ...(activeLane ? { targetLang: activeLane } : {}),
       ...(onCellCommitted ? { onCommitted: onCellCommitted } : {}),
     })
-  }, [rowAudioId, project, cell, rowSession, activeLane, onCellCommitted])
+  }, [rowAudioId, project, cell, rowSession, activeLane, onCellCommitted, t])
 
   // Human references help people and DOM agents identify a cell.
   const namedRef = namedCellRef(cell)

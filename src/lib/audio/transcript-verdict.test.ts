@@ -158,7 +158,7 @@ describe("selectedTakeCheck — a split take is checked whole", () => {
   })
 })
 
-// AQU-2733: an accent on a Latin, Greek or Cyrillic letter is spelling; a
+// AQU-2733: an accent on a Latin, Greek or Cyrillic letter is dropped; a
 // vowel sign in an abugida (Devanagari, Thai…) is a different word, so it is
 // kept.
 describe("looseWords — accents only where they are accents", () => {
@@ -178,5 +178,37 @@ describe("looseWords — accents only where they are accents", () => {
     expect(looseWords("กิน")).toEqual(["กิน"])
     expect(looseWords("ไม่")).toEqual(["ไม่"])
     expect(looseWords("มา")).not.toEqual(looseWords("ม้า"))
+  })
+})
+
+// AQU-2733 review: every combining mark is dropped (as before AQU-2733)
+// except on the letters of scripts whose vowel signs are part of the spelling
+// (the Brahmic and Southeast Asian abugidas). Arabic harakat, Hebrew niqqud
+// and Syriac vowel points are optional pointing: a pointed verse read back
+// unpointed is the same words.
+describe("looseWords — pointing is not spelling", () => {
+  it("Arabic with harakat equals Arabic without", () => {
+    expect(looseWords("فِي البَدْءِ كَانَ الكَلِمَةُ")).toEqual(looseWords("في البدء كان الكلمة"))
+    expect(transcriptVerdict({
+      timings: "في البدء كان الكلمة".split(" ").map((word, i) => ({ word, end: i })),
+      cellText: "فِي البَدْءِ كَانَ الكَلِمَةُ",
+      alignedToCellText: false,
+    })).toEqual({ kind: "match" })
+  })
+
+  it("Hebrew with niqqud equals Hebrew without", () => {
+    expect(looseWords("בְּרֵאשִׁית בָּרָא")).toEqual(looseWords("בראשית ברא"))
+  })
+
+  it("Syriac with vowel points equals Syriac without", () => {
+    expect(looseWords("ܒܪܹܫܝܬ݂ ܐܝܬ݂ܘܗܝ ܗܘܵܐ")).toEqual(looseWords("ܒܪܫܝܬ ܐܝܬܘܗܝ ܗܘܐ"))
+  })
+
+  it("still keeps abugida vowel signs (Devanagari, Bengali, Tamil, Myanmar, Khmer)", () => {
+    expect(looseWords("कम")).not.toEqual(looseWords("काम"))
+    expect(looseWords("কম")).not.toEqual(looseWords("কাম"))
+    expect(looseWords("கல")).not.toEqual(looseWords("காலை"))
+    expect(looseWords("မ")).not.toEqual(looseWords("မာ"))
+    expect(looseWords("ក")).not.toEqual(looseWords("កា"))
   })
 })

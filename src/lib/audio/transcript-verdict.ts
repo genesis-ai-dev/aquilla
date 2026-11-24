@@ -31,21 +31,40 @@ const UNSPLIT_LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", ħ:
 // punctuation rule alone kept them.
 const APOSTROPHE_LETTERS = /[\u02B9-\u02BF]/g
 
-// The combining marks after a Latin, Greek or Cyrillic letter: accents, which
-// are spelling. A mark after any other letter (a Devanagari or Thai vowel
-// sign, say) is part of the word: कम and काम are two words.
-const ACCENTS = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu
+// Scripts whose vowel signs are part of the spelling: the Brahmic and
+// Southeast Asian abugidas (and Thaana, whose vowels are all marks). A mark on
+// one of their letters is a different word — कम and काम are two words — so it
+// is kept. Every other combining mark is dropped, as before AQU-2733: Latin,
+// Greek and Cyrillic accents, and the optional pointing of Arabic (harakat),
+// Hebrew (niqqud) and Syriac, which a verse can be written with or without.
+const SPELLED_WITH_MARKS = [
+  "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala",
+  "Thai", "Lao", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Sundanese", "Tai_Tham", "Tai_Viet",
+  "Tai_Le", "New_Tai_Lue", "Batak", "Buginese", "Makasar", "Lepcha", "Limbu", "Chakma", "Cham", "Kayah_Li",
+  "Rejang", "Saurashtra", "Syloti_Nagri", "Tagalog", "Hanunoo", "Buhid", "Tagbanwa", "Thaana", "Meetei_Mayek",
+  "Ahom", "Brahmi", "Kaithi", "Sharada", "Takri", "Grantha", "Tirhuta", "Newa", "Modi", "Siddham", "Dogra",
+  "Khojki", "Khudawadi", "Mahajani", "Bhaiksuki", "Soyombo", "Zanabazar_Square", "Masaram_Gondi",
+  "Gunjala_Gondi", "Dives_Akuru", "Nandinagari", "Kawi",
+]
+// An older browser that does not know a newer script's name would throw on
+// the whole class, so each name is tried on its own and the unknown ones left
+// out (iPads on old Safari).
+const KEEPS_MARKS = new RegExp(`^[${SPELLED_WITH_MARKS.map((s) => `\\p{Script=${s}}`).filter((cls) => {
+  try { new RegExp(cls, "u"); return true } catch { return false }
+}).join("")}]$`, "u")
+// A letter (or nothing) and the combining marks after it.
+const MARKS = /(\p{L}?)(\p{M}+)/gu
 
 /** Lower-case words with punctuation, accents and apostrophes dropped — the
  *  transcript card's long-standing "loosely equal" rule, as a word list.
  *  Accents too (AQU-2733): a transcriber writing "kerana" for "kěrana" heard
- *  the word right. Only on Latin, Greek and Cyrillic letters; every other
- *  script keeps its marks. */
+ *  the word right. Vowel pointing too (Arabic, Hebrew, Syriac). Only the
+ *  abugidas, whose vowel signs spell the word, keep their marks. */
 export function looseWords(text: string): string[] {
   const norm = text
     .toLowerCase()
     .normalize("NFD")
-    .replace(ACCENTS, "$1")
+    .replace(MARKS, (_, letter: string, marks: string) => (letter && KEEPS_MARKS.test(letter) ? letter + marks : letter))
     .replace(/[øłđħıŧ]/g, (c) => UNSPLIT_LETTERS[c] ?? c)
     .replace(APOSTROPHE_LETTERS, "")
     .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")

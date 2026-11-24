@@ -240,7 +240,7 @@ import { TargetDraftActions, TargetReferenceActions } from "./cell/TargetCellAct
 import { TargetValidationControl } from "./cell/TargetValidationControl"
 import { AudioValidationControl } from "./cell/AudioValidationControl"
 import { CellAudioPlayControl } from "./cell/CellAudioPlayControl"
-import { audioBlockedReason, lineValidationTakes } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, lineValidationTakes, myTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { takePlayWindow } from "@/lib/audio/kept-window"
 import {
@@ -8908,10 +8908,12 @@ function EditorRow({
     // pressed while it saves undoes this vote, not the step before it. The
     // step waits for the vote to land, and is dropped if it fails.
     let settle: (ok: boolean) => void = () => {}
+    // AQU-2733: Undo puts your automatic vote back as it was, automatic.
+    const wasAuto = myTakeVote(audioValidationLine.takes.find((take) => take.audioId === audioId), username) === "auto"
     recordStep(
       {
         kind: "vote.audio",
-        data: { cellId: owner.cellId, audioId, voted: validated },
+        data: { cellId: owner.cellId, audioId, voted: validated, ...(wasAuto ? { before: "auto" as const } : {}) },
         labelKey: validated ? "editor.history.stepValidateAudio" : "editor.history.stepUnvalidateAudio",
         fileId: cell.fileId,
       },

@@ -363,7 +363,7 @@ export interface TakeMenuActions {
   /** Add or withdraw your own approval of this take. */
   vote?(cellId: string, audioId: string, validated: boolean): void
   /** Whether you may vote on this take, and whether you already have. */
-  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean }
 }
 
 /**
@@ -2045,7 +2045,8 @@ function TargetAudioChip({
             >
               {vote.voted ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
               {/* A piece is approved on its own (decision 7). */}
-              {t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")}
+              {/* AQU-2733: only your automatic vote so far — the item makes it yours. */}
+              {t(vote.voted ? "editor.timeline.takeMenuUnapprove" : vote.auto ? "editor.timeline.takeMenuApproveAuto" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")}
             </ContextMenuItem>
           </>
         )}

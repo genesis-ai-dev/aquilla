@@ -843,3 +843,53 @@ describe("the two validated-by lists are spaced alike", () => {
     expect(headingOf(audioList).className).toBe(headingOf(textList).className)
   })
 })
+
+// AQU-2733 review: the recorder's automatic vote on their own fresh take shows
+// as their approval, but it is the app's, not their verdict. A press turns it
+// into their own (the vote is sent again, without the automatic mark) instead
+// of doing nothing or taking it away; once it is theirs, a press opens the list
+// and the trash there withdraws it, as for any vote.
+describe("your automatic vote on your own fresh take", () => {
+  const fresh = () => take({ audioId: "a", validatorCount: 1, validators: ["ana"], autoValidators: ["ana"] })
+
+  it("still draws as your approval", () => {
+    draw([fresh()])
+    expect(button()).toHaveAccessibleName(/validated automatically/i)
+    expect(button()).toHaveAttribute("aria-pressed", "false")
+  })
+
+  it("a press makes it your own approval, not a withdrawal", async () => {
+    const { onValidationChange } = draw([fresh()])
+    await userEvent.click(button()!)
+    expect(onValidationChange).toHaveBeenCalledExactlyOnceWith("a", true)
+    expect(screen.queryByRole("dialog")).toBeNull()
+    // Shown as yours straight away, before the server answers; still one vote.
+    expect(button()).toHaveAttribute("aria-pressed", "true")
+    expect(button()).toHaveAccessibleName(/Audio validated — GEN 1:1/i)
+  })
+
+  // A hover only names the button (AQU-2260): the name says so, and so does
+  // the foot of the list its (i) opens.
+  it("says so in its name and at the foot of its list", async () => {
+    draw([fresh()])
+    expect(button()).toHaveAccessibleName("Audio validated automatically — GEN 1:1. Click to validate it yourself.")
+    await userEvent.click(listInfo())
+    expect(await screen.findByTestId("audio-validation-blocked-note")).toHaveTextContent(
+      "Validated automatically when you recorded it — click to validate it yourself",
+    )
+  })
+
+  it("once it is yours, a press opens the list and the trash withdraws it as normal", async () => {
+    const { onValidationChange } = draw([take({ audioId: "a", validatorCount: 1, validators: ["ana"] })])
+    await userEvent.click(button()!)
+    const list = await screen.findByRole("dialog")
+    await userEvent.click(within(list).getByRole("button", { name: /remove your validation/i }))
+    expect(onValidationChange).toHaveBeenCalledExactlyOnceWith("a", false)
+  })
+
+  it("someone else's automatic vote does not change what a press does for you", async () => {
+    const { onValidationChange } = draw([take({ audioId: "a", validatorCount: 1, validators: ["bo"], autoValidators: ["bo"] })])
+    await userEvent.click(button()!)
+    expect(onValidationChange).toHaveBeenCalledExactlyOnceWith("a", true)
+  })
+})

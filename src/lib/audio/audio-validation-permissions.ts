@@ -42,6 +42,8 @@ export interface CellLikeAudio {
     validators?: string[]
     /** AQU-2296: username → when they validated this take (ms). */
     validatorDecidedTs?: Record<string, number>
+    /** AQU-2733: which of `validators` is the recorder's automatic vote. */
+    autoValidators?: string[]
     recordedBy?: string | null
     /** AQU-1767: the take a piece was cut from, and where it starts in the clip. */
     pieceOf?: string | null
@@ -79,6 +81,8 @@ export function audioEntryFromCell(cell: CellLikeAudio | undefined): CellAudioEn
       // AQU-2296: the stamps ride with the names, or the popover has names
       // and no dates — which is how it shipped the first time.
       ...(att.validatorDecidedTs ? { validatorDecidedTs: att.validatorDecidedTs } : {}),
+      // AQU-2733: so every surface can tell your automatic vote from your own.
+      ...(att.autoValidators ? { autoValidators: att.autoValidators } : {}),
       ...(att.recordedBy !== undefined ? { recordedBy: att.recordedBy } : {}),
     }
   }
@@ -193,6 +197,7 @@ export function audioValidationTakes(
       validatorCount: take.validatorCount ?? 0,
       validators: take.validators ?? [],
       validatorDecidedTs: take.validatorDecidedTs ?? {},
+      ...(take.autoValidators?.length ? { autoValidators: take.autoValidators } : {}),
       isGenerated: Boolean(take.voiceId),
       canValidate: verdict.canValidate,
       ...(verdict.reason ? { blockedReason: reasonText(verdict.reason) } : {}),
@@ -201,21 +206,43 @@ export function audioValidationTakes(
 }
 
 /**
+ * Your vote on a take: none, the automatic one the app cast for you when you
+ * recorded it (AQU-2733), or one you gave yourself. The automatic one shows as
+ * your approval, but it is not your verdict, so every approve control treats
+ * it as not yet given: a press turns it into your own approval instead of
+ * taking it away, and a batch approve replaces it.
+ */
+export type MyTakeVote = "none" | "auto" | "mine"
+
+export function myTakeVote(
+  take: { validators?: readonly string[] | null; autoValidators?: readonly string[] | null } | null | undefined,
+  username: string,
+): MyTakeVote {
+  if (!take || !(take.validators ?? []).includes(username)) return "none"
+  return (take.autoValidators ?? []).includes(username) ? "auto" : "mine"
+}
+
+/**
  * Whether the viewer may vote on ONE take, and whether they have: what the
  * timeline's right-click menu asks of the chip it opened on. A piece of a cut
  * take answers for itself alone (decision 7, replacing Sam's 2026-10-15 ruling
  * that a piece answered for its whole take). A take the line does not measure
  * (not selected, or the source clip) takes no vote.
+ *
+ * `voted` is a vote you gave yourself; your automatic vote on your own fresh
+ * take is `auto` instead (AQU-2733), so "Approve" is still offered and turns
+ * it into yours.
  */
 export function takeVoteState(
   entry: CellAudioEntry | undefined,
   project: Parameters<typeof audioValidationTakes>[1],
   policy: AudioValidationPolicy,
   audioId: string,
-): { canVote: boolean; voted: boolean } {
+): { canVote: boolean; voted: boolean; auto: boolean } {
   const take = audioValidationTakes(entry, project, policy, () => "")
     .find((x) => x.audioId === audioId && x.canValidate)
-  return { canVote: take != null, voted: take != null && take.validators.includes(policy.username) }
+  const mine = myTakeVote(take, policy.username)
+  return { canVote: take != null, voted: take != null && mine === "mine", auto: take != null && mine === "auto" }
 }
 
 /** Where a take a line's audio check stands for LIVES: the row's own cell, or

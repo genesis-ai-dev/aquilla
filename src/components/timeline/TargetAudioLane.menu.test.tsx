@@ -174,6 +174,20 @@ describe("TargetAudioLane — a take's right-click menu (AQU-1767)", () => {
     expect(screen.queryByTestId("tl-take-menu-vote")).toBeNull()
   })
 
+  // AQU-2733 review: your only vote is the automatic one from recording the
+  // take — the item approves it yourself, never withdraws it.
+  it("on a take carrying only your automatic vote, offers to approve it yourself", async () => {
+    const auto = menuActions({ voteState: vi.fn(() => ({ canVote: true, voted: false, auto: true })) })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={auto} />,
+    )
+    rightClick("tl-target-c1", 80)
+    const item = await screen.findByTestId("tl-take-menu-vote")
+    expect(item.textContent).toContain("Approved automatically — approve it yourself")
+    fireEvent.click(item)
+    expect(auto.vote).toHaveBeenCalledWith("c1", TAKE, true)
+  })
+
   it("names a cut take's part a piece", async () => {
     const c = cell({
       [TAKE]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000, trimEndMs: 2000, label: "Take 1 · 1" },

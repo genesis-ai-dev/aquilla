@@ -10,6 +10,7 @@ import {
   audioValidationTakes,
   canValidateTake,
   lineValidationTakes,
+  myTakeVote,
   takeVoteState,
 } from "./audio-validation-permissions"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
@@ -180,9 +181,9 @@ describe("takeVoteState", () => {
   )
 
   it("answers for the one piece asked about, never for its siblings", () => {
-    expect(takeVoteState(cut, {}, policy(), "p2")).toEqual({ canVote: true, voted: true })
-    expect(takeVoteState(cut, {}, policy(), "p1")).toEqual({ canVote: true, voted: false })
-    expect(takeVoteState(cut, {}, policy(), "p3")).toEqual({ canVote: true, voted: false })
+    expect(takeVoteState(cut, {}, policy(), "p2")).toEqual({ canVote: true, voted: true, auto: false })
+    expect(takeVoteState(cut, {}, policy(), "p1")).toEqual({ canVote: true, voted: false, auto: false })
+    expect(takeVoteState(cut, {}, policy(), "p3")).toEqual({ canVote: true, voted: false, auto: false })
   })
 
   it("refuses the person who recorded the take on every piece when self-validation is off", () => {
@@ -207,9 +208,9 @@ describe("takeVoteState", () => {
 
   it("answers for a take never cut exactly as before", () => {
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 1, validators: ["ana"] } }, { recording: "a" })
-    expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true })
-    expect(takeVoteState(whole, {}, policy({ username: "cy" }), "a")).toEqual({ canVote: true, voted: false })
-    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true, auto: false })
+    expect(takeVoteState(whole, {}, policy({ username: "cy" }), "a")).toEqual({ canVote: true, voted: false, auto: false })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: false, voted: false, auto: false })
   })
 })
 
@@ -362,5 +363,31 @@ describe("lineValidationTakes — takes on more than one track", () => {
     const one = { id: "line-1", fileId: "subs", attachments: { a: { slot: "recording", label: "Take 3" } }, selectedAudioId: "a" }
     const { takes } = lineValidationTakes(one, undefined, {}, policy(), reason, name, track)
     expect(takes[0].label).toBe("Take 3")
+  })
+})
+
+// AQU-2733 review: the recorder's automatic vote on a fresh take shows as
+// their approval, but a press must turn it into theirs, not take it away.
+describe("your automatic vote is not yet your own approval", () => {
+  const fresh = audioEntryFromCell({
+    attachments: { t: { slot: "recording", validatorCount: 1, validators: ["ana"], autoValidators: ["ana"], recordedBy: "ana" } },
+    selectedBySlot: { recording: "t" },
+    selectedAudioId: "t",
+  })
+
+  it("tells none, automatic and your own apart", () => {
+    expect(myTakeVote({ validators: [] }, "ana")).toBe("none")
+    expect(myTakeVote({ validators: ["ana"], autoValidators: ["ana"] }, "ana")).toBe("auto")
+    expect(myTakeVote({ validators: ["ana"] }, "ana")).toBe("mine")
+    expect(myTakeVote({ validators: ["ana", "bo"], autoValidators: ["bo"] }, "ana")).toBe("mine")
+  })
+
+  it("carries the automatic mark from the editor's cell to the control's take", () => {
+    expect(audioValidationTakes(fresh, {}, policy(), reason)[0].autoValidators).toEqual(["ana"])
+  })
+
+  it("the timeline menu still offers Approve on a take carrying only your automatic vote", () => {
+    expect(takeVoteState(fresh, {}, policy(), "t")).toEqual({ canVote: true, voted: false, auto: true })
+    expect(takeVoteState(fresh, {}, policy({ username: "bo" }), "t")).toEqual({ canVote: true, voted: false, auto: false })
   })
 })

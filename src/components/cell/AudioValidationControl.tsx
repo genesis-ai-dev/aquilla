@@ -8,6 +8,7 @@ import { NOTE_CONTENT_CLASS, NoteOnClick } from "@/components/ui/info-note"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { lineState } from "./audio-validation-state"
+import { myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { ValidatedOnLine } from "./ValidatedOnLine"
 
 /**
@@ -44,6 +45,12 @@ export interface AudioValidationTake {
    * and a name with no stamp simply gets no date line.
    */
   validatorDecidedTs?: Record<string, number>
+  /**
+   * AQU-2733: which of `validators` is the recorder's automatic vote, cast by
+   * the app when the take was made. Shown as their approval; a press turns it
+   * into one they gave themselves.
+   */
+  autoValidators?: string[]
   /** TTS rather than a person. Never auto-validated; can still be validated by hand. */
   isGenerated: boolean
   /**
@@ -129,8 +136,11 @@ export function AudioValidationControl({
    * would snap the two that had arrived back to their old state while the
    * third was still in flight.
    */
+  // AQU-2733: `atRequest` is your vote as it stood — none, automatic, or
+  // yours — so a press that turns your automatic vote into your own shows at
+  // once too, and expires the same way.
   const [pending, setPending] = useState<
-    Record<string, { value: boolean; atRequest: boolean; at: number }>
+    Record<string, { value: boolean; atRequest: MyTakeVote; at: number }>
   >({})
 
   // Retire a guess the moment the server's answer for that take has MOVED
@@ -142,7 +152,7 @@ export function AudioValidationControl({
   useEffect(() => {
     const stale = takes.filter((take) => {
       const guess = pending[take.audioId]
-      return guess && guess.atRequest !== take.validators.includes(currentUsername)
+      return guess && guess.atRequest !== myTakeVote(take, currentUsername)
     })
     if (stale.length === 0) return
     setPending((current) => {
@@ -154,8 +164,10 @@ export function AudioValidationControl({
 
   const displayed = useMemo(() => takes.map((take) => {
     const guess = pending[take.audioId]
-    const has = take.validators.includes(currentUsername)
-    if (!guess || guess.atRequest !== has || guess.value === has) return take
+    const now = myTakeVote(take, currentUsername)
+    const target: MyTakeVote = guess?.value ? "mine" : "none"
+    if (!guess || guess.atRequest !== now || target === now) return take
+    const had = now !== "none"
     // AQU-2296: the optimistic row carries the click's own clock, so your name
     // never appears for a beat with a blank date line beside it. The server's
     // `decided_ts` replaces it as soon as the read lands.
@@ -165,10 +177,13 @@ export function AudioValidationControl({
     return {
       ...take,
       validators: guess.value
-        ? [...take.validators, currentUsername]
+        ? (had ? take.validators : [...take.validators, currentUsername])
         : take.validators.filter((name) => name !== currentUsername),
-      validatorCount: Math.max(0, take.validatorCount + (guess.value ? 1 : -1)),
+      validatorCount: Math.max(0, take.validatorCount + (guess.value ? (had ? 0 : 1) : -1)),
       validatorDecidedTs: stamps,
+      ...(take.autoValidators
+        ? { autoValidators: take.autoValidators.filter((name) => name !== currentUsername) }
+        : {}),
     }
   }), [takes, pending, currentUsername])
 
@@ -184,9 +199,13 @@ export function AudioValidationControl({
   const state = unrecorded.length > 0 && recordedState === "full"
     ? (recorded.every((take) => take.validators.includes(currentUsername)) ? "self" : "others")
     : recordedState
+  // AQU-2733: your automatic vote on your own fresh take is still to give —
+  // a press makes it yours.
   const mineToGive = displayed.filter(
-    (take) => take.canValidate && !take.validators.includes(currentUsername),
+    (take) => take.canValidate && myTakeVote(take, currentUsername) !== "mine",
   )
+  const onlyAutoToGive = mineToGive.length > 0
+    && mineToGive.every((take) => myTakeVote(take, currentUsername) === "auto")
   // THE FRACTION IS YOUR PROGRESS ACROSS THE TRACKS, not the line's. Sam,
   // 2026-09-22, after seeing "0/2" beside a single check on a line he had
   // fully signed off: it used to count takes that had REACHED the threshold,
@@ -200,12 +219,10 @@ export function AudioValidationControl({
   const mineDone = recorded.filter((take) => take.validators.includes(currentUsername)).length
   const showFraction = recorded.length > 1 && state !== "full" && mineToGive.length > 0
   const allMine = recorded.length > 0 && mineToGive.length === 0
-    && recorded.every((take) => take.validators.includes(currentUsername))
+    && recorded.every((take) => myTakeVote(take, currentUsername) === "mine")
 
   const change = (audioId: string, validated: boolean) => {
-    const atRequest = takes
-      .find((take) => take.audioId === audioId)
-      ?.validators.includes(currentUsername) ?? false
+    const atRequest = myTakeVote(takes.find((take) => take.audioId === audioId), currentUsername)
     setPending((current) => ({
       ...current,
       [audioId]: { value: validated, atRequest, at: Date.now() },
@@ -267,6 +284,8 @@ export function AudioValidationControl({
   const blocked = displayed.find((take) => !take.canValidate && take.blockedReason)
   const tooltip = readOnly
     ? t("editor.audioValidation.readOnlyNone")
+    : onlyAutoToGive
+    ? t("editor.audioValidation.autoValidatedTooltip")
     : mineToGive.length > 0
     ? t("editor.audioValidation.notValidatedTooltip")
     : unrecorded[0]?.blockedReason
@@ -299,6 +318,8 @@ export function AudioValidationControl({
   // why nobody can vote HERE.
   const blockedNote = readOnly
     ? t("editor.audioValidation.readOnlyNote")
+    // AQU-2733: and why the check press still does something here.
+    : onlyAutoToGive ? tooltip
     : !clickable && !allMine ? tooltip : null
 
   // THE LABEL IS DERIVED FROM `state`, the same thing the icon is. It used to
@@ -323,6 +344,9 @@ export function AudioValidationControl({
     ? t("editor.audioValidation.ariaPartUnrecorded", { ref: cellRef })
     : pressOpensPieces
     ? t("editor.audioValidation.ariaPiecesOneByOne", { done: mineDone, total: recorded.length, ref: cellRef })
+    // AQU-2733: what is left is only your automatic vote; a press makes it yours.
+    : pressVotes && onlyAutoToGive
+    ? t("editor.audioValidation.ariaAutoValidated", { ref: cellRef })
     : state === "full"
     // "Click to remove your validation" only when there IS one of mine on
     // every take. A line others finished used to say it to someone who had
@@ -496,7 +520,7 @@ export function AudioValidationControl({
             {t("editor.audioValidation.validatedBy")}
           </li>
           {displayed.map((take) => {
-            const mine = take.validators.includes(currentUsername)
+            const mine = myTakeVote(take, currentUsername) === "mine"
             const short = take.unrecorded ? 0 : Math.max(0, requirement - take.validatorCount)
             return (
               // AQU-2296: NO padding of its own. It used to carry `px-1 py-1`

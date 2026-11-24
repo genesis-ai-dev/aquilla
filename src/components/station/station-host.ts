@@ -30,7 +30,7 @@ export interface StationHost {
   /** The take's track colours (take-colors.ts). */
   trackVars(fileId: string, slot: string | undefined): Record<string, string>
   /** Whether you may approve this take, and whether you have. */
-  voteState(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  voteState(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean }
   vote(cellId: string, audioId: string, validated: boolean): Promise<void>
   /** Trim, recorded as one Undo step (the timeline's own edge-drag path). */
   trim(cellId: string, audioId: string, trims: { trimStartMs?: number; trimEndMs?: number }): Promise<void>

@@ -1118,6 +1118,8 @@ export const editor = defineNamespace({
     "editor.timeline.takeMenuSplitAtPlayhead": "Split at the playhead",
     "editor.timeline.takeMenuApprove": "Approve this take",
     "editor.timeline.takeMenuApprovePiece": "Approve this piece",
+    // AQU-2733: only the vote the app cast when you recorded it so far.
+    "editor.timeline.takeMenuApproveAuto": "Approved automatically — approve it yourself",
     "editor.timeline.takeMenuUnapprove": "Remove my approval",
     "editor.timeline.takeMenuRename": "Rename…",
     "editor.timeline.takeMenuDeleteTake": "Delete take",
@@ -2343,6 +2345,9 @@ export const editor = defineNamespace({
 
     // — Audio validation (AQU-490): the same control, one vote per TAKE ——
     "editor.audioValidation.notValidatedTooltip": "Audio not validated — click to validate",
+    // AQU-2733: your only vote is the one the app cast when you recorded it.
+    "editor.audioValidation.autoValidatedTooltip": "Validated automatically when you recorded it — click to validate it yourself",
+    "editor.audioValidation.ariaAutoValidated": "Audio validated automatically — {ref}. Click to validate it yourself.",
     "editor.audioValidation.outOfScopeTooltip": "Outside your assigned files",
     "editor.audioValidation.unavailableTooltip": "Audio validation unavailable",
     "editor.audioValidation.noAudioTooltip": "No audio to validate",
@@ -9156,6 +9161,18 @@ export const editor = defineNamespace({
           "Marker appended after the current user's own name in validator lists, so " +
           "they can spot themselves. Parenthesised, second person.",
         maxLength: 12,
+      },
+      "editor.audioValidation.autoValidatedTooltip": {
+        description:
+          "AQU-2733. Tooltip on the audio validation control when the viewer's only vote on the " +
+          "recording is the one the app cast for them automatically when they recorded it. A click " +
+          "turns it into their own validation. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.ariaAutoValidated": {
+        description:
+          "AQU-2733. Screen-reader name of the audio validation button when the viewer's only vote is " +
+          "the automatic one from recording the take. A click makes it their own validation.",
+        placeholders: { ref: "The line's reference, e.g. 'GEN 1:1'." },
       },
       "editor.audioValidation.notValidatedTooltip": {
         description:

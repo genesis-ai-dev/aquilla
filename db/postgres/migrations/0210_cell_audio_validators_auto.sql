@@ -1,0 +1,21 @@
+-- 0210_cell_audio_validators_auto.sql — AQU-2733: the app's own vote on a fresh take.
+--
+-- A fresh recording gets its recorder's approval from the app (AQU-490,
+-- `shouldAutoValidateFreshRecording`). That vote is the machine's, not a
+-- person's verdict on the words, so the transcript check ("N words differ")
+-- must not count it. The recorder's app now says so on the vote itself
+-- (`cell.audio.validate` payload `auto: true`) and the projection keeps it
+-- here. A later vote by the same person replaces the row, so a clicked
+-- approval clears it.
+--
+-- Every row stored before this ships reads false: counted as a person's
+-- approval, which is how the app treated every vote until now. No backfill.
+--
+-- One statement. ADD COLUMN with a constant DEFAULT and NOT NULL is a
+-- metadata-only change in Postgres 11+ (no table rewrite, no long lock), so
+-- it is safe on a large table. Idempotent; a database loaded from schema.sql
+-- already has it.
+--
+-- Numbered 0210: dev ends at 0206 and other open branches hold 0207-0209.
+
+ALTER TABLE cell_audio_validators ADD COLUMN IF NOT EXISTS auto BOOLEAN NOT NULL DEFAULT false;

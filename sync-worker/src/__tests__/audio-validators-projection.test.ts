@@ -503,13 +503,15 @@ describe('the audio-attachments read carries votes', () => {
 //
 // A fresh take gets its recorder's vote the moment it is made (AQU-490). That
 // vote is the app's, not a verdict on the words, so the transcript check must
-// not count it. The read names it in `autoValidators`, worked out from the
-// logged event that cast the standing vote: the recorder's own, sent within
-// seconds of the take's attach on their own clock.
+// not count it. The recorder's app says so on the vote itself (`auto: true`);
+// the projection keeps it in `cell_audio_validators.auto` and the read names
+// it in `autoValidators`. No clocks are compared: a send queued offline for
+// ten minutes is still the app's vote, and a person approving a fresh piece a
+// second after cutting it is still a person's.
 // ---------------------------------------------------------------------------
 
 describe('the read names the recorder\'s automatic vote (AQU-2733)', () => {
-  const read = async (db: AquillaDb) => {
+  const read = async (db: AquillaDb, audioId = 'a1') => {
     const token = await makeTestToken(SECRET, { projectId: P, fileId: F })
     const res = (await handleCellAudioReadRequest(
       new Request(`https://w/api/v1/projects/${P}/files/${F}/audio-attachments`, {
@@ -521,56 +523,92 @@ describe('the read names the recorder\'s automatic vote (AQU-2733)', () => {
     const body = (await res.json()) as {
       cells: Record<string, { attachments: Record<string, { validators: string[]; autoValidators?: string[] }> }>
     }
-    return body.cells[C].attachments.a1
+    return body.cells[C].attachments[audioId]
   }
 
-  /** Log the event as the server would, then project it. */
-  async function logged<K extends EventKind>(db: AquillaDb, kind: K, payload: unknown, over: Partial<PersistedEvent>) {
-    const e = makeEvent(kind, payload, over)
-    await db
-      .prepare(
-        `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq)
-         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-      )
-      .bind(e.id, e.projectId, e.fileId, e.cellId, e.kind, e.author, JSON.stringify(e.payload), e.clientTs, e.serverTs, e.serverSeq)
-      .run()
-    await project(db, kind, payload, over)
+  const autoOf = async (db: AquillaDb, audioId: string, username: string) =>
+    (await db
+      .prepare(`SELECT auto FROM cell_audio_validators WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ? AND username = ?`)
+      .bind(P, F, C, audioId, username)
+      .first<{ auto: boolean }>())?.auto
+
+  /** ana records a1, and her app votes for her (`auto: true`). */
+  async function recorded(db: AquillaDb, delayMs = 0) {
+    await project(db, 'cell.audio.attach', { audioId: 'a1', url: 'frontier-audio://a1', slot: 'recording', durationMs: 4_000 },
+      { author: 'ana', id: 'e-attach', clientTs: 1_000, serverTs: 5_000 + delayMs, serverSeq: 1 })
+    await project(db, 'cell.audio.validate', { audioId: 'a1', auto: true },
+      { author: 'ana', id: 'e-auto', clientTs: 1_040, serverTs: 5_001 + delayMs, serverSeq: 2 })
   }
 
-  /** ana records a1 at 1 000 on her clock, and the app votes for her 40 ms later. */
-  async function recorded(db: AquillaDb) {
-    await logged(db, 'cell.audio.attach', { audioId: 'a1', url: 'frontier-audio://a1', slot: 'recording' },
-      { author: 'ana', id: 'e-attach', clientTs: 1_000, serverTs: 5_000, serverSeq: 1 })
-    await logged(db, 'cell.audio.validate', { audioId: 'a1' },
-      { author: 'ana', id: 'e-auto', clientTs: 1_040, serverTs: 5_001, serverSeq: 2 })
-  }
-
-  it('names the vote cast as the take was made', async () => {
+  it('names the vote cast as the take was made, and stores it as automatic', async () => {
     const { db, close } = await makeTestDb()
     await recorded(db)
+    expect(await autoOf(db, 'a1', 'ana')).toBe(true)
     const take = await read(db)
     expect(take.validators).toEqual(['ana'])
     expect(take.autoValidators).toEqual(['ana'])
     await close()
   })
 
-  it('counts the recorder\'s own approval once they give it themselves', async () => {
+  it('still names it when the recording was queued offline and sent ten minutes late', async () => {
+    const { db, close } = await makeTestDb()
+    await recorded(db, 600_000)
+    expect((await read(db)).autoValidators).toEqual(['ana'])
+    await close()
+  })
+
+  it('a later clicked approval replaces the automatic vote and counts', async () => {
     const { db, close } = await makeTestDb()
     await recorded(db)
-    await logged(db, 'cell.audio.unvalidate', { audioId: 'a1' },
-      { author: 'ana', id: 'e-un', clientTs: 90_000, serverTs: 95_000, serverSeq: 3 })
-    await logged(db, 'cell.audio.validate', { audioId: 'a1' },
+    await project(db, 'cell.audio.validate', { audioId: 'a1' },
       { author: 'ana', id: 'e-click', clientTs: 91_000, serverTs: 96_000, serverSeq: 4 })
+    expect(await autoOf(db, 'a1', 'ana')).toBe(false)
     const take = await read(db)
     expect(take.validators).toEqual(['ana'])
     expect(take.autoValidators).toBeUndefined()
     await close()
   })
 
-  it('never names anyone else\'s vote, however soon it came', async () => {
+  it('un-approving then approving on purpose counts', async () => {
     const { db, close } = await makeTestDb()
     await recorded(db)
-    await logged(db, 'cell.audio.validate', { audioId: 'a1' },
+    await project(db, 'cell.audio.unvalidate', { audioId: 'a1' },
+      { author: 'ana', id: 'e-un', clientTs: 90_000, serverTs: 95_000, serverSeq: 3 })
+    await project(db, 'cell.audio.validate', { audioId: 'a1' },
+      { author: 'ana', id: 'e-click', clientTs: 91_000, serverTs: 96_000, serverSeq: 4 })
+    expect((await read(db)).autoValidators).toBeUndefined()
+    await close()
+  })
+
+  it('a person approving a piece right after cutting it counts', async () => {
+    const { db, close } = await makeTestDb()
+    await project(db, 'cell.audio.attach', { audioId: 'a1', url: 'frontier-audio://a1', slot: 'recording', durationMs: 4_000 },
+      { author: 'ana', id: 'e-attach', clientTs: 1_000, serverTs: 1_000, serverSeq: 1 })
+    await project(db, 'cell.audio.cut', { audioId: 'a1', atMs: 2_000, newAudioId: 'a2' },
+      { author: 'ana', id: 'e-cut', clientTs: 50_000, serverTs: 50_000, serverSeq: 2 })
+    await project(db, 'cell.audio.validate', { audioId: 'a2' },
+      { author: 'ana', id: 'e-ok', clientTs: 50_300, serverTs: 50_300, serverSeq: 3 })
+    const piece = await read(db, 'a2')
+    expect(piece.validators).toEqual(['ana'])
+    expect(piece.autoValidators).toBeUndefined()
+    await close()
+  })
+
+  it('a vote stored before the marker existed counts as a person\'s', async () => {
+    const { db, close } = await makeTestDb()
+    await project(db, 'cell.audio.attach', { audioId: 'a1', url: 'frontier-audio://a1', slot: 'recording' },
+      { author: 'ana', id: 'e-attach', clientTs: 1_000, serverTs: 5_000, serverSeq: 1 })
+    await project(db, 'cell.audio.validate', { audioId: 'a1' },
+      { author: 'ana', id: 'e-old', clientTs: 1_040, serverTs: 5_001, serverSeq: 2 })
+    expect(await autoOf(db, 'a1', 'ana')).toBe(false)
+    expect((await read(db)).autoValidators).toBeUndefined()
+    await close()
+  })
+
+  it('never names anyone else\'s vote', async () => {
+    const { db, close } = await makeTestDb()
+    await recorded(db)
+    await project(db, 'cell.audio.validate', { audioId: 'a1' },
       { author: 'bo', id: 'e-bo', clientTs: 1_050, serverTs: 5_002, serverSeq: 3 })
     const take = await read(db)
     expect(take.validators).toEqual(['bo', 'ana'])

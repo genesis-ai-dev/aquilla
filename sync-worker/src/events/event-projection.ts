@@ -2914,15 +2914,21 @@ case 'cell.audio.attach': {
               // a fact about the take. NULL while the take itself is
               // un-backfilled (AQU-1616); the SET below fills it on the next
               // vote once the take has one.
+              //
+              // AQU-2733: `auto` is the vote's own marker, true only when the
+              // recorder's app cast it for a fresh take. A newer vote replaces
+              // it, so a clicked approval (no marker) clears it. Older clients
+              // never send it, so their votes count as a person's.
               `INSERT INTO cell_audio_validators (
-                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id
+                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id, auto
                ) VALUES (?, ?, ?, ?, ?, ?, (
                  SELECT lane_id FROM cell_audio
                   WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
-               ))
+               ), ?)
                ON CONFLICT(project_id, file_id, cell_id, audio_id, username)
                DO UPDATE SET decided_ts = excluded.decided_ts,
-                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id)
+                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id),
+                             auto = excluded.auto
                  WHERE excluded.decided_ts > cell_audio_validators.decided_ts`,
             )
             .bind(
@@ -2936,6 +2942,7 @@ case 'cell.audio.attach': {
               event.fileId,
               event.cellId,
               p.audioId,
+              p.auto === true,
             ),
         )
       } else {

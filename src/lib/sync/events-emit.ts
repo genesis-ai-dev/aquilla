@@ -1498,8 +1498,9 @@ export interface CellAudioValidateInput {
   source?: TelemetrySource
   /**
    * AQU-1572: the recorder's own vote for a fresh take
-   * (`shouldAutoValidateFreshRecording`), not a listener's review. Telemetry
-   * only, never on the wire; reported as `auto: true`.
+   * (`shouldAutoValidateFreshRecording`), not a listener's review. Reported
+   * as `auto: true` in telemetry, and (AQU-2733) sent on the vote itself so
+   * the transcript check does not count it as a person's approval.
    */
   auto?: boolean
   /** AQU-1572: where in the app it was done ("cell", "selection", "batch"…). Telemetry only, never on the wire. */
@@ -1518,7 +1519,7 @@ export async function emitCellAudioValidate(input: CellAudioValidateInput): Prom
     cellId: input.cellId,
     parentId: null,
     author: input.author,
-    payload: { audioId: input.audioId, ...targetLaneFields(input) },
+    payload: { audioId: input.audioId, ...targetLaneFields(input), ...(input.auto ? { auto: true } : {}) },
     clientTs: input.clientTs,
   })
   captureCellValidation(true, { // AQU-1572

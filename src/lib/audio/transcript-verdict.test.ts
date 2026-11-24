@@ -157,3 +157,26 @@ describe("selectedTakeCheck — a split take is checked whole", () => {
     expect(selectedTakeCheck({ ...auto, selectedAudioId: "a" }).approved).toBe(false)
   })
 })
+
+// AQU-2733: an accent on a Latin, Greek or Cyrillic letter is spelling; a
+// vowel sign in an abugida (Devanagari, Thai…) is a different word, so it is
+// kept.
+describe("looseWords — accents only where they are accents", () => {
+  it("drops accents on Latin, Greek and Cyrillic letters", () => {
+    expect(looseWords("jawá")).toEqual(looseWords("jawa"))
+    expect(looseWords("oře")).toEqual(looseWords("ore"))
+    expect(looseWords("λόγος")).toEqual(looseWords("λογος"))
+    expect(looseWords("йо́д")).toEqual(looseWords("йод"))
+  })
+
+  it("keeps Devanagari vowel signs: कम is not काम", () => {
+    expect(looseWords("कम")).not.toEqual(looseWords("काम"))
+    expect(wordDifferences(looseWords("कम"), looseWords("काम"))).toBe(1)
+  })
+
+  it("keeps Thai vowel and tone marks", () => {
+    expect(looseWords("กิน")).toEqual(["กิน"])
+    expect(looseWords("ไม่")).toEqual(["ไม่"])
+    expect(looseWords("มา")).not.toEqual(looseWords("ม้า"))
+  })
+})

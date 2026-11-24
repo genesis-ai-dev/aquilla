@@ -31,18 +31,25 @@ const UNSPLIT_LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", ħ:
 // punctuation rule alone kept them.
 const APOSTROPHE_LETTERS = /[\u02B9-\u02BF]/g
 
+// The combining marks after a Latin, Greek or Cyrillic letter: accents, which
+// are spelling. A mark after any other letter (a Devanagari or Thai vowel
+// sign, say) is part of the word: कम and काम are two words.
+const ACCENTS = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu
+
 /** Lower-case words with punctuation, accents and apostrophes dropped — the
  *  transcript card's long-standing "loosely equal" rule, as a word list.
  *  Accents too (AQU-2733): a transcriber writing "kerana" for "kěrana" heard
- *  the word right. */
+ *  the word right. Only on Latin, Greek and Cyrillic letters; every other
+ *  script keeps its marks. */
 export function looseWords(text: string): string[] {
   const norm = text
     .toLowerCase()
     .normalize("NFD")
-    .replace(/\p{M}/gu, "")
+    .replace(ACCENTS, "$1")
     .replace(/[øłđħıŧ]/g, (c) => UNSPLIT_LETTERS[c] ?? c)
     .replace(APOSTROPHE_LETTERS, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
+    .normalize("NFC")
     .trim()
     .replace(/\s+/g, " ")
   return norm ? norm.split(" ") : []

@@ -179,7 +179,7 @@ import { CellDetailDialog } from "./CellDetailDialog"
 import { CellMetadataTab, hasCellMetadata } from "./CellMetadataTab"
 import { displayFieldLabel, displayFieldValue, useCellDisplayFields } from "@/lib/store/cell-display-fields"
 import { activeWordRange, findActiveTimingIndex } from "@/lib/audio/timings"
-import { takeApproved, transcriptVerdict, verdictNeedsAttention } from "@/lib/audio/transcript-verdict"
+import { selectedTakeCheck, transcriptVerdict, verdictNeedsAttention } from "@/lib/audio/transcript-verdict"
 import { isWordSeekClick, timingFromClick } from "@/lib/audio/seek-word-click"
 import { KaraokeReadText } from "./KaraokeReadText"
 import { resolveCurrentCellIndex } from "@/lib/editor/current-index"
@@ -8554,20 +8554,15 @@ function EditorRow({
   }, [])
   // AQU-2733: the same verdict the take's own label reads (accents and
   // apostrophes aside, and silent once a person approved the take), so the
-  // row's dot, the tab's dot and the label can never disagree.
-  const selectedTakeAttachment = cell.selectedAudioId ? cell.attachments?.[cell.selectedAudioId] : undefined
-  const transcriptNeedsAttention = useMemo(
-    () =>
-      hasAudio &&
-      verdictNeedsAttention(
-        transcriptVerdict({
-          timings: cellAudioTimings,
-          cellText: visibleTranslated ?? "",
-          approved: takeApproved([selectedTakeAttachment]),
-        }),
-      ),
-    [hasAudio, cellAudioTimings, visibleTranslated, selectedTakeAttachment],
-  )
+  // row's dot, the tab's dot and the label can never disagree. A split take
+  // is checked whole, every piece, as its label checks it.
+  const transcriptNeedsAttention = useMemo(() => {
+    if (!hasAudio) return false
+    const take = selectedTakeCheck(cell)
+    return verdictNeedsAttention(
+      transcriptVerdict({ timings: take.timings, cellText: visibleTranslated ?? "", approved: take.approved }),
+    )
+  }, [hasAudio, cell, visibleTranslated])
   const chevronAttentionDot: "red" | "amber" | "emerald" | "primary" | null =
     cellInfractions.length > 0
       ? hasMajorInfraction

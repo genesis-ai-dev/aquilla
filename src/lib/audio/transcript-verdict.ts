@@ -3,6 +3,7 @@
 // tab (2026-09-29), so the two can never disagree.
 
 import { tokenizeWords } from "@/lib/audio/timings"
+import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 
 export type TranscriptVerdict =
   /** Never transcribed. */
@@ -65,6 +66,32 @@ export function takeApproved(
     const auto = t?.autoValidators ?? []
     return (t?.validators ?? []).some((name) => !auto.includes(name)) || (t?.validatorCount ?? 0) > auto.length
   })
+}
+
+type TakeVotes = {
+  validators?: readonly string[] | null
+  validatorCount?: number | null
+  autoValidators?: readonly string[] | null
+}
+
+/** The selected take as its own label checks it (CellTakeBlock, TakesStrip):
+ *  a split take whole — approved only when every live piece on its track is,
+ *  its transcript off whichever piece holds one. The row's dot and the panel's
+ *  first tab read this, so they agree with the label on a split take too. */
+export function selectedTakeCheck<T extends { word: string; end: number }>(cell: {
+  attachments?: Record<string, TakeVotes & {
+    pieceOf?: string | null
+    slot?: string
+    trimStartMs?: number | null
+    isDeleted?: boolean
+  }> | null
+  audioTimings?: Record<string, readonly T[] | undefined> | null
+  selectedAudioId?: string | null
+}): { approved: boolean; timings: readonly T[] | undefined } {
+  const ids = selectedPieceIds(cell.attachments ?? undefined, cell.selectedAudioId)
+  const timings = ids.map((id) => cell.audioTimings?.[id]).find((tm) => tm && tm.length > 0)
+    ?? (cell.selectedAudioId ? cell.audioTimings?.[cell.selectedAudioId] : undefined)
+  return { approved: takeApproved(ids.map((id) => cell.attachments?.[id])), timings }
 }
 
 /** Does this verdict ask for a look — the amber label, the row's dot and the

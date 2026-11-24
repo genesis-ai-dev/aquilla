@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { looseWords, takeApproved, transcriptVerdict, verdictNeedsAttention, wordDifferences } from "./transcript-verdict"
+import { looseWords, selectedTakeCheck, takeApproved, transcriptVerdict, verdictNeedsAttention, wordDifferences } from "./transcript-verdict"
 
 // Word timings as the transcriber stores them: `end` is a char offset into the
 // cell text when the heard words line up with it.
@@ -108,5 +108,52 @@ describe("transcriptVerdict — people over the machine", () => {
     expect(takeApproved([{ validators: ["ana", "sam"], validatorCount: 2, autoValidators: ["sam"] }])).toBe(true)
     // A split take: every piece, and an automatic vote is no vote.
     expect(takeApproved([{ validators: ["ana"] }, auto])).toBe(false)
+  })
+})
+
+// AQU-2733: the row's dot and the panel's first tab read the SELECTED take the
+// way its own label does (CellTakeBlock, TakesStrip): a split take is checked
+// whole, approved only when every piece is, on whichever piece holds the
+// transcript.
+describe("selectedTakeCheck — a split take is checked whole", () => {
+  const heard = [{ word: "in", start: 0, end: 0.2 }, { word: "the", start: 0.2, end: 0.4 }]
+  const split = {
+    attachments: {
+      a: { slot: "recording", trimStartMs: 0, validators: ["bo"], validatorCount: 1 },
+      b: { slot: "recording", pieceOf: "a", trimStartMs: 2_000, validators: [], validatorCount: 0 },
+      // Another track's take: not a piece of this one.
+      x: { slot: "track-2", pieceOf: "a", trimStartMs: 1_000, validators: [], validatorCount: 0 },
+    },
+    audioTimings: { a: heard },
+  }
+
+  it("is not approved while one piece is not, whichever piece is selected", () => {
+    expect(selectedTakeCheck({ ...split, selectedAudioId: "a" }).approved).toBe(false)
+    expect(selectedTakeCheck({ ...split, selectedAudioId: "b" }).approved).toBe(false)
+  })
+
+  it("is approved once every piece is", () => {
+    const both = { ...split, attachments: { ...split.attachments, b: { ...split.attachments.b, validators: ["bo"], validatorCount: 1 } } }
+    expect(selectedTakeCheck({ ...both, selectedAudioId: "b" }).approved).toBe(true)
+  })
+
+  it("reads the transcript from whichever piece holds it", () => {
+    expect(selectedTakeCheck({ ...split, selectedAudioId: "b" }).timings).toBe(heard)
+  })
+
+  it("leaves a deleted piece out", () => {
+    const gone = { ...split, attachments: { ...split.attachments, b: { ...split.attachments.b, isDeleted: true } } }
+    expect(selectedTakeCheck({ ...gone, selectedAudioId: "a" }).approved).toBe(true)
+  })
+
+  it("reads an unsplit take on its own, and nothing when none is selected", () => {
+    const one = { attachments: { a: { slot: "recording", validators: ["bo"], validatorCount: 1 } }, audioTimings: { a: heard } }
+    expect(selectedTakeCheck({ ...one, selectedAudioId: "a" })).toEqual({ approved: true, timings: heard })
+    expect(selectedTakeCheck({ ...one, selectedAudioId: null })).toEqual({ approved: false, timings: undefined })
+  })
+
+  it("does not count the app's own vote on a piece", () => {
+    const auto = { attachments: { a: { slot: "recording", validators: ["ana"], validatorCount: 1, autoValidators: ["ana"] } }, audioTimings: {} }
+    expect(selectedTakeCheck({ ...auto, selectedAudioId: "a" }).approved).toBe(false)
   })
 })

@@ -30,36 +30,83 @@ const UNSPLIT_LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", ħ:
 // Apostrophe-like letters (ʼ ʻ ʹ ʾ ʿ) are letters to Unicode, so the
 // punctuation rule alone kept them.
 const APOSTROPHE_LETTERS = /[\u02B9-\u02BF]/g
+// Variation selectors (emoji vs text style) and enclosing marks (1️⃣'s
+// keycap) are marks to Unicode, not spelling.
+const VARIATION_SELECTORS = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\p{Me}]/gu
+// A symbol, emoji or punctuation, with any marks riding on it.
+const NOT_A_WORD_CHAR = /[^\p{L}\p{M}\p{N}\s]\p{M}*/gu
+// Marks left with nothing to sit on once their symbol has gone.
+const ORPHAN_MARKS = /(^|\s)\p{M}+/gu
 
-const COMBINING_MARK = /\p{M}/u
+/** One regex per script, built separately: an older Safari that does not
+ *  know a script's name throws on it, and that script is simply skipped
+ *  rather than taking the whole check down. */
+function scriptsPattern(names: readonly string[]): RegExp[] {
+  const out: RegExp[] = []
+  for (const name of names) {
+    try {
+      out.push(new RegExp(`\\p{Script=${name}}`, "u"))
+    } catch {
+      // Unknown to this browser: skip it.
+    }
+  }
+  return out
+}
 
-/** Lower-case words with punctuation and apostrophes dropped — the transcript
- *  card's long-standing "loosely equal" rule, as a word list. With
+// Scripts whose marks are part of spelling: drop a vowel sign or a tone and
+// it is a different word (कम / काम, มา / ม้า, かき / がぎ).
+const MARKS_ARE_SPELLING = scriptsPattern([
+  "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam",
+  "Sinhala", "Thai", "Lao", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Sundanese",
+  "Tai_Tham", "Tai_Viet", "Batak", "Buginese", "Lepcha", "Limbu", "Chakma", "Cham", "New_Tai_Lue",
+  "Tagalog", "Hiragana", "Katakana",
+])
+// Scripts whose marks are pointing, a reading help most text leaves out: a
+// stray tanween or dagesh in a transcript says nothing about the word.
+const MARKS_ARE_POINTING = scriptsPattern(["Arabic", "Hebrew", "Syriac", "Samaritan", "Mandaic"])
+
+const inScripts = (word: string, scripts: readonly RegExp[]) => scripts.some((re) => re.test(word))
+
+/** Lower-case words with punctuation, symbols and apostrophes dropped — the
+ *  transcript card's long-standing "loosely equal" rule, as a word list. With
  *  `keepMarks` false (the default) every combining mark goes too, and the
  *  letters NFD does not split (ø, ł, đ…) lose theirs. */
 export function looseWords(text: string, { keepMarks = false }: { keepMarks?: boolean } = {}): string[] {
-  let norm = text.toLowerCase().normalize("NFD")
+  let norm = text.toLowerCase().normalize("NFD").replace(VARIATION_SELECTORS, "")
+  norm = norm.replace(APOSTROPHE_LETTERS, "").replace(NOT_A_WORD_CHAR, "").replace(ORPHAN_MARKS, "$1")
   if (!keepMarks) norm = norm.replace(/\p{M}+/gu, "").replace(/[øłđħıŧ]/g, (c) => UNSPLIT_LETTERS[c] ?? c)
-  norm = norm
-    .replace(APOSTROPHE_LETTERS, "")
-    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
-    .normalize("NFC")
-    .trim()
-    .replace(/\s+/g, " ")
+  norm = norm.normalize("NFC").trim().replace(/\s+/g, " ")
   return norm ? norm.split(" ") : []
 }
 
+type MarkedWord = { marked: string; bare: string; hasMarks: boolean }
+
+function markedWords(text: string): MarkedWord[] {
+  return looseWords(text, { keepMarks: true }).map((marked) => {
+    const bare = looseWords(marked)[0] ?? ""
+    return { marked, bare, hasMarks: bare !== marked }
+  })
+}
+
+/** Is the word heard the word written? Decided word by word: the marks count
+ *  when the script spells with them, or when the heard word writes them
+ *  (outside the pointed scripts); otherwise both are compared without. */
+function sameWord(heard: MarkedWord, written: MarkedWord): boolean {
+  if (heard.bare !== written.bare) return false
+  const marksCount =
+    inScripts(heard.marked, MARKS_ARE_SPELLING) || inScripts(written.marked, MARKS_ARE_SPELLING) ||
+    (heard.hasMarks && !inScripts(heard.marked, MARKS_ARE_POINTING))
+  return marksCount ? heard.marked === written.marked : true
+}
+
 /** How many words the heard text (the transcript) and the written text
- *  differ by. One rule for every script (AQU-2733): marks count only when the
- *  transcript writes them. A transcript with any combining mark — Hindi's
- *  vowel signs, Thai's tones, Vietnamese tones — is compared with marks kept
- *  on both sides, so कम and काम differ. A transcript with no marks at all is
- *  compared with every mark dropped from both: "jawa" heard for "jawá", an
- *  unpointed Arabic, Hebrew or Syriac transcript of a pointed verse. Every
- *  verdict (label, row dot, tab dot, the card) comes through here. */
+ *  differ by. Marks are decided word by word in the alignment (AQU-2733):
+ *  "jawa" heard for "jawá" matches while "mà" heard for "má" does not, a
+ *  Hindi vowel sign or a Thai tone always counts, an unpointed Arabic,
+ *  Hebrew or Syriac transcript matches a pointed verse. Every verdict
+ *  (label, row dot, tab dot, the card, auto-open) comes through here. */
 export function transcriptWordDifferences(heard: string, written: string): number {
-  const keepMarks = COMBINING_MARK.test(heard.normalize("NFD"))
-  return wordDifferences(looseWords(heard, { keepMarks }), looseWords(written, { keepMarks }))
+  return wordDifferences(markedWords(heard), markedWords(written), sameWord)
 }
 
 /** Has a person approved this take? A split take counts when every piece is
@@ -115,12 +162,16 @@ export function verdictNeedsAttention(verdict: TranscriptVerdict): boolean {
 }
 
 /** Words to add, drop or change to turn one list into the other. */
-export function wordDifferences(a: readonly string[], b: readonly string[]): number {
+export function wordDifferences<T = string>(
+  a: readonly T[],
+  b: readonly T[],
+  same: (x: T, y: T) => boolean = Object.is,
+): number {
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
   for (let i = 1; i <= a.length; i++) {
     const cur = [i]
     for (let j = 1; j <= b.length; j++) {
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (same(a[i - 1], b[j - 1]) ? 0 : 1))
     }
     prev = cur
   }

@@ -208,3 +208,49 @@ describe("transcriptWordDifferences — marks count only when the transcript wri
     expect(diff("Má, mà!", "má mà")).toBe(0)
   })
 })
+
+// AQU-2733 review 6: the marks rule is decided word by word in the alignment.
+// A word's marks count when the heard word writes them, or always for a
+// script whose marks are spelling (the Brahmic and Southeast-Asian abugidas,
+// Japanese kana). Arabic, Hebrew and Syriac pointing is reading help, never
+// counted. Otherwise the word is compared without marks.
+describe("transcriptWordDifferences — marks decided word by word", () => {
+  const diff = transcriptWordDifferences
+
+  it("a stray tanween or dagesh in an unpointed transcript does not count against a pointed verse", () => {
+    expect(diff("شكراً في البدء كان الكلمة", "شُكْرًا فِي البَدْءِ كَانَ الكَلِمَةُ")).toBe(0)
+    expect(diff("בְּ ראשית ברא אלהים", "בְּ רֵאשִׁית בָּרָא אֱלֹהִים")).toBe(0)
+    expect(diff("בּראשית ברא", "בְּרֵאשִׁית בָּרָא")).toBe(0)
+    expect(diff("ܒܪ̈ܫܝܬ ܐܝܬܘܗܝ ܗܘܐ", "ܒܪܹܫܝܬ݂ ܐܝܬ݂ܘܗܝ ܗܘܵܐ")).toBe(0)
+  })
+
+  it("one accented heard word does not make the others count their marks", () => {
+    expect(diff("jawa oře kerana", "jawá oře kěrana")).toBe(0)
+  })
+
+  it("Vietnamese: a heard tone must match, a heard word with no tone matches any", () => {
+    expect(diff("mà", "má")).toBe(1)
+    expect(diff("ma", "má")).toBe(0)
+  })
+
+  it("abugida and kana marks are spelling even when the transcript leaves them out", () => {
+    expect(diff("มา", "ม้า")).toBe(1)
+    expect(diff("कम", "काम")).toBe(1)
+    expect(diff("काम", "कम")).toBe(1)
+    expect(diff("かき", "がぎ")).toBeGreaterThan(0)
+  })
+
+  it("NFC and NFD spellings are the same word", () => {
+    const nfc = "Trong lúc ban đầu có Ngôi Lời".normalize("NFC")
+    expect(diff(nfc, nfc.normalize("NFD"))).toBe(0)
+    expect(diff(nfc.normalize("NFD"), nfc)).toBe(0)
+    expect(diff("काम".normalize("NFD"), "काम".normalize("NFC"))).toBe(0)
+  })
+
+  it("emoji, variation selectors and symbols are neither marks nor words", () => {
+    expect(diff("jawa ore ❤️", "jawá oře")).toBe(0)
+    expect(diff("jawa ❤️ ore", "jawá oře")).toBe(0)
+    expect(diff("jawa︎ ore👍🏽", "jawá oře")).toBe(0)
+    expect(looseWords("❤️ ✔️ 1️⃣", { keepMarks: true })).toEqual(["1"])
+  })
+})

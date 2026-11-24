@@ -35,6 +35,10 @@ interface Props {
   onUseAsCellText?: (transcript: string) => void
   /** Persist a corrected transcript (Whisper mistakes) without re-running ASR. */
   onCorrectTranscript?: (transcript: string) => void
+  /** A person approved the take (AQU-2733): their verdict beats the
+   *  machine's, so a difference is not called out — the card just shows the
+   *  automatic transcript. */
+  approved?: boolean
 }
 
 function transcriptOf(timings: WordTiming[]): string {
@@ -64,7 +68,7 @@ export function classifyTranscriptPreview(
 }
 
 export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function CellTranscriptPreview({
-  timings, cellText, cellId: _cellId, alignedToCellText, editable, onRetranscribe, onUseAsCellText, onCorrectTranscript,
+  timings, cellText, cellId: _cellId, alignedToCellText, editable, onRetranscribe, onUseAsCellText, onCorrectTranscript, approved = false,
 }: Props, ref) {
   const t = useT()
   const transcript = useMemo(() => (timings ? transcriptOf(timings) : ""), [timings])
@@ -101,7 +105,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
     ? t("workspace.transcriptPreview.headingStale")
     : state === "match"
       ? t("workspace.transcriptPreview.headingMatch")
-      : cellHasText
+      : cellHasText && !approved
         ? t("workspace.transcriptPreview.headingDiffers")
         : t("workspace.transcriptPreview.headingNoText")
 

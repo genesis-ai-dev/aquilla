@@ -623,6 +623,9 @@ describe("the take that plays", () => {
     draw({ owner, timings: words("the translated lime") })
     expect(screen.queryByTestId("cell-take-verdict")).toBeNull()
     expect(screen.queryByText(/word differs/i)).toBeNull()
+    // Review 5: nor does its transcript card read as a flag.
+    expect(screen.getByText("Automatic transcript")).toBeTruthy()
+    expect(screen.queryByText(/doesn't match the text/)).toBeNull()
   })
 
   // AQU-2733: but the vote the app casts for a fresh recording is not a

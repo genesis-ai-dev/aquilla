@@ -837,6 +837,7 @@ function CellTakeBlockView({
           cellId={owner.id}
           alignedToCellText={cellText != null && tokenizeWords(cellText).length === timings.length}
           editable={editable}
+          approved={verdict.kind === "approved"}
           {...(readOnlyTranscript
             ? {}
             : { onRetranscribe: handleTranscribe, onCorrectTranscript: handleCorrectTranscript })}

@@ -34,6 +34,25 @@ describe("CellTranscriptPreview", () => {
     expect(onCorrect).toHaveBeenCalledWith("the house")
   })
 
+  // AQU-2733 review 5: a person approved this take, so the machine's
+  // difference is not a flag — the card shows the transcript neutrally.
+  it("on an approved take shows the transcript neutrally, not as a mismatch", () => {
+    const { unmount } = render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("The automatic transcript doesn't match the text")).toBeTruthy()
+    unmount()
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable approved />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Automatic transcript")).toBeTruthy()
+    expect(screen.queryByText(/doesn't match/)).toBeNull()
+  })
+
   it("locks correction for reviewers", () => {
     render(
       <I18nProvider>

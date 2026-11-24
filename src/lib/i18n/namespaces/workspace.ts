@@ -1629,8 +1629,8 @@ export const workspace = defineNamespace({
       },
       "workspace.transcriptPreview.headingNoText": {
         description:
-          "Headline of the transcript card on a line with no text yet: the words below are the app's automatic " +
-          "(speech-to-text) transcript of the recording.",
+          "Headline of the transcript card on a line with no text yet, or on a take a person has approved: the " +
+          "words below are the app's automatic (speech-to-text) transcript of the recording, shown without judging it.",
       },
       "workspace.transcriptPreview.confirmReplaceEditedMany": {
         description:

@@ -156,14 +156,31 @@ function applyShadow(
     return withProjections({ ...base, attachments, selectedBySlot })
   }
   const att = shadow.att
+  // AQU-2733 review: what the transcription heard and the AI-cleanup mark are
+  // the server's (or a words overlay's) to say, never this copy's. A trim,
+  // move or cut copies the whole take as it was when the write left; if that
+  // write fails the copy stays, and its old AI mark would read a transcript a
+  // person has since corrected as AI-cleaned — so Transcribe again would
+  // replace it without asking. Taken from the row underneath, or left out.
+  const ownFields: AudioAttachmentOut = { ...att }
+  delete ownFields.asrText
+  delete ownFields.asrModel
+  delete ownFields.transcriptAi
+  const under = base.attachments[att.audioId]
+  const heard: Pick<AudioAttachmentOut, "asrText" | "asrModel" | "transcriptAi"> = {
+    ...(under?.asrText !== undefined ? { asrText: under.asrText } : {}),
+    ...(under?.asrModel !== undefined ? { asrModel: under.asrModel } : {}),
+    ...(under?.transcriptAi !== undefined ? { transcriptAi: under.transcriptAi } : {}),
+  }
+  const merged: AudioAttachmentOut = { ...ownFields, ...heard }
   // The flag rides the APPLIED copy only — the stored overlay stays pristine so
   // confirmation comparisons never trip over it.
   const applied: AudioAttachmentOut =
     sync === "saving"
-      ? { ...att, pendingSync: true }
+      ? { ...merged, pendingSync: true }
       : sync === "failed"
-        ? { ...att, syncFailed: true }
-        : att
+        ? { ...merged, syncFailed: true }
+        : merged
   // AQU-924: a FAILED overlay keeps its attachment but surrenders its selection
   // claim. Those two halves of "this clip is here and it's the active one" fail
   // differently: the attachment is the only surviving record that the clip

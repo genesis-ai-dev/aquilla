@@ -1364,3 +1364,49 @@ describe("optimistic overlay — votes on a take", () => {
     expect(entryOf(result)?.attachments[LONG.audioId]).toBeUndefined()
   })
 })
+
+// AQU-2733 review (Nov 25): a trim/move/cut overlay is a copy of the whole take
+// as it was when the write left. What the transcription heard and the AI-cleanup
+// mark are the server's to say: a failed trim's copy, which never expires, must
+// not put back an AI mark the server cleared when a person corrected the words
+// (that would read the row as AI-cleaned and let Transcribe again replace them
+// without asking).
+describe("an overlay never speaks for what the transcription heard", () => {
+  const AI = { model: "cleanup", at: 1, changes: 2 }
+  const serverWith = (extra: Partial<AudioAttachmentOut>) =>
+    cells({ attachments: { [LONG.audioId]: { ...LONG, ...extra } }, selectedAudioId: LONG.audioId })
+
+  it("a failed trim's copy takes asrText, asrModel and transcriptAi from the server row", async () => {
+    fetchMock.mockResolvedValue(serverWith({ asrText: "heard", asrModel: "omni", transcriptAi: AI }))
+    const { result } = mount()
+    await waitFor(() => expect(entryOf(result)?.attachments[LONG.audioId]?.transcriptAi).toEqual(AI))
+
+    queued("evt-trim")
+    act(() => injectOptimisticAudioAttachment("f1", "c1", { ...LONG, trimStartMs: 100, asrText: "heard", asrModel: "omni", transcriptAi: AI }, "evt-trim"))
+    quarantined("evt-trim")
+    // A person corrects the transcript: the server clears the AI mark.
+    fetchMock.mockResolvedValue(serverWith({ asrText: "heard again", asrModel: "omni-2", transcriptAi: null }))
+    await act(async () => {
+      await result.current.revalidate()
+    })
+
+    const att = entryOf(result)?.attachments[LONG.audioId]
+    expect(att?.syncFailed).toBe(true) // the failed trim is still shown
+    expect(att?.trimStartMs).toBe(100)
+    expect(att?.transcriptAi ?? null).toBeNull()
+    expect(att?.asrText).toBe("heard again")
+    expect(att?.asrModel).toBe("omni-2")
+  })
+
+  it("a new take's copy (no server row yet) carries no transcription fields of its own", async () => {
+    fetchMock.mockResolvedValue(serverEmpty())
+    const { result } = mount()
+    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
+    queued("evt-attach")
+    act(() => injectOptimisticAudioAttachment("f1", "c1", { ...SHORT, asrText: "stale", transcriptAi: AI }, "evt-attach"))
+    const att = entryOf(result)?.attachments[SHORT.audioId]
+    expect(att).toBeTruthy()
+    expect(att?.asrText).toBeUndefined()
+    expect(att?.transcriptAi).toBeUndefined()
+  })
+})

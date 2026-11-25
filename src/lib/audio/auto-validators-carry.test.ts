@@ -82,5 +82,8 @@ describe("what ASR heard survives every copy of a take", () => {
     const out = attachmentOutFrom("take-1", row.attachments!["take-1"]!, "recording")
     expect(out.asrText).toBe("namo ore jate tu elimelek")
     expect(out.asrModel).toBe("omni")
+    const ai = { model: "m", at: 1, changes: 2 }
+    const aiRow = applyRowOverlays(cell, { audioEntry: { ...heard, attachments: { "take-1": { ...heard.attachments["take-1"], transcriptAi: ai } } } as unknown as CellAudioEntry })
+    expect(attachmentOutFrom("take-1", aiRow.attachments!["take-1"]!, "recording").transcriptAi).toEqual(ai)
   })
 })

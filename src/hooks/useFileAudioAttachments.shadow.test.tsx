@@ -1398,15 +1398,16 @@ describe("an overlay never speaks for what the transcription heard", () => {
     expect(att?.asrModel).toBe("omni-2")
   })
 
-  it("a new take's copy (no server row yet) carries no transcription fields of its own", async () => {
-    fetchMock.mockResolvedValue(serverEmpty())
+  it("a cut's new piece, which the read does not hold yet, shows the words' provenance the server copies onto it", async () => {
+    fetchMock.mockResolvedValue(serverWith({ asrText: "heard", asrModel: "omni", transcriptAi: null }))
     const { result } = mount()
-    await waitFor(() => expect(result.current.byCellId.size).toBe(1))
-    queued("evt-attach")
-    act(() => injectOptimisticAudioAttachment("f1", "c1", { ...SHORT, asrText: "stale", transcriptAi: AI }, "evt-attach"))
-    const att = entryOf(result)?.attachments[SHORT.audioId]
-    expect(att).toBeTruthy()
-    expect(att?.asrText).toBeUndefined()
-    expect(att?.transcriptAi).toBeUndefined()
+    await waitFor(() => expect(entryOf(result)?.attachments[LONG.audioId]?.asrText).toBe("heard"))
+    queued("evt-cut")
+    act(() => injectOptimisticAudioAttachment("f1", "c1", { ...LONG, audioId: "piece-2", trimStartMs: 1500, pieceOf: LONG.audioId, asrText: "heard", asrModel: "omni" }, "evt-cut", { claimSelection: false, revive: true }))
+    const piece = entryOf(result)?.attachments["piece-2"]
+    expect(piece).toBeTruthy()
+    expect(piece?.asrText).toBe("heard")
+    expect(piece?.asrModel).toBe("omni")
   })
+
 })

@@ -161,18 +161,20 @@ function applyShadow(
   // move or cut copies the whole take as it was when the write left; if that
   // write fails the copy stays, and its old AI mark would read a transcript a
   // person has since corrected as AI-cleaned — so Transcribe again would
-  // replace it without asking. Taken from the row underneath, or left out.
-  const ownFields: AudioAttachmentOut = { ...att }
-  delete ownFields.asrText
-  delete ownFields.asrModel
-  delete ownFields.transcriptAi
+  // replace it without asking. So they come from the row underneath whenever
+  // the read holds this take. A take the read does not hold yet (a cut's new
+  // piece) keeps the copy's, which is what the server copies onto it.
   const under = base.attachments[att.audioId]
-  const heard: Pick<AudioAttachmentOut, "asrText" | "asrModel" | "transcriptAi"> = {
-    ...(under?.asrText !== undefined ? { asrText: under.asrText } : {}),
-    ...(under?.asrModel !== undefined ? { asrModel: under.asrModel } : {}),
-    ...(under?.transcriptAi !== undefined ? { transcriptAi: under.transcriptAi } : {}),
+  let merged: AudioAttachmentOut = att
+  if (under) {
+    merged = { ...att }
+    delete merged.asrText
+    delete merged.asrModel
+    delete merged.transcriptAi
+    if (under.asrText !== undefined) merged.asrText = under.asrText
+    if (under.asrModel !== undefined) merged.asrModel = under.asrModel
+    if (under.transcriptAi !== undefined) merged.transcriptAi = under.transcriptAi
   }
-  const merged: AudioAttachmentOut = { ...ownFields, ...heard }
   // The flag rides the APPLIED copy only — the stored overlay stays pristine so
   // confirmation comparisons never trip over it.
   const applied: AudioAttachmentOut =

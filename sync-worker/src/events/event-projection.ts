@@ -2560,12 +2560,16 @@ case 'cell.audio.attach': {
           .prepare(
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type, voice_id,
-              reference_audio_id, duration_ms, timings_json, selected, deleted, event_id,
+              reference_audio_id, duration_ms, timings_json, asr_text, asr_model, transcript_ai,
+              selected, deleted, event_id,
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
               created_by, role, target_offset_ms, recordings_offset_ms, piece_of
             )
+            -- AQU-2733 review: the words' provenance travels with them, so a
+            -- piece whose transcript a person corrected still reads corrected.
             SELECT a.project_id, a.file_id, a.cell_id, ?, a.slot, a.url, a.mime_type, a.voice_id,
-                   a.reference_audio_id, a.duration_ms, a.timings_json, a.selected, 0, ?,
+                   a.reference_audio_id, a.duration_ms, a.timings_json, a.asr_text, a.asr_model, a.transcript_ai,
+                   a.selected, 0, ?,
                    ?, a.lane_id, ?, a.trim_end_ms, COALESCE(?, a.label), 0,
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,
                    COALESCE(a.piece_of, a.audio_id)

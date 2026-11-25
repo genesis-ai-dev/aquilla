@@ -368,3 +368,29 @@ describe('cell.audio.attach — a piece born into a group', () => {
     expect(by['dn-y'].lane_id).toBe(SPANISH)
   })
 })
+
+// AQU-2733 review (Nov 25): the new piece takes the transcript's provenance
+// with its words, so a piece whose transcript a person corrected still reads
+// as corrected (Transcribe again asks first), and an AI cleanup's mark stays
+// on the piece whose words it wrote.
+describe('cell.audio.cut keeps what the transcription heard on the new piece', () => {
+  it('copies asr_text, asr_model and transcript_ai to the new piece along with timings_json', async () => {
+    await attach('take-a')
+    await project('cell.audio.attach', {
+      audioId: 'take-a', url: 'https://r2.invalid/take-a', slot: 'recording', wordsOnly: true,
+      timings: [{ word: 'Namo', t0: 0.1, t1: 0.4, start: 0, end: 4 }],
+      asr: { text: 'namo', model: 'omni' },
+      transcriptAi: { model: 'cleanup', at: 5, changes: 1 },
+    })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 1_500, newAudioId: 'take-b', newLabel: 'Take 1 · 2', firstLabel: 'Take 1 · 1' })
+    const got = (await h.pg.query<{ audio_id: string; asr_text: string | null; asr_model: string | null; transcript_ai: string | null; timings_json: string | null }>(
+      `SELECT audio_id, asr_text, asr_model, transcript_ai, timings_json FROM cell_audio ORDER BY audio_id`,
+    )).rows
+    expect(got.map((r) => r.audio_id)).toEqual(['take-a', 'take-b'])
+    const [a, b] = got
+    expect(b.timings_json).toBe(a.timings_json)
+    expect(b.asr_text).toBe('namo')
+    expect(b.asr_model).toBe('omni')
+    expect(JSON.parse(b.transcript_ai ?? 'null')).toEqual({ model: 'cleanup', at: 5, changes: 1 })
+  })
+})

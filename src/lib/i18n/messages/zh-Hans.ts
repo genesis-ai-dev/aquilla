@@ -923,7 +923,6 @@ export const zh_Hans: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"other":"其中部分片段由同一条听到的台词演出，因此会运行 {count} 次转录来覆盖全部。"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "选取的段落中没有任何可转录的音频。",
   "editor.timeline.transcribeSelectionBusyTooltip": "另一个音频批量作业正在运行 — 请等它完成。",
-  "editor.timeline.videoPaneTitle": "视频",
   "editor.timeline.textPaneTitle": "文本",
   "editor.timeline.videoPaneLinked": "已链接的视频",
   "editor.timeline.videoPaneStart": "点击即可开始播放画面",

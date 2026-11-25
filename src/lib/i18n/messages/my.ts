@@ -923,7 +923,6 @@ export const my: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"other":"ဤအပိုင်းအချို့ကို တူညီသော ကြားသံစာကြောင်းက ဖော်ဆောင်သောကြောင့် အားလုံးကို လွှမ်းခြုံသည့် စာသားပြောင်းမှု {count} ခု လုပ်ဆောင်မည်။"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "ရွေးထားသော အပိုင်းများတွင် စာသားပြောင်းရန် အသံ မရှိပါ။",
   "editor.timeline.transcribeSelectionBusyTooltip": "အခြားအသံအစုလိုက်လုပ်ဆောင်မှု လုပ်နေဆဲဖြစ်သည် — ပြီးဆုံးသည်အထိ စောင့်ပါ။",
-  "editor.timeline.videoPaneTitle": "ဗီဒီယို",
   "editor.timeline.textPaneTitle": "စာသား",
   "editor.timeline.videoPaneLinked": "ချိတ်ထားသော ဗီဒီယို",
   "editor.timeline.videoPaneStart": "ပုံစတင်ရန် နှိပ်ပါ",

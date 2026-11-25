@@ -1337,7 +1337,6 @@ export const editor = defineNamespace({
     // AQU-646: the video pane, the pairing overlay, and the small lane
     // affordances. Keyed 2026-08-20 — these surfaces were authored inline
     // while the dubbing workflow was being designed.
-    "editor.timeline.videoPaneTitle": "Film",
     // The media view's Text panel: its tab, and its name in the Panels menu.
     // (AQU-1119 named it, as a heading over the dialogue table.) It says
     // "Text" and not "Source text" because SOURCE and TARGET are the two

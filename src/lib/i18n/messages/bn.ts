@@ -1124,7 +1124,6 @@ export const bn: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"এই অংশগুলোর কিছু একই শোনা লাইনে করা, তাই সব ঢেকে {count}টি প্রতিলিপি চলে।","other":"এই অংশগুলোর কিছু একই শোনা লাইনে করা, তাই সব ঢেকে {count}টি প্রতিলিপি চলে।"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "নির্বাচিত কোনো অংশে প্রতিলিপির মতো অডিও নেই।",
   "editor.timeline.transcribeSelectionBusyTooltip": "আরেকটি অডিও ব্যাচ চলছে — শেষ হওয়া পর্যন্ত অপেক্ষা করুন।",
-  "editor.timeline.videoPaneTitle": "ভিডিও",
   "editor.timeline.textPaneTitle": "টেক্সট",
   "editor.timeline.videoPaneLinked": "যুক্ত ভিডিও",
   "editor.timeline.videoPaneStart": "ছবি শুরু করতে ক্লিক করুন",

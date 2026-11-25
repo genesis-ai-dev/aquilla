@@ -923,7 +923,6 @@ export const zh_Hant: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"other":"其中部分段落由同一句口白演出，因此這次會執行 {count} 次轉錄來涵蓋全部。"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "選取的段落中沒有任何可轉錄的音訊。",
   "editor.timeline.transcribeSelectionBusyTooltip": "另一個音訊批次作業正在執行 — 請等它完成。",
-  "editor.timeline.videoPaneTitle": "影片",
   "editor.timeline.textPaneTitle": "文字",
   "editor.timeline.videoPaneLinked": "已連結的影片",
   "editor.timeline.videoPaneStart": "點擊即可開始播放畫面",

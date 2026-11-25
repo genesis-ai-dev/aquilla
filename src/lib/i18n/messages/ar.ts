@@ -923,7 +923,6 @@ export const ar: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"zero":"بعض هذه الأقسام تؤدّيها نفس السطر المسموع، لذا يُنفَّذ {count} تفريغ يغطيها كلها.","one":"بعض هذه الأقسام تؤدّيها نفس السطر المسموع، لذا يُنفَّذ {count} تفريغ يغطيها كلها.","two":"بعض هذه الأقسام تؤدّيها نفس السطر المسموع، لذا يُنفَّذ {count} تفريغان يغطيانها كلها.","few":"بعض هذه الأقسام تؤدّيها نفس السطر المسموع، لذا تُنفَّذ {count} تفريغات تغطيها كلها.","many":"بعض هذه الأقسام تؤدّيها نفس السطر المسموع، لذا يُنفَّذ {count} تفريغًا يغطيها كلها.","other":"بعض هذه الأقسام تؤدّيها نفس السطر المسموع، لذا يُنفَّذ {count} تفريغ يغطيها كلها."},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "لا يملك أي من الأقسام المحددة صوتًا لتفريغه.",
   "editor.timeline.transcribeSelectionBusyTooltip": "هناك دفعة صوتية أخرى قيد التنفيذ — انتظر انتهاءها.",
-  "editor.timeline.videoPaneTitle": "فيديو",
   "editor.timeline.textPaneTitle": "النص",
   "editor.timeline.videoPaneLinked": "فيديو مرتبط",
   "editor.timeline.videoPaneStart": "انقر لبدء الصورة",

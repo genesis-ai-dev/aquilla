@@ -1122,7 +1122,6 @@ export const ha: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"Wasu daga waɗannan sassa murya ɗaya ce ta yi su, don haka wannan yana gudanar da rubutawa {count} da ta rufe su duka.","other":"Wasu daga waɗannan sassa murya ɗaya ce ta yi su, don haka wannan yana gudanar da rubutawa {count} da suka rufe su duka."},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "Babu sauti a sassan da aka zaɓa da za a rubuta.",
   "editor.timeline.transcribeSelectionBusyTooltip": "Wani fakiti na sauti yana gudana — ku jira ya ƙare.",
-  "editor.timeline.videoPaneTitle": "Bidiyo",
   "editor.timeline.textPaneTitle": "Rubutu",
   "editor.timeline.videoPaneLinked": "Bidiyon da aka haɗa",
   "editor.timeline.videoPaneStart": "Ku danna don fara hoto",

@@ -1123,7 +1123,6 @@ export const am: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"ከእነዚህ ክፍሎች አንዳንዶቹ በአንድ በተሰማ መስመር ይከናወናሉ፣ ስለዚህ ይህ ሁሉንም የሚሸፍን {count} ግልባጭ ያሄዳል።","other":"ከእነዚህ ክፍሎች አንዳንዶቹ በአንድ በተሰማ መስመር ይከናወናሉ፣ ስለዚህ ይህ ሁሉንም የሚሸፍኑ {count} ግልባጮች ያሄዳል።"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "ከተመረጡት ክፍሎች አንዳቸውም የሚገለበጥ ድምጽ የላቸውም።",
   "editor.timeline.transcribeSelectionBusyTooltip": "ሌላ የድምጽ ስብስብ እየሄደ ነው — እስኪያልቅ ይጠብቁ።",
-  "editor.timeline.videoPaneTitle": "ቪዲዮ",
   "editor.timeline.textPaneTitle": "ጽሑፍ",
   "editor.timeline.videoPaneLinked": "የተያያዘ ቪዲዮ",
   "editor.timeline.videoPaneStart": "ምስሉን ለመጀመር ጠቅ ያድርጉ",

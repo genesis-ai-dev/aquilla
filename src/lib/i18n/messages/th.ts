@@ -923,7 +923,6 @@ export const th: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"other":"บางส่วนเหล่านี้แสดงโดยบรรทัดที่ได้ยินเดียวกัน จึงรันการถอดเสียง {count} ครั้งครอบคลุมทั้งหมด"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "ส่วนที่เลือกไม่มีไฟล์เสียงให้ถอดเสียง",
   "editor.timeline.transcribeSelectionBusyTooltip": "มีงานชุดเสียงอื่นกำลังทำงานอยู่ — โปรดรอให้เสร็จก่อน",
-  "editor.timeline.videoPaneTitle": "วิดีโอ",
   "editor.timeline.textPaneTitle": "ข้อความ",
   "editor.timeline.videoPaneLinked": "วิดีโอที่เชื่อมไว้",
   "editor.timeline.videoPaneStart": "คลิกเพื่อเริ่มภาพ",

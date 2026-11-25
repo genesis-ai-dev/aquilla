@@ -914,7 +914,6 @@ export const fr: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"Certaines de ces sections sont interprétées par la même ligne entendue, donc ceci lance {count} transcription qui les couvre toutes.","many":"Certaines de ces sections sont interprétées par la même ligne entendue, donc ceci lance {count} transcriptions qui les couvrent toutes.","other":"Certaines de ces sections sont interprétées par la même ligne entendue, donc ceci lance {count} transcriptions qui les couvrent toutes."},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "Aucune des sections sélectionnées n'a d'audio à transcrire.",
   "editor.timeline.transcribeSelectionBusyTooltip": "Un autre traitement audio est en cours — attendez qu'il se termine.",
-  "editor.timeline.videoPaneTitle": "Vidéo",
   "editor.timeline.textPaneTitle": "Texte",
   "editor.timeline.videoPaneLinked": "Vidéo liée",
   "editor.timeline.videoPaneStart": "Cliquer pour démarrer l'image",

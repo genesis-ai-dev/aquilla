@@ -1123,7 +1123,6 @@ export const pa: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"ਇਨ੍ਹਾਂ ਵਿੱਚੋਂ ਕੁਝ ਭਾਗ ਇੱਕੋ ਸੁਣੀ ਲਾਈਨ ਉੱਤੇ ਹਨ, ਇਸ ਲਈ ਇਹ {count} ਲਿਪੀਅੰਤਰ ਚਲਾਉਂਦਾ ਹੈ ਜੋ ਸਾਰਿਆਂ ਨੂੰ ਕਵਰ ਕਰਦਾ ਹੈ.","other":"ਇਨ੍ਹਾਂ ਵਿੱਚੋਂ ਕੁਝ ਭਾਗ ਇੱਕੋ ਸੁਣੀ ਲਾਈਨ ਉੱਤੇ ਹਨ, ਇਸ ਲਈ ਇਹ {count} ਲਿਪੀਅੰਤਰ ਚਲਾਉਂਦਾ ਹੈ ਜੋ ਸਾਰਿਆਂ ਨੂੰ ਕਵਰ ਕਰਦੇ ਹਨ."},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "ਚੁਣੇ ਭਾਗਾਂ ਵਿੱਚੋਂ ਕਿਸੇ ਵਿੱਚ ਲਿਪੀਅੰਤਰ ਲਈ ਆਡੀਓ ਨਹੀਂ.",
   "editor.timeline.transcribeSelectionBusyTooltip": "ਇੱਕ ਹੋਰ ਆਡੀਓ ਬੈਚ ਚੱਲ ਰਿਹਾ ਹੈ — ਇਸ ਦੇ ਮੁੱਕਣ ਦੀ ਉਡੀਕ ਕਰੋ.",
-  "editor.timeline.videoPaneTitle": "ਵੀਡੀਓ",
   "editor.timeline.textPaneTitle": "ਲਿਖਤ",
   "editor.timeline.videoPaneLinked": "ਜੁੜੀ ਵੀਡੀਓ",
   "editor.timeline.videoPaneStart": "ਤਸਵੀਰ ਸ਼ੁਰੂ ਕਰਨ ਲਈ ਕਲਿੱਕ ਕਰੋ",

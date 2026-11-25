@@ -934,7 +934,6 @@ export const ru: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"Некоторые из этих разделов озвучены одной и той же слышимой строкой, поэтому будет выполнена {count} расшифровка, покрывающая их все.","few":"Некоторые из этих разделов озвучены одними и теми же слышимыми строками, поэтому будет выполнено {count} расшифровки, покрывающие их все.","many":"Некоторые из этих разделов озвучены одними и теми же слышимыми строками, поэтому будет выполнено {count} расшифровок, покрывающих их все.","other":"Некоторые из этих разделов озвучены одними и теми же слышимыми строками, поэтому будет выполнено {count} расшифровки, покрывающие их все."},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "Ни в одном из выбранных разделов нет аудио для расшифровки.",
   "editor.timeline.transcribeSelectionBusyTooltip": "Выполняется другая пакетная обработка аудио — дождитесь её завершения.",
-  "editor.timeline.videoPaneTitle": "Видео",
   "editor.timeline.textPaneTitle": "Текст",
   "editor.timeline.videoPaneLinked": "Привязанное видео",
   "editor.timeline.videoPaneStart": "Нажмите, чтобы запустить картинку",

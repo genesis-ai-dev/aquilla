@@ -1102,7 +1102,6 @@ export const hi: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"इनमें से कुछ खंड एक ही सुनी पंक्ति से हैं, इसलिए यह उन सब को ढकने वाला {count} लिप्यंतरण चलाता है।","other":"इनमें से कुछ खंड एक ही सुनी पंक्ति से हैं, इसलिए यह उन सब को ढकने वाले {count} लिप्यंतरण चलाता है।"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "चुने खंडों में से किसी के पास लिप्यंतरण का ऑडियो नहीं।",
   "editor.timeline.transcribeSelectionBusyTooltip": "एक और ऑडियो बैच चल रहा है — उसके पूरा होने की प्रतीक्षा करें।",
-  "editor.timeline.videoPaneTitle": "वीडियो",
   "editor.timeline.textPaneTitle": "पाठ",
   "editor.timeline.videoPaneLinked": "जुड़ा वीडियो",
   "editor.timeline.videoPaneStart": "चित्र शुरू करने के लिए क्लिक करें",

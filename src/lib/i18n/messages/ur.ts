@@ -1123,7 +1123,6 @@ export const ur: Catalog = {
   "editor.timeline.transcribeSelectionSharedTooltip": {"forms":{"one":"ان میں سے کچھ حصے ایک ہی سنی ہوئی سطر سے ادا ہوتے ہیں، اس لیے یہ {count} نقل نویسی چلاتا ہے جو ان سب کو ڈھانکتی ہے۔","other":"ان میں سے کچھ حصے ایک ہی سنی ہوئی سطر سے ادا ہوتے ہیں، اس لیے یہ {count} نقل نویسیاں چلاتا ہے جو ان سب کو ڈھانکتی ہیں۔"},"countVar":"count"},
   "editor.timeline.transcribeSelectionNoAudioTooltip": "منتخب حصوں میں سے کسی کی نقل نویسی کے لیے آڈیو نہیں۔",
   "editor.timeline.transcribeSelectionBusyTooltip": "ایک اور آڈیو بیچ چل رہا ہے — ختم ہونے کا انتظار کریں۔",
-  "editor.timeline.videoPaneTitle": "ویڈیو",
   "editor.timeline.textPaneTitle": "متن",
   "editor.timeline.videoPaneLinked": "منسلک ویڈیو",
   "editor.timeline.videoPaneStart": "تصویر شروع کرنے کے لیے کلک کریں",

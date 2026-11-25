@@ -1338,6 +1338,25 @@ describe("TargetAudioLane — empty-slot record button (SUB-51)", () => {
       expect(am["workspace.targetAudioLane.slotMenuPicked"]).toContain(verb)
     })
 
+    // AQU-2585, on this slot: a role the take menu refuses Re-record is not
+    // offered the mic beside Make speech, nor a Record item in its menu, and a
+    // line with no words offers it nothing at all.
+    describe("for a role that may not record (AQU-2585)", () => {
+      const REFUSED = { refusals: { reRecord: "Viewers cannot perform this action — you need at least Contributor access." } }
+      it("offers Make speech alone, with no mic and no menu", () => {
+        render(<TargetAudioLane {...wired({ takeMenu: REFUSED })} />)
+        expect(screen.queryByTestId("tl-target-empty-c9-record")).toBeNull()
+        expect(screen.queryByTestId("tl-target-empty-c9-menu")).toBeNull()
+        expect(speech()).toBeInTheDocument()
+        expect(screen.getByTestId("tl-target-empty-c9").querySelectorAll("button")).toHaveLength(1)
+      })
+
+      it("offers nothing on a line with no words", () => {
+        render(<TargetAudioLane {...wired({ takeMenu: REFUSED, emptyCells: [emptyCell("c9", 30, 36)] })} />)
+        expect(screen.queryByTestId("tl-target-empty-c9")?.querySelectorAll("button") ?? []).toHaveLength(0)
+      })
+    })
+
     it("draws no ghost clip", () => {
       render(<TargetAudioLane {...wired()} />)
       expect(screen.queryByTestId("tl-target-ghost-c9")).toBeNull()

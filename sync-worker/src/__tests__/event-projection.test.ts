@@ -559,9 +559,12 @@ describe('buildEventProjectionStmts — cell.audio.validate / cell.audio.unvalid
     // cannot take the lane of whoever happened to cast it. See
     // audio-lane-projection.test.ts for the row that proves it.
     expect(recorded[0].sql).toContain('SELECT lane_id FROM cell_audio')
+    // AQU-2733: the last bind is the vote's `auto` marker; a vote without it
+    // (a person's click, or an older client) is stored as a person's.
     expect(recorded[0].args).toEqual([
       'proj-1', 'file-a', 'cell-1', 'a1', 'alice', 2000,
       'proj-1', 'file-a', 'cell-1', 'a1',
+      false,
     ])
     expect(recorded[1].sql).toContain('SET validator_count')
   })

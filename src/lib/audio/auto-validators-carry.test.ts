@@ -10,6 +10,7 @@ import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { applyRowOverlays } from "@/components/editor-row-overlays"
 import { attachmentOutFrom } from "@/lib/audio/cut-take"
 import { takeApproved } from "@/lib/audio/transcript-verdict"
+import { takeTranscriptHumanCorrected } from "@/lib/transcript-cleanup/rows"
 
 const cell = { id: "c1", fileId: "f1", original: "", translated: "" } as unknown as CellData
 const entry: CellAudioEntry = {
@@ -50,5 +51,36 @@ describe("autoValidators survives every copy of a take", () => {
     const [merged] = mergeCellsWithAudio([cell], new Map([["c1", plain]]))
     expect(merged.attachments?.["take-1"]).not.toHaveProperty("autoValidators")
     expect(takeApproved([merged.attachments?.["take-1"]])).toBe(true)
+  })
+})
+
+// AQU-2733 browser pass (Nov 25): the editor's rows dropped what ASR heard, so
+// a transcript a person corrected read as never corrected there, and Transcribe
+// again / the row's Retry replaced it without asking.
+describe("what ASR heard survives every copy of a take", () => {
+  const heard = {
+    ...entry,
+    attachments: { "take-1": { ...entry.attachments["take-1"], asrText: "namo ore jate tu elimelek", asrModel: "omni", transcriptAi: null } },
+    audioTimings: { "take-1": [{ word: "Namo", t0: 0, t1: 1, start: 0, end: 4 }, { word: "ořé", t0: 1, t1: 2, start: 5, end: 8 }, { word: "jaté", t0: 2, t1: 3, start: 9, end: 13 }, { word: "tu", t0: 3, t1: 4, start: 14, end: 16 }, { word: "Élimélékh", t0: 4, t1: 5, start: 17, end: 26 }] },
+  } as unknown as CellAudioEntry
+
+  it("applyRowOverlays keeps asrText and asrModel, so the row knows its transcript was corrected", () => {
+    const row = applyRowOverlays(cell, { audioEntry: heard })
+    expect(row.attachments?.["take-1"]?.asrText).toBe("namo ore jate tu elimelek")
+    expect(row.attachments?.["take-1"]?.asrModel).toBe("omni")
+    expect(takeTranscriptHumanCorrected(row.attachments?.["take-1"], row.audioTimings?.["take-1"], [])).toBe(true)
+  })
+
+  it("applyRowOverlays keeps the AI-cleanup mark", () => {
+    const ai = { model: "m", at: 1, changes: 2 }
+    const withAi = { ...heard, attachments: { "take-1": { ...heard.attachments["take-1"], transcriptAi: ai } } } as unknown as CellAudioEntry
+    expect(applyRowOverlays(cell, { audioEntry: withAi }).attachments?.["take-1"]?.transcriptAi).toEqual(ai)
+  })
+
+  it("attachmentOutFrom keeps them while a write is in flight", () => {
+    const row = applyRowOverlays(cell, { audioEntry: heard })
+    const out = attachmentOutFrom("take-1", row.attachments!["take-1"]!, "recording")
+    expect(out.asrText).toBe("namo ore jate tu elimelek")
+    expect(out.asrModel).toBe("omni")
   })
 })

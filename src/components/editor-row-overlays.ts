@@ -68,6 +68,13 @@ export function applyRowOverlays(
         ...(attachment.recordedBy != null ? { recordedBy: attachment.recordedBy } : {}),
         // AQU-1767: see mergeCellsWithAudio — the same list, the same rule.
         ...(attachment.pieceOf ? { pieceOf: attachment.pieceOf } : {}),
+        // AQU-2733 (browser pass, Nov 25): what ASR heard and the AI-cleanup
+        // mark, as mergeCellsWithAudio carries them. Without them every row
+        // read its transcript as never corrected, so Transcribe again and the
+        // row's Retry replaced a person's correction without asking.
+        ...(attachment.asrText != null ? { asrText: attachment.asrText } : {}),
+        ...(attachment.asrModel != null ? { asrModel: attachment.asrModel } : {}),
+        ...(attachment.transcriptAi ? { transcriptAi: attachment.transcriptAi } : {}),
         // AQU-2495 (browser pass, Nov 11): and its volume and fades, so a
         // write made from this copy (a Recording-tab trim's overlay) keeps
         // the whole take.

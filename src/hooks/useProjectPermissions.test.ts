@@ -72,7 +72,7 @@ describe("resolveEditorCapabilities — local projects (no syncRole)", () => {
     const caps = resolveEditorCapabilities(gitReadOnly);
     expect(caps.canEdit).toBe(false);
     expect(caps.canValidate).toBe(false);
-    expect(caps.readOnlyLabel).toBe("Read-only (imported from git)");
+    expect(caps.readOnlyLabel).toBe("Read-only (imported from Git)");
   });
 });
 

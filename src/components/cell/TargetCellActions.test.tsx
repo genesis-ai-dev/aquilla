@@ -39,11 +39,11 @@ describe("TargetDraftActions read-only tooltip (AQU-2675)", () => {
   it("gives a Viewer on a cloud project their role's reason, not git", () => {
     renderDraft(cloudViewer)
     expect(screen.getByRole("button", { name: "Viewing as viewer — read only" })).toBeDisabled()
-    expect(screen.queryByRole("button", { name: /imported from git/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /imported from Git/ })).not.toBeInTheDocument()
   })
 
   it("still says git on a git-imported project", () => {
     renderDraft(gitProject)
-    expect(screen.getByRole("button", { name: "Read-only (imported from git)" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Read-only (imported from Git)" })).toBeDisabled()
   })
 })

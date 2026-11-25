@@ -107,7 +107,7 @@ describe("CommentsDrawer — comment input gating (AQU-427)", () => {
       ...makeProject(null),
       permissions: { source: "gitlab", canEditContent: false, canEditComments: false, canResolveComments: false, canPush: false },
     })
-    expect(screen.getByTestId("comments-drawer-denial")).toHaveTextContent("Read-only (imported from git)")
+    expect(screen.getByTestId("comments-drawer-denial")).toHaveTextContent("Read-only (imported from Git)")
   })
 })
 

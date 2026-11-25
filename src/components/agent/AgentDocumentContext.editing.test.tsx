@@ -224,7 +224,7 @@ describe("AgentDocumentContext uses the live editor contract", () => {
     view.rerender(<AgentDocumentContext workspace={{ ...data, isCompletionAvailable: false }} />)
     expect(within(empty).getByRole("button", { name: "AI service unavailable — try again shortly" })).toBeDisabled()
     view.rerender(<AgentDocumentContext workspace={{ ...data, completing: new Map([["c2", "generating"]]) }} />)
-    expect(within(empty).getByRole("button", { name: "Generating…" })).toBeDisabled()
+    expect(within(empty).getByRole("button", { name: "Translating…" })).toBeDisabled()
     expect(data.onDraftTarget).toHaveBeenCalledTimes(2)
   })
 

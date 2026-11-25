@@ -45,8 +45,8 @@ function Slider({
     <SliderPrimitive.Root
       // AQU-2498 (review, Nov 9): a plain `w-full`, so a width the caller
       // asks for replaces it. As `data-horizontal:w-full` it is emitted after
-      // plain widths at the same weight and won: the play strip's `w-28`
-      // slider was 0 px wide in a popover that sizes itself to its content.
+      // plain widths at the same weight and wins over them, so the full
+      // playback bar's `w-24` volume slider took whatever room it was given.
       className={cn("w-full data-vertical:h-full data-vertical:w-auto", className)}
       data-slot="slider"
       defaultValue={defaultValue}

@@ -37,14 +37,13 @@ describe("Slider", () => {
     document.documentElement.dir = ""
   })
 
-  // The play strip's volume popover was 48 px wide with the slider at 0 px:
-  // the default full width is a `data-horizontal:` rule, emitted after plain
-  // widths at the same weight, so it beat the strip's `w-28`, and a full
-  // width of a popover that sizes itself to its content is nothing.
+  // The default full width was a `data-horizontal:` rule, emitted after plain
+  // widths at the same weight, so it beat a caller's own width, such as the
+  // full playback bar's `w-24`.
   it("takes the width its caller asks for", () => {
-    drawVolume(() => {}, "w-28")
+    drawVolume(() => {}, "w-24")
     const root = document.querySelector("[data-slot='slider']") as HTMLElement
-    expect(root.className.split(/\s+/)).toContain("w-28")
+    expect(root.className.split(/\s+/)).toContain("w-24")
     expect(root.className).not.toMatch(/(^|\s)(\S+:)?w-full(\s|$)/)
   })
 

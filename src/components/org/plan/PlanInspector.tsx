@@ -28,7 +28,7 @@ import { fmtDeadlineDate } from "@/lib/format-date"
 import { formatRelativeTime } from "@/lib/i18n/format"
 import { isKnownBookCode } from "@/lib/file-labeling/bible-book-names"
 import {
-  planAudioTotal, planOpenKind, planPct, planUnitExpectsAudio,
+  planAudioTotal, planDoneCheck, planOpenKind, planPct, planUnitExpectsAudio,
   planUnitShowsWayToWork, planUnitLabel, planUnitNote,
   planUnitExpectsText, planUnitShortfall, planUnitStatus, type PlanOpenKind, type PlanUnit,
 } from "@/lib/plan/plan-status"
@@ -178,8 +178,10 @@ export function PlanInspector({
   // a TXT bar reading 100%.
   const judgeText = hasText && laneCountsText(delivers)
   const judgeAudio = hasAudio && (laneCountsAudio(delivers) || !hasText)
+  // AQU-2674 (dev): one judge with the rest of the panel, `planDoneCheck`,
+  // asked here with the mediums that count toward done in this language.
+  const doneCheck = planDoneCheck(unit, judgeAudio, judgeText)
   const doneShortfall = planUnitShortfall(unit, judgeAudio, judgeText)
-  const doneShort = unit.totalCount === 0 || doneShortfall.worst > 0
   const textShortNow = doneShortfall.toTranslate + doneShortfall.toValidate > 0
   const audioShortNow = doneShortfall.toRecord + doneShortfall.toAudioValidate > 0
   const audioValidatedPct = planPct(unit.audioValidatedCount, planAudioTotal(unit))
@@ -721,7 +723,7 @@ export function PlanInspector({
                   rowClassName="gap-2"
                 >
                   <Button size="sm" disabled={busy} data-testid="plan-mark-done"
-                    onClick={() => (doneShort ? setConfirmingDone(true) : markDone())}>
+                    onClick={() => (doneCheck.short ? setConfirmingDone(true) : markDone())}>
                     {t("org.projectOverview.plan.markDone")}
                   </Button>
                 </InfoLabel>

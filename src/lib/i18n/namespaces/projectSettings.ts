@@ -17,7 +17,7 @@ export const projectSettings = defineNamespace({
   keys: {
     "projectSettings.checking.position": "{current} of {total}",
     "projectSettings.checking.creatorTitle": "Community checking links",
-    "projectSettings.checking.wipNotice": "Feature-flagged WIP. Guests hear selected recordings and leave feedback in project comments. Reviewer links currently collect feedback; formal validation is not included.",
+    "projectSettings.checking.wipNotice": "Experimental feature. Guests hear selected recordings and leave feedback in project comments. Reviewer links currently collect feedback; formal validation is not included.",
     "projectSettings.checking.loadingProject": "Loading project passages…",
     "projectSettings.checking.linkTitle": "Link title",
     "projectSettings.checking.guestAccess": "Guest access",
@@ -81,7 +81,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.checking.feedbackOn": "Feedback on {label}",
     "projectSettings.checking.allSection": "All {section}",
 
-    "projectSettings.checking.flagLabel": "Community checking (WIP)",
+    "projectSettings.checking.flagLabel": "Community checking (experimental)",
     "projectSettings.checking.flagDescription": "Try scoped listening links with guest feedback. Experimental; links expire after 30 days. Only on this device.",
     // ── Permission-denied (shared component, project-settings call sites) ──
     "projectSettings.permission.changeSharedSettingsAction": "change shared settings",
@@ -154,7 +154,7 @@ export const projectSettings = defineNamespace({
     }),
     // Mode is implied by shape (self-contained → optional clone; linked-target → live).
     // These intros replace the old clone/live radio pair under Advanced.
-    "projectSettings.create.cloneModeName": "Cloned",
+    "projectSettings.create.cloneModeName": "cloned",
     "projectSettings.create.cloneIntro":
       "Do you want to import a {mode} copy of another project? This will create a " +
       "one-time snapshot and then remain independent.",
@@ -172,7 +172,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.create.upstreamProjectNoMatches": "No projects match.",
     "projectSettings.create.upstreamProjectNone": "No upstream project",
     "projectSettings.create.linkConsumesLabel":
-      "Which corpus should become this project's source?",
+      "What should become this project's source?",
     "projectSettings.create.linkConsumesSourceName": "Its source",
     "projectSettings.create.linkConsumesSource": plural({
       one:
@@ -189,7 +189,7 @@ export const projectSettings = defineNamespace({
       "{name} — chain case (this project translates one of the upstream project's " +
       "targets, e.g. French → Chaluba).",
     "projectSettings.create.validationLinkConsumesRequired":
-      "Choose which corpus should become this project's source",
+      "Choose what should become this project's source",
     // ── AQU-1605: which of the upstream's lanes a chain link consumes. Only
     // asked for "One of its Targets" — the sibling case consumes the upstream's
     // one source lane, so there is nothing to choose. Offered only for the lanes
@@ -258,7 +258,13 @@ export const projectSettings = defineNamespace({
     "projectSettings.create.extraLanguagesTooLongError": "Must be {max} characters or fewer.",
     "projectSettings.create.extraLanguagesDuplicatePrimaryError":
       "This is already the primary target language.",
-    "projectSettings.create.extraLanguagesAlreadyAddedError": "Already added.",
+    // AQU-2445: adding a language the dialog already has is allowed — the
+    // project gets both language lanes — so this reads as a warning, not an
+    // error. The key keeps its old name so the translations already attached
+    // to it stay attached: the changed English makes `source-hashes.json`
+    // report each one stale, which is how they get re-translated. Renaming it
+    // would have thrown 18 usable translations away instead.
+    "projectSettings.create.extraLanguagesAlreadyAddedError": "Duplicate language lane",
     "projectSettings.create.validationTargetLanguageRequired": "Target language is required",
     "projectSettings.create.validationUpstreamProjectRequired": "Choose an upstream project",
     "projectSettings.create.laneRecommendationHeading": "Same source, new language?",
@@ -351,7 +357,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.field.apiKeyRequired": "API key *",
     "projectSettings.field.apiKeyPlaceholder": "Paste your API key",
     "projectSettings.field.apiKeyNoAuth": "Leave blank for no auth",
-    "projectSettings.advancedLlm.modelPlaceholder": "Type a model id",
+    "projectSettings.advancedLlm.modelPlaceholder": "Type a model ID",
     "projectSettings.shared.lastEdited": "Last edited by {name} · {date}",
     "projectSettings.shared.lastEditedOn": "Last edited {date}",
     "projectSettings.shared.nameHint": "Shown across the workspace and project list.",
@@ -362,7 +368,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.timeline.trackEditingLabel": "Let maintainers add and edit timeline tracks",
     "projectSettings.timeline.trackEditingInfoAria": "About adding and editing timeline tracks",
     "projectSettings.timeline.trackEditingHint":
-      "On by default. With this on, a maintainer can add extra tracks to a file's timeline, group them into folders, give them colours and delete them. Deleting a track deletes every recording on it, and asks first. Renaming a track and dragging one up or down the list are not affected by this \u2014 a maintainer can always do both. An organization can change that default for all of its projects, and a maintainer can turn it off for this one. Turning it off leaves every track exactly as it is and everything still plays; it only stops the tracks being changed.",
+      "On by default. With this on, a maintainer can add extra tracks to a file's timeline, group them into folders, give them colors and delete them. Deleting a track deletes every recording on it, and asks first. Renaming a track and dragging one up or down the list are not affected by this — a maintainer can always do both. An organization can change that default for all of its projects, and a maintainer can turn it off for this one. Turning it off leaves every track exactly as it is and everything still plays; it only stops the tracks being changed.",
     // AQU-1758 (Sam's decision 7): the dubbing tools, behind one switch.
     "projectSettings.timeline.filmAndSourcesLabel": "Show the film and sources tools in the media view",
     "projectSettings.timeline.filmAndSourcesInfoAria": "About the film and sources tools",
@@ -372,8 +378,8 @@ export const projectSettings = defineNamespace({
     "projectSettings.cellEditing.label": "Who can add and remove cells",
     "projectSettings.cellEditing.description":
       "Puts buttons on each row to insert or remove cells. Removing one also removes its " +
-      "translations, recordings and comments; removing an imported cell always needs a " +
-      "maintainer.",
+      "translations, recordings and comments. Whoever this allows can remove any cell, " +
+      "including cells that came in with an imported file.",
     // Open-dropdown option text for the cell-editing floor select. FLOOR_LABEL
     // (src/pages/settings/constants.ts) supplies the shorter closed-trigger
     // word for each rung; "No one" is not a role, so it has no FLOOR_LABEL
@@ -392,6 +398,12 @@ export const projectSettings = defineNamespace({
     "projectSettings.cellLabel.label": "Who can label cells",
     "projectSettings.cellLabel.description":
       "A label is a short note typed on a line — a section name, a reviewer's mark. It is never a voice or a character. Maintainers can label cells unless you open this to project leads.",
+    // AQU-2309: who may set, rename, resize and remove a hand-set milestone.
+    // Sits under the same "Content structure" heading, and reuses the
+    // cell-editing ladder's role names.
+    "projectSettings.milestones.label": "Who can set milestones",
+    "projectSettings.milestones.description":
+      "A milestone names a stretch of lines the whole team navigates by. Maintainers can set, rename, resize and remove them unless you open this to project leads. Switching this leaves every milestone as it is.",
     // model → projectSettings.advancedLlm.modelLabel
     // context window → projectSettings.ai.contextWindowLabel
     // reference example format → projectSettings.ai.referenceExampleFormatLabel
@@ -414,11 +426,11 @@ export const projectSettings = defineNamespace({
     "projectSettings.group.membersLabel": "Members",
     "projectSettings.group.membersDescription": "Who can access this project, invites, and roles",
     "projectSettings.group.sourceSyncLabel": "Source & sync",
-    "projectSettings.group.sourceSyncDescription": "Source link, upstream changes, git sync",
+    "projectSettings.group.sourceSyncDescription": "Source link, upstream changes, Git sync",
     "projectSettings.group.aiLabel": "AI",
     "projectSettings.group.aiDescription": "Instructions, drafting, model, voice, terminology",
     "projectSettings.group.validationLabel": "Validation & health",
-    "projectSettings.group.validationDescription": "Approvals, harmonization, staleness decay",
+    "projectSettings.group.validationDescription": "Validation rules, harmonization, health",
     "projectSettings.group.audioMediaLabel": "Media",
     "projectSettings.group.audioMediaDescription": "How audio loads, and the timeline",
     "projectSettings.group.metricsLabel": "AI metrics",
@@ -470,7 +482,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.section.advancedLlm": "AI model (advanced)",
     "projectSettings.section.voice": "Voice",
     "projectSettings.section.localModels": "On-device AI models",
-    "projectSettings.section.decay": "Decay",
+    "projectSettings.section.decay": "Health",
     "projectSettings.section.validation": "Validation",
     "projectSettings.section.audioMedia": "Audio loading",
     "projectSettings.section.gitSync": "Git sync",
@@ -491,9 +503,9 @@ export const projectSettings = defineNamespace({
 
     // ── Bible resources card ──
     "projectSettings.bible.description": "Scholarly reference data from bibletranslation.org in Search and the agent.",
-    "projectSettings.bible.scriptureDefaultHint": "Available by default for scripture projects — turn off to disable.",
-    "projectSettings.bible.nonScriptureDefaultHint": "Off by default for non-scripture projects — turn on to enable.",
-    "projectSettings.bible.disabledHint": "Turned off for this project. This is always respected, even for scripture projects.",
+    "projectSettings.bible.scriptureDefaultHint": "Available by default for Scripture projects — turn off to disable.",
+    "projectSettings.bible.nonScriptureDefaultHint": "Off by default for non-Scripture projects — turn on to enable.",
+    "projectSettings.bible.disabledHint": "Turned off for this project. This is always respected, even for Scripture projects.",
 
     // ── Import card ──
     "projectSettings.import.excludeFrontMatterLabel": "Exclude USFM front matter",
@@ -516,20 +528,25 @@ export const projectSettings = defineNamespace({
 
     // ── AI Instructions card ──
     "projectSettings.ai.instructionsHelp":
-      "Describe what this project is producing and how translations should read — the " +
-      "AI uses this on every completion. Use {sourceVar} and {targetVar} as placeholders.",
-    "projectSettings.ai.topKLabel": "Examples retrieved (top_k)",
+      "Describe what this project is producing and how translations should read — the AI uses this for every translation. Use {sourceVar} and {targetVar} as placeholders.",
+    "projectSettings.ai.topKLabel": "Reference examples",
     "projectSettings.ai.topKDescription":
       "How many reference examples the AI retrieves per translation (1–20). Default: {defaultCount}.",
-    "projectSettings.ai.completionBatchSizeLabel": "AI completions batch size",
+    "projectSettings.ai.completionBatchSizeLabel": "AI translation batch size",
     "projectSettings.ai.completionBatchSizeDescription":
-      "How many untranslated cells one \"Run AI completions\" package drafts (1–50). " +
-      "Run again to advance further. Default: {defaultSize}.",
+      "How many untranslated cells one \"Translate all\" run drafts (1–50). Run again to advance further. Default: {defaultSize}.",
     "projectSettings.ai.validationBatchSizeLabel": "Batch validation size",
     "projectSettings.ai.validationBatchSizeHelp":
-      "How many eligible cells one \"Batch validate\" run approves (0–500). {zeroNote} " +
-      "set a cap to validate in bounded batches.",
+      "How many eligible cells one \"Batch validate\" run validates (0–500). {zeroNote} set a cap to validate in bounded batches.",
     "projectSettings.ai.validationBatchSizeZeroNote": "0 validates all eligible cells (default);",
+    "projectSettings.ai.liveBacktranslationLabel": "Live back-translation",
+    "projectSettings.ai.liveBacktranslationDescription":
+      "Back-translate each translation as soon as it is drafted or edited. It shows in the editor's Back-translation column. " +
+      "Uses AI credits for every save. Hand-corrected back-translations are never replaced.",
+    "projectSettings.ai.backtranslationModelLabel": "Back-translation model",
+    "projectSettings.ai.backtranslationModelDescription":
+      "The model back-translations are made with, through the same provider. Leave blank to use the drafting model.",
+    "projectSettings.ai.backtranslationModelPlaceholder": "Same as drafting",
     "projectSettings.ai.contextWindowLabel": "Context window",
     "projectSettings.ai.contextWindowSmall": "Small — tight window",
     "projectSettings.ai.contextWindowMedium": "Medium — paragraph (default)",
@@ -542,7 +559,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.ai.assistantLanguagePlaceholder": "e.g. English, Français, Español…",
     "projectSettings.ai.assistantLanguageDescription":
       "For everyone on this project who hasn't chosen their own in Preferences. Left empty, the assistant answers in the language each person writes in.",
-    "projectSettings.ai.approvedExamplesOnlyLabel": "Approved examples only",
+    "projectSettings.ai.approvedExamplesOnlyLabel": "Validated examples only",
     "projectSettings.ai.approvedExamplesOnlyDescription":
       "Drafting always retrieves human-validated project translations. Raw machine " +
       "drafts never enter the trusted example pool.",
@@ -555,10 +572,9 @@ export const projectSettings = defineNamespace({
       "translations to imitate.",
 
     // ── Draft Context card ──
-    "projectSettings.draftContext.precedingCellsLabel": "Preceding committed-target cells",
+    "projectSettings.draftContext.precedingCellsLabel": "Preceding translated cells",
     "projectSettings.draftContext.precedingCellsDescription":
-      "How many immediately preceding committed target cells to include as discourse " +
-      "left-context when drafting. 0 disables preceding-context. Default: {defaultCount}.",
+      "How many immediately preceding saved translations to include as prior context when drafting. Set to 0 to disable. Default: {defaultCount}.",
 
     // ── Advanced LLM details ──
     "projectSettings.advancedLlm.summary": "AI model (advanced)",
@@ -571,8 +587,7 @@ export const projectSettings = defineNamespace({
       "{name} (recommended) — uses your Aquilla login. Works out of the box.",
     "projectSettings.advancedLlm.providerCustomName": "Custom endpoint",
     "projectSettings.advancedLlm.providerCustom":
-      "{name} — localhost, self-hosted, or a third-party OpenAI-compatible API " +
-      "(OpenRouter, OpenAI, Groq, Together, ...). Bring your own key.",
+      "{name} — localhost, self-hosted, or a third-party OpenAI-compatible API (OpenRouter, OpenAI, Groq, Together, …). Bring your own key.",
     "projectSettings.advancedLlm.presetLabel": "Provider preset",
     "projectSettings.advancedLlm.presetLocalLabel": "Local / self-hosted (no key)",
     "projectSettings.advancedLlm.presetCustomLabel": "Other (enter URL manually)",
@@ -601,7 +616,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.advancedLlm.modelLabel": "Model",
     "projectSettings.advancedLlm.modelManualLabel": "Model (if not listed)",
     "projectSettings.advancedLlm.modelManualPlaceholderOpenRouter": "anthropic/claude-3.5-sonnet",
-    "projectSettings.advancedLlm.modelManualPlaceholderGeneric": "Type a model id",
+    "projectSettings.advancedLlm.modelManualPlaceholderGeneric": "Type a model ID",
     "projectSettings.advancedLlm.modelManualHelp":
       "Click Connect to discover models, or type one manually (required for providers " +
       "that don't expose {modelsPath}).",
@@ -628,8 +643,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.voice.openVoicesButton": "Open Voices",
     "projectSettings.voice.leadsManageLabel": "Project Leads can manage voices",
     "projectSettings.voice.leadsManageDescription":
-      "When this is on, a project lead can create, edit, and assign voices on the language lanes " +
-      "they can write. When it is off, only a maintainer can. Voices already created stay either way.",
+      "When this is on, a project lead can create, edit, and assign voices on the language lanes they can edit. When it is off, only a maintainer can. Voices already created stay either way.",
 
     // ── Local AI models card (device-shared; downloads managed in Preferences) ──
     "projectSettings.localModels.description":
@@ -645,15 +659,14 @@ export const projectSettings = defineNamespace({
     // of minting duplicates. "(default)" is the only project-settings-owned text.
     "projectSettings.harmonization.defaultRoleSuffix": "{role} (default)",
     "projectSettings.harmonization.description":
-      "Only users with at least this role can open a harmonization sweep on this project. The floor " +
-      "cannot be lowered below Project Lead (hard floor per spec).",
+      "Only users with at least this role can open a harmonization sweep on this project. This cannot be lowered below Project Lead.",
 
     // ── Git Sync card ──
     "projectSettings.gitSync.originLabel": "Origin: {url} (branch: {branch})",
     "projectSettings.gitSync.minutesSuffix": "minutes (only when there are changes)",
     // Oct 29 second pass: the switch's label, hard-coded English before.
     "projectSettings.gitSync.autoSyncSwitch": "Auto-sync",
-    "projectSettings.gitSync.intervalNote": "Interval is floored at 1 minute. Sync will only push when there are local changes.",
+    "projectSettings.gitSync.intervalNote": "Minimum interval is 1 minute. Sync will only push when there are local changes.",
 
     // ── Terminology card ──
     "projectSettings.terminology.title": "Terminology library",
@@ -748,9 +761,7 @@ export const projectSettings = defineNamespace({
     // validate" alone, twice, would read as one rule stated twice.
     "projectSettings.validation.minRoleAudioLabel": "Minimum role to validate recordings",
     "projectSettings.validation.minRoleAudioDescription":
-      "Who may sign off a recording. Set separately from the text rule above — a " +
-      "project can want a higher bar for audio than for translations, or the other " +
-      "way round.",
+      "Who can validate a recording. Set separately from the text rule above — a project may want a higher bar for audio than for text, or the other way around.",
     "projectSettings.validation.allowSelfAudioLabel": "Allow validating your own recordings",
     "projectSettings.validation.allowSelfAudioDescription":
       "When off, whoever recorded a take cannot validate it — someone else has to " +
@@ -764,13 +775,10 @@ export const projectSettings = defineNamespace({
     // ── DecaySettingsSection.tsx ──
     "projectSettings.decay.summary": "Health",
     "projectSettings.decay.description":
-      "This health signal measures proximity to approved neighboring cells in the " +
-      "retrieval graph. It can prioritize review, but it is not a translation-quality " +
-      "score and never removes the human-review requirement.",
+      "This health signal measures how close a cell is to validated nearby cells. It can help prioritize review, but it is not a translation-quality score and never removes the need for human review.",
     "projectSettings.decay.maxHopsLabel": "Max hops",
     "projectSettings.decay.maxHopsDescription":
-      "Propagation radius from approved cells. Larger values let health ripple " +
-      "further through the retrieval graph. Default {defaultValue}.",
+      "How far health spreads from validated cells. Larger values let health reach more nearby cells. Default {defaultValue}.",
     "projectSettings.decay.attentionThresholdLabel": "Attention threshold",
     "projectSettings.decay.attentionThresholdDescription":
       "Low health beyond this threshold shows the cell's review-priority marker " +
@@ -815,7 +823,7 @@ export const projectSettings = defineNamespace({
     // AQU-1605: which of the upstream's translations the link consumes.
     "projectSettings.sourceLink.laneLabel": "translation: {value}",
     "projectSettings.sourceLink.gateValidatedOnly": "validated only",
-    "projectSettings.sourceLink.gateEveryCommit": "every commit",
+    "projectSettings.sourceLink.gateEveryCommit": "every save",
     "projectSettings.sourceLink.cursorLabel": "cursor: {value}",
     // AQU-1559: how much of the upstream this link follows. A subset link is
     // pinned to the files it was made with; a whole-project one keeps picking up
@@ -853,9 +861,35 @@ export const projectSettings = defineNamespace({
       "following it.",
     "projectSettings.sourceLink.chooseFilesAddButton": "Add files",
     "projectSettings.sourceLink.chooseFilesAddingButton": "Adding files…",
-    "projectSettings.sourceLink.chooseFilesIncomplete":
-      "The files didn't finish arriving, so they haven't been added to the link " +
-      "yet. Try again to finish bringing them in.",
+    // A change that is saved but whose files are not all in yet. Not a failure:
+    // the addition is recorded and any sync of the link finishes it, so the
+    // dialog runs one itself ("Bringing files in…") and only shows this step
+    // when the files are still not in afterwards. Nothing here asks the lead to
+    // confirm or try again — "Check again" only looks.
+    "projectSettings.sourceLink.chooseFilesBringingInButton": "Bringing files in…",
+    "projectSettings.sourceLink.chooseFilesArrivingTitle": plural({
+      one: "This file is still arriving",
+      other: "These files are still arriving",
+    }),
+    "projectSettings.sourceLink.chooseFilesArrivingBody": plural({
+      one:
+        "Your change is saved and this file is on its way. A large file can take " +
+        "a few minutes. It joins the link once all of it has arrived, so it never " +
+        "shows up half-filled.",
+      other:
+        "Your change is saved and these files are on their way. Large files can " +
+        "take a few minutes. They join the link once they have fully arrived, so " +
+        "none shows up half-filled.",
+    }),
+    "projectSettings.sourceLink.chooseFilesArrivingCloseNote":
+      "There is nothing to confirm again. You can close this and keep working: " +
+      "it carries on as you work in this project.",
+    "projectSettings.sourceLink.chooseFilesArrivingCheckButton": "Check again",
+    "projectSettings.sourceLink.chooseFilesArrivingCheckingButton": "Checking…",
+    "projectSettings.sourceLink.chooseFilesArrivingStillNote": plural({
+      one: "Checked just now: it is still arriving.",
+      other: "Checked just now: they are still arriving.",
+    }),
     // AQU-1562: unchecking a file the link follows stops this project following
     // that one file — a per-file detach. The file stays, with everything on it;
     // only the flow of upstream changes ends. Checking a stopped file again
@@ -1155,9 +1189,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.languages.deliversTextAndAudio": "Text and audio",
     "projectSettings.languages.deliversChoose": "Choose",
     "projectSettings.languages.deliversHint":
-      "Delivers decides how a language lane's progress is counted. Text: a line is done when its " +
-      "text is validated. Audio: a line is done when its recording is approved, and no text is " +
-      "needed. Text and audio: a line is done only when both its text and its recording are approved.",
+      "Delivers decides how a language lane's progress is counted. Text: a line is done when its text is validated. Audio: a line is done when its recording is validated, and no text is needed. Text and audio: a line is done only when both its text and its recording are validated.",
     "projectSettings.languages.deliversNeedsChoice":
       "This language lane had \"Records audio\" turned on. Choose whether it delivers Text, or Text " +
       "and audio. Until you choose, its progress is counted as before.",
@@ -1290,7 +1322,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.monday.orgNotConnected": "Your organization hasn't connected Monday.com yet.",
     "projectSettings.monday.orgSettingsLinkText": "organization settings",
     "projectSettings.monday.orgNotConnectedInstructions":
-      "An org maintainer can connect it in {settingsLink}, or ask an org maintainer to set it up.",
+      "An org maintainer can connect it in {settingsLink}.",
     "projectSettings.monday.noBoardLinkedReadOnly":
       "No Monday board is linked to this project. Maintainers can set one up here.",
     "projectSettings.monday.linkBoardPrompt":
@@ -1323,7 +1355,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.monday.fileSubitemsLabel": "Files as subitems",
     "projectSettings.monday.fileSubitemsDescription":
       "Each file gets a subitem under the project's row on Monday, with its own progress.",
-    "projectSettings.monday.lastPushOk": "Last push {date} — ok.",
+    "projectSettings.monday.lastPushOk": "Last push {date} — OK.",
     "projectSettings.monday.lastPushFailed": "Last push {date} — failed.",
     "projectSettings.monday.notPushedYet": "Not pushed yet.",
     "projectSettings.monday.syncToggleLabel": "Sync",
@@ -1366,16 +1398,16 @@ export const projectSettings = defineNamespace({
     "projectSettings.monday.someColumnsSkipped": "Some columns were skipped",
     "projectSettings.monday.columnPickerOnBoard": "On your board",
     "projectSettings.monday.columnInfo.completion_pct": "How much of the project or file is translated, as a percentage.",
-    "projectSettings.monday.columnInfo.validated_pct": "How much is translated and approved by enough reviewers, as a percentage.",
+    "projectSettings.monday.columnInfo.validated_pct": "How much is translated and validated by enough reviewers, as a percentage.",
     "projectSettings.monday.columnInfo.has_audio_pct": "How many lines have a recording, as a percentage.",
-    "projectSettings.monday.columnInfo.audio_validated_pct": "How many lines have an approved recording, as a percentage.",
+    "projectSettings.monday.columnInfo.audio_validated_pct": "How many lines have a validated recording, as a percentage.",
     "projectSettings.monday.columnInfo.status_auto": "Not started, In progress or Complete, worked out from the translation progress.",
     "projectSettings.monday.columnInfo.deadline":
       "The project deadline. Empty when the project has none.",
     "projectSettings.monday.columnInfo.last_activity": "The date someone last worked on the project.",
     "projectSettings.monday.columnInfo.translators": "The names of the people who can translate in the project.",
     "projectSettings.monday.columnInfo.filled_count": "How many lines are translated.",
-    "projectSettings.monday.columnInfo.validated_count": "How many lines are translated and approved.",
+    "projectSettings.monday.columnInfo.validated_count": "How many lines are translated and validated.",
     "projectSettings.monday.columnInfo.total_count": "How many lines there are to translate.",
     "projectSettings.monday.columnInfo.project_link": "A link that opens the project in Aquilla. On a row per file, it opens that file.",
     "projectSettings.monday.columnInfo.schedule_status":
@@ -2085,6 +2117,20 @@ export const projectSettings = defineNamespace({
           "is (a short note typed on a line), that it is never a voice or a character, " +
           "and that maintainers may label cells unless the setting opens it to project " +
           "leads. Role names as in common.role.*.",
+      },
+      "projectSettings.milestones.label": {
+        description:
+          "Row label for the dropdown in Project settings → Content structure that " +
+          "says which role may set, rename, resize and remove a milestone (Maintainer " +
+          "or Project Lead). A question-like noun phrase, matching 'Who can add and " +
+          "remove cells'.",
+      },
+      "projectSettings.milestones.description": {
+        description:
+          "Help text under the 'Who can set milestones' row. Explains that a milestone " +
+          "names a stretch of lines, that maintainers may set and edit them unless the " +
+          "setting opens it to project leads, and that changing the setting leaves " +
+          "existing milestones untouched. Role names as in common.role.*.",
       },
       "projectSettings.cellEditing.optionNone": {
         description:
@@ -3066,11 +3112,41 @@ export const projectSettings = defineNamespace({
           "Label of the confirm step's button while the changes are being saved; the button is " +
           "disabled meanwhile.",
       },
-      "projectSettings.sourceLink.chooseFilesIncomplete": {
+      "projectSettings.sourceLink.chooseFilesBringingInButton": {
         description:
-          "Error under the list when the files could not all be brought in. Nothing " +
-          "is half-added: the files are not in the project yet, and pressing the " +
-          "button again resumes.",
+          "Label of the \"Choose files\" dialog's primary button once the changes are saved and " +
+          "the dialog is waiting for the added files to arrive; the button is disabled " +
+          "meanwhile. Progress, not an error.",
+      },
+      "projectSettings.sourceLink.chooseFilesArrivingTitle": {
+        description:
+          "Title of the \"Choose files\" dialog's last step, shown when the changes are saved but " +
+          "the added files have not all arrived yet. A state, not an error or a question — " +
+          "nothing is being confirmed. {count} is the number of files listed below it.",
+      },
+      "projectSettings.sourceLink.chooseFilesArrivingBody": {
+        description:
+          "Under the list of files that are still arriving. Reassures: the change is saved, " +
+          "this takes time for a large file, and a file is never shown half-filled. " +
+          "{count} is the number of files.",
+      },
+      "projectSettings.sourceLink.chooseFilesArrivingCloseNote": {
+        description:
+          "Second sentence of that step: the lead does not have to confirm or repeat anything " +
+          "and may close the dialog; the files keep arriving while they work in the project.",
+      },
+      "projectSettings.sourceLink.chooseFilesArrivingCheckButton": {
+        description:
+          "Primary button of that step. It only looks whether the files have arrived (and " +
+          "closes the dialog if they have); it does not submit the change again.",
+      },
+      "projectSettings.sourceLink.chooseFilesArrivingCheckingButton": {
+        description: "Label of that button while it is looking; the button is disabled meanwhile.",
+      },
+      "projectSettings.sourceLink.chooseFilesArrivingStillNote": {
+        description:
+          "Shown in that step after \"Check again\" found the files are still not all in, so " +
+          "the press visibly did something. {count} is the number of files.",
       },
       "projectSettings.sourceLink.notSyncedBadge": {
         description:

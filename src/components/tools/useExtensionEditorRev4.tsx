@@ -30,6 +30,7 @@ import { audioColumnFor, fileHasAudio, fileLastSeenWithAudio } from "@/lib/audio
 import { readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { takeTrackName } from "@/lib/timeline/take-colors"
 import { keptWindowSec } from "@/lib/audio/kept-window"
+import { minHeadTrimSec } from "@/lib/timeline/lane-timing"
 import { loadPeaksFor, type SyncTokenFetcher } from "@/lib/audio/peaks-loader"
 import { persistTakeTrim } from "@/lib/audio/persist-trim"
 import { assignedCastVoiceId, findVoice, getVoiceLibrary, resolveCastVoice } from "@/lib/audio/voices"
@@ -41,7 +42,7 @@ import { effectiveSourceText, sourceCommitFields } from "@/lib/cell-text"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit, type PendingSourceCommit } from "@/lib/sync/source-commit-chain"
 import { getContextualDraftFor, resolveContextualDraft, useContextualDrafts } from "@/lib/contextual/drafts-store"
 import { reviewContextualDraft } from "@/lib/contextual/transport"
-import { isAutopilotVisible, isFlagEnabled } from "@/lib/features/flags"
+import { isAutopilotVisible, isFlagEnabled, isSmartEditsEnabled } from "@/lib/features/flags"
 import { hasSourceTermMatch } from "@/lib/terminology/source-lookup"
 import { buildSourceChip, type ContextChip } from "@/lib/agent/context-chip"
 import type { Concept, ConceptDraft, TermMatchingSettings } from "@/lib/terminology/types"
@@ -132,9 +133,9 @@ export function useExtensionEditorRev4(args: ExtensionEditorRev4Args): Extension
   const commitAudioValidation = useAudioValidationCommit(args.jwt)
   const peaks = useRef(new Map<string, number[]>())
 
-  // ── Smart edits (flag-gated, as in EditorTable) ───────────────────────────
+  // ── Smart edits (the project-wide switch, as in EditorTable) ──────────────
   const [activeCellId, setActiveCellId] = useState<string | null>(null)
-  const smartEnabled = Boolean(args.enabled && args.project && isFlagEnabled(args.project, "smartEdits"))
+  const smartEnabled = Boolean(args.enabled && args.project && isSmartEditsEnabled(args.project))
   const cellIds = useMemo(
     () => (smartEnabled ? readAtVersion(args.storeVersion, () => args.store.getCellIds()) : []),
     [smartEnabled, args.store, args.storeVersion],
@@ -275,9 +276,12 @@ export function useExtensionEditorRev4(args: ExtensionEditorRev4Args): Extension
         const att = cell.attachments?.[audioId]
         if (!att) return false
         if (keptWindowSec(cell, audioId, att).kind === "section") return false
+        // AQU-2495 (review, Nov 9): never so little trimmed off that the take's
+        // sound starts before the file (`minHeadTrimSec`).
+        const from = Math.max(startMs, Math.round(minHeadTrimSec(cell, att) * 1000))
         await persistTakeTrim({
           projectId: args_.project!.id, fileId: cell.fileId, cellId: cell.id, audioId, att, selectedAudioId: cell.selectedAudioId,
-          trimStartMs: startMs > 0 ? startMs : null, trimEndMs: endMs, ...(args_.lane ? { targetLang: args_.lane } : {}), author: args_.username,
+          trimStartMs: from > 0 ? from : null, trimEndMs: endMs, ...(args_.lane ? { targetLang: args_.lane } : {}), author: args_.username,
         })
         return true
       },

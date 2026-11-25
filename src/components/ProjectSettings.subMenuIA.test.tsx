@@ -178,13 +178,18 @@ vi.mock("@/lib/store/user-api-keys", () => ({
   useUserApiKey: vi.fn(() => null),
 }))
 
+// AQU-2654: records whether the per-file post-edit read is switched on.
+const postEditMetricsEnabled = vi.hoisted(() => ({ calls: [] as boolean[] }))
 vi.mock("@/lib/metrics/use-post-edit-metrics", () => ({
-  usePostEditMetrics: () => ({
-    metrics: null,
-    isLoading: false,
-    isError: false,
-    revalidate: vi.fn(),
-  }),
+  usePostEditMetrics: (opts: { enabled?: boolean }) => {
+    postEditMetricsEnabled.calls.push(opts.enabled !== false)
+    return {
+      metrics: null,
+      isLoading: false,
+      isError: false,
+      revalidate: vi.fn(),
+    }
+  },
 }))
 
 vi.mock("@/hooks/useProjectMembers", () => ({
@@ -389,14 +394,14 @@ describe("ProjectSettings — sub-menu IA (AQU-501)", () => {
     // ...but a control that lives in a different group (AI) is
     // NOT rendered at the same time. This is the core "no more one long
     // scroll" assertion — every field used to be simultaneously in the DOM.
-    expect(screen.queryByLabelText(/examples retrieved/i)).toBeNull()
+    expect(screen.queryByLabelText(/reference examples/i)).toBeNull()
     expect(screen.queryByRole("switch", { name: /allow self-validation/i })).toBeNull()
   })
 
   it("a `?section=` deep link renders directly into that pane", () => {
     renderAt(`/project/${PROJECT_ID}/settings/ai`)
 
-    expect(screen.getByLabelText(/examples retrieved/i)).toBeTruthy()
+    expect(screen.getByLabelText(/reference examples/i)).toBeTruthy()
     expect(screen.queryByLabelText(/project name/i)).toBeNull()
   })
 
@@ -438,7 +443,7 @@ describe("ProjectSettings — sub-menu IA (AQU-501)", () => {
       expect(document.getElementById("section-languages")).toBeTruthy()
       // ...and only General's cards are — no card from another group tags along
       // the way the keyword search used to pull in unrelated matches.
-      expect(screen.queryByLabelText(/examples retrieved/i)).toBeNull()
+      expect(screen.queryByLabelText(/reference examples/i)).toBeNull()
       // ...and the deep link scrolled to the requested target, not the top.
       expect(scrolled).toEqual([{ id: elementId, block }])
 
@@ -539,8 +544,8 @@ describe("ProjectSettings — sub-menu IA (AQU-501)", () => {
     // system-prompt textarea exists anywhere in settings anymore.
     expect(screen.getByRole("link", { name: /^instructions/i })).toBeTruthy()
     expect(screen.queryByLabelText(/^system prompt$/i)).toBeNull()
-    expect(screen.getByLabelText(/examples retrieved/i)).toBeTruthy()
-    expect(screen.getByLabelText(/preceding committed-target cells/i)).toBeTruthy()
+    expect(screen.getByLabelText(/reference examples/i)).toBeTruthy()
+    expect(screen.getByLabelText(/preceding translated cells/i)).toBeTruthy()
     expect(screen.getByText(/^voice$/i)).toBeTruthy()
     expect(screen.getByRole("button", { name: /open terminology library/i })).toBeTruthy()
 
@@ -571,6 +576,20 @@ describe("ProjectSettings — sub-menu IA (AQU-501)", () => {
 
     // rules / memory / system-prompt are NOT panes anymore — their legacy URLs
     // redirect to the Living Memory surface (covered by the redirect tests).
+  })
+
+  it("reads the per-file post-edit figures only on the pane that shows them (AQU-2654)", () => {
+    // The read is a sync-token and an /events request per file: it must not
+    // ride along with every other settings pane (or the index).
+    postEditMetricsEnabled.calls.length = 0
+    renderAt(`/project/${PROJECT_ID}/settings`)
+    renderAt(`/project/${PROJECT_ID}/settings/audio-media`)
+    expect(postEditMetricsEnabled.calls.length).toBeGreaterThan(0)
+    expect(postEditMetricsEnabled.calls.some((enabled) => enabled)).toBe(false)
+
+    postEditMetricsEnabled.calls.length = 0
+    renderAt(`/project/${PROJECT_ID}/settings/metrics`)
+    expect(postEditMetricsEnabled.calls.at(-1)).toBe(true)
   })
 
   // Living Memory extraction: legacy section URLs must keep working — deep

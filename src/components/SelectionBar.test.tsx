@@ -1,11 +1,12 @@
 /**
  * AQU-365 — Tests that SelectionBar (the multi-select "dynamic island")
- * doesn't appear at all for a viewer / any role below every action it offers
- * (translate = contributor 400, validate = reviewer 300). Mirrors the
+ * hides every writing action from a viewer / any role below every action it
+ * offers (translate = contributor 400, validate = reviewer 300). Copy stays:
+ * it does not write. Mirrors the
  * CommentsDrawer AQU-427 role-gating test pattern.
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent, act } from "@testing-library/react"
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { renderWithTooltips, expectClickNote, expectDisabledNote } from "@/test-utils/tooltip"
 
@@ -31,7 +32,7 @@ import type { CellAuditStats } from "@/hooks/useCellsAuditStats"
 import { ROLE } from "@/lib/frontier/roles"
 import type { MemberScope } from "@/lib/sync/member-scopes"
 import * as selectionModule from "@/lib/audio/selection"
-import { startQueue } from "@/lib/audio/play-queue"
+import { setQueueTargetSlots, setQueueTimingMode, startQueue } from "@/lib/audio/play-queue"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { toast } from "@/components/ui/toast"
 import posthog from "@/lib/posthog"
@@ -44,9 +45,11 @@ import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 vi.mock("@/lib/posthog", () => ({
   default: { scope() { return { ...this, enabled: () => true } }, capture: vi.fn(), captureException: vi.fn(), opt_in_capturing: vi.fn(), opt_out_capturing: vi.fn() },
 }))
-import { MAX_SELECTED } from "@/lib/audio/selection"
 import type { AudioAttachmentOut, CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
+import { playingInSlot } from "@/lib/history/take-steps"
+import { lineStore, type TestLine, LINE_WORDS } from "@/test-utils/line-store"
+import { createHealthCardNamer } from "@/lib/health/health-card-rows"
 
 // AQU-616: mock the emit helpers so bulk validate/unvalidate clicks don't hit
 // the real outbox/IDB, and so we can assert they fired alongside the new
@@ -235,17 +238,25 @@ function audioMap(over: Partial<AudioAttachmentOut> = {}): Map<string, CellAudio
 }
 
 describe("SelectionBar — viewer suppression (AQU-365)", () => {
-  it("renders nothing for VIEWER (100), even with a live selection", () => {
+  it("offers copy to a VIEWER (100) and hides the actions that write", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
-    const { container } = renderBar(makeProject(ROLE.VIEWER))
-    expect(container.firstChild).toBeNull()
+    renderBar(makeProject(ROLE.VIEWER), [
+      makeCell({ id: "cell-1", original: "Hello", translated: "Bonjour" }),
+      makeCell({ id: "cell-2", original: "World", translated: "" }),
+    ])
+    expect(screen.getByRole("toolbar", { name: "Selection actions" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Copy source" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Copy target" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: /^Validate text/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Translate/i })).not.toBeInTheDocument()
     vi.restoreAllMocks()
   })
 
-  it("renders nothing for a low unknown role (50)", () => {
+  it("offers copy for a low unknown role (50) and hides the actions that write", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1"]))
-    const { container } = renderBar(makeProject(50))
-    expect(container.firstChild).toBeNull()
+    renderBar(makeProject(50), [makeCell({ id: "cell-1", original: "Hello", translated: "Bonjour" })])
+    expect(screen.getByRole("button", { name: "Copy source" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: /^Validate text/i })).not.toBeInTheDocument()
     vi.restoreAllMocks()
   })
 
@@ -275,6 +286,62 @@ describe("SelectionBar — viewer suppression (AQU-365)", () => {
     const { container } = renderBar(makeProject(ROLE.CONTRIBUTOR))
     expect(container.firstChild).toBeNull()
     vi.restoreAllMocks()
+  })
+})
+
+describe("SelectionBar — copy the selection", () => {
+  const write = vi.fn().mockResolvedValue(undefined)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+
+  beforeEach(() => {
+    write.mockClear()
+    writeText.mockClear()
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write, writeText },
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function pastedPlain(): Promise<string> {
+    await waitFor(() => {
+      expect(write.mock.calls.length + writeText.mock.calls.length).toBeGreaterThan(0)
+    })
+    if (writeText.mock.calls.length > 0) return String(writeText.mock.calls.at(-1)?.[0])
+    const item = write.mock.calls.at(-1)?.[0]?.[0] as ClipboardItem
+    return (await item.getType("text/plain")).text()
+  }
+
+  it("copies source text in table order, one verse per line, naming each chapter", async () => {
+    // Selected out of reading order. The paste follows the table.
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-b", "cell-a", "cell-c"]))
+    const cells = [
+      makeCell({ id: "cell-a", context: "GEN 1:1", original: "In the beginning", translated: "Au commencement" }),
+      makeCell({ id: "cell-b", context: "GEN 1:2", original: "And the earth", translated: "La terre" }),
+      makeCell({ id: "cell-c", context: "GEN 2:1", original: "Thus the heavens", translated: "Ainsi les cieux" }),
+    ]
+    renderBar(makeProject(ROLE.CONTRIBUTOR), cells)
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy source" }))
+
+    expect(await pastedPlain()).toBe(
+      "Genesis 1\n1 In the beginning\n2 And the earth\nGenesis 2\n1 Thus the heavens",
+    )
+  })
+
+  it("copies the target side on its own, and leaves an empty side unavailable", async () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1"]))
+    renderBar(makeProject(ROLE.CONTRIBUTOR), [
+      makeCell({ id: "cell-1", context: "GEN 1:1", original: "In the beginning", translated: "" }),
+    ])
+    expect(screen.getByRole("button", { name: "Copy target" })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy source" }))
+
+    expect(await pastedPlain()).toBe("1 In the beginning")
   })
 })
 
@@ -808,12 +875,12 @@ describe("SelectionBar — Translate is gated on target.cell.commit (AQU-1459)",
     renderBar(makeProject(ROLE.REVIEWER), UNTRANSLATED)
     const btn = translateButton()
     expect(btn).toBeDisabled()
-    await expectDisabledNote(btn, "You need contributor role to draft translations")
+    await expectDisabledNote(btn, "You need the contributor role to draft translations")
     vi.restoreAllMocks()
   })
 
   it("never calls the model for a REVIEWER, even on a full 20-cell selection", () => {
-    const cells = Array.from({ length: MAX_SELECTED }, (_, i) =>
+    const cells = Array.from({ length: 20 }, (_, i) =>
       makeCell({ id: `cell-${i + 1}`, translated: "" }),
     )
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(
@@ -1129,6 +1196,35 @@ describe("SelectionBar — Voice together failure", () => {
   })
 })
 
+// AQU-2492 (review, Nov 9), finding 2: undoing "Voice together" gives every
+// line back the voice it played before — so the lines handed to it must say
+// what each one plays. Store cells carry no audio; the bar hands over the
+// selection WITH its audio merged in, the way the generate dialog sees it.
+describe("SelectionBar — Voice together hands over what each line plays (AQU-2492)", () => {
+  it("a line's own AI voice reaches Voice together as what that line played before", async () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+    const onVoiceTogether = vi.fn(async (_cells: CellData[]) => {})
+    const translated = [
+      makeCell({ id: "cell-1", translated: "bonjour" }),
+      makeCell({ id: "cell-2", translated: "le monde" }),
+    ]
+    renderBar(makeProject(ROLE.CONTRIBUTOR), translated, [], "", {
+      audioMode: true,
+      onVoiceTogether,
+      audioByCellId: audioMap({ audioId: "g1.webm", slot: "generatedVoice" }),
+    })
+    fireEvent.click(screen.getByRole("button", { name: /^Voice together/i }))
+    await vi.waitFor(() => expect(onVoiceTogether).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+    const handed = onVoiceTogether.mock.calls[0]![0]
+    expect(handed.map((c) => c.id)).toEqual(["cell-1", "cell-2"])
+    expect(playingInSlot(handed[0], "generatedVoice")).toBe("g1.webm")
+    expect(playingInSlot(handed[1], "generatedVoice")).toBeNull()
+    // Still the lines' own text: the clip is made from it.
+    expect(handed.map((c) => c.translated)).toEqual(["bonjour", "le monde"])
+    vi.restoreAllMocks()
+  })
+})
+
 // AQU-1722 — "Generate voice": the OTHER batch in the audio lens. One take per
 // selected line, all in one chosen voice, as opposed to "Voice together"'s one
 // shared clip. The two sit side by side, so these tests pin that both are
@@ -1306,6 +1402,34 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     expect(startQueue).not.toHaveBeenCalled()
   })
 
+  // AQU-2495 (review, Nov 9): following the recordings, a take on an added
+  // track plays too, so lines recorded only on added tracks have something to
+  // play. The button counted the main track's takes alone and was greyed with
+  // "no audio" over lines the run would play.
+  it("following the recordings, counts lines recorded only on an added track, and plays them", async () => {
+    const TRACK = "trk-1"
+    const trackOnly = (id: string): CellAudioEntry => {
+      const take = { ...audioMap().get("cell-1")!.attachments["take-1"], audioId: `voice-${id}`, slot: TRACK }
+      return { attachments: { [take.audioId]: take }, selectedBySlot: { [TRACK]: take.audioId }, selectedAudioId: null, selectedGeneratedVoiceAudioId: null, audioTimings: {} }
+    }
+    setQueueTimingMode("audioFirst")
+    setQueueTargetSlots(["recording", TRACK])
+    try {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
+      renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+        audioMode: true, session: SESSION, audioByCellId: new Map([["cell-1", trackOnly("cell-1")], ["cell-2", trackOnly("cell-2")]]),
+      })
+      const btn = playButton()
+      expect(btn).not.toBeDisabled()
+      expect(btn.textContent).toContain("2")
+      await userEvent.setup().click(btn)
+      expect(startQueue).toHaveBeenCalledTimes(1)
+    } finally {
+      setQueueTimingMode("dubbing")
+      setQueueTargetSlots(["recording"])
+    }
+  })
+
   it("stays out of the text lens — a selection there offers Translate, not playback", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
     renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
@@ -1313,5 +1437,46 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     })
 
     expect(screen.queryByRole("button", { name: /Play selected/ })).toBeNull()
+  })
+})
+
+/**
+ * AQU-2278 — the health card names a line exactly as the selection bar does
+ * (AQU-1722's one rule), over the same real store: a split verse piece, a line
+ * with only its # column, and a heading ahead of them.
+ */
+describe("SelectionBar — the health card names lines the same way (AQU-2278)", () => {
+  async function namesInBoth(lines: TestLine[], picked: string[]) {
+    const store = lineStore(lines)
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set([...picked, "untranslated"]))
+    renderBar(makeProject(ROLE.CONTRIBUTOR), [], [], "", { cellStore: store, onValidationCommitted: vi.fn() })
+    const name = createHealthCardNamer(store)
+    const card = name(picked, undefined, LINE_WORDS)
+    return { card, note: await noteBeside("Validate text", /Validate 2 of 3 selected cells/) }
+  }
+
+  it("by reference, a split verse piece included", async () => {
+    const { card, note } = await namesInBoth([
+      { id: "title", type: "heading", ref: "RUT 1:h:1" },
+      { id: "v4", ref: "RUT 1:4", translated: "kwanza" },
+      { id: "v5", ref: "RUT 1:5" },
+      { id: "v5-b", splitFrom: "v5", translated: "pili" },
+      { id: "untranslated", ref: "RUT 1:6" },
+    ], ["v4", "v5-b"])
+    expect(card).toEqual(["RUT 1:4", "RUT 1:5b"])
+    expect(note).toContain("Validate 2 of 3 selected cells: RUT 1:4 and RUT 1:5b")
+    vi.restoreAllMocks()
+  })
+
+  it("by the # column, which skips the heading", async () => {
+    const { card, note } = await namesInBoth([
+      { id: "title", type: "heading" },
+      { id: "p1", translated: "kwanza" },
+      { id: "p2", translated: "pili" },
+      { id: "untranslated" },
+    ], ["p1", "p2"])
+    expect(card).toEqual(["row 1", "row 2"])
+    expect(note).toContain("Validate 2 of 3 selected cells: rows 1 and 2")
+    vi.restoreAllMocks()
   })
 })

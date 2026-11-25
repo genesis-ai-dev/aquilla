@@ -280,16 +280,42 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "open'), matching the visual weight of its sibling comments.status.resolved. " +
     "Imperative verb vs. adjectival status take different forms in most " +
     "languages, so one shared string would be wrong for one of the two roles.",
+  "languageProfile.orthography.approve":
+    "Imperative button that accepts a word onto this project's spelling-" +
+    "exception list, so the orthography rules stop rewriting it (AQU-2628). " +
+    "It joins the split already made at agent.approve and " +
+    "rules.checkDrawer.approveSpelling: rules.surface.approveButton promotes a " +
+    "rule to org scope, agent.approve accepts a staged agent proposal, " +
+    "editor.station.approve casts an audio-validation vote, and this one " +
+    "settles one word's spelling. Five human-gate acts on five kinds of " +
+    "object, sharing only the English verb; a language that inflects the act " +
+    "by what is approved cannot borrow one translation for the rest.",
+  "languageProfile.orthography.pending":
+    "Badge on a word a contributor has SUGGESTED for the spelling-exception " +
+    "list and nobody has ruled on yet — it does not bind the converter or the " +
+    "check until someone does (AQU-2628). autopilot.evidence.status.proposed " +
+    "is one value of an AI proposal's review lifecycle and " +
+    "agent.memory.tabProposed is a tab heading over a queue of them; this is " +
+    "the state of a word in a dictionary a person is curating. A language with " +
+    "separate words for 'put forward for review' and 'not yet settled' must be " +
+    "free to use the second here.",
+  "languageProfile.orthography.approved":
+    "Badge on a word the project has accepted onto its spelling-exception list, " +
+    "next to 'Proposed' on a word a contributor has only suggested. It is the " +
+    "state of a LIST ENTRY — this word is settled, the rules leave it alone. " +
+    "autopilot.evidence.status.approved is one value of an AI proposal's review " +
+    "lifecycle (Proposed/Applied/Rejected/Superseded/Approved/Archived), a term " +
+    "of art a language may translate with its own review vocabulary; a language " +
+    "that distinguishes 'accepted onto a list' from 'passed review' must be free " +
+    "to use the first word here and the second there.",
   "org.projectOverview.columnApproved":
     "Plain column heading over a raw cell count in the per-file breakdown table " +
-    "(sibling of 'Filled', 'Total', 'Words') — no review workflow implied, just " +
-    "a count of cells marked approved. autopilot.evidence.status.approved is one " +
-    "member of a stable enum of an AI agent's evidence-review lifecycle " +
-    "(Proposed/Applied/Rejected/Superseded/Approved/Archived/Unknown), a term of " +
-    "art for that specific workflow. A generic count-column heading and a named " +
-    "state in a review pipeline are different concepts that happen to share an " +
-    "English participle; collapsing them would leak review-workflow wording into " +
-    "a plain stats column in languages that lexicalize the two differently.",
+    "(sibling of 'Filled', 'Total', 'Words') — a nominal metric heading. " +
+    "editor.state.validated is the lower-case per-cell status adjective reused " +
+    "in badges and screen-reader names, and org.orgHome.table.validatedHeaderLabel " +
+    "heads the org-level project rollup table. A per-file count column heading " +
+    "and a lower-case cell status word take different forms in languages that " +
+    "inflect nouns vs adjectives.",
   "org.orgSidebar.archived":
     "Column heading AND date label for when a project was archived, on the org's " +
     "archived-projects page (AQU-2261 moved the sidebar link and page title onto " +
@@ -640,12 +666,17 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "distinction, mirroring this catalog's other heading-vs-badge splits.",
   "org.membersPanel.sourceViaGroup":
     "Lower-case inline badge fragment next to a username in MembersPanel's " +
-    "roster row ('via group'), sibling register to org.membersPage." +
-    "sourceViaOrg/sourceViaTeam on this same row. org.accessModelLegend." +
-    "viaGroup.label is a Title-Case, standalone table-cell value in " +
-    "AccessModelLegend's grant-path table, sibling of 'Direct'/'Org-wide' — " +
-    "the same heading-vs-inline-fragment split already recorded for " +
-    "org.accessModelLegend.creator.label just above.",
+    "member row ('via team'), sibling register to org.membersPage.sourceViaOrg " +
+    "on this same row. org.accessModelLegend.viaGroup.label is a capitalized, " +
+    "standalone table-cell value in AccessModelLegend's grant-path table, " +
+    "sibling of 'Direct'/'Org-wide' — the same heading-vs-inline-fragment split " +
+    "already recorded for org.accessModelLegend.creator.label just above.",
+  "org.accessModelLegend.viaGroup.label":
+    "Capitalized, standalone row heading in AccessModelLegend's grant-path table " +
+    "('Via team'), sibling of 'Direct'/'Org-wide'/'Creator'. org.membersPage." +
+    "sourceViaTeam and org.membersPanel.sourceViaGroup are lower-case inline " +
+    "badge fragments beside a username. A standalone legend table heading and an " +
+    "inline lowercase badge fragment take different forms in many languages.",
   "org.multiProjectInviteDialog.projectsFieldLabel":
     "Form-field label above a checklist of projects to invite someone to, in " +
     "the multi-project invite dialog — labels an in-dialog form control. " +
@@ -695,6 +726,28 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "source-column text region inside the cell editor. A mapping-field label " +
     "and an accessibility name for an existing pane serve different purposes " +
     "and different audiences (sighted vs. screen-reader users).",
+  // AQU-2710: Command-K's side tabs reuse two English phrases that already
+  // have a reviewed split. Each tab is its own grammatical role, so excusing
+  // the older keys must not drag the new labels onto them.
+  "search.side.sourceText":
+    "One-or-two-word tab in the Command-K dialog, and the label above each " +
+    "source hit, paired with the one-word 'Translation' tab. " +
+    "editor.source.textAria is the screen-reader name of the source column " +
+    "and can grow into a fuller phrase. importExport.paratext.sourceTextTitle " +
+    "is the choice-card heading for importing a file as source, and " +
+    "importExport.columnMapping.sourceColumnLabel is the spreadsheet mapping " +
+    "field. Thai and Myanmar already translate those two import labels " +
+    "differently, and a language that shortens a tab beside 'Translation' " +
+    "while spelling out a column name or an import choice needs this one apart.",
+  "search.side.translation":
+    "One-word tab in the Command-K dialog, and the label above each written " +
+    "hit, paired with 'Source text' — the side being written, not a file kind " +
+    "and not one stored rendering. importExport.upload.categoryTranslation is " +
+    "the upload picker's file category beside 'Source' and 'Audio' (Simplified " +
+    "Chinese '翻译'). terminology.livingMemory.translationAria names one stored " +
+    "translation in living memory and may take a deictic form (Simplified " +
+    "Chinese '译文'). Sharing either key would let an upload-category edit or " +
+    "an instance name rewrite this tab.",
 
   // -- AQU-832 (Monday.com integration wave) -----------------------------
   "projectSettings.monday.orgSettingsLinkText":
@@ -951,4 +1004,21 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "signs off the selected lines now, with a count badge after it. A named kind " +
     "of assigned work and an imperative one-click action take different forms in " +
     "many target languages (an infinitive or noun against an imperative).",
+  "audio.makeSpeech.step3":
+    "The title of step 3 in the Make speech panel: an optional speech-to-speech " +
+    "pass that re-voices a spoken take into another voice. audio.library." +
+    "cloneEngineLabel labels a kind of voice in the Voices panel. A process step " +
+    "and a kind-of-voice label can take different forms (a verb or a noun).",
+  "projectSettings.section.decay":
+    "Card heading in Project settings for this project's health-propagation " +
+    "section (renamed from internal 'Decay' to glossary term 'Health'). " +
+    "editor.expansion.retrievalSupport is the per-cell health badge inside the " +
+    "editor expansion panel. Same settings-heading vs per-cell-badge split " +
+    "documented for projectSettings.decay.summary.",
+  "paratextBridge.project.status.not-started":
+    "Status label for a Paratext desktop project that has not yet been linked or " +
+    "imported into Aquilla. autopilot.status.notStarted is a background AI " +
+    "Autopilot run status, and org.projectOverview.plan.statusNotStarted is a " +
+    "planning-unit status. Different subjects routinely take different verbs or " +
+    "participles outside English.",
 }

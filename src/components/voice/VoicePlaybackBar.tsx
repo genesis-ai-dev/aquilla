@@ -184,11 +184,13 @@ export function VoicePlaybackBar({
   // recordings, lines nobody has recorded play in silence for their time, so
   // there is something to play — the same rule the chapter picker and Play
   // all's next chapter use. Following the source the queue plays none.
+  // AQU-2495 (review, Nov 9): following the recordings, a take on an added
+  // track plays too, so a chapter recorded only on added tracks can be played.
   const skipSilent = useSkipSilentLinesPref()
+  const playsSilent = playsSilentLines(skipSilent, freeTiming ? "audioFirst" : "dubbing")
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo ||
-      hasAnyPlayableAudio(cells, playsSilentLines(skipSilent, freeTiming ? "audioFirst" : "dubbing"))),
-    [audioLoaded, drivesVideo, cells, skipSilent, freeTiming],
+    () => audioLoaded && (drivesVideo || hasAnyPlayableAudio(cells, playsSilent, { freeTiming, tracks: programmeTracks })),
+    [audioLoaded, drivesVideo, cells, playsSilent, freeTiming, programmeTracks],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined
@@ -287,6 +289,24 @@ export function VoicePlaybackBar({
   const stepLine = useCallback(
     (dir: -1 | 1) => {
       if (!drivesVideo) {
+        // AQU-2495 (review, Nov 9): with nothing playing, a run that has ended
+        // left the queue holding ITS lines, which may be a chapter the person
+        // has since left. Step from where they are now, as Play starts: from
+        // the selected line, else in the chapter showing. Next starts the line
+        // after it (the first line, with none selected); Previous the nearest
+        // before it with anything to play (the last such line, with none).
+        if (transport.kind === "idle") {
+          const at = startCellId ? cells.findIndex((c) => c.id === startCellId) : -1
+          if (dir > 0) {
+            if (at + 1 < cells.length) startAt(at >= 0 ? at + 1 : 0)
+            return
+          }
+          const tracks = { freeTiming, tracks: programmeTracks }
+          for (let i = (at >= 0 ? at : cells.length) - 1; i >= 0; i--) {
+            if (hasAnyPlayableAudio([cells[i]], playsSilent, tracks)) { startAt(i); return }
+          }
+          return
+        }
         if (dir < 0) skipBack()
         else skipForward()
         return
@@ -301,7 +321,7 @@ export function VoicePlaybackBar({
         : lineStarts.find((t) => t > from)
       videoController.seek(Math.max(0, next ?? (dir < 0 ? 0 : duration)))
     },
-    [drivesVideo, videoController, currentTime, duration, lineStarts],
+    [drivesVideo, videoController, currentTime, duration, lineStarts, transport.kind, startCellId, cells, startAt, freeTiming, programmeTracks, playsSilent],
   )
 
   const progressFraction = duration > 0 ? Math.min(1, currentTime / duration) : 0

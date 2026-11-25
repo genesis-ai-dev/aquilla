@@ -689,6 +689,20 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     }
   })
 
+  // The approval is refused by more than the role: the project's audio floor,
+  // its named validators, no self-approval, the person's assignment. Each is
+  // greyed with its reason like the rest, never hidden.
+  it("greys Approve this take with the reason the take refuses it, and runs nothing", async () => {
+    const reason = "You recorded this — someone else must validate it"
+    const actions = menuActions({ voteState: vi.fn(() => ({ canVote: false, voted: false, refusal: reason })) })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={actions} />,
+    )
+    rightClick("tl-target-c1", 80)
+    await expectReasonBehindInfo("vote", "Approve this take", reason)
+    expect(actions.vote).not.toHaveBeenCalled()
+  })
+
   it("a keyboard user opens and shuts the (i) with Enter and Space, the menu staying open", async () => {
     const reason = NEED_CONTRIBUTOR("Viewers")
     const actions = menuActions({ refusals: { rename: reason } })

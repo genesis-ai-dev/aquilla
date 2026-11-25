@@ -364,8 +364,12 @@ export interface TakeMenuActions {
   remove?(cellId: string, audioId: string): void
   /** Add or withdraw your own approval of this take. */
   vote?(cellId: string, audioId: string, validated: boolean): void
-  /** Whether you may vote on this take, and whether you already have. */
-  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  /**
+   * Whether you may vote on this take, and whether you already have. AQU-2585:
+   * `refusal` is why a take the line measures refuses your vote (the project's
+   * rules, your assignment); the item is then greyed with it, not hidden.
+   */
+  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; refusal?: string }
   /**
    * AQU-2585: why Split here, Re-record, Rename, Delete take or the approval
    * cannot run for this person. Each refused item stays, greyed out, with its
@@ -1947,7 +1951,10 @@ function TargetAudioChip({
         : null
   const canSplit = Boolean(onCutTarget) && editable
   // AQU-2585: what this person's role cannot do from here, and why.
-  const refused = takeMenu?.refusals ?? {}
+  // The approval is also refused by the take's own rules (`vote.refusal`); the
+  // role's reason, when there is one, comes first.
+  const voteRefusal = takeMenu?.refusals?.vote ?? (vote && !vote.canVote ? vote.refusal : undefined)
+  const refused: TakeMenuRefusals = { ...(takeMenu?.refusals ?? {}), ...(voteRefusal != null ? { vote: voteRefusal } : {}) }
   // A refused item keeps its own name, greyed out, and says why behind a
   // click (i), the ⋯ menu's rule (AQU-2260): the reason is the item's
   // accessible description and its label stays its name. An item that runs
@@ -2083,7 +2090,7 @@ function TargetAudioChip({
             {t("editor.voice.trainFromTake")}
           </ContextMenuItem>
         )}
-        {vote?.canVote && (
+        {vote && (vote.canVote || refused.vote != null) && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -2524,7 +2531,10 @@ export function TargetAudioLane({
           {(() => {
             const key = `empty-${cell.id}`
             const rowButtonPx = slotButtonPx(chipH)
-            const offersSpeech = Boolean(onPickGhost) && Boolean(cell.translated?.trim() || cell.original?.trim())
+            // AQU-2585: nor Make speech for a role refused Regenerate (the
+            // same write: it saves a take), whose every run would be refused.
+            const offersSpeech = Boolean(onPickGhost) && takeMenu?.refusals?.regenerate == null
+              && Boolean(cell.translated?.trim() || cell.original?.trim())
             // AQU-2585: no record button for a role the take menu refuses
             // Re-record (`canRecordHere`): its take could not be saved.
             const offersRecord = canRecordHere

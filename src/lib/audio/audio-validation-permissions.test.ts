@@ -205,6 +205,22 @@ describe("takeVoteState", () => {
     expect(marks).toEqual({ n: undefined, p1: "p1", p2: "p1", p3: "p1" })
   })
 
+  // AQU-2585: a take the project's rules refuse is greyed with the rule's
+  // reason, not hidden; so is one outside the person's assignment.
+  it("says why a take refuses the vote, when asked for the reason", () => {
+    const why = (r: string) => `why:${r}`
+    expect(takeVoteState(cut, { allowSelfValidationAudio: false }, policy({ username: "bo" }), "p1", { reasonText: why }))
+      .toEqual({ canVote: false, voted: false, refusal: "why:self" })
+    const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 0, validators: [] } }, { recording: "a" })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a", { reasonText: why }))
+      .toEqual({ canVote: false, voted: false, refusal: "why:role" })
+    expect(takeVoteState(whole, {}, policy(), "a", { reasonText: why, outOfScope: "Outside your assigned files" }))
+      .toEqual({ canVote: false, voted: false, refusal: "Outside your assigned files" })
+    // A take the line does not measure takes no vote and gives no reason.
+    expect(takeVoteState(whole, {}, policy(), "nope", { reasonText: why, outOfScope: "Outside your assigned files" }))
+      .toEqual({ canVote: false, voted: false })
+  })
+
   it("answers for a take never cut exactly as before", () => {
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 1, validators: ["ana"] } }, { recording: "a" })
     expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true })

@@ -686,7 +686,7 @@ import { BatchFileModal, type BatchFileModalRequest } from "@/components/batch/B
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { visibleFootnoteEntriesFor } from "@/lib/footnotes/visible-entries"
 import { useExtensionEditorRev4 } from "./tools/useExtensionEditorRev4"
-import { audioEntryFromCell, audioValidationScope, audioValidationTakes, takeVoteState } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, audioEntryFromCell, audioValidationScope, audioValidationTakes, takeVoteState } from "@/lib/audio/audio-validation-permissions"
 import { clearSelection, getSelectedIds, setSelection } from "@/lib/audio/selection"
 import { useFileMilestones } from "@/hooks/useFileMilestones"
 import {
@@ -13930,18 +13930,28 @@ export function ProjectWorkspace() {
    * whether you have. A piece of a cut take answers for itself alone
    * (decision 7, replacing Sam's 2026-10-15 ruling).
    */
+  //
+  // AQU-2585: a take that refuses the vote says why, and the menu greys the
+  // item with it: the project's rules, or a file outside the person's
+  // assignment, which `handleVoteTimelineTake` refuses (the open file's scope,
+  // as the line's own check asks it).
+  const audioVoteReason = useMemo(() => audioBlockedReason(t), [t])
   const timelineVoteState = useCallback(
     (cellId: string, audioId: string) => {
       const owner = resolveTakeCellRef.current(cellId)
       if (!owner || !project) return { canVote: false, voted: false }
+      const outOfScope = activeFileId && !isInMemberScope(myScopes, activeFileId, activeLane)
+        ? t("editor.audioValidation.outOfScopeTooltip")
+        : null
       return takeVoteState(
         audioEntryFromCell(owner.cell),
         project,
         { roleLevel: project.syncRole?.level ?? null, username: currentUsername },
         audioId,
+        { reasonText: audioVoteReason, outOfScope },
       )
     },
-    [project, currentUsername],
+    [project, currentUsername, activeFileId, myScopes, activeLane, audioVoteReason, t],
   )
   const handleVoteTimelineTake = useCallback(
     async (cellId: string, audioId: string, validated: boolean) => {

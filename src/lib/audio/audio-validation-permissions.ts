@@ -206,16 +206,29 @@ export function audioValidationTakes(
  * take answers for itself alone (decision 7, replacing Sam's 2026-10-15 ruling
  * that a piece answered for its whole take). A take the line does not measure
  * (not selected, or the source clip) takes no vote.
+ *
+ * AQU-2585: a take the line measures but the viewer may not vote on says why
+ * (`refusal`), so the menu greys the item with that reason instead of hiding
+ * it: the project's audio floor or named validators, no self-approval
+ * (`reasonText` translates them), or, before those pass, a file outside the
+ * viewer's assignment (`outOfScope`, already translated).
  */
 export function takeVoteState(
   entry: CellAudioEntry | undefined,
   project: Parameters<typeof audioValidationTakes>[1],
   policy: AudioValidationPolicy,
   audioId: string,
-): { canVote: boolean; voted: boolean } {
-  const take = audioValidationTakes(entry, project, policy, () => "")
-    .find((x) => x.audioId === audioId && x.canValidate)
-  return { canVote: take != null, voted: take != null && take.validators.includes(policy.username) }
+  opts: {
+    reasonText?: (reason: "role" | "allowlist" | "self") => string
+    outOfScope?: string | null
+  } = {},
+): { canVote: boolean; voted: boolean; refusal?: string } {
+  const take = audioValidationTakes(entry, project, policy, opts.reasonText ?? (() => ""))
+    .find((x) => x.audioId === audioId)
+  if (!take) return { canVote: false, voted: false }
+  const refusal = !take.canValidate ? take.blockedReason : opts.outOfScope ?? undefined
+  if (!take.canValidate || refusal) return { canVote: false, voted: false, ...(refusal ? { refusal } : {}) }
+  return { canVote: true, voted: take.validators.includes(policy.username) }
 }
 
 /** Where a take a line's audio check stands for LIVES: the row's own cell, or

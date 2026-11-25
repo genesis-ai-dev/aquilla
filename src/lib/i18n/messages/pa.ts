@@ -3749,7 +3749,6 @@ export const pa: Catalog = {
   "org.projectOverview.plan.aMaintainer": "ਇੱਕ ਸੰਭਾਲਕ",
   "org.projectOverview.plan.markedDoneBy": "{date} ਨੂੰ {user} ਵੱਲੋਂ ਹੋਇਆ ਨਿਸ਼ਾਨਬੱਧ",
   "org.projectOverview.plan.markedDoneWithWork": "ਹੋਇਆ ਨਿਸ਼ਾਨਬੱਧ · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "ਤਸਦੀਕ {validated}% ਉੱਤੇ ਹੈ. ਹੋਇਆ ਨਿਸ਼ਾਨਬੱਧ ਕਰਨਾ ਤੁਹਾਡਾ ਫ਼ੈਸਲਾ ਦਰਜ ਕਰਦਾ ਹੈ, ਅੰਕੜੇ ਨਹੀਂ — ਪੱਟੀਆਂ ਨਿਸ਼ਾਨ ਦੇ ਨਾਲ ਦਿਖਦੀਆਂ ਰਹਿੰਦੀਆਂ ਹਨ.",
   "org.projectOverview.plan.progress": "ਤਰੱਕੀ",
   "org.projectOverview.plan.lastActivity": "ਆਖ਼ਰੀ ਸਰਗਰਮੀ {when}.",
   "org.projectOverview.plan.noActivity": "ਹਾਲੇ ਕੋਈ ਸਰਗਰਮੀ ਨਹੀਂ.",

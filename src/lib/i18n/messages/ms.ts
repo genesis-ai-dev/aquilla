@@ -3173,7 +3173,6 @@ export const ms: Catalog = {
   "org.projectOverview.plan.notMarkedDone": "Belum ditanda selesai.",
   "org.projectOverview.plan.aMaintainer": "penyelenggara",
   "org.projectOverview.plan.markedDoneBy": "Ditandakan selesai {date} oleh {user}",
-  "org.projectOverview.plan.doneBelowFullNudge": "Pengesahan berada pada {validated}%. Menandakan selesai merekodkan pertimbangan anda, bukan angka — bar kekal kelihatan di sebelah tanda itu.",
   "org.projectOverview.plan.progress": "Kemajuan",
   "org.projectOverview.plan.lastActivity": "Aktiviti terakhir {when}.",
   "org.projectOverview.plan.noActivity": "Belum ada aktiviti.",

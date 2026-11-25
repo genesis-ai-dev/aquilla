@@ -1590,8 +1590,6 @@ export const org = defineNamespace({
     // setting that counts more cells, a line added, an edit that un-validated
     // one. It stays done (that is a person's call); this says what came back.
     "org.projectOverview.plan.markedDoneWithWork": "Marked done \u00b7 {work}",
-    "org.projectOverview.plan.doneBelowFullNudge":
-      "Validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
     // AQU-2498 (review, Nov 9): the same pause, naming the half that is short.
     "org.projectOverview.plan.doneShortText":
       "Text validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
@@ -3687,10 +3685,6 @@ export const org = defineNamespace({
         placeholders: {
           work: "What is left, already translated: one or two shortfall terms, e.g. '6 cells to translate' or '2 to translate \u00b7 3 to validate'.",
         },
-      },
-      "org.projectOverview.plan.doneBelowFullNudge": {
-        description: "Shown when marking a unit done whose validated share is under 100%. Informative, not blocking — the mark is a judgment the numbers cannot make.",
-        placeholders: { validated: "Percent validated — a number." },
       },
       "org.projectOverview.plan.doneShortText": {
         description:

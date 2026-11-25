@@ -3185,7 +3185,6 @@ export const my: Catalog = {
   "org.projectOverview.plan.notMarkedDone": "ပြီးစီးအဖြစ် မမှတ်ရသေး။",
   "org.projectOverview.plan.aMaintainer": "ထိန်းသိမ်းသူတစ်ဦး",
   "org.projectOverview.plan.markedDoneBy": "{user} က {date} တွင် ပြီးစီးအဖြစ် မှတ်ခဲ့သည်",
-  "org.projectOverview.plan.doneBelowFullNudge": "စိစစ်ပြီးမှာ {validated}% ဖြစ်သည်။ ပြီးစီးအဖြစ် မှတ်ခြင်းသည် ကိန်းဂဏန်းများမဟုတ်ဘဲ သင့်ဆုံးဖြတ်ချက်ကို မှတ်တမ်းတင်သည် — ဘားများသည် မှတ်ချက်ဘေးတွင် ဆက်မြင်ရမည်။",
   "org.projectOverview.plan.progress": "တိုးတက်မှု",
   "org.projectOverview.plan.lastActivity": "နောက်ဆုံးလှုပ်ရှားမှု {when}။",
   "org.projectOverview.plan.noActivity": "လှုပ်ရှားမှု မရှိသေးပါ။",

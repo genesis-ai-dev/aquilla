@@ -180,9 +180,8 @@ describe("marking done", () => {
   // language a book with every recording approved showed "nothing left" and
   // then, on Mark done, "Validated is at 0%"; in a Text and audio language a
   // book with its text validated and no recording approved went straight
-  // through. Then it counted every bar the panel draws, so a Text language, or
-  // one nobody has chosen for, paused on recordings that are no part of done
-  // there. It counts what the language delivers and says which half is short.
+  // through. It judges text where the language counts text, audio wherever the
+  // book has audio (AQU-2674), and says which half is short.
   // The file sets are built as the board builds them (ProjectOverview).
   describe("by what the language delivers", () => {
     function renderFor(book: PlanUnit, delivers: LaneDelivers | null, recordsAudio: boolean) {
@@ -199,8 +198,19 @@ describe("marking done", () => {
     const marked = (onPatch: ReturnType<typeof vi.fn>) =>
       waitFor(() => expect(onPatch).toHaveBeenCalledWith({ fileId: "f1", sectionKey: "", done: true }))
 
-    it("a Text language: a book with its text validated goes through, whatever its stray recordings", async () => {
-      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 3, audioValidatedCount: 0 })
+    // AQU-2674 (Matthew, dev): "a unit whose text is finished and whose takes
+    // are not now pauses". Audio is judged wherever the book HAS audio, in any
+    // language, so takes nobody approved are said before the mark, never after.
+    it("a Text language: a book with its text validated and takes unapproved pauses, and says it is the audio", () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 16 })
+      const { onPatch } = renderFor(book, "text", deliversRecordsAudio("text"))
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Audio validated is at 40%\./)
+      expect(onPatch).not.toHaveBeenCalled()
+    })
+
+    it("a Text language: a book with no audio and its text validated goes through", async () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 0, audioValidatedCount: 0 })
       const { onPatch } = renderFor(book, "text", deliversRecordsAudio("text"))
       fireEvent.click(screen.getByTestId("plan-mark-done"))
       await marked(onPatch)
@@ -208,18 +218,19 @@ describe("marking done", () => {
     })
 
     it("a Text language: pauses on text still to validate, and says it is the text", () => {
-      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 20, audioCount: 3, audioValidatedCount: 0 })
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 20, audioCount: 0, audioValidatedCount: 0 })
       const { onPatch } = renderFor(book, "text", deliversRecordsAudio("text"))
       fireEvent.click(screen.getByTestId("plan-mark-done"))
       expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Text validated is at 50%\./)
       expect(onPatch).not.toHaveBeenCalled()
     })
 
-    it("a language nobody has chosen for, with Records audio on: judged by its text", async () => {
+    it("a language nobody has chosen for, with Records audio on: its text done and takes not, it pauses on the audio", () => {
       const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 10 })
       const { onPatch } = renderFor(book, null, true)
       fireEvent.click(screen.getByTestId("plan-mark-done"))
-      await marked(onPatch)
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Audio validated is at 25%\./)
+      expect(onPatch).not.toHaveBeenCalled()
     })
 
     it("a language nobody has chosen for: an audio-only file is judged by its recordings, its one bar", async () => {

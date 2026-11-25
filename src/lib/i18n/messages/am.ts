@@ -3751,7 +3751,6 @@ export const am: Catalog = {
   "org.projectOverview.plan.aMaintainer": "ጠባቂ",
   "org.projectOverview.plan.markedDoneBy": "በ{date} በ{user} እንደ ተጠናቀቀ ተመልክቷል",
   "org.projectOverview.plan.markedDoneWithWork": "እንደ ተጠናቀቀ ተመልክቷል · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "የተረጋገጠው {validated}% ላይ ነው። እንደ ተጠናቀቀ መመልከት ፍርድዎን ይመዘግባል፣ ቁጥሮቹን አይደለም — አሞሌዎቹ ከምልክቱ አጠገብ ይታያሉ።",
   "org.projectOverview.plan.progress": "ሂደት",
   "org.projectOverview.plan.lastActivity": "የመጨረሻ እንቅስቃሴ {when}።",
   "org.projectOverview.plan.noActivity": "እስካሁን እንቅስቃሴ የለም።",

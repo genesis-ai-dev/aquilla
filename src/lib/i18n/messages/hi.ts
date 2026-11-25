@@ -3668,7 +3668,6 @@ export const hi: Catalog = {
   "org.projectOverview.plan.aMaintainer": "एक अनुरक्षक",
   "org.projectOverview.plan.markedDoneBy": "{date} को {user} ने पूर्ण चिह्नित किया",
   "org.projectOverview.plan.markedDoneWithWork": "पूर्ण चिह्नित · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "जाँचा {validated}% पर है। पूर्ण चिह्नित करना आपका निर्णय दर्ज करता है, आँकड़े नहीं — चिह्न के पास पट्टियाँ दिखती रहती हैं।",
   "org.projectOverview.plan.progress": "प्रगति",
   "org.projectOverview.plan.lastActivity": "अंतिम गतिविधि {when}।",
   "org.projectOverview.plan.noActivity": "अभी कोई गतिविधि नहीं।",

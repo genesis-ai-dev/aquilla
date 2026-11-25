@@ -3748,7 +3748,6 @@ export const ha: Catalog = {
   "org.projectOverview.plan.aMaintainer": "mai kula",
   "org.projectOverview.plan.markedDoneBy": "An yi wa alama an gama {date} ta {user}",
   "org.projectOverview.plan.markedDoneWithWork": "An yi wa alama an gama · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "An tabbatar yana da {validated}%. Yin alama an gama yana naɗa hukuncinku, ba lambobi ba — sanduna suna zama a bayyane gefen alamar.",
   "org.projectOverview.plan.progress": "Ci gaba",
   "org.projectOverview.plan.lastActivity": "Aiki na ƙarshe {when}.",
   "org.projectOverview.plan.noActivity": "Babu aiki tukuna.",

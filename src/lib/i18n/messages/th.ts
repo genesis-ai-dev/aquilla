@@ -3185,7 +3185,6 @@ export const th: Catalog = {
   "org.projectOverview.plan.notMarkedDone": "ยังไม่ทำเครื่องหมายเสร็จ",
   "org.projectOverview.plan.aMaintainer": "ผู้ดูแล",
   "org.projectOverview.plan.markedDoneBy": "ทำเครื่องหมายเสร็จเมื่อ {date} โดย {user}",
-  "org.projectOverview.plan.doneBelowFullNudge": "ตรวจสอบแล้ว {validated}% การทำเครื่องหมายเสร็จบันทึกการตัดสินของคุณ ไม่ใช่ตัวเลข — แถบความคืบหน้ายังคงแสดงข้างเครื่องหมาย",
   "org.projectOverview.plan.progress": "ความคืบหน้า",
   "org.projectOverview.plan.lastActivity": "กิจกรรมล่าสุด {when}",
   "org.projectOverview.plan.noActivity": "ยังไม่มีกิจกรรม",

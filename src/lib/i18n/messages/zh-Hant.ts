@@ -3186,7 +3186,6 @@ export const zh_Hant: Catalog = {
   "org.projectOverview.plan.notMarkedDone": "尚未標記完成。",
   "org.projectOverview.plan.aMaintainer": "某位維護者",
   "org.projectOverview.plan.markedDoneBy": "{user} 於 {date} 標記為完成",
-  "org.projectOverview.plan.doneBelowFullNudge": "目前已驗證 {validated}%。標記完成記錄的是您的判斷，而非數字，進度條仍會顯示在標記旁。",
   "org.projectOverview.plan.progress": "進度",
   "org.projectOverview.plan.lastActivity": "最後活動：{when}。",
   "org.projectOverview.plan.noActivity": "尚無活動。",

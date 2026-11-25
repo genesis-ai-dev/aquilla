@@ -3749,7 +3749,6 @@ export const ur: Catalog = {
   "org.projectOverview.plan.aMaintainer": "ایک نگہدار",
   "org.projectOverview.plan.markedDoneBy": "{date} کو {user} نے مکمل نشان زد کیا",
   "org.projectOverview.plan.markedDoneWithWork": "مکمل نشان · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "تصدیق {validated}% پر ہے۔ مکمل نشان آپ کا فیصلہ درج کرتا ہے، اعداد کا نہیں — نشان کے ساتھ بار نظر رہتے ہیں۔",
   "org.projectOverview.plan.progress": "پیش رفت",
   "org.projectOverview.plan.lastActivity": "آخری سرگرمی {when}۔",
   "org.projectOverview.plan.noActivity": "ابھی کوئی سرگرمی نہیں۔",

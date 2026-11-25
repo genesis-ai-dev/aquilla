@@ -3745,7 +3745,6 @@ export const sw: Catalog = {
   "org.projectOverview.plan.aMaintainer": "mtunzaji",
   "org.projectOverview.plan.markedDoneBy": "Imewekwa kamili {date} na {user}",
   "org.projectOverview.plan.markedDoneWithWork": "Imewekwa kamili · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "Kiwango cha uthibitisho ni {validated}%. Kuweka kamili kunarekodi uamuzi wako, si nambari — pau zinaendelea kuonekana kando ya alama.",
   "org.projectOverview.plan.progress": "Maendeleo",
   "org.projectOverview.plan.lastActivity": "Shughuli ya mwisho {when}.",
   "org.projectOverview.plan.noActivity": "Bado hakuna shughuli.",

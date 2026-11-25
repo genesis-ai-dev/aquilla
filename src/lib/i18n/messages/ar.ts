@@ -3188,7 +3188,6 @@ export const ar: Catalog = {
   "org.projectOverview.plan.notMarkedDone": "لم توضع عليه علامة «منجز».",
   "org.projectOverview.plan.aMaintainer": "مشرف",
   "org.projectOverview.plan.markedDoneBy": "وضع {user} علامة «منجز» في {date}",
-  "org.projectOverview.plan.doneBelowFullNudge": "نسبة التحقق {validated}%. وضع علامة «منجز» يسجّل تقديرك لا الأرقام — وتظل الأشرطة ظاهرة بجانب العلامة.",
   "org.projectOverview.plan.progress": "التقدّم",
   "org.projectOverview.plan.lastActivity": "آخر نشاط {when}.",
   "org.projectOverview.plan.noActivity": "لا نشاط بعد.",

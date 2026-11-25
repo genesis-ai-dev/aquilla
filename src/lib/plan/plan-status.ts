@@ -535,6 +535,15 @@ export interface PlanDoneCheck {
   short: boolean
   /** The validated share of the medium holding the unit back, 0–100. */
   validatedPct: number
+  /**
+   * The half the pause names: the medium with work left, or both. An empty
+   * unit names the medium it owes (text where it owes both). Null when the
+   * unit is not short.
+   */
+  shortOn: "text" | "audio" | "both" | null
+  /** Each medium's own validated share, 0–100; 0 for a medium not judged. */
+  textPct: number
+  audioPct: number
 }
 
 /**
@@ -557,18 +566,33 @@ export interface PlanDoneCheck {
  * rounded to 100 and went through without a word. An empty unit still pauses.
  */
 export function planDoneCheck(u: PlanUnit, hasAudio: boolean, hasText = true): PlanDoneCheck {
-  const { worst } = planUnitShortfall(u, hasAudio, hasText)
+  const f = planUnitShortfall(u, hasAudio, hasText)
+  const textPct = hasText ? planPct(u.validatedCount, u.totalCount) : 0
+  // The count `planUnitShortfall` judges audio on, out of the cue sheet where
+  // there is one.
+  const audioDone = AUDIO_JUDGED_ON_RECORDED ? u.audioCount : u.audioValidatedCount
+  const audioPct = hasAudio ? planPct(audioDone, planAudioTotal(u)) : 0
   const shares: number[] = []
-  if (hasText) shares.push(planPct(u.validatedCount, u.totalCount))
-  if (hasAudio) {
-    // The count `planUnitShortfall` judges audio on, out of the cue sheet
-    // where there is one.
-    const audioDone = AUDIO_JUDGED_ON_RECORDED ? u.audioCount : u.audioValidatedCount
-    shares.push(planPct(audioDone, planAudioTotal(u)))
-  }
+  if (hasText) shares.push(textPct)
+  if (hasAudio) shares.push(audioPct)
+  const short = u.totalCount === 0 || f.worst > 0
+  // The same terms the shortfall counts, split by medium, so the words name
+  // the half that is short and never a finished one.
+  const textShort = f.toTranslate + f.toValidate > 0
+  const audioShort = f.toRecord + f.toAudioValidate > 0
+  const shortOn = !short
+    ? null
+    : textShort && audioShort
+      ? "both"
+      : audioShort || (!textShort && hasAudio && !hasText)
+        ? "audio"
+        : "text"
   return {
-    short: u.totalCount === 0 || worst > 0,
+    short,
     validatedPct: shares.length > 0 ? Math.min(...shares) : 0,
+    shortOn,
+    textPct,
+    audioPct,
   }
 }
 

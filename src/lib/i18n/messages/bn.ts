@@ -3755,7 +3755,6 @@ export const bn: Catalog = {
   "org.projectOverview.plan.aMaintainer": "একজন রক্ষণাবেক্ষক",
   "org.projectOverview.plan.markedDoneBy": "{user} {date}-এ শেষ চিহ্নিত করেছেন",
   "org.projectOverview.plan.markedDoneWithWork": "শেষ চিহ্নিত · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "যাচাই {validated}%-এ। শেষ চিহ্নিত করা আপনার বিচার নথি করে, সংখ্যা নয় — দাগগুলো চিহ্নের পাশে দৃশ্যমান থাকে।",
   "org.projectOverview.plan.progress": "অগ্রগতি",
   "org.projectOverview.plan.lastActivity": "শেষ কার্যকলাপ {when}।",
   "org.projectOverview.plan.noActivity": "এখনো কোনো কার্যকলাপ নেই।",

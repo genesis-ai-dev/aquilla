@@ -3650,7 +3650,6 @@ export const es: Catalog = {
   "org.projectOverview.plan.aMaintainer": "un mantenedor",
   "org.projectOverview.plan.markedDoneBy": "Marcado listo el {date} por {user}",
   "org.projectOverview.plan.markedDoneWithWork": "Marcado listo · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "Lo validado está al {validated}%. Marcar como listo registra tu criterio, no los números — las barras siguen visibles junto a la marca.",
   "org.projectOverview.plan.progress": "Progreso",
   "org.projectOverview.plan.lastActivity": "Última actividad {when}.",
   "org.projectOverview.plan.noActivity": "Aún sin actividad.",

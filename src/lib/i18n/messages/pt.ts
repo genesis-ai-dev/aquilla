@@ -3652,7 +3652,6 @@ export const pt: Catalog = {
   "org.projectOverview.plan.aMaintainer": "um mantenedor",
   "org.projectOverview.plan.markedDoneBy": "Marcado pronto em {date} por {user}",
   "org.projectOverview.plan.markedDoneWithWork": "Marcado pronto · {work}",
-  "org.projectOverview.plan.doneBelowFullNudge": "O validado está em {validated}%. Marcar como pronto registra o seu critério, não os números — as barras continuam visíveis ao lado da marca.",
   "org.projectOverview.plan.progress": "Progresso",
   "org.projectOverview.plan.lastActivity": "Última atividade {when}.",
   "org.projectOverview.plan.noActivity": "Ainda sem atividade.",

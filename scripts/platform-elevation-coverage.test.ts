@@ -351,7 +351,7 @@ type LedgerState = "decides" | "delegates" | "undecided"
  * next pass reads them before re-deciding anything.
  */
 const LEDGER: Record<string, LedgerState> = {
-  // ── decides (16) ───────────────────────────────────────────────────────
+  // ── decides (17) ───────────────────────────────────────────────────────
   "_integration-helpers.ts": "decides", // OPS-49, for all three routers below
   "access-links.ts": "decides",
   "agent-connect.ts": "decides",
@@ -359,8 +359,11 @@ const LEDGER: Record<string, LedgerState> = {
   "email-change.ts": "decides", // AQU-957: moving an admin email grant requires active elevation; bootstrap grants require operator coordination.
   "credentials.ts": "decides", // OPS-44 (a PAT outlives the session)
   "invites.ts": "decides",
+  "knowledge.ts": "decides", // OPS-58 (retrieved content that copies itself across the live downstream chain, and a delete that destroys the R2 original)
   "mcp-oauth.ts": "decides", // AQU-2504 (connector support access, a cross-tenant READ grant on a long-lived token)
+  "member-scopes.ts": "decides", // OPS-56 (the lane grant rows the read wall enforces, written by one PUT)
   "merge-sibling.ts": "decides", // OPS-44 (irreversible fold)
+  "org-access.ts": "decides", // AQU-2318 follow-up (pending invites on the access tree, gated like the invite lists)
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
@@ -374,13 +377,13 @@ const LEDGER: Record<string, LedgerState> = {
   "langquest.ts": "delegates",
   "monday.ts": "delegates",
 
-  // ── undecided (33) — the open queue, not a clean bill ──────────────────
+  // ── undecided (32) — the open queue, not a clean bill ──────────────────
   // OPS-48's ranked remainder, with its write counts. source-linking.ts was
-  // the head of this list and is now decided (OPS-51), and
-  // termbase-subscriptions.ts was the next head and is now decided (OPS-53);
-  // these seven are what OPS-48 left, in its order.
-  "member-scopes.ts": "undecided", // OPS-48: 2 writes — and its `scopes` array is uncapped (cf. OPS-54)
-  "knowledge.ts": "undecided", // OPS-48: 2 writes
+  // the head of this list and is now decided (OPS-51), then
+  // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56), then
+  // knowledge.ts (OPS-58 — which turned out to be SIX writes across two
+  // routers, not OPS-48's "2": the project router and the org router each
+  // carry upload/delete/reindex). team-handoffs.ts is the head.
   "team-handoffs.ts": "undecided", // OPS-48: 1 write
   "project-settings.ts": "undecided", // OPS-48: 1 write
   "ai-smart-edits.ts": "undecided", // OPS-48: 1 write
@@ -506,8 +509,18 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // hasActiveElevation at consent rather than joining the undecided queue;
     // 18 of 51.
     // 11-12: AQU-957 adds email-change.ts with elevation before moving admin grants; 19 of 52.
+    // 11-16: OPS-56 promotes member-scopes.ts — the lane grant rows the read
+    // wall enforces are written here, and the PUT's two downstream level
+    // guards now read the de-escalated role; 20 of 52.
+    // 11-23: OPS-58 promotes knowledge.ts — six writes, not the two OPS-48
+    // counted, because the org router carries its own upload/delete/reindex
+    // behind a MAINTAINER floor that platform power clears just as the
+    // project router's PROJECT_LEAD floor did; 21 of 52.
+    // 11-24: AQU-2318 follow-up adds org-access.ts as a new deciding module —
+    // pending invites on the access tree need the invite-list gates, and
+    // platform power counts there only while elevated; 22 of 53.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 16, delegates: 3, undecided: 33 })
+      .toEqual({ decides: 19, delegates: 3, undecided: 31 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

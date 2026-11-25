@@ -8,6 +8,11 @@ import { z } from "zod"
 import { authMiddleware, optionalCaller, type AuthHonoEnv } from "../middleware/auth"
 import { isPlatformAdminEmail, hasActiveElevation } from "../middleware/platform-admin"
 import { ROLE, type AuthUser, type Env } from "../types"
+import { notifySyncWorkerOfMemberRemoval } from "../services/sync-worker-notify"
+import {
+  LAST_PROJECT_OWNER_MESSAGE,
+  soleDirectOwnerProjectsInOrg,
+} from "../services/last-project-owner"
 import {
   addGroupMember,
   attachGroupProject,
@@ -692,6 +697,7 @@ orgs.get("/:orgId/members-matrix", async (c) => {
         username: m.username,
         role: { level: m.roleLevel, name: ROLE_NAMES[m.roleLevel] ?? `level_${m.roleLevel}`, source: m.source },
         secondarySources: m.secondarySources,
+        createdThisProject: Number(m.userId) === Number(p.createdBy),
       })),
     })),
   })
@@ -909,7 +915,7 @@ async function grantGroupMemberOne(
       // Aquilla account yet, which the bare "user not found" never said. The
       // project invite-by-email link is the path that reaches them.
       message: allowExternal
-        ? "no Aquilla account matches that username or email — send them a project invite instead"
+        ? "no Aquilla account matches that username or a verified email — send them a project invite instead"
         : "user not found",
     }
   }
@@ -941,6 +947,24 @@ orgs.post("/:orgId/groups/:groupId/members", zValidator("json", memberBody), asy
   const callerRole = await resolveTeamWriteRole(c, orgId)
   if (typeof callerRole !== "number") return callerRole
   if (!(await groupExistsInOrg(c.env, orgId, groupId))) return c.json({ error: "group not found" }, 404)
+
+  // [Pen test] Authorization & access control (2026-11-17): a team's project
+  // attachments are capped at the attacher's own level (POST .../projects
+  // below), but membership was not — so an org Maintainer could add themselves,
+  // or anyone, to a team an Owner had attached at Owner and hold Owner on
+  // those projects. Joining a team is receiving its grants, so the same cap
+  // applies: nobody hands out a team role above their own.
+  const top = await c.env.AQUILLA_PG.prepare(
+    "SELECT MAX(role_level) AS top FROM group_project_grants WHERE group_id = ?",
+  )
+    .bind(groupId)
+    .first<{ top: number | null }>()
+  if (Number(top?.top ?? 0) > callerRole) {
+    return c.json(
+      { error: "this team holds a project role above yours — someone at that level has to add its members" },
+      403,
+    )
+  }
 
   const body = c.req.valid("json")
 
@@ -1626,12 +1650,65 @@ orgs.delete("/:orgId/members/:userId", async (c) => {
   }
 
   const roleBefore = await priorMembershipRole(c.env, user, { scope: "org", orgId }, targetUserId)
+  const grantedProjects = await c.env.AQUILLA_PG.prepare(
+    `SELECT p.id AS id
+       FROM project_members pm
+       JOIN projects p ON p.id = pm.project_id
+      WHERE pm.user_id = ? AND p.org_id = ?`,
+  )
+    .bind(targetUserId, orgId)
+    .all<{ id: string }>()
+  const targetUser = await c.env.AQUILLA_PG.prepare("SELECT username FROM users WHERE id = ?")
+    .bind(targetUserId)
+    .first<{ username: string }>()
+  // A direct Owner row is the project's owner. An org Owner does not substitute
+  // for one, so this removal stops while the person is the only one left.
+  const soleOwnerProjects = await soleDirectOwnerProjectsInOrg(
+    c.env.AQUILLA_PG,
+    orgId,
+    targetUserId,
+  )
+  if (soleOwnerProjects.length > 0) {
+    return c.json(
+      {
+        error: "last_owner",
+        message: LAST_PROJECT_OWNER_MESSAGE,
+        projects: soleOwnerProjects,
+      },
+      409,
+    )
+  }
+  // AQU-2357: a direct project grant is not a way back in after the org
+  // removes someone. Lane and scope rows go with it (AQU-1818).
   await c.env.AQUILLA_PG.batch([
     c.env.AQUILLA_PG.prepare("DELETE FROM org_members WHERE org_id = ? AND user_id = ?").bind(orgId, targetUserId),
     c.env.AQUILLA_PG.prepare(
       `DELETE FROM group_members WHERE user_id = ? AND group_id IN (SELECT id FROM groups WHERE org_id = ?)`,
     ).bind(targetUserId, orgId),
+    c.env.AQUILLA_PG.prepare(
+      `DELETE FROM project_member_lane_roles
+        WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
+    ).bind(targetUserId, orgId),
+    c.env.AQUILLA_PG.prepare(
+      `DELETE FROM project_member_scopes
+        WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
+    ).bind(targetUserId, orgId),
+    c.env.AQUILLA_PG.prepare(
+      `DELETE FROM project_members
+        WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
+    ).bind(targetUserId, orgId),
   ])
+  for (const project of grantedProjects.results ?? []) {
+    const notifyPromise = notifySyncWorkerOfMemberRemoval(c.env, project.id, {
+      userId: targetUserId,
+      username: targetUser?.username,
+    })
+    try {
+      c.executionCtx.waitUntil(notifyPromise)
+    } catch {
+      void notifyPromise
+    }
+  }
   await auditMembershipChange(c.env, user, {
     action: "org.member.remove",
     where: { scope: "org", orgId },

@@ -84,7 +84,11 @@ CONCURRENTLY` takes an explicit non-transactional path and must stay idempotent
 `lock_timeout` — 5 s by default, `AQUILLA_MIGRATION_LOCK_TIMEOUT` to widen it
 for a window where blocking every write to `events`/`cells` is acceptable — so a
 migration queued behind a long transaction fails fast instead of holding the
-write queue open. **`neon:apply:prod` refuses without a snapshot decision:**
+write queue open. Every migration session also opts out of the statement and
+idle-in-transaction ceilings at startup, so a role-level default set for the
+workers cannot cancel a long statement part-way, and `apply` refuses to start
+if that did not take effect (`docs/POSTGRES-TIMEOUTS.md`).
+**`neon:apply:prod` refuses without a snapshot decision:**
 pass `--snapshot` to have it cut a `premigrate-<timestamp>` Neon branch off
 production first (instant and copy-on-write, and what you restore from if the
 apply goes wrong), or `--no-snapshot` if one already exists. `dev` and `local`
@@ -92,7 +96,16 @@ are ungated — they are refreshable by design (`pnpm neon:refresh:dev`). The
 refresh first reads `dev` and `production` with its credentials and stops with
 the rotation steps if the Neon API rejects them; `NEON_REFRESH_PREFLIGHT_ONLY=1`
 (the workflow's `preflight_only` input) runs only that check, which is how a
-rotated `NEON_API_KEY` is verified without restoring anything. The
+rotated `NEON_API_KEY` is verified without restoring anything. **A Neon branch
+forked from `dev` does not stop the refresh, and is not reset by it.** Neon
+refuses to restore a branch that has children ("Branch has children,
+preserve_under_name is required" — no refresh from 2026-11-13 to 11-23, behind
+two PR-preview QA branches), so the refresh keeps the old `dev` as
+`dev-pre-refresh-<timestamp>`, Neon moves the forks onto that backup, and the
+first refresh after the last fork is deleted or expires deletes the backup.
+Give such a branch an expiry, or delete it when the PR merges: its backup costs
+storage for as long as it lives. The preflight-only run prints what a restore
+would keep and delete. The
 refresh deletes `integration_connections` (and by cascade the Monday board
 links) right after the restore, because the copy carries every production
 org's encrypted Monday tokens and the dev Worker could otherwise use them
@@ -345,7 +358,11 @@ branches cut from `dev`; `main` is retired.
    the tag's cherry-picks to learn which `dev` PRs shipped) and the ready
    PRs to pick onto it, in `dev` order. A PR whose files touch a holding
    risk area, or whose walk is not proven, is skipped until a person adds
-   `release:approved` (`docs/RELEASE-RISK-GATES.md`). A release branch may
+   `release:approved` (`docs/RELEASE-RISK-GATES.md`). A commit pushed
+   straight to `dev` with no PR is planned in its `dev` position too:
+   picked when it touches only generated locale catalogs, otherwise held
+   as `not a PR` until a person picks it onto the release branch with
+   `git cherry-pick -x`. A release branch may
    carry the plain cut date, `release/YYYY/MM/DD`, or a same-day `-NN`
    suffix for the Nth slice cut that date; both are production branches.
    The **Release cut** workflow runs the plan, builds the branch by
@@ -354,8 +371,10 @@ branches cut from `dev`; `main` is retired.
    (`e2e/journeys/RELEASE-CUT.md`).
 2. The push runs `release-verify` (the full suite) and smart Jev on the
    branch; QA reads the branch's preview as needed.
-3. With `HOURLY_RELEASE` on, `release-deploy.yml` runs the step below at
-   `:45` once both reported on the branch HEAD with no FAIL. By hand: from
+3. With `HOURLY_RELEASE` on, `release-deploy.yml` runs the step below as
+   soon as both reported on the branch HEAD with no FAIL (it looks when
+   `release-verify` finishes and every ten minutes), then watches the
+   release for ten minutes (`scripts/release-rollback.mjs`). By hand: from
    a clean checkout of that branch, checked out by name (not a detached
    HEAD — the branch guard and the tag script both need it), run
    `pnpm run deploy:aquilla`. After the live checks pass,
@@ -398,7 +417,8 @@ The Tauri shell (`src-tauri/`) updates on two channels
 - **Native shell — rare, signed.** `tauri-release.yml` on a `v*` tag, gated by the
   `desktop-release-signing` environment; its `pnpm run build:hosted` step embeds a
   production-host fallback bundle. The existing Tauri updater (GitHub Releases
-  `latest.json`) ships it.
+  `latest.json`) ships it. The release is a draft until `desktop-release-verify.yml`
+  passes, and `desktop-release-cut.yml` tags it when the shell changed: `docs/DESKTOP-RELEASES.md`.
 
 Secrets:
 
@@ -638,6 +658,14 @@ DELETE FROM platform_admins WHERE email = 'someone@example.com';
 leave it out. `note` is free text for why the person has access. An email can
 be added before the person signs up; `GET /api/v2/admin/admins` shows it with
 `hasAccount: false` until they do.
+
+Password sign-up refuses an address that is already in the table (the same
+`409` a taken address gets), because that form does not prove who holds the
+mailbox and the first person to register the address would become the admin.
+So a person added before they have an account signs up with **Google**, which
+does prove it. Where Google sign-in is not configured, have them register
+first and insert the row afterwards. Treat a `hasAccount: false` row as a
+loose end to close, not a place to leave things.
 
 Order for a first rollout: apply the migration (`neon:apply:dev` /
 `neon:apply:prod`), insert the admins, then deploy the auth Worker that no

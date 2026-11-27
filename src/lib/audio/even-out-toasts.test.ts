@@ -11,7 +11,7 @@ const run = (over: Partial<EvenOutResult>): EvenOutResult => ({
   targetLufs: -16, evened: 0, skipped: 0, unmeasured: 0, silent: 0, gone: 0, held: [], failed: 0, ...over,
 })
 const held = (n: number) => Array.from({ length: n }, (_, i) => ({ cellId: `c${i}`, audioId: `a${i}`, reason: "peak" as const, shortDb: 2 }))
-const scope = (pick: EvenOutScope["pick"], names: string[] = []): EvenOutScope => ({ pick, names, trackCount: names.length, takes: [], evened: [] })
+const scope = (pick: EvenOutScope["pick"], names: string[] = []): EvenOutScope => ({ pick, names, trackCount: names.length, takes: [], evened: [], short: 0 })
 
 describe("the toasts", () => {
   it("counts the takes the run changed, as History does (evidence 73A/B)", () => {

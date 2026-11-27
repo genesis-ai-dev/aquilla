@@ -1167,11 +1167,11 @@ describe("TimelineEditor", () => {
       render(
         <TimelineEditor
           fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}}
-          evenOut={{ states: new Map([["target-audio", "part" as const]]), open }}
+          evenOut={{ states: new Map([["target-audio", "full" as const]]), open }}
         />,
       )
       const ev = screen.getByTestId("tl-even-target-audio")
-      expect(ev).toHaveAttribute("data-even", "part")
+      expect(ev).toHaveAttribute("data-even", "full")
       fireEvent.click(ev)
       expect(open).toHaveBeenCalledExactlyOnceWith(["target-audio"], "target-audio")
     })

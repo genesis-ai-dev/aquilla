@@ -1361,7 +1361,6 @@ export const editor = defineNamespace({
     "editor.mix.faderLocked": "Your role can't change a track's volume",
     "editor.mix.evenOff": "Even out loudness…",
     "editor.mix.evenFull": "Evened out · click to change",
-    "editor.mix.evenPart": "Evened out, some takes not all the way · click to change",
     // — AQU-2664: the Even out window (board 71) and its toasts (board 73) ——
     "editor.evenOut.menuItem": "Even out loudness…",
     "editor.evenOut.menuItemTracks": "Even out loudness ({count} tracks)…",
@@ -1395,6 +1394,7 @@ export const editor = defineNamespace({
       one: "{count} take was too quiet to bring all the way up, so it may need recording again.",
       other: "{count} takes were too quiet to bring all the way up, so they may need recording again.",
     }),
+    "editor.evenOut.shortNote": "Some takes were too quiet to bring all the way up, so they may need recording again.",
     "editor.evenOut.clearedTake": "{take} on {line} is no longer evened. Your volume ({volume}) is kept.",
     "editor.evenOut.clearedTrack": plural({
       one: "{track}: {count} take no longer evened. Its own volume and the track’s are kept.",
@@ -8908,7 +8908,6 @@ export const editor = defineNamespace({
       "editor.mix.faderLocked": { description: "Tooltip on a timeline track's volume slider for someone whose role cannot change it." },
       "editor.mix.evenOff": { description: "Tooltip and name of the ≈ button in a timeline track's header, before the track is evened out: opens the 'Even out loudness' window." },
       "editor.mix.evenFull": { description: "Tooltip and name of the lit ≈ button in a timeline track's header: the track's takes are evened out; a click opens the window to change it." },
-      "editor.mix.evenPart": { description: "Tooltip and name of the amber ≈ button in a timeline track's header: the track is evened out, but some takes could not be raised all the way (they would distort)." },
       "editor.evenOut.menuItem": { description: "Menu item (file menu and track menu) that opens the 'Even out loudness' window, which sets every take to the same loudness.", maxLength: 36 },
       "editor.evenOut.menuItemTracks": { description: "Track menu item with several tracks selected; opens the 'Even out loudness' window on them.", maxLength: 44, placeholders: { count: "How many tracks are selected (2 or more)." } },
       "editor.evenOut.title": { description: "Title of the window that sets every take to the same loudness.", maxLength: 40 },
@@ -8931,6 +8930,7 @@ export const editor = defineNamespace({
       "editor.evenOut.failed": { description: "Error toast when evening out takes failed." },
       "editor.evenOut.doneToast": { description: "Toast after evening out: how many takes now play at the loudness. Followed by an Undo button.", placeholders: { count: "How many takes were evened out.", lufs: "The loudness, like −16." } },
       "editor.evenOut.heldToast": { description: "Second sentence of the toast after evening out, when some takes were too quiet to raise all the way (raising them more would mostly raise hiss, or distort). A plain note, not a warning: the take may need recording again.", placeholders: { count: "How many takes fell short." } },
+      "editor.evenOut.shortNote": { description: "A quiet grey note in the 'Even out loudness' window, under the target: some evened takes in the chosen tracks were too quiet for evening out to raise all the way (it raises at most 12 dB, so hiss isn't raised), so they may need recording again. A plain note, not a warning." },
       "editor.evenOut.clearedTake": { description: "Toast after clearing evening out from one take in the Station.", placeholders: { take: "The take's name, like 'Take 2'.", line: "The line's name or number.", volume: "The take's own volume, like −2 dB." } },
       "editor.evenOut.clearedTrack": { description: "Toast after clearing evening out from one track's takes.", placeholders: { track: "The track's name.", count: "How many takes." } },
       "editor.evenOut.clearedTracks": { description: "Toast after clearing evening out from the takes of several selected tracks.", placeholders: { count: "How many takes." } },

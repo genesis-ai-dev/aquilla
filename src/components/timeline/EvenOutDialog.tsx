@@ -175,6 +175,10 @@ export function EvenOutDialog({ open, onOpenChange, scopes, start, targetLufs = 
             <span className="block max-w-[380px] pt-0.5 text-[12.5px] leading-[1.45] text-muted-foreground">{t("editor.evenOut.targetInfo")}</span>
           </InfoReveal>
         </div>
+        {/* Question 129: a plain note, not a warning — the +12 dB cap is normal. */}
+        {scope && scope.short > 0 ? (
+          <p data-testid="even-out-short-note" className="m-0 text-[13px] leading-normal text-muted-foreground">{t("editor.evenOut.shortNote")}</p>
+        ) : null}
         {note ? (
           <p role="status" data-testid="even-out-note" className="m-0 text-[13px] leading-normal text-foreground/80">{note}</p>
         ) : null}

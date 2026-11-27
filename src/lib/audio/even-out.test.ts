@@ -369,11 +369,11 @@ describe("a track's ≈ (board 74)", () => {
     expect(evenStateOf([cell("c1", { a: { loudnessLufs: -20, truePeakDb: -6, evenTargetLufs: -16 }, b: {} })], ["recording"])).toBe("none")
   })
 
-  it("is lit when every take is evened, and amber when one couldn't go all the way", () => {
+  it("is lit when every take is evened, even one too quiet to bring all the way up (question 129)", () => {
     const evened = cell("c1", { a: { loudnessLufs: -20, truePeakDb: -6, evenTargetLufs: -16 } })
     expect(evenStateOf([evened], ["recording"])).toBe("full")
     const held = cell("c2", { b: { loudnessLufs: -30, truePeakDb: -4, evenTargetLufs: -16 } })
-    expect(evenStateOf([evened, held], ["recording"])).toBe("part")
+    expect(evenStateOf([evened, held], ["recording"])).toBe("full")
   })
 
   it("reads only the track's own slots, and never the film's sound", () => {

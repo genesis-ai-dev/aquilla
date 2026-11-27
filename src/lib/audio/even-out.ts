@@ -32,7 +32,7 @@ import type { CellData } from "@/hooks/useCells"
 import { SILENT_LUFS, type LoudnessReading } from "./loudness"
 import { loudnessClient } from "./loudness-client"
 import { TARGET_RATE } from "./decode-mono"
-import { DEFAULT_EVEN_TARGET_LUFS, evenOutCorrection } from "./take-gain"
+import { DEFAULT_EVEN_TARGET_LUFS, evenOutCorrection, raiseShortfallDb } from "./take-gain"
 
 export interface TakeRef {
   cellId: string
@@ -384,18 +384,25 @@ function* liveTakes(cells: readonly CellData[], slots: readonly string[] | undef
 
 /**
  * A track's ≈ (board 74): "none" while the track has no takes or any take on
- * it isn't evened out; "full" when every one is; "part" when every one is and
- * at least one couldn't go all the way (take-gain's `held`, drawn amber).
+ * it isn't evened out; "full" when every one is. Question 129: a take too quiet
+ * to bring all the way up is normal, so it lights the ≈ like any other (the
+ * Even out window says so quietly, from `shortTakesIn`).
  */
-export function evenStateOf(cells: readonly CellData[], slots: readonly string[]): "none" | "full" | "part" {
+export function evenStateOf(cells: readonly CellData[], slots: readonly string[]): "none" | "full" {
   let any = false
-  let held = false
   for (const [, a] of liveTakes(cells, slots)) {
     if (a.evenTargetLufs == null) return "none"
     any = true
-    if (!held && evenOutCorrection(a).held) held = true
   }
-  return !any ? "none" : held ? "part" : "full"
+  return any ? "full" : "none"
+}
+
+/** Question 129: how many evened takes were too quiet to bring all the way up
+ *  (a take held only coming down is not counted). */
+export function shortTakesIn(cells: readonly CellData[], opts: { slots?: readonly string[] } = {}): number {
+  let n = 0
+  for (const [, a] of liveTakes(cells, opts.slots)) if (a.evenTargetLufs != null && raiseShortfallDb(evenOutCorrection(a)) > 0) n++
+  return n
 }
 
 /** The evened takes a Clear over these tracks (or the file) would take back. */

@@ -11,7 +11,8 @@
 //   writes once when the drag ends; arrow keys write after a 400 ms pause. So a
 //   slow device draws and plays smoothly and the outbox sees one write.
 // - ≈ opens the Even out window on this track. Grey until the track is evened,
-//   blue when it is, amber when some takes couldn't go all the way up.
+//   blue when it is. Question 129: takes too quiet to bring all the way up are
+//   normal, so they don't change it; the window says so quietly.
 //
 // Sizes and colours are board 74's (`lg_btn`, `lg_fader` in even_out.py); the
 // `--lg-*` tokens live in index.css for both themes.
@@ -30,7 +31,6 @@ const LIT = {
   m: "relative z-[2] border-[var(--lg-m)] bg-[var(--lg-m)] text-[var(--lg-m-ink)]",
   s: "relative z-[2] border-[var(--lg-s)] bg-[var(--lg-s)] text-[var(--lg-s-ink)]",
   ev: "border-[var(--lg-ev)] bg-[var(--lg-ev)] text-[var(--lg-ev-ink)]",
-  part: "border-[var(--lg-part)] bg-[var(--lg-part)] text-[var(--lg-part-ink)]",
 } as const
 
 /** The row is a drag handle and a click target; a control's own press is not. */
@@ -80,11 +80,11 @@ export function MuteSoloPair({ name, testKey, muted, soloed, onMute, onSolo, mut
   )
 }
 
-export type EvenState = "none" | "full" | "part"
+export type EvenState = "none" | "full"
 
 export function EvenOutButton({ testKey, state, onClick }: { testKey: string; state: EvenState; onClick(): void }) {
   const t = useT()
-  const label = state === "part" ? t("editor.mix.evenPart") : state === "full" ? t("editor.mix.evenFull") : t("editor.mix.evenOff")
+  const label = state === "full" ? t("editor.mix.evenFull") : t("editor.mix.evenOff")
   return (
     <button
       type="button"
@@ -95,7 +95,7 @@ export function EvenOutButton({ testKey, state, onClick }: { testKey: string; st
       title={label}
       onPointerDown={keep}
       onClick={(e) => { keep(e); onClick() }}
-      className={cn(BOX, "rounded-[4px]", state === "part" ? LIT.part : state === "full" ? LIT.ev : OFF)}
+      className={cn(BOX, "rounded-[4px]", state === "full" ? LIT.ev : OFF)}
     >
       <EqualApproximately className="size-[13px]" strokeWidth={2.6} aria-hidden />
     </button>

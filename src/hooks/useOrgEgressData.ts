@@ -33,6 +33,8 @@ export interface EgressFileRow {
   /** AQU-2488: how the file plays (see `EgressFileRef`). */
   timingMode?: "dubbing" | "audioFirst" | null
   coreMediaUrl?: string | null
+  /** AQU-2488, and AQU-2664 re-check S5: the file's track deltas, for its
+   *  tracks and their volumes. */
   trackOverrides?: EgressFileRef["trackOverrides"]
   /** AQU-2488 (second review, Nov 9): see `EgressFileRef.hasAudioCues`. */
   hasAudioCues?: boolean

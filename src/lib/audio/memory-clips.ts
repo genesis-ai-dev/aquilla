@@ -28,7 +28,7 @@
 import { isHandheldDevice } from "@/lib/platform"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
-import { mixerInput, scheduleClipLevel, type ClipLevel } from "./mixer"
+import { mixerInput, scheduleClipLevel, type ClipLevels } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
 
 /**
@@ -277,7 +277,7 @@ export interface MemoryVoice {
 export function createMemoryVoice(opts: {
   buffer: AudioBuffer
   trackKey: string
-  level: ClipLevel | null
+  level: ClipLevels | null
   atSec: number
   /** Its trim end on its clip's clock; null = its last sample. */
   stopAtSec: number | null

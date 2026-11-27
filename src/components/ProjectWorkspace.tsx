@@ -1,4 +1,5 @@
 import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
+import { useLatchedLines } from "@/hooks/useLatchedLines"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -35,6 +36,7 @@ import { WorkspaceMainSkeleton } from "./WorkspaceSkeleton"
 import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { ProjectNoAccess } from "@/components/ProjectNoAccess"
+import { RecentlyDeletedRow } from "@/components/RecentlyDeletedRow"
 import { useRevokedOpenProject } from "@/hooks/useRevokedOpenProject"
 import { isLostProjectAccess, leaveRevokedOpenProject } from "@/lib/sync/lost-project-access"
 import { TabStrip as TabStripImpl } from "./TabStrip"
@@ -71,7 +73,7 @@ import {
   type IdmlReimportAlignHost,
 } from "@/lib/idml/align-reimported-targets"
 import { triggerLinkSync } from "@/lib/sync/archive"
-import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { useDebouncedSource } from "@/hooks/useDebouncedValue"
 import {
   useCompletion,
   FALLBACK_COMPLETION_SETTINGS,
@@ -98,8 +100,10 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { buildHealthRibbon, type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { ribbonInputFor, type RibbonEvidenceReaders } from "@/lib/health/ribbon-inputs"
 import { chapterHealthBuilderFor } from "@/lib/health/chapter-health"
+import { createHealthCardNamer, healthCardRows } from "@/lib/health/health-card-rows"
 import { useHealthCalculationsEnabled, setHealthCalculationsEnabled } from "@/lib/health/kill-switch"
 import { resolveWorkbenchWindow } from "@/lib/agent/workbench-window"
+import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
 import { partitionInfractions } from "@/lib/rules/waivers"
 import { useCellConfidence } from "@/hooks/useCellConfidence"
 import { useRules } from "@/hooks/useRules"
@@ -230,16 +234,17 @@ import { ExtensionsBar } from "./tools/ExtensionsBar"
 import { useToolsMount } from "./tools/ToolsMountContext"
 import { STANDARD_EDITOR } from "@/lib/tools/editor-choice"
 import { publishProjectApplied } from "@/lib/tools/project-applied-bus"
-import { CloneVoiceModalHost } from "./voice/CloneVoiceModalHost"
+import { CloneVoiceModalHost as CloneVoiceModalHostImpl } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   setQueueTargetSlots, setQueueLayerTrackSlots, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
   onQueueRanOut, queuePlaybackAsk, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm, useQueueStateValue } from "@/lib/audio/play-queue"
 import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import {
-  chapterOfCell, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
-  timelineChaptersOf, type TimelineChapter,
+  chapterOfCell, heardLinesOfMilestone, recorderLinesFor, resolveTimelineChapter, scopeCells, sequenceTimelineCells, showsPartOfFile,
+  timelineCellsForMilestoneSplit, timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
+import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { applyChapterPick, nextChapterForPlayAll, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
@@ -253,9 +258,8 @@ import { clearVideoControllerIf, setVideoController } from "@/lib/timeline/video
 import {
   getVirtualClockPlaying,
   getVirtualClockSec,
-  startVirtualClock,
-  stopVirtualClock,
   subscribeVirtualClock,
+  useVirtualClockForFile,
   useVirtualClockPlaying,
   virtualClockController,
   virtualClockPause,
@@ -278,13 +282,15 @@ import { useFileSync } from "@/hooks/useFileSync"
 import { useFileMeta } from "@/hooks/useFileMeta"
 import { useCellLabelsPreference } from "@/hooks/useCellLabelsPreference"
 import { useTargetKeyTermHighlightPreference } from "@/hooks/useTargetKeyTermHighlightPreference"
-import { useProjectPermissions } from "@/hooks/useProjectPermissions"
+import { mayEditSourceText, sourceTextAuthority, useProjectPermissions } from "@/hooks/useProjectPermissions"
+import { sourceTextFloorLevel } from "../../db/shared/source-text-floor"
+import { laneGrantLevelsFromSyncToken } from "@/lib/sync/lane-grant-levels"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { sessionKey } from "@/lib/frontier/session-store"
 import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
 import { runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
-import { endTranscribeRunToast, lineWordsToast, transcribeRunProgressTitle } from "@/lib/audio/transcribe-report"
+import { endTranscribeRunToast, lineWordsToast } from "@/lib/audio/transcribe-report"
 import { runLineWords, wordsOf, type LineWordsIdentity } from "@/lib/audio/line-words-run"
 import type { StoredTranscribeRun, TranscribeRunHandle, TranscribeRunKind } from "@/lib/audio/transcribe-runs"
 import { findLineWordsRun, pageIsLeaving } from "@/lib/audio/transcribe-runs"
@@ -292,14 +298,23 @@ import { carryOnReady, useCarryOnTranscribeRuns } from "@/hooks/useCarryOnTransc
 import { changeCellVoice, changeVoiceBlocker, changeVoiceSourceTake, recordingLinesOf, recordingSharedBy } from "@/lib/audio/change-voice"
 import { planChangeVoiceAll, runChangeVoiceAll } from "@/lib/audio/change-voice-batch"
 import { getTtsStatus, ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
-import { runMakeSpeech, type MakeSpeechActions, type MakeSpeechLineState } from "@/lib/audio/make-speech"
+import { plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLineState } from "@/lib/audio/make-speech"
+import { setTimelineSelection } from "@/lib/audio/timeline-selection"
+import type { MakeSpeechTextActions } from "@/components/voice/inspector/MakeSpeechPanel"
 import { fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { AUTO_EVEN_CHANGED_TAKES, clearEvenOut, createEvenOutQueue, evenedTakesIn, evenOutTakes, makeTakeMeasurer, takesToEvenOut, type ClearResult, type EvenOutHost, type EvenOutOptions, type EvenOutResult, type TakeRef } from "@/lib/audio/even-out"
+import { evenOutTrackStates, type EvenOutScope } from "@/lib/audio/even-out-scopes"
+import { EvenOutWindow, type EvenOutWindowHandle } from "@/components/timeline/EvenOutWindow"
+import { createAutoEvenQueue } from "@/lib/audio/auto-even-queue"
+import { onLocalTakeChange } from "@/lib/audio/local-take-changes"
+import { clearedToastText, ranToastText } from "@/lib/audio/even-out-toasts"
+import { flushEvenOutWrites } from "@/lib/audio/even-out-flush"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { takeStory } from "@/lib/audio/take-story"
 import { injectOptimisticAudioTrim,
   injectOptimisticAudioPlace, injectOptimisticAudioAttachment, injectOptimisticAudioRemove, injectOptimisticAudioDeselect,
   notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
-import { attachmentOutFrom, canCutAt, newPieceAudioId, pieceLabels } from "@/lib/audio/cut-take"
+import { attachmentOutFrom, canCutAt, levelsAfterCut, newPieceAudioId, pieceLabels } from "@/lib/audio/cut-take"
 import { newestMatchingStep, recordGroup, recordStep, registerStepKinds, undoStepById, setHistoryRemote, setHistoryScope, setLaneSwitcher, setFileNamer, setOpenFileProbe, withGroup, type LaneSwitch } from "@/lib/history/history"
 import { httpHistoryRemote } from "@/lib/history/history-remote"
 import { laneAccessFor, laneShownReady, stepReadsRecordings, waitUntilReady, type LaneAccess } from "@/lib/history/lane-switch"
@@ -333,7 +348,7 @@ import {
   buildFileScopedTokenFetcher,
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
-import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
+import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
 import { autoLinkable, pairedLineCounts, planCueLinks } from "@/lib/timeline/cue-links"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
@@ -386,6 +401,8 @@ import { nextFolderName } from "@/lib/timeline/track-names"
 import { paintTrackWrites, unpaintTrackWrites, type TrackOverlays, type TrackWritePatch } from "@/lib/timeline/track-paint"
 import { applyPendingOrders, applyPendingScopes, renormaliseOrders, settledPendingOrders, settledPendingScopes, withoutPendingOrder, withPendingScopeOrders, type PendingTrackScope } from "@/lib/timeline/track-reorder"
 import { applyPendingColors, settledPendingColors, withPendingColors, withoutPendingColors } from "@/lib/timeline/track-colors"
+import { applyPendingVolumes, applyTrackVolumes, nextPendingVolume, settledPendingVolumes, withoutPendingVolume, type PendingVolume } from "@/lib/audio/track-volume"
+import { toStoredVolume } from "@/lib/audio/track-volume-store"
 import { contentFileIdsOfShownTracks, folderIdsOf, folderMembers, orderForScopeAppend, trackScope } from "@/lib/timeline/track-groups"
 import { loadHiddenTracks } from "@/lib/timeline/track-collapse"
 import { GENERATED_VOICE_SLOT, programmeTrackSlots, RECORDING_SLOT, slotForTrack } from "@/lib/timeline/track-slots"
@@ -397,7 +414,7 @@ import { createVideoSeekStore } from "@/components/timeline/video-seek-store"
 import { createPlayingCueStore, type PlayingCueStore } from "@/components/editor-playing-cue"
 import type { ChangeVoiceMenuState } from "@/components/timeline/TargetAudioLane"
 import { applyPresenceFrame, applyLockClaimed, applyLockReleased } from "@/lib/sync/cell-lock-state"
-import { canAttachSourceAudio, canPerform, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor } from "@/lib/sync/role-policy"
+import { canAttachSourceAudio, canPerform, canSetTrackVolume, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor, canDownloadOriginals, resolveExportFloor, canMutateComment, commentFloorsFrom } from "@/lib/sync/role-policy"
 import { laneComboboxOptions } from "@/components/lane-options"
 import { laneScopesAsTags } from "@/lib/lanes/scope-ids"
 import { denialMessage, denialMessageForEvent } from "@/lib/permissions/denial"
@@ -416,6 +433,7 @@ import { flushOutboxBatch, flushOutboxUntilSettled, subscribeStaleSiblings, subs
 import { laneWriteRejections } from "@/lib/sync/lane-write-rejections"
 import { settleOwnEvent } from "@/lib/sync/settle-own-event"
 import { createLiveApplier } from "@/lib/sync/live-apply"
+import { refetchOncePerEvent } from "@/lib/sync/refetch-once-per-event"
 import { confirmCommittedBatch, createFlushAppliedTracker, type FlushAppliedTracker } from "@/lib/sync/flush-applied"
 import { acknowledgeOutboxEvents, getOutboxRecords } from "@/lib/sync/outbox"
 import { forbiddenBannerMessage, forbiddenReasonCopy } from "@/lib/sync/forbidden-copy"
@@ -434,6 +452,7 @@ import { bornTakePlace } from "@/lib/audio/new-take-place"
 import { categorizeAiError } from "@/lib/audio/ai-error"
 import { TimeOrderedEmptyState } from "./TimeOrderedEmptyState"
 import { attachMediaFileToTimeline, attachMediaUrlToTimeline, type MadeLine } from "@/lib/timeline/attach-media"
+import { mediaOverLimitMessage } from "@/lib/audio/media-limit"
 import {
   describeVideoSound,
   extractVideoSound,
@@ -446,7 +465,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -486,6 +505,8 @@ import { ParallelBiblesSidebar, readParallelBiblesOpen, writeParallelBiblesOpen 
 import type { EditorParallelBiblesConfig } from "./parallel-bibles/EditorBibleColumns"
 import { VerseResourcesSidebar, readVerseResourcesOpen, writeVerseResourcesOpen } from "./VerseResourcesSidebar"
 import { readWhosWhoOpen, writeWhosWhoOpen } from "./bible-data/whos-who-open-state"
+import { documentPreviewKind } from "@/lib/document-preview/build"
+import { useDocumentPreviewOpen, writeDocumentPreviewOpen } from "@/lib/document-preview/open-state"
 import { useVoiceOverrideWriter, voiceOverrideFailureKey } from "./bible-data/use-voice-override-writer"
 import { useBiblePackStatus } from "./bible-data/bible-data-bus"
 import { InactiveProjectBanner } from "./InactiveProjectBanner"
@@ -503,6 +524,7 @@ import { ParatextBridgeBadge as ParatextBridgeBadgeImpl } from "@/components/par
 import { useEditorLensPreference } from "@/hooks/useEditorLensPreference"
 import { EditorLayoutSwitch as EditorLayoutSwitchImpl } from "@/components/bible-document/EditorLayoutSwitch"
 import { setBibleDocumentViewForFile, useBibleDocumentViewPref } from "@/lib/store/bible-document-view-pref"
+import { isBibleBookFile } from "@/lib/export/bible-book"
 import type { EditorLens } from "@/components/EditorModeToggle"
 import type { TranscribeEditorHandle } from "@/components/transcribe/TranscribeEditor"
 import { cellIdForMediaTrace, createViewScrollMemory, viewSwitchRebuilds } from "@/lib/editor/view-scroll-memory"
@@ -552,7 +574,7 @@ import { onStationShowRequest, openInStation, setStationAvailable } from "@/lib/
 import { STATION_PICKS } from "@/lib/station/picks"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import type { SyncTokenResponse } from "@/lib/sync/sync-token"
-import { takeTrackVars } from "@/lib/timeline/take-colors"
+import { takeTrackIsLayer, takeTrackVars } from "@/lib/timeline/take-colors"
 import { filmLabelFor, MediaTopBar } from "@/components/timeline/MediaTopBar"
 import { MediaStatusRing } from "@/components/timeline/MediaStatusRing"
 import { PanelMenuItemsContext, regionControls } from "@/components/timeline/MediaPanelChrome"
@@ -576,6 +598,7 @@ import { useGhostTextEnabled } from "@/lib/store/ghost-text-pref"
 import { detectSuggestions, type RenameSuggestion } from "@/lib/file-labeling/detect"
 import { downloadImportedOriginal } from "@/lib/file-original-download"
 import { useOriginalSourceFlags } from "@/hooks/useOriginalSourceFlags"
+import { useSourceAudioAccess } from "@/hooks/useSourceAudioAccess"
 import { applySuggestions, buildUndo, hasEffectiveChange } from "@/lib/file-labeling/apply"
 import { renameFile, moveFileToCorpus, renameCorpus, deleteFile, applyFileSortIndexes, overlayPendingSortIndexes, settlePendingSortIndexes } from "@/lib/store/file-operations"
 import { deleteFileProjection } from "@/lib/sync/file-projection"
@@ -596,6 +619,7 @@ import { applyStructuralPolicy, isStructuralCell } from "@/lib/cells/structural"
 import { isExcludedFromWork } from "@/lib/health/excluded-cell"
 import type { AudioCellStage } from "@/lib/health/chapter-health"
 import { Button } from "@/components/ui/button"
+import { RestoreProjectButton } from "@/components/RestoreProjectDialog"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog"
@@ -695,11 +719,21 @@ import {
 import {
   canIncludeUntouchedAiDrafts,
   classifyBatchDraft,
+  draftableCount,
   selectBatchDraft,
   type DraftRunChoices,
   type ValidateRunChoices,
 } from "@/lib/review/batch-file-options"
 import { BatchFileModal, type BatchFileModalRequest } from "@/components/batch/BatchFileModal"
+import { BatchBooksDialog, type BatchBooksChoices, type BatchBooksDialogHandle, type BatchBooksRequest } from "@/components/batch/BatchBooksModal"
+import { listBatchBooks } from "@/lib/review/batch-books"
+import { WHOLE_BOOK, applyChapterScope, initialChapterScope } from "@/lib/review/batch-scope"
+import { listChapterLabels } from "@/lib/export/chapter-scope"
+import { loadBookCells } from "@/lib/review/load-book-cells"
+import { holdBatchForSync } from "@/lib/review/hold-batch-for-sync"
+import { showBatchSyncTimeoutToast } from "@/lib/review/batch-sync-timeout-toast"
+import { openFlagsInBook } from "@/lib/review/open-flags-in-book"
+import { getBookName } from "@/lib/file-labeling/bible-book-names"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { visibleFootnoteEntriesFor } from "@/lib/footnotes/visible-entries"
 import { useExtensionEditorRev4 } from "./tools/useExtensionEditorRev4"
@@ -721,6 +755,7 @@ import {
   type MilestoneRowAction,
 } from "@/lib/editor/user-milestone-spans"
 import { normalizeMilestoneName, type FileMilestone } from "../../db/shared/file-milestones"
+import { useWorkspaceSlot, workspaceSlot } from "@/lib/workspace-slot"
 import {
   setVisibleCellIds as setEditorViewportVisibleCellIds,
   setTrackedCellRef as setEditorViewportTrackedCellRef,
@@ -753,8 +788,12 @@ const AgentWorkbench = lazy(() =>
 const StationPanel = lazy(() =>
   import("@/components/station/StationPanel").then((m) => ({ default: m.StationPanel })),
 )
+// AQU-2655: not re-rendered while closed, except for the film picture it
+// resolves ahead of an opening (see `closedDialogInputs.ts`).
 const AudioRecordingModal = lazy(() =>
-  import("./AudioRecorder/AudioRecordingModal").then((m) => ({ default: m.AudioRecordingModal })),
+  Promise.all([import("./AudioRecorder/AudioRecordingModal"), import("./closedDialogInputs")]).then(([m, closed]) => ({
+    default: memoWhileClosed(m.AudioRecordingModal, undefined, closed.audioRecordingModalUnchangedWhileClosed),
+  })),
 )
 const VoiceSidebar = lazy(() =>
   import("./voice/VoiceSidebar").then((m) => ({ default: m.VoiceSidebar })),
@@ -785,6 +824,9 @@ const ImportTimelineTextDialog = lazy(() =>
 const WhosWhoSidebar = lazy(() =>
   import("./bible-data/WhosWhoSidebar").then((m) => ({ default: m.WhosWhoSidebar })),
 )
+const DocumentPreviewSidebar = lazy(() =>
+  import("./document-preview/DocumentPreviewSidebar").then((m) => ({ default: m.DocumentPreviewSidebar })),
+)
 const CharacterCheckDrawer = lazy(() =>
   import("./timeline/CharacterCheckDrawer").then((m) => ({ default: m.CharacterCheckDrawer })),
 )
@@ -794,16 +836,25 @@ const CueLinkDrawer = lazy(() =>
 const AlignTimelineScriptDialog = lazy(() =>
   import("./import/AlignTimelineScriptDialog").then((m) => ({ default: m.AlignTimelineScriptDialog })),
 )
+// AQU-2655: not re-rendered while closed, except for the lane inputs that can
+// finish a pending import while closed (see `importDialogUnchangedWhileClosed`).
 const ImportDialog = lazy(() =>
-  import("./ImportDialog").then((mod) => ({ default: mod.ImportDialog })),
+  Promise.all([import("./ImportDialog"), import("./closedDialogInputs")]).then(([mod, closed]) => ({
+    default: memoWhileClosed(mod.ImportDialog, undefined, closed.importDialogUnchangedWhileClosed),
+  })),
 )
 
 // AQU-2559: a Bible book as one continuous document.
 const BibleDocumentView = lazy(() =>
   import("@/components/bible-document/BibleDocumentView").then((m) => ({ default: m.BibleDocumentView })),
 )
+// AQU-2655: not re-rendered while closed, except for the file and project
+// inputs its format and base-name effects follow (see
+// `exportDialogUnchangedWhileClosed`).
 const ExportDialog = lazy(() =>
-  import("./ExportDialog").then((mod) => ({ default: mod.ExportDialog })),
+  Promise.all([import("./ExportDialog"), import("./closedDialogInputs")]).then(([mod, closed]) => ({
+    default: memoWhileClosed(mod.ExportDialog, undefined, closed.exportDialogUnchangedWhileClosed),
+  })),
 )
 
 // FRO-254: In-project views rendered inside the editor shell. Lazy-loaded so
@@ -835,6 +886,8 @@ const EMPTY_STATUS_PROGRESS = { total: 0, translated: 0, validated: 0 }
 const EMPTY_CELL_DATA: CellData[] = []
 const EMPTY_BT_QUEUE_STATE: { waiting: ReadonlySet<string>; pending: number } = { waiting: new Set<string>(), pending: 0 }
 const EMPTY_TIMELINE_CHAPTERS: readonly TimelineChapter[] = []
+const EMPTY_MILESTONE_PAGES: readonly { key: string; cellIds: readonly string[] }[] = []
+const EMPTY_MILESTONE_LINES: readonly (readonly CellData[])[] = []
 const EMPTY_CHAPTER_HEALTH: BookHealthChapter[] = []
 const EMPTY_SCORED_PAIRS: ScoredPair[] = []
 /** AQU-2507: the "no cell carries a check flag" answer, allocated once. */
@@ -950,8 +1003,10 @@ function writeAgentTabOpen(projectId: string | undefined, open: boolean): void {
 // renders with `open={false}` for the whole session. Each stays mounted — its
 // exit animation and any state it keeps between opens are untouched — but is
 // not re-rendered while it stays closed. Every one here was checked to do
-// nothing while closed; see `memoWhileClosed` for the rule and for the four
-// that are deliberately left as they were.
+// nothing while closed; see `memoWhileClosed` for the rule. The lazy Export,
+// Import and recorder dialogs above do react to a few props while closed, and
+// say which.
+const CloneVoiceModalHost = memoWhileClosed(CloneVoiceModalHostImpl)
 const AiSetupDialog = memoWhileClosed(AiSetupDialogImpl)
 const AssignModal = memoWhileClosed(AssignModalImpl)
 const ParallelPassagesPanel = memoWhileClosed(ParallelPassagesPanelImpl)
@@ -997,12 +1052,46 @@ type CellAssignmentMap = ReadonlyMap<string, { username: string; scopeLabel: str
 const assignmentMapsEqual = (a: CellAssignmentMap, b: CellAssignmentMap): boolean =>
   mapsEqual(a, b, (x, y) => x.username === y.username && x.scopeLabel === y.scopeLabel)
 
+/** A recolour and a track volume, drawn before the read shows them, for one
+ *  file. Each map is null while nothing of its kind is pending; the whole
+ *  overlay is null when neither is (trackPaintOf). */
+type PendingTrackPaint = {
+  fileId: string
+  colors: Map<string, string | null> | null
+  volumes: Map<string, PendingVolume> | null
+}
+function trackPaintOf(
+  fileId: string,
+  colors: Map<string, string | null> | null,
+  volumes: Map<string, PendingVolume> | null,
+): PendingTrackPaint | null {
+  const c = colors && colors.size > 0 ? colors : null
+  const v = volumes && volumes.size > 0 ? volumes : null
+  return c || v ? { fileId, colors: c, volumes: v } : null
+}
+
+// AQU-2654: the film bundle's workspace state lives in small stores, not in
+// the workspace's own state (scripts/perf/structure-ratchet.test.ts). The
+// workspace resets them when it unmounts, as its own state would be.
+type SplitDialogState = { line: RecordingLine; mode: SplitMode; info: TranscribeChoiceInfo; keepsLine: boolean }
+type AttachChoiceState = {
+  file: { name: string; sizeBytes: number; durationMs?: number; isVideo: boolean }
+  info: TranscribeChoiceInfo
+  resolve: (mode: "whole" | "transcribe" | null) => void
+}
+const splitDialogSlot = workspaceSlot<SplitDialogState | null>(null)
+const attachChoiceSlot = workspaceSlot<AttachChoiceState | null>(null)
+const filmFailedSlot = workspaceSlot(false)
+const chosenScopeKeySlot = workspaceSlot<string | null>(null)
+const FILM_BUNDLE_SLOTS = [splitDialogSlot, attachChoiceSlot, filmFailedSlot, chosenScopeKeySlot] as const
+
 export function ProjectWorkspace() {
   const analytics = useAccountAnalytics()
+  useEffect(() => () => { for (const slot of FILM_BUNDLE_SLOTS) slot.reset() }, [])
   const t = useT()
   // AQU-1503: the batch-validate skip clauses are joined the way a list is
   // written in the reader's language, not with a hardcoded "; ".
-  const { list: formatLocaleList, time: formatLocaleTime } = useFormat()
+  const { list: formatLocaleList } = useFormat()
   const { id: projectId, fileId: routeFileId } = useParams<{ id: string; fileId?: string }>()
   const navigate = useNavigate()
   // Leaving the tab pauses playback — a hidden tab can't keep the timeline in time.
@@ -1883,6 +1972,7 @@ export function ProjectWorkspace() {
   // The section highlighted on the Dialogue timeline. Lifted here so the bottom
   // playback bar (a sibling of the timeline) can start playback from it (AQU-666).
   const [timelineSelectedCellId, setTimelineSelectedCellId] = useState<string | null>(null)
+  /** Every line selected on the timeline (Shift/⌘-click adds more): what Make speech runs on. */
   const viewSettingsRef = useRef<ViewSettingsMenuHandle>(null)
   const fileOptionsAnchorRef = useRef<HTMLButtonElement>(null)
   // Phase 2c-gamma: the per-file Y.Doc is gone. The editor hydrates from the
@@ -1949,8 +2039,9 @@ export function ProjectWorkspace() {
   // shared by both fetchers below so the route-scoped mint records the role
   // too — `patchProject` is a no-op until the record exists locally.
   const onSyncTokenRole = useCallback(
-    (role: SyncTokenResponse["role"]) => {
+    (role: SyncTokenResponse["role"], token?: string) => {
       if (!projectId) return
+      const laneGrantLevels = token ? laneGrantLevelsFromSyncToken(token) : undefined
       void patchProject(projectId, (p) => ({
         ...p,
         syncRole: {
@@ -1959,6 +2050,7 @@ export function ProjectWorkspace() {
           source: role.source,
           fetchedAt: new Date().toISOString(),
         },
+        ...(laneGrantLevels ? { laneGrantLevels } : {}),
       }))
     },
     [projectId],
@@ -2008,6 +2100,18 @@ export function ProjectWorkspace() {
   )
 
   const originalSourceIds = useOriginalSourceFlags(project?.id, project?.files ?? [], getTokenForFile)
+
+  // AQU-2682: the server's answer to "does this person's access cover every
+  // language?", which storing the file's source audio needs ("Upload a
+  // recording to make lines", attaching media by url, the film's sound).
+  // Null until it arrives; nothing that stores source audio is offered
+  // before then. Not asked below Project Lead, where those are withheld.
+  const sourceAudioCoversEveryLanguage = useSourceAudioAccess({
+    projectId: project?.id,
+    fileId: activeFileId,
+    getToken: getTokenForFile,
+    enabled: canAttachSourceAudio(project?.syncRole?.level ?? null),
+  })
 
   // AQU-1006 follow-up: this project's concepts, read from the sync-worker
   // projection. `project.terminology` (the settings-blob key) is retired — it
@@ -2083,13 +2187,19 @@ export function ProjectWorkspace() {
       activeFileId,
       username: currentUsername,
       roleLevel: project.syncRole?.level ?? null,
+      // AQU-2647: a language-lane grant counts, and the floor (default
+      // Maintainer) is applied before the edit reaches the outbox.
+      sourceTextAuthority: sourceTextAuthority(project),
+      sourceTextFloor: sourceTextFloorLevel(project.sourceTextFloor),
       // AQU-2304: the org's import floor, so the emit layer refuses a
       // `file.create` the org reserved for maintainers before it reaches the
       // durable outbox — the same reason the static mirror exists.
       importMinRole: carriedImportMinRole,
+      // AQU-2682: attach-media refuses source audio without the server's yes.
+      sourceAudioCoversEveryLanguage,
     })
     return () => setCqrsOutboxBridge(null)
-  }, [project?.id, activeFileId, currentUsername, project?.syncRole?.level, carriedImportMinRole])
+  }, [project?.id, activeFileId, currentUsername, project?.syncRole?.level, project?.sourceTextFloor, project?.laneGrantLevels, carriedImportMinRole, sourceAudioCoversEveryLanguage])
 
   // The outbox drain loop is owned by the app-shell OutboxProvider (FRO-221)
   // so the queue drains on every route, not just inside a project. We consume
@@ -2255,6 +2365,7 @@ export function ProjectWorkspace() {
     fileId: activeFileId,
     getTokenForFile,
     lane: activeLane,
+    outboxRecords: outboxInspectorRecords,
   })
 
   const validationCount = project ? readValidationCount(project) : 1
@@ -2272,10 +2383,7 @@ export function ProjectWorkspace() {
    * localStorage, so it outlives a demotion — a former lead would otherwise keep
    * seeing every hidden row in a file they can no longer park.
    */
-  const mayParkCellsInProject = canPerform(
-    "source.cell.visibility.set",
-    project?.syncRole?.level ?? null,
-  )
+  const mayParkCellsInProject = mayEditSourceText(project)
   const showHiddenCellsPref = useShowHiddenCells()
   /**
    * AQU-2308: this file's hand-set milestones.
@@ -2616,7 +2724,10 @@ export function ProjectWorkspace() {
   // the store — no per-cell GET, no range refresh — with a per-cell seq guard.
   // Frames without rows fall through to the existing refresh path.
   const liveApplier = useMemo(
-    () => createLiveApplier({ store: cellStore, revalidateCell }),
+    // AQU-2655: a row-less frame (every `cell.audio.*` event) arrives twice
+    // for this tab's own write — in the POST response and as its echo — and
+    // is read back once, not once per copy.
+    () => refetchOncePerEvent(createLiveApplier({ store: cellStore, revalidateCell })),
     [cellStore, revalidateCell],
   )
   useEffect(() => { liveApplier.reset() }, [liveApplier, activeFileId])
@@ -3047,10 +3158,16 @@ export function ProjectWorkspace() {
     if (next >= 0) editorRef.current?.focusCellEditorIndex(next)
   }, [findNextUnfinished])
   const activeFile = activeFileId ? project?.files.find((f) => f.id === activeFileId) : null
-  // AQU-2559: a USFM book can open as one continuous document instead of the
-  // table. Chosen per file on this device; only the Text view has it.
+  // AQU-2559: a Bible book can open as one continuous document instead of the
+  // table. Chosen per file on this device; only the Text view has it. A book
+  // is whatever the Web page export calls one, so a book from any format —
+  // not only USFM — gets the document and its reading preview.
   const bibleDocumentPref = useBibleDocumentViewPref()
-  const documentLayoutOffered = activeFile?.type === "usfm" && lens === "text" && !extensionEditorActive
+  const activeFileIsBibleBook = useMemo(
+    () => isBibleBookFile(activeFile?.type, cellSummaries.filter((c) => c.fileId === activeFileId)),
+    [activeFile?.type, activeFileId, cellSummaries],
+  )
+  const documentLayoutOffered = activeFileIsBibleBook && lens === "text" && !extensionEditorActive
   const documentLayoutActive = documentLayoutOffered && Boolean(activeFileId && bibleDocumentPref.files[activeFileId])
   // AQU-1767 phase 2: history steps carry the file's name so a step made in
   // another file can say which one to open. Read through a ref by the many
@@ -3888,29 +4005,6 @@ export function ProjectWorkspace() {
    * transcribed on its own any more (Sam, Nov 3 and 5). The runner is defined
    * further down, with Split into lines…, and reached through this ref.
    */
-  /**
-   * AQU-2375: a transcription run's progress toast, kept on screen until the
-   * run's last word. Created lazily, on its first progress, and it says
-   * when the hosted limit has paused the run.
-   */
-  const makeTranscribeProgressToast = useCallback(() => {
-    let toastId: string | null = null
-    let title = ""
-    let waitingUntil: number | null = null
-    const show = () => {
-      const description = waitingUntil !== null
-        ? t("audio.bulkProgress.waitingForLimit", { time: formatLocaleTime(waitingUntil) })
-        : undefined
-      if (toastId === null) toastId = toast.add({ type: "loading", title, description, timeout: 0 })
-      else toast.update(toastId, { type: "loading", title, description })
-    }
-    return {
-      progress(next: string) { title = next; show() },
-      waiting(until: number | null) { waitingUntil = until; if (toastId !== null) show() },
-      get id() { return toastId },
-    }
-  }, [t, formatLocaleTime])
-
   /** AQU-2375: retries the rows of a run that failed; set below, once the
    *  runner it calls exists. */
   const retryTranscribeRowsRef = useRef<(cells: CellData[], kind: TranscribeRunKind, fileId: string, fileName: string) => void>(() => {})
@@ -3924,17 +4018,16 @@ export function ProjectWorkspace() {
    */
   const showTranscribeRunEnd = useCallback((
     report: TranscribeRunReport,
-    opts: { kind: TranscribeRunKind; fileId: string; fileName: string; toastId: string | null; quiet?: boolean },
+    opts: { kind: TranscribeRunKind; fileId: string; fileName: string; quiet?: boolean },
   ) => {
-    // With nothing to say (a quiet run that went well), its progress toast,
-    // which a run carried on after a reload has, is closed.
+    // The live count is the batch's own toast, so the last word is a new one.
     endTranscribeRunToast(
       report,
       {
         kind: opts.kind,
         ...(opts.kind === "import" ? { fileName: opts.fileName } : {}),
         ...(opts.quiet ? { quiet: true } : {}),
-        progressToastId: opts.toastId,
+        progressToastId: null,
       },
       toast,
       (cells) => retryTranscribeRowsRef.current(cells, opts.kind, opts.fileId, opts.fileName),
@@ -3942,10 +4035,13 @@ export function ProjectWorkspace() {
   }, [])
 
   /**
-   * AQU-2375: run a transcription batch with its progress toast and an
-   * honest last word, kept so a page reload doesn't end it. Shared by
-   * Transcribe all, the selected sections, a Retry of the rows that failed,
-   * and a run a reload stopped (`carryOn`).
+   * AQU-2375: run a transcription batch with an honest last word, kept so a
+   * page reload doesn't end it. Shared by Transcribe all, the selected
+   * sections, a Retry of the rows that failed, and a run a reload stopped
+   * (`carryOn`). AQU-2673: while it runs, the batch's own toast
+   * (AudioBulkProgressBanner, fed by the batch-progress store, which a run
+   * carried on after a reload fills too) is the live count, the "waiting for
+   * the limit" line and the cancel control; there is no second spinner toast.
    */
   const runTranscriptionReported = useCallback(async (o: {
     cells: CellData[]
@@ -3962,8 +4058,6 @@ export function ProjectWorkspace() {
       o.carryOn?.handle.end()
       return
     }
-    const progress = makeTranscribeProgressToast()
-    let first = true
     const touched = new Set(o.cells.map((c) => c.fileId))
     let report: TranscribeRunReport
     try {
@@ -3983,27 +4077,12 @@ export function ProjectWorkspace() {
         ...(o.carryOn
           ? { carryOn: o.carryOn }
           : { keep: { fileId: o.fileId, fileName: o.fileName, kind: o.kind } }),
-        ...(!o.quiet || o.carryOn ? {
-          onProgress: (done: number, total: number) => {
-            progress.progress(transcribeRunProgressTitle({
-              kind: o.kind,
-              ...(o.kind === "import" || o.carryOn ? { fileName: o.fileName } : {}),
-              done,
-              total,
-              carriedOn: Boolean(o.carryOn),
-              first,
-            }))
-            first = false
-          },
-        } : {}),
-        onWaiting: (until) => progress.waiting(until),
       })
     } catch (e) {
       console.warn("[transcribe] batch failed:", e)
       const reason = e instanceof Error ? e.message : String(e)
       const failedTitle = t("audio.transcribeRun.failedAll", { reason })
-      if (progress.id !== null) toast.update(progress.id, { type: "error", title: failedTitle, description: undefined })
-      else toast.add({ type: "error", title: failedTitle })
+      toast.add({ type: "error", title: failedTitle })
       return
     } finally {
       // AQU-783: the batch enqueues one cell.audio.attach per row but never
@@ -4017,10 +4096,10 @@ export function ProjectWorkspace() {
     }
     // AQU-2375 (review, Nov 9): the page is going; the next one carries it on.
     if (report.interrupted) return
-    showTranscribeRunEnd(report, { kind: o.kind, fileId: o.fileId, fileName: o.fileName, toastId: progress.id, quiet: o.quiet })
+    showTranscribeRunEnd(report, { kind: o.kind, fileId: o.fileId, fileName: o.fileName, quiet: o.quiet })
   }, [
     project, frontierSession, activeSourceLanguage, activeLaneTargetLanguage, activeLane,
-    getTokenForProjectFile, refreshOutboxPending, revalidateCells, makeTranscribeProgressToast, showTranscribeRunEnd, t,
+    getTokenForProjectFile, refreshOutboxPending, revalidateCells, showTranscribeRunEnd, t,
   ])
   retryTranscribeRowsRef.current = (cells, kind, fileId, fileName) => {
     // The rows that failed, again, row by row: a Retry is the person asking
@@ -4063,6 +4142,10 @@ export function ProjectWorkspace() {
   const applyLinkVideoRef = useRef<((url: string | null, forFileId?: string) => Promise<void>) | null>(null)
   const handleAttachMediaFile = useCallback(async (file: File) => {
     if (!project?.id || !activeFileId) return
+    // Work Review question 122: over the media limit, refused before the
+    // whole-or-transcribe step; the card shows the sentence.
+    const tooLarge = mediaOverLimitMessage([file])
+    if (tooLarge) throw new Error(tooLarge)
     const mode = askAttachChoiceRef.current ? await askAttachChoiceRef.current(file) : "whole"
     if (mode === null) return
     const { lines, film } = await attachMediaFileToTimeline(file, {
@@ -4686,6 +4769,103 @@ export function ProjectWorkspace() {
     [applyTakeGain, readTake, activeFileId],
   )
 
+  // AQU-2664: a take's evened-out target, alone — the trim's order again.
+  // Never its volume or fades: evening out is the stage before them.
+  // `flush: false` (the Even out action) queues the write and leaves the one
+  // outbox flush to the action, so 300 takes are not 300 round trips.
+  const applyTakeEven = useCallback(
+    async (cellId: string, audioId: string, targetLufs: number | null, opts?: { flush?: boolean }): Promise<{ fileId: string; eventId: string } | null> => {
+      if (!project?.id) return null
+      const owner = resolveTakeCellRef.current(cellId)
+      const att = owner?.cell.attachments?.[audioId]
+      if (!owner || !att) return null
+      const slot = att.slot ?? (audioId === owner.cell.selectedAudioId ? "recording" : "generatedVoice")
+      const p = emitCellAudioEven({
+        projectId: project.id, fileId: owner.fileId, cellId, audioId, evenTargetLufs: targetLufs,
+        ...(activeLane ? { targetLang: activeLane } : {}),
+        author: currentUsername,
+      })
+      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), evenTargetLufs: targetLufs }, p)
+      const eventId = await p
+      if (opts?.flush === false) return { fileId: owner.fileId, eventId }
+      await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+      notifyAudioAttachmentsChanged(owner.fileId)
+      return { fileId: owner.fileId, eventId }
+    },
+    [project?.id, currentUsername, getTokenForProjectFile, activeLane],
+  )
+  // AQU-2664: "Even out" and "Clear" over a set of takes — the engine's action
+  // API (lib/audio/even-out.ts); the UI that calls it is designed separately
+  // and reaches it through the Station host (`evenOut`, `clearEvenOut`).
+  // Takes with no reading are measured once here; one that can't be is
+  // skipped and plays at its own volume (the fallback).
+  /** Review M2: one Even out (or Clear) at a time, whoever starts it. */
+  const evenOutQueue = useRef(createEvenOutQueue())
+  const evenOutHost = useMemo<EvenOutHost | null>(() => {
+    if (!project?.id) return null
+    const projectId = project.id
+    const getSyncToken = audioSyncTokenFetcherForSession(frontierSession ?? null)
+    const touched = new Set<string>()
+    const written: string[] = []
+    // Review M2: each run builds its own measurer (its own held decode and
+    // failures); runs go one at a time through `evenOutQueue`.
+    const newMeasurer = () => makeTakeMeasurer({
+      fetchBytes: async (att, where, signal) => {
+        const ref = parseFrontierAudioUrl(att.url)
+        const fileId = resolveTakeCellRef.current(where.cellId)?.fileId
+        if (!ref || !fileId) throw new Error("audio fetch: this take has no stored audio")
+        return fetchCellAudio({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, ...(signal ? { signal } : {}) })
+      },
+      decode: async (bytes) => (await import("@/lib/audio/decode-mono")).decodeToMono48k(bytes),
+      decodeWindow: async (bytes, startSec, endSec) => (await import("@/lib/audio/mp3-window")).decodeMp3Window(bytes, startSec, endSec),
+      emit: async (cellId, audioId, reading, durationMs) => {
+        const owner = resolveTakeCellRef.current(cellId)
+        const att = owner?.cell.attachments?.[audioId]
+        if (!owner || !att) return
+        const slot = att.slot ?? (audioId === owner.cell.selectedAudioId ? "recording" : "generatedVoice")
+        const p = emitCellAudioMeasure({
+          projectId, fileId: owner.fileId, cellId, audioId, durationMs, loudness: reading,
+          ...(activeLane ? { targetLang: activeLane } : {}),
+          author: currentUsername,
+        })
+        injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...reading }, p)
+        await p
+      },
+    })
+    return {
+      readTake: (cellId, audioId) => readTake(cellId, audioId)?.att ?? null,
+      applyEven: async (cellId, audioId, target) => {
+        const w = await applyTakeEven(cellId, audioId, target, { flush: false })
+        if (!w) throw new Error("even out: the take is gone")
+        touched.add(w.fileId)
+        written.push(w.eventId)
+      },
+      // Every write out before the action ends: round after round of the
+      // outbox, not one batch of 100 (even-out-flush.ts).
+      flush: async () => {
+        await flushEvenOutWrites(written.splice(0), { getTokenForFile: getTokenForProjectFile })
+        for (const f of touched) notifyAudioAttachmentsChanged(f)
+        touched.clear()
+      },
+      // Refused up front, before any download, below the event's role.
+      allowed: canPerform("cell.audio.even", project.syncRole?.level ?? null),
+      fileId: activeFileId,
+      fileName: activeFileNameRef.current,
+      newMeasurer,
+      // Unused while `newMeasurer` is given; the contract still names one.
+      measure: async () => null,
+      queue: evenOutQueue.current,
+    }
+  }, [project, frontierSession, readTake, applyTakeEven, activeFileId, activeLane, currentUsername, getTokenForProjectFile])
+  const handleEvenOut = useCallback(
+    (takes: readonly TakeRef[], opts?: EvenOutOptions) => (evenOutHost ? evenOutTakes(evenOutHost, takes, opts) : Promise.resolve(null)),
+    [evenOutHost],
+  )
+  const handleClearEvenOut = useCallback(
+    (takes: readonly TakeRef[], opts?: { onWaiting?: () => void }) => (evenOutHost ? clearEvenOut(evenOutHost, takes, opts) : Promise.resolve(null)),
+    [evenOutHost],
+  )
+
   // Round 6 (SUB-38), re-homed 2026-08-07: assign a voice/character from the
   // gutter's picker. The assignment itself never synthesizes; in the Audio
   // view the card then acts on the picked line (AQU-2212). The picker's scope (Oct 23) says how far it reaches: this
@@ -4949,8 +5129,13 @@ export function ProjectWorkspace() {
       const shared = attachmentOutFrom(audioId, att, slot)
       const firstVoters = pieceVoters?.first ?? []
       const secondVoters = pieceVoters?.second ?? []
+      // AQU-2494 (review, Nov 9): …and the take's volume and fades split as
+      // the server splits them: the volume on both, the fade-in on the first
+      // piece, the fade-out on the new one.
+      const levels = levelsAfterCut(att, atMs)
       injectOptimisticAudioTrim(takeFileId, cellId, {
         ...shared,
+        ...levels.first,
         trimEndMs: Math.round(atMs),
         validatorCount: firstVoters.length,
         validators: firstVoters,
@@ -4958,6 +5143,7 @@ export function ProjectWorkspace() {
       }, cutP)
       injectOptimisticAudioAttachment(takeFileId, cellId, {
         ...shared,
+        ...levels.second,
         audioId: newAudioId,
         trimStartMs: Math.round(atMs),
         validatorCount: secondVoters.length,
@@ -7267,7 +7453,12 @@ export function ProjectWorkspace() {
   // example retrieval, none of which must be live mid-batch, so coalescing the
   // rebuild to once the batch pauses removes the storm. Health, progress, and
   // the edit/commit path keep live selectors.
-  const corpusCells = useDebouncedValue(cellSummaries, 600)
+  //
+  // A source, not state (AQU-2655): every consumer is a getter or an effect, so
+  // the debounce firing must not render the workspace. Read it with
+  // `corpusSource.get()` at call time; an open Back-translation tab follows it
+  // through `corpusSource.signal` (EditorTable's `btCorpusSignal`).
+  const corpusSource = useDebouncedSource(cellSummaries, 600)
 
   // BIA forecasting — ghost-text next words and "words that fit here" — from
   // the project's own target text, in a Web Worker (see useForecastCorpus).
@@ -7277,7 +7468,7 @@ export function ProjectWorkspace() {
     projectId: project?.id,
     files: projectFiles,
     activeFileId,
-    activeCells: corpusCells,
+    activeCells: corpusSource,
     getToken: getTokenForFile,
     lane: activeLane,
   })
@@ -8328,6 +8519,7 @@ export function ProjectWorkspace() {
     // `project.terminology` settings key.
     const terminology = laneLocalConcepts
     const alignmentSeeds = project?.alignmentSeeds
+    const corpusCells = corpusSource.get()
     const cached = glosserCacheRef.current
     if (
       cached &&
@@ -8361,13 +8553,14 @@ export function ProjectWorkspace() {
       glosser: g,
     }
     return g
-  }, [corpusCells, backtranslationCache, glossCache, laneLocalConcepts, project?.alignmentSeeds])
+  }, [corpusSource, backtranslationCache, glossCache, laneLocalConcepts, project?.alignmentSeeds])
 
   // Build the interlinear alignment model lazily. It is only used inside an
   // expanded row's BT tab, so constructing it on workspace open just burns heap
   // before the user asks for that surface.
   const getAlignmentModel = useCallback((): AlignmentModel => {
     const alignmentSeeds = project?.alignmentSeeds
+    const corpusCells = corpusSource.get()
     const cached = alignmentModelCacheRef.current
     if (
       cached &&
@@ -8394,7 +8587,7 @@ export function ProjectWorkspace() {
       model: m,
     }
     return m
-  }, [corpusCells, project?.alignmentSeeds])
+  }, [corpusSource, project?.alignmentSeeds])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -8533,7 +8726,7 @@ export function ProjectWorkspace() {
     setBacktranslatingState((prev) => new Set(prev).add(cellId))
     setBacktranslationErrorsState((prev) => { const n = new Map(prev); n.delete(cellId); return n })
     try {
-      const corpusByCellId = new Map(corpusCells.map((c) => [c.id, c]))
+      const corpusByCellId = new Map(corpusSource.get().map((c) => [c.id, c]))
       const examples = selectBtFewShotExamples({
         records: backtranslationCache.values(),
         corpusByCellId,
@@ -8578,7 +8771,7 @@ export function ProjectWorkspace() {
     } finally {
       setBacktranslatingState((prev) => { const n = new Set(prev); n.delete(cellId); return n })
     }
-  }, [isBacktranslationConfigured, project?.completionSettings, activeSourceLanguage, activeLaneTargetLanguage, laneLocalConcepts, frontierSession, persistBt, backtranslationCache, corpusCells, getGlosser, getActiveCell])
+  }, [isBacktranslationConfigured, project?.completionSettings, activeSourceLanguage, activeLaneTargetLanguage, laneLocalConcepts, frontierSession, persistBt, backtranslationCache, corpusSource, getGlosser, getActiveCell])
 
   // The back-translation queue. Two things feed it: a save this browser
   // confirms, when the project back-translates live (`notify`, debounced),
@@ -8662,10 +8855,16 @@ export function ProjectWorkspace() {
   // AQU-1408 §1: committed-head lookup for the gloss resolver. A gloss
   // hydrated from the server carries no `forText`, so the only way to tell
   // whether it still describes the live cell is its pin.
-  const corpusCellsById = useMemo(
-    () => new Map(corpusCells.map((c) => [c.id, c] as const)),
-    [corpusCells],
-  )
+  const corpusCellsByIdRef = useRef<{ from: readonly CellSummary[]; byId: Map<string, CellSummary> } | null>(null)
+  const getCorpusCell = useCallback((cellId: string): CellSummary | undefined => {
+    const corpusCells = corpusSource.get()
+    let cached = corpusCellsByIdRef.current
+    if (!cached || cached.from !== corpusCells) {
+      cached = { from: corpusCells, byId: new Map(corpusCells.map((c) => [c.id, c] as const)) }
+      corpusCellsByIdRef.current = cached
+    }
+    return cached.byId.get(cellId)
+  }, [corpusSource])
 
   /**
    * The statistical gloss the BT tab shows for a cell.
@@ -8690,9 +8889,9 @@ export function ProjectWorkspace() {
       record: glossCache.get(cellId),
       computed,
       visibleTranslated: translatedText,
-      committedTargetEventId: corpusCellsById.get(cellId)?.targetEventId,
+      committedTargetEventId: getCorpusCell(cellId)?.targetEventId,
     })
-  }, [getGlosser, glossCache, corpusCellsById])
+  }, [getGlosser, glossCache, getCorpusCell])
 
   // Add-from-selection: create a concept from a source-side selection in the
   // editor. A rendering in the payload activates the concept immediately;
@@ -9885,6 +10084,11 @@ export function ProjectWorkspace() {
   const [whosWhoOpen, setWhosWhoOpen] = useState<boolean>(() =>
     projectId ? readWhosWhoOpen(projectId) : false,
   )
+  // The document preview: a Word or PowerPoint file drawn as the document it
+  // is, in the same rail. Offered on the editor for a file it can render.
+  const documentPreviewOpen = useDocumentPreviewOpen(projectId)
+  const activeDocumentPreviewKind = centerSurface === "editor" ? documentPreviewKind(activeFile?.type) : null
+  const documentPreviewShown = activeDocumentPreviewKind !== null && documentPreviewOpen
   // AQU-1016: was `useState` here — every scroll step re-rendered this whole
   // shell to feed a value only the parallel-bibles panel reads. It now lives
   // in the shared editor-viewport store (src/hooks/useEditorViewportStore.ts);
@@ -11541,7 +11745,7 @@ export function ProjectWorkspace() {
     }
   }, [currentUsername, getTokenForProjectFile, revalidateCells])
 
-  const [splitDialog, setSplitDialog] = useState<{ line: RecordingLine; mode: SplitMode; info: TranscribeChoiceInfo; keepsLine: boolean } | null>(null)
+  const [splitDialog, setSplitDialog] = useWorkspaceSlot(splitDialogSlot)
   const openSplitIntoLines = useCallback((cellId: string, mode: SplitMode, given?: CellData) => {
     const line = recordingLineFor(cellId, given)
     const cell = given ?? cellWithAudio(cellId)
@@ -11752,11 +11956,7 @@ export function ProjectWorkspace() {
     })
   }
 
-  const [attachChoice, setAttachChoice] = useState<{
-    file: { name: string; sizeBytes: number; durationMs?: number; isVideo: boolean }
-    info: TranscribeChoiceInfo
-    resolve: (mode: "whole" | "transcribe" | null) => void
-  } | null>(null)
+  const [attachChoice, setAttachChoice] = useWorkspaceSlot(attachChoiceSlot)
   askAttachChoiceRef.current = async (file) => {
     // AQU-2426 (review, Nov 9): a browser recording's length is not in its
     // header; measured by decoding, as the attach itself does.
@@ -11881,11 +12081,22 @@ export function ProjectWorkspace() {
   const showFileStats = centerSurface === "editor"
     && (cellAreaState.kind === "ready" || cellAreaState.kind === "ready-empty")
   const getCharacterImportCells = useCallback(() => cellSummaries, [cellSummaries])
-  const getStatusBarHealth = useCallback(() => cellSummaries.map(cell => ({
-    cellId: cell.id,
-    label: cell.cellLabel || cell.id,
-    health: healthMap.get(cell.id) ?? 0,
-  })), [cellSummaries, healthMap])
+  // AQU-2278: the card ranks the lines the footer counts, and names only the
+  // drags it shows, by the app's one rule for a line (lib/cells/line-name.ts).
+  const getStatusBarHealth = useCallback(
+    () => healthCardRows(cellSummaries, healthMap, countStructuralCells),
+    [cellSummaries, healthMap, countStructuralCells],
+  )
+  const healthCardNamer = useMemo(() => createHealthCardNamer(cellStore), [cellStore])
+  const activeFileOrderedBy = activeFile ? fileOrderedBy(activeFile) : undefined
+  const nameStatusBarCells = useCallback(
+    (cellIds: readonly string[]) => readAtVersion(cellStoreVersion, () =>
+      healthCardNamer(cellIds, activeFileOrderedBy, {
+        row: (label) => t("editor.line.rowName", { number: label }),
+        empty: t("editor.line.emptyName"),
+      })),
+    [healthCardNamer, cellStoreVersion, activeFileOrderedBy, t],
+  )
 
   async function handleSearchSelect(result: WorkspaceSearchResult, _query: string) {
     const flash = () => {
@@ -13585,8 +13796,11 @@ export function ProjectWorkspace() {
    */
   const batchValidateSummary = useCallback((choices?: ValidateRunChoices) => {
     const flagged = flaggedCellIds()
+    const inFile = project?.id && activeFileId
+      ? cellSummaries.filter((c) => c.fileId === activeFileId)
+      : []
     return summarizeBatchValidate(
-      project?.id && activeFileId ? cellSummaries.filter((c) => c.fileId === activeFileId) : [],
+      applyChapterScope(inFile, choices?.chapter),
       // AQU-1571: the project's text rules, pinned by a unit test of the builder.
       // AQU-983: the file modal passes which groups this run includes. A call
       // with no choices keeps the selection-toolbar defaults (include both).
@@ -13624,11 +13838,30 @@ export function ProjectWorkspace() {
     return { rows: cellIds.length, lines }
   }, [quoteSplitFileCandidates])
 
+  // AQU-2664: the Even out window's takes and opener, set further down (the
+  // cells that carry the takes are worked out there).
+  const evenOutCellsRef = useRef<CellData[]>([])
+  // The file menu's "Even out loudness…" shows while the file holds takes;
+  // counted further down (where the cells are) and read through this ref; the
+  // file menu lists the count among its inputs, so it updates when it changes.
+  const evenOutTakeCountRef = useRef(0)
+  const handleClearOneTakeRef = useRef<(cellId: string, audioId: string, names: { take: string; line: string; volume: string }) => Promise<ClearResult | null>>(async () => null)
+  const openEvenOutRef = useRef<(trackIds: readonly string[], from?: string) => void>(() => {})
+
+  // AQU-1397: what the Draft window would offer for the open file, counted
+  // over the same cells by its own rule, so the two draft entries never open it
+  // onto "nothing to draft" and never hide while it has lines to draft.
+  const draftable = useMemo(
+    () => activeFileId ? draftableCount(cellSummaries.filter((cell) => cell.fileId === activeFileId)) : 0,
+    [activeFileId, cellSummaries],
+  )
+
   const actionCtx = useMemo(() => ({
     project: project!,
     activeFileId,
     audioOnlyLane: activeLaneDelivers === "audio",
     fileProgress,
+    draftable,
     canExportByOrgPolicy,
     // The registry reads one shape; the two halves are counted apart only
     // because they read different maps (see validatableTakes above).
@@ -13636,7 +13869,9 @@ export function ProjectWorkspace() {
     batchValidateSummary,
     canSplitAtQuotes,
     quoteSplitSummary,
-  }), [project, activeFileId, activeLaneDelivers, fileProgress, canExportByOrgPolicy, audioCounts, validatableTakes, batchValidateSummary, canSplitAtQuotes, quoteSplitSummary])
+    // AQU-2664: read through a ref — the takes are worked out further down.
+    evenOutTakes: () => evenOutTakeCountRef.current,
+  }), [project, activeFileId, activeLaneDelivers, fileProgress, draftable, canExportByOrgPolicy, audioCounts, validatableTakes, batchValidateSummary, canSplitAtQuotes, quoteSplitSummary])
 
   // AQU-481: source import emits `file.create` (+ N `source.cell.create`), and
   // `file.create` sits at PROJECT_LEAD (500) server-side. Read the role from
@@ -13772,10 +14007,16 @@ export function ProjectWorkspace() {
   // untouched AI drafts in a file-wide validation.
   const batchValidateChoicesRef = useRef<ValidateRunChoices>({
     includeReadyCells: true,
+    includeSignedByOthers: true,
     includeUntouchedAiDrafts: false,
     // AQU-2507: a check flag is overruled only on purpose.
     includeFlaggedCells: false,
+    chapter: WHOLE_BOOK,
   })
+  /** AQU-2673: a header run across books hands the loop a summary it already
+   *  built from files the cell store does not hold. Null on the open-file path. */
+  const batchValidateOverrideRef = useRef<BatchValidateSummary | null>(null)
+  const batchBooksHistoryRef = useRef<{ fileId: string | null; fileName: string | null } | null>(null)
   const draftChoicesRef = useRef<DraftRunChoices>({
     includeEmpty: true,
     refreshAiDrafts: false,
@@ -13790,7 +14031,10 @@ export function ProjectWorkspace() {
     // hidden cell never enters the list (`classifyBatchDraft`).
     runCompletions: () => {
       if (!activeFileId || !project) return
-      const cells = getActiveCells().filter((cell) => cell.fileId === activeFileId)
+      const cells = applyChapterScope(
+        getActiveCells().filter((cell) => cell.fileId === activeFileId),
+        draftChoicesRef.current.chapter,
+      )
       const chosen = selectBatchDraft(classifyBatchDraft(cells), {
         ...draftChoicesRef.current,
         batchSize: completionBatchSizeFor(project),
@@ -13800,7 +14044,10 @@ export function ProjectWorkspace() {
     },
     runCompleteAll: () => {
       if (!activeFileId || !project) return
-      const cells = getActiveCells().filter((cell) => cell.fileId === activeFileId)
+      const cells = applyChapterScope(
+        getActiveCells().filter((cell) => cell.fileId === activeFileId),
+        draftChoicesRef.current.chapter,
+      )
       const chosen = selectBatchDraft(classifyBatchDraft(cells), {
         ...draftChoicesRef.current,
         batchSize: completionBatchSizeFor(project),
@@ -13839,7 +14086,10 @@ export function ProjectWorkspace() {
       // chunk this loop writes and flushes at a time — the event pipeline keeps
       // the protection it was given in AQU-586 — and the loop runs over every
       // chunk, reporting progress, before the one closing message.
-      const summary = batchValidateSummary(batchValidateChoicesRef.current)
+      const summary = batchValidateOverrideRef.current ?? batchValidateSummary(batchValidateChoicesRef.current)
+      const history = batchBooksHistoryRef.current
+      batchValidateOverrideRef.current = null
+      batchBooksHistoryRef.current = null
       const projectId = project?.id
       if (summary.validatable.length === 0 || !projectId) {
         reportBatchValidate(summary, "workspace-action")
@@ -13848,16 +14098,14 @@ export function ProjectWorkspace() {
       const chunks = chunksOf(summary.validatable, batchValidateChunk)
       const total = summary.validatable.length
       void (async () => {
-        // A run of more than one chunk takes long enough to need saying so.
-        // `timeout: 0` keeps it up until this run replaces it with its own
-        // closing message; a single-chunk run keeps the old silence-then-toast.
-        const progressToastId = chunks.length > 1
-          ? toast.add({
+        // A run of more than one chunk takes long enough to need saying so,
+        // and a single chunk still says it is working. `timeout: 0` keeps the
+        // toast up until this run replaces it with its own closing message.
+        const progressToastId = toast.add({
             type: "loading",
             title: t("editor.batchValidate.progress", { done: 0, total }),
             timeout: 0,
           })
-          : null
         const closeProgress = () => { if (progressToastId != null) toast.close(progressToastId) }
         try {
           // AQU-1486: ask what the run's repetitions get BEFORE anything is
@@ -13874,8 +14122,8 @@ export function ProjectWorkspace() {
             {
               labelKey: "editor.history.stepValidateMany",
               labelParams: { count: total },
-              fileId: activeFileId,
-              fileName: activeFileNameRef.current,
+              fileId: history?.fileId ?? activeFileId,
+              fileName: history?.fileName ?? activeFileNameRef.current,
             },
             async () => {
               let done = 0
@@ -13993,46 +14241,71 @@ export function ProjectWorkspace() {
       if (targets.length === 0) return
       const projectId = project.id
       void (async () => {
-        // AQU-1767 phase 2: the whole run is ONE history step.
-        await withGroup(
-          {
-            labelKey: "editor.history.stepValidateAudioMany",
-            labelParams: { count: targets.length },
-            fileId: activeFileId,
-            fileName: activeFileNameRef.current,
-          },
-          async () => {
-            for (const target of targets) {
-              await emitCellAudioValidate({
-                projectId,
-                fileId: target.fileId,
-                cellId: target.cellId,
-                audioId: target.audioId,
-                ...(activeLane ? { targetLang: activeLane } : {}),
-                author: currentUsername,
-                surface: "batch", // AQU-1572
-              })
-              recordStep({
-                kind: "vote.audio",
-                data: { cellId: target.cellId, audioId: target.audioId, voted: true },
-                labelKey: "editor.history.stepValidateAudio",
-                fileId: activeFileId,
-              })
-            }
-          },
-          { alwaysGroup: true, owns: { cells: targets.map((target) => target.cellId), kinds: ["vote.audio"] } },
-        )
-        await refreshOutboxPending()
-        // EVERY file the run touched, not just the open one. On a file with an
-        // audio-cue sibling the takes live on the heard lines, so poking only
-        // `activeFileId` left the file that actually changed stale — the same
-        // shape runTranscribeAll already guards against. The flush lives in
-        // the shared commit so every audio-validation path orders it the same
-        // way (AQU-490, 2026-09-22).
-        await commitAudioValidation(
-          targets.map((target) => target.fileId),
-          { getTokenForFile: getTokenForProjectFile },
-        )
+        const total = targets.length
+        const progressToastId = toast.add({
+          type: "loading",
+          title: t("editor.batchValidate.audioProgress", { done: 0, total }),
+          timeout: 0,
+        })
+        try {
+          // AQU-1767 phase 2: the whole run is ONE history step.
+          await withGroup(
+            {
+              labelKey: "editor.history.stepValidateAudioMany",
+              labelParams: { count: targets.length },
+              fileId: activeFileId,
+              fileName: activeFileNameRef.current,
+            },
+            async () => {
+              let done = 0
+              for (const target of targets) {
+                await emitCellAudioValidate({
+                  projectId,
+                  fileId: target.fileId,
+                  cellId: target.cellId,
+                  audioId: target.audioId,
+                  ...(activeLane ? { targetLang: activeLane } : {}),
+                  author: currentUsername,
+                  surface: "batch", // AQU-1572
+                })
+                recordStep({
+                  kind: "vote.audio",
+                  data: { cellId: target.cellId, audioId: target.audioId, voted: true },
+                  labelKey: "editor.history.stepValidateAudio",
+                  fileId: activeFileId,
+                })
+                done += 1
+                toast.update(progressToastId, {
+                  type: "loading",
+                  title: t("editor.batchValidate.audioProgress", { done, total }),
+                })
+              }
+            },
+            { alwaysGroup: true, owns: { cells: targets.map((target) => target.cellId), kinds: ["vote.audio"] } },
+          )
+          await refreshOutboxPending()
+          // EVERY file the run touched, not just the open one. On a file with an
+          // audio-cue sibling the takes live on the heard lines, so poking only
+          // `activeFileId` left the file that actually changed stale — the same
+          // shape runTranscribeAll already guards against. The flush lives in
+          // the shared commit so every audio-validation path orders it the same
+          // way (AQU-490, 2026-09-22).
+          await commitAudioValidation(
+            targets.map((target) => target.fileId),
+            { getTokenForFile: getTokenForProjectFile },
+          )
+          toast.update(progressToastId, {
+            type: "success",
+            title: t("editor.batchValidate.audioDone", { count: total }),
+            timeout: 5000,
+          })
+        } catch {
+          toast.update(progressToastId, {
+            type: "error",
+            title: t("editor.batchValidate.failedTitle"),
+            timeout: 8000,
+          })
+        }
       })()
     },
     runTranscribeAll: () => {
@@ -14049,10 +14322,10 @@ export function ProjectWorkspace() {
       // number offered and the work done cannot disagree.
       const cells =
         audioCueCells ?? mergeCellsWithAudio(getActiveCells(), workspaceAudioByCellId)
-      // Same lazy toast as the post-import run: created on the first progress
-      // call, so a run with nothing to transcribe never leaves a spinner
-      // hanging. AQU-2375: kept so a reload doesn't end it, and its last word
-      // counts the rows that failed, with a Retry for them.
+      // AQU-2375: kept so a reload doesn't end it, and its last word counts
+      // the rows that failed, with a Retry for them. AQU-2673: the batch's
+      // own toast (AudioBulkProgressBanner) is the live count and the cancel
+      // control; this run adds only its closing line.
       void runTranscriptionReported({
         cells,
         kind: "all",
@@ -14129,6 +14402,7 @@ export function ProjectWorkspace() {
     // AQU-1759: every line the confirmation counted, through the row action's
     // own path — one read, one optimistic apply, one batch.
     runSplitAtQuotes: () => { void handleSplitAtQuotes(quoteSplitFileCandidates().cellIds) },
+    openEvenOut: () => openEvenOutRef.current([]),
     navigate,
   }), [handleSplitAtQuotes, quoteSplitFileCandidates, activeFileId, completeBatch, getActiveCells, cellSummaries, project, audioProject, frontierSession, currentUsername, activeLane, navigate, openImportFlow, openExportFlow, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, revalidateCells, workspaceAudioByCellId, audioValidationByCellId, audioCueCells, myScopes, t, reportBatchValidate, batchValidateSummary, batchValidateChunk, tts.settings, tts.laneSettings, activeSourceLanguage, activeLaneTargetLanguage, runTranscriptionReported, activeFile])
 
@@ -14141,7 +14415,329 @@ export function ProjectWorkspace() {
     if (pendingActionConfirm?.id !== "change-voice-all") return null
     return planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)
   }, [pendingActionConfirm, audioCueCells, batchAudioCells, tts.laneSettings])
-  const [batchFileModal, setBatchFileModal] = useState<BatchFileModalRequest | null>(null)
+  const [batchFileModal, setBatchFileModal] = useState<(BatchFileModalRequest & { chapterKey: string | null }) | null>(null)
+  // The chapter the table is showing, including the text view. A scroll writes
+  // the ref and does not re-render the workspace. The file id rides along so
+  // a chapter from the previous file cannot open the next book's dialog.
+  // The timeline's own pick stays on chosenScopeKey.
+  const viewChapterKeyRef = useRef<{ fileId: string | null; key: string | null }>({ fileId: null, key: null })
+  const booksDialogRef = useRef<BatchBooksDialogHandle>(null)
+  const openBatchFileModal = useCallback((request: BatchFileModalRequest) => {
+    const seen = viewChapterKeyRef.current
+    setBatchFileModal({
+      ...request,
+      chapterKey: seen.fileId === activeFileId ? seen.key : null,
+    })
+  }, [activeFileId])
+  const openFileChapters = useMemo(
+    () => listChapterLabels(activeFileId ? cellSummaries.filter((cell) => cell.fileId === activeFileId) : []),
+    [cellSummaries, activeFileId],
+  )
+  const batchBooks = useMemo(() => listBatchBooks(project?.files ?? []), [project?.files])
+  const runAcrossBooks = useCallback((request: BatchBooksRequest, choices: BatchBooksChoices) => {
+    if (!project) return
+    const names = new Map(batchBooks.map((book) => [book.id, book.name]))
+    void (async () => {
+      let readingId: ReturnType<typeof toast.add> | null = null
+      try {
+        // An unvalidate still in the outbox still looks like this person's
+        // signature, so the run would skip the cell. Wait, then read.
+        const outcome = await holdBatchForSync({
+          flushNow: outboxFlushNow,
+          onWaiting: () => {
+            readingId = toast.add({
+              type: "loading",
+              title: t("editor.batch.waitingForSync"),
+              timeout: 0,
+            })
+          },
+        })
+        if (outcome === "timeout") {
+          showBatchSyncTimeoutToast(
+            t(request === "validate" ? "editor.batch.syncTimedOutValidate" : "editor.batch.syncTimedOutDraft"),
+            readingId,
+          )
+          return
+        }
+        const firstName = names.get(choices.fileIds[0] ?? "") ?? ""
+        if (readingId) {
+          toast.update(readingId, {
+            type: "loading",
+            title: t("editor.batchBooks.reading", { name: firstName }),
+          })
+        } else {
+          readingId = toast.add({
+            type: "loading",
+            title: t("editor.batchBooks.reading", { name: firstName }),
+            timeout: 0,
+          })
+        }
+        const byFile = new Map<string, Awaited<ReturnType<typeof loadBookCells>>>()
+        // Unresolved checks are collected per book after the dialog has closed,
+        // while this loading toast is still up. The open book already has its
+        // flags. With the box on, no book is checked.
+        const leaveFlaggedOut = request === "validate" && !choices.includeFlaggedCells
+        const flagged = leaveFlaggedOut ? new Set<string>() : null
+        for (const fileId of choices.fileIds) {
+          toast.update(readingId, {
+            type: "loading",
+            title: t("editor.batchBooks.reading", { name: names.get(fileId) ?? "" }),
+          })
+          let cells
+          // After a wait the open book's store can still show the signature
+          // that just synced away, until the next render. Read the server.
+          if (fileId === activeFileId && outcome !== "synced") {
+            cells = getActiveCells().filter((cell) => cell.fileId === fileId)
+            if (flagged) {
+              for (const id of flaggedCellIds()) flagged.add(id)
+            }
+          } else {
+            const mint = await getTokenForProjectFile(project.id, fileId)
+            if (!mint.token) throw new Error(names.get(fileId) ?? fileId)
+            cells = await loadBookCells({
+              projectId: project.id,
+              fileId,
+              jwt: mint.token,
+              lane: activeLane,
+              username: currentUsername,
+              requiredValidations: validationCount,
+            })
+            if (flagged) {
+              const found = await openFlagsInBook({
+                cells,
+                username: currentUsername,
+                myScopes,
+                activeLane,
+                allowSelfValidation: project.allowSelfValidation,
+                includeReadyCells: choices.includeReadyCells,
+                includeSignedByOthers: choices.includeSignedByOthers,
+                validationCount,
+                includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
+                projectRules: rules,
+                rulesForCell: libraryLint.rulesForCell,
+                libraryMayLint: libraryLint.signature !== "",
+              })
+              for (const id of found) flagged.add(id)
+            }
+          }
+          byFile.set(fileId, cells)
+        }
+        if (readingId) toast.close(readingId)
+        if (request === "draft") {
+          for (const cells of byFile.values()) {
+            const chosen = selectBatchDraft(classifyBatchDraft(cells), {
+              includeEmpty: choices.includeEmpty,
+              refreshAiDrafts: choices.refreshAiDrafts,
+              scope: "all",
+              batchSize: completionBatchSizeFor(project),
+              chapter: WHOLE_BOOK,
+            })
+            if (chosen.length > 0) await completeBatch(chosen)
+          }
+          return
+        }
+        const summary = summarizeBatchValidate(
+          [...byFile.values()].flat().map((cell) => ({
+            id: cell.id,
+            fileId: cell.fileId,
+            translated: cell.translated,
+            targetEventId: cell.targetEventId,
+            aiDrafted: cell.aiDrafted,
+            activeValidators: cell.activeValidators,
+            lastEditor: cell.lastEditor,
+            group: cell.group,
+          })),
+          {
+            ...workspaceBatchValidateOptions({
+              project,
+              activeFileId: choices.fileIds[0] ?? activeFileId,
+              username: currentUsername,
+              myScopes,
+              activeLane,
+            }),
+            hasTarget: true,
+            ...(flagged
+              ? { hasOpenFlags: (cellId: string) => flagged.has(cellId) }
+              : {}),
+            includeReadyCells: choices.includeReadyCells,
+            includeSignedByOthers: choices.includeSignedByOthers,
+            includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
+            includeFlaggedCells: choices.includeFlaggedCells,
+          },
+        )
+        batchValidateChoicesRef.current = {
+          includeReadyCells: choices.includeReadyCells,
+          includeSignedByOthers: choices.includeSignedByOthers,
+          includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
+          includeFlaggedCells: choices.includeFlaggedCells,
+          chapter: WHOLE_BOOK,
+        }
+        batchValidateOverrideRef.current = summary
+        const firstId = choices.fileIds[0] ?? null
+        batchBooksHistoryRef.current = choices.fileIds.length > 1
+          ? { fileId: firstId, fileName: t("editor.batchBooks.historyName", { count: choices.fileIds.length }) }
+          : { fileId: firstId, fileName: names.get(firstId ?? "") ?? null }
+        workspaceActions.find((action) => action.id === "batch-validate")?.run(actionCtx, actionArgs)
+      } catch (err) {
+        if (readingId) toast.close(readingId)
+        const name = err instanceof Error ? err.message : ""
+        toast.add({
+          type: "error",
+          title: t("editor.batchBooks.loadFailed", { name: name || (names.get(choices.fileIds[0] ?? "") ?? "") }),
+        })
+      }
+    })()
+  }, [project, batchBooks, activeFileId, getActiveCells, getTokenForProjectFile, activeLane, currentUsername, validationCount, completeBatch, myScopes, flaggedCellIds, rules, libraryLint, actionCtx, actionArgs, outboxFlushNow, t])
+  /**
+   * Batch validate text and Draft AI text. Same wait as the book runs: the
+   * confirm button has been pressed, and a pending edit must land before the
+   * cells are classified.
+   */
+  const runFileBatchAfterSync = useCallback((
+    request: "validate" | "draft",
+    choices: ValidateRunChoices | DraftRunChoices,
+  ) => {
+    if (!project || !activeFileId) return
+    const fileName = project.files.find((file) => file.id === activeFileId)?.name ?? ""
+    void (async () => {
+      let waitingId: ReturnType<typeof toast.add> | null = null
+      try {
+        const outcome = await holdBatchForSync({
+          flushNow: outboxFlushNow,
+          onWaiting: () => {
+            waitingId = toast.add({
+              type: "loading",
+              title: t("editor.batch.waitingForSync"),
+              timeout: 0,
+            })
+          },
+        })
+        if (outcome === "timeout") {
+          showBatchSyncTimeoutToast(
+            t(request === "validate" ? "editor.batch.syncTimedOutValidate" : "editor.batch.syncTimedOutDraft"),
+            waitingId,
+          )
+          return
+        }
+        if (waitingId) toast.close(waitingId)
+        waitingId = null
+        if (outcome === "idle") {
+          if (request === "validate") {
+            batchValidateChoicesRef.current = choices as ValidateRunChoices
+            workspaceActions.find((action) => action.id === "batch-validate")?.run(actionCtx, actionArgs)
+          } else {
+            const draft = choices as DraftRunChoices
+            draftChoicesRef.current = draft
+            const id = draft.scope === "next" ? "run-completions" : "complete-all"
+            workspaceActions.find((action) => action.id === id)?.run(actionCtx, actionArgs)
+          }
+          return
+        }
+        const mint = await getTokenForProjectFile(project.id, activeFileId)
+        if (!mint.token) throw new Error(fileName)
+        const cells = await loadBookCells({
+          projectId: project.id,
+          fileId: activeFileId,
+          jwt: mint.token,
+          lane: activeLane,
+          username: currentUsername,
+          requiredValidations: validationCount,
+        })
+        if (request === "draft") {
+          const draft = choices as DraftRunChoices
+          const chosen = selectBatchDraft(
+            classifyBatchDraft(applyChapterScope(cells, draft.chapter)),
+            {
+              includeEmpty: draft.includeEmpty,
+              refreshAiDrafts: draft.refreshAiDrafts,
+              scope: draft.scope,
+              batchSize: completionBatchSizeFor(project),
+            },
+          )
+          if (chosen.length > 0) await completeBatch(chosen)
+          return
+        }
+        const validate = choices as ValidateRunChoices
+        const scoped = applyChapterScope(cells, validate.chapter)
+        const flagged = validate.includeFlaggedCells
+          ? null
+          : await openFlagsInBook({
+            cells: scoped,
+            username: currentUsername,
+            myScopes,
+            activeLane,
+            allowSelfValidation: project.allowSelfValidation,
+            includeReadyCells: validate.includeReadyCells,
+            includeSignedByOthers: validate.includeSignedByOthers,
+            validationCount,
+            includeUntouchedAiDrafts: validate.includeUntouchedAiDrafts,
+            projectRules: rules,
+            rulesForCell: libraryLint.rulesForCell,
+            libraryMayLint: libraryLint.signature !== "",
+          })
+        batchValidateChoicesRef.current = validate
+        batchValidateOverrideRef.current = summarizeBatchValidate(
+          scoped.map((cell) => ({
+            id: cell.id,
+            fileId: cell.fileId,
+            translated: cell.translated,
+            targetEventId: cell.targetEventId,
+            aiDrafted: cell.aiDrafted,
+            activeValidators: cell.activeValidators,
+            lastEditor: cell.lastEditor,
+            group: cell.group,
+          })),
+          {
+            ...workspaceBatchValidateOptions({
+              project,
+              activeFileId,
+              username: currentUsername,
+              myScopes,
+              activeLane,
+            }),
+            hasTarget: true,
+            ...(flagged ? { hasOpenFlags: (cellId: string) => flagged.has(cellId) } : {}),
+            includeReadyCells: validate.includeReadyCells,
+            includeSignedByOthers: validate.includeSignedByOthers,
+            includeUntouchedAiDrafts: validate.includeUntouchedAiDrafts,
+            includeFlaggedCells: validate.includeFlaggedCells,
+          },
+        )
+        workspaceActions.find((action) => action.id === "batch-validate")?.run(actionCtx, actionArgs)
+      } catch (err) {
+        if (waitingId) toast.close(waitingId)
+        const name = err instanceof Error && err.message ? err.message : fileName
+        toast.add({
+          type: "error",
+          title: t("editor.batchBooks.loadFailed", { name }),
+        })
+      }
+    })()
+  }, [project, activeFileId, outboxFlushNow, getTokenForProjectFile, activeLane, currentUsername, validationCount, completeBatch, myScopes, rules, libraryLint, actionCtx, actionArgs, t])
+  const booksMenuItems = useMemo((): OverflowMenuItem[] => {
+    if (!project || batchBooks.length < 2 || activeLaneDelivers === "audio") return []
+    const level = project.syncRole?.level ?? null
+    const items: OverflowMenuItem[] = [
+      { id: "books-section", type: "label", label: t("editor.batchBooks.section") },
+    ]
+    if (canPerform("cell.validate", level)) {
+      items.push({
+        id: "validate-books",
+        label: t("editor.batchBooks.menuValidate"),
+        icon: CheckSquare,
+        onClick: () => booksDialogRef.current?.open("validate"),
+      })
+    }
+    if (canPerform("target.cell.commit", level)) {
+      items.push({
+        id: "draft-books",
+        label: t("editor.batchBooks.menuDraft"),
+        icon: Sparkles,
+        onClick: () => booksDialogRef.current?.open("draft"),
+      })
+    }
+    return items.length > 1 ? items : []
+  }, [project, batchBooks.length, activeLaneDelivers, t])
   /**
    * AQU-2507: the open-check-flag predicate the batch modal renders its
    * "Also validate N cells with open check flags" box from — the SAME question
@@ -14153,16 +14749,32 @@ export function ProjectWorkspace() {
     const flagged = flaggedCellIds()
     return (cellId: string) => flagged.has(cellId)
   }, [batchFileModal, flaggedCellIds])
+  // The verse list under "unresolved checks" names the first open check on
+  // each cell. Built only while the dialog is open.
+  const batchModalFlagIssue = useMemo(() => {
+    if (!batchFileModal) return undefined
+    const ruleById = new Map(rules.map((rule) => [rule.id, rule]))
+    const issues = new Map<string, string>()
+    for (const cell of readAtVersion(cellStoreVersion, getActiveCells)) {
+      if (activeFileId && cell.fileId !== activeFileId) continue
+      const found = infractions.get(cell.id)
+      if (!found || found.length === 0) continue
+      const active = partitionInfractions(found, cell.waivers).active
+      const line = summarizeCellIssues(active.slice(0, 1), ruleById, t)[0]
+      if (line) issues.set(cell.id, formatCellIssueLine(line))
+    }
+    return (cellId: string) => issues.get(cellId)
+  }, [batchFileModal, rules, cellStoreVersion, getActiveCells, activeFileId, infractions, t])
   const handleWorkspaceAction = useCallback((action: WorkspaceAction) => {
     if (action.comingSoon) return
     // AQU-983: drafting and text validation open the file modal. The plain
     // confirm dialog stays for the actions that only need a yes.
     if (action.opensFileModal === "validate") {
-      setBatchFileModal({ kind: "validate" })
+      openBatchFileModal({ kind: "validate" })
       return
     }
     if (action.opensFileModal === "draft-next" || action.opensFileModal === "draft-all") {
-      setBatchFileModal({
+      openBatchFileModal({
         kind: "draft",
         scope: action.opensFileModal === "draft-next" ? "next" : "all",
       })
@@ -14173,7 +14785,7 @@ export function ProjectWorkspace() {
     } else {
       action.run(actionCtx, actionArgs)
     }
-  }, [actionCtx, actionArgs])
+  }, [actionCtx, actionArgs, openBatchFileModal])
 
   const timelineEditorVisible =
     cellAreaState.kind === "ready" &&
@@ -14606,12 +15218,11 @@ export function ProjectWorkspace() {
         if (!opts?.quiet) toast.add({ type: "info", title: t("editor.timeline.regenerateNoText") })
         return false
       }
-      if (!opts?.quiet) toast.add({ type: "info", title: t("editor.timeline.regenerateStarted") })
       // AQU-2212: a pick reads in the voice picked, before the cast settings
       // catch up; otherwise the line's own cast voice. Named while it runs.
       const voiceName = (opts?.voiceId ? findVoice(tts.laneSettings, opts.voiceId)?.name : undefined)
         ?? resolveCastVoice(tts.laneSettings, owner.cell, owner.cell.ttsSettings?.voiceId).name
-      const ok = await whileVoicingAs(cellId, voiceName, () => regenerateVoiceTake({
+      const work = whileVoicingAs(cellId, voiceName, () => regenerateVoiceTake({
         // AQU-2511: the lane's own voices and cast — the same view `voiceName`
         // above is read from, so the take comes back in the voice just named.
         project: audioProject ?? project,
@@ -14627,12 +15238,20 @@ export function ProjectWorkspace() {
         ...(opts?.voiceId ? { voiceId: opts.voiceId } : {}),
         ...(opts?.delivery ? { lineDelivery: opts.delivery } : {}),
       }).catch(() => false))
-      if (!opts?.quiet) {
-        toast.add(ok
-          ? { type: "success", title: t("editor.timeline.regenerateDone") }
-          : { type: "error", title: t("editor.timeline.regenerateFailed") })
-      }
-      return ok
+      // Make speech reports its own progress. A single line keeps one toast:
+      // "Generating…" becomes the result, including when generation fails.
+      if (opts?.quiet) return work
+      return toast.promise(
+        work.then((ok) => {
+          if (!ok) throw new Error("regenerate-failed")
+          return true
+        }),
+        {
+          loading: { title: t("editor.timeline.regenerateStarted") },
+          success: { title: t("editor.timeline.regenerateDone") },
+          error: { title: t("editor.timeline.regenerateFailed") },
+        },
+      ).then(() => true, () => false)
     },
     [project, audioProject, frontierSession, audioCueCells, resolveCueReadAloud, timelineAudioByCellId, currentUsername, activeLane, tts.laneSettings, t],
   )
@@ -14836,7 +15455,8 @@ export function ProjectWorkspace() {
     drawerRuleId !== null ||
     recordingCellId !== null ||
     exportOpen ||
-    checkOpen
+    checkOpen ||
+    documentPreviewShown
   const legacyCells = useMemo(
     () => legacyCellsNeeded ? readAtVersion(cellStoreVersion, getActiveCells) : EMPTY_CELL_DATA,
     [cellStoreVersion, getActiveCells, legacyCellsNeeded],
@@ -14905,10 +15525,16 @@ export function ProjectWorkspace() {
       },
       lineName,
       trackVars: (fileId, slot) => takeTrackVars({ files: project.files, fileId, slot }),
+      takeIsLayer: (fileId, slot) => takeTrackIsLayer({ files: project.files, fileId, slot }),
       voteState: timelineVoteState,
       vote: handleVoteTimelineTake,
       trim: handleTrimTarget,
       setLevel: handleGainTarget,
+      evenOut: handleEvenOut,
+      clearEvenOut: handleClearEvenOut,
+      // AQU-2664 (board 73D): the Station's Clear, with its toast. Through a
+      // ref: the toast helper is set up further down.
+      clearEvenOutTake: (cellId, audioId, names) => handleClearOneTakeRef.current(cellId, audioId, names),
       removeNoise: async (cellId, audioId) => {
         const cur = readTake(cellId, audioId)
         if (!cur || !frontierSession) return null
@@ -14999,7 +15625,7 @@ export function ProjectWorkspace() {
         return out
       },
     }
-  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells])
+  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, handleEvenOut, handleClearEvenOut, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells])
   // AQU-2327 (Q1): open a take in the Station from the timeline's take menu,
   // and — while the Station's tab shows — follow the take you click.
   const handleEditInStation = useCallback((cellId: string, audioId: string) => {
@@ -15019,8 +15645,20 @@ export function ProjectWorkspace() {
    * change the take into another voice. Run quietly — the panel shows each
    * line's progress itself.
    */
-  const makeSpeechActions = useMemo<MakeSpeechActions>(() => ({
+  // Read after an await, so through refs: the closure's copies are a render old.
+  const completionErrorsRef = useRef(errors)
+  completionErrorsRef.current = errors
+  const translateReadyRef = useRef(false)
+  translateReadyRef.current = isConfigured && isCompletionAvailable
+  /** Save a line's text as the person typed it (the Make speech review). Set below, once the commit path exists. */
+  const saveLineTextRef = useRef<((cellId: string, text: string) => Promise<void>) | null>(null)
+  const makeSpeechActions = useMemo<MakeSpeechActions & MakeSpeechTextActions>(() => ({
     hasText: (cellId) => Boolean(resolveTakeCellRef.current(cellId)?.cell.translated?.trim()),
+    textOf: (cellId) => resolveTakeCellRef.current(cellId)?.cell.translated?.trim() ?? "",
+    saveText: async (cellId, text) => {
+      if (!saveLineTextRef.current) throw new Error(t("audio.makeSpeech.saveUnavailable"))
+      await saveLineTextRef.current(cellId, text)
+    },
     translate: async (cellId) => {
       const owner = resolveTakeCellRef.current(cellId)
       return owner ? Boolean(await handleCompleteSingle(owner.cell)) : false
@@ -15033,9 +15671,33 @@ export function ProjectWorkspace() {
       }),
     revoice: async (cellId, characterVoiceId) => {
       const voice = findVoice(tts.laneSettings, characterVoiceId)
-      return voice ? handleChangeTimelineVoice(cellId, { voice, quiet: true }) : false
+      if (!voice) throw new Error(t("audio.makeSpeech.cloneVoiceGone"))
+      // The take just spoken reaches the line on the next read of its takes,
+      // not at once: wait for it, or the clone finds no take (or the old one).
+      const deadline = Date.now() + 15_000
+      for (;;) {
+        const cell = resolveTakeCellRef.current(cellId)?.cell
+        const take = cell ? changeVoiceSourceTake(cell) : null
+        if (take && take.attachment.voiceId !== characterVoiceId) break
+        if (Date.now() > deadline) throw new Error(t("audio.makeSpeech.cloneNoTake"))
+        await new Promise((r) => setTimeout(r, 250))
+      }
+      const cell = resolveTakeCellRef.current(cellId)?.cell
+      const blocker = cell ? changeVoiceBlocker(cell, voice) : "no-take"
+      if (blocker === "not-trained") throw new Error(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
+      if (blocker === "no-take") throw new Error(t("audio.makeSpeech.cloneNoTake"))
+      return handleChangeTimelineVoice(cellId, { voice, quiet: true })
     },
-  }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings])
+    failureReason: (cellId, step) => {
+      if (step === "translate") {
+        return completionErrorsRef.current.get(cellId)
+          ?? (translateReadyRef.current ? undefined : t("audio.makeSpeech.translateUnavailable"))
+      }
+      // Speaking and cloning both write their failure to the line's voice status.
+      const status = getTtsStatus(ttsStatusKey(cellId))
+      return status.kind === "error" && status.message ? status.message : undefined
+    },
+  }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings, t])
   const loadInspectedTake = useCallback(async (att: CodexCellAttachment): Promise<Blob> => {
     const ref = parseFrontierAudioUrl(att.url)
     if (!project || !inspectedTake || !ref || !frontierSession) throw new Error("audio fetch: this clip has no stored audio")
@@ -15051,28 +15713,33 @@ export function ProjectWorkspace() {
     const owner = resolveTakeCellRef.current(inspectedTake.cellId)
     const story = owner ? takeStory(owner.cell, inspectedTake.audioId, tts.laneSettings) : null
     if (!story) return
-    toast.add({ type: "info", title: t("editor.timeline.regenerateStarted") })
-    void runMakeSpeech(
-      [inspectedTake.cellId],
-      { translate: false, reviewTranslation: false, readerVoiceId: story.reader?.id ?? null, characterVoiceId: story.character?.id ?? null },
-      makeSpeechActions,
-      () => {},
-    ).then((result) => {
-      const ok = result.get(inspectedTake.cellId)?.kind === "done"
-      toast.add(ok
-        ? { type: "success", title: t("editor.timeline.regenerateDone") }
-        : { type: "error", title: t("editor.timeline.regenerateFailed") })
-      if (!ok) return
+    const cellId = inspectedTake.cellId
+    void toast.promise(
+      runMakeSpeech(
+        [cellId],
+        { readerVoiceId: story.reader?.id ?? null, clone: story.character != null, characterVoiceId: story.character?.id ?? null },
+        makeSpeechActions,
+        () => {},
+      ).then((result) => {
+        if (result.get(cellId)?.kind !== "done") throw new Error("regenerate-failed")
+        return result
+      }),
+      {
+        loading: { title: t("editor.timeline.regenerateStarted") },
+        success: { title: t("editor.timeline.regenerateDone") },
+        error: { title: t("editor.timeline.regenerateFailed") },
+      },
+    ).then(() => {
       // Follow the line to the take that plays now, so the panel shows the new one.
-      const next = resolveTakeCellRef.current(inspectedTake.cellId)
+      const next = resolveTakeCellRef.current(cellId)
       const audioId = next ? lineTake(next.cell).audioId : undefined
-      if (audioId) setInspectedTake((cur) => (cur?.cellId === inspectedTake.cellId ? { ...cur, audioId } : cur))
-    })
+      if (audioId) setInspectedTake((cur) => (cur?.cellId === cellId ? { ...cur, audioId } : cur))
+    }, () => {})
   }, [inspectedTake, tts.laneSettings, makeSpeechActions, t])
 
   /**
    * AQU-2577: the lines picked for Make speech on the timeline. A click on a
-   * line's ghost clip picks it and brings the Voices rail forward on the Make
+   * line's sparkle picks it and brings the Voices rail forward on the Make
    * speech panel; with Shift, Ctrl or ⌘ it is added to, or taken out of, the
    * lines already picked. Picking generates nothing: the panel's button does.
    */
@@ -15086,7 +15753,7 @@ export function ProjectWorkspace() {
     setDockTab("voices")
   }, [setDockTab])
   const clearPickedGhosts = useCallback(() => setPickedGhostIds([]), [])
-  /** The lines whose speech is being made right now: their ghosts show a spinner. */
+  /** The lines whose speech is being made right now: their sparkles show a spinner. */
   const [makingSpeechCellIds, setMakingSpeechCellIds] = useState<ReadonlySet<string>>(() => new Set())
   const handleMakeSpeechLineState = useCallback((cellId: string, state: MakeSpeechLineState) => {
     const running = state.kind === "running"
@@ -15125,6 +15792,7 @@ export function ProjectWorkspace() {
       .map((c) => ({
         cellId: c.id,
         label: (c.translated?.trim() || c.original?.trim() || c.id).slice(0, 80),
+        source: effectiveSourceText(c).trim(),
         hasText: Boolean(c.translated?.trim()),
         hasSpeech: lineTake(c).audioId != null,
         voiceId: resolveCastVoice(tts.laneSettings, c, c.ttsSettings?.voiceId).id,
@@ -15135,7 +15803,8 @@ export function ProjectWorkspace() {
     () => (lens === "audio" && activeLaneDelivers !== "audio"
       ? {
           lines: makeSpeechLines,
-          selectedCellId: timelineSelectedCellId,
+          // The sidebar prefers the timeline's whole selection (timeline-selection.ts).
+          selectedCellIds: timelineSelectedCellId ? [timelineSelectedCellId] : [],
           actions: makeSpeechActions,
           picked: pickedGhostIds,
           onClearPicked: clearPickedGhosts,
@@ -15341,7 +16010,7 @@ export function ProjectWorkspace() {
   // AQU-1759: the row menu's split gate, for the file-wide action — rows may
   // be added here, source text may be edited, and the file has no clock.
   canSplitAtQuotesRef.current = canEditLines
-    && canPerform("source.cell.commit", project?.syncRole?.level ?? null)
+    && mayEditSourceText(project)
     && placement === "anywhere"
 
   const videoDurationForTable = useVideoDurationSec(activeFile?.coreMediaUrl ?? null)
@@ -15649,10 +16318,11 @@ export function ProjectWorkspace() {
   } | null>(null)
   // A recolour, painted before the emit. `refresh()` is a full project GET;
   // without this the row keeps its old hue until that lands.
-  const [pendingTrackColors, setPendingTrackColors] = useState<{
-    fileId: string
-    colors: Map<string, string | null>
-  } | null>(null)
+  // AQU-2664: and a track volume, drawn before the read shows it (as a colour
+  // is), so the fader doesn't spring back while the write travels. One overlay
+  // holds both (PendingTrackPaint).
+  const [pendingTrackPaint, setPendingTrackPaint] = useState<PendingTrackPaint | null>(null)
+  const trackVolumeWriteId = useRef(0)
   /** Saves the "Move to" moves still queued (`saveQueuedTrackMoves`, below).
    *  A drag's write calls it first, so the outbox holds writes in the order
    *  they were made and a held move can never land over a later drag. */
@@ -15673,11 +16343,114 @@ export function ProjectWorkspace() {
     if (pendingTrackScopes && pendingTrackScopes.fileId === activeFile?.id) {
       tracks = applyPendingScopes(tracks, pendingTrackScopes.places)
     }
-    if (pendingTrackColors && pendingTrackColors.fileId === activeFile?.id) {
-      tracks = applyPendingColors(tracks, pendingTrackColors.colors)
+    if (pendingTrackPaint && pendingTrackPaint.fileId === activeFile?.id) {
+      if (pendingTrackPaint.colors) tracks = applyPendingColors(tracks, pendingTrackPaint.colors)
+      if (pendingTrackPaint.volumes) tracks = applyPendingVolumes(tracks, pendingTrackPaint.volumes)
     }
     return tracks
-  }, [serverTimelineTracks, pendingNewTracks, pendingTrackOrders, pendingTrackScopes, pendingTrackColors, activeFile?.id])
+  }, [serverTimelineTracks, pendingNewTracks, pendingTrackOrders, pendingTrackScopes, pendingTrackPaint, activeFile?.id])
+  // AQU-2664 (board 74): each track's volume is the mixer's track stage, so the
+  // timeline plays at what the faders say (and every export applies the same).
+  useEffect(() => {
+    applyTrackVolumes(timelineTracks)
+  }, [timelineTracks])
+  useEffect(() => {
+    if (!pendingTrackPaint?.volumes || pendingTrackPaint.fileId !== activeFileId) return
+    const settled = settledPendingVolumes(pendingTrackPaint.volumes, serverTimelineTracks)
+    if (settled.length === 0) return
+    setPendingTrackPaint((current) => {
+      if (!current?.volumes || current.fileId !== activeFileId) return current
+      const next = new Map(current.volumes)
+      for (const id of settled) next.delete(id)
+      return trackPaintOf(current.fileId, current.colors, next)
+    })
+  }, [serverTimelineTracks, pendingTrackPaint, activeFileId])
+
+  // ── AQU-2664 (boards 71–73): the Even out window and its ways in ─────────
+  // The cells that carry this file's takes: the cue sibling's, merged, on a
+  // dubbing file; else the file's own (the list every export reads too).
+  const evenOutCells = audioCueCells ?? audioMergedCells
+  evenOutCellsRef.current = evenOutCells
+  const evenOutTakesInFile = useMemo(() => takesToEvenOut(evenOutCells).length, [evenOutCells])
+  evenOutTakeCountRef.current = evenOutTakesInFile
+  const canEvenOut = canPerform("cell.audio.even", project?.syncRole?.level ?? null)
+  /** Each track's ≈ (board 74), for the tracks holding takes. */
+  const evenOutStates = useMemo(() => evenOutTrackStates(evenOutCells, timelineTracks), [evenOutCells, timelineTracks])
+  /** The tracks selected on the timeline, as it last reported them. */
+  const evenOutSelection = useRef<readonly string[]>([])
+  /** The window holds its own request (EvenOutWindow); this opens it. */
+  const evenOutWindowRef = useRef<EvenOutWindowHandle>(null)
+  const openEvenOut = useCallback((trackIds: readonly string[], from?: string) => {
+    evenOutWindowRef.current?.open({ trackIds: [...trackIds], selection: [...evenOutSelection.current], ...(from ? { from } : {}) })
+  }, [])
+  openEvenOutRef.current = openEvenOut
+  const timelineEvenOut = useMemo(
+    () => (canEvenOut
+      ? { states: evenOutStates, open: openEvenOut, selectionChanged: (ids: readonly string[]) => { evenOutSelection.current = ids } }
+      : undefined),
+    [canEvenOut, evenOutStates, openEvenOut],
+  )
+  /** A toast with Undo for a run or a clear (board 73): Undo, or ⌘Z, takes
+   *  the whole step back. */
+  const evenOutToast = useCallback((title: string, stepId: string | null | undefined) => {
+    const id = `even-out:${stepId ?? Date.now()}`
+    let settled = false
+    const undo = stepId
+      ? () => {
+          if (settled) return
+          settled = true
+          toast.close(id)
+          void undoStepById(stepId).then((r) => { if (r) reportHistory("undo", r) })
+        }
+      : null
+    toast.add({
+      id,
+      title,
+      timeout: 10_000,
+      ...(undo ? { data: { undo }, actionProps: { children: t("editor.evenOut.undo"), onClick: () => undo() } } : {}),
+    })
+  }, [reportHistory, t])
+  const handleEvenOutRan = useCallback((r: EvenOutResult) => {
+    // Nothing changed (every take was already at the target): no toast.
+    if (!(r.changed ?? r.evened)) return
+    evenOutToast(ranToastText(r, t), r.stepId)
+  }, [evenOutToast, t])
+  const handleEvenOutCleared = useCallback((r: ClearResult, scope: EvenOutScope) => {
+    if (r.cleared === 0) return
+    evenOutToast(clearedToastText(r, scope, t), r.stepId)
+  }, [evenOutToast, t])
+  /** The Station's Clear on one take (board 73D), with its toast. */
+  const handleClearOneTake = useCallback(async (cellId: string, audioId: string, names: { take: string; line: string; volume: string }) => {
+    const r = await handleClearEvenOut([{ cellId, audioId }])
+    if (r && r.cleared > 0) evenOutToast(t("editor.evenOut.clearedTake", names), r.stepId)
+    return r
+  }, [handleClearEvenOut, evenOutToast, t])
+  handleClearOneTakeRef.current = handleClearOneTake
+
+  // QUESTION 89 (ON) — the ONE switch (lib/audio/even-out.ts
+  // AUTO_EVEN_CHANGED_TAKES), read here and nowhere else. Review M1: auto-even
+  // starts only from THIS TAB's own actions on a take (record, attach, cut,
+  // trim, a Station version, Remove noise — local-take-changes.ts), never from
+  // what the takes look like, so a Clear, an Undo or a colleague's change
+  // sticks, and opening a file downloads nothing. It needs a KNOWN role of
+  // Contributor or up (review S2), and goes through the one Even out queue.
+  const autoEvenRole = useRef<number | null>(null)
+  autoEvenRole.current = project?.syncRole?.level ?? null
+  const handleEvenOutRef = useRef(handleEvenOut)
+  handleEvenOutRef.current = handleEvenOut
+  useEffect(() => {
+    const q = createAutoEvenQueue({
+      enabled: AUTO_EVEN_CHANGED_TAKES,
+      cells: () => evenOutCellsRef.current,
+      allowed: () => autoEvenRole.current != null && canPerform("cell.audio.even", autoEvenRole.current),
+      run: (takes) => handleEvenOutRef.current(takes, { markAsRun: true }),
+    })
+    const off = onLocalTakeChange((refs, kind) => q.note(refs, kind))
+    return () => {
+      off()
+      q.dispose()
+    }
+  }, [])
   useEffect(() => {
     if (!pendingNewTracks || pendingNewTracks.fileId !== activeFileId) return
     const known = new Set(serverTimelineTracks.map((tr) => tr.id))
@@ -15717,16 +16490,16 @@ export function ProjectWorkspace() {
     })
   }, [serverTimelineTracks, pendingTrackScopes, activeFileId])
   useEffect(() => {
-    if (!pendingTrackColors || pendingTrackColors.fileId !== activeFileId) return
-    const settled = settledPendingColors(pendingTrackColors.colors, serverTimelineTracks)
+    if (!pendingTrackPaint?.colors || pendingTrackPaint.fileId !== activeFileId) return
+    const settled = settledPendingColors(pendingTrackPaint.colors, serverTimelineTracks)
     if (settled.length === 0) return
-    setPendingTrackColors((current) => {
-      if (!current || current.fileId !== activeFileId) return current
+    setPendingTrackPaint((current) => {
+      if (!current?.colors || current.fileId !== activeFileId) return current
       const next = new Map(current.colors)
       for (const id of settled) next.delete(id)
-      return next.size === 0 ? null : { fileId: current.fileId, colors: next }
+      return trackPaintOf(current.fileId, next, current.volumes)
     })
-  }, [serverTimelineTracks, pendingTrackColors, activeFileId])
+  }, [serverTimelineTracks, pendingTrackPaint, activeFileId])
   // The third way out: leaving the file (or the project) abandons the overlay.
   // Whatever the server ends up storing is the truth for a file you are no
   // longer looking at, and an overlay held across a switch would be applied to
@@ -15735,7 +16508,9 @@ export function ProjectWorkspace() {
     setPendingTrackOrders(null)
     setPendingTrackScopes(null)
     setPendingNewTracks(null)
-    setPendingTrackColors(null)
+    // A pending volume is kept, as it was before the two shared one overlay:
+    // it is keyed by its file and settles when that file's read shows it.
+    setPendingTrackPaint((current) => (current?.volumes ? trackPaintOf(current.fileId, null, current.volumes) : null))
   }, [activeFileId, projectId])
   // Pre-merge round: the control returned to the timeline toolbar. The gate
   // is "don't pass the callback": below the floor the toolbar renders the
@@ -15771,10 +16546,15 @@ export function ProjectWorkspace() {
    * govern. It needs Project Lead on EVERY empty media file, not only a
    * linked video's, because the clip is stored as the file's source audio.
    */
-  const { offerCaptionRows, canImportCaptions, canUploadSourceMedia, offerVideoSoundRows } = mediaEmptyGates({
+  const { offerCaptionRows, canImportCaptions, canUploadSourceMedia, offerVideoSoundRows, sourceMediaNote: sourceMediaNoteKind } = mediaEmptyGates({
     roleLevel: project?.syncRole?.level, captionRowsMode, canEditTracks,
     linkedVideoUrl: activeFile?.coreMediaUrl,
+    coversEveryLanguage: sourceAudioCoversEveryLanguage,
   })
+  // AQU-2682: the plain reason shown where the upload would be.
+  const sourceMediaNote = sourceMediaNoteKind === "needsEveryLanguage"
+    ? t("editor.empty.mediaNeedsEveryLanguage")
+    : sourceMediaNoteKind === "checking" ? t("editor.empty.mediaAccessChecking") : null
   /**
    * AQU-1681: make an empty linked video's rows from its own sound. The sound
    * is fetched (a streamed film's audio track, or a direct file), stored as
@@ -16033,11 +16813,77 @@ export function ProjectWorkspace() {
   // loaded count following the recordings too: the uploaded recording picked
   // as the sound is heard on its lines, and a film that cannot play leaves
   // the lines' original audible.
-  const [filmFailed, setFilmFailed] = useState(false)
+  const [filmFailed, setFilmFailed] = useWorkspaceSlot(filmFailedSlot)
+  // ── A book or document on the timeline ──
+  //
+  // Split into milestones off: a book's timeline lays out EVERY chapter, end
+  // to end, on one clock. The chapter the table is on (`chosenScopeKey`) only
+  // names where the reader is; scrolling the table does not swap the timeline
+  // for that chapter. A file with no chapters is the same list (Sam, Oct 28:
+  // the long-file parts are dropped — the timeline draws the clips in view, so
+  // length costs nothing).
+  // Split into milestones on: the timeline draws only the milestone the table
+  // is on, including a part or a time range the continuous timeline ignores.
+  // The timeline, the bottom strip's Play all and every timeline seek share
+  // ONE list of lines (`timelineCells`), so the programme they each lay out
+  // is the same one. On a book, headings follow "Count headings as translatable
+  // content" and hidden lines stay off unless recorded
+  // (lib/timeline/sequence-timeline.ts).
+  const sequenceTimeline = timelineEditorVisible && !activeFileTimeOrdered
+  const splitByMilestone = useMilestoneSplit()
+  const [chosenScopeKey, setChosenScopeKey] = useWorkspaceSlot(chosenScopeKeySlot)
+  // The lines a book's timeline may draw at all, before any chapter.
+  const timelineLines = useMemo(
+    () => (sequenceTimeline ? sequenceTimelineCells(audioMergedCells, null, countStructuralCells) : audioMergedCells),
+    [sequenceTimeline, audioMergedCells, countStructuralCells],
+  )
+  const milestonePages = useMemo(
+    () => (splitByMilestone
+      ? readAtVersion(cellStoreVersion, () => cellStore.getNavigationIndex())
+      : EMPTY_MILESTONE_PAGES),
+    [splitByMilestone, cellStore, cellStoreVersion],
+  )
+  const timelineCells = useMemo(
+    () => timelineCellsForMilestoneSplit(timelineLines, {
+      split: splitByMilestone,
+      milestones: milestonePages,
+      milestoneKey: chosenScopeKey,
+    }),
+    [timelineLines, splitByMilestone, milestonePages, chosenScopeKey],
+  )
+  // AQU-2711 x AQU-2253 (review, Nov 25): a subtitle file paired with an
+  // audio cue file, split into milestones: the heard lines of the milestone
+  // on the timeline, cut once so the timeline, Play, the recorder and the
+  // line-by-line clock show the same page as the subtitle cards. Every heard
+  // line belongs to exactly one milestone (`heardLinesOfMilestone`): by its
+  // pair, or by where it starts; while the pairs are worked on, the settled
+  // ones keep deciding.
+  // The whole file on the timeline: `audioCueCells` itself.
+  const timelineMilestoneLines = useMemo(() => {
+    if (milestonePages.length === 0) return EMPTY_MILESTONE_LINES
+    const byId = new Map(timelineLines.map((c) => [c.id, c]))
+    return milestonePages.map((page) => page.cellIds.flatMap((id) => byId.get(id) ?? []))
+  }, [milestonePages, timelineLines])
+  const timelineHeardCells = useMemo(
+    () => heardLinesOfMilestone(audioCueCells, timelineCells, timelineLines, timelineMilestoneLines, cueLinks.textForCue),
+    [audioCueCells, timelineCells, timelineLines, timelineMilestoneLines, cueLinks],
+  )
+  // The recorder walks the milestone's heard lines. Opened on a line the cut
+  // does not hold, it walks the whole cue file, so the line it was opened on
+  // is there to record.
+  // Fixed when it opens and kept until it closes (`useLatchedLines`): Next and
+  // Prev move the line it is on, and must never swap the list under it.
+  const recorderCells = useLatchedLines(
+    recordingCellId !== null,
+    recorderLinesFor(timelineHeardCells, audioCueCells, legacyCells, recordingCellId),
+    audioCueCells ?? legacyCells,
+  )
   // AQU-2227 (review, Nov 9): a file that plays its heard lines (its takes
   // live on them) does not play its own recording lines, so the recording
   // cannot be the sound there: the film's own sound is the original.
-  const heardLinesPlay = playsHeardLines(audioCueCells, timingMode === "audioFirst")
+  // AQU-2711 x AQU-2253 (review, Nov 25): the heard lines of the milestone on
+  // the timeline: a milestone with none plays as a file with none.
+  const heardLinesPlay = playsHeardLines(timelineHeardCells, timingMode === "audioFirst")
   const filmVoicesTheProgramme = filmVoicesProgramme({
     kind: filmKind,
     paneOnScreen: showVideoPane,
@@ -16053,7 +16899,10 @@ export function ProjectWorkspace() {
   // has to be given whichever cells actually hold them — the audio cues once a
   // cue sibling exists. It takes plain CellData, so this is the entire change
   // needed for video-first dub playback to follow the takes to their new home.
-  const dubDriverCells = audioCueCells ?? audioMergedCells
+  // AQU-2711 x AQU-2253 (review, Nov 25): the heard lines the timeline and
+  // Play walk (`timelineHeardCells`): with Split into milestones on, the
+  // milestone's, so the line-by-line clock and the dubs stay on its page.
+  const dubDriverCells = timelineHeardCells ?? audioMergedCells
   useEffect(() => {
     if (!videoDrivesDubs || !project?.id || !frontierSession) {
       stopExternalDubs()
@@ -16105,14 +16954,32 @@ export function ProjectWorkspace() {
     // AQU-1704: the same answer the playback bar gets through `freeTiming`.
     timingMode === "audioFirst",
   )
-  useEffect(() => {
-    if (!virtualIsTransport) {
-      stopVirtualClock()
-      return
+  // AQU-2711 x AQU-2253 (review, Nov 25): with Split into milestones on, a
+  // subtitle file's heard lines are the milestone's (`timelineHeardCells`),
+  // still on the file's own time. Play and Space from the start begin at the
+  // milestone's first heard line, not with silence from 0:00 up to it; a
+  // chosen line plays from that line as before. The split off: 0:00.
+  const timelineClockStartSec = useMemo(() => {
+    if (!timelineHeardCells || timelineHeardCells === audioCueCells) return 0
+    let first = Infinity
+    for (const c of timelineHeardCells) {
+      if (typeof c.startTime === "number" && Number.isFinite(c.startTime)) first = Math.min(first, c.startTime)
     }
-    startVirtualClock(timelineDurationSec)
-    return () => stopVirtualClock()
-  }, [virtualIsTransport, timelineDurationSec])
+    return Number.isFinite(first) ? first : 0
+  }, [timelineHeardCells, audioCueCells])
+  // The milestone on the timeline, when only part of the file is: a new one
+  // starts the clock again; its first heard line moving does not.
+  const timelineMilestoneKey = useMemo(() => {
+    if (!showsPartOfFile(timelineCells, timelineLines)) return null
+    const first = timelineCells[0]?.id
+    return milestonePages.find((page) => first != null && page.cellIds.includes(first))?.key ?? null
+  }, [timelineCells, timelineLines, milestonePages])
+  useVirtualClockForFile({
+    owns: virtualIsTransport,
+    durationSec: timelineDurationSec,
+    startSec: timelineClockStartSec,
+    milestoneKey: timelineMilestoneKey,
+  })
   // REGISTERED AS THE CONTROLLER, which is what keeps the playback bar's six
   // `drivesVideo ? controller : queue` branches two-way instead of three. That
   // store already means "the non-queue transport currently driving" — see
@@ -16172,29 +17039,12 @@ export function ProjectWorkspace() {
     anyCellClockIsFileTime: anyFileCellClockIsFileTime,
     paneOnScreen: showVideoPane,
     timelineDurationSec,
+    timelineStartSec: timelineClockStartSec,
     virtualSoundingCellId,
     freeTiming: timingMode === "audioFirst",
   }
 
-  // ── A book or document on the timeline, the whole file ──
-  //
-  // A book's timeline lays out EVERY chapter, end to end, on one clock. The
-  // chapter the table is on (`chosenScopeKey`) only names where the reader
-  // is; scrolling the table does not swap the timeline for that chapter. A
-  // file with no chapters is the same list (Sam, Oct 28: the long-file parts
-  // are dropped — the timeline draws the clips in view, so length costs
-  // nothing). The timeline, the bottom strip's Play all and every timeline
-  // seek share ONE list of lines (`timelineCells`), so the programme they
-  // each lay out is the same one. On a book, headings follow "Count headings
-  // as translatable content" and hidden lines stay off unless recorded
-  // (lib/timeline/sequence-timeline.ts).
-  const sequenceTimeline = timelineEditorVisible && !activeFileTimeOrdered
-  const [chosenScopeKey, setChosenScopeKey] = useState<string | null>(null)
-  // The lines a book's timeline may draw at all, before any chapter.
-  const timelineLines = useMemo(
-    () => (sequenceTimeline ? sequenceTimelineCells(audioMergedCells, null, countStructuralCells) : audioMergedCells),
-    [sequenceTimeline, audioMergedCells, countStructuralCells],
-  )
+  // A book's chapters, for the chapter picker and Play all's run into the next.
   const timelineScopes = useMemo<readonly TimelineChapter[]>(() => {
     if (!sequenceTimeline) return EMPTY_TIMELINE_CHAPTERS
     const chapters = timelineChaptersOf(readAtVersion(cellStoreVersion, () => cellStore.getNavigationIndex()))
@@ -16207,8 +17057,9 @@ export function ProjectWorkspace() {
     const queue = selectQueueStateForFile(state, fileCellIds)
     return queue.active ? (chapterOfCell(timelineScopes, queue.cellId)?.key ?? null) : null
   })
-  // Remembered so a scroll of the table still has a chapter to name. The
-  // timeline itself is `timelineLines`: every chapter, in the file's order.
+  // Remembered so a scroll of the table still has a chapter to name. With the
+  // split off, the timeline itself is `timelineLines`: every chapter, in the
+  // file's order. With the split on, it is the milestone the table is on.
   const timelineChapter = useMemo(
     () => timelineScopes.length > 0
       ? (timelineScopes.find((chapter) => chapter.key === queueChapterKey)
@@ -16216,15 +17067,13 @@ export function ProjectWorkspace() {
       : null,
     [timelineScopes, chosenScopeKey, queueChapterKey],
   )
-  // The whole-book timeline (dev, Nov 13): every chapter, in the file's order.
-  const timelineCells = timelineLines
   // Group D (Nov 5): what Play all, Space and a timeline seek play. Following
   // the recordings, a file with an audio cue file plays its heard lines — its
   // takes live on them, never on its subtitle lines — laid out as the
   // timeline draws them (`recordingsLines`). Every other file: its own lines.
   const playbackCells = useMemo(
-    () => recordingsLines(timelineCells, audioCueCells, timingMode === "audioFirst"),
-    [timelineCells, audioCueCells, timingMode],
+    () => recordingsLines(timelineCells, timelineHeardCells, timingMode === "audioFirst"),
+    [timelineCells, timelineHeardCells, timingMode],
   )
   // AQU-2253 (Nov 13): the line Space and the strip's Play start from with a
   // line selected. Playing the heard lines, a subtitle row has no place in
@@ -16234,9 +17083,9 @@ export function ProjectWorkspace() {
     if (!timelineSelectedCellId) return null
     const row = timelineCells.find((c) => c.id === timelineSelectedCellId)
     return row
-      ? playStartLineId(row, audioCueCells, timingMode === "audioFirst", cueLinks.cuesForText)
+      ? playStartLineId(row, timelineHeardCells, timingMode === "audioFirst", cueLinks.cuesForText)
       : timelineSelectedCellId
-  }, [timelineSelectedCellId, timelineCells, audioCueCells, timingMode, cueLinks])
+  }, [timelineSelectedCellId, timelineCells, timelineHeardCells, timingMode, cueLinks])
   // AQU-2253 (Sam, Nov 9): following the recordings a LINKED film plays on its
   // own clock, so Play runs to whichever ends later: the lines or the film.
   // The queue is told how long the film is and which lines are this file's,
@@ -16246,6 +17095,11 @@ export function ProjectWorkspace() {
   // plays behind is played, never skipped. Null wherever no film plays behind
   // the lines (`linkedFilmBehindLines`): following the source, an imported
   // film, a film that could not be loaded.
+  // AQU-2711 x AQU-2253 (review, Nov 25): with Split into milestones on, Play
+  // ends at the milestone's last line and the film does not run on: the
+  // milestone is laid out from 0:00, so the film's rest would play over an
+  // empty timeline. (Its picture is not yet at the milestone's place in the
+  // film: the programme clock starts at 0:00 for any list of lines.)
   const filmBehind = useMemo(
     () => linkedFilmBehindLines({
       kind: filmKind,
@@ -16253,8 +17107,11 @@ export function ProjectWorkspace() {
       followsRecordings: timingMode === "audioFirst",
       filmFailed,
       durationSec: videoDurationForTable,
+      // Only part of the file is on the timeline. A file with no milestones,
+      // or one milestone holding it all, still runs on to the film's end.
+      oneMilestone: showsPartOfFile(timelineCells, timelineLines),
     }),
-    [filmKind, showVideoPane, timingMode, filmFailed, videoDurationForTable],
+    [filmKind, showVideoPane, timingMode, filmFailed, videoDurationForTable, timelineCells, timelineLines],
   )
   // AQU-2253 (review, Nov 9): the film's lines and the lists Space, a click on
   // the timeline and the bottom strip start the queue with must be the same
@@ -16263,7 +17120,9 @@ export function ProjectWorkspace() {
   // chapter's (each chapter's lines are among them), the file's own lines
   // (`playbackCells`) on any other file.
   // Since the whole-book timeline (dev, Nov 13) the timeline's lines ARE every
-  // chapter's, so these are `playbackCells` themselves.
+  // chapter's, so these are `playbackCells` themselves. With Split into
+  // milestones on (AQU-2711) they are the milestone's: its own lines, or the
+  // heard lines cut to it (`timelineHeardCells`), and Play stops at its end.
   const filmLines = playbackCells
   const programmeFilm = useMemo(
     () => programmeFilmFor(filmBehind, filmLines),
@@ -16290,18 +17149,24 @@ export function ProjectWorkspace() {
     () => stripLinesFor(playbackCells, timelineCells, audioMergedCells, legacyCells),
     [audioMergedCells, legacyCells, timelineCells, playbackCells],
   )
-  // A book's chapter comes from the table: the chapter on screen, as it
-  // scrolls. Scrolling is reading, never a pick, so it leaves playback alone —
-  // a paused Play all resumes where it was, and the timeline stays on its
-  // chapter until it ends (lib/timeline/chapter-pick). A pick in the chapter
-  // picker and a row of another chapter clicked are what end a paused one.
+  // The table reports the chapter on screen as it scrolls. Scrolling is
+  // reading, never a pick, so it leaves playback alone — a paused Play all
+  // resumes where it was. With the split off, the timeline keeps every
+  // chapter (lib/timeline/chapter-pick). With it on, the same report is which
+  // milestone the timeline draws. A pick in the chapter picker and a row of
+  // another chapter clicked are what end a paused one.
   const handleTableChapterChange = useCallback((key: string | null) => {
-    setChosenScopeKey(key)
-  }, [])
+    viewChapterKeyRef.current = { fileId: activeFileId ?? null, key }
+    // A book timeline, or a timed file split into milestones, follows the
+    // page. Otherwise the report only feeds the batch dialog and must not
+    // re-render this shell.
+    if (sequenceTimeline || splitByMilestone) setChosenScopeKey(key)
+  }, [sequenceTimeline, splitByMilestone, activeFileId])
   // AQU-1758 (Sam, Oct 29): picking a chapter while Play all plays jumps to
-  // it and keeps playing, from its first line, on the whole book's clock.
-  // Picking one while playback is paused ends that playback, as before
-  // (lib/timeline/chapter-pick).
+  // it and keeps playing, from its first line. With the split off, that run
+  // stays on the whole book's clock. With the split on, the run is the
+  // milestone picked. Picking one while playback is paused ends that
+  // playback, as before (lib/timeline/chapter-pick).
   const queueChapterKeyRef = useRef(queueChapterKey)
   queueChapterKeyRef.current = queueChapterKey
   const chapterPickRunRef = useRef({ projectId: project?.id, session: frontierSession })
@@ -16313,6 +17178,8 @@ export function ProjectWorkspace() {
     chapters: readonly TimelineChapter[]
     cells: readonly CellData[]
     onScreen: TimelineChapter | null
+    /** Split into milestones: a pick plays that milestone, and the run stops there. */
+    oneMilestone: boolean
   } | null>(null)
   const handleChapterPicked = useCallback((key: string): boolean => {
     setChosenScopeKey(key)
@@ -16326,7 +17193,10 @@ export function ProjectWorkspace() {
       // What the queue was told: the pick asks at the moment it is made.
       ask: queuePlaybackAsk(),
     })
-    return applyChapterPick(plan, { lines: run?.cells ?? [], ...chapterPickRunRef.current })
+    const lines = run?.oneMilestone && plan.kind === "play"
+      ? scopeCells(run.cells, plan.chapter)
+      : run?.cells ?? []
+    return applyChapterPick(plan, { lines, ...chapterPickRunRef.current })
   }, [])
   // The chapter navigator eases the text so the chapter's first row is at the
   // top. When the Media timeline is open, the same pick eases the timeline so
@@ -16349,9 +17219,14 @@ export function ProjectWorkspace() {
   // Play all carries on into the next chapter: when a run of this file's
   // chapter plays out, the next chapter with anything to play starts.
   useLayoutEffect(() => {
-    chapterRunRef.current = timelineScopes.length > 0
-      ? { chapters: timelineScopes, cells: timelineLines, onScreen: timelineChapter }
+    const milestoneChapters = splitByMilestone && milestonePages.length > 0
+      ? milestonePages.map((page) => ({ key: page.key, cellIds: page.cellIds }))
       : null
+    chapterRunRef.current = milestoneChapters
+      ? { chapters: milestoneChapters, cells: timelineLines, onScreen: timelineChapter, oneMilestone: true }
+      : timelineScopes.length > 0
+        ? { chapters: timelineScopes, cells: timelineLines, onScreen: timelineChapter, oneMilestone: false }
+        : null
     showChapterOfCellRef.current = (cellId) => {
       const chapter = chapterOfCell(timelineScopes, cellId)
       if (!chapter) return
@@ -16363,7 +17238,10 @@ export function ProjectWorkspace() {
   useEffect(() => onQueueRanOut((ctx) => {
     const run = chapterRunRef.current
     // Sam, Nov 12: nor a run of chosen lines ("Play selected").
-    if (!run || ctx.snapshot || ctx.only) return
+    // Split into milestones plays the page on screen and stops. The arrows
+    // turn the page; starting the next milestone here would play lines the
+    // timeline is no longer drawing.
+    if (!run || ctx.snapshot || ctx.only || run.oneMilestone) return
     const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
     if (!played) return
     // A run that already holds the later chapters plays them itself. Starting
@@ -16884,15 +17762,14 @@ export function ProjectWorkspace() {
     (updates: ReadonlyArray<{ trackId: string; color: string | null }>): (() => void) => {
       const fileId = activeFileId
       if (!fileId || updates.length === 0) return () => {}
-      setPendingTrackColors((current) => ({
-        fileId,
-        colors: withPendingColors(current?.fileId === fileId ? current.colors : null, updates),
-      }))
+      setPendingTrackPaint((current) => {
+        const mine = current?.fileId === fileId ? current : null
+        return trackPaintOf(fileId, withPendingColors(mine?.colors ?? null, updates), mine?.volumes ?? null)
+      })
       return () => {
-        setPendingTrackColors((current) => {
-          if (!current || current.fileId !== fileId) return current
-          const colors = withoutPendingColors(current.colors, updates)
-          return colors === null ? null : { fileId, colors }
+        setPendingTrackPaint((current) => {
+          if (!current?.colors || current.fileId !== fileId) return current
+          return trackPaintOf(fileId, withoutPendingColors(current.colors, updates), current.volumes)
         })
       }
     },
@@ -16949,6 +17826,40 @@ export function ProjectWorkspace() {
       )
     },
     [applyTrackPatches, paintTrackColors, recordTrackChanges],
+  )
+
+  /**
+   * AQU-2664 (board 74): a track's volume from its header's fader — shared and
+   * exported, one write and one undo step per change (the fader writes once a
+   * drag ends). 0 dB is stored as nothing. Maintainer clearance, like colour.
+   */
+  const handleSetTrackVolume = useCallback(
+    (trackId: string, db: number) => {
+      const fileId = activeFileId
+      if (!fileId) return
+      // Stored: nothing for 0 dB, the number, or "-inf" for silence (fader-scale.ts).
+      const volumeDb = toStoredVolume(db)
+      // Review S3: remember what the read said, so a colleague's newer value
+      // settles this write too (the fader then shows theirs).
+      const readBefore = serverTracksRef.current.find((tr) => tr.id === trackId)?.volumeDb ?? 0
+      const id = ++trackVolumeWriteId.current
+      setPendingTrackPaint((current) => {
+        const mine = current?.fileId === fileId ? current : null
+        const volumes = new Map(mine?.volumes ?? [])
+        // Re-check S1: a second quick write keeps the first's read-before and
+        // remembers the first, so its landing doesn't spring the fader back.
+        volumes.set(trackId, nextPendingVolume(volumes.get(trackId), db, readBefore, id))
+        return trackPaintOf(fileId, mine?.colors ?? null, volumes)
+      })
+      // A refused write takes back only itself, never a newer one.
+      const revert = () => setPendingTrackPaint((current) => {
+        if (!current?.volumes || current.fileId !== fileId) return current
+        return trackPaintOf(fileId, current.colors, withoutPendingVolume(current.volumes, trackId, id))
+      })
+      recordTrackChanges("editor.history.stepTrackVolume", [{ trackId, after: { volumeDb } }])
+      void applyTrackPatches([{ trackId, patch: { volumeDb } }], "Couldn't change the track's volume:", revert)
+    },
+    [activeFileId, applyTrackPatches, recordTrackChanges],
   )
 
   /**
@@ -17719,7 +18630,7 @@ export function ProjectWorkspace() {
         },
         commitSource: async (cellId, text, parentId) => {
           const cell = getActiveCell(cellId)
-          if (!cell || !project?.id || !canPerform("source.cell.commit", project.syncRole?.level ?? null)) return null
+          if (!cell || !project?.id || !mayEditSourceText(project)) return null
           const eventId = await emitSourceCellCommit({
             projectId: project.id,
             fileId: cell.fileId,
@@ -17734,7 +18645,7 @@ export function ProjectWorkspace() {
         },
       }),
     )
-  }, [getActiveCell, cellStore, project?.id, project?.syncRole?.level, currentUsername, getTokenForProjectFile, revalidateCells])
+  }, [getActiveCell, cellStore, project?.id, project?.syncRole?.level, project?.sourceTextFloor, project?.laneGrantLevels, currentUsername, getTokenForProjectFile, revalidateCells])
   // …and lines made from a recording, in the open file or as a new file.
   const lineUntouched = useCallback(
     (cellId: string, createdEventId: string | null): boolean | null => {
@@ -17829,6 +18740,7 @@ export function ProjectWorkspace() {
         },
         applyTrim: (cellId, audioId, w) => applyTakeTrim(cellId, audioId, w),
         applyGain: (cellId, audioId, level) => applyTakeGain(cellId, audioId, level),
+        applyEven: async (cellId, audioId, target) => { await applyTakeEven(cellId, audioId, target) },
         applyPlace: (cellId, audioId, place) => applyTakePlace(cellId, audioId, place),
         cut: (c, newAudioId) => applyTakeCut(c.cellId, c.audioId, c.atMs, newAudioId, c.pieceVoters),
         uncut: applyTakeUncut,
@@ -17991,7 +18903,7 @@ export function ProjectWorkspace() {
     })
     return unregister
   }, [
-    readTake, applyTakeTrim, applyTakeGain, applyTakePlace, applyTakeCut, applyTakeUncut, applyTakeRemove, applyTakeRename, applyTakeSelect,
+    readTake, applyTakeTrim, applyTakeGain, applyTakeEven, applyTakePlace, applyTakeCut, applyTakeUncut, applyTakeRemove, applyTakeRename, applyTakeSelect,
     applyLineRooms, readLineRoom,
     handleLastTakeRemoved, handleTakeSaved,
     getActiveCell, readRowTiming, cellStore, applyRetimeSubtitle, applyCellHidden, removeLineCore, applyRestoreRow, applyRepoint,
@@ -18108,19 +19020,23 @@ export function ProjectWorkspace() {
   useSkipSilentLinesOnVirtualClock(dubDriverCells, targetSlots, virtualIsTransport)
 
   // AQU-2251 (Sam, Oct 29): the timeline's "Skip lines with nothing to play"
-  // is offered only where it can change something. Over the whole file — a
-  // book's every chapter, since Play all carries on into the next — laid out
-  // as the queue plays it, or as the built-in clock does while it drives.
-  // Handed over as a question, which the timeline asks when its ⋯ opens: the
-  // answer lays out every chapter, too much to redo on every edit.
+  // is offered only where it can change something. Over the programme Play
+  // all will run — the whole file when the split is off (a book's every
+  // chapter, since Play all carries on into the next), and the milestone on
+  // screen when the split is on — laid out as the queue plays it, or as the
+  // built-in clock does while it drives. Handed over as a question, which
+  // the timeline asks when its ⋯ opens: the answer lays out that programme,
+  // too much to redo on every edit.
   const skipSilentLinesApplies = useCallback(
     () =>
       skipSilentLinesCanChange({
         timing: timingMode,
-        runs: timelineScopes.length > 0
-          ? timelineScopes.map((chapter) => scopeCells(timelineLines, chapter))
+        runs: splitByMilestone
           // Group D: a cue file following the recordings plays its heard lines.
-          : [playbackCells !== timelineCells ? playbackCells : timelineLines],
+          ? [playbackCells]
+          : timelineScopes.length > 0
+            ? timelineScopes.map((chapter) => scopeCells(timelineLines, chapter))
+            : [playbackCells !== timelineCells ? playbackCells : timelineLines],
         clockCells: virtualIsTransport ? dubDriverCells : null,
         slots: targetSlots,
         // AQU-2252: laid out with the tracks the queue plays them with.
@@ -18128,7 +19044,7 @@ export function ProjectWorkspace() {
         // AQU-2253 (Sam, Nov 9): and the linked film behind the lines, their source.
         film: programmeFilm,
       }),
-    [timingMode, timelineScopes, timelineLines, playbackCells, timelineCells, virtualIsTransport, dubDriverCells, targetSlots, programmeTracks, programmeFilm],
+    [timingMode, splitByMilestone, timelineScopes, timelineLines, playbackCells, timelineCells, virtualIsTransport, dubDriverCells, targetSlots, programmeTracks, programmeFilm],
   )
 
   // Smooth-playback layer 1: while the Media lens is open, quietly stock the
@@ -18603,6 +19519,9 @@ export function ProjectWorkspace() {
     rememberPendingTargetCommit,
     resolveTargetCommitParentId,
   ])
+  saveLineTextRef.current = async (cellId, text) => {
+    await handleAgentTargetCommit(cellId, { value: text, valueHtml: plainTextHtml(text) })
+  }
 
   const handleAgentValidationChange = useCallback(async (cellId: string, validated: boolean, toolOrigin?: ToolOrigin) => {
     const action = validated ? "cell.validate" : "cell.unvalidate"
@@ -18921,6 +19840,18 @@ export function ProjectWorkspace() {
     }
   }, [project?.id, activeFileId, activeFile?.name, adoptingSpeaker, cellStore, tts.settings, tts.saveTts, activeLane])
 
+  // AQU-2476: Download original's only implementation is the server route,
+  // which reads an unset export floor as Maintainer. `canExport` stays the
+  // gate for the Export dialog, whose client-side formats work below it.
+  const downloadOriginalRole = project?.syncRole?.level ?? null
+  const downloadOriginalsAllowed = canDownloadOriginals(
+    downloadOriginalRole,
+    projectPolicy.exportMinRole,
+  )
+  const downloadOriginalDisabledReason = downloadOriginalsAllowed
+    ? undefined
+    : denialMessage(t, resolveExportFloor(projectPolicy.exportMinRole), downloadOriginalRole)
+
   const fileMenuItems = useMemo((): OverflowMenuItem[] => {
     if (!activeFileId) return []
 
@@ -19000,6 +19931,13 @@ export function ProjectWorkspace() {
 
     items.push({ id: "sep-file-actions", type: "separator" })
     items.push({ id: "file-section", type: "label", label: t("nav.fileMenu.section.file") })
+    // The same File details item the sidebar file menu opens.
+    items.push({
+      id: "file-details",
+      label: t("fileDetails.menuItem"),
+      icon: Info,
+      onClick: () => setDetailsFileId(activeFileId),
+    })
     if (suggestions.length > 0 && (suggestionsDismissed || project?.suggestionsDismissedAt)) {
       items.push({
         id: "redetect-suggestions",
@@ -19073,18 +20011,22 @@ export function ProjectWorkspace() {
         },
       })
     }
-    if (activeFile && projectId && canExportByOrgPolicy && originalSourceIds.has(activeFile.id)) {
+    if (activeFile && projectId && originalSourceIds.has(activeFile.id)) {
       items.push({
         id: "file-download-original",
         label: t("fileDetails.downloadOriginal"),
         icon: Download,
-        onClick: () => {
-          void downloadImportedOriginal({
-            projectId,
-            file: activeFile,
-            getToken: getTokenForFile,
-          })
-        },
+        disabled: !downloadOriginalsAllowed,
+        disabledReason: downloadOriginalDisabledReason,
+        onClick: downloadOriginalsAllowed
+          ? () => {
+              void downloadImportedOriginal({
+                projectId,
+                file: activeFile,
+                getToken: getTokenForFile,
+              })
+            }
+          : undefined,
       })
     }
     if (currentRoleLevel >= ROLE.PROJECT_LEAD) {
@@ -19101,14 +20043,17 @@ export function ProjectWorkspace() {
     return items
   }, [
     actionCtx,
+    // AQU-2664: actionCtx reads the take count through a ref.
+    evenOutTakesInFile,
     activeFile,
     activeFileId,
     activeLane,
     adoptingSpeaker,
     canAssignWork,
     canDiarize,
-    canExportByOrgPolicy,
     currentRoleLevel,
+    downloadOriginalDisabledReason,
+    downloadOriginalsAllowed,
     diarizeBusy,
     diarizeError,
     diarizePhase,
@@ -19617,6 +20562,7 @@ export function ProjectWorkspace() {
       className="p-0"
       progress={editorStatusBarProgress}
       getHealthByCell={getStatusBarHealth}
+      nameCells={nameStatusBarCells}
       projectHealth={projectHealth}
       staleSourceCount={staleCellIds.size}
       onJumpToCell={jumpToCellId}
@@ -19734,6 +20680,8 @@ export function ProjectWorkspace() {
     parallelBiblesOpen,
     verseResourcesOpen,
     whosWhoOpen,
+    documentPreviewAvailable: activeDocumentPreviewKind !== null,
+    documentPreviewOpen,
   })
   // The rail's buttons act like tabs: opening one panel closes the other two,
   // and `null` closes whichever is open.
@@ -19742,6 +20690,7 @@ export function ProjectWorkspace() {
       bibles: panel === "bibles",
       resources: panel === "resources",
       people: panel === "people",
+      preview: panel === "preview",
     }
     setParallelBiblesOpen(next.bibles)
     setVerseResourcesOpen(next.resources)
@@ -19750,6 +20699,7 @@ export function ProjectWorkspace() {
       writeParallelBiblesOpen(projectId, next.bibles)
       writeVerseResourcesOpen(projectId, next.resources)
       writeWhosWhoOpen(projectId, next.people)
+      writeDocumentPreviewOpen(projectId, next.preview)
     }
   }
 
@@ -19851,7 +20801,7 @@ export function ProjectWorkspace() {
                   onDelete={currentRoleLevel >= ROLE.PROJECT_LEAD ? setPendingDeleteId : undefined}
                   onApplySuggestion={handleApplyOneSuggestion}
                   onRenameCorpus={handleRenameCorpus}
-                  canExportByOrgPolicy={canExportByOrgPolicy}
+                  downloadOriginalDisabledReason={downloadOriginalDisabledReason}
                   assignedFileIds={myAssignedFileIds}
                   filterFocus={fileFilterFocus}
                   // AQU-1569: PROJECT_LEAD+, mirroring the server floor for
@@ -19944,13 +20894,15 @@ export function ProjectWorkspace() {
               />
             }
             searchPanel={
-              <WorkspaceSearchState store={searchStore}>{({ results: searchResults, loading: searchLoading, ready: searchReady }) => (
+              <WorkspaceSearchState store={searchStore}>{({ results: searchResults, total: searchTotal, totalIsLowerBound: searchTotalIsLowerBound, loading: searchLoading, ready: searchReady }) => (
               <SearchDockPanel
                 activeFileId={activeFileId}
                 activeFileName={activeFileId ? (() => { const f = project.files.find((x) => x.id === activeFileId); return f ? fileDisplayName(f) : null })() : null}
                 loading={searchLoading}
                 ready={searchReady}
                 results={searchResults}
+                total={searchTotal}
+                totalIsLowerBound={searchTotalIsLowerBound}
                 onReady={buildIndex}
                 onSearch={(q, opts) => void runSearch(q, opts)}
                 onSearchPassages={runSearchPassages}
@@ -19967,6 +20919,7 @@ export function ProjectWorkspace() {
                   setParallelOpen(true)
                 }}
                 onExpandResults={(q) => setSearchExpandedQuery(q)}
+                resultsExpanded={searchExpandedQuery !== null}
                 bibleResourcesEnabled={resolveBibleResourcesEnabled(
                   project.bibleResourcesEnabled,
                   projectHasScriptureFiles(project.files),
@@ -19982,6 +20935,7 @@ export function ProjectWorkspace() {
         header={
           <WorkspaceHeader
             project={project}
+            extraMenuItems={booksMenuItems}
             onImport={project ? handleHeaderImport : undefined}
             importDisabledReason={importDenialReason}
             onSettings={project ? openProjectSettings : undefined}
@@ -20163,7 +21117,13 @@ export function ProjectWorkspace() {
             </div>
             {/* AQU-981: bulk recordings upload — progress, then its summary. */}
             <div className="px-3 py-1 empty:hidden">
-              <RecordingsUploadBanner />
+              {/* AQU-2664 re-check S2: a bulk upload lands on the main track;
+                  when that track is evened, its finish offers to even it. */}
+              <RecordingsUploadBanner
+                evenOutTrack={canEvenOut && evenOutStates.has("target-audio") && evenedTakesIn(evenOutCells, { slots: ["recording", "generatedVoice"] }).length > 0
+                  ? () => openEvenOut(["target-audio"])
+                  : undefined}
+              />
             </div>
             {/* F6: stale-sibling dead-letter banner. Clicking "View in
                 history" routes to the affected cell's history drawer where
@@ -20417,14 +21377,16 @@ export function ProjectWorkspace() {
             className="relative flex h-full w-full flex-col"
             {...(timelineStacked ? { "data-media-editor": "" } : {})}
           >
-            <ExtensionsBar choice={extensionEditorChoice} />
+            <ExtensionsBar choice={extensionEditorChoice} fileId={activeFile?.id ?? null} />
             {/* FRO-309: Expanded search results overlay */}
             {searchExpandedQuery !== null && (
               <div className="absolute inset-0 z-20 bg-background">
-                <WorkspaceSearchState store={searchStore}>{({ results: searchResults }) => (
+                <WorkspaceSearchState store={searchStore}>{({ results: searchResults, total: searchTotal, totalIsLowerBound: searchTotalIsLowerBound }) => (
                 <SearchResultsView
                   query={searchExpandedQuery}
                   results={searchResults}
+                  total={searchTotal}
+                  totalIsLowerBound={searchTotalIsLowerBound}
                   onJumpToResult={(result) => {
                     setSearchExpandedQuery(null)
                     void handleSearchSelect(result, searchExpandedQuery)
@@ -20680,7 +21642,7 @@ export function ProjectWorkspace() {
                     onReviewCharacterDisagreements={openCharacterCheck}
                     hasAudioCueTrack={audioCueSibling !== null}
                     audioCues={audioCues}
-                    targetCells={audioCueCells}
+                    targetCells={timelineHeardCells}
                     cueLinks={cueLinks}
                     cueLinksFailed={Boolean(cueLinksError)}
                     cueLinksPending={cueLinksPending}
@@ -20715,6 +21677,7 @@ export function ProjectWorkspace() {
                     recordingSlot={recordingCellId !== null ? recordingSlot : null}
                     project={editorProject ?? project ?? undefined}
                     onSelectCell={setTimelineSelectedCellId}
+                    onSelectionChange={setTimelineSelection}
                     // AQU-928: transcription emits contributor-level events, so
                     // a viewer/reviewer must not be offered the row at all —
                     // the same gate `legacyMeasure` uses below.
@@ -20744,6 +21707,13 @@ export function ProjectWorkspace() {
                     // Colour rides the same clearance alone (Sam, 2026-09-26):
                     // how a track looks, not what the timeline holds.
                     onSetTrackColor={canReorderTracks ? handleSetTrackColor : undefined}
+                    // AQU-2664 (board 74): a track's volume, at a take's
+                    // volume level (Contributor); its other settings stay
+                    // with maintainers.
+                    onSetTrackVolume={canSetTrackVolume(project?.syncRole?.level ?? null) ? handleSetTrackVolume : undefined}
+                    // AQU-2664 (boards 71, 74): each track's ≈ and the Even out
+                    // window, for anyone who may even takes out.
+                    evenOut={timelineEvenOut}
                     // AQU-1566: a caption track already on an empty linked
                     // video becomes its rows. Maintainer, no switch.
                     onPromoteTrackToRows={offerCaptionRows ? requestUseTrackAsRows : undefined}
@@ -20897,6 +21867,7 @@ export function ProjectWorkspace() {
                     canEdit={extensionEditorConfig?.canEdit ?? false}
                     onAttachMediaFile={canUploadSourceMedia ? handleAttachMediaFile : undefined}
                     onAttachMediaUrl={canUploadSourceMedia ? handleAttachMediaUrl : undefined}
+                    sourceMediaNote={sourceMediaNote}
                     onOpenMediaView={lens === "audio" ? undefined : handleOpenMediaView}
                     onAttachCaptions={offerCaptionRows ? handleAttachCaptionsAsRows : undefined}
                     onUseCaptionTrackAsRows={offerCaptionRows ? requestUseTrackAsRows : undefined}
@@ -20921,6 +21892,9 @@ export function ProjectWorkspace() {
                     fileId={activeFileId}
                     lane={activeLane}
                     store={cellStore}
+                    usfm={activeFile?.type === "usfm"}
+                    fileName={activeFile?.name ?? null}
+                    lang={activeLaneTargetLanguage}
                     loading={cellsLoading}
                     editable={!laneWriteFrozen && canPerform("target.cell.commit", project.syncRole?.level ?? null)}
                     lockedBy={checkLockHolder}
@@ -20974,7 +21948,7 @@ export function ProjectWorkspace() {
             archivedLaneLabel={activeLaneLock?.label ?? null}
             languagesLoading={lanesPending}
             onLaneChange={setActiveLane}
-            defaultLaneLabel={laneLabels[""] || activeTargetLanguage || "Target"}
+            defaultLaneLabel={laneLabels[""] || activeTargetLanguage || t("editor.column.target")}
             laneLabels={laneLabels}
             laneCodes={laneCodes}
             // AQU-583: the TARGET tag is the discoverable entry point to change
@@ -21016,6 +21990,7 @@ export function ProjectWorkspace() {
             getTokenForFile={getTokenForFile}
             getAlignmentModel={getAlignmentModel}
             getStatisticalBt={getStatisticalBt}
+            btCorpusSignal={corpusSource.signal}
             onAlignmentSeedChange={handleAlignmentSeedChange}
             onSeekToCue={isSubtitleFile && timelineStacked ? handleCueSeek : undefined}
             playingCue={playingCue}
@@ -21054,6 +22029,7 @@ export function ProjectWorkspace() {
             onAttachCaptions={offerCaptionRows ? handleAttachCaptionsAsRows : undefined}
             onUseCaptionTrackAsRows={offerCaptionRows ? requestUseTrackAsRows : undefined}
             linkedVideoSound={linkedVideoSound}
+            sourceMediaNote={sourceMediaNote}
             onCellCommitted={handleCellCommitted}
             onValidated={handleCellValidated}
             repetitionCounts={repetitionCounts}
@@ -21092,8 +22068,11 @@ export function ProjectWorkspace() {
             chapterNavTrailing={timelineStacked || !fileChapterToolbar ? undefined : CHAPTER_NAV_TRAILING_OUTLET}
             // AQU-2310: gated on role and live link inside the table.
             milestoneEditing={milestoneEditing}
-            // AQU-1758: a book's timeline shows the chapter the table is on.
-            onActiveChapterChange={sequenceTimeline ? handleTableChapterChange : undefined}
+            // The table names the milestone on screen, including the text view,
+            // so a batch on this book opens on the chapter in view. Chosen
+            // scope moves only for a book timeline or a split timed file, so a
+            // scroll does not re-render this shell otherwise.
+            onActiveChapterChange={handleTableChapterChange}
             onChapterPicked={sequenceTimeline ? handleChapterPicked : undefined}
           />
               </ChapterNavTrailingContext.Provider>
@@ -21231,6 +22210,24 @@ export function ProjectWorkspace() {
                 />
                 </Suspense>
               )}
+              {/* The document preview: the open Word or PowerPoint file as the
+                  document an export writes now — open panel only. */}
+              {rightRail.openPanel === "preview" && activeDocumentPreviewKind && activeFileId && project && (
+                <Suspense fallback={null}>
+                <DocumentPreviewSidebar
+                  key={`${activeFileId}:${activeLane ?? ""}`}
+                  kind={activeDocumentPreviewKind}
+                  projectId={project.id}
+                  fileId={activeFileId}
+                  lane={activeLane}
+                  targetLanguage={laneLanguageCodeForTag(activeLane, laneRows)}
+                  cells={legacyCells}
+                  cellsLoading={cellsLoading}
+                  getToken={getTokenForFile}
+                  onClose={() => selectRightRailPanel(null)}
+                />
+                </Suspense>
+              )}
               {/* FRO-179: Translation Notes sidebar — shown when a TN file exists
                   and a translation cell with a matching canonicalRef is focused. */}
               {tnSidebarVisible && (
@@ -21319,6 +22316,16 @@ export function ProjectWorkspace() {
                   setAttachmentsDrawerOpen(false)
                   setCommentsCellId(cellId)
                 }}
+                // Comment from the finding itself, without leaving the check.
+                // Same gate as the comments drawer's composer: a viewer below
+                // the org's create floor gets the drawer, which says why.
+                onAddComment={
+                  (project?.syncRole?.level != null
+                    ? canMutateComment("comment.create", project.syncRole.level, true, commentFloorsFrom(project))
+                    : perms.canEditComments)
+                    ? addThread
+                    : undefined
+                }
               />
             )}
             {drawerRuleId && (
@@ -21439,9 +22446,11 @@ export function ProjectWorkspace() {
                 className={showAudioToolbar ? "px-0 py-0.5" : undefined}
                 progress={editorStatusBarProgress}
                 getHealthByCell={getStatusBarHealth}
+                nameCells={nameStatusBarCells}
                 projectHealth={projectHealth}
                 staleSourceCount={staleCellIds.size}
                 onJumpToCell={jumpToCellId}
+                checksPending={health.infractionsPending}
               />
             ) : null
 
@@ -21579,7 +22588,11 @@ export function ProjectWorkspace() {
           // Stage 4: with an audio VTT imported, the recorder walks the CUES —
           // the units the picture wants recorded — and Next/Prev, the count-in
           // and the take's window all follow the cue's own timing.
-          cells={audioCueCells ?? legacyCells}
+          // AQU-2711 x AQU-2253 (review, Nov 25): the heard lines of the
+          // milestone on the timeline, with Split into milestones on.
+          // A line opened from outside the milestone (the table's own record
+          // button) still finds its line: the whole cue file then.
+          cells={recorderCells}
           activeCellId={recordingCellId}
           // Where the take lands. "recording" for the default dub row, so its
           // behaviour is byte-for-byte unchanged; an added track's own id when
@@ -21743,6 +22756,11 @@ export function ProjectWorkspace() {
           excludeFrontMatter={project.importExcludeFrontMatter}
           cellUnit={project.importCellUnit}
           sourceDisabledReason={sourceImportDenialReason}
+          // AQU-2682: an audio or video import stores the file's source audio,
+          // held to the same "every language" answer as the empty file's upload.
+          mediaDisabledReason={sourceMediaNoteKind === "needsEveryLanguage"
+            ? t("importExport.upload.mediaNeedsEveryLanguage")
+            : sourceMediaNoteKind === "checking" ? t("importExport.upload.mediaAccessChecking") : null}
           translation={{
             // AQU-1365: "A translation" — fills a file's target lane from an
             // upload, through the same review the three-dot entry used to open.
@@ -21823,6 +22841,16 @@ export function ProjectWorkspace() {
       </Suspense>
       {/* AQU-1486: "Validate the repeated rows too?" and the bulk conflict picker. */}
       {repetitionDialogs}
+      {/* AQU-2664 (board 71): the one Even out window. */}
+      <EvenOutWindow
+        ref={evenOutWindowRef}
+        cells={evenOutCells}
+        tracks={timelineTracks}
+        run={(takes, opts) => handleEvenOut(takes, { ...opts, markAsRun: true })}
+        clear={(takes, opts) => handleClearEvenOut(takes, opts)}
+        onRan={handleEvenOutRan}
+        onCleared={handleEvenOutCleared}
+      />
       {/* Label-import / direction-role results use toast (see toast.add above). */}
       <Suspense fallback={null}>
         <ExportDialog
@@ -21973,7 +23001,7 @@ export function ProjectWorkspace() {
           onAcknowledge={acknowledgeLaneArchived}
         />
       )}
-      <WorkspaceSearchState store={searchStore}>{({ results: searchResults, loading: searchLoading, ready: searchReady }) => (
+      <WorkspaceSearchState store={searchStore}>{({ results: searchResults, total: searchTotal, totalIsLowerBound: searchTotalIsLowerBound, loading: searchLoading, ready: searchReady }) => (
       <ParallelPassagesPanel
         open={parallelOpen}
         onOpenChange={setParallelOpen}
@@ -21987,6 +23015,8 @@ export function ProjectWorkspace() {
         loading={searchLoading}
         ready={searchReady}
         results={searchResults}
+        total={searchTotal}
+        totalIsLowerBound={searchTotalIsLowerBound}
         onReady={buildIndex}
         onSearch={runSearch}
         onSearchPassages={runSearchPassages}
@@ -22042,6 +23072,11 @@ export function ProjectWorkspace() {
           request={batchFileModal}
           batchSize={completionBatchSizeFor(project)}
           chunkSize={batchValidateChunk}
+          bookName={activeFile
+            ? (activeFile.bookCode ? (getBookName(activeFile.bookCode) ?? activeFile.name) : activeFile.name)
+            : undefined}
+          chapters={openFileChapters}
+          initialChapter={initialChapterScope(openFileChapters, batchFileModal.chapterKey)}
           canIncludeUntouchedAi={canIncludeUntouchedAiDrafts(project.syncRole?.level ?? null)}
           validateCandidates={activeFileId
             ? cellSummaries.filter((cell) => cell.fileId === activeFileId)
@@ -22058,21 +23093,28 @@ export function ProjectWorkspace() {
             // same predicate the run then applies.
             hasOpenFlags: batchModalOpenFlags,
           }}
+          flagIssue={batchModalFlagIssue}
           draftCells={batchFileModal.kind === "draft" && activeFileId
             ? getActiveCells().filter((cell) => cell.fileId === activeFileId)
             : []}
           onConfirmValidate={(choices) => {
-            batchValidateChoicesRef.current = choices
-            workspaceActions.find((action) => action.id === "batch-validate")
-              ?.run(actionCtx, actionArgs)
             setBatchFileModal(null)
+            runFileBatchAfterSync("validate", choices)
           }}
           onConfirmDraft={(choices) => {
-            draftChoicesRef.current = choices
-            const id = choices.scope === "next" ? "run-completions" : "complete-all"
-            workspaceActions.find((action) => action.id === id)?.run(actionCtx, actionArgs)
             setBatchFileModal(null)
+            runFileBatchAfterSync("draft", choices)
           }}
+        />
+      )}
+      {project && (
+        <BatchBooksDialog
+          ref={booksDialogRef}
+          books={batchBooks}
+          initialFileId={activeFileId}
+          validationCount={validationCount}
+          canIncludeUntouchedAi={canIncludeUntouchedAiDrafts(project.syncRole?.level ?? null)}
+          onConfirm={runAcrossBooks}
         />
       )}
       {pendingActionConfirm?.requiresConfirmation && (
@@ -22466,25 +23508,12 @@ export function ProjectWorkspace() {
               <p className="px-1 py-1 text-sm text-muted-foreground">{t("workspace.trash.empty")}</p>
             )}
             {trashFiles.map((f) => (
-              <div key={f.fileId} className="flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-accent">
-                <span className="flex-1 truncate text-muted-foreground">{f.name}</span>
-                {/* AQU-2260: labelled buttons say nothing on hover; what
-                    Delete forever does is the retention note below. */}
-                <button
-                  type="button"
-                  className="shrink-0 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
-                  onClick={() => void handleRestoreFile(f.fileId)}
-                >
-                  {t("common.restore")}
-                </button>
-                <button
-                  type="button"
-                  className="shrink-0 rounded px-1.5 py-0.5 text-xs text-destructive hover:bg-destructive/10"
-                  onClick={() => void handlePurgeFile(f.fileId)}
-                >
-                  {t("workspace.trash.deleteForever")}
-                </button>
-              </div>
+              <RecentlyDeletedRow
+                key={f.fileId}
+                file={f}
+                onRestore={() => void handleRestoreFile(f.fileId)}
+                onPurge={() => void handlePurgeFile(f.fileId)}
+              />
             ))}
             <p className="px-1 pt-2 text-xs leading-snug text-muted-foreground">
               {t("workspace.trash.retentionNote")}
@@ -22665,10 +23694,12 @@ function ArchivedProjectScreen({ project, onClose, onRestore }: ArchivedProjectS
             {t("workspace.backToDashboard")}
           </Button>
           {canRestore && (
-            <Button onClick={() => onRestore()}>
-              <Undo2 className="me-1 h-4 w-4" />
-              {t("common.restore")}
-            </Button>
+            <RestoreProjectButton onRestore={onRestore}>
+              <Button>
+                <Undo2 className="me-1 h-4 w-4" />
+                {t("common.restore")}
+              </Button>
+            </RestoreProjectButton>
           )}
         </div>
       </div>

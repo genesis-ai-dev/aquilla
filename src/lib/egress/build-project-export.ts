@@ -9,6 +9,7 @@
  * no Web Audio.
  */
 
+import { withTrackVolumes } from "@/lib/audio/track-volume"
 import type { CellData } from "@/hooks/useCells"
 import { loadProjectCellFiles } from "@/hooks/useProjectCells"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
@@ -259,7 +260,10 @@ export function audioUnitInputs(args: {
   const { selection, options, deps, file, lane } = args
   const mode = options.audioMode === "none" ? null : options.audioMode
   if (!mode) throw new Error("audio inputs asked for an export with no audio")
-  const cells = mergeCellsWithAudio(args.cells, new Map(Object.entries(args.listing.cells)))
+  // AQU-2664 re-check S5: each take carries its track's volume, which the
+  // one gain helper (export/clip-level.ts exportGainDb) applies: a track at
+  // −∞ is silent here as in every editor export.
+  const cells = withTrackVolumes(mergeCellsWithAudio(args.cells, new Map(Object.entries(args.listing.cells))), file.trackOverrides)
   // AQU-2488 (Sam, Nov 9): an export is what Play plays. The file's own
   // Timing choice (a file with nothing to follow follows its recordings), and
   // its own tracks, as the workspace reads them.

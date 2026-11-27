@@ -1,3 +1,4 @@
+import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 /**
  * Org data egress — shared types for the engine (src/lib/egress), the audio
  * assembly module (src/lib/export/audio-assembly.ts), and the UI
@@ -9,7 +10,6 @@
  * record. All work is client-side over existing sync-worker read endpoints.
  */
 
-import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 
 export type EgressTextMode = "original" | "convert" | "none"
 

@@ -77,10 +77,13 @@ import {
 import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { audioLineLabels } from "@/lib/export/audio-line-labels"
 import type { SkippedClip } from "@/lib/export/as-heard/render"
+import { trackVolumeOverrides, withTrackVolumes } from "@/lib/audio/track-volume"
+import { monoMeterHeldCount, withMonoLoudness } from "@/lib/export/mono-loudness"
+import { MonoLoudnessOption } from "@/components/MonoLoudnessOption"
 import { downloadSourceFile, downloadProjectZip, fetchSourceSidecar, fetchRemovedCells } from "@/lib/sync/source-export"
 import { exportPlainTextStructured } from "@/lib/export/exporters/plaintext"
 import { exportMarkdownStructured } from "@/lib/export/exporters/markdown"
-import { exportHtml, hasBibleVerses } from "@/lib/export/exporters/html"
+import { exportHtml, isBibleBookFile } from "@/lib/export/exporters/html"
 import { exportTsv } from "@/lib/export/exporters/tsv"
 import { exportCsv } from "@/lib/export/exporters/csv"
 import { exportXliff12Structured } from "@/lib/export/exporters/xliff12-structured"
@@ -363,7 +366,7 @@ const ROUND_TRIP_EXPORT_FORMATS: ReadonlySet<ExportFormat> = new Set<ExportForma
   "json",
 ])
 
-interface ExportDialogProps {
+export interface ExportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   /**
@@ -813,6 +816,8 @@ export function ExportDialog({
   /** AQU-1575, Audio by line only: copy each take as stored, or write every
    *  take as 16-bit / 48 kHz / mono WAV for a broadcast deliverable. */
   const [lineAudioFormat, setLineAudioFormat] = useState<ExportDialogMemory["lineAudioFormat"]>("original")
+  // Sam, question 93: mono loudness as heard (default) or as a meter reads it.
+  const [monoLoudness, setMonoLoudness] = useState<ExportDialogMemory["monoLoudness"]>("heard")
   /** Which audio deliverable the Audio card will produce. Mix tracks, a review
    *  folder, and a chapter stitch share a card and a button rather than
    *  competing as separate entries in the format list. */
@@ -862,20 +867,28 @@ export function ExportDialog({
       setVttIncludeSource(remembered.includeSource)
       setIncludeChapterHeadings(remembered.includeChapterHeadings)
       setLineAudioFormat(remembered.lineAudioFormat)
+      setMonoLoudness(remembered.monoLoudness)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
       // and the Export button acting on a format nobody can see.
-      if (
-        remembered.foldFormat &&
-        BASE_FORMAT_OPTIONS.some((f) => f.id === remembered.foldFormat)
-      ) {
-        setFormat(remembered.foldFormat as ExportFormat)
+      // Round-trip ids (idml, docx, …) are in the catalog for every file, but
+      // the fold only lists the one this file was imported as. Remembering
+      // InDesign from another file in the project must not make Export read a
+      // Word package as an IDML archive.
+      const rememberedFormat = remembered.foldFormat
+      const roundTripOnly = rememberedFormat === "usfm" || rememberedFormat === "docx"
+        || rememberedFormat === "pptx" || rememberedFormat === "idml" || rememberedFormat === "json"
+      const rememberedIsOffered = !!rememberedFormat
+        && BASE_FORMAT_OPTIONS.some((f) => f.id === rememberedFormat)
+        && !(roundTripOnly && (rememberedFormat !== activeFileType || !roundTripAvailable))
+      if (rememberedIsOffered) {
+        setFormat(rememberedFormat as ExportFormat)
       }
       restoredRef.current = true
     }
     prevOpenRef.current = open
-  }, [open, nativeFormatId, currentUsername, projectId, isDubbingFile])
+  }, [open, nativeFormatId, currentUsername, projectId, isDubbingFile, activeFileType, roundTripAvailable])
   const [dumpIncludeRefs, setDumpIncludeRefs] = useState(false)
 
   // AQU-437: Filename control state. Default changes with scope/format.
@@ -1098,6 +1111,7 @@ export function ExportDialog({
       includeSource: vttIncludeSource,
       includeChapterHeadings,
       lineAudioFormat,
+      monoLoudness,
     })
   }, [
     open,
@@ -1112,6 +1126,7 @@ export function ExportDialog({
     vttIncludeSource,
     includeChapterHeadings,
     lineAudioFormat,
+    monoLoudness,
   ])
 
   /**
@@ -1185,20 +1200,9 @@ export function ExportDialog({
   const [sdbhSkeleton, setSdbhSkeleton] = useState<File | null>(null)
   const hasSdbhFiles = projectFiles.some((f) => f.type === "sdbh")
 
-  /**
-   * AQU-2182/AQU-2210: the Web page lays out one Bible book. A USFM or eBible
-   * file is one by definition (AQU-2211: a migrated book now lands as either);
-   * a `codex` file only when its lines carry Bible verse references — migrated
-   * Codex projects also store dubbing episodes, Pilgrim's Progress and
-   * commentaries as `codex`, and only the lines tell them apart.
-   */
-  const offersHtmlPage = useMemo(
-    () =>
-      activeFileType === "usfm"
-      || activeFileType === "ebible"
-      || (activeFileType === "codex" && hasBibleVerses(cells)),
-    [activeFileType, cells],
-  )
+  /** AQU-2182/AQU-2210: the Web page lays out one Bible book — the same rule
+   *  that offers the Bible document layout and its reading preview. */
+  const offersHtmlPage = useMemo(() => isBibleBookFile(activeFileType, cells), [activeFileType, cells])
 
   /**
    * What the fold offers, in what order.
@@ -1253,13 +1257,18 @@ export function ExportDialog({
     if (format === "sdbh-xml" && !hasSdbhFiles) setFormat("tsv")
   }, [format, hasSdbhFiles])
 
-  // Web page comes and goes per file inside one project (a migrated project can
-  // hold Bible books beside Pilgrim's Progress), while the remembered fold
-  // format is restored per project — so a page remembered from Ruth must not
-  // stay selected, unseen, on a file that is not offered it.
+  // The fold format is remembered per project. A choice that this file does
+  // not offer — a Web page remembered from Ruth, or InDesign remembered from
+  // another file — must not stay selected unseen, where the footer Export
+  // button would still run it.
   useEffect(() => {
-    if (format === "html" && !offersHtmlPage) setFormat(nativeFormatId ?? "tsv")
-  }, [format, offersHtmlPage, nativeFormatId])
+    const roundTripOnly = format === "usfm" || format === "docx" || format === "pptx"
+      || format === "idml" || format === "json"
+    const hiddenRoundTrip = roundTripOnly && (format !== activeFileType || !roundTripAvailable)
+    if (hiddenRoundTrip || (format === "html" && !offersHtmlPage)) {
+      setFormat(nativeFormatId ?? "tsv")
+    }
+  }, [format, activeFileType, roundTripAvailable, offersHtmlPage, nativeFormatId])
 
   // Reset scope to "file" when switching to a file-only format.
   useEffect(() => {
@@ -1575,6 +1584,24 @@ export function ExportDialog({
     onlyApproved: contentMode === "validated-only",
     approvalsNeeded: audioValidationRequirement,
   }
+
+  // AQU-2664: every take carries its track's volume (the header's fader), so
+  // the files sound like the timeline. Merged onto AQU-2488's engine: every
+  // line goes in, as audioLineCells (the engine itself leaves hidden lines
+  // silent and applies "Validated translations only").
+  const audioExportCells = useMemo(
+    // Question 93: with the meter choice, evened mono takes are stamped for the
+    // one gain rule to write 3 dB hotter (export/mono-loudness.ts).
+    () => withMonoLoudness(withTrackVolumes(audioLineCells, trackVolumeOverrides(timelineTracks)), monoLoudness),
+    [audioLineCells, timelineTracks, monoLoudness],
+  )
+
+  // Re-check S4: evened takes the meter reading would hold back, among the
+  // lines that can sound (hidden lines never do).
+  const monoHeldCount = useMemo(
+    () => (monoLoudness === "meter" ? monoMeterHeldCount(audioSourceCells) : 0),
+    [monoLoudness, audioSourceCells],
+  )
 
   const episodeEstimate = useMemo(
     // AQU-2650: read off the same plan the export is written from, with the
@@ -1963,7 +1990,7 @@ export function ExportDialog({
         // (projectId, fileId) — wrap it to match the fetchCellAudio signature.
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioByCharacter({
-          cells: audioLineCells,
+          cells: audioExportCells,
           timing: exportTiming,
           tracks: exportTracks,
           clockLengthSec: exportClockSec,
@@ -2071,7 +2098,7 @@ export function ExportDialog({
         const decode = (await import("@/lib/audio/decode-mono")).decodeToMono48k
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioPerLine({
-          cells: audioLineCells,
+          cells: audioExportCells,
           timing: exportTiming,
           ...audioApproval,
           resolveName: resolveCharacterName,
@@ -2116,7 +2143,7 @@ export function ExportDialog({
         const { fetchCellAudio } = await import("@/lib/audio/upload")
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioByChapter({
-          cells: audioLineCells,
+          cells: audioExportCells,
           timing: exportTiming,
           tracks: exportTracks,
           clockLengthSec: exportClockSec,
@@ -2949,6 +2976,7 @@ export function ExportDialog({
                 ))}
               </RadioGroup>
               {audioMode === "audio-by-line" && renderLineFormatOption()}
+              <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />
               {audioMode === "audio-episode" && renderEpisodeEstimate()}
               {/* The preview belongs WITH the button that acts on it. */}
               {audioMode === "audio-chapter" ? renderChapterPreview() : renderCharacterPreview()}
@@ -3431,6 +3459,9 @@ export function ExportDialog({
         {!isDubbingFile && format === "audio-by-line"
           // i18n-exempt "file" is an ExportScope tag, not copy
           && effectiveScope === "file" && renderLineFormatOption()}
+        {!isDubbingFile && (format === "audio-by-character" || format === "audio-episode" || format === "audio-by-line" || format === "audio-chapter")
+          // i18n-exempt "file" is an ExportScope tag, not copy
+          && effectiveScope === "file" && <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />}
         {/* Who is recorded — on the card for a dubbing file. */}
         {!isDubbingFile && (format === "audio-by-character" || format === "audio-episode" || format === "audio-by-line")
           // i18n-exempt "file" is an ExportScope tag, not copy
@@ -3666,7 +3697,7 @@ export function ExportDialog({
             </ul>
           </div>
         ))}
-        <ExtensionExports projectId={projectId} fileId={activeFileId} lane={targetLang ?? ""} getToken={getToken} />
+        <ExtensionExports projectId={projectId} fileId={activeFileId} lane={targetLang ?? ""} getToken={getToken} onBeforeNavigate={() => handleOpenChange(false)} />
         </>
         )}
         </DialogBody>

@@ -39,6 +39,7 @@ function makeHost(take: StationTake): StationHost {
     voteState: () => ({ canVote: true, voted: false }),
     vote: vi.fn(async () => {}),
     trim: vi.fn(async () => {}),
+    takeIsLayer: () => false,
     approvalsNeeded: 1,
     pauseOtherPlayback: () => {},
     reportHistory: () => {},

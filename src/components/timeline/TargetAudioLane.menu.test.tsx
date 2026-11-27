@@ -703,6 +703,27 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     expect(actions.vote).not.toHaveBeenCalled()
   })
 
+  // Browser pass, Nov 27: in Safari a tap on a greyed item's (i) did nothing.
+  // The disabled item cancelled the tap's pointerdown, and Safari then makes no
+  // click. The (i) keeps its pointerdown, so the click comes and opens it.
+  it("a tap on a greyed item's (i) opens the reason: its pointerdown is not cancelled", async () => {
+    const reason = NEED_CONTRIBUTOR("Viewers")
+    const actions = menuActions({ refusals: { remove: reason } })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={actions} />,
+    )
+    rightClick("tl-target-c1", 80)
+    await screen.findByTestId("tl-take-menu-delete")
+    const info = screen.getByRole("button", { name: "About Delete take" })
+    const text = screen.getByTestId("tl-take-menu-delete-reason")
+    expect(fireEvent.pointerDown(info, { pointerType: "touch", pointerId: 2, button: 0 }), "pointerdown cancelled").toBe(true)
+    fireEvent.pointerUp(info, { pointerType: "touch", pointerId: 2, button: 0 })
+    fireEvent.click(info)
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(screen.getByTestId("tl-take-menu-delete")).toBeInTheDocument()
+    expect(actions.remove).not.toHaveBeenCalled()
+  })
+
   it("a keyboard user opens and shuts the (i) with Enter and Space, the menu staying open", async () => {
     const reason = NEED_CONTRIBUTOR("Viewers")
     const actions = menuActions({ refusals: { rename: reason } })

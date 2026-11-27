@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu"
 import { toSections } from "./overflow-menu-sections"
@@ -159,6 +159,22 @@ describe("OverflowMenu item (i)", () => {
     await userEvent.keyboard(" ")
     expect(text).toHaveAttribute("data-open", "false")
     expect(screen.getByRole("menuitem", { name: "Attach captions" })).toBeInTheDocument()
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  // AQU-2585 (browser pass, Nov 27): on an iPad or iPhone a tap on a greyed
+  // item's (i) did nothing. The disabled item cancels every pointerdown inside
+  // it, and Safari then makes no click from the tap. The (i) keeps its
+  // pointerdown, so the tap's click comes and the reason opens.
+  it("keeps a tap's pointerdown on a greyed item's (i), so Safari still makes its click", async () => {
+    const onClick = vi.fn()
+    await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", onClick, testId: "captions" }])
+    const info = screen.getByRole("button", { name: "About Attach captions" })
+    const text = document.getElementById(info.getAttribute("aria-controls")!)!
+    expect(fireEvent.pointerDown(info, { pointerType: "touch", pointerId: 1, button: 0 }), "pointerdown cancelled").toBe(true)
+    fireEvent.pointerUp(info, { pointerType: "touch", pointerId: 1, button: 0 })
+    fireEvent.click(info)
+    expect(text).toHaveAttribute("data-open", "true")
     expect(onClick).not.toHaveBeenCalled()
   })
 

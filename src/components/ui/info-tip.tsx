@@ -43,6 +43,14 @@ export function InfoToggle({ open, onToggle, label, controls, testId, tabIndex }
         e.stopPropagation()
         onToggle()
       }}
+      onPointerDown={(e) => {
+        // Inside a menu the (i) keeps its pointerdown. A greyed (disabled)
+        // menu item cancels every pointerdown inside it, and Safari on iPad
+        // and iPhone then makes no click from a tap, so a tap on a greyed
+        // item's (i) opened nothing (AQU-2585, browser pass Nov 27). Kept
+        // here, the tap's click comes; the item itself still never runs.
+        if (e.currentTarget.closest('[role="menu"]')) e.stopPropagation()
+      }}
       onKeyDown={(e) => {
         // Inside a menu, the menu's own keys cancel Enter and Space, so a
         // keyboard user could reach the (i) and not open it. Kept here, they

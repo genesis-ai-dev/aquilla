@@ -1071,9 +1071,10 @@ CREATE TABLE cell_audio_validators (
     -- every row that predates the backfill (AQU-1616); not part of the PK,
     -- because (take, person) is already unique without it.
     lane_id    TEXT,
-    -- AQU-2733 (migration 0210): the app cast this vote by itself for the
+    -- AQU-2733 (migration 0214): the app cast this vote by itself for the
     -- recorder of a fresh take; not a person's verdict on the words, so the
     -- transcript check does not count it. A later vote replaces the row.
+    -- Votes cast before 0214 shipped are marked by the data fix 0215.
     auto       BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id, username)
 );

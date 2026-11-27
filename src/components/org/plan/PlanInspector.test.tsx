@@ -258,6 +258,27 @@ describe("marking done", () => {
       expect(onPatch).not.toHaveBeenCalled()
     })
 
+    // Sam, Nov 27 (Work Review q119): the mirror of AQU-2674. Text is judged
+    // wherever the book HAS text, in any language, so in an Audio language a
+    // book whose recordings are all approved and whose text is not pauses on
+    // the text, with the same choices.
+    it("an Audio language: a book with every recording approved and its text short pauses, and says it is the text", async () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 24, audioCount: 40, audioValidatedCount: 40 })
+      const { onPatch } = renderFor(book, "audio", deliversRecordsAudio("audio"))
+      expect(screen.queryByTestId("plan-nothing-left")).toBeNull()
+      fireEvent.click(screen.getByTestId("plan-mark-done"))
+      expect(screen.getByTestId("plan-done-nudge")).toHaveTextContent(/^Text validated is at 60%\./)
+      expect(onPatch).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByTestId("plan-mark-done-anyway"))
+      await marked(onPatch)
+    })
+
+    it("an Audio language: the text bar is drawn for a book that holds text", () => {
+      const book = unit({ totalCount: 40, filledCount: 40, validatedCount: 24, audioCount: 40, audioValidatedCount: 40 })
+      renderFor(book, "audio", deliversRecordsAudio("audio"))
+      expect(screen.getByTestId("plan-inspector-bars")).toHaveTextContent(/TXT/)
+    })
+
     it("a Text and audio language: pauses on the half that is short, and on both when both are", () => {
       const audioShort = unit({ totalCount: 40, filledCount: 40, validatedCount: 40, audioCount: 40, audioValidatedCount: 0 })
       const first = renderFor(audioShort, "text_and_audio", deliversRecordsAudio("text_and_audio"))

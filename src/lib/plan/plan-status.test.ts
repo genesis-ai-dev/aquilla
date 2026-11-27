@@ -1178,6 +1178,11 @@ describe("planDoneCheck — what Mark done pauses on", () => {
     { name: "both, both short", u: counts(100, 100, 50, 100, 40), hasAudio: true, hasText: true, short: true, pct: 40, shortOn: "both" },
     { name: "both, finished", u: counts(100, 100, 100, 100, 100), hasAudio: true, hasText: true, short: false, pct: 100, shortOn: null },
     { name: "audio against a cue sheet", u: counts(646, 0, 0, 548, 548, { audioTotalCount: 548 }), hasAudio: true, hasText: false, short: false, pct: 100, shortOn: null },
+    // Sam, Nov 27 (q119): the mirror of AQU-2674. The board owes no text in an
+    // Audio language (hasText false), but a book holding text is judged on it.
+    { name: "Audio language, takes finished and the book's text not", u: counts(40, 40, 24, 40, 40), hasAudio: true, hasText: false, short: true, pct: 60, shortOn: "text" },
+    { name: "Audio language, takes finished and the book's text finished", u: counts(40, 40, 40, 40, 40), hasAudio: true, hasText: false, short: false, pct: 100, shortOn: null },
+    { name: "Text language, the book's own takes short", u: counts(40, 40, 40, 40, 10), hasAudio: false, hasText: true, short: true, pct: 25, shortOn: "audio" },
     { name: "an empty unit", u: counts(0, 0, 0), hasAudio: false, hasText: true, short: true, pct: 0, shortOn: "text" },
     { name: "an empty audio-only unit", u: counts(0, 0, 0), hasAudio: true, hasText: false, short: true, pct: 0, shortOn: "audio" },
   ])("$name", ({ u, hasAudio, hasText, short, pct, shortOn }) => {

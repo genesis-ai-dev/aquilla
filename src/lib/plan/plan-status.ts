@@ -544,6 +544,9 @@ export interface PlanDoneCheck {
   /** Each medium's own validated share, 0–100; 0 for a medium not judged. */
   textPct: number
   audioPct: number
+  /** The halves judged: what the file owes, plus what the book holds. */
+  judgesText: boolean
+  judgesAudio: boolean
 }
 
 /**
@@ -565,7 +568,15 @@ export interface PlanDoneCheck {
  * On the COUNTS, never a rounded percentage (AQU-1493): 1,194 of 1,200 once
  * rounded to 100 and went through without a word. An empty unit still pauses.
  */
-export function planDoneCheck(u: PlanUnit, hasAudio: boolean, hasText = true): PlanDoneCheck {
+export function planDoneCheck(u: PlanUnit, owesAudio: boolean, owesText = true): PlanDoneCheck {
+  // ONE RULE BOTH WAYS (Sam, Nov 27, Work Review q119): a half is judged when
+  // the file owes it OR the book already holds some of it. AQU-2674 judged a
+  // Text language's book on takes it holds; the mirror judges an Audio
+  // language's book on text it holds, though the board owes no text there.
+  // A book holding none of a half is never judged on it, so a finished
+  // audio-only book still goes straight through (the partner's Leviticus).
+  const hasText = owesText || u.filledCount > 0
+  const hasAudio = owesAudio || planUnitExpectsAudio(u)
   const f = planUnitShortfall(u, hasAudio, hasText)
   const textPct = hasText ? planPct(u.validatedCount, u.totalCount) : 0
   // The count `planUnitShortfall` judges audio on, out of the cue sheet where
@@ -593,6 +604,8 @@ export function planDoneCheck(u: PlanUnit, hasAudio: boolean, hasText = true): P
     shortOn,
     textPct,
     audioPct,
+    judgesText: hasText,
+    judgesAudio: hasAudio,
   }
 }
 

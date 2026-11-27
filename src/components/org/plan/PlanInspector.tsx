@@ -174,6 +174,12 @@ export function PlanInspector({
   // (AQU-2674, Matthew): "a unit whose text is finished and whose takes are not
   // now pauses". The pause names the half that is short: a bare "Validated is
   // at 0%" sat under a TXT bar reading 100%. See `planDoneCheck`.
+  //
+  // Sam, Nov 27 (q119): and the mirror. `planDoneCheck` also judges any half
+  // the BOOK holds, so an Audio language's book with its takes approved and
+  // its text not pauses on "Text validated is at 60%". One rule both ways; the
+  // text bar and "Nothing left" below read the same judge, so the panel never
+  // says "Nothing left" over a pause.
   const judgeText = hasText && laneCountsText(delivers)
   const doneCheck = planDoneCheck(unit, hasAudio, judgeText)
   const doneShortWords =
@@ -428,7 +434,7 @@ export function PlanInspector({
             {/* AQU-955: per FILE, like the audio bar below and the tiles
                 further down. On an audio-only file this bar sat pinned at 0%
                 above a full audio bar and read as the book not being started. */}
-            {hasText && (
+            {(hasText || doneCheck.judgesText) && (
               <PlanBar
                 label={t("org.projectOverview.plan.textBarLabel")}
                 outer={planPct(unit.filledCount, unit.totalCount)}
@@ -697,7 +703,7 @@ export function PlanInspector({
                     nudge sits DIRECTLY ABOVE the button rather than beside it,
                     because it is the reason to press it — the hint beside the
                     button says what the button does, which is a different job. */}
-                {shortfall.worst === 0 && unit.totalCount > 0 && (
+                {!doneCheck.short && (
                   <p className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px]"
                      data-testid="plan-nothing-left">
                     {t("org.projectOverview.plan.nothingLeft")}

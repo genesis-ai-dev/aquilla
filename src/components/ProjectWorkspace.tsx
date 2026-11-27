@@ -14498,7 +14498,8 @@ export function ProjectWorkspace() {
   // item with it: the project's rules, or a file outside the person's
   // assignment, which `handleVoteTimelineTake` refuses (the open file's scope,
   // as the line's own check asks it).
-  const audioVoteReason = useMemo(() => audioBlockedReason(t), [t])
+  const audioVoteFloor = project?.validationRoleFloorAudio
+  const audioVoteReason = useMemo(() => audioBlockedReason(t, { validationRoleFloorAudio: audioVoteFloor }), [t, audioVoteFloor])
   const timelineVoteState = useCallback(
     (cellId: string, audioId: string) => {
       const owner = resolveTakeCellRef.current(cellId)

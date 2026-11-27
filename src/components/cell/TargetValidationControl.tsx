@@ -190,8 +190,8 @@ export function TargetValidationControl({
     ? "text-green-500"
     : state === "others" ? "text-muted-foreground/60" : "text-muted-foreground/30"
   // AQU-1571: a project rule about WHO validates reads like the role limit it
-  // is ("unavailable" — deliberately not naming the named-validator list, as
-  // audio does not); the reader's own latest change says so, since the way
+  // is ("unavailable" — not naming the named-validator list; audio names its
+  // rules since AQU-2585); the reader's own latest change says so, since the way
   // forward is someone else; scope comes last, as the rule nearest to hand
   // is the one worth reading.
   const tooltip = canValidateThisCell

@@ -1588,6 +1588,8 @@ export const sw: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "Sauti haijathibitishwa — bofya kuthibitisha",
   "editor.audioValidation.outOfScopeTooltip": "Nje ya faili ulizokabidhiwa",
   "editor.audioValidation.unavailableTooltip": "Uthibitishaji wa sauti haupatikani",
+  "editor.audioValidation.roleFloorTooltip": "Katika mradi huu, ni {role} na walio juu yao pekee wanaoweza kuthibitisha rekodi.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "Ni watu waliotajwa katika mipangilio ya mradi huu pekee wanaoweza kuthibitisha rekodi.",
   "editor.audioValidation.noAudioTooltip": "Hakuna sauti ya kuthibitisha",
   "editor.audioValidation.ariaNoAudio": "Hakuna sauti ya kuthibitisha — {ref}.",
   "editor.audioValidation.checkingTooltip": "Inakagua sauti…",

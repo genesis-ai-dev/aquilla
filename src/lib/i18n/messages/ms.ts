@@ -1336,6 +1336,8 @@ export const ms: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "Audio belum disahkan — klik untuk mengesahkan",
   "editor.audioValidation.outOfScopeTooltip": "Di luar fail yang ditugaskan kepada anda",
   "editor.audioValidation.unavailableTooltip": "Pengesahan audio tidak tersedia",
+  "editor.audioValidation.roleFloorTooltip": "Dalam projek ini, hanya {role} dan peranan di atasnya boleh mengesahkan rakaman.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "Hanya orang yang dinamakan dalam tetapan projek ini boleh mengesahkan rakaman.",
   "editor.audioValidation.noAudioTooltip": "Tiada audio untuk disahkan",
   "editor.audioValidation.ariaNoAudio": "Tiada audio untuk disahkan — {ref}.",
   "editor.audioValidation.checkingTooltip": "Menyemak audio…",

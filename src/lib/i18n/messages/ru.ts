@@ -1369,6 +1369,8 @@ export const ru: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "Аудио не подтверждено — нажмите, чтобы подтвердить",
   "editor.audioValidation.outOfScopeTooltip": "Вне назначенных вам файлов",
   "editor.audioValidation.unavailableTooltip": "Подтверждение аудио недоступно",
+  "editor.audioValidation.roleFloorTooltip": "В этом проекте подтверждать записи могут только {role} и роли выше.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "Подтверждать записи могут только люди, указанные в настройках этого проекта.",
   "editor.audioValidation.noAudioTooltip": "Нет аудио для подтверждения",
   "editor.audioValidation.ariaNoAudio": "Нет аудио для подтверждения — {ref}.",
   "editor.audioValidation.checkingTooltip": "Проверка наличия аудио…",

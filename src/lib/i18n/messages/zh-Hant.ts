@@ -1344,6 +1344,8 @@ export const zh_Hant: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "錄音尚未驗證 — 按一下即可驗證",
   "editor.audioValidation.outOfScopeTooltip": "不在你被指派的檔案範圍內",
   "editor.audioValidation.unavailableTooltip": "無法使用錄音驗證",
+  "editor.audioValidation.roleFloorTooltip": "在此專案中，只有{role}及以上角色可以驗證錄音。",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "只有此專案設定中指定的人員可以驗證錄音。",
   "editor.audioValidation.noAudioTooltip": "沒有可驗證的錄音",
   "editor.audioValidation.ariaNoAudio": "沒有可驗證的錄音 — {ref}。",
   "editor.audioValidation.checkingTooltip": "正在檢查是否有錄音…",

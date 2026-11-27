@@ -2,7 +2,7 @@
 // everyone. These are the pieces of the workspace's one filter.
 import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
-import { leadHiddenLines, linesGoneIn, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
+import { leadHiddenLines, linesGoneIn, startLineFor, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "./media-lines"
 import { CellStore } from "@/hooks/useActiveCellStore"
 import { mergeCellsDelta } from "@/lib/sync/cells-cache"
 import type { CellRow } from "@/lib/sync/cells-read-types"
@@ -232,5 +232,24 @@ describe("linesGoneIn — which lines are gone from their file, as playback is t
     const isGone = gone(loaded(), new Set(["h2"]), "cue")
     expect(isGone(of("h2", "cue"))).toBe(true)
     expect(isGone(of("h1", "cue"))).toBe(false)
+  })
+})
+
+// Review (Nov 27), finding 7: the selected line hidden (by the person, or a
+// collaborator) — Play started at the top of the file. It starts at the next
+// line still shown after it, as the run moves on from a line hidden while it plays.
+describe("where Play starts when the selected line is gone (startLineFor)", () => {
+  const file = ["a", "b", "c", "d"].map((id) => ({ id }))
+  const shown = (...ids: string[]) => ids.map((id) => ({ id }))
+  it("the selected line itself while it is shown", () => {
+    expect(startLineFor("b", file, shown("a", "b", "c", "d"))).toBe("b")
+  })
+  it("the next line shown after it when it is hidden or removed", () => {
+    expect(startLineFor("b", file, shown("a", "d"))).toBe("d")
+    expect(startLineFor("x", file, shown("a", "d"))).toBeNull()
+  })
+  it("none after it: none (Play starts as with nothing selected)", () => {
+    expect(startLineFor("d", file, shown("a", "b"))).toBeNull()
+    expect(startLineFor(null, file, shown("a"))).toBeNull()
   })
 })

@@ -364,7 +364,7 @@ import { planQuoteSplits, quoteSplitCandidates, quoteSplitForRow } from "@/lib/c
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
 import type { QuoteSplitPiece } from "@/lib/cells/quote-split"
 import { isHiddenCell, isVisibleCell } from "@/lib/cells/hidden"
-import { leadHiddenLines, linesGoneIn, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
+import { leadHiddenLines, linesGoneIn, startLineFor, textTracksWithoutHidden, timelineBarLines, withoutHiddenLines } from "@/lib/timeline/media-lines"
 import { SplitAtQuotesDialog as SplitAtQuotesDialogImpl } from "@/components/SplitAtQuotesDialog"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
@@ -16447,6 +16447,12 @@ export function ProjectWorkspace() {
     return leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: pageLines })
   }, [showHiddenCellsPref, mayParkCellsInProject, legacyCells, splitByMilestone, milestonePages, chosenScopeKey])
   const handleShowHiddenLine = useCallback((cellId: string) => requestShowCellRef.current(cellId), [])
+  // Review (Nov 27), finding 7: Play from the selected line — or, hidden since
+  // it was selected, from the next line shown after it, never from the top.
+  const timelineStartCellId = useMemo(
+    () => startLineFor(timelineSelectedCellId, legacyCells, timelineCells),
+    [timelineSelectedCellId, legacyCells, timelineCells],
+  )
   // The bottom strip reads its own audio and merges it in; it gets the same
   // lines by id.
   // AQU-2503: never a hidden line — the whole file is `mediaPlainCells`.
@@ -18615,13 +18621,13 @@ export function ProjectWorkspace() {
     // the bar's own button — start at the highlighted section when there is
     // one (AQU-666), and mark that explicit so a missing clip is surfaced
     // there rather than skipped past (AQU-660).
-    const from = timelineSelectedCellId
-      ? timelineCells.findIndex((c) => c.id === timelineSelectedCellId)
+    const from = timelineStartCellId
+      ? timelineCells.findIndex((c) => c.id === timelineStartCellId)
       : -1
     const ctx = { cells: timelineCells, projectId: project.id, session: frontierSession }
     if (from >= 0) startQueue(ctx, from, true)
     else startQueueAtTime(ctx, 0, { play: true })
-  }, [project?.id, timelineCells, frontierSession, timelineSelectedCellId, videoIsTransport, virtualIsTransport, timelineAudioLoaded])
+  }, [project?.id, timelineCells, frontierSession, timelineStartCellId, videoIsTransport, virtualIsTransport, timelineAudioLoaded])
 
   // AQU-654: count outstanding (non-waived) LQA/validation infractions on the
   // active file. Export never hard-blocks on these — the count only drives a
@@ -21426,7 +21432,7 @@ export function ProjectWorkspace() {
                 session={frontierSession ?? null}
                 settings={tts.laneSettings}
                 onActiveCell={handleBarActiveCell}
-                startCellId={timelineSelectedCellId}
+                startCellId={timelineStartCellId}
                 coreMediaUrl={activeFile.coreMediaUrl ?? null}
                 videoPaneOnScreen={showVideoPane}
                 timelineDurationSec={timelineDurationSec}
@@ -21787,7 +21793,7 @@ export function ProjectWorkspace() {
                   // bar names the voice the sounding line speaks with HERE.
                   settings={tts.laneSettings}
                   onActiveCell={handleBarActiveCell}
-                  startCellId={timelineSelectedCellId}
+                  startCellId={timelineStartCellId}
                   coreMediaUrl={activeFile?.coreMediaUrl ?? null}
                   videoPaneOnScreen={showVideoPane}
                   // AQU-646 stage 3h: what the bar reads on a file with timings

@@ -148,3 +148,24 @@ export function linesGoneIn(
     },
   }
 }
+
+/**
+ * Review (Nov 27), finding 7: where Play starts from a selected line. The
+ * line itself while the timeline shows it; hidden or removed since it was
+ * selected (by the person, or a collaborator), the next line after it in the
+ * file that is still shown — as a run moves on from a line hidden while it
+ * plays. Null: Play starts as with nothing selected.
+ */
+export function startLineFor(
+  selectedId: string | null,
+  fileLines: readonly { id: string }[],
+  shownLines: readonly { id: string }[],
+): string | null {
+  if (!selectedId) return null
+  const shown = new Set(shownLines.map((l) => l.id))
+  if (shown.has(selectedId)) return selectedId
+  const at = fileLines.findIndex((l) => l.id === selectedId)
+  if (at < 0) return null
+  for (let i = at + 1; i < fileLines.length; i++) if (shown.has(fileLines[i].id)) return fileLines[i].id
+  return null
+}

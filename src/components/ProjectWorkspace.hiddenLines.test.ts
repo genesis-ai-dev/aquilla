@@ -204,6 +204,16 @@ describe("bringing a hidden line back (AQU-2503)", () => {
   })
 })
 
+// Review (Nov 27), finding 7 (lib/timeline/media-lines.test.ts): Play, Space
+// and the bars start from the selected line, or the next shown after it.
+describe("where Play starts once the selected line is hidden", () => {
+  it("every start reads the one answer", () => {
+    has("startLineFor(timelineSelectedCellId, legacyCells, timelineCells)")
+    has("timelineCells.findIndex((c) => c.id === timelineStartCellId)")
+    lacks("startCellId={timelineSelectedCellId}")
+  })
+})
+
 describe("the lead's marker (AQU-2503, drawing 6)", () => {
   it("hands the timeline hidden lines only for someone who may hide lines with Show hidden cells on", () => {
     has("leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: pageLines })")

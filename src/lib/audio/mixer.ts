@@ -80,12 +80,16 @@ const isParts = (l: ClipLevels): l is readonly ClipLevel[] => Array.isArray(l)
  * Null when every piece plays as recorded.
  */
 export function joinedLevelsOf(
-  pieces: readonly { start: number; end: number; gapBeforeSec?: number; att: Parameters<typeof clipLevelOf>[0] }[],
+  pieces: readonly { start: number; end: number; gapBeforeSec?: number; overlapBeforeSec?: number; att: Parameters<typeof clipLevelOf>[0] }[],
 ): readonly ClipLevel[] | null {
   let at = 0
   let any = false
   const out = pieces.map((p) => {
-    at += p.gapBeforeSec != null && p.gapBeforeSec > 0 ? p.gapBeforeSec : 0
+    // As the joined copy places it (tail-cut `spanPlaces`): after the silence
+    // left before it, or pulled back over the piece before (AQU-2432).
+    const gap = p.gapBeforeSec != null && p.gapBeforeSec > 0 ? p.gapBeforeSec : 0
+    const overlap = p.overlapBeforeSec != null && p.overlapBeforeSec > 0 ? p.overlapBeforeSec : 0
+    at = Math.max(0, at + gap - overlap)
     const own = clipLevelOf(p.att)
     if (own) any = true
     const level: ClipLevel = { ...(own ?? FLAT_LEVEL), startSec: at, endSec: at + (p.end - p.start) }

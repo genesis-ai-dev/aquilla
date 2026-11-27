@@ -545,7 +545,7 @@ interface OverlayEntry {
   /** AQU-2494 (review, Nov 9): a cut take played as ONE joined copy (following
    *  the recordings): its pieces, so each is mixed at its own volume and fades
    *  where it sits in the copy. Absent on every other entry. */
-  joinedPieces?: readonly { audioId: string; start: number; end: number; gapBeforeSec?: number }[]
+  joinedPieces?: readonly { audioId: string; start: number; end: number; gapBeforeSec?: number; overlapBeforeSec?: number }[]
   /**
    * AQU-2252: a LAYER — a take on an added track, sounding on its own while
    * the file follows its recordings — and the programme second it was fired
@@ -1133,7 +1133,7 @@ function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url
  */
 function entryLevel(
   entry: Pick<OverlayEntry, "cellId" | "audioId">,
-  pieces: readonly { audioId: string; start: number; end: number; gapBeforeSec?: number }[] | undefined,
+  pieces: readonly { audioId: string; start: number; end: number; gapBeforeSec?: number; overlapBeforeSec?: number }[] | undefined,
 ): ClipLevels | null {
   const atts = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments
   return pieces

@@ -299,6 +299,17 @@ describe("a joined copy's levels", () => {
     expect(levelAt(4.5, levels!)).toBe(0)
   })
 
+  // Review, Nov 27: a piece dragged back over the one before (AQU-2432) sits
+  // where the joined copy and the memory spans put it, its level with it.
+  it("puts a piece pulled back over the one before where it sounds", () => {
+    const levels = joinedLevelsOf([
+      { start: 0, end: 2, att: { trimEndMs: 2000 } },
+      { start: 2, end: 4, overlapBeforeSec: 0.5, att: { fadeOutMs: 500, trimStartMs: 2000, trimEndMs: 4000 } },
+    ])
+    expect(levels![1]).toMatchObject({ startSec: 1.5, endSec: 3.5 })
+    expect(levelAt(3.5, levels!)).toBe(0)
+  })
+
   it("is absent when every piece plays as recorded", () => {
     expect(joinedLevelsOf([{ start: 0, end: 1, att: {} }, { start: 1, end: 2, att: undefined }])).toBeNull()
   })

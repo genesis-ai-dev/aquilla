@@ -283,6 +283,7 @@ import { useFileMeta } from "@/hooks/useFileMeta"
 import { useCellLabelsPreference } from "@/hooks/useCellLabelsPreference"
 import { useTargetKeyTermHighlightPreference } from "@/hooks/useTargetKeyTermHighlightPreference"
 import { mayEditSourceText, resolveEditorCapabilities, sourceTextAuthority, useProjectPermissions } from "@/hooks/useProjectPermissions"
+import { editorReadOnlyText } from "@/lib/permissions/read-only-reason"
 import { sourceTextFloorLevel } from "../../db/shared/source-text-floor"
 import { laneGrantLevelsFromSyncToken } from "@/lib/sync/lane-grant-levels"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
@@ -21355,7 +21356,14 @@ export function ProjectWorkspace() {
               // AQU-2675: the role decides too (the commit path checks it
               // anyway), and the reason is the editor's own, not always "git".
               editable: !laneWriteFrozen && agentCaps.canEdit,
-              readOnlyReason: agentCaps.readOnlyLabel
+              // The editor banner's own sentence (admin code, the reviewer
+              // label that asks the text rule), not the bare role label.
+              readOnlyReason: editorReadOnlyText(
+                project,
+                { canEdit: agentCaps.canEdit, canValidate: agentCaps.canValidate && !lanesPending, readOnlyLabel: agentCaps.readOnlyLabel },
+                { archivedLaneLabel: activeLaneLock?.label ?? null, username: currentUsername },
+                t,
+              ).text
                 ?? (lanesPending ? t("workspace.loadingLanguagesBanner") : null),
               onCommitTarget: handleAgentTargetCommit,
               isAnonymous: !frontierSession,

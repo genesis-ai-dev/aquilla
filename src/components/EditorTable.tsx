@@ -351,6 +351,7 @@ import { needsSplitNotice, sourceRecordingLine } from "@/lib/timeline/recording-
 import { useEditorActions } from "@/context/EditorActionsContext"
 import { isInMemberScope } from "@/lib/sync/member-scopes"
 import { textValidationBlock, textValidationScope } from "@/lib/review/text-validation-policy"
+import { editorReadOnlyText } from "@/lib/permissions/read-only-reason"
 import { SourceSelectionToolbar } from "./SourceSelectionToolbar"
 import { SOURCE_CELL_MENU_Z } from "@/lib/editor/source-cell-layers"
 import { buildSourceChip, type ContextChip } from "@/lib/agent/context-chip"
@@ -1583,29 +1584,19 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // AQU-1902: no target write or validation until the active lane's row is known.
   const canEdit = roleCanEdit && !languagesLoading
   const canValidate = roleCanValidate && !languagesLoading
-  // AQU-1571: the reviewer banner promised "you can validate" even where the
-  // project's minimum role or named-validator list shuts this reader out of
-  // text validation, while every check below it said "unavailable" (walk
-  // 10-02). The banner now asks the same rule the checks do.
-  const readOnlyLabel =
-    roleReadOnlyLabel && !canEdit && canValidate
-    && !textValidationScope(project, { roleLevel: project.syncRole?.level ?? null, username }).canValidate
-      ? t("editor.readOnly.reviewerNoTextValidation")
-      : roleReadOnlyLabel
-  // AQU-2003: a platform admin who has not entered the step-up code opens a
-  // foreign project at Viewer (the sync-token mint reopened reads only). Say
-  // so, and offer the code prompt, instead of the generic viewer banner. An
-  // archived lane keeps its own banner, and an elevated admin (level 700)
-  // never lands here.
-  const platformViewOnly =
-    archivedLaneLabel === null &&
-    project.syncRole?.source === "platform" &&
-    (project.syncRole.level ?? 0) < ROLE.CONTRIBUTOR
-  // AQU-2675: the read-only banner's sentence, also the reason the rows give
-  // (the AI-draft tooltip) so the two never disagree. While the languages are
-  // still loading every line is briefly read-only (AQU-1902) with no role
-  // reason, so the rows say that instead of a bare "Read-only".
-  const readOnlyBannerText = platformViewOnly ? t("editor.readOnly.platformView") : readOnlyLabel
+  // AQU-1571 / AQU-2003 / AQU-2675: the read-only banner's sentence (the
+  // reviewer label that asks the project's text rule, or the admin-code
+  // line), shared with the agent pane so the two never disagree.
+  // AQU-2675: it is also the reason the rows give (the AI-draft tooltip).
+  // While the languages are still loading every line is briefly read-only
+  // (AQU-1902) with no role reason, so the rows say that instead of a bare
+  // "Read-only".
+  const { platformViewOnly, text: readOnlyBannerText } = editorReadOnlyText(
+    project,
+    { canEdit, canValidate, readOnlyLabel: roleReadOnlyLabel },
+    { archivedLaneLabel, username },
+    t,
+  )
   const rowReadOnlyReason =
     readOnlyBannerText ?? (languagesLoading ? t("workspace.loadingLanguagesBanner") : null)
   // Probe mic permission once (shared across all rows) so the help affordance

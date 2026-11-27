@@ -925,10 +925,13 @@ function makeRoomForLineTake(): void {
 
 /** The oldest layer on a player gives up its seat for a line's own take (the
  *  first back when a seat frees, if it was being heard). False: none to give. */
-function pushOutOldestLayer(): boolean {
-  const oldest =
-    overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
-    overlayPool.find((e) => !e.memory && e.layer)
+function pushOutOldestLayer(aheadSec?: number): boolean {
+  // Ahead of the line (`progPrepareTake`): only a layer on another track that
+  // is still sounding when the line opens.
+  const oldest = aheadSec != null
+    ? overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot) && !(secLeftOf(e) <= aheadSec))
+    : overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
+      overlayPool.find((e) => !e.memory && e.layer)
   if (!oldest) return false
   if (oldest.element && !oldest.element.paused) progLayersHeardOut.add(layerKey(oldest))
   removeOverlayEntry(oldest)
@@ -944,6 +947,22 @@ function pushOutOldestLayer(): boolean {
  * than it would have when the line opened.
  */
 const SEAT_AHEAD_SEC = 1
+/** What a seat that frees by itself must leave for the take's player to load. */
+const SEAT_LOAD_SEC = 0.3
+
+/** Seconds a pool player has left to sound (to its stop, or its clip's end);
+ *  Infinity when it cannot say. */
+function secLeftOf(e: OverlayEntry): number {
+  const el = e.element
+  if (!el || el.paused) return Infinity
+  const end = e.stopAtClipSec ?? (Number.isFinite(el.duration) ? el.duration : null)
+  return end == null ? Infinity : Math.max(0, end - el.currentTime) / (el.playbackRate || 1)
+}
+
+/** Does any player sounding end by itself within `sec`? */
+function aSeatFreesBy(sec: number): boolean {
+  return sec > 0 && overlayPool.some((e) => !e.memory && secLeftOf(e) <= sec)
+}
 
 function disposeAllOverlays(): void {
   heardToEnd.clear() // AQU-2501: a jump, a stop, a file switch — heard afresh from here
@@ -7414,8 +7433,11 @@ function progPrepareTake(next: { slot: ProgrammeSlot; cell: CellData; target: Ta
   // (6c): every seat sounding (takes ringing on over it hold the kept one), and
   // its moment close: the oldest layer gives it its seat now, as it would when
   // the line opened, so the line does not open on a player still loading.
-  if (dueInSec != null && dueInSec <= SEAT_AHEAD_SEC) {
-    while (playerCount() >= playerCeiling()) if (!pushOutOldestLayer()) break
+  // (Review, Nov 27, finding 3): never for a seat that frees by itself in
+  // time — a sound ending a load before the moment — and never a sound that
+  // would have ended by then, nor an earlier line's own take ringing on.
+  if (dueInSec != null && dueInSec <= SEAT_AHEAD_SEC && !aSeatFreesBy(dueInSec - SEAT_LOAD_SEC)) {
+    while (playerCount() >= playerCeiling()) if (!pushOutOldestLayer(dueInSec)) break
   }
   if (playerCount() >= playerCeiling()) return
   const { slot, cell, target } = next

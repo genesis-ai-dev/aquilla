@@ -1356,6 +1356,27 @@ describe("one seat kept for the next line's take on a player, at the ceiling (se
     expect(heardAt("b3")! - heardAt("b1")!).toBeLessThan(5 + 0.1)
   })
 
+  // Review (Nov 27), finding 3: a sound that ends by itself before the line is
+  // due is not cut early for its seat; the seat it frees is the one taken.
+  it("…but a layer that ends by itself well before the line is due is heard to its end, and nothing else is cut", async () => {
+    FakeAudio.loadSec = 0.2
+    const cells = scene()
+    lengths.set("b1", 6)
+    ;(cells[0].attachments as Record<string, { durationMs: number }>)["audio-b1-1700000000-main.webm"].durationMs = 6000
+    lengths.set("l1", 4.3) // from 0.1 s to 4.4 s: b3 is due at 5 s
+    ;(cells[0].attachments as Record<string, { durationMs: number }>)["audio-l1-1700000500-layer.webm"].durationMs = 4300
+    cells[1] = bookLine("b2", 2, { player: true, pullBackMs: 3000 })
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(5.5)
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    const l1 = FakeAudio.starts.filter((x) => x.line === "l1")
+    expect(l1).toHaveLength(1)
+    expect(l1[0].endAt).toBeGreaterThan(l1[0].heardAt + 4.2)
+    for (let i = 2; i <= 14; i++) expect(FakeAudio.starts.filter((x) => x.line === `l${i}`)).toHaveLength(1)
+    expect(heardAt("b3")! - heardAt("b1")!).toBeLessThan(5 + 0.1)
+  })
+
   it("a player takes a fifth of a second to load: the next line's take is ready on its seat, so the line changes with nothing held and nothing late", async () => {
     FakeAudio.loadSec = 0.2
     const cells = scene()

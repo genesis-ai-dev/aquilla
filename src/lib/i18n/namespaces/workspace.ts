@@ -333,6 +333,8 @@ export const workspace = defineNamespace({
     "workspace.transcriptPreview.headingMatch": "Your recording matches your text",
     "workspace.transcriptPreview.headingDiffers": "The automatic transcript doesn't match the text",
     "workspace.transcriptPreview.headingNoText": "Automatic transcript",
+    // AQU-2733 (Sam, Nov 27): a person corrected it; it is theirs now.
+    "workspace.transcriptPreview.headingCorrected": "Corrected transcript",
     "workspace.transcriptPreview.confirmReplaceEdited": "This transcript was edited by hand. Replace it with a new automatic transcript?",
     "workspace.transcriptPreview.confirmReplaceEditedMany": plural({
       one: "{count} of these transcripts was edited by hand. Replace it with a new automatic transcript? Cancel keeps it and transcribes the rest.",
@@ -1655,6 +1657,12 @@ export const workspace = defineNamespace({
         description:
           "Headline of the transcript card on a line with no text yet, or on a take a person has approved: the " +
           "words below are the app's automatic (speech-to-text) transcript of the recording, shown without judging it.",
+      },
+      "workspace.transcriptPreview.headingCorrected": {
+        description:
+          "Headline of the transcript card once a person has corrected the app's automatic transcript by hand: the " +
+          "words below are that person's correction, no longer the app's. Replaces the 'doesn't match' and " +
+          "'Automatic transcript' headlines, as the gloss box says 'Corrected by a translator'.",
       },
       "workspace.transcriptPreview.confirmReplaceEditedMany": {
         description:

@@ -39,6 +39,10 @@ interface Props {
    *  machine's, so a difference is not called out — the card just shows the
    *  automatic transcript. */
   approved?: boolean
+  /** A person corrected this transcript by hand (AQU-2733, Sam Nov 27): it is
+   *  theirs now, so the card heads it "Corrected transcript" instead of the
+   *  app's mismatch or "Automatic transcript". */
+  corrected?: boolean
 }
 
 function transcriptOf(timings: WordTiming[]): string {
@@ -68,7 +72,7 @@ export function classifyTranscriptPreview(
 }
 
 export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function CellTranscriptPreview({
-  timings, cellText, cellId: _cellId, alignedToCellText, editable, onRetranscribe, onUseAsCellText, onCorrectTranscript, approved = false,
+  timings, cellText, cellId: _cellId, alignedToCellText, editable, onRetranscribe, onUseAsCellText, onCorrectTranscript, approved = false, corrected = false,
 }: Props, ref) {
   const t = useT()
   const transcript = useMemo(() => (timings ? transcriptOf(timings) : ""), [timings])
@@ -91,7 +95,8 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
   const accent = {
     stale: "bg-amber-500/70",
     match: "bg-emerald-500/55",
-    differs: "bg-primary/45",
+    // A person's correction: the gloss box's corrected bar.
+    differs: corrected ? "bg-emerald-500/55" : "bg-primary/45",
   }[state]
 
   const Icon = state === "stale" ? AlertTriangle : state === "match" ? Check : AudioLines
@@ -105,9 +110,11 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
     ? t("workspace.transcriptPreview.headingStale")
     : state === "match"
       ? t("workspace.transcriptPreview.headingMatch")
-      : cellHasText && !approved
-        ? t("workspace.transcriptPreview.headingDiffers")
-        : t("workspace.transcriptPreview.headingNoText")
+      : corrected
+        ? t("workspace.transcriptPreview.headingCorrected")
+        : cellHasText && !approved
+          ? t("workspace.transcriptPreview.headingDiffers")
+          : t("workspace.transcriptPreview.headingNoText")
 
   return (
     <div

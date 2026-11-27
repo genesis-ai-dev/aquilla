@@ -603,6 +603,19 @@ describe("the take that plays", () => {
       await waitFor(() => expect(transcribeCalls).toHaveLength(1))
     })
 
+    // AQU-2733, Sam Nov 27 (question 117): the card heads a corrected one so.
+    it("heads a transcript a person edited 'Corrected transcript'", () => {
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated mine") })
+      expect(screen.getByText("Corrected transcript")).toBeInTheDocument()
+      expect(screen.queryByText("The automatic transcript doesn't match the text")).toBeNull()
+    })
+
+    it("keeps the automatic heading on a transcript nobody edited", () => {
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated lime") })
+      expect(screen.getByText("The automatic transcript doesn't match the text")).toBeInTheDocument()
+      expect(screen.queryByText("Corrected transcript")).toBeNull()
+    })
+
     it("re-runs an unedited transcript without asking", async () => {
       const confirm = vi.fn(() => false)
       window.confirm = confirm

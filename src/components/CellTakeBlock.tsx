@@ -36,7 +36,7 @@ import type { RecordingTextDrift } from "@/lib/audio/text-drift"
 import { TakeWaveform } from "./audio/TakeWaveform"
 import { TakeTimeReadout } from "./audio/TakeTimeReadout"
 import { CellTranscriptPreview } from "./CellTranscriptPreview"
-import { mayRetranscribeTake } from "@/lib/transcript-cleanup/rows"
+import { mayRetranscribeTake, takeTranscriptHumanCorrected } from "@/lib/transcript-cleanup/rows"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { CellTranscribeBadge } from "./CellTranscribeBadge"
 import { DenoiseButton } from "./audio/DenoiseButton"
@@ -838,6 +838,8 @@ function CellTakeBlockView({
           alignedToCellText={cellText != null && tokenizeWords(cellText).length === timings.length}
           editable={editable}
           approved={verdict.kind === "approved"}
+          // AQU-2733 (Sam, Nov 27): the same test Transcribe again asks by.
+          corrected={takeTranscriptHumanCorrected(attachment, timings as never, loadTranscriptCorrections(project.id))}
           {...(readOnlyTranscript
             ? {}
             : { onRetranscribe: handleTranscribe, onCorrectTranscript: handleCorrectTranscript })}

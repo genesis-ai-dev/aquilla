@@ -53,6 +53,28 @@ describe("CellTranscriptPreview", () => {
     expect(screen.queryByText(/doesn't match/)).toBeNull()
   })
 
+  // AQU-2733, Sam Nov 27 (Work Review question 117): once a person corrected
+  // the transcript it is theirs, not the app's, and the card says so — the way
+  // the gloss says "Corrected by a translator".
+  it("heads a transcript a person corrected 'Corrected transcript', not a mismatch or the app's", () => {
+    const { unmount } = render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable corrected />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Corrected transcript")).toBeTruthy()
+    expect(screen.queryByText(/doesn't match/)).toBeNull()
+    expect(screen.queryByText("Automatic transcript")).toBeNull()
+    unmount()
+    // On an approved take, and on a line with no text yet, too.
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="" cellId="c1" alignedToCellText={false} editable approved corrected />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Corrected transcript")).toBeTruthy()
+  })
+
   it("locks correction for reviewers", () => {
     render(
       <I18nProvider>

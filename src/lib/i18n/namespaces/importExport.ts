@@ -599,6 +599,12 @@ export const importExport = defineNamespace({
     "importExport.upload.zipOrFolder": ".zip or folder",
     "importExport.upload.categoryOtherFormats": "Other formats",
     "importExport.upload.otherFormatsHint": "AI-assisted when configured, always reviewed before import",
+    // AQU-2682: the Upload files panel for a Project Lead the server will not
+    // take source audio from (his access does not cover every language), and
+    // the moment before the server has answered.
+    "importExport.upload.mediaNeedsEveryLanguage":
+      "Importing audio or video adds the recording every language shares, so it needs access to every language in this project. A maintainer can import it.",
+    "importExport.upload.mediaAccessChecking": "Checking whether you can import audio or video. Try again in a moment.",
 
     // — Main ImportDialog shell (title bar + top-level error frames) —
     "importExport.dialog.titleDirection": "Set translation direction",
@@ -753,6 +759,17 @@ export const importExport = defineNamespace({
       "Adds each heading's recording to its chapter file, in reading order. Off keeps the file to verses only.",
     // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
     "importExport.dialog.lineAudioWav": "Convert every recording to WAV (16-bit, 48 kHz, mono)",
+    // Sam, question 93: an audio export's mono loudness.
+    "importExport.dialog.monoLoudness": "Mono loudness",
+    "importExport.dialog.monoLoudnessHeard": "As heard",
+    "importExport.dialog.monoLoudnessMeter": "As a single-channel meter reads it",
+    "importExport.dialog.monoLoudnessInfoLabel": "About mono loudness",
+    "importExport.dialog.monoLoudnessInfo":
+      "A mono file plays on both speakers, so it sounds about 3 dB louder than one channel measures. Pick the meter reading if a delivery checks mono files on a loudness meter. Every export is mono today, and only evened-out takes change.",
+    "importExport.dialog.monoLoudnessHeld": plural({
+      one: "{count} take can’t go all the way up to the meter reading; it’d distort or raise too much hiss.",
+      other: "{count} takes can’t go all the way up to the meter reading; they’d distort or raise too much hiss.",
+    }),
     "importExport.dialog.lineAudioWavHint":
       "For broadcast delivery. Off copies each recording as it was saved, which may be compressed or at a lower sample rate.",
     "importExport.dialog.chapterStitchPreview":
@@ -2416,6 +2433,18 @@ export const importExport = defineNamespace({
           count: "Optional pre-rendered '(n/m)' progress suffix, or empty string.",
         },
       },
+      "importExport.upload.mediaNeedsEveryLanguage": {
+        description:
+          "Line on the Upload files panel, and its error when an audio or video file is dropped, for a " +
+          "Project Lead who may not import media: an imported recording is shared by every language, so it " +
+          "needs access to every language of the project, and his does not cover them all. 'Maintainer' is " +
+          "the project role name; match the members screen.",
+      },
+      "importExport.upload.mediaAccessChecking": {
+        description:
+          "Same place, shown briefly (or while offline) while the app asks the server whether this person " +
+          "may import audio or video.",
+      },
       "importExport.upload.readingFile": {
         description: "Parse-phase progress label on the Upload files panel for a file whose format is recognized.",
         placeholders: { fileName: "Name of the file being read — not translated." },
@@ -2834,6 +2863,12 @@ export const importExport = defineNamespace({
           "the technical audio format a broadcast studio asks for — keep the numbers and units as they " +
           "are. The choice is remembered with the rest of the export dialog.",
       },
+      "importExport.dialog.monoLoudness": { description: "Label of an option in the Export dialog's audio settings: how loud evened-out mono takes are written. Two choices follow.", maxLength: 32 },
+      "importExport.dialog.monoLoudnessHeard": { description: "Choice for 'Mono loudness' (the default): mono takes at the loudness people hear them at (played on both speakers).", maxLength: 32 },
+      "importExport.dialog.monoLoudnessMeter": { description: "Choice for 'Mono loudness': mono takes written about 3 dB louder, so a loudness meter that counts the one channel once reads the target.", maxLength: 48 },
+      "importExport.dialog.monoLoudnessHeld": { description: "Shown in amber under 'Mono loudness' when the meter reading is picked: how many evened-out takes can't be raised the extra 3 dB (they would distort, or the raise would pass the 12 dB limit that keeps hiss down).", placeholders: { count: "How many takes." } },
+      "importExport.dialog.monoLoudnessInfoLabel": { description: "Screen-reader name of the (i) beside 'Mono loudness'; it opens the explanation." },
+      "importExport.dialog.monoLoudnessInfo": { description: "The explanation the (i) beside 'Mono loudness' opens: why a mono file measures 3 dB under how it sounds, and when to pick the meter reading." },
       "importExport.dialog.lineAudioWavHint": {
         description:
           "Hint under the convert-to-WAV checkbox on the Audio by line export: the WAV files are for " +

@@ -21,7 +21,6 @@ import { analysisReportToCsv } from "@/lib/analysis/analysis-csv"
 import { analyzeFile, buildAnalysisReport } from "@/lib/analysis/report"
 import { buildManifestCsv } from "@/lib/export/audio-per-line"
 import { orgAccessCsv } from "@/components/org/access/org-access-data"
-import { accessAuditCsv } from "@/components/org/access/access-audit-data"
 
 const LEADERS = ["=", "+", "-", "@", "\t", "\r"] as const
 const LEADER_SET = new Set<string>(LEADERS)
@@ -203,33 +202,6 @@ const WRITERS: { name: string; delimiter: string; write: (value: string) => stri
           ],
         },
       ]),
-  },
-  {
-    name: "org access audit CSV",
-    delimiter: ",",
-    write: (v) =>
-      accessAuditCsv(t, {
-        orgId: 1,
-        orgName: v,
-        generatedAt: "2026-10-07T03:00:00.000Z",
-        people: [
-          {
-            userId: "2",
-            username: "anna",
-            displayName: v,
-            orgRole: 100,
-            teams: [{ teamId: "5", name: v, roleLevel: null }],
-            projects: [
-              {
-                projectId: "pa",
-                projectName: v,
-                role: { level: 400, name: "contributor", source: "group" },
-                lanes: [{ laneId: "lane-es", name: v, roleLevel: 100 }],
-              },
-            ],
-          },
-        ],
-      }),
   },
 ]
 

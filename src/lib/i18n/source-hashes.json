@@ -5222,7 +5222,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -10429,7 +10437,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -15620,7 +15636,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -20840,7 +20864,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -27334,7 +27366,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -33830,7 +33870,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -40395,7 +40443,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -47010,7 +47066,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -53538,7 +53602,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -62013,7 +62085,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -70492,7 +70572,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -79368,7 +79456,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -87904,7 +88000,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -96799,7 +96903,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -105690,7 +105802,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -114616,7 +114736,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -123529,7 +123657,15 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -132434,6 +132570,14 @@
     "org.access.tree.newLanguage": "c1d5e982fe9af23e",
     "org.access.tree.expand": "d386e9414ed2f5ee",
     "org.access.tree.collapse": "19f25826b84b030c",
-    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55"
+    "settings.orgSettingsIndex.hintAccess": "3e57a3604be1fc55",
+    "editor.dock.stillFolded": "fef42576dd98fd48",
+    "audio.playbackBar.mutePlayback": "02f51087cab7e0e4",
+    "audio.playbackBar.unmutePlayback": "5657ee585173acf6",
+    "audio.playbackBar.muteFilmSound": "d230ce479f794e52",
+    "audio.playbackBar.unmuteFilmSound": "5be85c8e7bf36a7a",
+    "org.projectOverview.plan.doneShortText": "e9428cfd02aa2620",
+    "org.projectOverview.plan.doneShortAudio": "9570f297da1b7ba7",
+    "org.projectOverview.plan.doneShortBoth": "67e20c5594da0fd5"
   }
 }

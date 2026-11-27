@@ -1181,11 +1181,11 @@ function watchMixerSleep(): void {
 
 function onMixerStateChange(): void {
   const master = currentAudio
-  if (timingMode === "audioFirst" || dubHold || state.kind !== "playing") return
-  if (!master || master.paused || !masterInSleepingMixer(master)) return
+  // Following the source, playing on its own (no hold deciding), in the mixer.
+  const due = (): boolean => timingMode !== "audioFirst" && !dubHold && state.kind === "playing" && !master?.paused
+  if (!master || !due() || !masterInSleepingMixer(master)) return
   void (async () => {
-    if (!(await masterStillAsleep(master))) return
-    if (master.paused || state.kind !== "playing" || timingMode === "audioFirst" || dubHold) return
+    if (!(await masterStillAsleep(master)) || !due()) return
     void playAt(currentIndex, { atSeconds: master.currentTime, autoplay: true, explicit: true })
   })()
 }

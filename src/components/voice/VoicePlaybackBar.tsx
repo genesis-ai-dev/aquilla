@@ -30,6 +30,7 @@ import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
 import { fmtClock } from "@/components/timeline/format"
+import { usePlaybackBarClearance } from "@/hooks/usePlaybackBarClearance"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -104,6 +105,8 @@ export function VoicePlaybackBar({
   lane, variant = "bar", programmeTracks,
 }: Props) {
   const t = useT()
+  // Question 123: tells the selection bar how much room to leave below it.
+  const clearanceRef = usePlaybackBarClearance()
 
   // The cells handed down from useCells carry no audio attachments — those are
   // read per-file by useFileAudioAttachments and merged in (the editor table
@@ -325,6 +328,7 @@ export function VoicePlaybackBar({
     // is narrow; the buttons stay. No scrubber: the timeline is the scrubber.
     return (
       <div
+        ref={clearanceRef}
         data-testid="media-play-strip"
         className="@container relative flex h-8 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
@@ -382,7 +386,7 @@ export function VoicePlaybackBar({
   }
 
   return (
-    <div className="border-t">
+    <div ref={clearanceRef} className="border-t">
       {/* Full-width progress line doubling as a scrubber. */}
       {/* Gated on the TRANSPORT being active, not on a line being under the
           playhead: a film sitting in a silence has a real position and a real

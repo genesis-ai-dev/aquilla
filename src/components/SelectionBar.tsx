@@ -803,7 +803,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     <div
       className={cn(
         "pointer-events-auto fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-2",
-        "bottom-4 rounded-md border bg-card px-2 py-2 text-xs ring-1 ring-foreground/10",
+        // Question 123: above the playback bar (its measured height, published
+        // by usePlaybackBarClearance), so its Play/Pause is never covered;
+        // with no playback bar, 1rem from the bottom as before.
+        "bottom-[calc(var(--playback-bar-clearance,0px)_+_1rem)] rounded-md border bg-card px-2 py-2 text-xs ring-1 ring-foreground/10",
       )}
       role="toolbar"
       aria-label={t("editor.selection.actions")}

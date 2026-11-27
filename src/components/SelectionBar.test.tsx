@@ -281,6 +281,17 @@ describe("SelectionBar — viewer suppression (AQU-365)", () => {
     vi.restoreAllMocks()
   })
 
+  it("floats above the playback bar by its measured height, so Play/Pause stays reachable (question 123)", () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+    renderBar(makeProject(ROLE.CONTRIBUTOR))
+    const bar = screen.getByRole("toolbar", { name: "Selection actions" })
+    // Its bottom offset is today's 1rem plus the room the playback bar
+    // publishes (usePlaybackBarClearance); with no playback bar, just 1rem.
+    expect(bar.className).toContain("bottom-[calc(var(--playback-bar-clearance,0px)_+_1rem)]")
+    expect(bar.className).not.toMatch(/(^|\s)bottom-4(\s|$)/)
+    vi.restoreAllMocks()
+  })
+
   it("renders nothing when there is no selection, regardless of role", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set())
     const { container } = renderBar(makeProject(ROLE.CONTRIBUTOR))

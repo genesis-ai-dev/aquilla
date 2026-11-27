@@ -22,7 +22,7 @@
  */
 
 import { readFileSync } from "node:fs"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { buildPdf, type PdfFixturePage } from "./__fixtures__/build-pdf"
 import { splitFootnoteAware } from "./docx"
 import { extractPdfImport, PdfReadError } from "./pdf"
@@ -289,8 +289,8 @@ describe("a tagged PDF read by its tags", () => {
     expect(read.strings.map((s) => [s.type, s.context, s.original])).toEqual([
       ["heading", "Heading 2", "The Origin of Texts"],
       ["text", "Paragraph", "A paragraph with a note\\f + \\ft The note text.\\f* that runs on."],
-      ["text", "Paragraph", "First item"],
-      ["text", "Paragraph", "Second item"],
+      ["text", "List Paragraph", "First item"],
+      ["text", "List Paragraph", "Second item"],
       ["text", "Paragraph", "This paragraph is cut by the page foot and goes on."],
       // a bare number with no dot is the heading's own text
       ["heading", "Heading 1", "2 Corinthians"],
@@ -328,6 +328,237 @@ describe("a tagged PDF read by its tags", () => {
     const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
     expect(read.tagged).toBe(false)
     expect(read.strings.every((s) => s.type === "text")).toBe(true)
+  })
+})
+
+/** AQU-2680: a cell's metadata without the page size and the list label
+ *  (each pinned on its own below). */
+function meta(s: { metadata?: Record<string, unknown> }): Record<string, unknown> | null {
+  const { pageSize: _pageSize, listLabel: _listLabel, ...rest } = s.metadata ?? {}
+  return Object.keys(rest).length ? rest : null
+}
+
+// AQU-2680: the Word file takes the PDF's page size.
+describe("the page size", () => {
+  it("is kept on each page's first line, in points", async () => {
+    const read = await extractPdfImport(buildPdf({ mediaBox: [0, 0, 612, 792], pages: [
+      { runs: [{ text: "First page one.", x: 72, y: 700 }, { text: "First page two, far below.", x: 72, y: 600 }] },
+      { runs: [{ text: "Second page.", x: 72, y: 700 }] },
+    ] }), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => s.metadata?.pageSize ?? null)).toEqual([{ width: 612, height: 792 }, null, { width: 612, height: 792 }])
+  })
+})
+
+// AQU-2680: a tagged PDF's lists are lists, so the Word file can number them.
+// The label is still dropped from the text (question 55); it says only
+// whether the list is bulleted or numbered.
+describe("lists in a tagged PDF", () => {
+  const item = (lbl: string, body: string) => ({ role: "LI", children: [{ role: "Lbl", id: lbl }, { role: "LBody", id: body }] })
+  const listed = () => buildPdf({
+    pages: [{ runs: [
+      { text: "Before the list.", x: 72, y: 760, tag: "p0" },
+      { text: "•", x: 72, y: 740, tag: "l1" }, { text: "Bread for the whole week, bought from the baker on the corner of our street.", x: 84, y: 740, tag: "b1" },
+      { text: "It is bought fresh each morning, before the shop gets busy with people.", x: 84, y: 740 - 14, tag: "b1b" },
+      { text: "Then it is carried home in a cloth bag and kept in the cool box.", x: 84, y: 740 - 28, tag: "b1c" },
+      { text: "o", x: 90, y: 698, tag: "l2" }, { text: "Rye", x: 102, y: 698, tag: "b2" },
+      { text: "•", x: 72, y: 684, tag: "l3" }, { text: "Milk", x: 84, y: 684, tag: "b3" },
+      { text: "1.", x: 72, y: 662, tag: "n1" }, { text: "Wash", x: 84, y: 662, tag: "c1" },
+      { text: "b)", x: 90, y: 648, tag: "n2" }, { text: "Rinse", x: 102, y: 648, tag: "c2" },
+      { text: "After the list.", x: 72, y: 622, tag: "p1" },
+    ] }],
+    structure: [{ role: "Document", children: [
+      { role: "P", id: "p0" },
+      { role: "L", children: [
+        { role: "LI", children: [{ role: "Lbl", id: "l1" }, { role: "LBody", children: [{ role: "Span", id: "b1" }, { role: "Span", id: "b1b" }, { role: "Span", id: "b1c" }, { role: "L", children: [item("l2", "b2")] }] }] },
+        item("l3", "b3"),
+      ] },
+      { role: "L", children: [
+        { role: "LI", children: [{ role: "Lbl", id: "n1" }, { role: "LBody", children: [{ role: "Span", id: "c1" }, { role: "L", children: [item("n2", "c2")] }] }] },
+      ] },
+      { role: "P", id: "p1" },
+    ] }],
+  })
+
+  it("marks each item a list paragraph, bulleted or numbered, at its depth", async () => {
+    const read = await extractPdfImport(listed(), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.context, s.original, meta(s)])).toEqual([
+      ["Paragraph", "Before the list.", null],
+      ["List Paragraph", "Bread for the whole week, bought from the baker on the corner of our street. It is bought fresh each morning, before the shop gets busy with people. Then it is carried home in a cloth bag and kept in the cool box.", { list: "bullet", listLevel: 0 }],
+      ["List Paragraph", "Rye", { list: "bullet", listLevel: 1 }],
+      ["List Paragraph", "Milk", { list: "bullet", listLevel: 0 }],
+      ["List Paragraph", "Wash", { list: "number", listLevel: 0 }],
+      ["List Paragraph", "Rinse", { list: "number", listLevel: 1 }],
+      ["Paragraph", "After the list.", null],
+    ])
+  })
+
+  // AQU-2680 review finding 2: the label as printed goes to the Word export,
+  // which restarts a numbered list only where the label says 1, a or i.
+  it("keeps each item's label as printed", async () => {
+    const read = await extractPdfImport(listed(), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => s.metadata?.listLabel ?? null)).toEqual([null, "\u2022", "o", "\u2022", "1.", "b)", null])
+  })
+
+  // AQU-2680 review finding 7: an item with no label got a bullet, so a
+  // "1)" written in its text came out "• 1) …".
+  it("marks an item with no label as having none, and keeps its text", async () => {
+    const read = await extractPdfImport(buildPdf({
+      pages: [{ runs: [{ text: "1) Its own number.", x: 72, y: 760, tag: "b" }] }],
+      structure: [{ role: "Document", children: [{ role: "L", children: [{ role: "LI", children: [{ role: "LBody", id: "b" }] }] }] }],
+    }), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.context, s.original, s.metadata?.list])).toEqual([["List Paragraph", "1) Its own number.", "none"]])
+  })
+
+  it("marks every sentence of an item on the Sentence setting", async () => {
+    const read = await extractPdfImport(listed(), { cellUnit: "sentence" })
+    const bread = read.strings.filter((s) => s.metadata?.listLevel === 0 && s.metadata?.list === "bullet").slice(0, 2)
+    expect(bread.map((s) => [s.context, meta(s), s.paragraphStart ?? false])).toEqual([
+      ["List Paragraph", { list: "bullet", listLevel: 0 }, true],
+      ["List Paragraph", { list: "bullet", listLevel: 0 }, false],
+    ])
+  })
+
+  it("leaves an untagged PDF's list as plain paragraphs", async () => {
+    const read = await extractPdfImport(buildPdf({ pages: [{ runs: [
+      { text: "1.", x: 72, y: 700 }, { text: "Pray daily.", x: 120, y: 700 },
+      { text: "2.", x: 72, y: 686 }, { text: "Give thanks.", x: 120, y: 686 },
+    ] }] }), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.context, s.original, meta(s)])).toEqual([
+      ["Paragraph", "1. Pray daily.", null],
+      ["Paragraph", "2. Give thanks.", null],
+    ])
+  })
+
+  // AQU-2680 review finding 1: Word nests each later list in the last item of
+  // the list before, so the tags' depth crept (the partner's 1.1.1–1.1.4 came
+  // in at depths 0, 1, 2, 2). The label's place on the page says the depth.
+  it("takes an item's depth from where its label sits, not from how its tags nest", async () => {
+    const read = await extractPdfImport(buildPdf({
+      pages: [{ runs: [
+        { text: "1.1.1.", x: 74, y: 760, tag: "a" }, { text: "Alexandrian", x: 110, y: 760, tag: "ab" },
+        { text: "1.1.2.", x: 74, y: 746, tag: "b" }, { text: "Caesarean", x: 110, y: 746, tag: "bb" },
+        { text: "o", x: 128, y: 732, tag: "c" }, { text: "A point under it", x: 140, y: 732, tag: "cb" },
+        { text: "1.1.3.", x: 74.5, y: 718, tag: "d" }, { text: "Western", x: 110, y: 718, tag: "db" },
+        { text: "Between the lists.", x: 72, y: 700, tag: "p" },
+        { text: "\u2022", x: 108, y: 686, tag: "e" }, { text: "Further in, and a list of its own", x: 120, y: 686, tag: "eb" },
+      ] }],
+      structure: [{ role: "Document", children: [
+        { role: "L", children: [{ role: "LI", children: [{ role: "Lbl", id: "a" }, { role: "LBody", children: [{ role: "Span", id: "ab" },
+          { role: "L", children: [{ role: "LI", children: [{ role: "Lbl", id: "b" }, { role: "LBody", children: [{ role: "Span", id: "bb" },
+            { role: "L", children: [item("c", "cb"), item("d", "db")] }] }] }] }] }] }] },
+        { role: "P", id: "p" },
+        { role: "L", children: [item("e", "eb")] },
+      ] }],
+    }), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.original, s.metadata?.listLevel ?? null])).toEqual([
+      ["Alexandrian", 0], ["Caesarean", 0], ["A point under it", 1], ["Western", 0],
+      ["Between the lists.", null], ["Further in, and a list of its own", 0],
+    ])
+  })
+
+  // AQU-2680 review finding 4: an item whose text sits in a paragraph of its
+  // own (LI > Lbl + LBody > P) lost its list.
+  it("keeps an item a list item when its text sits in a paragraph inside it", async () => {
+    const read = await extractPdfImport(buildPdf({
+      pages: [{ runs: [
+        { text: "\u2022", x: 72, y: 760, tag: "l1" }, { text: "Wash the cups first.", x: 84, y: 760, tag: "b1" },
+        { text: "\u2022", x: 72, y: 746, tag: "l2" }, { text: "Dry them after.", x: 84, y: 746, tag: "b2" },
+        { text: "A second paragraph of the same item.", x: 84, y: 732, tag: "b3" },
+      ] }],
+      structure: [{ role: "Document", children: [
+        { role: "L", children: [
+          { role: "LI", children: [{ role: "Lbl", id: "l1" }, { role: "LBody", children: [{ role: "P", id: "b1" }] }] },
+          { role: "LI", children: [{ role: "Lbl", id: "l2" }, { role: "LBody", children: [{ role: "P", id: "b2" }, { role: "P", id: "b3" }] }] },
+        ] },
+      ] }],
+    }), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.context, s.original, meta(s)])).toEqual([
+      ["List Paragraph", "Wash the cups first.", { list: "bullet", listLevel: 0 }],
+      ["List Paragraph", "Dry them after.", { list: "bullet", listLevel: 0 }],
+      ["Paragraph", "A second paragraph of the same item.", null],
+    ])
+  })
+
+  // AQU-2680 review finding 3: an item that runs onto the next page came in
+  // as two items, the second half a bullet (three in the partner's PDF).
+  it("keeps an item that runs onto the next page as one item", async () => {
+    const read = await extractPdfImport(buildPdf({
+      pages: [
+        { runs: [{ text: "1.", x: 72, y: 100, tag: "n1" }, { text: "The first step goes on and", x: 84, y: 100, tag: "b1" }] },
+        { runs: [
+          { text: "ends on the next page.", x: 84, y: 760, tag: "b1b" },
+          { text: "2.", x: 72, y: 746, tag: "n2" }, { text: "Second step.", x: 84, y: 746, tag: "b2" },
+        ] },
+      ],
+      structure: [{ role: "Document", children: [
+        { role: "L", children: [
+          { role: "LI", children: [{ role: "Lbl", id: "n1" }, { role: "LBody", id: "b1" }] },
+          { role: "LI", children: [{ role: "LBody", id: "b1b" }] },
+          { role: "LI", children: [{ role: "Lbl", id: "n2" }, { role: "LBody", id: "b2" }] },
+        ] },
+      ] }],
+    }), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.original, s.metadata?.list, s.metadata?.listLevel])).toEqual([
+      ["The first step goes on and ends on the next page.", "number", 0],
+      ["Second step.", "number", 0],
+    ])
+  })
+})
+
+// AQU-2680: bold and italic follow a translation only when a whole paragraph
+// is bold or italic (a subtitle, a quotation): a bold word inside a sentence
+// has no place in the translated sentence (Sam's pick, question 2).
+describe("whole-paragraph bold and italic", () => {
+  const styled = (structure?: boolean) => buildPdf({
+    pages: [{ runs: [
+      { text: "A Bold Subtitle", x: 72, y: 770, font: "bold", tag: "a" },
+      { text: "An italic quotation that runs", x: 72, y: 730, font: "italic", tag: "b" },
+      { text: "onto a second line.", x: 72, y: 716, font: "italic", tag: "b2" },
+      { text: "Both at once.", x: 72, y: 690, font: "bold-italic", tag: "c" },
+      { text: "Plain text with one", x: 72, y: 660, tag: "d" },
+      { text: "bold", x: 170, y: 660, font: "bold", tag: "d2" },
+      { text: "word in it.", x: 196, y: 660, tag: "d3" },
+    ] }],
+    ...(structure ? { structure: [{ role: "Document", children: [
+      { role: "P", id: "a" },
+      { role: "P", children: [{ role: "Span", id: "b" }, { role: "Span", id: "b2" }] },
+      { role: "P", id: "c" },
+      { role: "P", children: [{ role: "Span", id: "d" }, { role: "Span", id: "d2" }, { role: "Span", id: "d3" }] },
+    ] }] } : {}),
+  })
+  const EXPECTED = [
+    ["A Bold Subtitle", { paragraphBold: true }],
+    ["An italic quotation that runs onto a second line.", { paragraphItalic: true }],
+    ["Both at once.", { paragraphBold: true, paragraphItalic: true }],
+    ["Plain text with one bold word in it.", null],
+  ]
+
+  it("marks a paragraph that is all bold or all italic, in an untagged PDF", async () => {
+    const read = await extractPdfImport(styled(false), { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.original, meta(s)])).toEqual(EXPECTED)
+  })
+
+  it("marks a paragraph that is all bold or all italic, in a tagged PDF", async () => {
+    const read = await extractPdfImport(styled(true), { cellUnit: "paragraph" })
+    expect(read.tagged).toBe(true)
+    expect(read.strings.map((s) => [s.original, meta(s)])).toEqual(EXPECTED)
+  })
+
+  it("imports without bold and italic when reading the fonts runs past the time limit", async () => {
+    // The fonts are read in a second pass over each page's drawing. A page
+    // whose drawing never finishes stands in for a slow or low-memory device.
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs")
+    const task = pdfjs.getDocument({ data: new Uint8Array(styled(false)) })
+    const proto = Object.getPrototypeOf(await (await task.promise).getPage(1)) as { getOperatorList: () => Promise<unknown> }
+    await task.destroy()
+    const spy = vi.spyOn(proto, "getOperatorList").mockImplementation(() => new Promise(() => {}))
+    try {
+      const read = await extractPdfImport(styled(false), { cellUnit: "paragraph", budgetMs: 300 })
+      expect(spy).toHaveBeenCalled()
+      expect(read.strings.map((s) => [s.original, meta(s)])).toEqual(EXPECTED.map(([t]) => [t, null]))
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 

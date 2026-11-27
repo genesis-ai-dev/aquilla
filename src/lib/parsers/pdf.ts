@@ -20,7 +20,7 @@ import { v4 as uuid } from "uuid"
 import type { CellUnit, TranslatableString } from "./core-types"
 import { createUsfmFootnoteMarker } from "../footnotes/insert"
 import { segmentMarksHtml, splitFootnoteAware } from "./docx"
-import { fontLook, pdfPagesToParagraphs, type PdfFontLook, type PdfListKind, type PdfPageContent, type PdfPageItem, type PdfStructNode } from "./pdf-blocks"
+import { fontLook, pdfPagesToParagraphs, type PdfFontLook, type PdfPageContent, type PdfPageItem, type PdfStructNode } from "./pdf-blocks"
 
 /** `reader`: pdf.js itself could not start (its worker or code failed to
  *  load), which says nothing about the PDF. `reader-timeout`: pdf.js was
@@ -245,7 +245,7 @@ function toPageItems(items: readonly RawTextItem[]): PdfPageItem[] {
         h: it.height ?? 0,
         eol: !!it.hasEOL,
         dir: it.dir ?? "ltr",
-        ...(it.fontName ? { f: it.fontName } : {}),
+        ...(it.fontName ? { font: it.fontName } : {}),
       })
     }
   }
@@ -256,8 +256,8 @@ const hasText = (items: readonly PdfPageItem[]) => items.some((it) => "s" in it 
 
 /** Read a PDF into import cells. Throws `PdfReadError` for a PDF it refuses. */
 export async function extractPdfImport(buffer: ArrayBuffer, options?: PdfParseOptions): Promise<PdfImport> {
-  const read = await readPdfParagraphs(buffer, (text) => createUsfmFootnoteMarker({ caller: "+", text }), options, true)
-  return { strings: paragraphsToStrings(read.paragraphs, options?.cellUnit), imageOnlyPages: read.imageOnlyPages, tagged: read.tagged }
+  const read = await readPdfParagraphs(buffer, (text) => createUsfmFootnoteMarker({ caller: "+", text }), options)
+  return { strings: paragraphsToStrings(read.paragraphs, read.pageSizes, options?.cellUnit), imageOnlyPages: read.imageOnlyPages, tagged: read.tagged }
 }
 
 /** AQU-2551: a PDF's plain text, one paragraph per line, for the rule import
@@ -270,30 +270,21 @@ export async function extractPdfText(buffer: ArrayBuffer, options?: Pick<PdfPars
   return read.paragraphs.map((p) => p.text).join("\n")
 }
 
+/** AQU-2680: a page's size in points, as it is shown (rotation applied). */
+interface PdfPageSize { width: number; height: number }
+
 interface PdfParagraphsRead {
   paragraphs: ReturnType<typeof pdfPagesToParagraphs>["paragraphs"]
   imageOnlyPages: number[]
   tagged: boolean
+  /** By page number, for the pages with text. */
+  pageSizes: Map<number, PdfPageSize>
 }
 
-/** AQU-2799: font names are read only while this share of the read's budget
- *  is left, so a slow PDF is never refused for its formatting. */
-const FONT_NAMES_BUDGET_SHARE = 0.5
-
-/**
- * `withFonts` (AQU-2799, the import only): read the fonts' names, for the
- * formatting. pdf.js's text gives each piece only a font id; the font's name
- * reaches this thread once the page's drawing operations are read, which
- * costs a second pass over the page. So it is read only for a page that uses
- * two or more fonts, one of them not yet named (fonts are shared across
- * pages, so most pages need nothing), and only in the first half of the
- * budget. A font left unnamed reads as plain text.
- */
 async function readPdfParagraphs(
   buffer: ArrayBuffer,
   footnote: (text: string) => string,
   { budgetMs = READ_BUDGET_MS, loadTimeoutMs = READER_LOAD_TIMEOUT_MS }: Pick<PdfParseOptions, "budgetMs" | "loadTimeoutMs"> = {},
-  withFonts = false,
 ): Promise<PdfParagraphsRead> {
   const { pdfjs, port, pdfWorker } = await openReader(loadTimeoutMs)
   // The budget, from here: the reader has loaded. In the browser pdf.js
@@ -347,8 +338,8 @@ async function readPdfParagraphs(
     data: new Uint8Array(buffer.slice(0)),
     disableFontFace: true,
     useSystemFonts: false,
-    // AQU-2799: a font's name is one of pdf.js's "extra" font properties
-    ...(withFonts ? { fontExtraProperties: true } : {}),
+    // AQU-2680: the fonts' own names ("…-Bold", "…Italic"), for bold and italic
+    fontExtraProperties: true,
     verbosity: pdfjs.VerbosityLevel.ERRORS,
     ...(pdfWorker ? { worker: pdfWorker } : {}),
   })
@@ -381,7 +372,7 @@ async function readPdfParagraphs(
     const paintOps = imagePaintOps(pdfjs)
     const pages: PdfPageContent[] = []
     const imageOnlyPages: number[] = []
-    const fontNames = new Map<string, string>()
+    const pageSizes = new Map<number, PdfPageSize>()
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await within(doc.getPage(n))
       try {
@@ -393,9 +384,11 @@ async function readPdfParagraphs(
           if (ops.fnArray.some((fn) => paintOps.has(fn))) imageOnlyPages.push(n)
           continue
         }
-        if (withFonts) await nameFonts(page, items, fontNames)
         const tree = (await within(page.getStructTree().catch(() => null))) as PdfStructNode | null
         const [x0, y0, x1, y1] = page.view
+        const round = (v: number) => Math.round(v * 100) / 100
+        const turned = page.rotate % 180 !== 0
+        pageSizes.set(n, { width: round(Math.abs(turned ? y1 - y0 : x1 - x0)), height: round(Math.abs(turned ? x1 - x0 : y1 - y0)) })
         pages.push({ n, box: { x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) }, items, tree })
       } finally {
         page.cleanup()
@@ -405,35 +398,65 @@ async function readPdfParagraphs(
       if (imageOnlyPages.length > 0) throw new PdfReadError("scanned", "PDF is a scanned image with no text")
       throw new PdfReadError("empty", "PDF has no text")
     }
-    const looks = new Map<string, PdfFontLook>()
-    for (const [id, name] of fontNames) looks.set(id, fontLook(name))
-    const read = pdfPagesToParagraphs(pages, footnote, looks)
+    await readFontFaces(pages)
+    const read = pdfPagesToParagraphs(pages, footnote)
     if (read.paragraphs.length === 0) throw new PdfReadError(imageOnlyPages.length ? "scanned" : "empty", "PDF has no text")
-    return { paragraphs: read.paragraphs, imageOnlyPages, tagged: read.tagged }
+    return { paragraphs: read.paragraphs, imageOnlyPages, tagged: read.tagged, pageSizes }
   }
 
-  /** AQU-2799: name the page's fonts (see `withFonts`). */
-  async function nameFonts(page: Awaited<ReturnType<typeof doc.getPage>>, items: readonly PdfPageItem[], names: Map<string, string>): Promise<void> {
-    const ids = new Set<string>()
-    for (const it of items) if ("s" in it && it.f && it.s.trim()) ids.add(it.f)
-    if (ids.size < 2 || [...ids].every((id) => names.has(id))) return
-    if (performance.now() > deadline - budgetMs * FONT_NAMES_BUDGET_SHARE) return
-    await within(page.getOperatorList())
-    for (const id of ids) {
-      if (names.has(id) || !page.commonObjs.has(id)) continue
-      const name = (page.commonObjs.get(id) as { name?: unknown } | null)?.name
-      if (typeof name === "string") names.set(id, name)
+  /** AQU-2680: mark each text piece bold or italic from its font's name.
+   *  pdf.js hands a font's name over only with a page's drawing (its
+   *  operator list), so this is a second pass over the pages, skipping a page
+   *  whose fonts are all known. It runs inside the read's own time limit: if
+   *  the limit runs out here (a slow or low-memory device, a heavy drawing),
+   *  or a page's drawing fails, the text already read imports as it is, with
+   *  no bold or italic. */
+  async function readFontFaces(pages: PdfPageContent[]): Promise<void> {
+    const faces = new Map<string, PdfFontLook>()
+    const fontsOf = (p: PdfPageContent) => new Set(p.items.flatMap((it) => ("s" in it && it.font ? [it.font] : [])))
+    try {
+      for (const p of pages) {
+        const fonts = fontsOf(p)
+        if ([...fonts].every((f) => faces.has(f))) continue
+        const page = await within(doc.getPage(p.n))
+        try {
+          await within(page.getOperatorList())
+        } finally {
+          page.cleanup()
+        }
+        for (const f of fonts) {
+          if (faces.has(f)) continue
+          const font = page.commonObjs.has(f) ? (page.commonObjs.get(f) as { name?: unknown; bold?: unknown; italic?: unknown } | null) : null
+          faces.set(f, fontFace(font))
+        }
+      }
+    } catch {
+      return
+    }
+    for (const p of pages) {
+      p.items = p.items.map((it) => {
+        const face = "s" in it && it.font ? faces.get(it.font) : undefined
+        return face && (face.bold || face.italic || face.smallCaps)
+          ? { ...it, ...(face.bold ? { bold: true } : {}), ...(face.italic ? { italic: true } : {}), ...(face.smallCaps ? { smallCaps: true } : {}) }
+          : it
+      })
     }
   }
 }
 
-/** AQU-2799: a list item's context, named as Word names its list styles; the
- *  Word export sets the item in that style. */
-export const LIST_CONTEXT: Record<PdfListKind, string> = { bullet: "List Bullet", number: "List Number" }
+/** AQU-2680: bold or italic from a font's name ("ABCDEF+Calibri-BoldItalic",
+ *  "TimesNewRomanPS-BoldMT", "Arial,Italic", "MinionPro-It") or pdf.js's own
+ *  flags for a standard font. AQU-2799: read by `fontLook`, which also knows
+ *  semibold and demi faces, TeX's fonts ("CMBX10", "CMTI10") and small caps
+ *  ("Minion-RegularSC", "CMCSC10"). */
+function fontFace(font: { name?: unknown; bold?: unknown; italic?: unknown } | null): PdfFontLook {
+  const look = fontLook(typeof font?.name === "string" ? font.name : "")
+  return { bold: font?.bold === true || look.bold, italic: font?.italic === true || look.italic, smallCaps: look.smallCaps }
+}
 
 /** Paragraphs → cells, with the Word import's splitter: one cell per
  *  paragraph on the Paragraph setting, sentences on the Sentence setting. */
-function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>["paragraphs"], cellUnit: CellUnit = "sentence"): TranslatableString[] {
+function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>["paragraphs"], pageSizes: ReadonlyMap<number, PdfPageSize>, cellUnit: CellUnit = "sentence"): TranslatableString[] {
   const results: TranslatableString[] = []
   const perPage = new Map<number, number>()
   for (const p of paragraphs) {
@@ -441,19 +464,32 @@ function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>
     perPage.set(p.page, k)
     const sourceLocation = { file: `page/${p.page}`, blockPath: `block[${k}]` }
     const segments = splitFootnoteAware(p.text, cellUnit)
-    // AQU-2799: bold and italic words as the Word import keeps them
+    // AQU-2680: what the Word export needs of the paragraph, on each of its
+    // cells: its list item, and its whole-paragraph bold and italic.
+    // AQU-2680 review findings 2 and 7: plus the printed label, so the export
+    // keeps the list's numbering ("a)", "1.1.3.") and where it restarts.
+    const list = p.list ? { list: p.list.kind, listLevel: p.list.level, ...(p.list.label ? { listLabel: p.list.label } : {}) } : {}
+    const style = { ...(p.bold ? { paragraphBold: true } : {}), ...(p.italic ? { paragraphItalic: true } : {}) }
+    // AQU-2799: bold and italic words, as the Word import keeps them
     const htmls = p.runs ? segmentMarksHtml(p.text, p.runs, segments) : []
     segments.forEach((seg, i) => {
+      // AQU-2680: the page size rides on each page's first line, so the Word
+      // export finds it even when some lines are left out of the export.
+      const size = k === 1 && i === 0 ? pageSizes.get(p.page) : undefined
+      const metadata = { ...list, ...style, ...(size ? { pageSize: size } : {}) }
       results.push({
         id: uuid(),
         original: seg.text,
         ...(htmls[i] !== undefined ? { originalHtml: htmls[i] } : {}),
         translated: "",
-        context: p.heading ?? (p.list ? LIST_CONTEXT[p.list] : "Paragraph"),
+        // AQU-2680: a tagged list item is a list paragraph, as Word names it,
+        // with its kind and depth for the Word export's numbering.
+        context: p.heading ?? (p.list ? "List Paragraph" : "Paragraph"),
         group: seg.group,
         type: p.heading ? "heading" : "text",
         sourceLocation,
         ...(i === 0 ? { paragraphStart: true } : {}),
+        ...(Object.keys(metadata).length ? { metadata } : {}),
       })
     })
   }

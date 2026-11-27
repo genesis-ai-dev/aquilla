@@ -14,45 +14,56 @@
 //   * footnotes become real Word footnotes, from the inline `\f … \f*` notes
 //     the Word, PDF and USFM imports carry (any note kind becomes a footnote);
 //   * a paragraph whose text reads right-to-left is set right-to-left;
-//   * AQU-2799: bold, italic, underlined and struck words stay so (from the
-//     translation's own formatting, or the source's when the line falls back
-//     to it), and a list item ("List Bullet" / "List Number", what the PDF
-//     import names them) stays a bulleted or numbered list item. A numbered
-//     item that already starts with its number keeps it and is not numbered
-//     again.
+//   * bold and italic marks (`\bd …\bd*`, `\it …\it*`) are bold and
+//     italic runs (AQU-2680);
+//   * a tagged PDF's list items are Word list items, bulleted or numbered at
+//     their depth, Word doing the numbering (AQU-2680);
+//   * a paragraph the import found wholly bold or italic (a PDF's subtitle, a
+//     quotation) is bold or italic (AQU-2680);
+//   * the page is the size the import recorded (a PDF's first page), else A4
+//     (AQU-2680);
+//   * AQU-2799: bold, italic, underlined, struck, superscript and subscript
+//     words stay so, from the line's HTML (the translation's own formatting,
+//     or the source's when the line falls back to it unchanged: a PDF or Word
+//     import's `<b>`/`<i>`), for a line with no USFM marks of its own.
 // An untranslated line falls back to its source text, as the other exports do.
 //
 // Valid against the ECMA-376 WordprocessingML schema (document, styles,
-// footnotes, settings); see docx-from-lines.test.ts.
+// footnotes, numbering, settings); see docx-from-lines.test.ts.
 
 import type { CellData } from "@/hooks/useCells"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { detectStrongTextDirection } from "@/lib/text-direction"
 import { htmlToSpans, type Mark } from "./docx-runs"
-import { cellLines, type InlineRun } from "./html-blocks"
+import { cellLines, type InlineDecor, type InlineRun } from "./html-blocks"
 
 const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 const R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-/** AQU-2799: a run of text with the looks it is written in. */
-export type LineRun = InlineRun & { looks?: ReadonlySet<Mark> }
-
 /** One paragraph of the document: its style, and its runs in order. */
 export interface LinesParagraph {
-  /** "Title", "Heading1"…"Heading6", "ListBullet", "ListNumber", or null
-   *  for body text. */
+  /** "Title", "Heading1"…"Heading6", or null for body text. */
   style: string | null
   /** The paragraph's lines; a break inside a line (a poetry line) is a line too. */
-  lines: LineRun[][]
+  lines: InlineRun[][]
+  /** AQU-2680: a list item (a tagged PDF's), bulleted or numbered, at a depth
+   *  0–8, with the label it was printed with ("a)", "1.1.3."), if known; an
+   *  item of kind "none" had no label and gets no bullet or number. */
+  list?: { kind: "bullet" | "number" | "none"; level: number; label?: string }
+  /** AQU-2680: the whole paragraph is bold (italic): a PDF's subtitle, a quotation. */
+  bold?: boolean
+  italic?: boolean
 }
 
-/** AQU-2799: a list item's context, as the PDF import names it, and the
- *  Word style it is written in. */
-const LIST_STYLE: Record<string, string> = { "List Bullet": "ListBullet", "List Number": "ListNumber" }
-const isListStyle = (style: string | null) => style === "ListBullet" || style === "ListNumber"
-/** A numbered item that already starts with its own number or letter. */
-const OWN_NUMBER = /^\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,6})[.)]\s/i
+/** AQU-2680: the list item a line's import recorded (`metadata.list`). */
+function listOf(cell: CellData): LinesParagraph["list"] {
+  const kind = cell.metadata?.list
+  if (kind !== "bullet" && kind !== "number" && kind !== "none") return undefined
+  const level = Number(cell.metadata?.listLevel)
+  const label = typeof cell.metadata?.listLabel === "string" ? cell.metadata.listLabel.trim() : ""
+  return { kind, level: Number.isInteger(level) ? Math.min(8, Math.max(0, level)) : 0, ...(label ? { label } : {}) }
+}
 
 /** The lines' text as the export writes it: the translation, else the source. */
 function lineText(cell: CellData): string {
@@ -66,33 +77,35 @@ function lineHtml(cell: CellData): string | undefined {
   return effectiveSourceText(cell) === cell.original ? cell.originalHtml : undefined
 }
 
+const MARK_OF: Partial<Record<Mark, "bold" | "italic" | "superscript">> = { b: "bold", i: "italic", sup: "superscript" }
+const DECOR_OF: Partial<Record<Mark, InlineDecor>> = { u: "underline", s: "strike", sub: "subscript" }
+
 /** AQU-2799: the line's runs with their looks, from its HTML. Only for plain
  *  text (no notes or markers) whose HTML holds the same words; otherwise
- *  undefined and the line is written as before. */
-function markedLines(text: string, html: string | undefined): LineRun[][] | undefined {
-  if (!html) return undefined
+ *  undefined and the line is written from its text alone. */
+function markedLines(text: string, html: string | undefined): InlineRun[][] | undefined {
+  if (!html || typeof DOMParser === "undefined") return undefined
   const spans = htmlToSpans(html)
   const squash = (s: string) => s.replace(/\s+/g, " ").trim()
   if (squash(spans.map((sp) => sp.text).join("")) !== squash(text)) return undefined
-  if (!spans.some((sp) => sp.marks.size > 0)) return undefined
-  const lines: LineRun[][] = [[]]
+  if (!spans.some((sp) => [...sp.marks].some((m) => MARK_OF[m] || DECOR_OF[m]))) return undefined
+  const lines: InlineRun[][] = [[]]
   for (const sp of spans) {
+    const marks = [...sp.marks].flatMap((m) => MARK_OF[m] ?? [])
+    const decor = [...sp.marks].flatMap((m) => DECOR_OF[m] ?? [])
     sp.text.split("\n").forEach((piece, k) => {
       if (k > 0) lines.push([])
-      if (piece) lines[lines.length - 1].push({ kind: "text", text: piece, marks: [], roles: [], looks: sp.marks })
+      if (piece) lines[lines.length - 1].push({ kind: "text", text: piece, marks, roles: [], ...(decor.length ? { decor } : {}) })
     })
   }
   // the line's outer whitespace goes, as cellLines trims it
+  const trimmed = (run: InlineRun, edge: RegExp) => (run.kind === "text" ? { ...run, text: run.text.replace(edge, "") } : run)
   return lines.filter((l) => l.length > 0).map((line) => {
-    const out = line.map((r) => ({ ...r }))
-    out[0] = { ...out[0], text: out[0].text.replace(/^\s+/, "") }
-    out[out.length - 1] = { ...out[out.length - 1], text: out[out.length - 1].text.replace(/\s+$/, "") }
+    const out = [...line]
+    out[0] = trimmed(out[0], /^\s+/)
+    out[out.length - 1] = trimmed(out[out.length - 1], /\s+$/)
     return out.filter((r) => r.text)
   }).filter((l) => l.length > 0)
-}
-
-function paragraphStyle(cell: CellData): string | null {
-  return headingStyle(cell) ?? (cell.type === "heading" ? null : LIST_STYLE[cell.context ?? ""] ?? null)
 }
 
 function headingStyle(cell: CellData): string | null {
@@ -110,15 +123,15 @@ export function linesToParagraphs(cells: readonly CellData[]): LinesParagraph[] 
   for (const cell of cells) {
     const text = lineText(cell)
     if (!text) continue
-    const style = paragraphStyle(cell)
+    const style = headingStyle(cell)
     const { lines } = cellLines(text)
     if (lines.length === 0) continue
+    // AQU-2799: a plain line keeps its HTML's bold, italic and the rest
     const plain = lines.length === 1 && lines[0].runs.length === 1 && lines[0].runs[0].kind === "text" && lines[0].runs[0].marks.length === 0
-    const runs: LineRun[][] = (plain ? markedLines(text, lineHtml(cell)) : undefined) ?? lines.map((l) => l.runs)
+    const runs = (plain ? markedLines(text, lineHtml(cell)) : undefined) ?? lines.map((l) => l.runs)
     const current = paragraphs[paragraphs.length - 1]
-    // a list item cut into several lines is one item
     const continues = current !== undefined && prev !== null
-      && style === current.style && (style === null || isListStyle(style))
+      && style === null && current.style === null
       && (byStarts ? cell.paragraphStart !== true : Boolean(cell.group) && cell.group === prev.group)
     if (continues) {
       // joined with one space, as the other exports join a paragraph's lines
@@ -126,7 +139,12 @@ export function linesToParagraphs(cells: readonly CellData[]): LinesParagraph[] 
       last.push({ kind: "text", text: " ", marks: [], roles: [] }, ...runs[0])
       current.lines.push(...runs.slice(1))
     } else {
-      paragraphs.push({ style, lines: runs })
+      const list = style === null ? listOf(cell) : undefined
+      paragraphs.push({
+        style, lines: runs, ...(list ? { list } : {}),
+        ...(cell.metadata?.paragraphBold === true ? { bold: true } : {}),
+        ...(cell.metadata?.paragraphItalic === true ? { italic: true } : {}),
+      })
     }
     prev = cell
   }
@@ -150,64 +168,237 @@ function textRuns(text: string, rPr: string): string {
   return out
 }
 
-interface Built {
-  documentXml: string
-  footnotesXml: string | null
-  /** AQU-2799: the numbering part, when a list item is numbered. */
-  numberingXml: string | null
-}
-
-/** AQU-2799: a run's properties, in the schema's order. */
-function runProperties(looks: ReadonlySet<Mark> | undefined, rtl: boolean): string {
+/** AQU-2680: a run's properties, in the schema's order (bold, italic, then
+ *  right-to-left). Bold and italic come from the run's inline marks.
+ *  AQU-2799: and small caps, strike, underline, superscript and subscript,
+ *  in their places in that order. */
+function runProps(marks: readonly string[], rtl: boolean, decor: readonly InlineDecor[] = []): string {
   const parts = [
-    looks?.has("b") ? "<w:b/>" : "",
-    looks?.has("i") ? "<w:i/>" : "",
-    looks?.has("s") ? "<w:strike/>" : "",
-    looks?.has("u") ? `<w:u w:val="single"/>` : "",
+    marks.includes("bold") ? "<w:b/><w:bCs/>" : "",
+    marks.includes("italic") ? "<w:i/><w:iCs/>" : "",
+    marks.includes("small-caps") ? "<w:smallCaps/>" : "",
+    decor.includes("strike") ? "<w:strike/>" : "",
+    decor.includes("underline") ? `<w:u w:val="single"/>` : "",
+    marks.includes("superscript") ? `<w:vertAlign w:val="superscript"/>` : decor.includes("subscript") ? `<w:vertAlign w:val="subscript"/>` : "",
     rtl ? "<w:rtl/>" : "",
   ].join("")
   return parts ? `<w:rPr>${parts}</w:rPr>` : ""
 }
 
-/** AQU-2799: Word numbering. Bullets share one list (numId 1); each run of
- *  numbered items is its own list, counting from 1 (numId 2, 3, …). */
-const BULLET_NUM = 1
-const LIST_INDENT = `<w:ind w:left="720" w:hanging="360"/>`
-function numberingPart(numberedLists: number): string {
-  const level = (fmt: string, text: string) =>
-    `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr>${LIST_INDENT}</w:pPr></w:lvl>`
-  let nums = `<w:num w:numId="${BULLET_NUM}"><w:abstractNumId w:val="0"/></w:num>`
-  for (let k = 0; k < numberedLists; k++) {
-    nums += `<w:num w:numId="${BULLET_NUM + 1 + k}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`
+interface Built {
+  documentXml: string
+  footnotesXml: string | null
+  /** AQU-2680: present only when the document has list items. */
+  numberingXml: string | null
+}
+
+/** AQU-2680: bullets use one list definition (numId 1). Each numbered list
+ *  gets its own numId. Review finding 2: a numbered list carries on across
+ *  the paragraphs between its items while its labels count on ("3." after
+ *  "2."); where a label says another number (1, a, i, or a "7." after "2.")
+ *  or changes form ("a)" after "3."), a list starts at that number. A list
+ *  item at a shallower level ends the lists below it. With no label recorded
+ *  (a file imported before labels were kept), a list starts again after any
+ *  other paragraph, as before. */
+const BULLET_NUM_ID = 1
+export const BULLETS = ["\u2022", "\u25e6", "\u25aa"]
+const NUMBER_FORMATS = ["decimal", "lowerLetter", "lowerRoman"]
+
+type NumberFormat = "decimal" | "lowerLetter" | "upperLetter" | "lowerRoman" | "upperRoman"
+
+/** AQU-2680 review findings 2 and 7: a numbered label read: its form (what comes
+ *  before and after the number, and the number's kind) and its value. */
+export interface ParsedLabel { format: NumberFormat; value: number; before: string; after: string }
+
+function romanValue(s: string): number {
+  const v: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 }
+  let total = 0
+  const lower = s.toLowerCase()
+  for (let k = 0; k < lower.length; k++) {
+    const cur = v[lower[k]]
+    const next = v[lower[k + 1]] ?? 0
+    total += cur < next ? -cur : cur
+  }
+  return total
+}
+
+/** "1.", "a)", "(iv)", "1.1.3.": the leading parts of a "1.1.3." stay as
+ *  written. A lone "i" (or "v", "x"…) is a letter when the list it would
+ *  carry on counts in letters, else "i" is a roman one. */
+function parseLabel(label: string, current: NumberFormat | null): ParsedLabel | null {
+  const m = /^(\(?)((?:\d+\.)*)(\d+|[a-z]+|[A-Z]+)([.)]?)$/.exec(label.trim())
+  if (!m) return null
+  const [, open, parts, n, close] = m
+  const before = open + parts
+  if (/^\d+$/.test(n)) return { format: "decimal", value: Number(n), before, after: close }
+  if (parts) return null
+  const upper = n === n.toUpperCase()
+  const letter = n.length === 1 && (current === "lowerLetter" || current === "upperLetter" || !/^[iI]$/.test(n))
+  if (letter) return { format: upper ? "upperLetter" : "lowerLetter", value: n.toLowerCase().charCodeAt(0) - 96, before, after: close }
+  if (/^[ivxlcdm]+$/i.test(n)) return { format: upper ? "upperRoman" : "lowerRoman", value: romanValue(n), before, after: close }
+  return null
+}
+
+function lvl(level: number, start: number, fmt: string, text: string, hanging = 360): string {
+  return `<w:lvl w:ilvl="${level}"><w:start w:val="${start}"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${escapeXml(text)}"/><w:lvlJc w:val="left"/>` +
+    `<w:pPr><w:ind w:left="${720 * (level + 1)}" w:hanging="${hanging}"/></w:pPr></w:lvl>`
+}
+
+function levels(kind: "bullet" | "number"): string {
+  let out = ""
+  for (let l = 0; l < 9; l++) {
+    out += kind === "bullet" ? lvl(l, 1, "bullet", BULLETS[l % 3]) : lvl(l, 1, NUMBER_FORMATS[l % 3], `%${l + 1}.`)
+  }
+  return out
+}
+
+/** One numbered list: where it starts, and its label's form when known. */
+export interface NumberedList { numId: number; level: number; start: number; label: ParsedLabel | null; items: number }
+
+function numberingXml(lists: readonly NumberedList[]): string {
+  let nums = `<w:num w:numId="${BULLET_NUM_ID}"><w:abstractNumId w:val="0"/></w:num>`
+  for (const list of lists) {
+    const label = list.label
+    // a wide label ("1.1.3.") gets a wider hanging indent
+    const own = label ? lvl(list.level, list.start, label.format, `${label.before}%${list.level + 1}${label.after}`, label.before.length + label.after.length > 2 ? 720 : 360) : ""
+    nums += `<w:num w:numId="${list.numId}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="${list.level}"><w:startOverride w:val="${list.start}"/>${own}</w:lvlOverride></w:num>`
   }
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<w:numbering xmlns:w="${W_NS}">` +
-    `<w:abstractNum w:abstractNumId="0">${level("bullet", "•")}</w:abstractNum>` +
-    `<w:abstractNum w:abstractNumId="1">${level("decimal", "%1.")}</w:abstractNum>` +
+    `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>${levels("bullet")}</w:abstractNum>` +
+    `<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>${levels("number")}</w:abstractNum>` +
     `${nums}</w:numbering>`
 }
 
+/** AQU-2680: the page size the import recorded (a PDF's, in points), when it
+ *  is a plausible page (1 to 22 inches a side). Each page's first line carries
+ *  its page's size; re-check finding 1: the size most pages have wins (a
+ *  tie goes to the earlier), so two A4 cover pages don't put 55 Letter pages
+ *  on A4. */
+export function pageSizeOf(cells: readonly CellData[]): { width: number; height: number } | null {
+  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 72 && v <= 1584
+  const counts = new Map<string, { size: { width: number; height: number }; pages: number }>()
+  let best: { size: { width: number; height: number }; pages: number } | null = null
+  for (const cell of cells) {
+    const size = cell.metadata?.pageSize as { width?: unknown; height?: unknown } | undefined
+    if (!size || !ok(size.width) || !ok(size.height)) continue
+    const key = `${size.width}x${size.height}`
+    const entry = counts.get(key) ?? { size: { width: size.width, height: size.height }, pages: 0 }
+    entry.pages++
+    counts.set(key, entry)
+    if (!best || entry.pages > best.pages) best = entry
+  }
+  return best?.size ?? null
+}
+
+/** The page: the recorded size, else A4 (in twentieths of a point). */
+function pageSizeXml(size: { width: number; height: number } | null): string {
+  if (!size) return `<w:pgSz w:w="11906" w:h="16838"/>`
+  const w = Math.round(size.width * 20)
+  const h = Math.round(size.height * 20)
+  return `<w:pgSz w:w="${w}" w:h="${h}"${w > h ? ` w:orient="landscape"` : ""}/>`
+}
+
+/** AQU-2680 review finding 8: 1-inch margins, or an eighth of the page's
+ *  shorter side on a page too small for them (a 2-inch card gets a quarter
+ *  inch), so the text always has room. */
+export function pageMarginPoints(size: { width: number; height: number } | null): number {
+  return Math.min(72, Math.min(size?.width ?? 595.3, size?.height ?? 841.9) / 8)
+}
+
+function pageMarginsXml(size: { width: number; height: number } | null): string {
+  const m = Math.round(pageMarginPoints(size) * 20)
+  const hf = Math.min(708, Math.round(m / 2))
+  return `<w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="${hf}" w:footer="${hf}" w:gutter="0"/>`
+}
+
+/** AQU-2680: a numbered item's place in its list: the list, and the number
+ *  it shows. */
+export interface ListNumber { list: NumberedList; value: number }
+
+/** AQU-2680: the numbered lists of these paragraphs (see BULLET_NUM_ID), and
+ *  each numbered item's list and number. Shared by the Word file, which lets
+ *  Word count, and the PDF's print page, which prints the numbers itself, so
+ *  the two number a list alike. */
+export function numberLists(paragraphs: readonly LinesParagraph[]): { lists: NumberedList[]; numbers: (ListNumber | null)[] } {
+  const lists: NumberedList[] = []
+  /** The numbered list open at each level. */
+  let open: (NumberedList | undefined)[] = []
+  let prevList = false
+  const numbers = paragraphs.map((p): ListNumber | null => {
+    const wasList = prevList
+    prevList = Boolean(p.list)
+    if (!p.list) return null
+    const level = p.list.level
+    // a list item ends the lists below its level
+    open = open.slice(0, level + 1)
+    if (p.list.kind !== "number") return null
+    const cur = open[level]
+    const label = p.list.label ? parseLabel(p.list.label, cur?.label?.format ?? null) : null
+    const sameForm = cur?.label && label && cur.label.format === label.format && cur.label.before === label.before && cur.label.after === label.after
+    const carriesOn = cur !== undefined && (label ? sameForm && label.value === cur.start + cur.items : wasList && !cur.label)
+    if (!carriesOn) {
+      const list: NumberedList = { numId: BULLET_NUM_ID + 1 + lists.length, level, start: label?.value ?? 1, label, items: 0 }
+      lists.push(list)
+      open[level] = list
+    }
+    const list = open[level]!
+    list.items++
+    return { list, value: list.start + list.items - 1 }
+  })
+  return { lists, numbers }
+}
+
+/** AQU-2680: the number as Word shows it at this list's level ("c)", "iv.",
+ *  "1.1.3."), for the print page. */
+export function listNumberText(n: ListNumber): string {
+  const format = n.list.label?.format ?? (NUMBER_FORMATS[n.list.level % 3] as NumberFormat)
+  const before = n.list.label?.before ?? ""
+  const after = n.list.label ? n.list.label.after : "."
+  return `${before}${formatNumber(n.value, format)}${after}`
+}
+
+function formatNumber(value: number, format: NumberFormat): string {
+  if (format === "decimal" || value < 1) return String(value)
+  if (format === "lowerLetter" || format === "upperLetter") {
+    // Word's letters: a…z, then aa…zz
+    const letter = String.fromCharCode(97 + ((value - 1) % 26)).repeat(Math.floor((value - 1) / 26) + 1)
+    return format === "upperLetter" ? letter.toUpperCase() : letter
+  }
+  const numerals: [number, string][] = [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]]
+  let rest = value
+  let roman = ""
+  for (const [n, s] of numerals) while (rest >= n) { roman += s; rest -= n }
+  return format === "upperRoman" ? roman.toUpperCase() : roman
+}
+
 /** The document and footnote parts for these paragraphs. */
-export function buildDocxParts(paragraphs: readonly LinesParagraph[]): Built {
+export function buildDocxParts(paragraphs: readonly LinesParagraph[], pageSize: { width: number; height: number } | null = null): Built {
   const footnotes: string[] = []
   const body: string[] = []
-  let numberedLists = 0
-  let usesBullets = false
-  let prevStyle: string | null = null
-  for (const p of paragraphs) {
+  const anyList = paragraphs.some((p) => p.list)
+  const { lists: numbered, numbers } = numberLists(paragraphs)
+  paragraphs.forEach((p, k) => {
     const plain = p.lines.flat().map((r) => r.text).join("")
     const rtl = detectStrongTextDirection(plain) === "rtl"
-    // AQU-2799: a list item is numbered by Word, unless it starts with its own number
-    let numId: number | null = null
-    if (p.style === "ListBullet") { numId = BULLET_NUM; usesBullets = true }
-    else if (p.style === "ListNumber" && !OWN_NUMBER.test(plain.trimStart())) {
-      if (prevStyle !== "ListNumber") numberedLists++
-      numId = BULLET_NUM + numberedLists
+    let numPr = ""
+    let ind = ""
+    if (p.list) {
+      const level = p.list.level
+      const n = numbers[k]
+      if (n) {
+        numPr = `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${n.list.numId}"/></w:numPr>`
+      } else if (p.list.kind === "bullet") {
+        numPr = `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${BULLET_NUM_ID}"/></w:numPr>`
+      } else {
+        // review finding 7: no label, so no bullet or number; set in line with the items' text
+        ind = `<w:ind w:left="${720 * (level + 1)}"/>`
+      }
     }
-    prevStyle = p.style
-    const numPr = numId === null ? "" : `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`
-    const pPr = p.style || rtl
-      ? `<w:pPr>${p.style ? `<w:pStyle w:val="${p.style}"/>` : ""}${numPr}${rtl ? "<w:bidi/>" : ""}</w:pPr>`
+    const style = p.style ?? (p.list ? "ListParagraph" : null)
+    // the schema's order: style, numbering, right-to-left, then indent
+    const pPr = style || rtl
+      ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ""}${numPr}${rtl ? "<w:bidi/>" : ""}${ind}</w:pPr>`
       : ""
     const rPr = rtl ? "<w:rPr><w:rtl/></w:rPr>" : ""
     let runs = ""
@@ -215,7 +406,7 @@ export function buildDocxParts(paragraphs: readonly LinesParagraph[]): Built {
       if (i > 0) runs += `<w:r>${rPr}<w:br/></w:r>`
       for (const run of line) {
         if (run.kind === "text") {
-          runs += textRuns(run.text, run.looks ? runProperties(run.looks, rtl) : rPr)
+          runs += textRuns(run.text, runProps([...run.marks, ...(p.bold ? ["bold"] : []), ...(p.italic ? ["italic"] : [])], rtl, run.decor))
           continue
         }
         const note = run.text.trim()
@@ -230,9 +421,8 @@ export function buildDocxParts(paragraphs: readonly LinesParagraph[]): Built {
       }
     })
     body.push(`<w:p>${pPr}${runs}</w:p>`)
-  }
-  const sectPr = `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>` +
-    `<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`
+  })
+  const sectPr = `<w:sectPr>${pageSizeXml(pageSize)}${pageMarginsXml(pageSize)}</w:sectPr>`
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"><w:body>${body.join("")}${sectPr}</w:body></w:document>`
   const footnotesXml = footnotes.length === 0 ? null : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
@@ -240,8 +430,7 @@ export function buildDocxParts(paragraphs: readonly LinesParagraph[]): Built {
     `<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>` +
     `<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>` +
     `${footnotes.join("")}</w:footnotes>`
-  const numberingXml = usesBullets || numberedLists > 0 ? numberingPart(numberedLists) : null
-  return { documentXml, footnotesXml, numberingXml }
+  return { documentXml, footnotesXml, numberingXml: anyList ? numberingXml(numbered) : null }
 }
 
 const heading = (id: string, name: string, size: number, outline: number | null) =>
@@ -249,7 +438,11 @@ const heading = (id: string, name: string, size: number, outline: number | null)
   `<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="120"/>${outline === null ? "" : `<w:outlineLvl w:val="${outline}"/>`}</w:pPr>` +
   `<w:rPr><w:b/><w:bCs/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr></w:style>`
 
-export function stylesXml(lang: string | null): string {
+/** AQU-2680: written only when the document has list items. */
+const LIST_PARAGRAPH_STYLE = `<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="34"/><w:qFormat/>` +
+  `<w:pPr><w:ind w:left="720"/><w:contextualSpacing/></w:pPr></w:style>`
+
+export function stylesXml(lang: string | null, options?: { lists?: boolean }): string {
   const langEl = lang ? `<w:lang w:val="${escapeXml(lang)}"/>` : ""
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<w:styles xmlns:w="${W_NS}">` +
@@ -264,13 +457,11 @@ export function stylesXml(lang: string | null): string {
     heading("Heading4", "heading 4", 24, 3) +
     heading("Heading5", "heading 5", 22, 4) +
     heading("Heading6", "heading 6", 22, 5) +
-    // AQU-2799: list items; their numbering is set on each item (numPr)
-    `<w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:pPr>${LIST_INDENT}<w:contextualSpacing/></w:pPr></w:style>` +
-    `<w:style w:type="paragraph" w:styleId="ListNumber"><w:name w:val="List Number"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:pPr>${LIST_INDENT}<w:contextualSpacing/></w:pPr></w:style>` +
     `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>` +
     `<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>` +
     `<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:basedOn w:val="DefaultParagraphFont"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>` +
     `<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` +
+    (options?.lists ? LIST_PARAGRAPH_STYLE : "") +
     `</w:styles>`
 }
 
@@ -296,7 +487,7 @@ export interface DocxFromLinesOptions {
 
 /** Every part of the package, by its path. */
 export function docxFromLinesFiles(cells: readonly CellData[], options?: DocxFromLinesOptions): Record<string, string> {
-  const { documentXml, footnotesXml, numberingXml } = buildDocxParts(linesToParagraphs(cells))
+  const { documentXml, footnotesXml, numberingXml } = buildDocxParts(linesToParagraphs(cells), pageSizeOf(cells))
   const rels = [
     `<Relationship Id="rId1" Type="${R_NS}/styles" Target="styles.xml"/>`,
     `<Relationship Id="rId2" Type="${R_NS}/settings" Target="settings.xml"/>`,
@@ -319,7 +510,7 @@ export function docxFromLinesFiles(cells: readonly CellData[], options?: DocxFro
       `<Relationship Id="rId1" Type="${R_NS}/officeDocument" Target="word/document.xml"/></Relationships>`,
     "word/_rels/document.xml.rels": `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`,
     "word/document.xml": documentXml,
-    "word/styles.xml": stylesXml(wordLang(options?.lang)),
+    "word/styles.xml": stylesXml(wordLang(options?.lang), { lists: numberingXml !== null }),
     "word/settings.xml": settingsXml(footnotesXml !== null),
     ...(footnotesXml ? { "word/footnotes.xml": footnotesXml } : {}),
     ...(numberingXml ? { "word/numbering.xml": numberingXml } : {}),

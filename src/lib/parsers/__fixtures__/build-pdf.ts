@@ -9,8 +9,9 @@
 // with Helvetica), and a run may be several spans in different fonts drawn one
 // after another on one line, as a typesetter draws a line with a bold word.
 
-/** AQU-2799: the fonts a run can be set in (see FIXTURE_FONTS). */
-export type PdfFixtureFont = "regular" | "bold" | "italic" | "boldItalic" | "smallCaps"
+/** AQU-2799: the fonts a run can be set in (see FIXTURE_FONTS);
+ *  "bold-italic" is AQU-2680's name for "boldItalic". */
+export type PdfFixtureFont = "regular" | "bold" | "italic" | "boldItalic" | "bold-italic" | "smallCaps"
 
 /** Font resource names and BaseFont names, in object order. */
 const FIXTURE_FONTS: readonly [PdfFixtureFont, string, string][] = [
@@ -20,7 +21,10 @@ const FIXTURE_FONTS: readonly [PdfFixtureFont, string, string][] = [
   ["boldItalic", "F4", "Helvetica-BoldOblique"],
   ["smallCaps", "F5", "Helvetica-SC"],
 ]
-const fontResource = (font: PdfFixtureFont | undefined) => FIXTURE_FONTS.find(([f]) => f === (font ?? "regular"))![1]
+const fontResource = (font: PdfFixtureFont | undefined) => {
+  const name = font === "bold-italic" ? "boldItalic" : font ?? "regular"
+  return FIXTURE_FONTS.find(([f]) => f === name)![1]
+}
 
 export interface PdfFixtureRun {
   text: string

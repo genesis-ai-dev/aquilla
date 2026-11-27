@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest"
 import { buildPdf, type PdfFixtureRun } from "./__fixtures__/build-pdf"
 import { splitFootnoteAware } from "./docx"
 import { extractPdfImport } from "./pdf"
-import { fontLook, pdfPagesToParagraphs, type PdfFontLook, type PdfPageContent } from "./pdf-blocks"
+import { fontLook, pdfPagesToParagraphs, type PdfPageContent } from "./pdf-blocks"
 
 async function cells(bytes: ArrayBuffer, cellUnit: "paragraph" | "sentence" = "paragraph") {
   const read = await extractPdfImport(bytes, { cellUnit })
@@ -161,7 +161,7 @@ describe("an untagged PDF typeset with bold and italic fonts", () => {
     ])
   })
 
-  it("names bullet items and numbered items as Word's list styles", async () => {
+  it("reads bullet items and numbered items as list items, each label dropped and kept as a tagged list's is", async () => {
     const pdf = buildPdf({ pages: [{ runs: [
       { text: "", x: 72, y: 760, spans: [{ text: "Skills", font: "bold" }] },
       { text: "•", x: 74, y: 740, size: 8 },
@@ -174,11 +174,23 @@ describe("an untagged PDF typeset with bold and italic fonts", () => {
     ] }] })
     expect(await cells(pdf)).toEqual([
       { context: "Paragraph", type: "text", text: "Skills", html: "<b>Skills</b>" },
-      { context: "List Bullet", type: "text", text: "Production: Pro Tools and Logic Pro", html: "<b>Production:</b> Pro Tools and Logic Pro" },
-      { context: "List Bullet", type: "text", text: "Piano: advanced" },
-      { context: "List Number", type: "text", text: "1. Mix the flour and the water." },
-      { context: "List Number", type: "text", text: "2. Knead the dough." },
+      { context: "List Paragraph", type: "text", text: "Production: Pro Tools and Logic Pro", html: "<b>Production:</b> Pro Tools and Logic Pro" },
+      { context: "List Paragraph", type: "text", text: "Piano: advanced" },
+      { context: "List Paragraph", type: "text", text: "Mix the flour and the water." },
+      { context: "List Paragraph", type: "text", text: "Knead the dough." },
       { context: "Paragraph", type: "text", text: "Bake it after that." },
+    ])
+    // what the exports number the list from (AQU-2680's list metadata)
+    const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.metadata?.list, s.metadata?.listLevel, s.metadata?.listLabel])).toEqual([
+      [undefined, undefined, undefined],
+      ["bullet", 0, "•"],
+      ["bullet", 0, "•"],
+      // set in further than the bullets, straight after them: a list inside
+      // the last bullet, as a tagged list's depth is read (AQU-2680)
+      ["number", 1, "1."],
+      ["number", 1, "2."],
+      [undefined, undefined, undefined],
     ])
   })
 })
@@ -197,7 +209,7 @@ describe("what formatting does not change", () => {
       { runs: [{ text: "", x: 72, y: 100, spans: [{ text: "The list goes on with " }, { text: "these", font: "italic" }] }] },
       { runs: [{ text: "\u2022", x: 74, y: 760, size: 8 }, { text: "An item", x: 84, y: 760 }] },
     ] })
-    expect((await cells(pdf)).map((c) => [c.context, c.text])).toEqual([["Paragraph", "The list goes on with these"], ["List Bullet", "An item"]])
+    expect((await cells(pdf)).map((c) => [c.context, c.text])).toEqual([["Paragraph", "The list goes on with these"], ["List Paragraph", "An item"]])
   })
 
   it("keeps the looks after a dot leader the reader drops", async () => {
@@ -209,7 +221,7 @@ describe("what formatting does not change", () => {
 })
 
 describe("a tagged PDF typeset with bold and italic fonts", () => {
-  it("keeps its tags' headings, its bold and italic words, and names its list items by their labels", async () => {
+  it("keeps its tags' headings, its bold and italic words, and its list items", async () => {
     const pdf = buildPdf({
       pages: [{ runs: [
         { text: "Notes", x: 72, y: 760, size: 16, tag: "h", font: "bold" },
@@ -229,8 +241,8 @@ describe("a tagged PDF typeset with bold and italic fonts", () => {
     expect(await cells(pdf)).toEqual([
       { context: "Heading 1", type: "heading", text: "Notes", html: "<b>Notes</b>" },
       { context: "Paragraph", type: "text", text: "One italic word.", html: "One <i>italic</i> word." },
-      { context: "List Bullet", type: "text", text: "A bullet" },
-      { context: "List Number", type: "text", text: "A number" },
+      { context: "List Paragraph", type: "text", text: "A bullet" },
+      { context: "List Paragraph", type: "text", text: "A number" },
     ])
   })
 })
@@ -253,10 +265,11 @@ describe("a PDF without a bold, italic or small-caps font", () => {
     ])
   })
 
-  it("reads the same with its plain fonts named as with none", () => {
-    const piece = (s: string, x: number, y: number, size = 11) => ({ s, x, y, b: 0, w: s.length * size * 0.5, h: size, eol: false, dir: "ltr", f: "g_d0_f1" })
-    const pages: PdfPageContent[] = [{ n: 1, box: { x0: 0, y0: 0, x1: 595, y1: 842 }, tree: null, items: runs.map((r) => piece(r.text, r.x, r.y, r.size)) }]
-    const plain = new Map<string, PdfFontLook>([["g_d0_f1", fontLook("Helvetica")]])
-    expect(pdfPagesToParagraphs(pages, (t) => t, plain)).toEqual(pdfPagesToParagraphs(pages, (t) => t))
+  it("reads the same with its plain font named as with none", () => {
+    const pages = (font?: string): PdfPageContent[] => [{
+      n: 1, box: { x0: 0, y0: 0, x1: 595, y1: 842 }, tree: null,
+      items: runs.map((r) => ({ s: r.text, x: r.x, y: r.y, b: 0, w: r.text.length * (r.size ?? 11) * 0.5, h: r.size ?? 11, eol: false, dir: "ltr", ...(font ? { font } : {}) })),
+    }]
+    expect(pdfPagesToParagraphs(pages("g_d0_f1"), (t) => t)).toEqual(pdfPagesToParagraphs(pages(), (t) => t))
   })
 })

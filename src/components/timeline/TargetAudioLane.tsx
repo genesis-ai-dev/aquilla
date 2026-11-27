@@ -11,7 +11,7 @@
 // when their sections touch, the midpoint of overlap-within-the-gap when they
 // don't) — with an outward chevron on the cut; hover restores the true length.
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useTimelineOriginPx } from "./timeline-origin"
 import type { ReactNode } from "react"
 import { AudioLines, AudioWaveform, Check, CheckCheck, ChevronDown, ChevronsLeft, ChevronsRight, CloudAlert, CloudUpload, Ellipsis, EqualApproximately, GraduationCap, Mic, Pencil, Play, Scissors, Sparkles, Square, Trash2, TriangleAlert, VolumeX, X } from "lucide-react"
@@ -88,6 +88,8 @@ import { takeBadgeState } from "@/components/cell/audio-validation-state"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
+import type { TakeMenuRefusals } from "./take-menu-refusals"
+import { MenuItemBody } from "@/components/ui/menu-item-body"
 import { dragSlopPx } from "@/lib/timeline/drag-slop"
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
@@ -363,8 +365,18 @@ export interface TakeMenuActions {
   remove?(cellId: string, audioId: string): void
   /** Add or withdraw your own approval of this take. */
   vote?(cellId: string, audioId: string, validated: boolean): void
-  /** Whether you may vote on this take, and whether you already have. */
-  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  /**
+   * Whether you may vote on this take, and whether you already have. AQU-2585:
+   * `refusal` is why a take the line measures refuses your vote (the project's
+   * rules, your assignment); the item is then greyed with it, not hidden.
+   */
+  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; refusal?: string }
+  /**
+   * AQU-2585: why Split here, Re-record, Rename, Delete take or the approval
+   * cannot run for this person. Each refused item stays, greyed out, with its
+   * reason as the label, the way a blocked Change voice gives its reason.
+   */
+  refusals?: TakeMenuRefusals
 }
 
 /**
@@ -532,6 +544,8 @@ function TargetAudioChip({
   // when the menu opens, so the menu draws with the point it will use.
   const contextXRef = useRef<number | null>(null)
   const [menuSplitAtMs, setMenuSplitAtMs] = useState<number | null>(null)
+  // AQU-2585: names the reason a refused take-menu item opens from its (i).
+  const reasonIdBase = useId()
   const [drag, setDrag] = useState<{ mode: ChipDragMode; dx: number } | null>(null)
   /**
    * AQU-646 stage 5: is THIS chip's own preview sounding?
@@ -1080,7 +1094,10 @@ function TargetAudioChip({
   // narrow take gets the same button; only a row too short for badges hides it.
   const showMoreButton = hasMenu && fitsBadges
   // AQU-2235: where it fits is the name bar's call now (`barRecord` below).
+  // AQU-2585: left off, as on a timeline you cannot edit, for a role the take
+  // menu refuses Re-record (the bar draws no greyed glyphs).
   const canRecordHere = !hiddenLine && editable && Boolean(onOpenRecording) && fitsBadges
+    && takeMenu?.refusals?.reRecord == null
 
   // ── AQU-2235 (Sam, Oct 28, board 54): THE NAME BAR ─────────────────────────
   // "We go with medium. We go with the bar name from the take. Double clicking
@@ -1149,8 +1166,10 @@ function TargetAudioChip({
   const barRecord = barFit.record
   const barMore = barFit.more
   const barHasHover = barPlay || barRecord || barMore
+  // AQU-2585: not for a role the take menu refuses Rename; the double-click
+  // is then the chip's own, the jump to the line.
   const renameFromBar =
-    editable && !blade && takeMenu?.rename
+    editable && !blade && takeMenu?.rename && takeMenu.refusals?.rename == null
       ? (e: React.MouseEvent) => {
           e.stopPropagation()
           // A piece is renamed on its own, from the name it is shown by
@@ -1954,14 +1973,46 @@ function TargetAudioChip({
   // A person's take — a recording, not a generated voice or a re-voiced one —
   // is the only take a voice can be trained from.
   const isHumanTake = chipAtt != null && !chipAtt.voiceId && !isVoiceChangedAudioId(chip.item.audioId)
-  const changeVoiceReason = changeVoiceBlocked === "not-trained"
+  // AQU-2585: a role the policy refuses the attach gets the role's reason,
+  // ahead of the voice's, as the approval puts the role's reason first.
+  const changeVoiceRoleRefusal = takeMenu?.refusals?.changeVoice ?? null
+  const changeVoiceReason = changeVoiceRoleRefusal ?? (changeVoiceBlocked === "not-trained"
     ? t("editor.voice.changeVoiceCantRevoice", { name: changeVoice?.voiceName ?? "" })
     : changeVoiceBlocked === "up-to-date"
       ? t("editor.voice.changeVoiceUpToDate", { name: changeVoice?.voiceName ?? "" })
       : changeVoiceBlocked === "shared" // AQU-2499 (review, Nov 9)
         ? t("editor.voice.changeVoiceShared", { count: changeVoice?.sharedLines ?? 2 })
-        : null
+        : null)
   const canSplit = Boolean(onCutTarget) && editable
+  // AQU-2585: what this person's role cannot do from here, and why.
+  // The approval is also refused by the take's own rules (`vote.refusal`); the
+  // role's reason, when there is one, comes first.
+  const voteRefusal = takeMenu?.refusals?.vote ?? (vote && !vote.canVote ? vote.refusal : undefined)
+  const refused: TakeMenuRefusals = { ...(takeMenu?.refusals ?? {}), ...(voteRefusal != null ? { vote: voteRefusal } : {}) }
+  // A refused item keeps its own name, greyed out, and says why behind a
+  // click (i), the ⋯ menu's rule (AQU-2260): the reason is the item's
+  // accessible description and its label stays its name. An item that runs
+  // draws exactly as before.
+  const reasonId = (item: keyof TakeMenuRefusals) => `${reasonIdBase}-${item}-reason`
+  const refusedAria = (item: keyof TakeMenuRefusals, label: string) =>
+    refused[item] == null ? {} : { "aria-describedby": reasonId(item), "aria-label": label }
+  const itemBody = (item: keyof TakeMenuRefusals, testId: string, icon: ReactNode, label: string) => {
+    const reason = refused[item]
+    return reason == null
+      ? <>{icon}{label}</>
+      : <MenuItemBody icon={icon} label={label} texts={[reason]} textId={reasonId(item)} testId={testId} />
+  }
+  const splitLabel = t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")
+  const voteLabel = vote
+    // A piece is approved on its own (decision 7).
+    ? t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")
+    : ""
+  const renameLabel = t("editor.timeline.takeMenuRename")
+  const deleteLabel = t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")
+  const reRecordLabel = t("editor.timeline.takeMenuReRecord")
+  const changeVoiceLabel = t("editor.voice.changeVoice")
+  const changeVoiceReasonId = `${reasonIdBase}-changeVoice-reason`
+  const regenerateLabel = t("editor.timeline.takeMenuRegenerate")
   return (
     <>
     <ContextMenu
@@ -2013,27 +2064,35 @@ function TargetAudioChip({
         {canSplit && (
           <ContextMenuItem
             data-testid="tl-take-menu-split"
-            disabled={menuSplitAtMs == null}
-            onClick={() => { if (menuSplitAtMs != null) onCutTarget?.(cell.id, audioId, menuSplitAtMs) }}
+            disabled={menuSplitAtMs == null || refused.split != null}
+            onClick={() => { if (menuSplitAtMs != null && refused.split == null) onCutTarget?.(cell.id, audioId, menuSplitAtMs) }}
+            {...refusedAria("split", splitLabel)}
           >
-            <Scissors className="h-3.5 w-3.5" />
             {/* No "S" hint: S splits the selected take at the PLAYHEAD; this
                 splits where you right-clicked (Sam, 2026-10-14). Opened from
                 the take's ⋯ there is no click point, so it splits at the
                 playhead (AQU-1758). */}
-            {t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")}
+            {itemBody("split", "tl-take-menu-split", <Scissors className="h-3.5 w-3.5" />, splitLabel)}
           </ContextMenuItem>
         )}
         {takeMenu?.reRecord && !hiddenLine && (
-          <ContextMenuItem data-testid="tl-take-menu-rerecord" onClick={() => takeMenu.reRecord?.(cell.id)}>
-            <Mic className="h-3.5 w-3.5" />
-            {t("editor.timeline.takeMenuReRecord")}
+          <ContextMenuItem
+            data-testid="tl-take-menu-rerecord"
+            disabled={refused.reRecord != null}
+            onClick={() => { if (refused.reRecord == null) takeMenu.reRecord?.(cell.id) }}
+            {...refusedAria("reRecord", reRecordLabel)}
+          >
+            {itemBody("reRecord", "tl-take-menu-rerecord", <Mic className="h-3.5 w-3.5" />, reRecordLabel)}
           </ContextMenuItem>
         )}
         {takeMenu?.regenerate && (
-          <ContextMenuItem data-testid="tl-take-menu-regenerate" onClick={() => takeMenu.regenerate?.(cell.id)}>
-            <Sparkles className="h-3.5 w-3.5" />
-            {t("editor.timeline.takeMenuRegenerate")}
+          <ContextMenuItem
+            data-testid="tl-take-menu-regenerate"
+            disabled={refused.regenerate != null}
+            onClick={() => { if (refused.regenerate == null) takeMenu.regenerate?.(cell.id) }}
+            {...refusedAria("regenerate", regenerateLabel)}
+          >
+            {itemBody("regenerate", "tl-take-menu-regenerate", <Sparkles className="h-3.5 w-3.5" />, regenerateLabel)}
           </ContextMenuItem>
         )}
         {/* AQU-2026: Change voice for THIS line, beside Regenerate. The Audio
@@ -2041,18 +2100,28 @@ function TargetAudioChip({
             cards (the lens is the timeline), so this menu is the only place a
             dubbing team can re-voice one line instead of the whole file.
 
-            A blocked item carries the reason as its LABEL rather than a
-            tooltip: a disabled menu item fires no pointer events, so a tooltip
-            on it would never open — the same trap `ChangeVoiceButton` works
-            around with a stand-in trigger, which a menu item cannot have. */}
+            AQU-2585 (browser pass, Nov 27): a blocked item keeps its name,
+            greyed, with the reason behind a click (i), as every refused item
+            here does; the reason used to be its label. A conversion already
+            running (`busy`) has no words, so no (i). */}
         {changeVoice && takeMenu?.changeVoice && (
           <ContextMenuItem
             data-testid="tl-take-menu-change-voice"
-            disabled={changeVoiceBlocked != null}
-            onClick={() => { if (changeVoiceBlocked == null) takeMenu.changeVoice?.(cell.id, audioId) }}
+            disabled={changeVoiceBlocked != null || changeVoiceRoleRefusal != null}
+            onClick={() => { if (changeVoiceBlocked == null && changeVoiceRoleRefusal == null) takeMenu.changeVoice?.(cell.id, audioId) }}
+            {...(changeVoiceReason != null ? { "aria-describedby": changeVoiceReasonId, "aria-label": changeVoiceLabel } : {})}
           >
-            <AudioLines className="h-3.5 w-3.5" />
-            {changeVoiceReason ?? t("editor.voice.changeVoice")}
+            {changeVoiceReason == null
+              ? <><AudioLines className="h-3.5 w-3.5" />{changeVoiceLabel}</>
+              : (
+                <MenuItemBody
+                  icon={<AudioLines className="h-3.5 w-3.5" />}
+                  label={changeVoiceLabel}
+                  texts={[changeVoiceReason]}
+                  textId={changeVoiceReasonId}
+                  testId="tl-take-menu-change-voice"
+                />
+              )}
           </ContextMenuItem>
         )}
         {/* AQU-1758 put "Make a character from this voice" here; AQU-2291
@@ -2067,16 +2136,16 @@ function TargetAudioChip({
             {t("editor.voice.trainFromTake")}
           </ContextMenuItem>
         )}
-        {vote?.canVote && (
+        {vote && (vote.canVote || refused.vote != null) && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem
               data-testid="tl-take-menu-vote"
-              onClick={() => takeMenu?.vote?.(cell.id, audioId, !vote.voted)}
+              disabled={refused.vote != null}
+              onClick={() => { if (refused.vote == null) takeMenu?.vote?.(cell.id, audioId, !vote.voted) }}
+              {...refusedAria("vote", voteLabel)}
             >
-              {vote.voted ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
-              {/* A piece is approved on its own (decision 7). */}
-              {t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")}
+              {itemBody("vote", "tl-take-menu-vote", vote.voted ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />, voteLabel)}
             </ContextMenuItem>
           </>
         )}
@@ -2084,22 +2153,26 @@ function TargetAudioChip({
         {takeMenu?.rename && (
           <ContextMenuItem
             data-testid="tl-take-menu-rename"
+            disabled={refused.rename != null}
             // A piece is renamed on its own, from the name it is shown by
             // (decision 7).
-            onClick={() => takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)}
+            onClick={() => {
+              if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)
+            }}
+            {...refusedAria("rename", renameLabel)}
           >
-            <Pencil className="h-3.5 w-3.5" />
-            {t("editor.timeline.takeMenuRename")}
+            {itemBody("rename", "tl-take-menu-rename", <Pencil className="h-3.5 w-3.5" />, renameLabel)}
           </ContextMenuItem>
         )}
         {takeMenu?.remove && (
           <ContextMenuItem
             variant="destructive"
             data-testid="tl-take-menu-delete"
-            onClick={() => takeMenu.remove?.(cell.id, audioId)}
+            disabled={refused.remove != null}
+            onClick={() => { if (refused.remove == null) takeMenu.remove?.(cell.id, audioId) }}
+            {...refusedAria("remove", deleteLabel)}
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            {t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")}
+            {itemBody("remove", "tl-take-menu-delete", <Trash2 className="h-3.5 w-3.5" />, deleteLabel)}
           </ContextMenuItem>
         )}
       </ContextMenuContent>
@@ -2321,8 +2394,12 @@ export function TargetAudioLane({
     viewEndSec,
   })
   const markedCellIds = new Set(lineMarkers.map((m) => m.cell.id))
+  //
+  // AQU-2585: the hover record button is left off, like the take bar's mic,
+  // for a role the take menu refuses Re-record: its take could not be saved.
+  const canRecordHere = Boolean(onOpenRecording) && takeMenu?.refusals?.reRecord == null
   const emptySlots =
-    editable && (onOpenRecording || onPickGhost)
+    editable && (canRecordHere || onPickGhost)
       ? (emptyCells ?? []).flatMap((cell) => {
           // A hidden line is not recorded onto from the timeline.
           if (isHiddenCell(cell)) return []
@@ -2501,8 +2578,16 @@ export function TargetAudioLane({
           {(() => {
             const key = `empty-${cell.id}`
             const rowButtonPx = slotButtonPx(chipH)
-            const offersSpeech = Boolean(onPickGhost) && Boolean(cell.translated?.trim() || cell.original?.trim())
-            const offersRecord = Boolean(onOpenRecording)
+            // AQU-2585: nor Make speech for a role refused Regenerate (the
+            // same write: it saves a take), whose every run would be refused.
+            const offersSpeech = Boolean(onPickGhost) && takeMenu?.refusals?.regenerate == null
+              && Boolean(cell.translated?.trim() || cell.original?.trim())
+            // AQU-2585: no record button for a role the take menu refuses
+            // Re-record (`canRecordHere`): its take could not be saved.
+            const offersRecord = canRecordHere
+            // A line with no words, for a role that may not record: nothing
+            // to offer, so no button (the single button below would be ✨).
+            if (!offersRecord && !offersSpeech) return null
             const busy = offersSpeech && makingSpeechCellIds?.has(cell.id) === true
             const picked = offersSpeech && pickedGhostIds?.has(cell.id) === true
             const menuOpen = slotMenuKey === key

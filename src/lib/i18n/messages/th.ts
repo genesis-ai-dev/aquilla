@@ -1344,6 +1344,8 @@ export const th: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "ยังไม่ได้ตรวจสอบยืนยันเสียง — คลิกเพื่อตรวจสอบยืนยัน",
   "editor.audioValidation.outOfScopeTooltip": "อยู่นอกไฟล์ที่คุณได้รับมอบหมาย",
   "editor.audioValidation.unavailableTooltip": "ไม่สามารถตรวจสอบยืนยันเสียงได้",
+  "editor.audioValidation.roleFloorTooltip": "ในโปรเจกต์นี้ มีเพียง{role}และบทบาทที่สูงกว่าเท่านั้นที่ตรวจสอบยืนยันการบันทึกเสียงได้",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "มีเพียงผู้ที่ระบุชื่อไว้ในการตั้งค่าของโปรเจกต์นี้เท่านั้นที่ตรวจสอบยืนยันการบันทึกเสียงได้",
   "editor.audioValidation.noAudioTooltip": "ไม่มีเสียงให้ตรวจสอบยืนยัน",
   "editor.audioValidation.ariaNoAudio": "ไม่มีเสียงให้ตรวจสอบยืนยัน — {ref}",
   "editor.audioValidation.checkingTooltip": "กำลังตรวจหาเสียง…",

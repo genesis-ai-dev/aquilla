@@ -1567,6 +1567,8 @@ export const pt: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "Áudio não validado — clique para validar",
   "editor.audioValidation.outOfScopeTooltip": "Fora dos arquivos atribuídos a você",
   "editor.audioValidation.unavailableTooltip": "Validação de áudio indisponível",
+  "editor.audioValidation.roleFloorTooltip": "Neste projeto, apenas {role} e funções acima podem validar gravações.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "Apenas as pessoas indicadas nas configurações deste projeto podem validar gravações.",
   "editor.audioValidation.noAudioTooltip": "Não há áudio para validar",
   "editor.audioValidation.ariaNoAudio": "Não há áudio para validar — {ref}.",
   "editor.audioValidation.checkingTooltip": "Verificando se há áudio…",

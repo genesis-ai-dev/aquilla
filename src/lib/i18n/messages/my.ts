@@ -1344,6 +1344,8 @@ export const my: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "အသံ မအတည်ပြုရသေးပါ — အတည်ပြုရန် နှိပ်ပါ",
   "editor.audioValidation.outOfScopeTooltip": "သင်ရရှိထားသော ဖိုင်များ အပြင်ဘက်",
   "editor.audioValidation.unavailableTooltip": "အသံအတည်ပြုခြင်း မရနိုင်ပါ",
+  "editor.audioValidation.roleFloorTooltip": "ဤပရောဂျက်တွင် {role} နှင့် ၎င်းအထက်ရှိသူများသာ အသံသွင်းချက်များကို အတည်ပြုနိုင်သည်။",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "ဤပရောဂျက်၏ ဆက်တင်များတွင် အမည်ဖော်ပြထားသူများသာ အသံသွင်းချက်များကို အတည်ပြုနိုင်သည်။",
   "editor.audioValidation.noAudioTooltip": "အတည်ပြုရန် အသံ မရှိပါ",
   "editor.audioValidation.ariaNoAudio": "အတည်ပြုရန် အသံ မရှိပါ — {ref}။",
   "editor.audioValidation.checkingTooltip": "အသံ ရှိမရှိ စစ်ဆေးနေသည်…",

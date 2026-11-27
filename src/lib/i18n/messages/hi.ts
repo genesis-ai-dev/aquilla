@@ -1573,6 +1573,8 @@ export const hi: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "ऑडियो नहीं जाँचा — जाँचने के लिए क्लिक करें",
   "editor.audioValidation.outOfScopeTooltip": "आपकी सौंपी फ़ाइलों के बाहर",
   "editor.audioValidation.unavailableTooltip": "ऑडियो जाँच उपलब्ध नहीं",
+  "editor.audioValidation.roleFloorTooltip": "इस प्रोजेक्ट में केवल {role} और उनसे ऊपर की भूमिकाएँ रिकॉर्डिंग जाँच सकती हैं।",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "केवल वे लोग रिकॉर्डिंग जाँच सकते हैं जिनके नाम इस प्रोजेक्ट की सेटिंग्स में दिए गए हैं।",
   "editor.audioValidation.noAudioTooltip": "जाँचने को कोई ऑडियो नहीं",
   "editor.audioValidation.ariaNoAudio": "जाँचने को कोई ऑडियो नहीं — {ref}।",
   "editor.audioValidation.checkingTooltip": "ऑडियो जाँचा जा रहा है…",

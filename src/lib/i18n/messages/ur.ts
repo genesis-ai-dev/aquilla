@@ -1597,6 +1597,8 @@ export const ur: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "آڈیو کی تصدیق نہیں — تصدیق کے لیے کلک کریں",
   "editor.audioValidation.outOfScopeTooltip": "آپ کی تفویض شدہ فائلوں سے باہر",
   "editor.audioValidation.unavailableTooltip": "آڈیو کی تصدیق دستیاب نہیں",
+  "editor.audioValidation.roleFloorTooltip": "اس پراجیکٹ میں صرف {role} اور ان سے اوپر والے ریکارڈنگز کی تصدیق کر سکتے ہیں۔",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "صرف وہ لوگ ریکارڈنگز کی تصدیق کر سکتے ہیں جن کے نام اس پراجیکٹ کی سیٹنگز میں درج ہیں۔",
   "editor.audioValidation.noAudioTooltip": "تصدیق کے لیے کوئی آڈیو نہیں",
   "editor.audioValidation.ariaNoAudio": "تصدیق کے لیے کوئی آڈیو نہیں — {ref}۔",
   "editor.audioValidation.checkingTooltip": "آڈیو کی جانچ ہو رہی ہے…",

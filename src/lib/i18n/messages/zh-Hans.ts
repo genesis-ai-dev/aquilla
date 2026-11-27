@@ -1344,6 +1344,8 @@ export const zh_Hans: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "音频未验证——点击验证",
   "editor.audioValidation.outOfScopeTooltip": "不在您被分配的文件范围内",
   "editor.audioValidation.unavailableTooltip": "音频验证不可用",
+  "editor.audioValidation.roleFloorTooltip": "在此项目中，只有{role}及以上角色可以验证录音。",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "只有此项目设置中指定的人员可以验证录音。",
   "editor.audioValidation.noAudioTooltip": "没有可验证的音频",
   "editor.audioValidation.ariaNoAudio": "没有可验证的音频——{ref}。",
   "editor.audioValidation.checkingTooltip": "正在检查音频…",

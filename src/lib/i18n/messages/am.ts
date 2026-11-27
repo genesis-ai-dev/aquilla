@@ -1597,6 +1597,8 @@ export const am: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "ድምጽ አልተረጋገጠም — ለማረጋገጥ ጠቅ ያድርጉ",
   "editor.audioValidation.outOfScopeTooltip": "ከተመደቡልዎ ፋይሎች ውጪ",
   "editor.audioValidation.unavailableTooltip": "የድምጽ ማረጋገጫ አይገኝም",
+  "editor.audioValidation.roleFloorTooltip": "በዚህ ፕሮጀክት ውስጥ ቅጂዎችን ማረጋገጥ የሚችሉት {role} እና ከዚያ በላይ ያሉት ብቻ ናቸው።",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "ቅጂዎችን ማረጋገጥ የሚችሉት በዚህ ፕሮጀክት ቅንብሮች ውስጥ የተሰየሙ ሰዎች ብቻ ናቸው።",
   "editor.audioValidation.noAudioTooltip": "የሚረጋገጥ ድምጽ የለም",
   "editor.audioValidation.ariaNoAudio": "የሚረጋገጥ ድምጽ የለም — {ref}።",
   "editor.audioValidation.checkingTooltip": "ድምጽ በመፈለግ ላይ…",

@@ -1598,6 +1598,8 @@ export const bn: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "অডিও যাচাই হয়নি — যাচাই করতে ক্লিক করুন",
   "editor.audioValidation.outOfScopeTooltip": "আপনার বরাদ্দ করা ফাইলের বাইরে",
   "editor.audioValidation.unavailableTooltip": "অডিও যাচাই পাওয়া যায় না",
+  "editor.audioValidation.roleFloorTooltip": "এই প্রকল্পে কেবল {role} ও তার উপরের ভূমিকার লোকেরা রেকর্ডিং যাচাই করতে পারেন।",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "কেবল এই প্রকল্পের সেটিংসে যাঁদের নাম আছে, তাঁরাই রেকর্ডিং যাচাই করতে পারেন।",
   "editor.audioValidation.noAudioTooltip": "যাচাই করার মতো কোনো অডিও নেই",
   "editor.audioValidation.ariaNoAudio": "যাচাই করার মতো কোনো অডিও নেই — {ref}।",
   "editor.audioValidation.checkingTooltip": "অডিও খোঁজা হচ্ছে…",

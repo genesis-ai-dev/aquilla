@@ -1344,6 +1344,8 @@ export const ar: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "لم يتم التحقق من الصوت — انقر للتحقق",
   "editor.audioValidation.outOfScopeTooltip": "خارج ملفاتك المسندة",
   "editor.audioValidation.unavailableTooltip": "التحقق من الصوت غير متاح",
+  "editor.audioValidation.roleFloorTooltip": "في هذا المشروع، لا يمكن التحقق من التسجيلات إلا لـ{role} ومن هم أعلى.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "لا يمكن التحقق من التسجيلات إلا للأشخاص المذكورين في إعدادات هذا المشروع.",
   "editor.audioValidation.noAudioTooltip": "لا يوجد صوت للتحقق منه",
   "editor.audioValidation.ariaNoAudio": "لا يوجد صوت للتحقق منه — {ref}.",
   "editor.audioValidation.checkingTooltip": "جارٍ التحقق من وجود صوت…",

@@ -1594,6 +1594,8 @@ export const ha: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "Ba a tabbatar da sauti ba — ku danna don tabbatarwa",
   "editor.audioValidation.outOfScopeTooltip": "Wajen fayilolin da aka sanya muku",
   "editor.audioValidation.unavailableTooltip": "Tabbatar da sauti ba ya samuwa",
+  "editor.audioValidation.roleFloorTooltip": "A wannan aikin, {role} da waɗanda ke sama da su ne kaɗai za su iya tabbatar da naɗaɗɗun sauti.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "Mutanen da aka ambata a saitunan wannan aikin ne kaɗai za su iya tabbatar da naɗaɗɗun sauti.",
   "editor.audioValidation.noAudioTooltip": "Babu sauti da za a tabbatar",
   "editor.audioValidation.ariaNoAudio": "Babu sauti da za a tabbatar — {ref}.",
   "editor.audioValidation.checkingTooltip": "Ana duba sauti…",

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu"
 import { toSections } from "./overflow-menu-sections"
@@ -144,6 +144,38 @@ describe("OverflowMenu item (i)", () => {
     expect(text).toHaveAttribute("data-open", "false")
     // The item still names itself plainly, and describes itself to a reader.
     expect(screen.getByRole("menuitem", { name: "Draft as you read" })).toHaveAccessibleDescription("Drafts each line as you reach it.")
+  })
+
+  // A keyboard user Tabs to the (i); Enter and Space open and shut it there,
+  // and the menu stays open (the menu's own keys must not swallow them).
+  it("opens and shuts the (i) with Enter and Space, the menu staying open", async () => {
+    const onClick = vi.fn()
+    await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", onClick, testId: "captions" }])
+    const info = screen.getByRole("button", { name: "About Attach captions" })
+    const text = document.getElementById(info.getAttribute("aria-controls")!)!
+    info.focus()
+    await userEvent.keyboard("{Enter}")
+    expect(text).toHaveAttribute("data-open", "true")
+    await userEvent.keyboard(" ")
+    expect(text).toHaveAttribute("data-open", "false")
+    expect(screen.getByRole("menuitem", { name: "Attach captions" })).toBeInTheDocument()
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  // AQU-2585 (browser pass, Nov 27): on an iPad or iPhone a tap on a greyed
+  // item's (i) did nothing. The disabled item cancels every pointerdown inside
+  // it, and Safari then makes no click from the tap. The (i) keeps its
+  // pointerdown, so the tap's click comes and the reason opens.
+  it("keeps a tap's pointerdown on a greyed item's (i), so Safari still makes its click", async () => {
+    const onClick = vi.fn()
+    await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", onClick, testId: "captions" }])
+    const info = screen.getByRole("button", { name: "About Attach captions" })
+    const text = document.getElementById(info.getAttribute("aria-controls")!)!
+    expect(fireEvent.pointerDown(info, { pointerType: "touch", pointerId: 1, button: 0 }), "pointerdown cancelled").toBe(true)
+    fireEvent.pointerUp(info, { pointerType: "touch", pointerId: 1, button: 0 })
+    fireEvent.click(info)
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(onClick).not.toHaveBeenCalled()
   })
 
   it("says why a greyed-out item is off behind its (i), not on hover", async () => {

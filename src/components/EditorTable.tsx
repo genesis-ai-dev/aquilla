@@ -9052,7 +9052,7 @@ function EditorRow({
     linkedTakes,
     project,
     { roleLevel: project.syncRole?.level ?? null, username },
-    audioBlockedReason(t),
+    audioBlockedReason(t, project),
     (cue) => cue.original?.trim()
       ? `“${cue.original.trim()}”`
       : t("editor.audio.heardLineAt", {

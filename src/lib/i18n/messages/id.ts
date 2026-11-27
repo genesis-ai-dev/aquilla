@@ -1353,6 +1353,8 @@ export const id: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "Audio belum divalidasi — klik untuk memvalidasi",
   "editor.audioValidation.outOfScopeTooltip": "Di luar berkas yang ditugaskan kepada Anda",
   "editor.audioValidation.unavailableTooltip": "Validasi audio tidak tersedia",
+  "editor.audioValidation.roleFloorTooltip": "Di proyek ini, hanya {role} dan peran di atasnya yang dapat memvalidasi rekaman.",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "Hanya orang yang disebutkan di pengaturan proyek ini yang dapat memvalidasi rekaman.",
   "editor.audioValidation.noAudioTooltip": "Tidak ada audio untuk divalidasi",
   "editor.audioValidation.ariaNoAudio": "Tidak ada audio untuk divalidasi — {ref}.",
   "editor.audioValidation.checkingTooltip": "Memeriksa audio…",

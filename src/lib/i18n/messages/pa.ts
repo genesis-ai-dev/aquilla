@@ -1597,6 +1597,8 @@ export const pa: Catalog = {
   "editor.audioValidation.notValidatedTooltip": "ਆਡੀਓ ਤਸਦੀਕ ਨਹੀਂ ਹੋਈ — ਤਸਦੀਕ ਲਈ ਕਲਿੱਕ ਕਰੋ",
   "editor.audioValidation.outOfScopeTooltip": "ਤੁਹਾਡੀਆਂ ਨਿਰਧਾਰਤ ਫ਼ਾਈਲਾਂ ਤੋਂ ਬਾਹਰ",
   "editor.audioValidation.unavailableTooltip": "ਆਡੀਓ ਤਸਦੀਕ ਉਪਲਬਧ ਨਹੀਂ",
+  "editor.audioValidation.roleFloorTooltip": "ਇਸ ਪ੍ਰੋਜੈਕਟ ਵਿੱਚ ਸਿਰਫ਼ {role} ਅਤੇ ਉਨ੍ਹਾਂ ਤੋਂ ਉੱਪਰ ਵਾਲੇ ਹੀ ਰਿਕਾਰਡਿੰਗਾਂ ਦੀ ਤਸਦੀਕ ਕਰ ਸਕਦੇ ਹਨ।",
+  "editor.audioValidation.namedValidatorsOnlyTooltip": "ਸਿਰਫ਼ ਉਹ ਲੋਕ ਰਿਕਾਰਡਿੰਗਾਂ ਦੀ ਤਸਦੀਕ ਕਰ ਸਕਦੇ ਹਨ ਜਿਨ੍ਹਾਂ ਦੇ ਨਾਂ ਇਸ ਪ੍ਰੋਜੈਕਟ ਦੀਆਂ ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਹਨ।",
   "editor.audioValidation.noAudioTooltip": "ਤਸਦੀਕ ਲਈ ਕੋਈ ਆਡੀਓ ਨਹੀਂ",
   "editor.audioValidation.ariaNoAudio": "ਤਸਦੀਕ ਲਈ ਕੋਈ ਆਡੀਓ ਨਹੀਂ — {ref}.",
   "editor.audioValidation.checkingTooltip": "ਆਡੀਓ ਲੱਭੀ ਜਾ ਰਹੀ ਹੈ…",

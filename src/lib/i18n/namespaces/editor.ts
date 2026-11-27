@@ -2511,6 +2511,10 @@ export const editor = defineNamespace({
     "editor.audioValidation.notValidatedTooltip": "Audio not validated — click to validate",
     "editor.audioValidation.outOfScopeTooltip": "Outside your assigned files",
     "editor.audioValidation.unavailableTooltip": "Audio validation unavailable",
+    // AQU-2585: a project rule names itself.
+    "editor.audioValidation.roleFloorTooltip": "Only {role} and above can validate recordings in this project.",
+    "editor.audioValidation.namedValidatorsOnlyTooltip":
+      "Only the people named in this project's settings can validate recordings.",
     "editor.audioValidation.noAudioTooltip": "No audio to validate",
     "editor.audioValidation.ariaNoAudio": "No audio to validate — {ref}.",
     "editor.audioValidation.checkingTooltip": "Checking for audio…",
@@ -9684,8 +9688,27 @@ export const editor = defineNamespace({
       },
       "editor.audioValidation.unavailableTooltip": {
         description:
-          "Tooltip when the viewer's role or the project's named-validator list does " +
-          "not let them validate recordings at all.",
+          "Fallback reason when a project rule does not let the viewer validate " +
+          "recordings and the rule cannot be named (an unknown role floor).",
+      },
+      "editor.audioValidation.roleFloorTooltip": {
+        description:
+          "Why the viewer cannot validate a recording: the project lets only this role " +
+          "and the roles above it validate audio. Shown in the audio validation control " +
+          "and behind the (i) of a greyed 'Approve this take' in a take's menu. One short " +
+          "sentence. The word is 'validate', never 'approve'. {role} is already a plural " +
+          "role noun, so the sentence takes a plural verb.",
+        placeholders: {
+          role: "Plural name of the lowest role that may validate audio in this project, " +
+            "e.g. \"Project Leads\" or \"Maintainers\", as common.role.* is translated.",
+        },
+      },
+      "editor.audioValidation.namedValidatorsOnlyTooltip": {
+        description:
+          "Why the viewer cannot validate a recording: the project's settings name the " +
+          "people who may validate audio, and the viewer is not one of them. Shown in the " +
+          "audio validation control and behind the (i) of a greyed 'Approve this take' in " +
+          "a take's menu. The word is 'validate', never 'approve'.",
       },
       "editor.audioValidation.ariaValidatedByOthers": {
         description:

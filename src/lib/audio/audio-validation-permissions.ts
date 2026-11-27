@@ -18,6 +18,7 @@ import {
 // AQU-1571: one floor table for text and audio, as the server keeps one.
 import { VALIDATION_ROLE_FLOOR } from "@/lib/review/text-validation-policy"
 import { pieceNames } from "@/lib/audio/take-groups"
+import { roleNameKey, type RoleT } from "@/lib/frontier/roles"
 
 /**
  * The shape every surface actually holds: a row of the editor's `CellData`,
@@ -206,16 +207,29 @@ export function audioValidationTakes(
  * take answers for itself alone (decision 7, replacing Sam's 2026-10-15 ruling
  * that a piece answered for its whole take). A take the line does not measure
  * (not selected, or the source clip) takes no vote.
+ *
+ * AQU-2585: a take the line measures but the viewer may not vote on says why
+ * (`refusal`), so the menu greys the item with that reason instead of hiding
+ * it: the project's audio floor or named validators, no self-approval
+ * (`reasonText` translates them), or, before those pass, a file outside the
+ * viewer's assignment (`outOfScope`, already translated).
  */
 export function takeVoteState(
   entry: CellAudioEntry | undefined,
   project: Parameters<typeof audioValidationTakes>[1],
   policy: AudioValidationPolicy,
   audioId: string,
-): { canVote: boolean; voted: boolean } {
-  const take = audioValidationTakes(entry, project, policy, () => "")
-    .find((x) => x.audioId === audioId && x.canValidate)
-  return { canVote: take != null, voted: take != null && take.validators.includes(policy.username) }
+  opts: {
+    reasonText?: (reason: "role" | "allowlist" | "self") => string
+    outOfScope?: string | null
+  } = {},
+): { canVote: boolean; voted: boolean; refusal?: string } {
+  const take = audioValidationTakes(entry, project, policy, opts.reasonText ?? (() => ""))
+    .find((x) => x.audioId === audioId)
+  if (!take) return { canVote: false, voted: false }
+  const refusal = !take.canValidate ? take.blockedReason : opts.outOfScope ?? undefined
+  if (!take.canValidate || refusal) return { canVote: false, voted: false, ...(refusal ? { refusal } : {}) }
+  return { canVote: true, voted: take.validators.includes(policy.username) }
 }
 
 /** Where a take a line's audio check stands for LIVES: the row's own cell, or
@@ -320,29 +334,29 @@ export function lineValidationTakes<C extends OwnedCell>(
 }
 
 /**
- * The refusal, as a sentence. Every surface needs the same three, so the
+ * The refusal, as a sentence. Every surface needs the same ones, so the
  * mapping lives here rather than in five lambdas that could drift apart.
  *
- * `role` and `allowlist` deliberately say the SAME thing. A project's
- * named-validator list is not the viewer's business — telling someone they
- * are missing from a list they cannot see invites them to go asking about it,
- * and the actionable half ("you cannot validate recordings here") is
- * identical either way.
+ * AQU-2585 (browser pass, Nov 27): a project rule names itself, read from
+ * the same settings `audioValidationScope` checks: the role floor names the
+ * lowest role that may validate, and the named-validator list says that only
+ * the people the project's settings name may. Both used to say only "Audio
+ * validation unavailable", which left the person nowhere to go. A floor this
+ * client cannot name keeps that plain sentence.
  */
-type BlockedKey =
-  | "editor.audioValidation.ownRecordingTooltip"
-  | "editor.audioValidation.unavailableTooltip"
-  | "editor.audioValidation.partNotRecordedTooltip"
-
 export function audioBlockedReason(
-  // Narrowed to the two keys this uses rather than `(key: string) => string`:
-  // the app's `t` is typed against the whole catalogue, and a parameter typed
-  // as plain `string` is not something it can be passed to.
-  t: (key: BlockedKey) => string,
+  t: RoleT,
+  project: Pick<ProjectRecord, "validationRoleFloorAudio"> | null | undefined,
 ): (reason: "role" | "allowlist" | "self" | "unrecorded") => string {
+  const floorName = project?.validationRoleFloorAudio
+  const floorKey = floorName && VALIDATION_ROLE_FLOOR[floorName] !== undefined ? roleNameKey(floorName) : undefined
   return (reason) => reason === "self"
     ? t("editor.audioValidation.ownRecordingTooltip")
     : reason === "unrecorded"
       ? t("editor.audioValidation.partNotRecordedTooltip")
-      : t("editor.audioValidation.unavailableTooltip")
+      : reason === "allowlist"
+        ? t("editor.audioValidation.namedValidatorsOnlyTooltip")
+        : floorKey
+          ? t("editor.audioValidation.roleFloorTooltip", { role: t(floorKey, { count: 2 }) })
+          : t("editor.audioValidation.unavailableTooltip")
 }

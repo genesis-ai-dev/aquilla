@@ -583,6 +583,30 @@ describe("with the context asleep and unable to wake, the master is heard too (r
     })
   }
 
+  // Review (Nov 27), findings 4 and 7: a master that began straight to the
+  // output (the context asleep at Play) and went into the mixer at a pause is
+  // watched too, and is given its moment to wake like any other.
+  it("following the source, a master moved into the mixer at a pause is made again too when the context falls asleep under it later — after its moment to wake", async () => {
+    ctx.state = "suspended"
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await waitOut()
+    const was = master()
+    ctx.state = "running"
+    pauseQueue()
+    await settle()
+    expect(ctx.routed).toContain(was)
+    await resumeQueue()
+    await settle()
+    expect(was.paused).toBe(false)
+    was.tick(2)
+    ctx.becomes("interrupted")
+    await settle()
+    expect(was.src).not.toBe("") // its moment to wake first
+    await waitOut()
+    expect(was.src).toBe("")
+    expect(FakeAudio.instances.some((a) => a.src.startsWith("blob:") && !a.paused && Math.abs(a.currentTime - 2) < 0.001)).toBe(true)
+  })
+
   it("following the source, a context that wakes within the moment keeps the master as it was: nothing is made again", async () => {
     ctx.state = "running"
     startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)

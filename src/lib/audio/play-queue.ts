@@ -4304,7 +4304,8 @@ function progWireSource(audio: HTMLAudioElement, cell: CellData, ctx: PlayContex
     if (!playing()) return
     // AQU-2471 (review, Nov 9): the safe moment to move a direct master into
     // the mixer — this pause, or the one the transport makes between lines.
-    mixIfAwake(audio)
+    // (Review, Nov 27): in it now, it is watched for the context's sleep too.
+    if (mixIfAwake(audio)) watchMixerSleep()
     if (ours || audio.ended) return
     // AQU-2501 (review 2, Nov 9), finding 2: a pause the queue did not make —
     // the system's (headphones unplugged, a pause key, an interruption), or
@@ -7925,7 +7926,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   }
   audio.onpause = () => {
     if (seq !== currentSeq) return
-    mixIfAwake(audio) // AQU-2471 (review, Nov 9): see progOpenSource's onpause
+    if (mixIfAwake(audio)) watchMixerSleep() // AQU-2471 (review, Nov 9): see progOpenSource's onpause
     for (const e of [...overlayPool]) entryPause(e)
     clearDueTimer()
     clearTakeEdge()

@@ -655,6 +655,9 @@ export function mixIfAwake(el: HTMLMediaElement): boolean {
   unmixed.delete(el)
   const moved = mixElement(el, later.trackKey, later.level)
   applyMuted(el)
+  // (Review, Nov 27): the context runs: a later sleep is given its moment to
+  // wake again, never taken as one that would not (`mixerWakeWait`).
+  if (wouldNotWake === graph.ctx) wouldNotWake = null
   return moved
 }
 

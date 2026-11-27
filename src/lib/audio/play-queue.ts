@@ -1102,7 +1102,10 @@ function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url
   // fades on the recording's clock (take-level.ts) — not by whichever piece
   // is listed first.
   const level = found ? takeLevelsOf(cell?.attachments, found[0], 0) : null
-  if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), level, { unlessAsleep: true })) audio.volume = 1
+  if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), level, { unlessAsleep: true })) {
+    audio.volume = 1
+    watchMixerSleep()
+  }
   // AQU-2494 (review, Nov 9): a stream (a take not on this device), or a
   // context asleep: it carries its level on the player, as far as a player's
   // volume goes (it cannot raise a take above as recorded).
@@ -1139,6 +1142,38 @@ function masterInSleepingMixer(el: HTMLAudioElement | null): boolean {
   if (!el || !isMixed(el)) return false
   const ctx = peekOutputContext()
   return Boolean(ctx && ctx.state !== "running")
+}
+
+/**
+ * AQU-2471 (second browser pass, Nov 9): a master ALREADY PLAYING through the
+ * mixer when the device's audio falls asleep under it — an iPad after a phone
+ * call, the context "interrupted" or "suspended" — went silent and nothing
+ * noticed (Chromium: it stood still, and every take fired off its clock with
+ * it). Following the source, the context is asked to wake; still asleep after
+ * its moment, the master is made again where it was, as Play makes one (7c):
+ * straight to the output, and heard. Following the recordings the run holds
+ * for the clock instead (`progCheckBoundary`). One listener on the context —
+ * nothing per frame — added when a master first goes through the mixer.
+ */
+let sleepWatchOn: AudioContext | null = null
+
+function watchMixerSleep(): void {
+  const out = peekOutputContext()
+  if (!out || sleepWatchOn === out || typeof out.addEventListener !== "function") return
+  sleepWatchOn?.removeEventListener?.("statechange", onMixerStateChange)
+  sleepWatchOn = out
+  out.addEventListener("statechange", onMixerStateChange)
+}
+
+function onMixerStateChange(): void {
+  const master = currentAudio
+  if (timingMode === "audioFirst" || dubHold || state.kind !== "playing") return
+  if (!master || master.paused || !masterInSleepingMixer(master)) return
+  void (async () => {
+    if (!(await masterStillAsleep(master))) return
+    if (master.paused || state.kind !== "playing" || timingMode === "audioFirst" || dubHold) return
+    void playAt(currentIndex, { atSeconds: master.currentTime, autoplay: true, explicit: true })
+  })()
 }
 
 /** Give a context that is waking its moment before a master in it is made

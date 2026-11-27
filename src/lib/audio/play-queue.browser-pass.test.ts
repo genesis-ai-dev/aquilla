@@ -77,6 +77,11 @@ class StubCtx {
   resumes = 0
   /** A context that cannot wake: resume is asked and nothing happens. */
   resume(): Promise<void> { this.resumes++; return Promise.resolve() }
+  private stateFns = new Set<() => void>()
+  addEventListener(type: string, fn: () => void) { if (type === "statechange") this.stateFns.add(fn) }
+  removeEventListener(type: string, fn: () => void) { if (type === "statechange") this.stateFns.delete(fn) }
+  /** The device's audio changes state under the page (a phone call, the call over). */
+  becomes(state: string) { this.state = state; for (const fn of [...this.stateFns]) fn() }
   destination = {}
   /** Every player sent through the mixer. */
   routed: FakeAudio[] = []
@@ -549,6 +554,61 @@ describe("with the context asleep and unable to wake, the master is heard too (r
       setQueueTimingMode("dubbing")
     })
   }
+
+  // AQU-2471 (second browser pass, Nov 9; fixed Nov 27): the master already
+  // PLAYING through the mixer when the device's audio falls asleep (an iPad
+  // after a phone call). Nothing noticed: in Chromium it stood still, in WebKit
+  // it ran into a context that plays nothing, and the takes fired off it went
+  // with it. The context is asked to wake; still asleep after a moment, the
+  // master is made again where it was, straight to the output, and heard.
+  for (const state of ["suspended", "interrupted"]) {
+    it(`following the source, a master playing in the mixer when the context falls asleep ("${state}") is made again where it was, straight to the output, and heard`, async () => {
+      ctx.state = "running"
+      startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+      await waitOut()
+      const was = master()
+      expect(ctx.routed).toContain(was)
+      expect(was.paused).toBe(false)
+      was.tick(1.5)
+      await settle()
+      const asked = ctx.resumes
+      ctx.becomes(state)
+      await waitOut()
+      expect(ctx.resumes).toBeGreaterThan(asked) // asked to wake first
+      expect(was.src).toBe("")
+      const now = FakeAudio.instances.filter((a) => a.src.startsWith("blob:") && !a.paused)
+      expect(now.some((a) => Math.abs(a.currentTime - 1.5) < 0.001)).toBe(true)
+      for (const a of now) expect(ctx.routed).not.toContain(a)
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s1" })
+    })
+  }
+
+  it("following the source, a context that wakes within the moment keeps the master as it was: nothing is made again", async () => {
+    ctx.state = "running"
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await waitOut()
+    const was = master()
+    const made = FakeAudio.instances.length
+    ctx.becomes("interrupted")
+    await settle()
+    ctx.becomes("running") // the call ended at once
+    await waitOut()
+    expect(was.src).not.toBe("")
+    expect(was.paused).toBe(false)
+    expect(FakeAudio.instances.length).toBe(made)
+  })
+
+  it("following the source, paused when the context falls asleep: nothing is made until Play (which makes it again, as before)", async () => {
+    ctx.state = "running"
+    startQueue(ctxFor([section("s1", 0, 5), section("s2", 5, 10)]), 0)
+    await waitOut()
+    pauseQueue()
+    await settle()
+    const made = FakeAudio.instances.length
+    ctx.becomes("suspended")
+    await waitOut()
+    expect(FakeAudio.instances.length).toBe(made)
+  })
 
   // AQU-2501 (review 2, Nov 9), finding 9, and stage 2: following the
   // recordings nothing is played into a sleeping mixer, or around it straight

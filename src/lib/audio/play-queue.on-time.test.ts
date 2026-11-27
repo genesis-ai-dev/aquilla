@@ -1229,9 +1229,9 @@ describe("takes that must stay on a player keep time too, and the clock survives
   })
 })
 
-// AQU-2471 (browser passes 6b and 6c), and what is left of it in stage 3: the
-// player made ready for the next line's take, and the seat kept for it, are
-// gone; a take memory cannot hold opens its player with its line.
+// AQU-2471 (browser passes 6b and 6c): a take memory cannot hold plays on a
+// player, made ready while the line before plays (the prepare-ahead rule), in
+// the one seat kept for it under the ceiling (second browser pass, Nov 27).
 describe("the player ceiling, for takes memory cannot hold (AQU-2471; AQU-2501, stage 3)", () => {
   const TRACKS = Array.from({ length: 15 }, (_, i) => `trk-${i + 1}`)
   beforeEach(() => {
@@ -1264,11 +1264,12 @@ describe("the player ceiling, for takes memory cannot hold (AQU-2471; AQU-2501, 
   }
   const sounding = () => FakeAudio.instances.filter((a) => !a.paused && a.src !== "")
 
-  it("a line's own take on a player at the ceiling pushes out the oldest layer — never an earlier line's take ringing on — everything else holds with it a moment and carries on, never saying loading; and the layer that was being heard is first back when a seat frees, at its place", async () => {
+  it("a line's own take on a player at the ceiling has its seat kept (second browser pass): b2's player is made ready while b1 plays, no layer is pushed out or held at the change, b1's take rings on under it, and the layer that had no seat waits — the next line's take keeps the seat b1 frees", async () => {
     startQueue(ctxFor(scene()), 0)
     await settle()
     await run(1.95)
-    expect(sounding()).toHaveLength(16) // b1's take and fifteen layers: the ceiling
+    // b1's take and fourteen layers: the sixteenth seat is b2's, made ready.
+    expect(sounding()).toHaveLength(15)
     const states: string[] = []
     for (let i = 0; i < 150; i++) {
       await run(0.001)
@@ -1276,22 +1277,77 @@ describe("the player ceiling, for takes memory cannot hold (AQU-2471; AQU-2501, 
     }
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
     const startsOf = (line: string) => FakeAudio.starts.filter((s) => s.line === line)
-    // The oldest layer gave up its seat for b2's take; b1's take, ringing on, did not.
-    expect(FakeAudio.instances.filter((a) => a.line === "l1" && a.src !== "")).toEqual([])
+    // b1's take rings on; no layer gave up its seat, and none was held.
     expect(FakeAudio.instances.find((a) => a.line === "b1")!.paused).toBe(false)
-    expect(sounding().length).toBeLessThanOrEqual(16)
-    // Held the moment b2's player took to load, and carried on together.
-    for (let i = 2; i <= 15; i++) expect(startsOf(`l${i}`)).toHaveLength(2)
+    expect(sounding()).toHaveLength(16)
+    for (let i = 1; i <= 14; i++) expect(startsOf(`l${i}`)).toHaveLength(1)
     expect(states).not.toContain("loading")
-    // b1's take ends just after 3 s: the seat it frees goes to l1, at its place.
+    // b1's take ends just after 3 s: the seat it frees is kept for b3's take
+    // (made ready), not given to the layer that had none.
     await run(1.1)
-    const back = FakeAudio.instances.filter((a) => a.line === "l1" && a.src !== "")
-    expect(back).toHaveLength(1)
-    // Joined where its place is then — the programme a little past 3 s, the
-    // layer 0.1 s behind it — not from its start, nor where it was pushed out.
-    const rejoined = startsOf("l1").at(-1)!.pos
-    expect(rejoined).toBeGreaterThan(2.9)
-    expect(rejoined).toBeLessThan(3.15)
+    expect(FakeAudio.instances.filter((a) => a.line === "b3" && a.src !== "")).toHaveLength(1)
+    expect(startsOf("l15")).toEqual([])
+    expect(sounding().length).toBeLessThanOrEqual(16)
+  })
+})
+
+// AQU-2471 (second browser pass, Nov 9; fixed Nov 27): with every player seat
+// taken, the next line's take on a player could not be made ready, so its line
+// opened it cold — and everything held together while it loaded, about a
+// fifth of a second. One seat is kept for it: a layer that comes due takes
+// every other free seat, and a made-ready layer player gives way to it.
+describe("one seat kept for the next line's take on a player, at the ceiling (second browser pass)", () => {
+  const TRACKS = Array.from({ length: 15 }, (_, i) => `trk-${i + 1}`)
+  beforeEach(() => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15" })
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    __resetPlayerCeilingForTests()
+    setQueueTargetSlots(["recording", ...TRACKS])
+    setQueueLayerTrackSlots(TRACKS)
+  })
+  afterEach(() => {
+    for (const key of ["userAgent", "maxTouchPoints"]) delete (navigator as unknown as Record<string, unknown>)[key]
+    __resetPlayerCeilingForTests()
+    FakeAudio.loadSec = 0
+  })
+  /** b1 (3 s, on a player) under fifteen 12 s layers on players, due 0.1 s apart; b2 and b3 after it. */
+  const scene = (): CellData[] => {
+    const b1 = bookLine("b1", 3, { player: true })
+    const att = b1.attachments as Record<string, unknown>
+    const sel: Record<string, string> = {}
+    TRACKS.forEach((track, i) => {
+      const id = `l${i + 1}`
+      lengths.set(id, 12)
+      const layerId = `audio-${id}-1700000500-layer.webm`
+      sel[track] = layerId
+      att[layerId] = { type: "audio", url: `http://audio.test/${id}.webm`, slot: track, durationMs: 12000, recordingsOffsetMs: (i + 1) * 100 }
+    })
+    ;(b1 as unknown as { selectedBySlot: Record<string, string> }).selectedBySlot = sel
+    return [b1, bookLine("b2", 2, { player: true }), bookLine("b3", 2, { player: true })]
+  }
+  const sounding = () => FakeAudio.instances.filter((a) => !a.paused && a.src !== "")
+
+  it("a player takes a fifth of a second to load: the next line's take is ready on its seat, so the line changes with nothing held and nothing late", async () => {
+    FakeAudio.loadSec = 0.2
+    const cells = scene()
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(2.5)
+    // b1's take and fourteen layers sound; the sixteenth seat is b2's, made ready.
+    expect(sounding()).toHaveLength(15)
+    expect(FakeAudio.instances.filter((a) => a.line === "b2" && a.src !== "")).toHaveLength(1)
+    const states: string[] = []
+    for (let i = 0; i < 100; i++) {
+      await run(0.01)
+      states.push(getQueueState().kind)
+      expect(sounding().length + (FakeAudio.instances.some((a) => a.line === "b3" && a.src !== "" && a.paused) ? 1 : 0)).toBeLessThanOrEqual(16)
+    }
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(states).not.toContain("loading")
+    // No layer was held and started again at the change.
+    for (let i = 1; i <= 14; i++) expect(FakeAudio.starts.filter((x) => x.line === `l${i}`)).toHaveLength(1)
+    // b2's take on its moment, not a load later.
+    expect(heardAt("b2")! - heardAt("b1")!).toBeLessThan(3 + 0.1)
   })
 })
 

@@ -895,11 +895,13 @@ function playerCount(): number {
 function makeRoomForPlayer(plan: FirePlan): void {
   const ownKey = stashKey(plan.cellId, plan.slot, plan.audioId)
   const full = () => playerCount() - (dubStash.has(ownKey) ? 1 : 0) >= playerCeiling()
-  if (full()) progDropReady()
   for (const key of [...dubStash.keys()]) {
     if (!full()) return
     if (key !== ownKey) disposeStashed(key)
   }
+  // (Second browser pass): the next line's take's player gives way only after
+  // every other head start, and before anything sounding.
+  if (full()) progDropReady()
   for (let oldest = oldestPlayer(); oldest && full(); oldest = oldestPlayer()) removeOverlayEntry(oldest)
 }
 
@@ -934,6 +936,7 @@ function disposeAllOverlays(): void {
   while (overlayPool.length > 0) removeOverlayEntry(overlayPool[overlayPool.length - 1])
   disposeDubStash()
   progDropReady() // AQU-2501: the next line's take's player made ready
+  progSeatOwed = false // …and the seat kept for it, until it is asked for again
 }
 
 function disposeCurrent(): void {
@@ -2416,7 +2419,8 @@ function progLayersSync(atSec: number): void {
     // of what a due layer must wait for.)
     // A waiting layer gets the first free player, the one that has waited
     // longest first (`due` is soonest first), joined where the line is by then.
-    let room = playerCeiling() - soundingPlayerCount()
+    // (Second browser pass): less the seat kept for the next line's take.
+    let room = playerCeiling() - soundingPlayerCount() - (progSeatOwed || progReady ? 1 : 0)
     // (Review, Nov 9): a layer pushed out while it was being heard goes first
     // (progLayersHeardOut); the rest keep their order, soonest due first.
     const waiting = [...due.values()].sort((a, b) => Number(progLayersHeardOut.has(layerKey(b))) - Number(progLayersHeardOut.has(layerKey(a))))
@@ -6659,7 +6663,8 @@ function stockDub(next: DubStock, cell: CellData, ctx: PlayContext): void {
   if (had) disposeStashed(key)
   // AQU-2471 (review, Nov 9): a player made ready counts against the ceiling,
   // so at the ceiling none is made: the clip gets its player when it is due.
-  if (playerCount() >= playerCeiling()) return
+  // (Second browser pass): nor in the seat kept for the next line's take.
+  if (playerCount() + seatKeptForNextTake() >= playerCeiling()) return
   const stash: StashedDub = { element: null, objectUrl: null, stopAtClipSec: next.stopAtClipSec, dueSec: next.dueSec ?? null }
   dubStash.set(key, stash)
   void (async () => {
@@ -7245,6 +7250,21 @@ interface ProgReady {
 
 /** The next line's own take's player, made ready (`progPrepareNextTake`). */
 let progReady: ProgReady | null = null
+/**
+ * AQU-2471 (second browser pass, Nov 9): the next line's own take plays on a
+ * player, so ONE SEAT under the ceiling is kept for it — its player made ready
+ * (`progReady`), or, every seat sounding, the first that frees. At the ceiling
+ * it was not made ready, and its line opened it cold: everything held while
+ * it loaded, about a fifth of a second at every line change. A layer that
+ * comes due takes every other free seat (the line's own voice before an old
+ * layer, Sam's call on the ceiling).
+ */
+let progSeatOwed = false
+
+/** The seat kept for the next line's take whose player is not made yet. */
+function seatKeptForNextTake(): number {
+  return progSeatOwed && !progReady ? 1 : 0
+}
 
 function progDropReady(): void {
   const ready = progReady
@@ -7279,8 +7299,9 @@ function progReadyFits(ready: ProgReady, slot: ProgrammeSlot, target: { audioId:
  * The prepare-ahead rule for a take on a player: while the run plays, the next
  * line's own take — when it plays on a player — has its player resolved and
  * loaded (at its window's start), ready for its line to adopt. A player made
- * ready counts against the ceiling (`playerCount`): at the ceiling none is
- * made, and its line opens its own.
+ * ready counts against the ceiling (`playerCount`), in the one seat kept for
+ * it (`progSeatOwed`): with every seat sounding, it is made in the first that
+ * frees, and only a line that opens with none ready opens its own.
  */
 function progPrepareNextTake(): void {
   if (timingMode !== "audioFirst" || state.kind !== "playing" || progGate) return
@@ -7324,11 +7345,20 @@ function progPrepareTake(next: { slot: ProgrammeSlot; cell: CellData; target: Ta
     !memoryHolds(progOwnPlan(next.slot, next.target, win.start), next.cell),
   )
   if (!onPlayer || !ctx || !next || !win) {
+    progSeatOwed = false
     progDropReady()
     return
   }
+  progSeatOwed = true
   if (progReady && progReadyFits(progReady, next.slot, next.target)) return
   progDropReady()
+  // AQU-2471 (second browser pass, Nov 9): its seat. Players made ready for
+  // other clips give it up (a head start, not sound); one sounding never does
+  // — the seat is kept for it as soon as one frees (`progSeatOwed`).
+  for (const key of [...dubStash.keys()]) {
+    if (playerCount() < playerCeiling()) break
+    disposeStashed(key)
+  }
   if (playerCount() >= playerCeiling()) return
   const { slot, cell, target } = next
   const ready: ProgReady = {

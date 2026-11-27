@@ -693,9 +693,6 @@ describe("the main volume at 0 mutes a player straight to the output, so an iPad
 })
 
 // ── Checks 6b and 6c ────────────────────────────────────────────────────────
-// (AQU-2501, stage 3): the player made ready ahead for the next line's own
-// take, and the seat kept for it under the player ceiling, are gone with that
-// player. What is left of the ceiling — a line's own take on a player pushes
-// out the oldest layer, never an earlier take; the layer that was heard comes
-// back first; everything holds together, briefly, while the take loads — is
-// tested in play-queue.on-time.test.ts, where the clock and players move together.
+// The ceiling for takes on players — the next line's take made ready in the
+// one seat kept for it, a layer taking every other free seat — is tested in
+// play-queue.on-time.test.ts, where the clock and players move together.

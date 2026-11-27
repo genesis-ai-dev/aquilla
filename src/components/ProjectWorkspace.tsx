@@ -16436,12 +16436,16 @@ export function ProjectWorkspace() {
   // AQU-2503 (Sam, Nov 9; drawing 6): the one exception to "nothing of a
   // hidden line reaches the media side" — for a lead with "Show hidden cells"
   // on, the timeline marks where each hidden line of what it shows lives (the
-  // whole file, every chapter), and a click there offers "Show cell". Nobody
-  // else is handed any.
-  const timelineHiddenLines = useMemo(
-    () => leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: legacyCells }),
-    [showHiddenCellsPref, mayParkCellsInProject, legacyCells],
-  )
+  // whole file, every chapter — or, split into milestones, the page it shows),
+  // and a click there offers "Show cell". Nobody else is handed any.
+  const timelineHiddenLines = useMemo(() => {
+    const pageLines = timelineCellsForMilestoneSplit(legacyCells, {
+      split: splitByMilestone,
+      milestones: milestonePages,
+      milestoneKey: chosenScopeKey,
+    })
+    return leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: pageLines })
+  }, [showHiddenCellsPref, mayParkCellsInProject, legacyCells, splitByMilestone, milestonePages, chosenScopeKey])
   const handleShowHiddenLine = useCallback((cellId: string) => requestShowCellRef.current(cellId), [])
   // The bottom strip reads its own audio and merges it in; it gets the same
   // lines by id.

@@ -206,8 +206,15 @@ describe("bringing a hidden line back (AQU-2503)", () => {
 
 describe("the lead's marker (AQU-2503, drawing 6)", () => {
   it("hands the timeline hidden lines only for someone who may hide lines with Show hidden cells on", () => {
-    has("leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: legacyCells })")
+    has("leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: pageLines })")
     has("hiddenLines={timelineHiddenLines}")
+  })
+
+  // Review (Nov 27), finding 1: split into milestones, the timeline lays out
+  // one page; a hidden line on another page has no place on it, and its
+  // marker piled up at the page's edge. Only the page's own are handed in.
+  it("split into milestones, marks only the hidden lines of the page the timeline shows", () => {
+    has("const pageLines = timelineCellsForMilestoneSplit(legacyCells, { split: splitByMilestone, milestones: milestonePages, milestoneKey: chosenScopeKey, })")
   })
 
   it("its Show cell goes through the same requestShowCell", () => {

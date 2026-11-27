@@ -1973,13 +1973,16 @@ function TargetAudioChip({
   // A person's take — a recording, not a generated voice or a re-voiced one —
   // is the only take a voice can be trained from.
   const isHumanTake = chipAtt != null && !chipAtt.voiceId && !isVoiceChangedAudioId(chip.item.audioId)
-  const changeVoiceReason = changeVoiceBlocked === "not-trained"
+  // AQU-2585: a role the policy refuses the attach gets the role's reason,
+  // ahead of the voice's, as the approval puts the role's reason first.
+  const changeVoiceRoleRefusal = takeMenu?.refusals?.changeVoice ?? null
+  const changeVoiceReason = changeVoiceRoleRefusal ?? (changeVoiceBlocked === "not-trained"
     ? t("editor.voice.changeVoiceCantRevoice", { name: changeVoice?.voiceName ?? "" })
     : changeVoiceBlocked === "up-to-date"
       ? t("editor.voice.changeVoiceUpToDate", { name: changeVoice?.voiceName ?? "" })
       : changeVoiceBlocked === "shared" // AQU-2499 (review, Nov 9)
         ? t("editor.voice.changeVoiceShared", { count: changeVoice?.sharedLines ?? 2 })
-        : null
+        : null)
   const canSplit = Boolean(onCutTarget) && editable
   // AQU-2585: what this person's role cannot do from here, and why.
   // The approval is also refused by the take's own rules (`vote.refusal`); the
@@ -2104,8 +2107,8 @@ function TargetAudioChip({
         {changeVoice && takeMenu?.changeVoice && (
           <ContextMenuItem
             data-testid="tl-take-menu-change-voice"
-            disabled={changeVoiceBlocked != null}
-            onClick={() => { if (changeVoiceBlocked == null) takeMenu.changeVoice?.(cell.id, audioId) }}
+            disabled={changeVoiceBlocked != null || changeVoiceRoleRefusal != null}
+            onClick={() => { if (changeVoiceBlocked == null && changeVoiceRoleRefusal == null) takeMenu.changeVoice?.(cell.id, audioId) }}
             {...(changeVoiceReason != null ? { "aria-describedby": changeVoiceReasonId, "aria-label": changeVoiceLabel } : {})}
           >
             {changeVoiceReason == null

@@ -1,6 +1,6 @@
 /**
  * AQU-2585 (Sam, Nov 13, question 47): a take's menu keeps Split here,
- * Re-record, Rename, Delete take and Approve this take for people who cannot
+ * Re-record, Regenerate voice, Change voice, Rename, Delete take and Approve this take for people who cannot
  * use them, greyed out with the reason, instead of offering a click that does
  * nothing or fails.
  *
@@ -19,6 +19,11 @@ export interface TakeMenuRefusals {
   reRecord?: string
   /** Regenerate voice saves a new AI take: an attach, like Re-record. */
   regenerate?: string
+  /**
+   * Change voice saves the re-voiced take: an attach too, and the server's
+   * voice-convert route holds the same Contributor floor.
+   */
+  changeVoice?: string
   rename?: string
   remove?: string
   /** Approve this take and Remove my approval (both Reviewer in the policy). */
@@ -30,6 +35,7 @@ const TAKE_MENU_WRITES: Record<keyof TakeMenuRefusals, string> = {
   split: "cell.audio.cut",
   reRecord: "cell.audio.attach",
   regenerate: "cell.audio.attach",
+  changeVoice: "cell.audio.attach",
   rename: "cell.audio.rename",
   remove: "cell.audio.remove",
   vote: "cell.audio.validate",

@@ -23,6 +23,7 @@ describe("takeMenuRefusals (AQU-2585)", () => {
       split: contributor(who),
       reRecord: contributor(who),
       regenerate: contributor(who),
+      changeVoice: contributor(who),
       rename: contributor(who),
       remove: contributor(who),
       ...(voteRefused ? { vote: reviewer(who) } : {}),

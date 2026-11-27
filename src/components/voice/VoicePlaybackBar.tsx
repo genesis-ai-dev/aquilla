@@ -531,7 +531,7 @@ function IconButton({
   title: string
   onClick: () => void
   disabled?: boolean
-  /** The media view's strip (28 px, 32 after Sam's "ever so slightly" taller, Oct 28; 40 so Play fits at the Station's size, AQU-2677). */
+  /** 24 px buttons for the media view's strip (40 px tall since AQU-2677; Play there is 32 px, as big as the Station's). */
   small?: boolean
 }) {
   return (

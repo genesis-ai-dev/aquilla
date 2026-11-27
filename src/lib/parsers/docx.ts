@@ -427,7 +427,7 @@ function runFontHalfPoints(rPr: XmlElement | undefined): number | null {
  */
 function segmentHtml(
   plain: string,
-  chunks: readonly DocxLineChunk[],
+  chunks: readonly { text: string; marks: ReadonlySet<DocxMark> }[],
   segments: readonly { text: string }[],
 ): (string | undefined)[] {
   const marks: ReadonlySet<DocxMark>[] = []
@@ -473,6 +473,10 @@ function segmentHtml(
     return any ? html : undefined
   })
 }
+
+/** AQU-2799: the same per-cell HTML for another reader's paragraph (the PDF
+ *  import): its text in runs of one look, and the cells it was cut into. */
+export const segmentMarksHtml = segmentHtml
 
 const NO_DOCX_MARKS: ReadonlySet<DocxMark> = new Set()
 const markKeyOf = (set: ReadonlySet<DocxMark> | undefined) => (set ? [...set].sort().join("+") : "")

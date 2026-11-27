@@ -10,9 +10,11 @@
  *    them, list bullets and Word's heading numbers dropped as the Word import
  *    never sees them (question 55), running headers left out, footnotes put in
  *    at their mark, and blocks placed in printed order, not tag order.
- *  - An untagged PDF gets no headings at all (Sam's pick: text size gave 16
- *    false headings in one document), and its repeated headers, footers and
- *    page numbers are dropped.
+ *  - An untagged PDF in plain fonts gets no headings at all (Sam's pick: text
+ *    size gave 16 false headings in one document); one typeset with a bold,
+ *    italic or small-caps font gets them from clearly larger text (AQU-2799,
+ *    pdf.formatting.test.ts). Its repeated headers, footers and page numbers
+ *    are dropped.
  *  - The two text rules: spacing (a hyphen at a line end joins only a word the
  *    document also has unbroken) and page continuation.
  *  - Scanned, empty and locked PDFs are refused with a reason; a PDF with some
@@ -71,9 +73,12 @@ describe("an untagged PDF from an ordinary producer (two columns)", () => {
     expect(read.map((p) => p.text.normalize("NFC"))).toEqual(["Test file, AQU-2551", ...TWO_COLUMN_TRUTH].map((t) => t.normalize("NFC")))
   })
 
-  it("types no headings, even for the large title", async () => {
+  // AQU-2799: its title is set in a bold font, so the PDF is read with its
+  // formatting, and text clearly larger than the body is a heading.
+  it("types only its large title as a heading", async () => {
     const read = await paragraphs(fixture("two-column.pdf"))
-    expect(read.every((p) => p.type === "text" && p.context === "Paragraph")).toBe(true)
+    expect(read.filter((p) => p.type === "heading").map((p) => [p.context, p.text])).toEqual([["Heading 1", "Two Columns of Plain Prose"]])
+    expect(read.filter((p) => p.type !== "heading").every((p) => p.context === "Paragraph")).toBe(true)
   })
 
   it("cuts paragraphs into sentences on the Sentence setting with the Word import's splitter", async () => {

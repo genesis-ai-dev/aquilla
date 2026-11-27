@@ -3,9 +3,32 @@
 // embedded), ASCII text, plus en and em dashes and the bullet. A page can be tagged (each run in a marked
 // content span owned by a structure element), carry running artifacts, or
 // paint an image (a "scanned" page).
+//
+// AQU-2799: a run may be set in another font (Helvetica's bold, oblique and
+// bold oblique, or a "small caps" font named Helvetica-SC, which pdf.js draws
+// with Helvetica), and a run may be several spans in different fonts drawn one
+// after another on one line, as a typesetter draws a line with a bold word.
+
+/** AQU-2799: the fonts a run can be set in (see FIXTURE_FONTS). */
+export type PdfFixtureFont = "regular" | "bold" | "italic" | "boldItalic" | "smallCaps"
+
+/** Font resource names and BaseFont names, in object order. */
+const FIXTURE_FONTS: readonly [PdfFixtureFont, string, string][] = [
+  ["regular", "F1", "Helvetica"],
+  ["bold", "F2", "Helvetica-Bold"],
+  ["italic", "F3", "Helvetica-Oblique"],
+  ["boldItalic", "F4", "Helvetica-BoldOblique"],
+  ["smallCaps", "F5", "Helvetica-SC"],
+]
+const fontResource = (font: PdfFixtureFont | undefined) => FIXTURE_FONTS.find(([f]) => f === (font ?? "regular"))![1]
 
 export interface PdfFixtureRun {
   text: string
+  /** AQU-2799: the run's text in several fonts, drawn one after another from
+   *  (x, y); `text` is then ignored. */
+  spans?: { text: string; font?: PdfFixtureFont }[]
+  /** AQU-2799: the run's font; default regular. */
+  font?: PdfFixtureFont
   x: number
   y: number
   size?: number
@@ -51,8 +74,11 @@ export function buildPdf(fixture: PdfFixture): ArrayBuffer {
 
   const catalog = reserve()
   const pagesObj = reserve()
-  const font = reserve()
-  set(font, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+  const fonts = FIXTURE_FONTS.map(([, resource, baseFont]) => {
+    const num = reserve()
+    set(num, `<< /Type /Font /Subtype /Type1 /BaseFont /${baseFont} /Encoding /WinAnsiEncoding >>`)
+    return `/${resource} ${num} 0 R`
+  })
   const image = reserve()
   set(image, "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 4 >>\nstream\n\u0000ÿÿ\u0000\nendstream")
 
@@ -65,7 +91,10 @@ export function buildPdf(fixture: PdfFixture): ArrayBuffer {
     let mcid = 0
     const parts: string[] = []
     for (const run of page.runs ?? []) {
-      const text = `BT /F1 ${run.size ?? 11} Tf ${run.x} ${run.y} Td (${escapePdfString(toWinAnsi(run.text))}) Tj ET`
+      const size = run.size ?? 11
+      const spans = run.spans ?? [{ text: run.text, font: run.font }]
+      const shown = spans.map((sp) => `/${fontResource(sp.font)} ${size} Tf (${escapePdfString(toWinAnsi(sp.text))}) Tj`).join(" ")
+      const text = `BT ${run.x} ${run.y} Td ${shown} ET`
       if (run.artifact) parts.push(`/Artifact BMC ${text} EMC`)
       else if (tagged && run.tag) {
         if (mcids.has(run.tag)) throw new Error(`run tag ${run.tag} used twice`)
@@ -80,7 +109,7 @@ export function buildPdf(fixture: PdfFixture): ArrayBuffer {
     set(content, `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`)
     set(pageNums[pageIndex],
       `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [${(fixture.mediaBox ?? [0, 0, 595, 842]).join(" ")}] /Contents ${content} 0 R ` +
-      `/Resources << /Font << /F1 ${font} 0 R >> /XObject << /Im1 ${image} 0 R >> >>` +
+      `/Resources << /Font << ${fonts.join(" ")} >> /XObject << /Im1 ${image} 0 R >> >>` +
       (tagged && !fixture.untaggedPages?.includes(pageIndex) ? ` /StructParents ${pageIndex}` : "") + " >>")
   })
   set(pagesObj, `<< /Type /Pages /Kids [${pageNums.map((n) => `${n} 0 R`).join(" ")}] /Count ${pageNums.length} >>`)

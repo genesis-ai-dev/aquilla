@@ -23,6 +23,8 @@
 //    dropped; so are dot leaders and leading bullet glyphs. Columns are kept
 //    in order. Sam's pick (critique, Nov 12): no headings at all, because
 //    guessing them from text size gave 16 false headings in one document.
+//    AQU-2799 (Sam's ticket): a PDF typeset with formatting fonts does get
+//    headings, from text clearly larger than the body (see below).
 //
 // Then the same text rules for either reader:
 //  1. Spacing: a line end or a visible gap between two pieces is one space. A
@@ -36,6 +38,22 @@
 //  as a whole, so each letter's vowel marks land before it; they are put back
 //  after their letter), and the Word import's footnote rule: a footnote goes in
 //  at its mark, as an inline `\f + \ft …\f*` marker.
+//
+// AQU-2799: formatting. A PDF typeset with a bold, italic or small-caps font
+// (read from each piece's font name) is read with its formatting; any other
+// PDF imports exactly as before. Formatting is:
+//  - bold and italic words, kept as the Word import keeps them (`<b>`, `<i>`);
+//  - headings: an untagged page's text clearly larger than the body text, or
+//    a line wholly in small caps (a small-caps font, or capitals drawn at two
+//    sizes); a tagged page keeps its tags' headings;
+//  - bullet and numbered list items (a bullet glyph, or "1." / "a)" with an
+//    indent; a tagged list's labels);
+//  - paragraph breaks the layout reader missed: a line wholly in one look
+//    (all bold, all italic, all small caps) beside a line in another, a
+//    vertical gap a little wider than the lines' own spacing, and a part of a
+//    line set flush right after a wide gap (a date), which is its own
+//    paragraph instead of running into its line.
+// Exact fonts, sizes, colours, tables and columns stay plain.
 
 /** One positioned text piece, as pdf.js gives it (transform[4], [5], …). */
 export interface PdfTextPiece {
@@ -48,6 +66,24 @@ export interface PdfTextPiece {
   h: number
   eol: boolean
   dir: string
+  /** AQU-2799: pdf.js's id for the piece's font (`fontName`). */
+  f?: string
+}
+
+/** AQU-2799: what a font's name says about its look. */
+export interface PdfFontLook {
+  bold: boolean
+  italic: boolean
+  smallCaps: boolean
+}
+
+/** AQU-2799: a list item's kind. */
+export type PdfListKind = "bullet" | "number"
+
+/** AQU-2799: a stretch of a paragraph's text in one look. */
+export interface PdfTextRun {
+  text: string
+  marks: ReadonlySet<"b" | "i">
 }
 
 /** A marked-content bracket from `getTextContent({ includeMarkedContent })`. */
@@ -84,6 +120,11 @@ export interface PdfParagraph {
   heading: string | null
   /** The page the paragraph starts on (1-based). */
   page: number
+  /** AQU-2799: a list item's kind, in a formatted PDF. */
+  list?: PdfListKind
+  /** AQU-2799: the paragraph's text in runs of one look (their texts join
+   *  to `text`), when some of it is bold or italic. */
+  runs?: PdfTextRun[]
 }
 
 export interface PdfReadResult {
@@ -106,6 +147,109 @@ const HEADING_ROLE = /^(H[1-6]?|Title)$/
 const END_PUNCT = /[.!?:;"”’)\]…»]$/
 /** Share of a page's text the tags must cover for the tagged reader to be used. */
 const MIN_TAG_COVERAGE = 0.8
+
+/** AQU-2799: a font's look from its name ("ABCDEF+Minion-BoldIt",
+ *  "TimesNewRomanPS-ItalicMT", "EBGaramond-SemiBold", "CMBX10", "CMCSC10",
+ *  "Minion-RegularSC"). The subset prefix is dropped. */
+export function fontLook(name: string): PdfFontLook {
+  const n = name.replace(/^[A-Z]{6}\+/, "")
+  const cm = /^(?:CM|LM)([A-Z]+)\d/.exec(n)?.[1] ?? ""
+  return {
+    bold: /bold|black|heavy|demi(?!-?light)|(?:^|[-_,\s])(?:Bd|Blk|Hv)(?:It)?(?:$|[-_\d])/i.test(n) || /^(?:BX|B)(?:TI|SL)?$/.test(cm),
+    italic: /italic|oblique|kursiv|slanted|(?:^|[-_,\s]|Bold|Bd|Semibold|Regular|Light|Medium)(?:It|Ita|Ital)(?:$|[-_\d])/i.test(n) || /^(?:TI|SL|BXTI|BXSL|MI)$/.test(cm),
+    smallCaps: /small\s?caps|smcp/i.test(n) || /(?:^|[a-z\d_-])SC(?:$|[-_\d])/.test(n) || cm === "CSC",
+  }
+}
+
+/** AQU-2799: a look as a short key: "b", "i", "c" (small caps), combined. */
+const lookKey = (look: PdfFontLook | undefined) =>
+  look ? `${look.bold ? "b" : ""}${look.italic ? "i" : ""}${look.smallCaps ? "c" : ""}` : ""
+
+/** AQU-2799: what the readers need to keep a formatted PDF's formatting:
+ *  each font's look by pdf.js's font id. Null for a PDF with no bold, italic
+ *  or small-caps font, which is read exactly as before. */
+interface Styling {
+  looks: ReadonlyMap<string, PdfFontLook>
+}
+
+const pieceKey = (style: Styling, p: PdfTextPiece) => lookKey(p.f === undefined ? undefined : style.looks.get(p.f))
+
+/** AQU-2799: a whole stretch's look: its key when every piece with ink has
+ *  that look, "mixed" otherwise ("" is plain). */
+function wholeLook(style: Styling, pieces: readonly PdfTextPiece[]): string {
+  let key: string | null = null
+  for (const p of pieces) {
+    if (!p.s.trim()) continue
+    const k = pieceKey(style, p)
+    if (key === null) key = k
+    else if (key !== k) return "mixed"
+  }
+  return key ?? ""
+}
+
+/** AQU-2799: a list item's leading label, as the layout reader sees it. */
+const BULLET_START = /^[•●▪◦○■]/
+const NUMBER_START = /^\(?(?:\d{1,3}|[a-z])[.)]\s/i
+/** A tagged list label (Lbl) that is a bullet, or a number or letter. */
+const BULLET_LABEL = /^[•●▪◦○■\-–*]$/
+const NUMBER_LABEL = /^\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,6})[.)]?$/i
+
+/** AQU-2799: the paragraph's text in runs of one look. Each character takes
+ *  the look of the piece it came from: the pieces' characters are matched to
+ *  the text's in order, skipping what the reader dropped (a bullet, a line
+ *  end's hyphen, a heading's number); a character the reader added takes the
+ *  look before it, and a space the look of both its neighbours when they
+ *  share one. Undefined when nothing is bold or italic, or the paragraph
+ *  holds a footnote (the Word import keeps no looks there either). */
+function textRuns(style: Styling, text: string, pieces: readonly PdfTextPiece[]): PdfTextRun[] | undefined {
+  if (text.includes("\\f ")) return undefined
+  const src: { c: string; k: string }[] = []
+  for (const p of pieces) {
+    const look = p.f === undefined ? undefined : style.looks.get(p.f)
+    const k = `${look?.bold ? "b" : ""}${look?.italic ? "i" : ""}`
+    for (const c of p.s) if (!/\s/.test(c)) src.push({ c, k })
+  }
+  if (!src.some((s) => s.k)) return undefined
+  const chars = [...text]
+  const ink = chars.filter((c) => !/\s/.test(c))
+  /** True when the text's ink from `q` on matches the pieces' from `t` on,
+   *  for a few characters: a safe place to pick up again after a long
+   *  stretch the reader dropped (a dot leader). */
+  const resumes = (q: number, t: number) => {
+    for (let d = 0; d < 4 && q + d < ink.length; d++) if (src[t + d]?.c !== ink[q + d]) return false
+    return true
+  }
+  const keys: (string | null)[] = []
+  let j = 0
+  let q = 0
+  let last = ""
+  for (const c of chars) {
+    if (/\s/.test(c)) { for (let u = 0; u < c.length; u++) keys.push(null); continue }
+    let found = -1
+    for (let t = j; t < Math.min(src.length, j + 12) && found < 0; t++) if (src[t].c === c) found = t
+    for (let t = j + 12; t < Math.min(src.length, j + 400) && found < 0; t++) if (resumes(q, t)) found = t
+    if (found >= 0) { last = src[found].k; j = found + 1 }
+    q++
+    for (let u = 0; u < c.length; u++) keys.push(last)
+  }
+  // a whitespace character: its neighbours' look when they share one
+  const resolved = keys.map((key, k) => {
+    if (key !== null) return key
+    let a = k - 1
+    while (a >= 0 && keys[a] === null) a--
+    let b = k + 1
+    while (b < keys.length && keys[b] === null) b++
+    return a >= 0 && b < keys.length && keys[a] === keys[b] ? keys[a]! : ""
+  })
+  const runs: PdfTextRun[] = []
+  let start = 0
+  for (let k = 1; k <= text.length; k++) {
+    if (k < text.length && resolved[k] === resolved[start]) continue
+    runs.push({ text: text.slice(start, k), marks: new Set([...resolved[start]] as ("b" | "i")[]) })
+    start = k
+  }
+  return runs.some((r) => r.marks.size > 0) ? runs : undefined
+}
 
 /** pdf.js puts a right-to-left run's combining marks before their letter.
  *  AQU-2551 review finding 10: decided for the whole piece, not by its first
@@ -310,11 +454,15 @@ interface TaggedBlock {
   page: number
   /** Index of the block's first drawn piece on its page. */
   order: number
+  /** AQU-2799 (formatted PDFs): a list item's kind, from its label. */
+  list: PdfListKind | null
+  /** AQU-2799 (formatted PDFs): the block's pieces, in its text's order. */
+  pieces: PdfTextPiece[]
 }
 
 interface Coverage { tagged: number; untagged: number }
 
-function readTaggedPage(page: PdfPageContent, joiner: TextJoiner, footnote: FootnoteMarker, coverage: Coverage, script: ArabicScript): TaggedBlock[] {
+function readTaggedPage(page: PdfPageContent, joiner: TextJoiner, footnote: FootnoteMarker, coverage: Coverage, script: ArabicScript, style: Styling | null): TaggedBlock[] {
   // marked-content id → its pieces, in drawing order
   const byId = new Map<string, (PdfTextPiece & { order: number })[]>()
   const stack: { id: string | null; tag: string | null }[] = []
@@ -338,6 +486,8 @@ function readTaggedPage(page: PdfPageContent, joiner: TextJoiner, footnote: Foot
   const used = new Set<string>()
   const blocks: TaggedBlock[] = []
   let cur: { role: string; parts: Part[] } | null = null
+  /** AQU-2799: the kind of the list item being read (formatted PDFs). */
+  let listKind: PdfListKind | null = null
 
   const contentOf = (node: PdfStructNode): Part[] => {
     const out: Part[] = []
@@ -352,7 +502,7 @@ function readTaggedPage(page: PdfPageContent, joiner: TextJoiner, footnote: Foot
     const text = clean(joiner.join(cur.parts))
     const pieces = cur.parts.filter((p): p is PdfTextPiece & { order: number } => isPiece(p) && p.s.trim() !== "")
     if (text && pieces.length) {
-      blocks.push({ role: cur.role, text, page: page.n, order: Math.min(...pieces.map((p) => p.order)) })
+      blocks.push({ role: cur.role, text, page: page.n, order: Math.min(...pieces.map((p) => p.order)), list: listKind, pieces: style ? cur.parts.filter(isPiece) : [] })
     }
     cur = null
   }
@@ -399,16 +549,20 @@ function readTaggedPage(page: PdfPageContent, joiner: TextJoiner, footnote: Foot
           cur.parts.push({ note: footnote(note), eol })
         } else if (note) {
           const order = Math.min(...noteParts.filter(isPiece).map((p) => (p as PdfTextPiece & { order: number }).order))
-          blocks.push({ role: "P", text: note, page: page.n, order })
+          blocks.push({ role: "P", text: note, page: page.n, order, list: null, pieces: [] })
         }
         continue
       }
       if (BLOCK_ROLES.has(role)) {
         const outer = cur?.role
         flush()
+        // AQU-2799: a list item's kind, from its label (which is dropped)
+        const outerList = listKind
+        if (style && role === "LI") listKind = taggedListKind(c, contentOf, joiner)
         cur = { role, parts: [] }
         visit(c, true)
         flush()
+        listKind = outerList
         if (outer && inBlock) cur = { role: outer, parts: [] }
         continue
       }
@@ -428,6 +582,15 @@ function readTaggedPage(page: PdfPageContent, joiner: TextJoiner, footnote: Foot
   return blocks.sort((a, b) => a.order - b.order)
 }
 
+/** AQU-2799: a tagged list item's kind, from its label (Lbl): a bullet, or a
+ *  number or letter. An item with no such label is no list item. */
+function taggedListKind(li: PdfStructNode, contentOf: (node: PdfStructNode) => Part[], joiner: TextJoiner): PdfListKind | null {
+  const lbl = (li.children ?? []).find((k) => !k.type && k.role === "Lbl")
+  const label = lbl ? clean(joiner.join(contentOf(lbl))) : ""
+  if (BULLET_LABEL.test(label)) return "bullet"
+  return label && NUMBER_LABEL.test(label) ? "number" : null
+}
+
 function headingContext(role: string): string | null {
   if (!HEADING_ROLE.test(role)) return null
   if (role === "Title") return "Title"
@@ -443,6 +606,10 @@ interface PageBlock {
   body: boolean
   /** The layout reader's text size; null from the tags. */
   size: number | null
+  /** AQU-2799 (formatted PDFs): a list item's kind. */
+  list?: PdfListKind | null
+  /** AQU-2799 (formatted PDFs): the block's pieces, in its text's order. */
+  pieces?: PdfTextPiece[]
 }
 
 /** Page continuation: the first body paragraph of a page continues the last
@@ -451,36 +618,38 @@ interface PageBlock {
  *  is joined by the spacing rule. The layout reader only joins text of one
  *  size, so a heading set larger at a page's top never runs into the
  *  paragraph before it. */
-function continueAcrossPages(pages: readonly PageBlock[][], joiner: TextJoiner): PdfParagraph[] {
+function continueAcrossPages(pages: readonly PageBlock[][], joiner: TextJoiner): (PdfParagraph & { pieces?: PdfTextPiece[] })[] {
   const out: (PageBlock & { endPage: number })[] = []
   for (const blocks of pages) {
     blocks.forEach((b, i) => {
       const prev = out[out.length - 1]
       if (
-        i === 0 && prev && prev.body && b.body && b.page === prev.endPage + 1
+        i === 0 && prev && prev.body && b.body && !b.list && b.page === prev.endPage + 1
         && (prev.size === null || b.size === null || prev.size === b.size)
         && !endsSentence(prev.text)
       ) {
         const joined = /\p{L}[-\u00ad]$/u.test(prev.text) ? joiner.joinHyphen(prev.text, b.text)
           : /\S[–—]$/u.test(prev.text) ? prev.text + b.text
           : `${prev.text} ${b.text}`
-        out[out.length - 1] = { ...prev, text: clean(joined), endPage: b.page }
+        out[out.length - 1] = { ...prev, text: clean(joined), endPage: b.page, pieces: prev.pieces && b.pieces ? [...prev.pieces, ...b.pieces] : prev.pieces }
         return
       }
       out.push({ ...b, endPage: b.page })
     })
   }
-  return out.map((b) => ({ text: b.text, heading: b.heading, page: b.page })).filter((p) => p.text)
+  return out
+    .filter((b) => b.text)
+    .map((b) => ({ text: b.text, heading: b.heading, page: b.page, ...(b.list ? { list: b.list } : {}), pieces: b.pieces }))
 }
 
 /** The tagged reader's blocks for one page, and whether its tags reach the
  *  page's text (MIN_TAG_COVERAGE). */
-function taggedPageBlocks(page: PdfPageContent, joiner: TextJoiner, footnote: FootnoteMarker, script: ArabicScript): { blocks: PageBlock[]; byTags: boolean } {
+function taggedPageBlocks(page: PdfPageContent, joiner: TextJoiner, footnote: FootnoteMarker, script: ArabicScript, style: Styling | null): { blocks: PageBlock[]; byTags: boolean } {
   if (!page.tree || (page.tree.children?.length ?? 0) === 0) return { blocks: [], byTags: false }
   const coverage: Coverage = { tagged: 0, untagged: 0 }
-  const blocks = readTaggedPage(page, joiner, footnote, coverage, script).map((b): PageBlock => {
+  const blocks = readTaggedPage(page, joiner, footnote, coverage, script, style).map((b): PageBlock => {
     const heading = headingContext(b.role)
-    return { text: heading ? stripHeadingNumber(b.text) : b.text, page: b.page, heading, body: b.role === "P", size: null }
+    return { text: heading ? stripHeadingNumber(b.text) : b.text, page: b.page, heading, body: b.role === "P", size: null, list: heading ? null : b.list, pieces: b.pieces }
   })
   const total = coverage.tagged + coverage.untagged
   return { blocks, byTags: blocks.length > 0 && total > 0 && coverage.tagged / total >= MIN_TAG_COVERAGE }
@@ -505,13 +674,23 @@ interface Line {
    *  right to left when positive. */
   rtlBalance: number
   rtl: boolean
+  /** AQU-2799 (formatted PDFs): the line's pieces, in order. */
+  pieces: PdfTextPiece[]
+  /** AQU-2799 (formatted PDFs): the last piece with ink (not a space). */
+  lastInk: PdfTextPiece | null
+  /** AQU-2799 (formatted PDFs): some ink sits off the line's baseline (a
+   *  raised verse or footnote number), so its spacing is not the lines'. */
+  raised: boolean
+  /** AQU-2799 (formatted PDFs): the whole line's look (see wholeLook), with
+   *  "c" for a line of capitals drawn at two sizes (small caps). */
+  look: string
 }
 
 // Private-use sentinels around a raised footnote number in a line.
 const MARK_OPEN = "\u0001"
 const MARK_CLOSE = "\u0002"
 
-function layoutLines(page: PdfPageContent, script: ArabicScript): Line[] {
+function layoutLines(page: PdfPageContent, script: ArabicScript, style: Styling | null): Line[] {
   const lines: Line[] = []
   let cur: Line | null = null
   const perGlyph = drawnPerGlyph(page)
@@ -535,12 +714,18 @@ function layoutLines(page: PdfPageContent, script: ArabicScript): Line[] {
     const zeroSpace = it.h === 0 && !it.s.trim()
     const from = cur?.lastReal ?? null
     const jump = from ? Math.max(it.x - (from.x + from.w), from.x - (it.x + it.w)) : 0
+    // AQU-2799 (formatted PDFs): a wide space piece (a typesetter's fill or
+    // tab before a flush-right date) is no position either: a jump is also
+    // measured from the last ink before it.
+    const ink = cur?.lastInk ?? null
+    const inkJump = style && ink && it.s.trim() ? Math.max(it.x - (ink.x + ink.w), ink.x - (it.x + it.w)) : 0
     const newLine = !cur
       || Math.abs(it.y - cur.y) > 0.45 * Math.max(h, cur.h)
       || (!zeroSpace && jump > 3 * h)
+      || inkJump > 3 * h
     const sup = !!cur && !newLine && h < 0.85 * cur.h && it.y - cur.y > 0.12 * cur.h
     if (newLine || !cur) {
-      cur = { y: it.y, x: it.x, right: it.x + it.w, h, size: 0, sizeChars: new Map(), text: "", prev: null, mark: null, lastReal: null, rtlBalance: 0, rtl: false }
+      cur = { y: it.y, x: it.x, right: it.x + it.w, h, size: 0, sizeChars: new Map(), text: "", prev: null, mark: null, lastReal: null, rtlBalance: 0, rtl: false, pieces: [], lastInk: null, raised: false, look: "" }
       lines.push(cur)
     } else if (!sup && cur.prev && !cur.prev.sup && cur.prev.w > 0 && it.w > 0 && gap > 0.15 * h && !/\s$/.test(cur.text) && !/^\s/.test(it.s) && !(cur.mark && marksOnNext(cur.mark, cur.prev, it))) {
       cur.text += " "
@@ -552,7 +737,13 @@ function layoutLines(page: PdfPageContent, script: ArabicScript): Line[] {
       cur.lastReal = it
       cur.x = Math.min(cur.x, it.x)
       cur.h = Math.max(cur.h, h)
-      cur.right = Math.max(cur.right, it.x + it.w)
+      // AQU-2799 (formatted PDFs): a line ends at its last ink, not at a wide
+      // space after it
+      if (!style || it.s.trim()) cur.right = Math.max(cur.right, it.x + it.w)
+    }
+    if (style) {
+      cur.pieces.push(it)
+      if (it.s.trim()) cur.lastInk = it
     }
     if (sup && /^\s*\d{1,3}\s*$/.test(it.s)) { cur.text += `${MARK_OPEN}${it.s.trim()}${MARK_CLOSE}`; continue }
     cur.text += it.s
@@ -566,8 +757,24 @@ function layoutLines(page: PdfPageContent, script: ArabicScript): Line[] {
     l.size = best
     l.rtl = l.rtlBalance > 0
     l.text = l.text.replace(/\s+/g, " ").trim()
+    if (style) {
+      const inked = l.pieces.filter((p) => p.s.trim())
+      l.raised = inked.some((p) => Math.abs(p.y - l.y) > 0.12 * l.h)
+      l.look = drawnSmallCaps(l.text, inked) ? "c" : wholeLook(style, inked)
+    }
   }
   return lines.filter((l) => l.text)
+}
+
+/** AQU-2799: small caps drawn as capitals at two sizes (a full-size capital,
+ *  smaller ones for the lower case): the line has no lower-case letter, three
+ *  or more capitals, and its capitals come at two heights a set ratio apart. */
+function drawnSmallCaps(text: string, inked: readonly PdfTextPiece[]): boolean {
+  if (/\p{Ll}/u.test(text) || (text.match(/\p{Lu}/gu)?.length ?? 0) < 3) return false
+  const heights = inked.filter((p) => /\p{Lu}/u.test(p.s)).map((p) => p.h).filter((h) => h > 0)
+  if (heights.length < 2) return false
+  const ratio = Math.min(...heights) / Math.max(...heights)
+  return ratio >= 0.6 && ratio <= 0.9
 }
 
 /** A running line's identity: digits as #, accents folded, spaces collapsed. */
@@ -598,8 +805,8 @@ const PAGE_NUMBER = /^(?:page\s*)?(?:\d+|(?=[ivxlcdm]+$)m{0,4}(?:cm|cd|d?c{0,3})
 const LABEL = /^(?:[•●▪◦○■\-–]|\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,6})[.)]|[^\s:–—-]+(?: [^\s:–—-]+){0,3} ?[:–—-])$/iu
 
 /** The layout reader's blocks, page by page, before page continuation. */
-function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, footnote: FootnoteMarker, script: ArabicScript): PageBlock[][] {
-  const pagesLines = pages.map((p) => layoutLines(p, script))
+function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, footnote: FootnoteMarker, script: ArabicScript, style: Styling | null): PageBlock[][] {
+  const pagesLines = pages.map((p) => layoutLines(p, script, style))
   // repeated top/bottom lines: running headers, footers, page numbers
   const inBand = (l: Line, p: PdfPageContent) => {
     const tenth = (p.box.y1 - p.box.y0) * 0.1
@@ -618,7 +825,7 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
   let body = 0, bodyChars = -1
   for (const [size, chars] of sizeChars) if (chars > bodyChars) { body = size; bodyChars = chars }
 
-  return pagesLines.map((lines, i): PageBlock[] => {
+  const perPage = pagesLines.map((lines, i): (PageBlock & { headingBy?: "size" | "caps" })[] => {
     const p = pages[i]
     const kept = lines.filter((l) => !isRunning(l, p))
     // the column box, per reading direction: the edge most body lines start
@@ -671,6 +878,14 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
     }
     const tableRow = rows.map((r, i) => (i > 0 && shareStarts(rows[i - 1], r)) || (i + 1 < rows.length && shareStarts(r, rows[i + 1])))
     const isCell = kept.map((_, k) => tableRow[rowOf[k]])
+    // AQU-2799 (formatted PDFs): a part of a line set flush with the column's
+    // end after a wide gap (a date beside a title) is its own paragraph, and
+    // the line after it starts another.
+    const flushEnd = kept.map((l, k) => {
+      if (!style || k === 0 || isCell[k] || !sameBaseline(kept[k - 1], l) || LABEL.test(kept[k - 1].text)) return false
+      const box = boxOf(l)
+      return lineEnd(l) >= box.end - l.size && lineStart(l) - lineEnd(kept[k - 1]) > 3 * l.size
+    })
     const blocks: { lines: Line[]; size: number; topY: number }[] = []
     let blk: { lines: Line[]; size: number; topY: number } | null = null
     let prev: Line | null = null
@@ -697,6 +912,14 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
         const label = sameBaseline(prev, l)
         // a label row (see labelRow) starts its own item
         brk = !label && (sizeChange || bigGap || startsItem || labelRow(rows[rowOf[k]]) || indentIn || shortPrev || tocPrev)
+        if (style && !brk) {
+          // AQU-2799: a line wholly in one look beside a line in another, a
+          // gap a little wider than the lines' own spacing (between lines
+          // with nothing raised), and a flush-end part of a line
+          const lookChange = !label && prev.look !== l.look && [prev.look, l.look].some((x) => x !== "" && x !== "mixed")
+          const wideGap = !label && !prev.raised && !l.raised && l.size === prev.size && gap > lead(l.size) * 1.15
+          brk = lookChange || wideGap || flushEnd[k] || flushEnd[k - 1]
+        }
       }
       if (brk || !blk) {
         blk = { lines: [], size: l.size, topY: l.y }
@@ -707,11 +930,14 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
     }
     // footnotes: small-type blocks below the last body-size line, starting with a number
     const lastBodyY = Math.min(...bodyLines.map((l) => l.y), Infinity)
-    const built = blocks.map((b) => {
+    const built = blocks.map((b, n) => {
       let text = clean(b.lines.reduce((s, l) => (/\p{L}[-­]$/u.test(s) ? joiner.joinHyphen(s, l.text) : /\S[–—]$/u.test(s) ? s + l.text : `${s} ${l.text}`), ""))
+      const raw = text
       text = text.replace(/^[•●▪◦○■]\s*/, "")
       const isNote = b.size < body * 0.92 && b.topY < lastBodyY && /^\u0001?\d/.test(text)
-      return { text, size: b.size, footnote: isNote, used: false }
+      const list = style && !isNote ? layoutListKind(b, raw, blocks[n - 1], blocks[n + 1]) : null
+      const headingBy = style && !isNote && !list ? layoutHeading(b, raw, body) : undefined
+      return { text, size: b.size, footnote: isNote, used: false, list, headingBy, pieces: style ? b.lines.flatMap((l) => l.pieces) : undefined }
     })
     // put each footnote at its mark, as the Word import does
     const notes = new Map<string, (typeof built)[number] & { body: string }>()
@@ -730,21 +956,77 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
     }
     return built
       .filter((b) => !(b.footnote && b.used))
-      .map((b): PageBlock => ({ text: b.text.replace(/\u0001(\d+)\u0002/g, "$1"), page: p.n, heading: null, body: !b.footnote, size: b.size }))
+      .map((b) => ({
+        text: b.text.replace(/\u0001(\d+)\u0002/g, "$1"), page: p.n, heading: null, body: !b.footnote && !b.headingBy, size: b.size,
+        list: b.list, headingBy: b.headingBy, pieces: b.pieces,
+      }))
       .filter((b) => b.text)
   })
+  if (!style) return perPage
+  // AQU-2799: heading levels, for the whole document: the larger the text,
+  // the higher the level; small-caps headings come after the sized ones.
+  const sizes = [...new Set(perPage.flat().filter((b) => b.headingBy === "size").map((b) => b.size!))].sort((a, b) => b - a)
+  return perPage.map((blocks) => blocks.map(({ headingBy, ...b }) => {
+    if (!headingBy) return b
+    const level = headingBy === "size" ? sizes.indexOf(b.size!) + 1 : sizes.length + 1
+    return { ...b, heading: `Heading ${Math.min(6, level)}` }
+  }))
+}
+
+/** AQU-2799: a layout block's list kind. A bullet glyph starts a bullet item.
+ *  A number or letter ("1.", "a)") starts a numbered item when the item is
+ *  set in from the column, hangs its later lines under its text, stands in
+ *  its own label column, or sits among other numbered items at its start. */
+function layoutListKind(b: { lines: Line[] }, raw: string, before: { lines: Line[] } | undefined, after: { lines: Line[] } | undefined): PdfListKind | null {
+  if (BULLET_START.test(raw)) return "bullet"
+  if (!NUMBER_START.test(raw)) return null
+  const [first, second] = b.lines
+  const size = first.size
+  const start = lineStart(first)
+  const numbered = (o: { lines: Line[] } | undefined) =>
+    !!o && NUMBER_START.test(o.lines[0].text) && Math.abs(lineStart(o.lines[0]) - start) <= 0.3 * size
+  const hangs = !!second && (Math.abs(first.y - second.y) < 0.45 * size || lineStart(second) - start >= 0.8 * size)
+  return hangs || numbered(before) || numbered(after) ? "number" : null
+}
+
+/** AQU-2799: a layout block that is a heading: at most three short lines of
+ *  text clearly larger than the body text, or at most two lines wholly in
+ *  small caps. */
+function layoutHeading(b: { lines: Line[]; size: number }, raw: string, body: number): "size" | "caps" | undefined {
+  // a drop cap (one large letter) is no heading
+  if (raw.length > 200 || b.lines.length > 3 || (raw.match(/\p{L}/gu)?.length ?? 0) < 2) return undefined
+  if (b.size >= body * 1.25) return "size"
+  if (b.lines.length <= 2 && raw.length <= 120 && b.lines.every((l) => l.look.includes("c"))) return "caps"
+  return undefined
 }
 
 /** Read the pages' paragraphs. Each page is read by its tags when it has them
  *  and they reach its text, otherwise by its layout, so a page added to a
  *  tagged PDF without tags keeps its text. */
-export function pdfPagesToParagraphs(pages: readonly PdfPageContent[], footnote: FootnoteMarker): PdfReadResult {
+export function pdfPagesToParagraphs(pages: readonly PdfPageContent[], footnote: FootnoteMarker, fonts?: ReadonlyMap<string, PdfFontLook>): PdfReadResult {
   const joiner = new TextJoiner(pages)
   const script = documentScript(pages)
-  const tagged = pages.map((p) => taggedPageBlocks(p, joiner, footnote, script))
+  const style = stylingOf(pages, fonts)
+  const tagged = pages.map((p) => taggedPageBlocks(p, joiner, footnote, script, style))
   const anyTags = tagged.some((t) => t.byTags)
-  const layout = anyTags && tagged.every((t) => t.byTags) ? null : layoutPageBlocks(pages, joiner, footnote, script)
+  const layout = anyTags && tagged.every((t) => t.byTags) ? null : layoutPageBlocks(pages, joiner, footnote, script, style)
   const perPage = pages.map((_, i) => (tagged[i].byTags ? tagged[i].blocks : layout![i]))
-  const paragraphs = continueAcrossPages(perPage, joiner).map((p) => ({ ...p, text: lamAlefMarks(p.text) }))
+  const paragraphs = continueAcrossPages(perPage, joiner).map(({ pieces, ...p }): PdfParagraph => {
+    const text = lamAlefMarks(p.text)
+    const runs = style && pieces ? textRuns(style, text, pieces) : undefined
+    return { ...p, text, ...(runs ? { runs } : {}) }
+  })
   return { paragraphs, tagged: anyTags }
+}
+
+/** AQU-2799: the styling a PDF is read with, or null when none of its text is
+ *  set in a bold, italic or small-caps font. */
+function stylingOf(pages: readonly PdfPageContent[], fonts: ReadonlyMap<string, PdfFontLook> | undefined): Styling | null {
+  if (!fonts || fonts.size === 0) return null
+  const styled = pages.some((p) => p.items.some((it) => {
+    if (!isPiece(it) || it.f === undefined || !it.s.trim()) return false
+    const look = fonts.get(it.f)
+    return !!look && (look.bold || look.italic || look.smallCaps)
+  }))
+  return styled ? { looks: fonts } : null
 }

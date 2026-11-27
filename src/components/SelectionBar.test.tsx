@@ -6,7 +6,7 @@
  * CommentsDrawer AQU-427 role-gating test pattern.
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { renderWithTooltips, expectClickNote, expectDisabledNote } from "@/test-utils/tooltip"
 
@@ -1489,5 +1489,107 @@ describe("SelectionBar — the health card names lines the same way (AQU-2278)",
     expect(card).toEqual(["row 1", "row 2"])
     expect(note).toContain("Validate 2 of 3 selected cells: rows 1 and 2")
     vi.restoreAllMocks()
+  })
+})
+
+/**
+ * Question 130 (Sam, Nov 27): the bar was ~920 px wide and never wrapped, so
+ * an upright iPad (820 px) cut off both ends and a phone (390 px) showed only
+ * its middle. Now it measures itself against the window and moves what does
+ * not fit, from the end, into a More menu; the count, Play selected and Clear
+ * never move. happy-dom lays nothing out, so each part's width is given here.
+ */
+describe("SelectionBar — narrow windows keep every action reachable (question 130)", () => {
+  const SESSION = { jwt: "t", username: "alice", createdAt: "" } as FrontierSession
+  const WIDTHS: Record<string, number> = { count: 80, divider: 2, more: 70, clear: 28 }
+  let viewport = 1440
+
+  function setViewport(width: number) {
+    viewport = width
+    window.dispatchEvent(new Event("resize"))
+  }
+
+  beforeEach(() => {
+    viewport = 1440
+    vi.mocked(emitCellAudioValidate).mockClear()
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => viewport)
+    const real = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const part = this instanceof HTMLElement ? this.dataset.barPart : undefined
+      if (!part) return real.call(this)
+      const width = part === "item" ? ((this as HTMLElement).dataset.barItem === "play-selected" ? 130 : 120) : WIDTHS[part] ?? 0
+      return { x: 0, y: 0, top: 0, left: 0, bottom: 32, right: width, width, height: 32, toJSON: () => ({}) } as DOMRect
+    })
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  const renderAudioBar = () =>
+    renderBar(makeProject(ROLE.CONTRIBUTOR), [
+      makeCell({ id: "cell-1", translated: "Bonjour" }),
+      makeCell({ id: "cell-2", translated: "Monde" }),
+    ], [], "", { audioMode: true, session: SESSION, audioByCellId: audioMap(), onVoiceTogether: vi.fn() })
+
+  const bar = () => screen.getByRole("toolbar", { name: "Selection actions" })
+  const onBar = (name: RegExp) => within(bar()).queryByRole("button", { name })
+  const ALL = [/^Copy source/, /^Copy target/, /^Play selected/, /^Voice together/, /^Generate voice/, /^Validate audio/, /^Remove my audio validations/]
+
+  it("changes nothing on a wide window: every action on the bar, no More", () => {
+    renderAudioBar()
+    for (const name of ALL) expect(onBar(name)).toBeInTheDocument()
+    expect(onBar(/^More$/)).toBeNull()
+  })
+
+  it("on a phone keeps the count, Play selected and Clear, and puts every other action in More, where each still works", async () => {
+    viewport = 390
+    renderAudioBar()
+    expect(bar()).toHaveTextContent("2 selected")
+    expect(onBar(/^Play selected/)).toBeInTheDocument()
+    expect(onBar(/^Clear selection$/)).toBeInTheDocument()
+    for (const name of ALL.filter((n) => n.source !== "^Play selected")) expect(onBar(name)).toBeNull()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "More" }))
+    const rows = screen.getAllByRole("menuitem").map((row) => row.getAttribute("aria-label") ?? row.textContent)
+    expect(rows).toEqual([
+      expect.stringMatching(/^Copy source/),
+      expect.stringMatching(/^Copy target/),
+      expect.stringMatching(/^Voice together/),
+      expect.stringMatching(/^Generate voice/),
+      expect.stringMatching(/^Validate audio/),
+      expect.stringMatching(/^Remove my audio validations/),
+    ])
+    // A greyed row keeps its reason behind its (i).
+    const off = screen.getByRole("menuitem", { name: /^Remove my audio validations/ })
+    expect(off).toHaveAttribute("aria-disabled", "true")
+    await user.click(screen.getByRole("button", { name: "About Remove my audio validations" }))
+    expect(document.getElementById(screen.getByRole("button", { name: "About Remove my audio validations" }).getAttribute("aria-controls")!))
+      .toHaveTextContent("You have not validated any take here")
+    // And a row runs its action.
+    await user.click(screen.getByRole("menuitem", { name: /^Validate audio/ }))
+    await vi.waitFor(() => expect(emitCellAudioValidate).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+  })
+
+  it("on an upright iPad moves only what does not fit, from the end, and gives it back when the window widens", async () => {
+    viewport = 820
+    renderAudioBar()
+    for (const name of [/^Copy source/, /^Copy target/, /^Play selected/, /^Voice together/]) expect(onBar(name)).toBeInTheDocument()
+    for (const name of [/^Generate voice/, /^Validate audio/, /^Remove my audio validations/]) expect(onBar(name)).toBeNull()
+    expect(onBar(/^More$/)).toBeInTheDocument()
+
+    act(() => setViewport(1440))
+    await vi.waitFor(() => expect(onBar(/^More$/)).toBeNull())
+    for (const name of ALL) expect(onBar(name)).toBeInTheDocument()
+  })
+
+  it("Esc in the More menu closes the menu, not the selection", async () => {
+    viewport = 390
+    const clear = vi.spyOn(selectionModule, "clearSelection")
+    renderAudioBar()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "More" }))
+    await user.keyboard("{Escape}")
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    expect(clear).not.toHaveBeenCalled()
   })
 })

@@ -1327,6 +1327,35 @@ describe("one seat kept for the next line's take on a player, at the ceiling (se
   }
   const sounding = () => FakeAudio.instances.filter((a) => !a.paused && a.src !== "")
 
+  // The pass's own scene (6c): two earlier takes still ring when line 3 opens
+  // (b1's 6 s take; b2's pulled back over it), fourteen layers fill the other
+  // seats. The seat kept for b3 is taken by b2's ringing take, so a moment
+  // before b3 is due the oldest layer gives up its seat for it — as it would at
+  // b3's start (the line's own voice before an old layer) — and b3 is ready.
+  it("two earlier takes still ringing when line 3 opens (the pass's 6c): the oldest layer gives up its seat a moment ahead, so line 3 opens on time with nothing held", async () => {
+    FakeAudio.loadSec = 0.2
+    const cells = scene()
+    lengths.set("b1", 6)
+    ;(cells[0].attachments as Record<string, { durationMs: number }>)["audio-b1-1700000000-main.webm"].durationMs = 6000
+    cells[1] = bookLine("b2", 2, { player: true, pullBackMs: 3000 })
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    await run(4)
+    const states: string[] = []
+    for (let i = 0; i < 150; i++) {
+      await run(0.01)
+      states.push(getQueueState().kind)
+      expect(sounding().length).toBeLessThanOrEqual(16)
+    }
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(states).not.toContain("loading")
+    // Only the layer that gave up its seat stopped; none was held and started again.
+    for (let i = 2; i <= 13; i++) expect(FakeAudio.starts.filter((x) => x.line === `l${i}`)).toHaveLength(1)
+    // b1 and b2 still ring under b3, and b3 came in on its moment (5 s after b1).
+    expect(FakeAudio.instances.find((a) => a.line === "b1")!.paused).toBe(false)
+    expect(heardAt("b3")! - heardAt("b1")!).toBeLessThan(5 + 0.1)
+  })
+
   it("a player takes a fifth of a second to load: the next line's take is ready on its seat, so the line changes with nothing held and nothing late", async () => {
     FakeAudio.loadSec = 0.2
     const cells = scene()

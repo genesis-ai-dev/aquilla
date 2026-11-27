@@ -920,16 +920,30 @@ function oldestPlayer(): OverlayEntry | undefined {
  * a line that opens lets go of one that is not its own, `progCueTarget`.)
  */
 function makeRoomForLineTake(): void {
-  const full = () => playerCount() >= playerCeiling()
-  while (full()) {
-    const oldest =
-      overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
-      overlayPool.find((e) => !e.memory && e.layer)
-    if (!oldest) return
-    if (oldest.element && !oldest.element.paused) progLayersHeardOut.add(layerKey(oldest))
-    removeOverlayEntry(oldest)
-  }
+  while (playerCount() >= playerCeiling()) if (!pushOutOldestLayer()) return
 }
+
+/** The oldest layer on a player gives up its seat for a line's own take (the
+ *  first back when a seat frees, if it was being heard). False: none to give. */
+function pushOutOldestLayer(): boolean {
+  const oldest =
+    overlayPool.find((e) => !e.memory && e.layer && !isDefaultTrackSlot(e.slot)) ??
+    overlayPool.find((e) => !e.memory && e.layer)
+  if (!oldest) return false
+  if (oldest.element && !oldest.element.paused) progLayersHeardOut.add(layerKey(oldest))
+  removeOverlayEntry(oldest)
+  return true
+}
+
+/**
+ * AQU-2471 (second browser pass, 6c): how long before the next line's take is
+ * due its seat is taken from the oldest layer, when every seat is sounding
+ * (earlier lines' takes ringing on over it fill the seat kept for it). A
+ * player is made and loaded in that time even on a slow iPad (a fifth of a
+ * second measured on a computer); the layer stops at most this much sooner
+ * than it would have when the line opened.
+ */
+const SEAT_AHEAD_SEC = 1
 
 function disposeAllOverlays(): void {
   heardToEnd.clear() // AQU-2501: a jump, a stop, a file switch — heard afresh from here
@@ -7340,7 +7354,9 @@ function progReadyFits(ready: ProgReady, slot: ProgrammeSlot, target: { audioId:
  */
 function progPrepareNextTake(): void {
   if (timingMode !== "audioFirst" || state.kind !== "playing" || progGate) return
-  progPrepareTake(progNextTake())
+  const next = progNextTake()
+  const dueInSec = next ? (next.slot.startSec + (next.slot.targetLeadSec ?? 0) - progLiveSec()) / (progress.rate || 1) : null
+  progPrepareTake(next, 0, dueInSec)
 }
 
 /**
@@ -7368,7 +7384,7 @@ function progPrepareCuedTake(): void {
 }
 
 /** Make the player of this line's own take ready, `intoTake` into it, when it plays on a player. */
-function progPrepareTake(next: { slot: ProgrammeSlot; cell: CellData; target: TargetAudioRef } | null, intoTake = 0): void {
+function progPrepareTake(next: { slot: ProgrammeSlot; cell: CellData; target: TargetAudioRef } | null, intoTake = 0, dueInSec: number | null = null): void {
   const ctx = activeContext
   const win = next?.slot.targetWindow
   // (Stage 3 fix review, finding 1): one whose load failed is a failed read
@@ -7393,6 +7409,12 @@ function progPrepareTake(next: { slot: ProgrammeSlot; cell: CellData; target: Ta
   for (const key of [...dubStash.keys()]) {
     if (playerCount() < playerCeiling()) break
     disposeStashed(key)
+  }
+  // (6c): every seat sounding (takes ringing on over it hold the kept one), and
+  // its moment close: the oldest layer gives it its seat now, as it would when
+  // the line opened, so the line does not open on a player still loading.
+  if (dueInSec != null && dueInSec <= SEAT_AHEAD_SEC) {
+    while (playerCount() >= playerCeiling()) if (!pushOutOldestLayer()) break
   }
   if (playerCount() >= playerCeiling()) return
   const { slot, cell, target } = next

@@ -129,7 +129,8 @@ export interface EvenOutResult {
   /** Takes this run changed (written): the History step's count, and the
    *  toast's. `evened` also counts takes that already were at the target. */
   changed?: number
-  /** Of `held`, the ones this run changed. */
+  /** Of `held`, the ones this run changed that were too quiet to bring all the
+   *  way up (a take held only coming down is not counted). */
   heldChanged?: number
 }
 
@@ -314,10 +315,11 @@ async function evenOutMeasured(
   result.failed = written.failed
   result.stepId = written.stepId
   // Evidence 73A/B: what the toast counts — the takes this run changed (the
-  // History step's count), and the held ones among them.
+  // History step's count), and the ones among them too quiet to bring all the
+  // way up (question 129; a take held only coming down needs no note).
   const k = (t: TakeRef) => `${t.cellId}\u0000${t.audioId}`
   result.changed = written.landed.size
-  result.heldChanged = result.held.filter((h) => written.landed.has(k(h))).length
+  result.heldChanged = result.held.filter((h) => h.shortDb > 0 && written.landed.has(k(h))).length
   result.evened -= result.failed
   result.skipped = result.unmeasured + result.silent + result.gone
   return result

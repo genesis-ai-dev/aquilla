@@ -188,4 +188,13 @@ describe("Play all carrying on into the next chapter (carryPlayAllOn)", () => {
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
   })
+
+  // Dev's milestone split (merged into AQU-2503 Nov 27): split into milestones,
+  // Play all plays the page on screen and stops there.
+  it("split into milestones, a run of one milestone carries on into nothing", async () => {
+    expect(carryPlayAllOn({ ...book, oneMilestone: true }, { cells: RUTH.slice(0, 2), projectId: "p1", session }, { playing: true })).toBeNull()
+    await settle()
+    expect(getQueueState().kind).toBe("idle")
+    expect(FakeAudio.instances).toEqual([])
+  })
 })

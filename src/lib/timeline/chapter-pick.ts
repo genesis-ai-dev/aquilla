@@ -104,6 +104,8 @@ export interface OpenBook {
   fileId: string | null
   chapters: readonly TimelineChapter[]
   cells: readonly CellData[]
+  /** Split into milestones: a pick plays that milestone, and the run stops there. */
+  oneMilestone?: boolean
 }
 
 /**
@@ -123,7 +125,10 @@ export interface OpenBook {
  * file's timing stopped it, and left an error on the strip.
  */
 export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: RanOut): TimelineChapter | null {
-  if (!book || ctx.snapshot) return null
+  // Split into milestones plays the page on screen and stops. The arrows
+  // turn the page; starting the next milestone here would play lines the
+  // timeline is no longer drawing.
+  if (!book || ctx.snapshot || book.oneMilestone) return null
   const first = ctx.cells[0]
   if (!first || first.fileId !== book.fileId) return null
   const played = chapterOfCell(book.chapters, first.id)

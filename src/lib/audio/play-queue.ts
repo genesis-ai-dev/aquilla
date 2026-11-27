@@ -8,7 +8,7 @@ import { useMemo, useSyncExternalStore } from "react"
 import type { CellData } from "@/hooks/useCells"
 import { fetchCellAudio, fetchCellAudioRange, forgetTakeFailures, getCellAudioStreamUrl, parseFrontierAudioUrl, audioIdSeededWith, probeCellAudioPresent, WholeFileAnswer } from "./upload"
 import { activeTargetForCell, missingTakeKey, resolveTargetAudio, resolveTargetPieces, sourceClipAudioForCell, type TargetAudioRef } from "./track-audio"
-import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
+import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible, sourceHeard } from "@/lib/timeline/track-slots"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import { effectiveAttachmentDurationMs, targetChipGeom, targetDueSec } from "@/lib/timeline/lane-timing"
 import { playedProgramme, slotAtProgrammeSec, slotHasNothingToPlay, type BuildProgrammeOptions, type Programme, type ProgrammePiece, type ProgrammeSlot } from "@/lib/timeline/programme"
@@ -25,11 +25,12 @@ import { audioMimeForExt } from "./mime"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { claimActiveAudio, clearActiveAudioIf, getActiveAudio, type ActiveAudioController } from "./audio-coordinator"
 import { t } from "@/lib/i18n/standalone"
-import { clipLevelOf, isMixed, mixElement, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
+import { clipLevelOf, isMixed, joinedLevelsOf, mixElement, type ClipLevels, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
 import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryBytesFree, memoryFailedAt, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
+import { takeLevelsOf } from "./take-level"
 import { selectQueueForFile, selectQueueStateForFile, type QueueForFile, type QueueStateForFile } from "./queue-scope"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { isHandheldDevice } from "@/lib/platform"
@@ -398,6 +399,18 @@ export interface TrackAudibility {
    * only ever be there because someone switched it off.
    */
   bySlot?: Record<string, boolean>
+  /**
+   * AQU-2664 (board 74): the tracks played ALONE — "source", "target" (the
+   * default row) or an added track's slot. Empty or absent: nothing soloed,
+   * every track heard by its own mute. Personal, kept with the mutes.
+   */
+  solo?: string[]
+  /**
+   * Review M4: the audibility keys of the rows drawn now (the timeline says).
+   * Solo entries for anything else are ignored (track-slots `activeSolo`).
+   * Not persisted.
+   */
+  drawn?: string[]
 }
 
 let audibility: TrackAudibility = { source: true, target: true }
@@ -415,11 +428,13 @@ export function setQueueAudibility(next: TrackAudibility): void {
     source: Boolean(next.source),
     target: Boolean(next.target),
     ...(next.bySlot ? { bySlot: { ...next.bySlot } } : {}),
+    ...(next.solo && next.solo.length > 0 ? { solo: [...next.solo] } : {}),
+    ...(next.drawn ? { drawn: [...next.drawn] } : {}),
   }
   // AQU-2471 (review, Nov 9): through setPlayerMuted, which keeps a player
   // straight to the output muted while the main volume is 0 as well.
-  if (currentAudio) setPlayerMuted(currentAudio, !audibility.source)
-  if (progSpare) setPlayerMuted(progSpare.el, !audibility.source) // AQU-2501 (review 2, Nov 9)
+  if (currentAudio) setPlayerMuted(currentAudio, !sourceHeard(audibility))
+  if (progSpare) setPlayerMuted(progSpare.el, !sourceHeard(audibility)) // AQU-2501 (review 2, Nov 9)
   // PER ENTRY now, not one blanket flag. Adding `slot` to `OverlayEntry` is
   // what gave this sweep something to discriminate on — before it, every
   // overlay in the pool followed the single `target` boolean and there was no
@@ -527,6 +542,10 @@ interface OverlayEntry {
   stopAtClipSec: number | null
   /** AQU-1767: dubbing's timer aimed at `stopAtClipSec`, between timeupdate ticks. */
   endStopTimer?: ReturnType<typeof setTimeout> | null
+  /** AQU-2494 (review, Nov 9): a cut take played as ONE joined copy (following
+   *  the recordings): its pieces, so each is mixed at its own volume and fades
+   *  where it sits in the copy. Absent on every other entry. */
+  joinedPieces?: readonly { audioId: string; start: number; end: number; gapBeforeSec?: number }[]
   /**
    * AQU-2252: a LAYER — a take on an added track, sounding on its own while
    * the file follows its recordings — and the programme second it was fired
@@ -1071,12 +1090,35 @@ export function setQueueVolume(vol: number): void {
  * pause once the context runs (`mixIfAwake`, from its `onpause`).
  */
 function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url: string | null, slot?: string): void {
-  const att = cell && url
-    ? Object.values(cell.attachments ?? {}).find((a) => a.url === url && !a.isDeleted && a.role !== "source")
+  const found = cell && url
+    ? Object.entries(cell.attachments ?? {}).find(([, a]) => a.url === url && !a.isDeleted && a.role !== "source")
     : undefined
-  const level = clipLevelOf(att)
+  const att = found?.[1]
+  // AQU-2494 (review, Nov 9): every piece of a cut take shares its URL, so
+  // the take is levelled with all its pieces, each at its own volume and
+  // fades on the recording's clock (take-level.ts) — not by whichever piece
+  // is listed first.
+  const level = found ? takeLevelsOf(cell?.attachments, found[0], 0) : null
   if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), level, { unlessAsleep: true })) audio.volume = 1
+  // AQU-2494 (review, Nov 9): a stream (a take not on this device), or a
+  // context asleep: it carries its level on the player, as far as a player's
+  // volume goes (it cannot raise a take above as recorded).
   else playUnmixed(audio, level, progress.volume)
+}
+
+/**
+ * A pool take's level: its take's volume and fades, or — a cut take played as
+ * ONE joined copy (AQU-2494, review Nov 9) — each piece at its own, where it
+ * sits on the copy's clock. The same for a player and a clip from memory.
+ */
+function entryLevel(
+  entry: Pick<OverlayEntry, "cellId" | "audioId">,
+  pieces: readonly { audioId: string; start: number; end: number; gapBeforeSec?: number }[] | undefined,
+): ClipLevels | null {
+  const atts = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments
+  return pieces
+    ? joinedLevelsOf(pieces.map((p) => ({ ...p, att: atts?.[p.audioId] })))
+    : clipLevelOf(atts?.[entry.audioId])
 }
 
 /**
@@ -1981,7 +2023,7 @@ function progMakeSpare(src: string, cell: CellData, ctx: PlayContext): void {
   el.preload = "metadata"
   el.playbackRate = progress.rate
   el.volume = progress.volume
-  setPlayerMuted(el, !audibility.source)
+  setPlayerMuted(el, !sourceHeard(audibility))
   mixLineElement(el, cell, currentAttachmentUrl)
   progSpare = { el, cellId: null, clipSec: 0, outTimer: null }
   progWireSource(el, cell, ctx, { src, objectUrl: null, streaming: false, frontier: null, swapped: false })
@@ -3638,13 +3680,13 @@ function progOwnMemoryVoice(
   when: number | null,
   dueSec: number,
 ): boolean {
-  const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
   const win = programme?.byCellId.get(entry.cellId)?.targetWindow
   const voice = createMemoryVoice({
     sound,
     trackKey: entry.slot,
-    // The take's volume and fades, as its player would have them (mixLineElement).
-    level: clipLevelOf(att),
+    // The take's volume and fades, as its player would have them (mixLineElement);
+    // a split take's, piece by piece on its joined copy's clock.
+    level: entryLevel(entry, plan.joinPieces),
     atSec: atClipSec,
     stopAtSec: plan.stopAtClipSec,
     muted: !slotAudible(audibility, entry.slot),
@@ -4104,7 +4146,7 @@ async function progOpenSource(cell: CellData, atClipSec: number): Promise<"open"
   currentAttachmentUrl = src.url
   audio.playbackRate = progress.rate
   audio.volume = progress.volume
-  setPlayerMuted(audio, !audibility.source)
+  setPlayerMuted(audio, !sourceHeard(audibility))
   mixLineElement(audio, cell, currentAttachmentUrl)
   pendingStartSeconds = atClipSec
   progWireSource(audio, cell, ctx, resolved)
@@ -5405,6 +5447,8 @@ function executeFire(
     url: null,
     stopAtClipSec: plan.stopAtClipSec,
     ...(plan.layer ? { layer: { startSec: plan.layer.startSec } } : {}),
+    // AQU-2494: on a player, a split take is its joined copy, levelled piece by piece.
+    ...(plan.joinPieces ? { joinedPieces: plan.joinPieces } : {}),
   }
   if (sound) {
     const started = startFromMemory(entry, plan, sound, opts?.aheadOfSec ?? null)
@@ -6202,7 +6246,7 @@ function startFromMemory(
   const voice = createMemoryVoice({
     sound,
     trackKey: entry.slot,
-    level: clipLevelOf(att),
+    level: entryLevel(entry, plan.joinPieces),
     atSec: clipSec,
     stopAtSec: plan.stopAtClipSec,
     muted: !slotAudible(audibility, entry.slot),
@@ -7009,8 +7053,9 @@ function wireOverlayElement(
   // finishes that way: a player is never re-wired while it plays. The context
   // is asked to wake, and the next takes go through the mixer once it has.
   {
-    const att = activeContext?.cells.find((c) => c.id === entry.cellId)?.attachments?.[entry.audioId]
-    const level = clipLevelOf(att)
+    // AQU-2494 (review, Nov 9): a joined copy is levelled piece by piece on
+    // its own clock, not by its first piece's level on the recording's clock.
+    const level = entryLevel(entry, entry.joinedPieces)
     if (mixElement(audio, entry.slot, level, { unlessAsleep: true })) audio.volume = 1
     else playUnmixed(audio, level, progress.volume)
   }
@@ -7437,6 +7482,7 @@ function progCueTarget(
     element: null,
     url: null,
     stopAtClipSec: win.end,
+    ...(slot.targetPieces ? { joinedPieces: slot.targetPieces } : {}),
   }
   overlayPool.push(entry)
   const startAtClipSec = win.start + into
@@ -7712,7 +7758,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   openingSeek = null
   audio.playbackRate = progress.rate
   audio.volume = progress.volume
-  setPlayerMuted(audio, !audibility.source)
+  setPlayerMuted(audio, !sourceHeard(audibility))
   mixLineElement(audio, cell, currentAttachmentUrl)
   setProgress({ currentTime: pendingStartSeconds ?? currentTrim?.start ?? 0, duration: 0 })
 
@@ -8530,11 +8576,9 @@ export function placeInLines(
  * not move; it used to be made again, with the new level.)
  */
 function refreshMemoryLevels(): void {
-  const cells = activeContext?.cells ?? []
   for (const e of overlayPool) {
     if (!e.memory) continue
-    const att = cells.find((c) => c.id === e.cellId)?.attachments?.[e.audioId]
-    e.memory.voice.setLevel(clipLevelOf(att))
+    e.memory.voice.setLevel(entryLevel(e, e.memory.plan.joinPieces))
   }
 }
 

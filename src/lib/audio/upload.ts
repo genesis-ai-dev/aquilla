@@ -224,7 +224,8 @@ export interface FetchCellAudioArgs {
   audioId: string
   ext: string
   getSyncToken: SyncTokenForFile
-  /** AQU-2501 (review 2, Nov 9): lets the caller drop a download it no longer needs. */
+  /** AQU-2501 (review 2, Nov 9): lets the caller drop a download it no longer
+   *  needs. AQU-2664: stops the download (Cancel, a timeout). */
   signal?: AbortSignal
   /** AQU-2501 (stage 2): told as the bytes arrive — a download still arriving
    *  is not one that has stalled (the hold's patience counts the silence). */

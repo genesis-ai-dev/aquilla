@@ -19,6 +19,7 @@
 // and every element keeps `volume`, exactly as before.
 
 import { getOutputContext, peekOutputContext } from "./output-context"
+import { takeGainDb, type TakeGainFields } from "./take-gain"
 
 /** A take's level on its own clock: its volume, its fades, its kept part. */
 export interface ClipLevel {
@@ -44,17 +45,18 @@ export const FLAT_LEVEL: ClipLevel = { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, s
  */
 export const EDGE_FADE_SEC = 0.005
 
-/** A take's stored level (CodexCellAttachment fields), or null when it has none. */
-export function clipLevelOf(att: {
-  gainDb?: number | null
+/** A take's stored level (CodexCellAttachment fields), or null when it has none.
+ *  AQU-2664: its volume is the take's gain (take-gain.ts) — its own volume plus
+ *  its evening-out correction — the same number every export applies. */
+export function clipLevelOf(att: (TakeGainFields & {
   fadeInMs?: number | null
   fadeOutMs?: number | null
   trimStartMs?: number | null
   trimEndMs?: number | null
   durationMs?: number | null
-} | null | undefined): ClipLevel | null {
+}) | null | undefined): ClipLevel | null {
   if (!att) return null
-  const gainDb = att.gainDb ?? 0
+  const gainDb = takeGainDb(att)
   const fadeInSec = (att.fadeInMs ?? 0) / 1000
   const fadeOutSec = (att.fadeOutMs ?? 0) / 1000
   if (!gainDb && !fadeInSec && !fadeOutSec) return null
@@ -62,8 +64,42 @@ export function clipLevelOf(att: {
   return { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
 }
 
-/** The level at a moment of the clip: volume, then the fades inside the kept part. */
-export function levelAt(t: number, l: ClipLevel): number {
+/**
+ * AQU-2494 (review, Nov 9): a clip made of several takes' kept parts back to
+ * back — a cut take joined into one copy for playback following the
+ * recordings. One level per part, in order, each on the COPY's clock (where
+ * that part starts and ends in it). A single take is still one ClipLevel.
+ */
+export type ClipLevels = ClipLevel | readonly ClipLevel[]
+
+const isParts = (l: ClipLevels): l is readonly ClipLevel[] => Array.isArray(l)
+
+/**
+ * The levels of a joined copy from its pieces: each piece's window on the
+ * recording's clock, the silence left before it, and its take's stored level.
+ * Null when every piece plays as recorded.
+ */
+export function joinedLevelsOf(
+  pieces: readonly { start: number; end: number; gapBeforeSec?: number; att: Parameters<typeof clipLevelOf>[0] }[],
+): readonly ClipLevel[] | null {
+  let at = 0
+  let any = false
+  const out = pieces.map((p) => {
+    at += p.gapBeforeSec != null && p.gapBeforeSec > 0 ? p.gapBeforeSec : 0
+    const own = clipLevelOf(p.att)
+    if (own) any = true
+    const level: ClipLevel = { ...(own ?? FLAT_LEVEL), startSec: at, endSec: at + (p.end - p.start) }
+    at = level.endSec as number
+    return level
+  })
+  return any ? out : null
+}
+
+/** The level at a moment of the clip: volume, then the fades inside the kept
+ *  part. For a joined copy, the level of the part that moment falls in. */
+export function levelAt(t: number, levels: ClipLevels): number {
+  const l = isParts(levels) ? (levels.find((s) => s.endSec != null && t < s.endSec) ?? levels[levels.length - 1]) : levels
+  if (!l) return 1
   let g = Math.pow(10, (l.gainDb || 0) / 20)
   if (l.fadeInSec > 0 && t < l.startSec + l.fadeInSec) g *= Math.max(0, Math.min(1, (t - l.startSec) / l.fadeInSec))
   if (l.fadeOutSec > 0 && l.endSec != null && t > l.endSec - l.fadeOutSec) g *= Math.max(0, Math.min(1, (l.endSec - t) / l.fadeOutSec))
@@ -82,7 +118,7 @@ interface Graph {
 interface Route {
   source: MediaElementAudioSourceNode
   clip: GainNode
-  level: ClipLevel | null
+  level: ClipLevels | null
 }
 
 /**
@@ -196,7 +232,7 @@ const trackDb = new Map<string, number>()
 const routes = new WeakMap<HTMLMediaElement, Route>()
 /** AQU-2471 (review, Nov 9): players sent straight to the output only because
  *  the context was asleep when they were wired, and where they would go. */
-const routeLater = new WeakMap<HTMLMediaElement, { trackKey: string; level: ClipLevel | null }>()
+const routeLater = new WeakMap<HTMLMediaElement, { trackKey: string; level: ClipLevels | null }>()
 
 function ensureGraph(): Graph | null {
   const ctx = getOutputContext()
@@ -275,7 +311,7 @@ export function isMixed(el: HTMLMediaElement | null | undefined): boolean {
 export function scheduleClipLevel(
   p: AudioParam,
   at: { now: number; pos: number; rate: number; paused: boolean; muted: boolean },
-  l: ClipLevel | null,
+  l: ClipLevels | null,
 ): void {
   const { now, pos } = at
   p.cancelScheduledValues(now)
@@ -290,10 +326,18 @@ export function scheduleClipLevel(
   const rate = at.rate || 1
   p.setValueAtTime(levelAt(pos, l), now)
   if (at.paused) return
-  const keys = [l.startSec, l.startSec + l.fadeInSec, ...(l.endSec != null ? [l.endSec - l.fadeOutSec, l.endSec] : [])]
-    .filter((k) => k > pos)
-    .sort((a, b) => a - b)
-  for (const k of keys) p.linearRampToValueAtTime(levelAt(k, l), now + (k - pos) / rate)
+  // AQU-2494 (review, Nov 9): part by part for a joined copy. A later part
+  // starts at its own level — a step where it begins, never a ramp across
+  // from the part before it.
+  const parts = isParts(l) ? l : [l]
+  for (const s of parts) {
+    if (s.endSec != null && s.endSec <= pos) continue
+    if (parts.length > 1 && s.startSec > pos) p.setValueAtTime(levelAt(s.startSec, s), now + (s.startSec - pos) / rate)
+    const keys = [s.startSec, s.startSec + s.fadeInSec, ...(s.endSec != null ? [s.endSec - s.fadeOutSec, s.endSec] : [])]
+      .filter((k) => k > pos)
+      .sort((a, b) => a - b)
+    for (const k of keys) p.linearRampToValueAtTime(levelAt(k, s), now + (k - pos) / rate)
+  }
 }
 
 /** The schedule for an element's take gain from where it is now. */
@@ -324,7 +368,7 @@ function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
 export function mixElement(
   el: HTMLMediaElement,
   trackKey: string,
-  level: ClipLevel | null,
+  level: ClipLevels | null,
   opts?: { unlessAsleep?: boolean },
 ): boolean {
   const existing = routes.get(el)
@@ -459,43 +503,53 @@ export function mixerWakeWait(src: string): Promise<void> | null {
 // iPhone and iPad ignore it. Never used for an element in the mixer.
 
 interface Unmixed {
-  level: ClipLevel
+  level: ClipLevels
   main: number
   /** Steps the volume along a fade, while it is inside one. */
   timer: ReturnType<typeof setInterval> | null
-  /** Wakes it just before the next fade (review, Nov 9). */
+  /** Wakes it just before the next fade. */
   wake: ReturnType<typeof setTimeout> | null
 }
 const unmixed = new WeakMap<HTMLMediaElement, Unmixed>()
 /**
- * How often an unmixed element's volume is stepped while it is inside a fade.
- * AQU-2471 (review, Nov 9): it was 40 ms, all the way through the take: a
- * 20 ms de-click fade-in then sat at 0 for its first 40 ms — the first
- * consonant gone — and jumped to full in one go. Every 10 ms inside a fade,
- * and not at all outside one: a 100 ms fade moves in tenths, and a 20 ms one
- * in halves, the finest a player's own volume can follow (through the mixer
- * a fade is exact to the sample).
+ * How often an unmixed element's volume is stepped while it is inside a fade:
+ * every 10 ms inside a fade, and not at all outside one. A 100 ms fade moves
+ * in tenths and a 20 ms one in halves, the finest a player's own volume can
+ * follow without a click (through the mixer a fade is exact to the sample).
  */
 const UNMIXED_FADE_STEP_MS = 10
 const UNMIXED_FADE_STEP_SEC = UNMIXED_FADE_STEP_MS / 1000
 
+const partsOf = (l: ClipLevels): readonly ClipLevel[] => (isParts(l) ? l : [l])
+
 function unmixedVolumeNow(el: HTMLMediaElement, u: Unmixed): number {
+  // Never above 1: a player can turn its take down, not raise it.
   return Math.max(0, Math.min(1, u.main * Math.min(1, levelAt(el.currentTime, u.level))))
 }
 
 /** Inside a fade at clip second `pos` — or one step short of one, so the
- *  first step lands on the fade's start. */
-function inFade(pos: number, l: ClipLevel): boolean {
-  if (l.fadeInSec > 0 && pos >= l.startSec - UNMIXED_FADE_STEP_SEC && pos < l.startSec + l.fadeInSec) return true
-  if (l.fadeOutSec > 0 && l.endSec != null && pos >= l.endSec - l.fadeOutSec - UNMIXED_FADE_STEP_SEC && pos < l.endSec) return true
-  return false
+ *  first step lands on the fade's start. A later piece of a joined copy
+ *  starts at its own level: the moment it begins is stepped over like a fade. */
+function inFade(pos: number, levels: ClipLevels): boolean {
+  const parts = partsOf(levels)
+  return parts.some((l) =>
+    (l.fadeInSec > 0 && pos >= l.startSec - UNMIXED_FADE_STEP_SEC && pos < l.startSec + l.fadeInSec) ||
+    (l.fadeOutSec > 0 && l.endSec != null && pos >= l.endSec - l.fadeOutSec - UNMIXED_FADE_STEP_SEC && pos < l.endSec) ||
+    (parts.length > 1 && pos >= l.startSec - UNMIXED_FADE_STEP_SEC && pos < l.startSec + UNMIXED_FADE_STEP_SEC))
 }
 
-/** Where the next fade begins after clip second `pos`; null when none is ahead. */
-function nextFadeSec(pos: number, l: ClipLevel): number | null {
-  if (l.fadeInSec > 0 && pos < l.startSec) return l.startSec
-  if (l.fadeOutSec > 0 && l.endSec != null && pos < l.endSec - l.fadeOutSec) return l.endSec - l.fadeOutSec
-  return null
+/** Where the next fade (or the next piece) begins after clip second `pos`; null when none is ahead. */
+function nextFadeSec(pos: number, levels: ClipLevels): number | null {
+  const parts = partsOf(levels)
+  let next: number | null = null
+  for (const l of parts) {
+    const ahead = [
+      l.fadeInSec > 0 || parts.length > 1 ? l.startSec : null,
+      l.fadeOutSec > 0 && l.endSec != null ? l.endSec - l.fadeOutSec : null,
+    ]
+    for (const k of ahead) if (k != null && k > pos && (next == null || k < next)) next = k
+  }
+  return next
 }
 
 function stopStepping(u: Unmixed): void {
@@ -515,7 +569,7 @@ function stopStepping(u: Unmixed): void {
  * starts, so its first sample is at the fade's own starting level; it is then
  * stepped every UNMIXED_FADE_STEP_MS inside a fade and left alone between them.
  */
-export function playUnmixed(el: HTMLMediaElement, level: ClipLevel | null, mainVolume: number): void {
+export function playUnmixed(el: HTMLMediaElement, level: ClipLevels | null, mainVolume: number): void {
   if (routes.has(el)) return
   const main = Math.max(0, Math.min(1, mainVolume))
   directMain.set(el, main)
@@ -631,14 +685,15 @@ export function setPlayerVolume(el: HTMLMediaElement, mainVolume: number): void 
 // turned down) cannot be honoured by a direct player on iOS: there it plays at
 // full level until it goes through the mixer.
 
-/** Each queue player's own track mute (mute, solo), as the queue last set it. */
+/** Each registered player's own track mute (mute, solo), as its owner last set
+ *  it (AQU-2494: players outside the queue register too). */
 const trackMuted = new WeakMap<HTMLMediaElement, boolean>()
 /** The main volume a player straight to the output was last given. */
 const directMain = new WeakMap<HTMLMediaElement, number>()
 
 function applyMuted(el: HTMLMediaElement): void {
   const track = trackMuted.get(el)
-  // Not a queue player (the Station's, a chip's): its mute is its owner's.
+  // Not a registered player: its mute is its owner's.
   if (track == null) return
   el.muted = track || (!routes.has(el) && (directMain.get(el) ?? masterVolume) <= 0)
 }
@@ -654,6 +709,23 @@ export function setPlayerMuted(el: HTMLMediaElement, muted: boolean): void {
 export function setMixerVolume(v: number): void {
   masterVolume = Math.max(0, Math.min(1, v))
   if (graph) graph.master.gain.setValueAtTime(masterVolume, graph.ctx.currentTime)
+  for (const l of [...volumeListeners]) l(masterVolume)
+}
+
+/** AQU-2494 (review, Nov 9): the main volume as the playback bar last set it,
+ *  for a player outside the queue that goes straight to the output. */
+export function mixerVolume(): number {
+  return masterVolume
+}
+
+const volumeListeners = new Set<(v: number) => void>()
+
+/** AQU-2494 (review, Nov 9): the main volume changed — a player outside the
+ *  queue that goes straight to the output follows it (the queue sets its own
+ *  players in setQueueVolume). Returns the unsubscribe. */
+export function onMixerVolume(listener: (v: number) => void): () => void {
+  volumeListeners.add(listener)
+  return () => { volumeListeners.delete(listener) }
 }
 
 /** A track's own volume in dB (the audio-levels plan's track fader). */
@@ -661,6 +733,11 @@ export function setTrackGainDb(trackKey: string, db: number): void {
   trackDb.set(trackKey, db)
   const n = graph?.tracks.get(trackKey)
   if (n && graph) n.gain.setValueAtTime(Math.pow(10, db / 20), graph.ctx.currentTime)
+}
+
+/** A track's volume as the mixer holds it, dB (0 when never set). */
+export function trackGainDbOf(trackKey: string): number {
+  return trackDb.get(trackKey) ?? 0
 }
 
 /** Where a one-off player (the chip's play button) connects: the main volume

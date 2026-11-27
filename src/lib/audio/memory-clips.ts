@@ -46,7 +46,7 @@
 import { isHandheldDevice } from "@/lib/platform"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
-import { EDGE_FADE_SEC, mixerInput, scheduleClipLevel, type ClipLevel } from "./mixer"
+import { EDGE_FADE_SEC, mixerInput, scheduleClipLevel, type ClipLevels } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { mp3Windows, pcm16Bytes, pcm16Window, toPcm16, WAV_HEAD_BYTES, wavWindows, type Pcm16, type WindowCutter } from "./memory-windows"
 
@@ -837,7 +837,7 @@ export interface MemoryVoice {
   setMuted(muted: boolean): void
   /** AQU-2501 (stage 3 fix review, finding 6): its take's volume and fades
    *  changed: heard from now, this time through. */
-  setLevel(level: ClipLevel | null): void
+  setLevel(level: ClipLevels | null): void
   onended: (() => void) | null
   /**
    * AQU-2501 (stage 2): what it plays next has not come by its moment (a
@@ -865,7 +865,7 @@ export interface MemoryVoice {
 export function createMemoryVoice(opts: {
   sound: MemorySound
   trackKey: string
-  level: ClipLevel | null
+  level: ClipLevels | null
   atSec: number
   /** Its trim end on its clip's clock; null = its last sample. */
   stopAtSec: number | null

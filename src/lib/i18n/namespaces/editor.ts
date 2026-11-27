@@ -102,8 +102,8 @@ export const editor = defineNamespace({
     ),
     "editor.completion.failedPartial": plural(
       {
-        one: "{failed} of {total} cell failed — {done} completed.",
-        other: "{failed} of {total} cells failed — {done} completed.",
+        one: "{failed} of {total} cell failed — {done} drafted.",
+        other: "{failed} of {total} cells failed — {done} drafted.",
       },
       "total",
     ),
@@ -181,7 +181,7 @@ export const editor = defineNamespace({
     "editor.panel.resizeRule": "Resize rule panel",
     "editor.panel.resizeCheck": "Resize file check panel",
     "editor.panel.resizeTranslationNotes": "Resize translation notes panel",
-    "editor.panel.resizeParallelBibles": "Resize parallel bibles panel",
+    "editor.panel.resizeParallelBibles": "Resize parallel Bibles panel",
     "editor.panel.resizeVerseResources": "Resize verse resources panel",
     "editor.translationNotes.loadFailed": "Failed to load translation notes",
     "editor.bookHealth.scoreSuffix": " · health {score}",
@@ -222,11 +222,11 @@ export const editor = defineNamespace({
     // — Waveform strip under a translated cell ——————————————————————
     "editor.waveform.scrubber": "Audio scrubber",
     "editor.waveform.seekTooltip": "Click to seek",
-    "editor.waveform.loading": "Loading waveform...",
+    "editor.waveform.loading": "Loading waveform…",
     "editor.waveform.needsLoadTooltip":
       "Click to download and decode this clip's waveform",
     "editor.waveform.load": "Load waveform",
-    "editor.waveform.decodeErrorTooltip": "Couldn't decode the waveform; click retry",
+    "editor.waveform.decodeErrorTooltip": "Couldn't decode the waveform; click to retry",
     "editor.waveform.retryTooltip": "Couldn't load this clip's waveform; click to retry",
     "editor.waveform.retry": "Retry waveform",
     "editor.waveform.trimStart": "Start of the kept audio",
@@ -256,7 +256,7 @@ export const editor = defineNamespace({
     "editor.attachments.removeFailed": "Couldn't remove this attachment.",
     "editor.attachments.previewAlt": "Attachment preview: {name}",
     "editor.attachments.openInDrawer": "Show in the attachments panel",
-    "editor.attachments.cellGroupUnlabelled": "Unlabelled cell",
+    "editor.attachments.cellGroupUnlabelled": "Unlabeled cell",
 
     // — Empty / loading / error states where the table would be ——————
     "editor.file.loadErrorTitleNamed": "Couldn't load {fileName}",
@@ -383,19 +383,19 @@ export const editor = defineNamespace({
     "editor.footnotes.trayHint": "Updates as the editor scrolls",
     "editor.footnotes.closeTray": "Close footnotes tray",
     "editor.footnotes.trayEmpty": "No footnotes in the visible rows.",
-    "editor.footnotes.docxReadOnly": "read-only · DOCX round-trip not yet safe",
+    "editor.footnotes.docxReadOnly": "read-only · can't export edits to DOCX yet",
     "editor.footnotes.addTarget": "Add target footnote",
     "editor.footnotes.noTarget": "No target footnote",
     "editor.footnotes.noSource": "No source footnote",
     "editor.footnotes.emptyNote": "Empty footnote",
     "editor.footnotes.emptyTarget": "Empty target footnote",
     "editor.footnotes.targetRole": "Target footnote",
-    "editor.footnotes.editPlaceholder": "Translate footnote...",
+    "editor.footnotes.editPlaceholder": "Translate footnote…",
     "editor.footnotes.editLabel": "Edit footnote",
     "editor.footnotes.editMarker": "Edit footnote {label}",
     "editor.footnotes.clickToEdit": "Click to edit footnote",
     "editor.footnotes.translationLabel": "Footnote translation",
-    "editor.footnotes.addTranslation": "Add translation...",
+    "editor.footnotes.addTranslation": "Add translation…",
     "editor.footnotes.deleteConfirm": "I'm sure",
     "editor.footnotes.saveConflict":
       "Couldn't save — this footnote changed while you were editing. Copy your " +
@@ -413,7 +413,7 @@ export const editor = defineNamespace({
     "editor.footnote.markerLetteredDesc":
       "Use letter markers for a separate note sequence.",
     "editor.footnote.textLabel": "Footnote text",
-    "editor.footnote.textPlaceholder": "Selected text: footnote text...",
+    "editor.footnote.textPlaceholder": "Selected text: footnote text…",
     "editor.footnote.attachedTo": "Attached to {ref}.",
     "editor.footnote.textHint":
       "Include the selected word or phrase before a colon when it helps clarify " +
@@ -600,8 +600,8 @@ export const editor = defineNamespace({
     "editor.view.dirMixed": "mixed",
 
     // — Parallel-bibles reference sidebar ————————————————————————————
-    "editor.bibles.show": "Show parallel bibles",
-    "editor.bibles.hide": "Hide parallel bibles",
+    "editor.bibles.show": "Show parallel Bibles",
+    "editor.bibles.hide": "Hide parallel Bibles",
     "editor.bibles.edgeTab": "Bibles",
     "editor.bibles.title": "Parallel Bibles",
     "editor.bibles.noReferences": "No Bible references",
@@ -609,9 +609,9 @@ export const editor = defineNamespace({
       "The current cells have no Bible references with chapter and verse numbers. " +
       "Parallel Bibles needs these references to show matching text.",
     "editor.bibles.scrollHint":
-      "Scroll the editor to a verse to see it in other bible versions.",
+      "Scroll the editor to a verse to see it in other Bible versions.",
     "editor.bibles.noVersions":
-      "No versions added yet. Add a bible version to read alongside your text.",
+      "No versions added yet. Add a Bible version to read alongside your text.",
     "editor.bibles.removeVersion": "Remove {version}",
     "editor.bibles.scrollToVerse": "Scroll to a verse to see its text.",
     "editor.bibles.noTextForRef": "No text for {ref} in this version.",
@@ -740,8 +740,7 @@ export const editor = defineNamespace({
     "editor.history.draftKept": "{pct} of AI draft kept",
     "editor.history.draftKeptAsIs": "AI draft kept as-is",
     "editor.history.draftKeptTooltip":
-      "How much of the AI draft above survived this revision, measured character " +
-      "by character. 100% means the draft was approved unchanged.",
+      "How much of the AI draft above survived this revision, measured character by character. 100% means the draft was validated unchanged.",
     "editor.history.aiTrace.show": "Show prompt",
     "editor.history.aiTrace.hide": "Hide prompt",
     "editor.history.aiTrace.output": "Model output",
@@ -751,8 +750,7 @@ export const editor = defineNamespace({
     "editor.history.aiTrace.loadFailed": "Couldn't load the prompt. Open it again to retry.",
     "editor.history.staleBadge": "stale branch",
     "editor.history.staleTooltip":
-      "This edit lost the first-child-of-parent race for its slot. It was logged " +
-      "but never applied to the cell's current value.",
+      "Another edit arrived at the same time and took effect first. This edit was recorded in history, not applied as the cell's current value.",
     "editor.history.syncing": "syncing",
     "editor.history.syncFailed": "sync failed",
     "editor.history.syncFailedTooltip":
@@ -796,10 +794,10 @@ export const editor = defineNamespace({
     "editor.selection.translateNotConfigured":
       "Translation isn't configured for this project",
     "editor.selection.translateNoPermission":
-      "You need contributor role to draft translations",
+      "You need the contributor role to draft translations",
     "editor.selection.allTranslated": "All selected cells already have translations",
     "editor.selection.validate": "Validate",
-    "editor.selection.validateText": "Validate text",
+    "editor.selection.validateText": "Validate text cells",
     "editor.selection.validatePartial": plural({
       one: "Validate {count} of {total} selected cells",
       other: "Validate {count} of {total} selected cells",
@@ -847,9 +845,15 @@ export const editor = defineNamespace({
     "editor.selection.noValidations": "No cells have your validation",
     "editor.selection.harmonize": "Harmonize…",
     "editor.selection.harmonizeNeedLead":
-      "You need project lead role to run a harmonization sweep",
+      "You need the project lead role to run a harmonization sweep",
     "editor.selection.clearTooltip": "Clear selection (Esc)",
     "editor.selection.clear": "Clear selection",
+    "editor.selection.copySource": "Copy source",
+    "editor.selection.copyTarget": "Copy target",
+    "editor.selection.copiedSource": "Source copied",
+    "editor.selection.copiedTarget": "Target copied",
+    "editor.selection.copyEmpty": "Nothing to copy",
+    "editor.selection.copyFailed": "Couldn't copy to the clipboard",
     "editor.selection.validatedToast": plural({
       one: "Validated {count} cell",
       other: "Validated {count} cells",
@@ -859,12 +863,12 @@ export const editor = defineNamespace({
       other: "Validated {count} cells ({already} already validated)",
     }),
     "editor.selection.unvalidatedToast": plural({
-      one: "Removed validations from {count} cell",
-      other: "Removed validations from {count} cells",
+      one: "Removed your validation from {count} cell",
+      other: "Removed your validation from {count} cells",
     }),
 
     // -- AQU-1503: batch text validation, shared by the selection toolbar's
-    // "Validate text" button and the "Batch validate text…" workspace action.
+    // "Validate text cells" button and the "Batch validate text…" workspace action.
     // Every one of these exists because that surface used to say NOTHING: it
     // bailed on four branches with a bare `return`, so a confirmed dialog that
     // found nothing eligible was an entirely dead click. --
@@ -885,17 +889,52 @@ export const editor = defineNamespace({
       other: "{count} you left unchecked",
     }),
     "editor.batchFile.validateTitle": "Batch validate this file",
+    "editor.batchFile.validateCountTitle": plural({
+      one: "Validate {count} cell?",
+      other: "Validate {count} cells?",
+    }),
     "editor.batchFile.draftTitle": "Draft this file",
     "editor.batchFile.legend": "What this run includes",
     "editor.batchFile.ready": plural({
-      one: "{count} cell ready for your check",
-      other: "{count} cells ready for your check",
+      one: "{count} unvalidated cell",
+      other: "{count} unvalidated cells",
     }),
-    "editor.batchFile.readyHelp":
-      "Committed text you have not signed off, including lines someone else already checked.",
+    "editor.batchFile.readyHelp": "Signs off translated cells you have not validated yet.",
+    "editor.batchFile.includeUnvalidated": "Include unvalidated cells",
+    "editor.batchFile.includeUnvalidatedHelp": plural({
+      one: "{count} cell you have not validated.",
+      other: "{count} cells you have not validated.",
+    }),
+    "editor.batchFile.includeUnsigned": "Include cells nobody has validated",
+    "editor.batchFile.includeUnsignedHelp": plural({
+      one: "{count} cell nobody has validated.",
+      other: "{count} cells nobody has validated.",
+    }),
+    "editor.batchFile.includeSignedByOthers": "Include cells someone else has validated",
+    "editor.batchFile.includeSignedByOthersHelp": plural({
+      one: "{count} cell someone else has validated.",
+      other: "{count} cells someone else has validated.",
+    }),
+    "editor.batchFile.includeStillShort": "Include cells that still need a signature",
+    "editor.batchFile.includeStillShortHelp": plural({
+      one: "{count} cell that still needs a signature.",
+      other: "{count} cells that still need a signature.",
+    }),
+    "editor.batchFile.includeEnough": "Include cells that already have enough signatures",
+    "editor.batchFile.includeEnoughHelp": plural({
+      one: "{count} cell that already has enough signatures.",
+      other: "{count} cells that already have enough signatures.",
+    }),
+    "editor.batchFile.includeUnresolved": "Include cells with unresolved checks",
+    "editor.batchFile.includeUnresolvedHelp":
+      "These cells are flagged based on your project checks and rules.",
+    "editor.batchFile.unresolvedList": plural({
+      one: "Show {count} flagged cell",
+      other: "Show {count} flagged cells",
+    }),
     "editor.batchFile.aiDrafts": plural({
-      one: "{count} AI draft nobody has checked",
-      other: "{count} AI drafts nobody has checked",
+      one: "{count} unvalidated AI draft",
+      other: "{count} unvalidated AI drafts",
     }),
     "editor.batchFile.aiDraftsHelp":
       "Leave this off to review each one yourself. Turn it on to sign them off together, under your name.",
@@ -926,6 +965,8 @@ export const editor = defineNamespace({
       one: "{count} hidden cell stays parked.",
       other: "{count} hidden cells stay parked.",
     }),
+    "editor.batchFile.chapterLabel": "Chapter",
+    "editor.batchFile.wholeBook": "Whole book",
     "editor.batchFile.scopeLegend": "How many",
     "editor.batchFile.scopeNext": plural({
       one: "Next {count}",
@@ -940,7 +981,46 @@ export const editor = defineNamespace({
       other: "This drafts {count} cells. Every draft still needs a person to review it.",
     }),
     "editor.batchFile.nothingToDraft": "Nothing in this file can be drafted with these choices.",
+    "editor.batchFile.nothingInChapterNamed": "Nothing to validate in {chapter}",
+    "editor.batchFile.nothingInFile": "Nothing to validate in this file",
+    "editor.batchFile.allAlreadyValidated": plural({
+      one: "The {count} cell here is already validated.",
+      other: "All {count} cells here are already validated.",
+    }),
     "editor.batchFile.confirmDraft": "Draft",
+    "editor.batchBooks.section": "Books",
+    "editor.batchBooks.validateTitle": "Validate books",
+    "editor.batchBooks.draftTitle": "Draft books",
+    "editor.batchBooks.description":
+      "Each book you check is included in full. To limit one book to a chapter, open that book and use its file menu.",
+    "editor.batchBooks.validateDescription":
+      "Each book you check is included in full. Each sign-off is in your name, and a cell you have already validated is left as it is. To limit one book to a chapter, open that book and use its file menu.",
+    "editor.batchBooks.aiDrafts": "Include AI drafts",
+    "editor.batchBooks.unsignedHelp": "Signs off cells nobody has validated.",
+    "editor.batchBooks.signedByOthersHelp": "Signs off cells someone else has validated.",
+    "editor.batchBooks.stillShortHelp": "Signs off cells that still need a signature.",
+    "editor.batchBooks.enoughHelp": "Signs off cells that already have enough signatures.",
+    "editor.batchBooks.aiDraftsHelp":
+      "Signs off AI drafts that have not been edited or validated yet.",
+    "editor.batchBooks.flaggedHelp":
+      "Signs off cells flagged by your project checks and rules.",
+    "editor.batchBooks.empty": "Include empty cells",
+    "editor.batchBooks.refresh": "Include untouched AI drafts",
+    "editor.batchBooks.refreshHelp":
+      "Replaces unedited AI drafts. Cells a person translated are left alone.",
+    "editor.batchBooks.confirmValidate": "Validate books",
+    "editor.batchBooks.confirmDraft": "Draft books",
+    "editor.batchBooks.menuValidate": "Validate books…",
+    "editor.batchBooks.menuDraft": "Draft books…",
+    "editor.batchBooks.reading": "Reading {name}…",
+    "editor.batch.waitingForSync": "Waiting for sync to complete.",
+    "editor.batch.syncTimedOutValidate": "Batch validation did not start. Sync did not finish.",
+    "editor.batch.syncTimedOutDraft": "Batch draft did not start. Sync did not finish.",
+    "editor.batchBooks.loadFailed": "Could not read {name}. Nothing was changed.",
+    "editor.batchBooks.historyName": plural({
+      one: "{count} book",
+      other: "{count} books",
+    }),
     "editor.batchValidate.skip.alreadyMine": plural({
       one: "{count} you had already validated",
       other: "{count} you had already validated",
@@ -970,6 +1050,11 @@ export const editor = defineNamespace({
     // AQU-2507: one action validates the whole file, so the run says where it
     // has got to rather than stopping at a chunk boundary.
     "editor.batchValidate.progress": "Validating… {done} of {total} cells signed off.",
+    "editor.batchValidate.audioProgress": "Validating… {done} of {total} recordings signed off.",
+    "editor.batchValidate.audioDone": plural({
+      one: "{count} recording signed off.",
+      other: "{count} recordings signed off.",
+    }),
     "editor.batchValidate.nothingEligibleTitle": "Nothing was validated",
     "editor.batchValidate.nothingEligibleNoReason":
       "None of these cells is eligible for bulk validation.",
@@ -994,7 +1079,7 @@ export const editor = defineNamespace({
     "editor.timeline.title": "Timeline",
     "editor.timeline.followPlayhead": "Follow playhead",
     "editor.timeline.changeVideo": "Change film",
-    "editor.timeline.coreVideoPrompt": "Core video URL (leave blank to clear)",
+    "editor.timeline.coreVideoPrompt": "Film URL (leave blank to clear)",
     "editor.timeline.zoomIn": "Zoom in",
     "editor.timeline.zoomOut": "Zoom out",
     "editor.timeline.laneSubtitle": "Subtitles",
@@ -1162,6 +1247,12 @@ export const editor = defineNamespace({
     "editor.timeline.bladeToggleAria": "Blade: cut a take where you click",
     "editor.timeline.bladeOnTooltip": "Blade on: click a take to cut it there (B)",
     "editor.timeline.bladeOffTooltip": "Blade (B): click to cut · S splits at the playhead",
+    "editor.timeline.cueBladeOn": "Blade on — click a take to cut it",
+    "editor.timeline.cueBladeOffKeys": "B or Esc",
+    "editor.timeline.cueBladeOff": "Blade off",
+    "editor.timeline.cueBladeTurnOff": "Turn the Blade off",
+    "editor.timeline.cueSplit": "Take split at the playhead",
+    "editor.timeline.cueUndoHint": "{keys} to undo",
     // AQU-1767 (Sam, 2026-10-14): a take's right-click menu.
     "editor.timeline.takeMenuSplit": "Split here",
     "editor.timeline.takeMenuReRecord": "Re-record this line",
@@ -1247,8 +1338,8 @@ export const editor = defineNamespace({
     "editor.history.stepAddFolder": "Make folder",
     "editor.history.stepRenameTrack": "Rename track",
     "editor.history.stepTrackColour": plural({
-      one: "Change {count} track colour",
-      other: "Change {count} track colours",
+      one: "Change {count} track color",
+      other: "Change {count} track colors",
     }),
     "editor.history.stepMoveTrack": plural({
       one: "Move {count} track",
@@ -1267,7 +1358,7 @@ export const editor = defineNamespace({
       one: "Change {count} project setting",
       other: "Change {count} project settings",
     }),
-    "editor.history.skippedUnavailable": "Skipped “{step}”: it can't be undone any more",
+    "editor.history.skippedUnavailable": "Skipped “{step}”: it can't be undone anymore",
     "editor.history.blockedElsewhere": "Open “{file}” to undo “{step}”",
     "editor.history.blockedElsewhereNoName": "Open the file it was made in to undo “{step}”",
     "editor.history.undonePartly": plural({
@@ -1292,7 +1383,7 @@ export const editor = defineNamespace({
     "editor.history.undoToHere": "Undo to here",
     "editor.history.reasonChanged": "Someone changed it afterwards, so it was left as they made it.",
     "editor.history.reasonGone": "What it changed no longer exists.",
-    "editor.history.reasonUnavailable": "This step can't be undone any more.",
+    "editor.history.reasonUnavailable": "This step can't be undone anymore.",
     "editor.history.reasonFailed": "It couldn't be saved. Try again.",
     // Decision 11 (2026-10-20): one history per person and project, on every device.
     "editor.history.reasonApproved": "{name} approved it afterwards, so it was left as it is.",
@@ -1316,6 +1407,86 @@ export const editor = defineNamespace({
     "editor.history.stepStationVersion": "Save a new version",
     "editor.history.stepStationSaveOver": "Save over a take",
     "editor.history.stepTakeLevel": "Change volume or fades",
+    "editor.history.stepEvenOut": plural({
+      one: "Even out loudness · {count} take",
+      other: "Even out loudness · {count} takes",
+    }),
+    "editor.history.stepClearEvenOut": plural({
+      one: "Clear even out · {count} take",
+      other: "Clear even out · {count} takes",
+    }),
+    "editor.history.stepTrackVolume": "Change track volume",
+    // — AQU-2664: the track header's M | S, fader and ≈ (board 74) ————————
+    "editor.mix.group": "Mute and solo",
+    "editor.mix.muteLetter": "M",
+    "editor.mix.soloLetter": "S",
+    "editor.mix.mute": "Mute {name}",
+    "editor.mix.solo": "Solo {name}",
+    "editor.mix.muteTitle": "Mute",
+    "editor.mix.soloTitle": "Solo",
+    "editor.mix.fader": "Volume of {name}",
+    "editor.mix.faderTitle": "Volume · double-click to type · Option-click for 0 dB",
+    "editor.mix.faderLocked": "Your role can't change a track's volume",
+    "editor.mix.evenOff": "Even out loudness…",
+    "editor.mix.evenFull": "Evened out · click to change",
+    "editor.mix.evenPart": "Evened out, some takes not all the way · click to change",
+    // — AQU-2664: the Even out window (board 71) and its toasts (board 73) ——
+    "editor.evenOut.menuItem": "Even out loudness…",
+    "editor.evenOut.menuItemTracks": "Even out loudness ({count} tracks)…",
+    "editor.evenOut.title": "Even out loudness",
+    "editor.evenOut.description": "Sets every take to the same loudness. The recordings don’t change.",
+    "editor.evenOut.scope": "Which takes",
+    "editor.evenOut.wholeFile": "The whole file",
+    "editor.evenOut.selectedTracks": "{count} selected tracks",
+    "editor.evenOut.trackCount": plural({ one: "{count} track", other: "{count} tracks" }),
+    "editor.evenOut.takeCount": plural({ one: "{count} take", other: "{count} takes" }),
+    "editor.evenOut.targetLead": "Every take plays at",
+    "editor.evenOut.targetValue": "{lufs} LUFS",
+    "editor.evenOut.targetInfoLabel": "About this loudness",
+    "editor.evenOut.targetInfo":
+      "The usual loudness for speech on phones, podcasts and the web. Each take is measured once, and the app plays it at this loudness. A quiet take is raised at most 12 dB; one that would distort is raised as far as it cleanly goes. Evening out comes first; your own volumes (the take’s, the track’s) work on top of it and are never changed by it.",
+    "editor.evenOut.clear": "Clear {count}",
+    "editor.evenOut.run": plural({ one: "Even out {count} take", other: "Even out {count} takes" }),
+    "editor.evenOut.measuring": plural({ one: "Measuring {done} of {count} take…", other: "Measuring {done} of {count} takes…" }),
+    "editor.evenOut.skipped": plural({
+      one: "{count} take couldn’t be measured on this device and was skipped. It plays at its own volume.",
+      other: "{count} takes couldn’t be measured on this device and were skipped. They play at their own volume.",
+    }),
+    "editor.evenOut.notAllowed": "You can’t even out takes in this project.",
+    "editor.evenOut.waiting": "Another Even out is still running. This one starts when it ends.",
+    "editor.evenOut.failed": "Couldn’t even out the takes. Try again.",
+    "editor.evenOut.doneToast": plural({
+      one: "{count} take evened out to {lufs} LUFS.",
+      other: "{count} takes evened out to {lufs} LUFS.",
+    }),
+    "editor.evenOut.heldToast": plural({
+      one: "{count} couldn’t go all the way up; it’s marked.",
+      other: "{count} couldn’t go all the way up; they’re marked.",
+    }),
+    "editor.evenOut.clearedTake": "{take} on {line} is no longer evened. Your volume ({volume}) is kept.",
+    "editor.evenOut.clearedTrack": plural({
+      one: "{track}: {count} take no longer evened. Its own volume and the track’s are kept.",
+      other: "{track}: {count} takes no longer evened. Their own volumes and the track’s are kept.",
+    }),
+    "editor.evenOut.clearedTracks": plural({
+      one: "{count} take no longer evened. Its own volume and the tracks’ are kept.",
+      other: "{count} takes no longer evened. Their own volumes and the tracks’ are kept.",
+    }),
+    "editor.evenOut.clearedFile": plural({
+      one: "{count} take no longer evened. Every volume you set is kept.",
+      other: "{count} takes no longer evened. Every volume you set is kept.",
+    }),
+    "editor.evenOut.undo": "Undo",
+    // — AQU-2664: how a take shows it (board 72) ———————————————————————
+    "editor.evenOut.clipEvened": "Evened out",
+    "editor.evenOut.clipHeld": "Not raised all the way",
+    "editor.station.evened": "Evened {db}",
+    "editor.station.evenedPart": "Evened {db}, not all the way",
+    "editor.station.notEvened": "Not evened",
+    "editor.station.yourVolume": "your volume {db}",
+    "editor.station.evenAgain": "Even out again",
+    "editor.station.helpEvenTerm": "Even out",
+    "editor.station.helpEven": "Comes before your volume: the recording is evened first, then your volume and fades. Clear removes only the evening out.",
     "editor.history.stepTimingFollowsRecordings": "Switch to Follows recordings",
     "editor.history.stepTimingFollowsSource": "Switch to Follows source",
     "editor.history.stepRevertNoise": "Go back to the original recording",
@@ -1449,7 +1620,7 @@ export const editor = defineNamespace({
     "editor.timeline.linkConfirmHeardSide": "Heard",
     "editor.timeline.linkConfirmGo": "Pair them",
     "editor.timeline.unlinkConfirmGo": "Break the pairing",
-    "editor.timeline.noSpeechHere": "No speech here · {seconds}s",
+    "editor.timeline.noSpeechHere": "No speech here · {seconds} s",
     "editor.timeline.takeLoading": "Loading this clip's audio…",
     "editor.timeline.takeSaving": "Saving — kept safe on this device until it syncs",
     "editor.timeline.recordOverStretch": "Record over this stretch",
@@ -1546,7 +1717,7 @@ export const editor = defineNamespace({
     "editor.station.end": "End",
     "editor.station.typeStartTip": "Click to type the start time, to 0.01 s",
     "editor.station.typeEndTip": "Click to type the end time, to 0.01 s",
-    "editor.station.typeHelp": "Type a time to 0.01 s · Return sets it · Esc cancels",
+    "editor.station.typeHelp": "Type a time to 0.01 s · Enter sets it · Esc cancels",
     "editor.station.set": "Set",
     "editor.station.badTime": "Type a time like 0:01.25 or 1.25.",
     "editor.station.zoomIn": "Zoom in (=)",
@@ -1601,7 +1772,7 @@ export const editor = defineNamespace({
     "editor.station.libraryEmpty": "No other recordings in this file yet.",
     "editor.station.fromFile": "From a file…",
     "editor.station.recordNow": "Record now",
-    "editor.station.recordLater": "Recording straight into an insert comes next.",
+    "editor.station.recordLater": "Recording straight into an insert is coming soon.",
     "editor.station.recordFlagIn": "Recording in {n}",
     "editor.station.recordFlagReady": "Get ready",
     "editor.station.recordFlag": "Recording at {time}",
@@ -1637,8 +1808,16 @@ export const editor = defineNamespace({
     "editor.station.savedEverywhere": "Saved as version {n}, used everywhere ({lines}). The original recording is kept.",
     "editor.station.saveFailed": "The new version couldn’t be saved: {message}",
     "editor.station.notAudio": "“{name}” isn’t an audio file the browser can read.",
+    "editor.station.insertLost": "Not saved: audio you inserted is no longer on this device, so it would be saved as silence. Select the silent stretch and delete it: that clears it and keeps your later edits.",
+    "editor.station.insertFailed": "Not saved: audio you inserted couldn't be loaded, so it would be saved as silence. Try again, or select the silent stretch and delete it: that clears it and keeps your later edits.",
+    "editor.station.insertRetry": "Try again",
+    "editor.station.insertLoading": "Not saved yet: the audio you inserted is still loading. Try Save again in a moment.",
     "editor.station.keptForLater": "Your changes to {name} are kept until you save or undo them.",
     "editor.station.undoUnsaved": "Undo the last unsaved change",
+    "editor.station.undoWhileRecording": "Stop the recording first",
+    "editor.station.versionsWhileRecording": "Stop the recording first",
+    "editor.station.undoAfterCut": "This take was cut on the timeline since your last change here: press {mod}Z to undo the cut first.",
+    "editor.station.undoAfterMove": "This take was moved on the timeline since your last change here: press {mod}Z to take the move back first.",
     "editor.station.fileLabel": "the file “{name}”",
     "editor.station.fadeIn": "Fade in",
     "editor.station.fadeOut": "Fade out",
@@ -1922,7 +2101,7 @@ export const editor = defineNamespace({
     "editor.row.splitNoQuoteReason": "No quotation to split at \u2014 one speaker throughout.",
     "editor.row.splitFormattedReason": "This line has formatting that can\u2019t be split automatically.",
     "editor.row.splitMarkupReason": "Markup crosses a quotation mark here, so it can\u2019t be split automatically.",
-    "editor.row.splitSourceLockedReason": "Splitting changes the source text, which only a project lead can edit.",
+    "editor.row.splitSourceLockedReason": "Splitting changes the source text, which you are not allowed to edit.",
     "editor.splitQuotes.title": "Split this line at its quotation marks?",
     "editor.splitQuotes.description": plural({
       one:
@@ -1986,17 +2165,17 @@ export const editor = defineNamespace({
     "editor.row.addLineAbove": "Add a line above",
     "editor.row.addLineBelow": "Add a line below",
     "editor.row.draftSearching": "{cellRef}: Looking up similar examples…",
-    "editor.row.draftGenerating": "{cellRef}: Generating translation…",
+    "editor.row.draftGenerating": "{cellRef}: Translating…",
     "editor.row.aligningStyles": "{cellRef}: Aligning styles…",
     "editor.row.draftPreviewReady": "{cellRef}: Translation preview available",
     "editor.assurance.validatedWithInfractions":
       "Validation is authoritative, but automatic checks still found an issue.",
     "editor.assurance.validatedClean":
-      "Human review is complete. Automatic evidence remains available as context.",
+      "Human review is complete. Automatic check results remain available as context.",
     "editor.assurance.lowerSupport":
-      "Lower local support — review terminology and context closely.",
+      "Lower health — review terminology and context closely.",
     "editor.assurance.betterSupport":
-      "Better local support — human review is still required.",
+      "Better health — human review is still required.",
 
     // AQU-646, keyed 2026-08-20: the audio-VTT import dialog, the character-
     // sheet import dialog, the character-check drawer and the pairing drawer.
@@ -2089,8 +2268,7 @@ export const editor = defineNamespace({
     // — Extract subtitles dialog (AQU-1139) ————————————————————
     "editor.timeline.subtitleSourceTitle": "Extract subtitles",
     "editor.timeline.subtitleSourceDescription":
-      "Read the subtitle text and timings out of a sidecar file into " +
-      "\"{fileName}\", so the clip already on it has something to translate.",
+      "Read the subtitle text and timings from a subtitle file into \"{fileName}\", so the clip already on it has something to translate.",
     "editor.timeline.subtitleSourceChoose": "Choose subtitle file",
     "editor.timeline.subtitleSourcePickHint":
       "The .vtt, .srt or .sbv file that came with the clip.",
@@ -2324,7 +2502,7 @@ export const editor = defineNamespace({
       "This edit changed the protected IDML document structure. Undo it or " +
       "re-import the IDML.",
     "editor.idml.caretOutsideSlot":
-      "Place the caret inside an InDesign text slot before adding a line break.",
+      "Place the cursor inside an InDesign text slot before adding a line break.",
     "editor.idml.invalidMetadataError":
       "This IDML cell has invalid formatting metadata and must be repaired or re-imported.",
     "editor.idml.missingSourceHtmlError":
@@ -2351,6 +2529,7 @@ export const editor = defineNamespace({
       "This cell has no style runs to align.",
     "editor.idml.segmentRegular": "Regular",
     "editor.idml.segmentBoldItalic": "Bold italic",
+    "editor.idml.segmentSmallCaps": "Small caps",
 
     // — Text-to-speech status badge on a row ————————————————————————
     "editor.tts.translatingBeforeVoicing": "Translating before voicing",
@@ -2455,6 +2634,9 @@ export const editor = defineNamespace({
     "editor.row.lineAria": "Line {number}",
     "editor.row.cellAria": "{ref} cell",
     "editor.row.rowFallbackRef": "row {index}",
+    // AQU-1722, AQU-2278: a line named in a list (lib/cells/line-name.ts).
+    "editor.line.rowName": "row {number}",
+    "editor.line.emptyName": "(empty line)",
     "editor.row.editorAria": "{ref} — {state}",
     "editor.row.translationAria": "Translation for {ref}: {source} — {state}",
     // AQU-1163: why a target cell will not take your text — shown as the
@@ -2476,8 +2658,8 @@ export const editor = defineNamespace({
       other: "{count} open comments",
     }),
     "editor.comments.openAria": plural({
-      one: "{count} open comment — open comments",
-      other: "{count} open comments — open comments",
+      one: "{count} open comment — view comments",
+      other: "{count} open comments — view comments",
     }),
 
     // — Table header, lane switcher and whole-file empty states ——————
@@ -2498,6 +2680,12 @@ export const editor = defineNamespace({
     // telling them to import or record would be a dead end.
     "editor.empty.mediaLayerWaiting":
       "This file's recording hasn't been added yet. A project lead can add it.",
+    // AQU-2682: the same empty file for a Project Lead the server will not
+    // take source audio from (his access does not cover every language), and
+    // the moment before the server has answered.
+    "editor.empty.mediaNeedsEveryLanguage":
+      "Adding this file's recording needs access to every language in this project. A maintainer can add it.",
+    "editor.empty.mediaAccessChecking": "Checking whether you can add this file's recording…",
 
     // — USFM note chips in the source text ————————————————————————
     "editor.note.footnote": "Footnote",
@@ -2525,6 +2713,7 @@ export const editor = defineNamespace({
     // and the hover corner. `editor.source.editText` and the row's insert /
     // remove / reason strings are reused verbatim as its entries.
     "editor.cellMenu.trigger": "Cell actions",
+    "editor.cellMenu.copySource": "Copy source text",
     "editor.cellMenu.editTimestamps": "Edit timestamps",
     "editor.cellMenu.timingLocked": "Timing is locked for this project.",
     // AQU-2204: the source's times aren't shown while a file follows its recordings.
@@ -2533,9 +2722,9 @@ export const editor = defineNamespace({
     "editor.cellMenu.unlockInSettings": "Unlock timing in project settings",
     "editor.cellMenu.startLabel": "Start time",
     "editor.cellMenu.endLabel": "End time",
-    "editor.cellMenu.betweenHint": "Lines either side start {from} and {to}",
-    "editor.cellMenu.afterHint": "The line before starts {from}",
-    "editor.cellMenu.beforeHint": "The line after starts {to}",
+    "editor.cellMenu.betweenHint": "Lines on either side start at {from} and {to}",
+    "editor.cellMenu.afterHint": "The line before starts at {from}",
+    "editor.cellMenu.beforeHint": "The line after starts at {to}",
     "editor.cellMenu.badTime": "Type a time like 1:02.5",
     "editor.cellMenu.invertedTimes": "The end has to come after the start.",
     "editor.cellMenu.startsBeforePrevious":
@@ -2591,16 +2780,14 @@ export const editor = defineNamespace({
     "editor.source.editText": "Edit source text",
     "editor.source.multiLaneTitle": "Change the source every language lane shares?",
     "editor.source.multiLaneBody":
-      "All language lanes share this source. Changing it marks each language lane's translation of " +
-      "this line for review. The words stay, and so does the approval.",
+      "All language lanes share this source. Changing it marks each language lane's translation of this line for review. The words stay, and so does the validation.",
     "editor.source.multiLaneConfirm": "Edit source",
     "editor.source.doneEditing": "Done editing source",
     "editor.source.locked": "Source is locked",
     "editor.source.placeholder": "Source text…",
     "editor.source.formattingBadge": "formatting",
     "editor.source.idmlProtected":
-      "IDML source text is protected because changing it would invalidate the " +
-      "original package locator.",
+      "IDML source text is protected because changing it would break the link to the original InDesign layout.",
     "editor.source.formattingLossTooltip":
       "Source has inline formatting that the target does not preserve. Formatting " +
       "will be lost on export.",
@@ -2609,11 +2796,11 @@ export const editor = defineNamespace({
     "editor.ai.draftBadge": "AI draft · review required",
     "editor.ai.draftBadgeAria": "AI draft — human review required",
     "editor.ai.lookingUpExamples": "Looking up similar examples…",
-    "editor.ai.generatingTranslation": "Generating translation…",
+    "editor.ai.generatingTranslation": "Translating…",
     "editor.ai.signInForTranslations": "Sign in for AI translations",
     "editor.ai.setUpToEnable": "Set up AI to enable",
     "editor.ai.serviceUnavailable": "AI service unavailable — try again shortly",
-    "editor.ai.generating": "Generating…",
+    "editor.ai.generating": "Translating…",
     "editor.ai.translateWithAi": "Translate with AI",
     "editor.ai.draftParagraph": "Draft paragraph ({count} cells)",
     "editor.ai.regenerate": "Regenerate — another AI variation",
@@ -2766,14 +2953,14 @@ export const editor = defineNamespace({
     }),
     // Decision 7 (Sam, 2026-10-22): a cut take takes no vote of its own.
     "editor.recordingTab.piecesApproved": plural({
-      one: "{approved} of {count} piece approved",
-      other: "{approved} of {count} pieces approved",
+      one: "{approved} of {count} piece validated",
+      other: "{approved} of {count} pieces validated",
     }),
     // Slice 3A (Sam, Oct 29): the same count, shorter, for a row too narrow
     // for the whole sentence — first without "pieces", then as a fraction.
     "editor.recordingTab.piecesApprovedShort": plural({
-      one: "{approved} of {count} approved",
-      other: "{approved} of {count} approved",
+      one: "{approved} of {count} validated",
+      other: "{approved} of {count} validated",
     }),
     "editor.recordingTab.piecesApprovedTiny": "{approved}/{count}",
     "editor.recordingTab.matches": "Matches the text",
@@ -2828,6 +3015,8 @@ export const editor = defineNamespace({
     "editor.navTitle.organizationSettings": "Organization settings",
     "editor.navTitle.membersMatrix": "Members matrix",
     "editor.navTitle.members": "Members",
+    // ── AQU-2740: strings that were hard-coded in English at the call site ──
+    "editor.fileOptionsAria": "File options",
     "editor.navTitle.team": "Team",
     "editor.navTitle.teams": "Teams",
     "editor.navTitle.projectOverview": "Project overview",
@@ -2892,8 +3081,8 @@ export const editor = defineNamespace({
     "editor.outbox.queuedLabel": plural({ other: "Queued {count}" }),
     "editor.outbox.syncedLabel": "Synced",
     "editor.outbox.failedTooltip": plural({
-      one: "{count} change could not be synced after repeated attempts. Click to inspect.",
-      other: "{count} changes could not be synced after repeated attempts. Click to inspect.",
+      one: "{count} change could not be synced after repeated attempts. Click to review.",
+      other: "{count} changes could not be synced after repeated attempts. Click to review.",
     }),
     "editor.outbox.backlogTooltip":
       "Could not sync changes to the server. Edits are still saved locally. Click to review.",
@@ -2919,11 +3108,11 @@ export const editor = defineNamespace({
       other: "This source text appears {count} times in this file. Validating one fills the rest.",
     }, "count"),
     "editor.repetition.applied": plural({
-      one: "Applied to {count} repeated segment",
-      other: "Applied to {count} repeated segments",
+      one: "Applied to {count} repeated row",
+      other: "Applied to {count} repeated rows",
     }, "count"),
     "editor.repetition.undo": "Undo",
-    "editor.repetition.undoFailed": "Couldn't undo the propagation.",
+    "editor.repetition.undoFailed": "Couldn't undo the changes to repeated rows.",
     // AQU-1486 — "Validate all repeated rows, or just this one?"
     "editor.repetition.choiceTitle": "Validate the repeated rows too?",
     "editor.repetition.choiceSingleBody": plural({
@@ -3016,6 +3205,10 @@ export const editor = defineNamespace({
       screenshot: "editor-table",
     },
     keys: {
+      "editor.fileOptionsAria": {
+        description:
+          "Screen-reader name of the '⋯' icon button in the open file's toolbar that opens a menu of actions for the whole file (rename, export, and so on). Not visible text.",
+      },
       // AQU-646, keyed 2026-08-20. Only the two classes that require their own
       // entry — a placeholder and an accessibility name; the rest of that batch
       // inherits the namespace description above.
@@ -3852,6 +4045,18 @@ export const editor = defineNamespace({
           name: "The file's name.",
         },
       },
+      "editor.station.insertLost": {
+        description: "Message when Save is pressed in the Station while audio inserted before a reload (a file, or a recording made there) is no longer on this device. Nothing is saved. The inserted audio shows as a silent stretch in the waveform; deleting that stretch removes it without undoing the edits made after it.",
+      },
+      "editor.station.insertFailed": {
+        description: "Message when Save is pressed in the Station while audio inserted before a reload could not be loaded this time (for example part of another recording, fetched over the network while offline). Nothing is saved. 'Try again' is the button beside the message; the inserted audio shows as a silent stretch in the waveform, and deleting that stretch removes it without undoing the edits made after it.",
+      },
+      "editor.station.insertRetry": {
+        description: "Button beside the Station's 'couldn't be loaded' message: loads the inserted audio again.",
+      },
+      "editor.station.insertLoading": {
+        description: "Message when Save is pressed in the Station before audio inserted earlier has finished loading again after a reload. Nothing is saved yet.",
+      },
       "editor.station.keptForLater": {
         description: "Message when switching away from a recording with unsaved changes.",
         placeholders: {
@@ -3860,6 +4065,20 @@ export const editor = defineNamespace({
       },
       "editor.station.undoUnsaved": {
         description: "Tooltip of the Station's Undo button while there are unsaved changes to the sound.",
+      },
+      "editor.station.undoWhileRecording": {
+        description: "Tooltip and accessible name of the Station's Undo button while 'Record now' is counting in or recording: Undo is greyed until the recording is stopped.",
+      },
+      "editor.station.versionsWhileRecording": {
+        description: "Second line of the Station's ⋯ menu items Remove noise and Change the voice while 'Record now' is counting in or recording: both are greyed until the recording is stopped, as Save is.",
+      },
+      "editor.station.undoAfterCut": {
+        description: "Tooltip of the Station's Undo button, and the message it shows when pressed, when the open take was cut on the timeline after the Station's last change to it. A cut is not the Station's to undo, so the person undoes the cut first with the project-wide Undo shortcut; then the Station's Undo works again.",
+        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere." },
+      },
+      "editor.station.undoAfterMove": {
+        description: "Tooltip of the Station's Undo button, and the message it shows when pressed, when the open take was moved on the timeline after the Station's last change to it. A move is not the Station's to undo, so the person takes the move back first with the project-wide Undo shortcut; then the Station's Undo works again.",
+        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere." },
       },
       "editor.station.fileLabel": {
         description: "How an inserted file is named in the History row and the inserted mark's tooltip.",
@@ -6329,12 +6548,13 @@ export const editor = defineNamespace({
       },
       "editor.view.visibleStyleSegments": {
         description:
-          "Label of the switch that draws bold and italic runs as small inline " +
-          "blocks inside the cell, once a translation has been placed into those " +
-          "runs. An empty untranslated cell stays blank and can still be typed. " +
-          "After the words are in the runs, the cell stops accepting typing so " +
-          "the side of a bold or italic block can be dragged, like resizing a " +
-          "window, to take in or give back whole words. Turning the switch off " +
+          "Label of the switch that draws bold, italic, and small-caps runs as " +
+          "small inline blocks inside the cell, once a translation has been " +
+          "placed into those runs. An empty untranslated cell stays blank and " +
+          "can still be typed. After the words are in the runs, the cell stops " +
+          "accepting typing so the side of a bold, italic, or small-caps block " +
+          "can be dragged, like resizing a window, to take in or give back " +
+          "whole words. Turning the switch off " +
           "makes the cell editable again. An empty block shows a faint name. " +
           "Consecutive regular runs stay one sentence, with no box. Applies to " +
           "this browser only.",
@@ -7405,7 +7625,9 @@ export const editor = defineNamespace({
         placeholders: {
           count: "Cells the click would sign off; selects the plural form (row/rows).",
           total: "Cells selected in all (always more than count).",
-          refs: "A list of row numbers such as \"4, 5 and 10\" or \"1, 2, 3 and 3 more\".",
+          refs:
+            "A list of the rows' labels in the # column, as shown there, such as " +
+            "\"4, 5 and 10\" or \"1, 2, 3 and 3 more\".",
         },
       },
       "editor.selection.validatePartialMoreRefs": {
@@ -7468,9 +7690,9 @@ export const editor = defineNamespace({
       },
       "editor.selection.validateText": {
         description:
-          "Label of the selection toolbar's bulk TEXT validation button. Says "
-          + "\"text\" out loud because an audio twin sits beside it and the two "
-          + "are never the same act. A count badge follows.",
+          "Label of the selection toolbar's bulk text validation button, and of "
+          + "the batch-validate confirm button. Says \"text cells\" because "
+          + "Validate audio sits beside it on the selection bar. A count badge follows.",
         maxLength: 20,
       },
       "editor.selection.validateAudioNoTakes": {
@@ -7551,6 +7773,40 @@ export const editor = defineNamespace({
         description:
           "Screen-reader name of that same X. It only deselects; nothing is deleted.",
       },
+      "editor.selection.copySource": {
+        description:
+          "Button on the selection toolbar. Copies the source text of every selected "
+          + "line, in the order the table shows them, one line per paragraph, with "
+          + "the line number from the # column. For pasting a whole chapter into a "
+          + "document. Pairs with editor.selection.copyTarget. 'Source' is "
+          + "editor.column.source.",
+        maxLength: 24,
+      },
+      "editor.selection.copyTarget": {
+        description:
+          "Button on the selection toolbar. Copies the target text of every selected "
+          + "line, in the order the table shows them, one line per paragraph, with "
+          + "the line number from the # column. Pairs with editor.selection.copySource. "
+          + "'Target' is editor.column.target.",
+        maxLength: 24,
+      },
+      "editor.selection.copiedSource": {
+        description:
+          "Success toast after Copy source wrote the selected source lines to the clipboard.",
+      },
+      "editor.selection.copiedTarget": {
+        description:
+          "Success toast after Copy target wrote the selected target lines to the clipboard.",
+      },
+      "editor.selection.copyEmpty": {
+        description:
+          "Shown when Copy source or Copy target is unavailable because none of the "
+          + "selected lines has text on that side.",
+      },
+      "editor.selection.copyFailed": {
+        description:
+          "Error toast when the browser refused the clipboard write. The selection is unchanged.",
+      },
       "editor.selection.validatedToast": {
         description:
           "Success toast after a bulk validate. Past tense — it reports what happened.",
@@ -7626,6 +7882,16 @@ export const editor = defineNamespace({
         description: "Title of the batch-validate modal for the open file.",
         maxLength: 40,
       },
+      "editor.batchFile.validateCountTitle": {
+        description:
+          "Title of the batch-validate modal when the current ticks will sign "
+          + "off at least one cell. The count is the cells this click validates, "
+          + "not the cells the chapter contains.",
+        maxLength: 40,
+        placeholders: {
+          count: "How many cells this click will validate. Selects the plural form.",
+        },
+      },
       "editor.batchFile.draftTitle": {
         description: "Title of the batch-draft modal for the open file.",
         maxLength: 32,
@@ -7636,19 +7902,103 @@ export const editor = defineNamespace({
       },
       "editor.batchFile.ready": {
         description:
-          "Checkbox label for committed text this reader has not signed off, "
-          + "including a second pass on lines someone else already checked.",
+          "Checkbox label for saved text this reader has not signed off. "
+          + "Does not include cells that have an open check flag; those are named on their own line.",
         placeholders: {
-          count: "How many such cells are in the open file. Selects the plural form.",
+          count: "How many such cells this box will sign off. Selects the plural form.",
         },
       },
       "editor.batchFile.readyHelp": {
-        description: "Help under that checkbox.",
+        description:
+          "Help under Include unvalidated cells in the books batch-validate dialog. "
+          + "Describes what ticking the box does without quoting a count.",
+      },
+      "editor.batchFile.includeUnvalidated": {
+        description:
+          "Checkbox label in the file and books batch-validate dialogs. Checked "
+          + "by default. Signs off saved text that has no open check flag.",
+        maxLength: 40,
+      },
+      "editor.batchFile.includeUnvalidatedHelp": {
+        description: "Help under that checkbox. Names how many cells the box covers.",
+        placeholders: {
+          count: "How many unvalidated cells this box will sign off. Selects the plural form.",
+        },
+      },
+      "editor.batchFile.includeUnsigned": {
+        description:
+          "Checkbox in the file and books batch-validate dialogs when the project "
+          + "needs one signature. Checked by default. Cells nobody has validated.",
+        maxLength: 48,
+      },
+      "editor.batchFile.includeUnsignedHelp": {
+        description: "Help under that checkbox in the file dialog. Names how many cells it covers.",
+        placeholders: {
+          count: "How many cells nobody has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchFile.includeSignedByOthers": {
+        description:
+          "Checkbox in the file and books batch-validate dialogs when the project "
+          + "needs one signature. Checked by default. Cells a teammate has already validated.",
+        maxLength: 52,
+      },
+      "editor.batchFile.includeSignedByOthersHelp": {
+        description: "Help under that checkbox in the file dialog. Names how many cells it covers.",
+        placeholders: {
+          count: "How many cells someone else has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchFile.includeStillShort": {
+        description:
+          "Checkbox in the file and books batch-validate dialogs when the project "
+          + "needs more than one signature. Checked by default. Cells that do not "
+          + "yet have enough signatures, including ones a teammate has started.",
+        maxLength: 52,
+      },
+      "editor.batchFile.includeStillShortHelp": {
+        description: "Help under that checkbox in the file dialog. Names how many cells it covers.",
+        placeholders: {
+          count: "How many cells still need a signature. Selects the plural form.",
+        },
+      },
+      "editor.batchFile.includeEnough": {
+        description:
+          "Checkbox in the file and books batch-validate dialogs when the project "
+          + "needs more than one signature. Checked by default. Cells that already "
+          + "have enough signatures; adding yours is an extra sign-off.",
+        maxLength: 60,
+      },
+      "editor.batchFile.includeEnoughHelp": {
+        description: "Help under that checkbox in the file dialog. Names how many cells it covers.",
+        placeholders: {
+          count: "How many cells already have enough signatures. Selects the plural form.",
+        },
+      },
+      "editor.batchFile.includeUnresolved": {
+        description:
+          "Checkbox label for cells a project check or rule has flagged. Off by "
+          + "default. In the file dialog the verses are listed under the help. "
+          + "In the books dialog the help says that list is known only for the open book.",
+        maxLength: 48,
+      },
+      "editor.batchFile.includeUnresolvedHelp": {
+        description:
+          "Help under that checkbox. Says the flags come from the project's checks and rules.",
+      },
+      "editor.batchFile.unresolvedList": {
+        description:
+          "Collapsed control under the unresolved-checks checkbox. Opening it "
+          + "shows each flagged cell and a short description of its check.",
+        placeholders: {
+          count: "How many flagged cells the list contains. Selects the plural form.",
+        },
       },
       "editor.batchFile.aiDrafts": {
         description:
-          "Checkbox label for AI drafts nobody has validated yet. Off unless "
-          + "a reviewer or project lead turns it on.",
+          "Count of AI drafts that are still unvalidated. In the file dialog "
+          + "this is the checkbox label. In the books dialog it is the line under "
+          + "Include AI drafts. Off unless a reviewer or project lead turns it on.",
         placeholders: {
           count: "How many untouched AI drafts are in the open file. Selects the plural form.",
         },
@@ -7663,9 +8013,8 @@ export const editor = defineNamespace({
       },
       "editor.batchFile.flagged": {
         description:
-          "Checkbox label for cells a check or rule has flagged. Off by "
-          + "default: including them is the reader deliberately overruling the "
-          + "flags with their own sign-off.",
+          "Count label kept for the books batch dialog's older wording. The "
+          + "file dialog uses includeUnresolved and lists the verses under it.",
         placeholders: {
           count: "How many flagged cells are in the open file. Selects the plural form.",
         },
@@ -7730,6 +8079,28 @@ export const editor = defineNamespace({
       "editor.batchFile.nothingToDraft": {
         description: "Shown when the current ticks would draft nothing.",
       },
+      "editor.batchFile.nothingInChapterNamed": {
+        description:
+          "Headline in the batch-validate dialog when the chosen chapter has "
+          + "no cells this run can sign off. {chapter} is the chapter label "
+          + "from the dropdown, such as \"GEN 1\".",
+        placeholders: {
+          chapter: "The chapter the reader has selected, e.g. \"GEN 1\".",
+        },
+      },
+      "editor.batchFile.nothingInFile": {
+        description:
+          "Headline in the batch-validate dialog when the whole open file has "
+          + "no cells this run can sign off.",
+      },
+      "editor.batchFile.allAlreadyValidated": {
+        description:
+          "The line under that headline when every skipped cell was already "
+          + "signed off by this reader.",
+        placeholders: {
+          count: "How many cells are already validated. Selects the plural form.",
+        },
+      },
       "editor.batchFile.confirmDraft": {
         description:
           "Confirm button of the batch draft modal: the imperative command that "
@@ -7737,6 +8108,139 @@ export const editor = defineNamespace({
           + "'Validate'. A verb, not the autopilot pipeline's 'Draft' stage caption "
           + "(autopilot.graph.node.draft), which is a noun.",
         maxLength: 16,
+      },
+      "editor.batchFile.chapterLabel": {
+        description: "Accessible name of the chapter dropdown in the open-book batch dialog.",
+        maxLength: 24,
+      },
+      "editor.batchFile.wholeBook": {
+        description: "Chapter dropdown option that keeps every chapter of the open book.",
+        maxLength: 24,
+      },
+      "editor.batchBooks.section": {
+        description:
+          "Label beside the checkbox that checks or clears every book in the header batch dialog.",
+        maxLength: 16,
+      },
+      "editor.batchBooks.validateTitle": {
+        description: "Title of the header dialog that validates whole books.",
+        maxLength: 32,
+      },
+      "editor.batchBooks.draftTitle": {
+        description: "Title of the header dialog that drafts whole books.",
+        maxLength: 32,
+      },
+      "editor.batchBooks.description": {
+        description:
+          "Explains that each checked book is taken in full, and that a chapter "
+          + "is chosen from the open book's file menu instead. The draft dialog uses this.",
+      },
+      "editor.batchBooks.validateDescription": {
+        description:
+          "Intro for the validate-books dialog. Same book-and-chapter note as "
+          + "editor.batchBooks.description, plus that each sign-off is in the "
+          + "reader's name and a cell they have already validated is skipped.",
+      },
+      "editor.batchBooks.aiDrafts": {
+        description:
+          "Checkbox in the books batch-validate dialog for unvalidated AI drafts. "
+          + "Off unless a reviewer or project lead turns it on.",
+      },
+      "editor.batchBooks.unsignedHelp": {
+        description:
+          "Help under Include cells nobody has validated in the books dialog. "
+          + "No count: the books dialog has not read the cells yet.",
+      },
+      "editor.batchBooks.signedByOthersHelp": {
+        description:
+          "Help under Include cells someone else has validated in the books dialog. "
+          + "No count: the books dialog has not read the cells yet.",
+      },
+      "editor.batchBooks.stillShortHelp": {
+        description:
+          "Help under Include cells that still need a signature in the books dialog, "
+          + "shown when the project needs more than one signature.",
+      },
+      "editor.batchBooks.enoughHelp": {
+        description:
+          "Help under Include cells that already have enough signatures in the books dialog, "
+          + "shown when the project needs more than one signature.",
+      },
+      "editor.batchBooks.aiDraftsHelp": {
+        description:
+          "Help under Include AI drafts in the books batch-validate dialog when "
+          + "the reader may turn it on. Describes what the box does without a count.",
+      },
+      "editor.batchBooks.flaggedHelp": {
+        description:
+          "Help under Include cells with unresolved checks in the books dialog. "
+          + "Says the box signs off cells flagged by the project's checks and rules.",
+      },
+      "editor.batchBooks.empty": {
+        description:
+          "Checkbox in the draft-books dialog for cells with source text and no translation. Checked by default.",
+      },
+      "editor.batchBooks.refresh": {
+        description:
+          "Checkbox in the draft-books dialog for replacing untouched AI drafts. Off by default.",
+      },
+      "editor.batchBooks.refreshHelp": {
+        description:
+          "Help under Include untouched AI drafts in the draft-books dialog. "
+          + "Explains that only unedited AI drafts are replaced and human translations stay as they are.",
+      },
+      "editor.batchBooks.confirmValidate": {
+        description: "Confirm button that starts validation of the checked books.",
+        maxLength: 24,
+      },
+      "editor.batchBooks.confirmDraft": {
+        description: "Confirm button that starts drafting the checked books.",
+        maxLength: 24,
+      },
+      "editor.batchBooks.menuValidate": {
+        description: "Header menu item that opens the validate-books dialog.",
+        maxLength: 28,
+      },
+      "editor.batchBooks.menuDraft": {
+        description: "Header menu item that opens the draft-books dialog.",
+        maxLength: 28,
+      },
+      "editor.batchBooks.reading": {
+        description: "Loading toast while a book's cells are fetched.",
+        placeholders: {
+          name: "The book being read.",
+        },
+      },
+      "editor.batch.waitingForSync": {
+        description:
+          "Loading toast after Validate books, Draft books, Batch validate text, " +
+          "or Draft AI text is confirmed, while edits on this device are still " +
+          "being saved. Shown only when something is still syncing. The run " +
+          "starts once those edits have landed.",
+      },
+      "editor.batch.syncTimedOutValidate": {
+        description:
+          "Error toast when Batch validate text or Validate books is confirmed " +
+          "and the edits still syncing do not finish in time. The run does not " +
+          "start. It stays until the reader closes it.",
+      },
+      "editor.batch.syncTimedOutDraft": {
+        description:
+          "Error toast when Draft AI text or Draft books is confirmed and the " +
+          "edits still syncing do not finish in time. The run does not start. " +
+          "It stays until the reader closes it.",
+      },
+      "editor.batchBooks.loadFailed": {
+        description: "Error toast when a book could not be read. Nothing was validated or drafted.",
+        placeholders: {
+          name: "The book that could not be read.",
+        },
+      },
+      "editor.batchBooks.historyName": {
+        description: "History step name when a batch covers more than one book.",
+        placeholders: {
+          count: "How many books the run covers. Selects the plural form.",
+        },
       },
       "editor.batchValidate.skip.alreadyMine": {
         description:
@@ -7802,6 +8306,23 @@ export const editor = defineNamespace({
           total: "How many cells the run will sign off in all.",
         },
         maxLength: 80,
+      },
+      "editor.batchValidate.audioProgress": {
+        description:
+          "Toast shown WHILE a file-wide recording validation runs. Same rule as "
+          + "the text progress toast: it reports progress and does not ask for another click.",
+        placeholders: {
+          done: "How many recordings have been signed off so far.",
+          total: "How many recordings the run will sign off in all.",
+        },
+        maxLength: 90,
+      },
+      "editor.batchValidate.audioDone": {
+        description: "Toast when a file-wide recording validation finishes and every take was signed off.",
+        placeholders: {
+          count: "How many recordings were signed off. Selects the plural form.",
+        },
+        maxLength: 60,
       },
       "editor.batchValidate.nothingEligibleTitle": {
         description:
@@ -8553,6 +9074,34 @@ export const editor = defineNamespace({
           "wherever they are dropped. Two words, no sentence.",
         maxLength: 20,
       },
+      "editor.timeline.cueBladeOn": {
+        description:
+          "Chip shown over the timeline while the Blade tool is on (turned on with the B key " +
+          "or the scissors button): every click on a take now cuts it in two. Keep it short; " +
+          "it sits in a small pill beside the keys that turn it off.",
+        maxLength: 48,
+      },
+      "editor.timeline.cueBladeOffKeys": {
+        description:
+          "Keys shown in a small key box in the Blade chip: pressing B again or Escape turns " +
+          "the Blade off. Translate only 'or'; B and Esc are the key names on the keyboard.",
+        maxLength: 16,
+      },
+      "editor.timeline.cueBladeOff": {
+        description: "Shown for a moment in the same chip right after the Blade is turned off.",
+        maxLength: 24,
+      },
+      "editor.timeline.cueSplit": {
+        description:
+          "Notification after the S key split the selected take (a recording on the timeline) " +
+          "into two pieces at the playhead.",
+      },
+      "editor.timeline.cueUndoHint": {
+        description: "Second line of that notification: which keys undo the split.",
+        placeholders: {
+          keys: "The undo keys as shown on the keyboard: '⌘Z' on a Mac, 'Ctrl+Z' elsewhere.",
+        },
+      },
       "editor.timeline.bladeToggleAria": {
         description:
           "Screen-reader name of the timeline toolbar's blade toggle. With the blade on, " +
@@ -8758,6 +9307,58 @@ export const editor = defineNamespace({
       "editor.history.stepUploadTake": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): an audio file was uploaded as a line's take. A short verb phrase.", maxLength: 40 },
       "editor.history.stepGenerateVoice": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a voice (text-to-speech take) was generated for a line. A short verb phrase.", maxLength: 40 },
       "editor.history.stepChangeVoice": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a take was converted to another (cloned) voice, which adds the converted take. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepEvenOut": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): takes were set to the same loudness ('evened out'), without changing the recordings. {count} is how many takes. Keep the same words as the 'Even out loudness' menu item.", maxLength: 48, placeholders: { count: "A number of takes." } },
+      "editor.history.stepClearEvenOut": { description: "Name of one step in the edit history: evening out was taken off takes, so they play at their own volume again. {count} is how many takes.", maxLength: 48, placeholders: { count: "A number of takes." } },
+      "editor.history.stepTrackVolume": { description: "Name of one step in the edit history: a timeline track's volume fader was moved. A short verb phrase.", maxLength: 40 },
+      "editor.mix.group": { description: "Screen-reader name of the pair of small buttons in a timeline track's header: M (mute) and S (solo, play this track alone)." },
+      "editor.mix.muteLetter": { description: "The one letter on a timeline track's mute button (M, as in audio software). Keep it to one letter.", maxLength: 1 },
+      "editor.mix.soloLetter": { description: "The one letter on a timeline track's solo button (S, as in audio software: play this track alone). Keep it to one letter.", maxLength: 1 },
+      "editor.mix.mute": { description: "Screen-reader name of a timeline track's M button, which silences the track for you.", placeholders: { name: "The track's name." } },
+      "editor.mix.solo": { description: "Screen-reader name of a timeline track's S button, which plays only this track (and any other soloed ones) for you.", placeholders: { name: "The track's name." } },
+      "editor.mix.muteTitle": { description: "Tooltip on a timeline track's M button.", maxLength: 20 },
+      "editor.mix.soloTitle": { description: "Tooltip on a timeline track's S button (play this track alone).", maxLength: 20 },
+      "editor.mix.fader": { description: "Screen-reader name of a timeline track's volume slider (and of the field that opens when you double-click it to type a value).", placeholders: { name: "The track's name." } },
+      "editor.mix.faderTitle": { description: "Tooltip on a timeline track's small volume slider: drag it, double-click to type a value, Option-click (Alt-click) to put it back to 0 dB." },
+      "editor.mix.faderLocked": { description: "Tooltip on a timeline track's volume slider for someone whose role cannot change it." },
+      "editor.mix.evenOff": { description: "Tooltip and name of the ≈ button in a timeline track's header, before the track is evened out: opens the 'Even out loudness' window." },
+      "editor.mix.evenFull": { description: "Tooltip and name of the lit ≈ button in a timeline track's header: the track's takes are evened out; a click opens the window to change it." },
+      "editor.mix.evenPart": { description: "Tooltip and name of the amber ≈ button in a timeline track's header: the track is evened out, but some takes could not be raised all the way (they would distort)." },
+      "editor.evenOut.menuItem": { description: "Menu item (file menu and track menu) that opens the 'Even out loudness' window, which sets every take to the same loudness.", maxLength: 36 },
+      "editor.evenOut.menuItemTracks": { description: "Track menu item with several tracks selected; opens the 'Even out loudness' window on them.", maxLength: 44, placeholders: { count: "How many tracks are selected (2 or more)." } },
+      "editor.evenOut.title": { description: "Title of the window that sets every take to the same loudness.", maxLength: 40 },
+      "editor.evenOut.description": { description: "The line under the 'Even out loudness' window's title." },
+      "editor.evenOut.scope": { description: "Screen-reader name of the choice of which takes to even out (the whole file, one track, or the selected tracks)." },
+      "editor.evenOut.wholeFile": { description: "Choice in the 'Even out loudness' window: every take in the file.", maxLength: 32 },
+      "editor.evenOut.selectedTracks": { description: "Choice in the 'Even out loudness' window: the tracks selected on the timeline.", maxLength: 32, placeholders: { count: "How many tracks are selected (2 or more)." } },
+      "editor.evenOut.trackCount": { description: "Part of the line under a choice in the 'Even out loudness' window: how many tracks it covers.", placeholders: { count: "A number of tracks." } },
+      "editor.evenOut.takeCount": { description: "Part of the line under a choice in the 'Even out loudness' window: how many takes it covers.", placeholders: { count: "A number of takes." } },
+      "editor.evenOut.targetLead": { description: "In the 'Even out loudness' window, before the loudness in bold ('−16 LUFS'): every take will play at this loudness." },
+      "editor.evenOut.targetValue": { description: "A loudness, shown in bold after 'Every take plays at'. LUFS is the loudness unit; keep it as LUFS.", placeholders: { lufs: "A loudness number with a minus sign, like −16." } },
+      "editor.evenOut.targetInfoLabel": { description: "Screen-reader name of the (i) beside the loudness in the 'Even out loudness' window; it opens an explanation." },
+      "editor.evenOut.targetInfo": { description: "The explanation the (i) opens in the 'Even out loudness' window: what −16 LUFS is, the 12 dB limit, and that a person's own volumes work on top of evening out." },
+      "editor.evenOut.clear": { description: "Button in the 'Even out loudness' window: takes evening out off the takes in the chosen scope that have it.", maxLength: 20, placeholders: { count: "How many takes are evened out in that scope." } },
+      "editor.evenOut.run": { description: "The main button of the 'Even out loudness' window.", maxLength: 32, placeholders: { count: "How many takes it will even out." } },
+      "editor.evenOut.measuring": { description: "Progress text while the 'Even out loudness' window measures each take's loudness.", placeholders: { done: "How many takes are measured so far.", count: "How many takes it will measure." } },
+      "editor.evenOut.skipped": { description: "Shown in the 'Even out loudness' window after a run, when some takes could not be measured on this device (too long, a slow network, too little memory).", placeholders: { count: "How many takes were skipped." } },
+      "editor.evenOut.waiting": { description: "Shown in the 'Even out loudness' window when another Even out (or a background one) is still running; this one starts after it." },
+      "editor.evenOut.notAllowed": { description: "Shown when the person's role does not allow evening out takes." },
+      "editor.evenOut.failed": { description: "Error toast when evening out takes failed." },
+      "editor.evenOut.doneToast": { description: "Toast after evening out: how many takes now play at the loudness. Followed by an Undo button.", placeholders: { count: "How many takes were evened out.", lufs: "The loudness, like −16." } },
+      "editor.evenOut.heldToast": { description: "Second sentence of the toast after evening out, when some takes could not be raised all the way (they would distort); they are marked on the timeline.", placeholders: { count: "How many takes fell short." } },
+      "editor.evenOut.clearedTake": { description: "Toast after clearing evening out from one take in the Station.", placeholders: { take: "The take's name, like 'Take 2'.", line: "The line's name or number.", volume: "The take's own volume, like −2 dB." } },
+      "editor.evenOut.clearedTrack": { description: "Toast after clearing evening out from one track's takes.", placeholders: { track: "The track's name.", count: "How many takes." } },
+      "editor.evenOut.clearedTracks": { description: "Toast after clearing evening out from the takes of several selected tracks.", placeholders: { count: "How many takes." } },
+      "editor.evenOut.clearedFile": { description: "Toast after clearing evening out from every take in the file.", placeholders: { count: "How many takes." } },
+      "editor.evenOut.undo": { description: "The Undo button on an 'Even out loudness' toast.", maxLength: 12 },
+      "editor.evenOut.clipEvened": { description: "Tooltip on the small ≈ mark on a timeline clip's name bar: the take is evened out." },
+      "editor.evenOut.clipHeld": { description: "Tooltip on the small warning mark on a timeline clip's name bar: evening out could not raise this take all the way (it would distort)." },
+      "editor.station.evened": { description: "In the Station, under the play controls: how much evening out raised or lowered this take.", placeholders: { db: "A signed number of decibels, like +10.2 dB." } },
+      "editor.station.evenedPart": { description: "In the Station: how much evening out raised this take, when it could not go all the way (it would distort).", placeholders: { db: "A signed number of decibels, like +12.0 dB." } },
+      "editor.station.notEvened": { description: "In the Station, after evening out was cleared from this take." },
+      "editor.station.yourVolume": { description: "In the Station's evening-out line: the take's own volume, which works on top of evening out. Lowercase, after a dot.", placeholders: { db: "A volume like −2 dB or 0 dB." } },
+      "editor.station.evenAgain": { description: "Link in the Station's line after clearing: evens this take out again.", maxLength: 24 },
+      "editor.station.helpEvenTerm": { description: "Term in the Station's (i) explanation: evening out (setting takes to the same loudness)." },
+      "editor.station.helpEven": { description: "The Station's (i) explanation of evening out: it comes before the take's own volume, and Clear removes only it." },
       "editor.history.stepTakeLevel": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a take's volume or its fade in/out was changed in the Station. A short verb phrase.", maxLength: 40 },
       "editor.history.stepTimingFollowsRecordings": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the file's timing was switched to 'Follows recordings' (each line lasts as long as its recording). Use the same words as the timing control's 'Follows recordings'. A short verb phrase.", maxLength: 40 },
       "editor.history.stepTimingFollowsSource": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the file's timing was switched to 'Follows source' (lines keep the times of the original). Use the same words as the timing control's 'Follows source'. A short verb phrase.", maxLength: 40 },
@@ -9763,6 +10364,29 @@ export const editor = defineNamespace({
           "Lower-case because it is substituted mid-phrase.",
         placeholders: { index: "1-based position of the row in the file." },
       },
+      "editor.line.rowName": {
+        description:
+          "What a line with no reference (no verse, no cue timing) is called " +
+          "wherever lines are listed by name: the selection bar's notes, the " +
+          "generate-voice plan, the health card's list of lines that need " +
+          "attention. It names the line by the label its row shows in the " +
+          "editor table's # column. Shown inside a list of such names or on its " +
+          "own as a list entry, so keep it short; lowercase in English.",
+        maxLength: 12,
+        placeholders: {
+          number:
+            "The label the line's row shows in the editor table's # column, exactly " +
+            "as shown: usually a number (\"4\"), sometimes the source's own label " +
+            "(a spreadsheet's row number, \"14a\"). Do not translate or reformat it.",
+        },
+      },
+      "editor.line.emptyName": {
+        description:
+          "What a line is called in those same lists when it has no reference, no " +
+          "number in the # column, no label and no text of its own to go by: an " +
+          "empty line. Shown on its own as a list entry.",
+        maxLength: 24,
+      },
       "editor.row.editorAria": {
         description:
           "Screen-reader name of the editable translation box, so focusing it " +
@@ -9926,6 +10550,18 @@ export const editor = defineNamespace({
           "is here until a project lead uploads the audio or video. 'Project Lead' " +
           "is the project role name; match the members screen.",
       },
+      "editor.empty.mediaNeedsEveryLanguage": {
+        description:
+          "Body under editor.empty.noMediaSegments for a Project Lead who may not add " +
+          "the file's recording: it is shared by every language, so adding it needs " +
+          "access to every language of the project, and his does not cover them all. " +
+          "'Maintainer' is the project role name; match the members screen.",
+      },
+      "editor.empty.mediaAccessChecking": {
+        description:
+          "Shown briefly (or while offline) in place of the 'add a recording' action " +
+          "while the app asks the server whether this person may add the file's recording.",
+      },
       "editor.note.footnote": {
         description:
           "Kind label on the tooltip of a raised note marker in the source text: a " +
@@ -10011,9 +10647,17 @@ export const editor = defineNamespace({
       "editor.cellMenu.trigger": {
         description:
           "Screen-reader name of the three-dot button at the top-right of a source " +
-          "cell. It opens the one menu holding every action on that cell: edit its " +
-          "source text, edit its timestamps, insert a cell above or below, remove it.",
+          "cell. It opens the one menu holding every action on that cell: copy its " +
+          "source text, edit its source text, edit its timestamps, insert a cell " +
+          "above or below, remove it.",
         maxLength: 20,
+      },
+      "editor.cellMenu.copySource": {
+        description:
+          "Right-click entry on a source cell. Copies that cell's source text to " +
+          "the clipboard. Shown to anyone who can see the cell, including someone " +
+          "who cannot edit it. Imperative.",
+        maxLength: 24,
       },
       "editor.cellMenu.editTimestamps": {
         description:

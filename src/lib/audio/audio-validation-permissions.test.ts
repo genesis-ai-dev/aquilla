@@ -496,9 +496,29 @@ describe("audioBlockedReason — names the project's rule", () => {
       .toBe("Only the people named in this project's settings can validate recordings.")
   })
 
-  it("keeps the own-recording and unrecorded reasons, and the plain one for a floor it cannot name", () => {
+  it("keeps the own-recording reason", () => {
     expect(audioBlockedReason(t, {})("self")).toBe("You recorded this — someone else must validate it")
-    expect(audioBlockedReason(t, { validationRoleFloorAudio: "someday" as never })("role")).toBe("Audio validation unavailable")
+  })
+
+  // AQU-2588 meets AQU-2585 (joined branch, Nov 27): an audio vote needs
+  // Reviewer even when the project sets no minimum, or one this client cannot
+  // read. The role reason names that floor, not "Audio validation unavailable",
+  // so a Viewer or Commenter is told which role validates.
+  it("names Reviewer when the project sets no minimum or one it cannot read", () => {
+    for (const project of [{}, { validationRoleFloorAudio: "someday" as never }, null]) {
+      expect(audioBlockedReason(t, project)("role")).toBe("Only Reviewers and above can validate recordings in this project.")
+    }
+  })
+
+  it("gives a Viewer and a Commenter the Reviewer reason on a project with no minimum", () => {
+    const whole: CellAudioEntry = {
+      attachments: { a: { audioId: "a", url: "", slot: "recording", mimeType: null, voiceId: null, referenceAudioId: null, durationMs: null, label: null, trimStartMs: null, trimEndMs: null } },
+      selectedBySlot: { recording: "a" }, selectedAudioId: "a", selectedGeneratedVoiceAudioId: null, audioTimings: {},
+    } as CellAudioEntry
+    for (const roleLevel of [ROLE.VIEWER, ROLE.COMMENTER]) {
+      expect(takeVoteState(whole, {}, policy({ roleLevel }), "a", { reasonText: audioBlockedReason(t, {}) }))
+        .toEqual({ canVote: false, voted: false, refusal: "Only Reviewers and above can validate recordings in this project." })
+    }
   })
 
   it("reaches the take menu's refusal through takeVoteState", () => {

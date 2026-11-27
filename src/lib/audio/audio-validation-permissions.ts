@@ -112,6 +112,23 @@ export interface TakeBlock {
  * named-validator allowlist. Neither depends on which take is being looked
  * at, so it is resolved once per project rather than once per take.
  */
+/**
+ * The lowest role that may cast an audio vote here. AQU-2588: the higher of
+ * the event's own floor (Reviewer, which the server applies to every audio
+ * vote) and the project's minimum. The project's alone left a project with no
+ * minimum offering Approve to a Viewer, whose press the server then refused.
+ * One function, so the check and the sentence naming it cannot disagree.
+ */
+export function audioVoteFloor(
+  project: Pick<ProjectRecord, "validationRoleFloorAudio"> | null | undefined,
+): number {
+  const floorName = project?.validationRoleFloorAudio
+  return Math.max(
+    requiredRoleFor("cell.audio.validate") ?? 0,
+    (floorName ? VALIDATION_ROLE_FLOOR[floorName] : undefined) ?? 0,
+  )
+}
+
 export function audioValidationScope(
   project: Pick<ProjectRecord, "validationRoleFloorAudio" | "validationNamedUsersAudio">,
   policy: AudioValidationPolicy,
@@ -119,16 +136,7 @@ export function audioValidationScope(
   // A local or git project has no role ladder at all; everything is allowed,
   // exactly as it is for text.
   if (policy.roleLevel !== null) {
-    // AQU-2588: the floor is the higher of the event's own (Reviewer, which
-    // the server applies to every audio vote) and the project's minimum. The
-    // project's alone left a project with no minimum offering Approve to a
-    // Viewer, whose press the server then refused.
-    const floorName = project.validationRoleFloorAudio
-    const floor = Math.max(
-      requiredRoleFor("cell.audio.validate") ?? 0,
-      (floorName ? VALIDATION_ROLE_FLOOR[floorName] : undefined) ?? 0,
-    )
-    if (policy.roleLevel < floor) {
+    if (policy.roleLevel < audioVoteFloor(project)) {
       return { canValidate: false, reason: "role" }
     }
   }
@@ -370,15 +378,18 @@ export function lineValidationTakes<C extends OwnedCell>(
  * the same settings `audioValidationScope` checks: the role floor names the
  * lowest role that may validate, and the named-validator list says that only
  * the people the project's settings name may. Both used to say only "Audio
- * validation unavailable", which left the person nowhere to go. A floor this
- * client cannot name keeps that plain sentence.
+ * validation unavailable", which left the person nowhere to go.
+ *
+ * The role named is the floor the check applies (`audioVoteFloor`): with no
+ * project minimum, or one this client cannot read, that is Reviewer
+ * (AQU-2588), so a Viewer or Commenter is told who validates. Only a level
+ * with no name keeps the plain sentence.
  */
 export function audioBlockedReason(
   t: RoleT,
   project: Pick<ProjectRecord, "validationRoleFloorAudio"> | null | undefined,
 ): (reason: "role" | "allowlist" | "self" | "unrecorded") => string {
-  const floorName = project?.validationRoleFloorAudio
-  const floorKey = floorName && VALIDATION_ROLE_FLOOR[floorName] !== undefined ? roleNameKey(floorName) : undefined
+  const floorKey = roleNameKey(audioVoteFloor(project))
   return (reason) => reason === "self"
     ? t("editor.audioValidation.ownRecordingTooltip")
     : reason === "unrecorded"

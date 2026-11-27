@@ -142,7 +142,8 @@ describe("TakesStrip — audio validation", () => {
   // server's fixed Reviewer floor. The circled take used to say "Click to
   // validate" and take the press, which then did nothing. It now reads as it
   // does for anyone below a project's own minimum: no vote to give, and the
-  // list says why.
+  // list says why, naming the Reviewer floor (AQU-2585 names the rule; joined
+  // branch, Nov 27: it used to say "Audio validation unavailable" here).
   it("offers a Viewer no vote on a project that sets no minimum", async () => {
     render(
       <I18nProvider>
@@ -159,7 +160,7 @@ describe("TakesStrip — audio validation", () => {
     expect(mark).toHaveAttribute("aria-label", "Audio not validated — c1.")
     await userEvent.click(mark)
     const list = await screen.findByRole("dialog")
-    expect(within(list).getByText("Audio validation unavailable")).toBeInTheDocument()
+    expect(within(list).getByText("Only Reviewers and above can validate recordings in this project.")).toBeInTheDocument()
     expect(emitValidate).not.toHaveBeenCalled()
   })
 

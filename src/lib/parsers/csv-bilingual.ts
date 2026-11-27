@@ -51,6 +51,16 @@ export function parseCsvRows(text: string, saysTab = false): string[][] {
 }
 
 /**
+ * The delimiter {@link parseCsvRows} splits `text` on for the same `saysTab`.
+ * AQU-1311: a caller that records what kind of file this is (CSV or TSV) asks
+ * here, so the kind it stores is the decision that split the lines.
+ */
+export function csvDelimiter(text: string, saysTab = false): "," | "\t" {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+  return detectDelimiter(text, saysTab)
+}
+
+/**
  * AQU-1311 (review): a file that says it is tab-separated (a .tsv, or a file
  * the caller has read as TSV) is split on tabs, unless no line has a tab
  * between two fields. A TSV of prose has more commas than tabs, so the count

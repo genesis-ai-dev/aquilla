@@ -596,6 +596,40 @@ describe('artifact parse — stage (REST)', () => {
     })
   })
 
+  it('AQU-1311: a .tsv whose first line looks comma-separated is split on tabs AND stored as "tsv"', async () => {
+    // The first line has more commas than tabs, so the one-line sniff says
+    // "csv"; the .tsv name makes the reader split on tabs. The stored kind
+    // (which picks the export's default format) must say the same.
+    const tsv = 'In the beginning, God created, and all.\tAu commencement, Dieu créa, et tout.\nThe earth was formless, empty, and dark.\tLa terre était informe, vide, et sombre.\n'
+    const artifactId = await upload(env, leadToken, 'prose.tsv', tsv, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(
+      parseReq(leadToken, artifactId, { stage: true, laneId: 'deflane1' }),
+      env,
+    ))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as StageBody
+    expect(body.parse.fileType).toBe('tsv')
+
+    const stored = await tdb.rows<{ commands: unknown }>('changesets')
+    const commands = (
+      typeof stored[0].commands === 'string' ? JSON.parse(stored[0].commands) : stored[0].commands
+    ) as PlanImportCommand[]
+    expect(commands[0].fileType).toBe('tsv')
+    expect(commands[0].cells.map((c) => c.content)).toEqual([
+      'In the beginning, God created, and all.',
+      'The earth was formless, empty, and dark.',
+    ])
+  })
+
+  it('AQU-1311: a comma file misnamed .tsv is read on commas and stored as "csv"', async () => {
+    const artifactId = await upload(env, leadToken, 'pairs.tsv', CSV_BILINGUAL, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('csv')
+    expect(body.sampleCells[0].content).toBe('Hello')
+  })
+
   it('rejects staging past the PlanImport cell cap with validation_failed', async () => {
     // 5001 plaintext paragraphs → 5001 cells (each short line is one segment).
     const big = Array.from({ length: PLAN_IMPORT_MAX_CELLS + 1 }, (_, i) => `Paragraph ${i}.`).join('\n\n')

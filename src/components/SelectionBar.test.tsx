@@ -1582,6 +1582,27 @@ describe("SelectionBar — narrow windows keep every action reachable (question 
     for (const name of ALL) expect(onBar(name)).toBeInTheDocument()
   })
 
+  it("on a phone too narrow even for the count, Play selected and Clear, draws More as its icon and drops the count's note", async () => {
+    viewport = 390
+    WIDTHS.count = 200
+    try {
+      renderBar(makeProject(ROLE.CONTRIBUTOR), [
+        makeCell({ id: "cell-1", original: "Hello" }),
+        makeCell({ id: "cell-2", original: "World" }),
+      ], [], "", { audioMode: true, session: SESSION, audioByCellId: audioMap() })
+      const more = screen.getByRole("button", { name: "More" })
+      expect(more).not.toHaveTextContent("More")
+      expect(bar()).toHaveTextContent("2 selected")
+      expect(bar()).not.toHaveTextContent("need translation")
+      expect(onBar(/^Play selected/)).toBeInTheDocument()
+      expect(bar().className).toContain("max-w-[calc(100vw-2rem)]")
+      await userEvent.setup().click(more)
+      expect(screen.getByRole("menuitem", { name: /^Copy source/ })).toBeInTheDocument()
+    } finally {
+      WIDTHS.count = 80
+    }
+  })
+
   it("Esc in the More menu closes the menu, not the selection", async () => {
     viewport = 390
     const clear = vi.spyOn(selectionModule, "clearSelection")

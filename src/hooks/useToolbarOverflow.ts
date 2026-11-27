@@ -63,30 +63,35 @@ function availableWidth(): number {
   return (document.documentElement.clientWidth || window.innerWidth) - 2 * TOOLBAR_GUTTER_PX
 }
 
-/** How many actions, counted from the end, go into the More menu. */
-export function overflowCount(sizes: Sizes, available: number): number {
-  if (sizes.natural - sizes.more <= available) return 0
+/**
+ * How many actions, counted from the end, go into the More menu, and whether
+ * the bar is still too wide with all of them there (`tight`): then the bar
+ * draws its compact form (see the caller), and as a last resort its label
+ * shortens with an ellipsis rather than run off the screen.
+ */
+export function overflowSplit(sizes: Sizes, available: number): { hidden: number; tight: boolean } {
+  if (sizes.natural - sizes.more <= available) return { hidden: 0, tight: false }
   let width = sizes.natural
   let hidden = 0
   for (let i = sizes.items.length - 1; i >= 0 && width > available; i--) {
     width -= sizes.items[i]
     hidden++
   }
-  return hidden
+  return { hidden, tight: width > available }
 }
 
 export function useToolbarOverflow(overflowable: readonly string[], measureKey: string) {
   const barRef = useRef<HTMLElement | null>(null)
   const sizesRef = useRef<Sizes | null>(null)
-  const [split, setSplit] = useState<{ key: string | null; hidden: number }>({ key: null, hidden: 0 })
+  const [split, setSplit] = useState<{ key: string | null; hidden: number; tight: boolean }>({ key: null, hidden: 0, tight: false })
   // Everything inline (and the More trigger drawn) until this key is measured.
   const measuring = split.key !== measureKey
 
   const refit = useCallback(() => {
     const sizes = sizesRef.current
     if (!sizes) return
-    const hidden = overflowCount(sizes, availableWidth())
-    setSplit((s) => (s.hidden === hidden ? s : { ...s, hidden }))
+    const { hidden, tight } = overflowSplit(sizes, availableWidth())
+    setSplit((s) => (s.hidden === hidden && s.tight === tight ? s : { ...s, hidden, tight }))
   }, [])
 
   useLayoutEffect(() => {
@@ -95,7 +100,7 @@ export function useToolbarOverflow(overflowable: readonly string[], measureKey: 
     if (!bar) return
     const sizes = readSizes(bar, overflowable)
     sizesRef.current = sizes
-    setSplit({ key: measureKey, hidden: overflowCount(sizes, availableWidth()) })
+    setSplit({ key: measureKey, ...overflowSplit(sizes, availableWidth()) })
   }, [measuring, measureKey, overflowable])
 
   useEffect(() => {
@@ -116,5 +121,5 @@ export function useToolbarOverflow(overflowable: readonly string[], measureKey: 
 
   const hidden = measuring ? 0 : split.hidden
   const overflowed = new Set(hidden > 0 ? overflowable.slice(overflowable.length - hidden) : [])
-  return { barRef, measuring, overflowed }
+  return { barRef, measuring, overflowed, tight: !measuring && split.tight }
 }

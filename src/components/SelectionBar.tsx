@@ -1227,7 +1227,11 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     ? t("editor.selection.needTranslation", { count: missingCount })
     : null
   const overflowable = actions.filter((a) => !a.pinned).map((a) => a.id)
-  const { barRef, measuring, overflowed } = useToolbarOverflow(
+  // `tight`: even with every other action under More the bar is wider than a
+  // phone. Then More is drawn as its ⋯ alone and the count drops its "need
+  // translation" note (the table still marks those lines); a label still too
+  // long ends in an ellipsis rather than off the screen.
+  const { barRef, measuring, overflowed, tight } = useToolbarOverflow(
     overflowable,
     [countLabel, needLabel, t("nav.sidebarSection.more"), ...actions.map((a) => `${a.id}:${a.sizeKey}`)].join("|"),
   )
@@ -1244,6 +1248,9 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         // by usePlaybackBarClearance), so its Play/Pause is never covered;
         // with no playback bar, 1rem from the bottom as before.
         "bottom-[calc(var(--playback-bar-clearance,0px)_+_1rem)] rounded-md border bg-card px-2 py-2 text-xs ring-1 ring-foreground/10",
+        // Never wider than the window less its 16 px gutters, once measured
+        // (question 130); while measuring, its full width is what is read.
+        !measuring && "max-w-[calc(100vw-2rem)]",
       )}
       role="toolbar"
       aria-label={t("editor.selection.actions")}
@@ -1251,9 +1258,9 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
       {/* Never wraps: with two validation pairs beside it the label was the
           only flexible thing left and folded onto four lines. It keeps its
           width; the actions that do not fit go into More (question 130). */}
-      <span data-bar-part="count" className="shrink-0 whitespace-nowrap font-medium">
+      <span data-bar-part="count" className={cn("whitespace-nowrap font-medium", measuring ? "shrink-0" : "min-w-0 truncate")}>
         {countLabel}
-        {needLabel && (
+        {needLabel && !tight && (
           <span className="ms-1 text-muted-foreground">
             {needLabel}
           </span>
@@ -1272,8 +1279,9 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           <OverflowMenu
             items={menuItems}
             triggerVariant="outline"
-            triggerSize="sm"
-            triggerLabel={t("nav.sidebarSection.more")}
+            triggerSize={tight ? "icon-sm" : "sm"}
+            triggerLabel={tight ? undefined : t("nav.sidebarSection.more")}
+            ariaLabel={t("nav.sidebarSection.more")}
             side="top"
             align="end"
             testId="selection-more"

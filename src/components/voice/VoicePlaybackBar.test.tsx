@@ -385,10 +385,10 @@ describe("VoicePlaybackBar — the chosen sound", () => {
 // strip along its bottom — the time, previous · play · next, speed, volume,
 // and nothing else.
 describe("VoicePlaybackBar — the media view's strip", () => {
-  it("is 32 px with the time at the left, the three transport buttons, then speed and volume", () => {
+  it("is 40 px with the time at the left, the three transport buttons, then speed and volume", () => {
     render(<VoicePlaybackBar variant="strip" cells={[cell()]} projectId="p" session={null} settings={undefined} />)
     const strip = screen.getByTestId("media-play-strip")
-    expect(strip.className).toContain("h-8")
+    expect(strip.className).toContain("h-10")
     expect(screen.getByTestId("transport-time")).toHaveTextContent("0:00 / 0:00")
     const centre = screen.getByTestId("top-transport")
     expect(Array.from(centre.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -412,6 +412,22 @@ describe("VoicePlaybackBar — the media view's strip", () => {
     expect(screen.getByTestId("transport-volume")).toHaveAttribute("aria-pressed", "true")
     fireEvent.click(screen.getByTestId("transport-volume"))
     expect(screen.getByTestId("transport-volume")).toHaveAttribute("aria-pressed", "false")
+  })
+
+  // AQU-2677 (ETEN 3.2): Play is as big as the Station's (StationTransport's
+  // station-play: size-8, a size-4 filled icon), so it is easy to spot; the
+  // buttons beside it keep their size.
+  it("has a Play button as big as the Station's, with its name and focus ring", () => {
+    render(<VoicePlaybackBar variant="strip" cells={[cell()]} projectId="p" session={null} settings={undefined} />)
+    const play = screen.getByTestId("transport-play")
+    expect(play.className).toMatch(/\bsize-8\b/)
+    expect(play.className).toContain("focus-visible:ring-3")
+    expect(play).toHaveAttribute("aria-label", "Play all")
+    const icon = play.querySelector("svg")!
+    expect(icon.getAttribute("class")).toMatch(/\bsize-4\b/)
+    expect(icon.getAttribute("fill")).toBe("currentColor")
+    const prev = screen.getByRole("button", { name: "Previous line" })
+    expect(prev.className).toMatch(/\bsize-6\b/)
   })
 
   it("drops the time first on a narrow view (a container query), never the buttons", () => {

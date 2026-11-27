@@ -46,6 +46,14 @@ describe("a font's look, from its name", () => {
     ["Calibri", { bold: false, italic: false, smallCaps: false }],
     ["TimesNewRomanPSMT", { bold: false, italic: false, smallCaps: false }],
     ["Helvetica-Light", { bold: false, italic: false, smallCaps: false }],
+    // review: "SC" in a Chinese font's name is Simplified Chinese; "demi"
+    // inside a word is no weight; TeX's math italic is no emphasis
+    ["ABCDEF+NotoSansSC-Regular", { bold: false, italic: false, smallCaps: false }],
+    ["SourceHanSerifSC-Bold", { bold: true, italic: false, smallCaps: false }],
+    ["NotoSerifTC-Regular", { bold: false, italic: false, smallCaps: false }],
+    ["Academica-Book", { bold: false, italic: false, smallCaps: false }],
+    ["Futura-Demi", { bold: true, italic: false, smallCaps: false }],
+    ["CMMI10", { bold: false, italic: false, smallCaps: false }],
   ])("%s", (name, look) => {
     expect(fontLook(name)).toEqual(look)
   })
@@ -196,6 +204,82 @@ describe("an untagged PDF typeset with bold and italic fonts", () => {
 })
 
 describe("what formatting does not change", () => {
+  // review: a long italic title that fills a whole line of a justified paragraph
+  it("keeps a paragraph whole when one of its full lines is wholly italic", async () => {
+    // Helvetica's oblique has the regular's widths: every line here is full
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: "", x: 72, y: 700, spans: [{ text: BODY.slice(0, 40) }, { text: BODY.slice(40), font: "italic" }] },
+      { text: BODY, x: 72, y: 687, font: "italic" },
+      { text: BODY, x: 72, y: 674 },
+      { text: "", x: 72, y: 661, spans: [{ text: "and on, to " }, { text: "an italic end.", font: "italic" }] },
+    ] }] })
+    expect((await cells(pdf)).map((c) => c.text)).toEqual([`${BODY} ${BODY} ${BODY} and on, to an italic end.`])
+  })
+
+  it("keeps a paragraph's last line wholly in italic when the italic runs on from the line before", async () => {
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: "", x: 72, y: 700, spans: [{ text: BODY.slice(0, 40) }, { text: BODY.slice(40), font: "italic" }] },
+      { text: "and the italic ends.", x: 72, y: 687, font: "italic" },
+    ] }] })
+    expect((await cells(pdf)).map((c) => c.text)).toEqual([`${BODY} and the italic ends.`])
+  })
+
+  // review: a page with tightly set lines (a list) and looser body text of the same size
+  it("keeps a paragraph whole whose lines sit a little wider apart than other lines on the page", async () => {
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: "", x: 72, y: 780, spans: [{ text: "Contents", font: "bold" }] },
+      { text: "First short line.", x: 72, y: 760 },
+      { text: "Second short line.", x: 72, y: 748 },
+      { text: "Third short line.", x: 72, y: 736 },
+      { text: "Fourth short line.", x: 72, y: 724 },
+      { text: "Fifth short line.", x: 72, y: 712 },
+      { text: BODY, x: 72, y: 690 },
+      { text: BODY, x: 72, y: 675.5 },
+      { text: BODY, x: 72, y: 661 },
+      { text: "and so it ends.", x: 72, y: 646.5 },
+    ] }] })
+    expect((await cells(pdf)).map((c) => c.text).slice(-1)).toEqual([`${BODY} ${BODY} ${BODY} and so it ends.`])
+  })
+
+  // review: a bibliography entry starts with an author's initial and hangs its later lines
+  it("reads a hanging entry that starts with an initial as text, not a lettered list item", async () => {
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: "", x: 72, y: 780, spans: [{ text: "Books", font: "bold" }] },
+      { text: "A. W. Tozer, The Pursuit of God, a book about seeking God that many people", x: 72, y: 760 },
+      { text: "have read.", x: 90, y: 747 },
+      { text: "J. I. Packer, Knowing God, another book that many people have read since", x: 72, y: 730 },
+      { text: "it came out.", x: 90, y: 717 },
+    ] }] })
+    const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.context, s.original])).toEqual([
+      ["Paragraph", "Books"],
+      ["Paragraph", "A. W. Tozer, The Pursuit of God, a book about seeking God that many people have read."],
+      ["Paragraph", "J. I. Packer, Knowing God, another book that many people have read since it came out."],
+    ])
+  })
+
+  it("still reads a lettered list whose letters run on", async () => {
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: "", x: 72, y: 780, spans: [{ text: "Steps", font: "bold" }] },
+      { text: "a) Wash the dish.", x: 72, y: 760 },
+      { text: "b) Rinse the dish.", x: 72, y: 746 },
+    ] }] })
+    const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.original, s.metadata?.listLabel])).toEqual([["Steps", undefined], ["Wash the dish.", "a)"], ["Rinse the dish.", "b)"]])
+  })
+
+  // review: pdf.js gives a lam-alef's vowel after the alef; the reader moves it
+  // back onto the lam, and the looks must stay on their own words
+  it("keeps bold on its own word after a vowelled lam-alef", () => {
+    const piece = (s: string, x: number, bold = false) => ({ s, x, y: 700, b: 0, w: s.length * 5, h: 11, eol: false, dir: "rtl", ...(bold ? { bold: true } : {}) })
+    const pages: PdfPageContent[] = [{ n: 1, box: { x0: 0, y0: 0, x1: 595, y1: 842 }, tree: null, items: [
+      piece("لاَ باب باب باب ", 400), piece("كتاب", 300, true), piece(" باب باب", 200),
+    ] }]
+    const [p] = pdfPagesToParagraphs(pages, (t) => t).paragraphs
+    expect(p.runs?.filter((r) => r.marks.has("b")).map((r) => r.text)).toEqual(["كتاب"])
+    expect(p.runs?.map((r) => r.text).join("")).toBe(p.text)
+  })
+
   it("types no heading from a drop cap, a single large letter", async () => {
     const pdf = buildPdf({ pages: [{ runs: [
       { text: "O", x: 72, y: 740, size: 40 },

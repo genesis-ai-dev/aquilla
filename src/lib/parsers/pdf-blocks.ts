@@ -180,10 +180,16 @@ const MIN_TAG_COVERAGE = 0.8
 export function fontLook(name: string): PdfFontLook {
   const n = name.replace(/^[A-Z]{6}\+/, "")
   const cm = /^(?:CM|LM)([A-Z]+)\d/.exec(n)?.[1] ?? ""
+  // review: "SC" after a Chinese family's name is Simplified Chinese
+  // ("NotoSansSC", "SourceHanSerifSC"), not small caps
+  const chinese = /(?:Sans|Serif|Han|Hei|Song|Kai|Ming|Mono)[-_ ]?(?:SC|TC|HK|CN)(?:$|[-_\d])/i.test(n)
   return {
-    bold: /bold|black|heavy|demi(?!-?light)|(?:^|[-_,\s])(?:Bd|Blk|Hv)(?:It)?(?:$|[-_\d])/i.test(n) || /^(?:BX|B)(?:TI|SL)?$/.test(cm),
-    italic: /italic|oblique|kursiv|slanted|(?:^|[-_,\s]|Bold|Bd|Semibold|Regular|Light|Medium)(?:It|Ita|Ital)(?:$|[-_\d])/i.test(n) || /^(?:TI|SL|BXTI|BXSL|MI)$/.test(cm),
-    smallCaps: /small\s?caps|smcp/i.test(n) || /(?:^|[a-z\d_-])SC(?:$|[-_\d])/.test(n) || cm === "CSC",
+    // review: "demi" as a weight starts its word ("Futura-Demi", "DemiBold"),
+    // never inside one ("Academica")
+    bold: /bold|black|heavy|(?:^|[-_,\s])(?:demi(?!-?light)|Bd|Blk|Hv)(?:It)?(?:$|[-_\d]|[A-Z])/i.test(n) || /Demi(?!-?[Ll]ight)/.test(n) || /^(?:BX|B)(?:TI|SL)?$/.test(cm),
+    // TeX's math italic (CMMI) sets formulas, not emphasis
+    italic: /italic|oblique|kursiv|slanted|(?:^|[-_,\s]|Bold|Bd|Semibold|Regular|Light|Medium)(?:It|Ita|Ital)(?:$|[-_\d])/i.test(n) || /^(?:TI|SL|BXTI|BXSL)$/.test(cm),
+    smallCaps: /small\s?caps|smcp/i.test(n) || (!chinese && /(?:^|[a-z\d_-])SC(?:$|[-_\d])/.test(n)) || cm === "CSC",
   }
 }
 
@@ -967,8 +973,16 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
           // AQU-2799: a line wholly in one look beside a line in another, a
           // gap a little wider than the lines' own spacing (between lines
           // with nothing raised), and a flush-end part of a line
-          const lookChange = !label && prev.look !== l.look && [prev.look, l.look].some((x) => x !== "" && x !== "mixed")
-          const wideGap = !label && !prev.raised && !l.raised && l.size === prev.size && gap > lead(l.size) * 1.15
+          // review: only after a line that stops short (a title, a name), or
+          // before a short line in one look that does not carry on the look
+          // the line before ends in (a bold title after a full line), so a
+          // full line wholly in italic inside a paragraph stays in it; and a
+          // gap only after a line that ends a sentence or stops short, so a
+          // page whose other lines sit tighter splits no paragraph
+          const short = lineEnd(l) < box.end - 0.05 * (box.end - box.start)
+          const carriesOn = prev.lastInk !== null && pieceKey(prev.lastInk) === l.look
+          const lookChange = !label && (prevShort || (short && !carriesOn)) && prev.look !== l.look && [prev.look, l.look].some((x) => x !== "" && x !== "mixed")
+          const wideGap = !label && (prevShort || endsSentence(prev.text)) && !prev.raised && !l.raised && l.size === prev.size && gap > lead(l.size) * 1.15
           brk = lookChange || wideGap || flushEnd[k] || flushEnd[k - 1]
         }
       }
@@ -1046,6 +1060,15 @@ function layoutListItem(b: { lines: Line[] }, raw: string, before: { lines: Line
   const start = lineStart(first)
   const numbered = (o: { lines: Line[] } | undefined) =>
     !!o && NUMBER_START.test(o.lines[0].text) && Math.abs(lineStart(o.lines[0]) - start) <= 0.3 * size
+  // review: a letter ("a)", "B.") is a list's only beside the letter before
+  // or after it, so an entry that starts with an initial ("A. W. Tozer…")
+  // is no list item
+  const letter = (t: string) => /^\(?([a-z])[.)]\s/i.exec(t)?.[1].toLowerCase().charCodeAt(0)
+  const own = letter(raw)
+  if (own !== undefined) {
+    const runsOn = (o: { lines: Line[] } | undefined, step: number) => numbered(o) && letter(o!.lines[0].text) === own + step
+    return runsOn(before, -1) || runsOn(after, 1) ? { kind: "number", level: 0, label, indent } : undefined
+  }
   const hangs = !!second && (Math.abs(first.y - second.y) < 0.45 * size || lineStart(second) - start >= 0.8 * size)
   return hangs || numbered(before) || numbered(after) ? { kind: "number", level: 0, label, indent } : undefined
 }
@@ -1076,8 +1099,14 @@ export function pdfPagesToParagraphs(pages: readonly PdfPageContent[], footnote:
   const perPage = pages.map((_, i) => (tagged[i].byTags ? tagged[i].blocks : layout![i]))
   const paragraphs = listLevelsByIndent(continueAcrossPages(perPage, joiner).map(({ pieces, ...p }): PdfParagraph => {
     const text = lamAlefMarks(p.text)
-    // AQU-2799: bold and italic words
-    const runs = formatted && pieces ? textRuns(text, pieces) : undefined
+    // AQU-2799: bold and italic words. Review: matched to the pieces before
+    // the lam-alef repair moves a vowel, which the pieces do not have there;
+    // looks that no longer join to the text are dropped.
+    let runs = formatted && pieces ? textRuns(p.text, pieces) : undefined
+    if (runs && text !== p.text) {
+      runs = runs.map((r) => ({ ...r, text: lamAlefMarks(r.text) }))
+      if (runs.map((r) => r.text).join("") !== text) runs = undefined
+    }
     return { ...p, text, ...(runs ? { runs } : {}) }
   }))
   return { paragraphs, tagged: anyTags }

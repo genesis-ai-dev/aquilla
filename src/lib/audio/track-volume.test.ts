@@ -14,7 +14,7 @@ import {
   withTrackVolumes,
 } from "./track-volume"
 import { __resetMixerForTests, trackGainDbOf } from "./mixer"
-import { applyClipLevelPcm, hasClipLevel, levelFields } from "@/lib/export/clip-level"
+import { applyClipLevelPcm, hasClipLevel } from "@/lib/export/clip-level"
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT } from "@/lib/timeline/track-slots"
 import type { TimelineTrack } from "@/lib/timeline/tracks"
 import type { CellData } from "@/hooks/useCells"
@@ -97,10 +97,9 @@ describe("exports: every clip carries its track's volume", () => {
     expect(withTrackVolumes(cells, null)).toBe(cells)
   })
 
-  it("applies it after the take's own volume, in the PCM and the level fields", () => {
+  it("applies it after the take's own volume, in the PCM", () => {
     const att = { gainDb: -2, trackGainDb: -6 }
     expect(hasClipLevel({ trackGainDb: -6 })).toBe(true)
-    expect(levelFields(att)).toMatchObject({ gainDb: -2, trackGainDb: -6 })
     const out = applyClipLevelPcm(new Float32Array([0.5]), 48000, att)
     expect(out[0]).toBeCloseTo(0.5 * Math.pow(10, -8 / 20), 5)
   })

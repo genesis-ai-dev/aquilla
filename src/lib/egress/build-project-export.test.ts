@@ -791,10 +791,16 @@ describe("buildProjectExport — track volume (AQU-2664)", () => {
     decodeAudio: async () => new Float32Array(480).fill(0.5),
     ...over,
   })
+  // The samples of the data chunk, wherever it sits: AQU-2488's writer puts
+  // its own chunks (the take's labels) before it, so it is not at byte 44.
   const samples = async (blob: Blob) => {
-    const v = new DataView(await blob.arrayBuffer())
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const v = new DataView(bytes.buffer)
+    let o = 12
+    while (o + 8 <= bytes.length && String.fromCharCode(...bytes.subarray(o, o + 4)) !== "data") o += 8 + v.getUint32(o + 4, true)
+    const end = Math.min(bytes.length, o + 8 + v.getUint32(o + 4, true))
     const out: number[] = []
-    for (let o = 44; o + 1 < v.byteLength; o += 2) out.push(v.getInt16(o, true))
+    for (let i = o + 8; i + 1 < end; i += 2) out.push(v.getInt16(i, true))
     return out
   }
 

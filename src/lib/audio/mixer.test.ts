@@ -206,17 +206,14 @@ describe("an evened-out take in an export", () => {
     expect(hasClipLevel({ loudnessLufs: -28, truePeakDb: -14 })).toBe(false)
   })
 
-  it("guards the SUM of the stages: a take turned up past full scale is held under it, not clipped", () => {
-    // Evened to its -1 dBTP ceiling, then turned up +6 dB by hand.
+  it("carries the SUM of the stages on the take's samples; the peak guard is where the clips meet, once", () => {
+    // Evened to its -1 dBTP ceiling, then turned up +6 dB by hand: the take
+    // carries the whole raise. AQU-2488: the export's one guard (as-heard/
+    // peak-guard.ts) holds the file under full scale after the clips sum, as
+    // the mixer's limiter does on playback (even-out-export.test.ts).
     const kept = new Float32Array(10).fill(Math.pow(10, -13 / 20))
     const out = applyClipLevelPcm(kept, 100, { loudnessLufs: -28, truePeakDb: -13, evenTargetLufs: -16, gainDb: 6 })
-    expect(out[5]).toBeLessThanOrEqual(1) // never past full scale
-    expect(out[5]).toBeGreaterThan(0.891)
-    // A modest over is bent under full scale rather than clipped flat.
-    const near = applyClipLevelPcm(new Float32Array(4).fill(Math.pow(10, -13 / 20)), 100, { loudnessLufs: -28, truePeakDb: -13, evenTargetLufs: -16, gainDb: 0.5 })
-    expect(near[0]).toBeLessThan(1)
-    expect(near[0]).toBeGreaterThan(0.891)
-    expect(out[5]).toBe(Math.fround(guardPeak(Math.pow(10, 5 / 20))))
+    expect(out[5]).toBeCloseTo(Math.pow(10, 5 / 20), 5)
   })
 })
 

@@ -294,6 +294,32 @@ describe("Play all into a chapter nobody has recorded (question 59)", () => {
     expect(carryPlayAllOn({ chapters: BOOK_CHAPTERS, cells: BOOK }, ranOut, skipSilent)?.key).toBe(skipSilent ? "RUT 3" : "RUT 2")
   })
 
+  // Where question 59 meets Play selected (AQU-2123/2579): a selection that
+  // runs from Ruth 1 into the unrecorded Ruth 2 plays its unrecorded lines in
+  // silence with Skip off, steps over them with Skip on, and either way stops
+  // after the last chosen line — Play all's carry-on never picks a run of
+  // selected lines up into Ruth 3.
+  it.each([
+    ["off", false, ["r1v2", "r2v1", "r2v2"]],
+    ["on", true, ["r1v2"]],
+  ] as const)("Play selected across into the unrecorded chapter, Skip %s: plays the chosen lines, then stops", async (_label, skipSilent, heard) => {
+    setSkipSilentLinesPref(skipSilent)
+    const chosen = BOOK.filter((c) => ["r1v2", "r2v1", "r2v2"].includes(c.id))
+    startQueue({ cells: chosen, projectId: "p1", session, snapshot: true }, 0, true)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r1v2" })
+    take("r1v2")!.tick(2)
+    await settle()
+    for (const id of heard.slice(1)) {
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: id })
+      expect(sounding()).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1_550)
+    }
+    await settle()
+    expect(getQueueState().kind).toBe("idle")
+    expect(take("r3v1")).toBeUndefined()
+  })
+
   // The visible change: Play all runs the whole book, and a pick of a chapter
   // nobody has recorded, with Skip off, goes there and plays it in silence.
   it("Skip off: picking the unrecorded chapter during Play all of the whole book goes there, in silence", async () => {

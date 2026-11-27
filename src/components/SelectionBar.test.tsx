@@ -34,6 +34,7 @@ import type { MemberScope } from "@/lib/sync/member-scopes"
 import * as selectionModule from "@/lib/audio/selection"
 import { setQueueTargetSlots, setQueueTimingMode, startQueue } from "@/lib/audio/play-queue"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { toast } from "@/components/ui/toast"
 import posthog from "@/lib/posthog"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
@@ -1438,6 +1439,47 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     } finally {
       setQueueTimingMode("dubbing")
       setQueueTargetSlots(["recording"])
+    }
+  })
+
+  // Question 59 with AQU-2579: with "Skip lines with nothing to play" off,
+  // following the recordings, the queue plays a line nobody has recorded in
+  // silence for its time — so Play is enabled on an unrecorded chapter, and
+  // Play selected over the same lines must be too. Following the source the
+  // queue plays none of them, so it stays greyed out there.
+  it.each([
+    ["following the recordings: enabled, and plays them", "audioFirst", false],
+    ["following the source: still greyed out", "dubbing", true],
+  ] as const)("with Skip off and no selected line recorded, %s", async (_label, mode, disabled) => {
+    setSkipSilentLinesPref(false)
+    setQueueTimingMode(mode)
+    try {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+        audioMode: true, session: SESSION, audioByCellId: new Map(),
+      })
+      const btn = playButton()
+      expect(btn.hasAttribute("disabled")).toBe(disabled)
+      if (!disabled) {
+        await userEvent.setup().click(btn)
+        expect(startQueue).toHaveBeenCalledTimes(1)
+      }
+    } finally {
+      setSkipSilentLinesPref(true)
+      setQueueTimingMode("dubbing")
+    }
+  })
+
+  it("with Skip on, following the recordings, no selected line recorded is still greyed out", () => {
+    setQueueTimingMode("audioFirst")
+    try {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+        audioMode: true, session: SESSION, audioByCellId: new Map(),
+      })
+      expect(playButton()).toBeDisabled()
+    } finally {
+      setQueueTimingMode("dubbing")
     }
   })
 

@@ -33,7 +33,8 @@ import { emitCellValidate, emitCellUnvalidate, emitCellAudioValidate, emitCellAu
 import { useAudioValidationCommit } from "@/lib/audio/audio-validation-commit"
 import { isBulkAudioValidatableByMe, isBulkAudioUnvalidatableByMe } from "@/lib/review/bulk-audio-validation"
 import { fileHasAudio as fileHasAnyAudio } from "@/lib/audio/file-has-audio"
-import { hasAnyPlayableAudio, startQueue } from "@/lib/audio/play-queue"
+import { getQueueTimingMode, hasAnyPlayableAudio, playsSilentLines, startQueue } from "@/lib/audio/play-queue"
+import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
 import { audioEntryFromCell, audioValidationTakes } from "@/lib/audio/audio-validation-permissions"
@@ -399,6 +400,16 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   const playableSelectedCount = useMemo(
     () => playbackRange.filter((c) => hasAnyPlayableAudio([c])).length,
     [playbackRange],
+  )
+  // Question 59: whether the run has anything to play is the Play button's
+  // own question (play-queue `hasAnyPlayableAudio` with `playsSilentLines`).
+  // With "Skip lines with nothing to play" off, following the recordings,
+  // unrecorded lines play in silence for their time, so a selection of them
+  // can be played even though none counts as a line that sounds.
+  const skipSilent = useSkipSilentLinesPref()
+  const canPlaySelected = useMemo(
+    () => hasAnyPlayableAudio(playbackRange, playsSilentLines(skipSilent, getQueueTimingMode())),
+    [playbackRange, skipSilent],
   )
 
   /**
@@ -853,7 +864,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
       inline: (
         <AppTooltip content={
           !session?.jwt ? t("editor.selection.playSelectedUnavailable") :
-          playableSelectedCount === 0 ? t("editor.selection.playSelectedNoAudio") :
+          !canPlaySelected ? t("editor.selection.playSelectedNoAudio") :
           null
         }>
           <Button
@@ -861,7 +872,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
             size="sm"
             variant="secondary"
             onClick={onPlaySelected}
-            disabled={playableSelectedCount === 0 || !session?.jwt}
+            disabled={!canPlaySelected || !session?.jwt}
           >
             <Play className="me-1 h-3.5 w-3.5" />
             {t("editor.selection.playSelected")}

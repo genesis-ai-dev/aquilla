@@ -140,8 +140,8 @@ describe("a chapter recorded only on an added track, following the recordings (A
     setQueueTimingMode("dubbing")
     setQueueTargetSlots(["recording"])
     const cells = RUTH_2()
-    expect(hasAnyPlayableAudio(cells, { freeTiming: true, tracks: { layerSlots: [TRACK], layerTrackSlots: [] } })).toBe(true)
-    expect(hasAnyPlayableAudio(cells, { freeTiming: false, tracks: { layerSlots: [TRACK], layerTrackSlots: [] } })).toBe(false)
+    expect(hasAnyPlayableAudio(cells, false, { freeTiming: true, tracks: { layerSlots: [TRACK], layerTrackSlots: [] } })).toBe(true)
+    expect(hasAnyPlayableAudio(cells, false, { freeTiming: false, tracks: { layerSlots: [TRACK], layerTrackSlots: [] } })).toBe(false)
   })
 
   it("a chapter picked while playing carries playback on into it", () => {
@@ -150,7 +150,7 @@ describe("a chapter recorded only on an added track, following the recordings (A
       { key: "RUT 1", cellIds: ["r1v1"] },
       { key: "RUT 2", cellIds: ["r2v1", "r2v2"] },
     ]
-    expect(planChapterPick({ chapters, lines, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing" }))
+    expect(planChapterPick({ chapters, lines, pickedKey: "RUT 2", playingKey: "RUT 1", queueKind: "playing", skipSilent: true }))
       .toEqual({ kind: "play", chapter: chapters[1] })
   })
 

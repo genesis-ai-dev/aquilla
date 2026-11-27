@@ -234,15 +234,16 @@ import { CloneVoiceModalHost as CloneVoiceModalHostImpl } from "./voice/CloneVoi
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   setQueueTargetSlots, setQueueLayerTrackSlots, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
-  hasAnyPlayableAudio, onQueueRanOut, stopQueue, useQueueStateValue } from "@/lib/audio/play-queue"
+  onQueueRanOut, stopQueue, useQueueStateValue } from "@/lib/audio/play-queue"
 import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import {
-  chapterOfCell, nextPlayableChapter, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
+  chapterOfCell, resolveTimelineChapter, scopeCells, sequenceTimelineCells,
   timelineCellsForMilestoneSplit, timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
-import { applyChapterPick, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
+import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
+import { getSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
 import { useHeldCellIdOnClock, useTransportStateForFile, type UseTransportForFileArgs } from "@/hooks/useTransportForFile"
 import { usePauseAudioWhenHidden } from "@/hooks/usePauseAudioWhenHidden"
@@ -16364,6 +16365,7 @@ export function ProjectWorkspace() {
       pickedKey: key,
       playingKey: queueChapterKeyRef.current,
       queueKind: getQueueState().kind,
+      skipSilent: getSkipSilentLinesPref(),
     })
     const lines = run?.oneMilestone && plan.kind === "play"
       ? scopeCells(run.cells, plan.chapter)
@@ -16407,24 +16409,16 @@ export function ProjectWorkspace() {
       if (rowEndsPlayback({ rowKey: chapter.key, playingKey: queueChapterKeyRef.current, queueKind: getQueueState().kind })) stopQueue()
     }
   })
+  // Question 59: with "Skip lines with nothing to play" off, that includes a
+  // chapter nobody has recorded, played in silence (lib/timeline/chapter-pick).
   useEffect(() => onQueueRanOut((ctx) => {
     const run = chapterRunRef.current
     // Split into milestones plays the page on screen and stops. The arrows
     // turn the page; starting the next milestone here would play lines the
     // timeline is no longer drawing.
-    if (!run || ctx.snapshot || run.oneMilestone) return
-    const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
-    if (!played) return
-    // A run that already holds the later chapters plays them itself. Starting
-    // the next chapter here would begin it again after the book had finished.
-    const last = chapterOfCell(run.chapters, ctx.cells[ctx.cells.length - 1]?.id)
-    if (last && last.key !== played.key) return
-    const linesOf = (chapter: TimelineChapter) => scopeCells(run.cells, chapter)
-    const next = nextPlayableChapter(run.chapters, played.key, (chapter) => hasAnyPlayableAudio(linesOf(chapter)))
-    if (!next) return
-    setChosenScopeKey(next.key)
-    // After the queue's own bookkeeping for the run that ended.
-    queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0))
+    if (!run || run.oneMilestone) return
+    const next = carryPlayAllOn(run, ctx, getSkipSilentLinesPref())
+    if (next) setChosenScopeKey(next.key)
   }), [])
 
   // A REMOTE mode change gets an acknowledged heads-up — deferred while the
@@ -21188,7 +21182,7 @@ export function ProjectWorkspace() {
               // the panels, so no fold or full screen ever hides it.
               <VoicePlaybackBar
                 variant="strip"
-                // AQU-1758: on a book, the chapter on the timeline.
+                // AQU-1758: on a book, every chapter, as the timeline shows them.
                 cells={timelineBarCells}
                 projectId={project.id}
                 session={frontierSession ?? null}

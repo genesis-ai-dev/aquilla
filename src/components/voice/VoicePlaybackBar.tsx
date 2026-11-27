@@ -17,7 +17,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  hasAnyPlayableAudio, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  hasAnyPlayableAudio, playsSilentLines, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
   setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
@@ -29,6 +29,7 @@ import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/
 import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
+import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { fmtClock } from "@/components/timeline/format"
 import { usePlaybackBarClearance } from "@/hooks/usePlaybackBarClearance"
 import type { CellData } from "@/hooks/useCells"
@@ -182,11 +183,17 @@ export function VoicePlaybackBar({
   // makes the cells file-timed, which hands the file from the picture or the
   // virtual clock to the queue. A press in that window went to the engine that
   // was about to lose the file, so nothing sounded (AQU-1643).
+  // Question 59: with "Skip lines with nothing to play" off, following the
+  // recordings, lines nobody has recorded play in silence for their time, so
+  // there is something to play — the same rule the chapter picker and Play
+  // all's next chapter use. Following the source the queue plays none.
   // AQU-2495 (review, Nov 9): following the recordings, a take on an added
   // track plays too, so a chapter recorded only on added tracks can be played.
+  const skipSilent = useSkipSilentLinesPref()
+  const playsSilent = playsSilentLines(skipSilent, freeTiming ? "audioFirst" : "dubbing")
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo || hasAnyPlayableAudio(cells, { freeTiming, tracks: programmeTracks })),
-    [audioLoaded, drivesVideo, cells, freeTiming, programmeTracks],
+    () => audioLoaded && (drivesVideo || hasAnyPlayableAudio(cells, playsSilent, { freeTiming, tracks: programmeTracks })),
+    [audioLoaded, drivesVideo, cells, playsSilent, freeTiming, programmeTracks],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined
@@ -299,7 +306,7 @@ export function VoicePlaybackBar({
           }
           const tracks = { freeTiming, tracks: programmeTracks }
           for (let i = (at >= 0 ? at : cells.length) - 1; i >= 0; i--) {
-            if (hasAnyPlayableAudio([cells[i]], tracks)) { startAt(i); return }
+            if (hasAnyPlayableAudio([cells[i]], playsSilent, tracks)) { startAt(i); return }
           }
           return
         }
@@ -317,7 +324,7 @@ export function VoicePlaybackBar({
         : lineStarts.find((t) => t > from)
       videoController.seek(Math.max(0, next ?? (dir < 0 ? 0 : duration)))
     },
-    [drivesVideo, videoController, currentTime, duration, lineStarts, transport.kind, startCellId, cells, startAt, freeTiming, programmeTracks],
+    [drivesVideo, videoController, currentTime, duration, lineStarts, transport.kind, startCellId, cells, startAt, freeTiming, programmeTracks, playsSilent],
   )
 
   const progressFraction = duration > 0 ? Math.min(1, currentTime / duration) : 0

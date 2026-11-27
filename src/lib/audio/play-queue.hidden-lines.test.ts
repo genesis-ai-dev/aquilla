@@ -249,6 +249,9 @@ describe("Play all from the bottom bar", () => {
   })
 
   it("has nothing to play when only hidden lines are voiced", () => {
-    expect(hasAnyPlayableAudio([hidden(line("a", 0, 0))])).toBe(false)
+    expect(hasAnyPlayableAudio([hidden(line("a", 0, 0))], false)).toBe(false)
+    // Skip off, following the recordings, plays an unrecorded line through in
+    // silence, never a hidden one.
+    expect(hasAnyPlayableAudio([hidden(line("a", 0, 0))], true)).toBe(false)
   })
 })

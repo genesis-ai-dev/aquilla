@@ -6,6 +6,16 @@
 // the same start Play all makes when it carries on into the next chapter. A
 // chapter with nothing to play cannot carry it on, so playback stops there.
 //
+// Question 59 (Sam): "nothing to play" follows "Skip lines with nothing to
+// play". On, a chapter nobody has recorded has nothing to play: the picker
+// stops there and Play all steps over it. Off, following the recordings, its
+// lines play in silence for their time, as a silent line inside a chapter
+// does, so the picker goes there and Play all goes on into it. Following the
+// source the queue never plays a silent line, so such a chapter has nothing
+// to play either way. Both ask play-queue's `hasAnyPlayableAudio` with its
+// `playsSilentLines` (the setting and the queue's timing), the same question
+// the Play button asks.
+//
 // Paused on another chapter: that playback ends, as it always has, and the
 // timeline shows the chapter picked. Picking the chapter that is playing, or
 // picking with nothing playing on this file, only shows it.
@@ -17,13 +27,15 @@
 
 import type { CellData } from "@/hooks/useCells"
 import {
+  getQueueTimingMode,
   hasAnyPlayableAudio,
+  playsSilentLines,
   startQueue,
   stopQueue,
   type PlayContext,
   type QueueState,
 } from "@/lib/audio/play-queue"
-import { scopeCells, type TimelineChapter } from "./sequence-timeline"
+import { chapterOfCell, nextPlayableChapter, scopeCells, type TimelineChapter } from "./sequence-timeline"
 
 export type ChapterPickPlan =
   | { kind: "show" }
@@ -36,6 +48,7 @@ export function planChapterPick({
   pickedKey,
   playingKey,
   queueKind,
+  skipSilent,
 }: {
   chapters: readonly TimelineChapter[]
   /** The lines the book's timeline may draw, before any chapter. */
@@ -44,11 +57,15 @@ export function planChapterPick({
   /** The chapter playback is on in this file, or null. */
   playingKey: string | null
   queueKind: QueueState["kind"]
+  /** "Skip lines with nothing to play". */
+  skipSilent: boolean
 }): ChapterPickPlan {
   if (!playingKey || playingKey === pickedKey) return { kind: "show" }
   if (queueKind !== "playing" && queueKind !== "loading") return { kind: "stop" }
   const chapter = chapters.find((c) => c.key === pickedKey)
-  if (!chapter || !hasAnyPlayableAudio(scopeCells(lines, chapter))) return { kind: "stop" }
+  if (!chapter || !hasAnyPlayableAudio(scopeCells(lines, chapter), playsSilentLines(skipSilent, getQueueTimingMode()))) {
+    return { kind: "stop" }
+  }
   return { kind: "play", chapter }
 }
 
@@ -72,6 +89,34 @@ export function applyChapterPick(
   }
   stopQueue()
   return false
+}
+
+/**
+ * Play all carries on into the next chapter: a run of one chapter of this
+ * file played out (`ctx`, from play-queue's `onQueueRanOut`), so the next
+ * chapter with anything to play starts from its first line. Returns that
+ * chapter, or null when there is none and playback ends. A run that already
+ * holds the later chapters plays them itself: starting the next chapter here
+ * would begin it again after the book had finished.
+ */
+export function carryPlayAllOn(
+  run: { chapters: readonly TimelineChapter[]; cells: readonly CellData[] },
+  ctx: PlayContext,
+  /** "Skip lines with nothing to play". */
+  skipSilent: boolean,
+): TimelineChapter | null {
+  if (ctx.snapshot) return null
+  const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
+  if (!played) return null
+  const last = chapterOfCell(run.chapters, ctx.cells[ctx.cells.length - 1]?.id)
+  if (last && last.key !== played.key) return null
+  const playsSilent = playsSilentLines(skipSilent, getQueueTimingMode())
+  const next = nextPlayableChapter(run.chapters, played.key, (chapter) =>
+    hasAnyPlayableAudio(scopeCells(run.cells, chapter), playsSilent))
+  if (!next) return null
+  // After the queue's own bookkeeping for the run that ended.
+  queueMicrotask(() => startQueue({ ...ctx, cells: scopeCells(run.cells, next) }, 0))
+  return next
 }
 
 /**

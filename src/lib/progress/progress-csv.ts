@@ -4,6 +4,7 @@
 // without rendering React.
 
 import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { PROGRESS_CSV_HEADER as CSV_HEADER } from "@/lib/export/exporters/csv-headers"
 
 /** One row of the exported progress table — mirrors the columns visible on screen. */
 export interface ProgressCsvRow {
@@ -13,8 +14,6 @@ export interface ProgressCsvRow {
   cellCount: number
   wordCount: number
 }
-
-const CSV_HEADER = ["File", "Filled", "Approved", "Total cells", "Word count"] as const
 
 /**
  * RFC-4180 field escaping: a field is wrapped in double quotes (with any

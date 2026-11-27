@@ -6,6 +6,7 @@
 import type { CellData } from "@/hooks/useCells"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { neutralizeFormulaLeader } from "./csv-safety"
+import { BILINGUAL_CSV_HEADER } from "./csv-headers"
 
 function csvField(value: string): string {
   const safe = neutralizeFormulaLeader(value)
@@ -16,7 +17,7 @@ function csvField(value: string): string {
 }
 
 export function exportCsv(cells: CellData[]): Blob {
-  const header = "id,source,target"
+  const header = BILINGUAL_CSV_HEADER.join(",")
   const rows = cells.map((c) => {
     const id = csvField(c.group || c.id)
     const src = csvField(effectiveSourceText(c))

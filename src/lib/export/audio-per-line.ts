@@ -51,6 +51,7 @@ import { targetChipGeom } from "@/lib/timeline/lane-timing"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import { stripInternalIds } from "./internal-id-names"
 import { neutralizeFormulaLeader } from "./exporters/csv-safety"
+import { AUDIO_MANIFEST_FOLDERED_HEADER, AUDIO_MANIFEST_HEADER } from "./exporters/csv-headers"
 import { scriptureLabel, scriptureLines, scriptureSegment, type ScriptureLine } from "./scripture-line-names"
 import { defaultTrackTakeId, isSilencedForExport } from "./audio-validation-scope"
 import {
@@ -338,8 +339,8 @@ export function buildManifestCsv(
   // downstream is reading it by position and a silently widened header is the
   // rudest possible change to a sidecar.
   const header = foldered
-    ? "file,track,line,character,start,end,start_seconds,end_seconds,cell_id"
-    : "file,line,character,start,end,start_seconds,end_seconds,cell_id"
+    ? AUDIO_MANIFEST_FOLDERED_HEADER.join(",")
+    : AUDIO_MANIFEST_HEADER.join(",")
   const body = rows.map(({ name, clip }) =>
     [
       csvCell(name),

@@ -50,9 +50,10 @@
 
 import { v4 as uuid } from "uuid"
 import type { Concept, TermRendering, RenderingStatus } from "./types"
-import { neutralizeFormulaLeader, restoreFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { isOurExportHeader, neutralizeFormulaLeader, restoreFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { GLOSSARY_CSV_HEADER } from "@/lib/export/exporters/csv-headers"
 
-const HEADER = "sourceTerm,rendering,status,notes"
+const HEADER = GLOSSARY_CSV_HEADER.join(",")
 
 /** Delimiters we sniff for, in preference order on a tie. */
 const DELIMITERS = [",", "\t", ";", "|"] as const
@@ -96,6 +97,10 @@ export function importConceptsCsv(text: string): Concept[] {
 
   const layout = detectLayout(rows[0])
   const dataRows = layout ? rows.slice(1) : rows
+  // q124: the export's guard apostrophe is dropped only from a file of ours,
+  // known by our header row; anyone else's leading apostrophe is their text.
+  const ours = isOurExportHeader(rows[0])
+  const restore = (text: string): string => (ours ? restoreFormulaLeader(text) : text)
 
   // Accumulate renderings per sourceTerm (case-insensitive key → canonical term).
   const order: string[] = [] // insertion order for stable output
@@ -109,7 +114,7 @@ export function importConceptsCsv(text: string): Concept[] {
       index === undefined ? "" : (cols[index] ?? "").trim()
     // AQU-2593: the export guards a value that starts with a formula character
     // with an apostrophe; drop it again, so the glossary reads back exactly.
-    const value = (index: number | undefined): string => restoreFormulaLeader(cell(index))
+    const value = (index: number | undefined): string => restore(cell(index))
 
     const sourceTerm = layout ? value(layout.source) : value(0)
     if (!sourceTerm) continue
@@ -130,7 +135,7 @@ export function importConceptsCsv(text: string): Concept[] {
       const rowStatus = layout.status === undefined ? undefined : parseStatus(cell(layout.status))
       for (const col of layout.renderings) {
         const status = col.status ?? rowStatus ?? "preferred"
-        for (const rendering of splitMultiValue(cell(col.index), delimiter)) {
+        for (const rendering of splitMultiValue(cell(col.index), delimiter, restore)) {
           entry.renderings.push({ rendering, status })
         }
       }
@@ -425,13 +430,13 @@ function parseDelimited(text: string, delimiter: string): string[][] {
 }
 
 /** Split one cell into several renderings on `;`, `|` or a newline. */
-function splitMultiValue(value: string, delimiter: string): string[] {
+function splitMultiValue(value: string, delimiter: string, restore: (text: string) => string): string[] {
   let parts = [value]
   for (const separator of MULTI_VALUE_SEPARATORS) {
     if (separator === delimiter) continue
     parts = parts.flatMap((part) => part.split(separator))
   }
-  // AQU-2593: each rendering drops the export's guard apostrophe after the
-  // trim, so a rendering that starts with a tab keeps it.
-  return parts.map((part) => restoreFormulaLeader(part.trim())).filter(Boolean)
+  // AQU-2593: each rendering drops the export's guard apostrophe (in a file of
+  // ours, q124) after the trim, so a rendering that starts with a tab keeps it.
+  return parts.map((part) => restore(part.trim())).filter(Boolean)
 }

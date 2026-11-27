@@ -27,7 +27,7 @@
 
 import { v4 as uuid } from "uuid"
 import type { TranslatableString } from "./core-types"
-import { restoreFormulaLeader } from "../export/exporters/csv-safety"
+import { restoreOurExportRows } from "../export/exporters/csv-safety"
 
 // ─── RFC-4180 parser ─────────────────────────────────────────────────────────
 
@@ -158,7 +158,9 @@ function splitRows(text: string, delimiter: "," | "\t"): string[][] {
 
   // AQU-1311: drop the apostrophe our export puts before =, +, -, @, tab or
   // CR, so every CSV/TSV reader built on this parser gets the exported text.
-  return rows.map((r) => r.map(restoreFormulaLeader))
+  // q124: only in a file of ours, known by its header row; any other file
+  // keeps every apostrophe it has.
+  return restoreOurExportRows(rows)
 }
 
 // ─── header detection ────────────────────────────────────────────────────────

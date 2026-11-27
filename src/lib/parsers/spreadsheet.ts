@@ -16,7 +16,7 @@
 
 import JSZip from "jszip"
 import { namedTabSeparated, parseCsvRows } from "./csv-bilingual"
-import { restoreFormulaLeader } from "../export/exporters/csv-safety"
+import { restoreOurExportRows } from "../export/exporters/csv-safety"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import { assertSafeArchiveInputSize, assertSafeZipArchive } from "./zip-safety"
 export { parseCsvRows }
@@ -179,10 +179,11 @@ export function parseCsvToSheet(text: string, fileName: string): SpreadsheetShee
 /**
  * AQU-1311 (review): a CSV of ours opened in Excel and saved as .xlsx keeps
  * the export's guard apostrophe as cell text (Excel needs none in a cell it
- * stores as text), so it is dropped here as on a CSV read.
+ * stores as text), so it is dropped here as on a CSV read: only from a sheet
+ * whose first row is one of our headers (q124).
  */
 function restoreSheet(rows: string[][]): string[][] {
-  return rows.map((row) => row.map(restoreFormulaLeader))
+  return restoreOurExportRows(rows)
 }
 
 /**

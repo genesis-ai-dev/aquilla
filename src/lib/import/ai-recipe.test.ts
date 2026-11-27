@@ -67,10 +67,30 @@ describe("AI-assisted declarative import recipes", () => {
   })
 
   it("drops the apostrophe a CSV export puts before a formula character (AQU-1311)", () => {
+    // Our file export's header row (id,source,target) marks the file as ours (q124).
+    const result = applyDeclarativeRecipe([
+      "id,source,target",
+      "GEN 1:1,'Tis the season,'- Bonjour",
+      "GEN 1:2,''=1+1,'+ plus",
+    ].join("\n"), classification({
+      recordMode: "delimited",
+      delimiter: ",",
+      hasHeader: true,
+      sourceField: "source",
+      targetField: "target",
+      referenceField: "id",
+    }, "scripture"))
+
+    expect(result.map((s) => [s.original, s.translated])).toEqual([
+      ["'Tis the season", "- Bonjour"],
+      ["'=1+1", "+ plus"],
+    ])
+  })
+
+  it("keeps every apostrophe in a CSV whose header is not one of ours (q124)", () => {
     const result = applyDeclarativeRecipe([
       "reference,source,target,speaker",
       "GEN 1:1,'Tis the season,'- Bonjour,'@Narrator",
-      "GEN 1:2,''=1+1,'+ plus,",
     ].join("\n"), classification({
       recordMode: "delimited",
       delimiter: ",",
@@ -81,11 +101,8 @@ describe("AI-assisted declarative import recipes", () => {
       speakerField: "speaker",
     }, "scripture"))
 
-    expect(result.map((s) => [s.original, s.translated])).toEqual([
-      ["'Tis the season", "- Bonjour"],
-      ["'=1+1", "+ plus"],
-    ])
-    expect(result[0].speaker).toBe("@Narrator")
+    expect(result.map((s) => [s.original, s.translated])).toEqual([["'Tis the season", "'- Bonjour"]])
+    expect(result[0].speaker).toBe("'@Narrator")
   })
 
   it("keeps a leading apostrophe in a |-separated list, which our export never writes (AQU-1311 review)", () => {

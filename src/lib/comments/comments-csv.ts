@@ -15,6 +15,7 @@
 import { mentionDisplayText } from "./comment-helpers"
 import { CSV_EOL, toCsvLine } from "@/lib/progress/progress-csv"
 import type { CommentRecord } from "@/lib/sync/comments-read-types"
+import { COMMENTS_CSV_HEADER } from "@/lib/export/exporters/csv-headers"
 
 /** One thread as the page has it on screen, with its labels already resolved. */
 export interface CommentCsvThread {
@@ -35,21 +36,8 @@ export interface CommentCsvThread {
   reference: string
 }
 
-export const COMMENTS_CSV_HEADER = [
-  "Project",
-  "File",
-  "Reference",
-  "Scope",
-  "Thread",
-  "Message",
-  "Reply to",
-  "Author",
-  "Created",
-  "Updated",
-  "Resolved",
-  "Deleted",
-  "Comment",
-] as const
+/** The header row, shared with the import side's recognition of our files (q124). */
+export { COMMENTS_CSV_HEADER }
 
 /** What the deleted-body placeholder reads as in the export. */
 const DELETED_BODY = "[deleted]"

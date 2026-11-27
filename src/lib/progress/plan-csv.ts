@@ -16,19 +16,7 @@ import {
 import { progressPercent } from "./progress-percent"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
-
-const HEADER = [
-  "Unit",
-  "Status",
-  "Target date",
-  "Marked done",
-  "Marked done by",
-  "Translated %",
-  "Validated %",
-  "Audio recorded %",
-  "Audio validated %",
-  "Last activity",
-] as const
+import { PLAN_CSV_HEADER as HEADER } from "@/lib/export/exporters/csv-headers"
 
 /**
  * Human-readable status, worded exactly as the board's English group headings

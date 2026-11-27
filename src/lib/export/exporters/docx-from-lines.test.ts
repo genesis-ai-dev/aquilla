@@ -9,6 +9,9 @@
  *    back: same paragraphs, same headings, same footnotes.
  *  - A PDF imported and exported this way comes back as a Word document of
  *    its paragraphs, which is what Sam asked for.
+ *  - AQU-2799: a PDF typeset with bold and italic words, headings and lists
+ *    comes back as Word with them: the Word import reads the same looks,
+ *    headings and list styles back.
  *  - The parts are built to the ECMA-376 schema; the schema run itself is a
  *    scratch check (xmllint against the r4 schemas), the shape is pinned here.
  */
@@ -18,7 +21,7 @@ import JSZip from "jszip"
 import type { CellData } from "@/hooks/useCells"
 import { prepareImportFile } from "@/lib/import"
 import { extractDocxStrings } from "@/lib/parsers/docx"
-import { pdfOfParagraphs } from "@/lib/parsers/__fixtures__/build-pdf"
+import { buildPdf, pdfOfParagraphs } from "@/lib/parsers/__fixtures__/build-pdf"
 import { docxFromLinesFiles, exportDocxFromLines, linesToParagraphs } from "./docx-from-lines"
 import { scopeCellsForExport } from "../validation-scope"
 
@@ -134,6 +137,91 @@ describe("a PDF source comes back as Word", () => {
       { type: "text", context: "Paragraph", text: "A first paragraph that is long enough to wrap onto a second line of the page, so the reader joins it." },
       { type: "text", context: "Paragraph", text: "A second paragraph." },
     ])
+  })
+})
+
+describe("AQU-2799: a formatted PDF comes back as Word with its formatting", () => {
+  const BODY = "This line of body text is set across the whole column so the reader finds its edges"
+  const formattedPdf = () => buildPdf({ pages: [{ runs: [
+    { text: "Samuel Example", x: 72, y: 770, size: 22 },
+    { text: "", x: 72, y: 740, spans: [{ text: "Dual degree: " }, { text: "B.M. Music Composition", font: "bold" }, { text: " and " }, { text: "summa cum laude", font: "italic" }, { text: "." }] },
+    { text: "\u2022", x: 74, y: 720, size: 8 },
+    { text: "", x: 84, y: 720, spans: [{ text: "Production:", font: "bold" }, { text: " Pro Tools and Logic Pro" }] },
+    { text: "\u2022", x: 74, y: 706, size: 8 },
+    { text: "Piano: advanced", x: 84, y: 706 },
+    { text: "1. Mix the flour and the water.", x: 90, y: 686 },
+    { text: "2. Knead the dough.", x: 90, y: 672 },
+    { text: BODY, x: 72, y: 650 },
+  ] }] })
+
+  async function importedCells(cellUnit: "paragraph" | "sentence" = "paragraph"): Promise<CellData[]> {
+    const prepared = await prepareImportFile(new File([formattedPdf()], "cv.pdf"), { projectId: "p", cellUnit })
+    // as the app stores them: the source's HTML kept beside its text
+    return prepared.results[0].strings.map((s, i) => cell({
+      id: String(i), original: s.original, originalHtml: s.originalHtml, type: s.type, context: s.context, paragraphStart: s.paragraphStart,
+    }))
+  }
+
+  async function reimportWithLooks(blob: Blob) {
+    const strings = await extractDocxStrings(await blob.arrayBuffer(), { cellUnit: "paragraph" })
+    return strings.map((s) => ({ type: s.type ?? "text", context: s.context, text: s.original, ...(s.originalHtml ? { html: s.originalHtml } : {}) }))
+  }
+
+  it("keeps its heading, bold and italic words, and bullet and numbered lists", async () => {
+    const back = await reimportWithLooks(await exportDocxFromLines(await importedCells()))
+    expect(back).toEqual([
+      { type: "heading", context: "Heading 1", text: "Samuel Example" },
+      { type: "text", context: "Paragraph", text: "Dual degree: B.M. Music Composition and summa cum laude.", html: "Dual degree: <b>B.M. Music Composition</b> and <i>summa cum laude</i>." },
+      { type: "text", context: "ListBullet", text: "Production: Pro Tools and Logic Pro", html: "<b>Production:</b> Pro Tools and Logic Pro" },
+      { type: "text", context: "ListBullet", text: "Piano: advanced" },
+      // a numbered item that starts with its own number keeps it, and Word does not number it again
+      { type: "text", context: "ListNumber", text: "1. Mix the flour and the water." },
+      { type: "text", context: "ListNumber", text: "2. Knead the dough." },
+      { type: "text", context: "Paragraph", text: BODY },
+    ])
+  })
+
+  it("writes bullets as a Word list, and numbers a numbered item that has no number of its own", async () => {
+    const files = docxFromLinesFiles([
+      cell({ id: "1", original: "A bullet", context: "List Bullet", paragraphStart: true }),
+      cell({ id: "2", original: "A step", context: "List Number", paragraphStart: true }),
+      cell({ id: "3", original: "Another step", context: "List Number", paragraphStart: true }),
+      cell({ id: "4", original: "A paragraph", paragraphStart: true }),
+      cell({ id: "5", original: "A new list", context: "List Number", paragraphStart: true }),
+    ])
+    const paragraphs = files["word/document.xml"].match(/<w:p>[\s\S]*?<\/w:p>/g)!
+    expect(paragraphs[0]).toContain(`<w:pStyle w:val="ListBullet"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`)
+    expect(paragraphs[1]).toContain(`<w:numId w:val="2"/>`)
+    expect(paragraphs[2]).toContain(`<w:numId w:val="2"/>`)
+    expect(paragraphs[3]).not.toContain("<w:numPr>")
+    // a list after a paragraph counts from 1 again
+    expect(paragraphs[4]).toContain(`<w:numId w:val="3"/>`)
+    expect(files["word/numbering.xml"]).toContain(`<w:num w:numId="3"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`)
+    expect(files["[Content_Types].xml"]).toContain("/word/numbering.xml")
+    expect(files["word/_rels/document.xml.rels"]).toContain('Target="numbering.xml"')
+  })
+
+  it("has no numbering part when there are no list items", () => {
+    expect(docxFromLinesFiles([cell({ original: "Plain." })])["word/numbering.xml"]).toBeUndefined()
+  })
+
+  it("writes a translation's own bold and italic words, and a list item cut into sentences as one item", async () => {
+    const files = docxFromLinesFiles([
+      cell({ id: "1", original: "A bold start.", originalHtml: "A <b>bold</b> start.", translated: "Un comienzo en negrita.", translatedHtml: "<p>Un comienzo <em>en negrita</em>.</p>", context: "List Bullet", paragraphStart: true }),
+      cell({ id: "2", original: "Then more.", translated: "Luego más.", context: "List Bullet" }),
+    ])
+    const xml = files["word/document.xml"]
+    expect(xml.match(/<w:p>/g)).toHaveLength(1)
+    expect(xml).toContain(`<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">en negrita</w:t></w:r>`)
+    expect(xml).not.toContain("<w:b/>")
+    expect(xml).toContain("Luego más.")
+  })
+
+  it("writes the source's looks only while the line falls back to that same source text", () => {
+    const xml = (c: Partial<CellData>) => docxFromLinesFiles([cell({ original: "A bold word.", originalHtml: "A <b>bold</b> word.", ...c })])["word/document.xml"]
+    expect(xml({})).toContain(`<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">bold</w:t></w:r>`)
+    // a translation without looks of its own has none
+    expect(xml({ translated: "Una palabra en negrita." })).not.toContain("<w:b/>")
   })
 })
 

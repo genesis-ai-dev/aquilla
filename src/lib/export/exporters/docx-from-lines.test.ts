@@ -336,9 +336,10 @@ describe("AQU-2799: a formatted PDF comes back as Word with its formatting", () 
 
   async function importedCells(cellUnit: "paragraph" | "sentence" = "paragraph"): Promise<CellData[]> {
     const prepared = await prepareImportFile(new File([formattedPdf()], "cv.pdf"), { projectId: "p", cellUnit })
-    // as the app stores them: the source's HTML kept beside its text
-    return prepared.results[0].strings.map((s, i) => cell({
-      id: String(i), original: s.original, originalHtml: s.originalHtml, type: s.type, context: s.context, paragraphStart: s.paragraphStart, metadata: s.metadata,
+    // as the app stores them: the source's HTML kept beside its text, the
+    // line's own id, and no context (AQU-2799 evidence pass)
+    return prepared.results[0].strings.map((s) => cell({
+      id: s.id, original: s.original, originalHtml: s.originalHtml, type: s.type, context: "", paragraphStart: s.paragraphStart, metadata: s.metadata,
     }))
   }
 
@@ -414,11 +415,10 @@ describe("a paragraph whose first line is left out", () => {
 // Sam, question 135 (Nov 27): a PDF's flush-right date (its own line in the
 // editor) goes back on its title's line in Word, pushed right by a tab stop.
 describe("a flush-right date beside its title", () => {
-  const at = (blockPath: string) => ({ file: "page/1", blockPath })
   const pair = (date: Partial<CellData> = {}) => [
-    cell({ id: "1", original: "Wheaton College", paragraphStart: true, sourceLocation: at("block[2]") }),
-    cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, sourceLocation: at("block[3]"), metadata: { rightTabOf: "block[2]" }, ...date }),
-    cell({ id: "3", original: "Wheaton, Illinois", paragraphStart: true, sourceLocation: at("block[4]") }),
+    cell({ id: "1", original: "Wheaton College", paragraphStart: true }),
+    cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, metadata: { rightTabOf: "1" }, ...date }),
+    cell({ id: "3", original: "Wheaton, Illinois", paragraphStart: true }),
   ]
 
   it("is one Word paragraph: the title, a tab, the date, with a right tab stop at the text's width", () => {
@@ -439,3 +439,40 @@ describe("a flush-right date beside its title", () => {
   })
 })
 
+
+// AQU-2799 evidence pass (Nov 27): the app's store keeps a line's id, text,
+// HTML, type and metadata, but no context ("Heading 2") and no source
+// location. A typeset PDF imported in the app came out with every heading as
+// Heading 1 and every date as its own paragraph; these lines are built as the
+// store gives them back.
+describe("a typeset PDF's lines as the app stores them", () => {
+  const BODY = "This line of plain text runs long enough to be the body of the page."
+  const pdf = () => buildPdf({ mediaBox: [0, 0, 612, 792], pages: [{ runs: [
+    { text: "Jordan Avery", x: 72, y: 740, size: 24, font: "bold" },
+    { text: BODY, x: 72, y: 712 },
+    { text: "Experience", x: 72, y: 686, size: 14, font: "bold" },
+    { text: "Riverbend Press", x: 72, y: 664, font: "bold" },
+    { text: "2021 – 2024", x: 480, y: 664, size: 9 },
+    { text: "Lagos, Nigeria", x: 72, y: 650, font: "italic" },
+    { text: BODY, x: 72, y: 630 },
+  ] }] })
+  async function stored(): Promise<CellData[]> {
+    const prepared = await prepareImportFile(new File([pdf()], "cv.pdf"), { projectId: "p", cellUnit: "paragraph" })
+    return prepared.results[0].strings.map((s) => cell({
+      id: s.id, original: s.original, originalHtml: s.originalHtml, type: s.type, context: "", paragraphStart: s.paragraphStart, metadata: s.metadata,
+    }))
+  }
+
+  it("keeps each heading's level", async () => {
+    const back = await reimport(await exportDocxFromLines(await stored()))
+    expect(back.filter((p) => p.type === "heading").map((p) => [p.text, p.context])).toEqual([
+      ["Jordan Avery", "Heading 1"],
+      ["Experience", "Heading 2"],
+    ])
+  })
+
+  it("sets the date on its title's line after a tab", async () => {
+    const doc = docxFromLinesFiles(await stored())["word/document.xml"]
+    expect(doc).toMatch(/<w:tabs><w:tab w:val="right" w:pos="\d+"\/><\/w:tabs><\/w:pPr><w:r><w:rPr><w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Riverbend Press<\/w:t><\/w:r><w:r><w:tab\/><\/w:r><w:r><w:t xml:space="preserve">2021 – 2024<\/w:t><\/w:r><\/w:p>/)
+  })
+})

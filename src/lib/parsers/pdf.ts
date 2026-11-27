@@ -463,9 +463,11 @@ function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>
   for (const p of paragraphs) {
     const k = (perPage.get(p.page) ?? 0) + 1
     perPage.set(p.page, k)
-    // AQU-2799 (Sam, question 135): a flush-right date names the paragraph
-    // whose line it sat on, so the exports set it back there
-    const tab = p.rightOfPrevious && prevPage === p.page && k > 1 ? { rightTabOf: `block[${k - 1}]` } : {}
+    // AQU-2799 (Sam, question 135): a flush-right date names the line it sat
+    // beside (the line before's id, which the app stores as the line's own),
+    // so the exports set it back there
+    const before = results[results.length - 1]
+    const tab = p.rightOfPrevious && prevPage === p.page && before ? { rightTabOf: before.id } : {}
     prevPage = p.page
     const sourceLocation = { file: `page/${p.page}`, blockPath: `block[${k}]` }
     const segments = splitFootnoteAware(p.text, cellUnit)
@@ -481,7 +483,9 @@ function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>
       // AQU-2680: the page size rides on each page's first line, so the Word
       // export finds it even when some lines are left out of the export.
       const size = k === 1 && i === 0 ? pageSizes.get(p.page) : undefined
-      const metadata = { ...list, ...style, ...(size ? { pageSize: size } : {}), ...(i === 0 ? tab : {}) }
+      // AQU-2799: a heading's level rides in the metadata too, as the app
+      // stores no context and the exports set "Heading 2" from it
+      const metadata = { ...list, ...style, ...(p.heading ? { headingStyle: p.heading } : {}), ...(size ? { pageSize: size } : {}), ...(i === 0 ? tab : {}) }
       results.push({
         id: uuid(),
         original: seg.text,

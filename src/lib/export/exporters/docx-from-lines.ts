@@ -117,8 +117,12 @@ function markedLines(text: string, html: string | undefined): InlineRun[][] | un
 
 function headingStyle(cell: CellData): string | null {
   if (cell.type !== "heading") return null
-  if (cell.context === "Title") return "Title"
-  const level = Number(/^Heading (\d)$/.exec(cell.context ?? "")?.[1] ?? 1)
+  // AQU-2799: the stored line keeps no context; a PDF import records the
+  // heading's level in its metadata
+  const stored = cell.metadata?.headingStyle
+  const name = cell.context || (typeof stored === "string" ? stored : "")
+  if (name === "Title") return "Title"
+  const level = Number(/^Heading (\d)$/.exec(name)?.[1] ?? 1)
   return `Heading${Math.min(6, Math.max(1, level))}`
 }
 
@@ -143,7 +147,7 @@ export function linesToParagraphs(cells: readonly CellData[]): LinesParagraph[] 
     const tabOf = cell.metadata?.rightTabOf
     if (
       typeof tabOf === "string" && current !== undefined && prev !== null && !current.right && !current.list && style === null
-      && runs.length === 1 && prev.sourceLocation?.blockPath === tabOf && prev.sourceLocation.file === cell.sourceLocation?.file
+      && runs.length === 1 && prev.id === tabOf
       && detectStrongTextDirection(text) !== "rtl" && detectStrongTextDirection(current.lines.flat().map((r) => r.text).join("")) !== "rtl"
     ) {
       current.right = {

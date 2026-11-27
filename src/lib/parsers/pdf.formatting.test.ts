@@ -150,11 +150,13 @@ describe("an untagged PDF typeset with bold and italic fonts", () => {
       { text: "Wheaton, Illinois", x: 72, y: 728, font: "italic" },
     ] }] })
     const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
-    expect(read.strings.map((s) => [s.original, s.sourceLocation?.blockPath, s.metadata?.rightTabOf])).toEqual([
-      [BODY, "block[1]", undefined],
-      ["Wheaton College", "block[2]", undefined],
-      ["2022 – May 2026", "block[3]", "block[2]"],
-      ["Wheaton, Illinois", "block[4]", undefined],
+    // by the title line's id: the app stores it as the line's own id
+    const title = read.strings[1].id
+    expect(read.strings.map((s) => [s.original, s.metadata?.rightTabOf])).toEqual([
+      [BODY, undefined],
+      ["Wheaton College", undefined],
+      ["2022 – May 2026", title],
+      ["Wheaton, Illinois", undefined],
     ])
   })
 

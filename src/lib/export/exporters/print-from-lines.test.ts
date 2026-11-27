@@ -20,11 +20,12 @@ function cell(overrides: Partial<CellData>): CellData {
   } as CellData
 }
 
-/** A PDF read by the app's import, as its cells are stored. */
+/** A PDF read by the app's import, as its cells are stored: the line's own
+ *  id, no context (AQU-2799 evidence pass: the store keeps none). */
 async function imported(pdf: ArrayBuffer, translate?: (original: string) => string): Promise<CellData[]> {
   const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
-  return read.strings.map((s, i) => cell({
-    id: String(i), original: s.original, translated: translate?.(s.original) ?? "", type: s.type, context: s.context,
+  return read.strings.map((s) => cell({
+    id: s.id, original: s.original, originalHtml: s.originalHtml, translated: translate?.(s.original) ?? "", type: s.type, context: "",
     paragraphStart: s.paragraphStart, metadata: s.metadata,
   }))
 }
@@ -59,7 +60,8 @@ describe("the PDF's print page", () => {
     expect(body(page)).toBe([
       "<body>",
       "<h1>Chapter One</h1>",
-      '<p class="b">A Bold Subtitle</p>',
+      // the stored line's HTML is bold too (AQU-2799): bold either way
+      '<p class="b"><strong>A Bold Subtitle</strong></p>',
       '<p class="li li-0"><span class="li-label" aria-hidden="true">a)</span>Wash</p>',
       '<p class="li li-0"><span class="li-label" aria-hidden="true">b)</span>Rinse</p>',
       '<p class="li li-1"><span class="li-label" aria-hidden="true">\u25e6</span>Gently</p>', // Word's bullet for the second level
@@ -171,22 +173,40 @@ describe("the PDF's print page of a formatted PDF", () => {
 // Sam, question 135 (Nov 27): the print page sets the date on its title's line, at the right.
 describe("the print page of a flush-right date", () => {
   it("prints the title and its date on one line, the date at the right", () => {
-    const at = (blockPath: string) => ({ file: "page/1", blockPath })
     const page = buildPrintPage([
-      cell({ id: "1", original: "Wheaton College", originalHtml: "<b>Wheaton College</b>", paragraphStart: true, sourceLocation: at("block[2]") }),
-      cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, sourceLocation: at("block[3]"), metadata: { rightTabOf: "block[2]" } }),
+      cell({ id: "1", original: "Wheaton College", originalHtml: "<b>Wheaton College</b>", paragraphStart: true }),
+      cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, metadata: { rightTabOf: "1" } }),
     ], { title: "t" })
     expect(page).toContain(".tab-row{display:flex;justify-content:space-between;align-items:baseline;gap:12pt}")
     expect(body(page)).toContain(`<p class="tab-row"><span><strong>Wheaton College</strong></span><span class="tab-end">2022 – May 2026</span></p>`)
   })
 
   it("keeps a wholly bold title's bold off its plain date", () => {
-    const at = (blockPath: string) => ({ file: "page/1", blockPath })
     const page = buildPrintPage([
-      cell({ id: "1", original: "Wheaton College", paragraphStart: true, sourceLocation: at("block[2]"), metadata: { paragraphBold: true } }),
-      cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, sourceLocation: at("block[3]"), metadata: { rightTabOf: "block[2]" } }),
+      cell({ id: "1", original: "Wheaton College", paragraphStart: true, metadata: { paragraphBold: true } }),
+      cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, metadata: { rightTabOf: "1" } }),
     ], { title: "t" })
     expect(body(page)).toContain(`<p class="tab-row"><span class="b">Wheaton College</span><span class="tab-end">2022 – May 2026</span></p>`)
   })
 })
 
+
+// AQU-2799 evidence pass (Nov 27): lines as the app stores them (no context,
+// the line's own id) still print their heading levels and the date at the right.
+describe("the print page of a typeset PDF's stored lines", () => {
+  it("prints a second-level heading as one and the date on its title's line", async () => {
+    const BODY = "This line of plain text runs long enough to be the body of the page."
+    const pdf = buildPdf({ mediaBox: [0, 0, 612, 792], pages: [{ runs: [
+      { text: "Jordan Avery", x: 72, y: 740, size: 24, font: "bold" },
+      { text: BODY, x: 72, y: 712 },
+      { text: "Experience", x: 72, y: 686, size: 14, font: "bold" },
+      { text: "Riverbend Press", x: 72, y: 664, font: "bold" },
+      { text: "2021 – 2024", x: 480, y: 664, size: 9 },
+      { text: BODY, x: 72, y: 644 },
+    ] }] })
+    const page = body(buildPrintPage(await imported(pdf), { title: "cv" }))
+    expect(page).toMatch(/<h1[^>]*>(<strong>)?Jordan Avery(<\/strong>)?<\/h1>/)
+    expect(page).toMatch(/<h2[^>]*>(<strong>)?Experience(<\/strong>)?<\/h2>/)
+    expect(page).toMatch(/<p class="tab-row"><span[^>]*>.*Riverbend Press.*<\/span><span class="tab-end">2021 – 2024<\/span><\/p>/)
+  })
+})

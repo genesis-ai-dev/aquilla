@@ -25,6 +25,7 @@ const take = (over: Partial<AudioValidationTake> & { audioId: string }): AudioVa
   validators: [],
   isGenerated: false,
   canValidate: true,
+  canWithdraw: true,
   ...over,
 })
 

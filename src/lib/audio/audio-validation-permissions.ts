@@ -17,6 +17,7 @@ import {
 } from "@/lib/sync/cell-audio-read-types"
 // AQU-1571: one floor table for text and audio, as the server keeps one.
 import { VALIDATION_ROLE_FLOOR } from "@/lib/review/text-validation-policy"
+import { canPerform, requiredRoleFor } from "@/lib/sync/role-policy"
 import { pieceNames } from "@/lib/audio/take-groups"
 import { roleNameKey, type RoleT } from "@/lib/frontier/roles"
 
@@ -106,9 +107,10 @@ export interface TakeBlock {
 }
 
 /**
- * The project-wide half of the question: role floor, then the named-validator
- * allowlist. Neither depends on which take is being looked at, so it is
- * resolved once per project rather than once per take.
+ * The project-wide half of the question: role floor (the server's Reviewer
+ * floor for an audio vote, or the project's minimum if higher), then the
+ * named-validator allowlist. Neither depends on which take is being looked
+ * at, so it is resolved once per project rather than once per take.
  */
 export function audioValidationScope(
   project: Pick<ProjectRecord, "validationRoleFloorAudio" | "validationNamedUsersAudio">,
@@ -117,9 +119,16 @@ export function audioValidationScope(
   // A local or git project has no role ladder at all; everything is allowed,
   // exactly as it is for text.
   if (policy.roleLevel !== null) {
+    // AQU-2588: the floor is the higher of the event's own (Reviewer, which
+    // the server applies to every audio vote) and the project's minimum. The
+    // project's alone left a project with no minimum offering Approve to a
+    // Viewer, whose press the server then refused.
     const floorName = project.validationRoleFloorAudio
-    const floor = floorName ? VALIDATION_ROLE_FLOOR[floorName] : undefined
-    if (floor !== undefined && policy.roleLevel < floor) {
+    const floor = Math.max(
+      requiredRoleFor("cell.audio.validate") ?? 0,
+      (floorName ? VALIDATION_ROLE_FLOOR[floorName] : undefined) ?? 0,
+    )
+    if (policy.roleLevel < floor) {
       return { canValidate: false, reason: "role" }
     }
   }
@@ -173,6 +182,11 @@ export function audioValidationTakes(
 ): AudioValidationTake[] {
   if (!entry) return []
   const scope = audioValidationScope(project, policy)
+  // AQU-2588: taking back your own vote is the event's role floor and nothing
+  // else, as on the server (route.ts applies the project's minimum, its named
+  // list and self-validation to casting a vote only). Project-wide, like the
+  // scope, so it is resolved once.
+  const canWithdraw = canPerform("cell.audio.unvalidate", policy.roleLevel)
   // AQU-1767: a piece goes by its take's name, numbered by where it sits.
   const names = pieceNames(Object.values(entry.attachments))
   const selected = selectedDubTakes(entry)
@@ -197,6 +211,7 @@ export function audioValidationTakes(
       isGenerated: Boolean(take.voiceId),
       canValidate: verdict.canValidate,
       ...(verdict.reason ? { blockedReason: reasonText(verdict.reason) } : {}),
+      canWithdraw,
     }
   })
 }
@@ -208,11 +223,20 @@ export function audioValidationTakes(
  * that a piece answered for its whole take). A take the line does not measure
  * (not selected, or the source clip) takes no vote.
  *
+ * `canVote` is whether the press the menu would offer is allowed: taking the
+ * vote back when they have one (`canWithdraw`), casting one when they have not
+ * (`canValidate`). AQU-2588: it used to be `canValidate` for both, which hid
+ * "Remove approval" from a Reviewer below a higher project minimum, or on
+ * their own recording after self-validation was turned off — removals the
+ * server accepts.
+ *
  * AQU-2585: a take the line measures but the viewer may not vote on says why
  * (`refusal`), so the menu greys the item with that reason instead of hiding
  * it: the project's audio floor or named validators, no self-approval
  * (`reasonText` translates them), or, before those pass, a file outside the
- * viewer's assignment (`outOfScope`, already translated).
+ * viewer's assignment (`outOfScope`, already translated), which refuses a
+ * removal as well as a vote. `voted` stays the truth either way, so a refused
+ * removal is greyed as "Remove", not as "Approve".
  */
 export function takeVoteState(
   entry: CellAudioEntry | undefined,
@@ -227,9 +251,13 @@ export function takeVoteState(
   const take = audioValidationTakes(entry, project, policy, opts.reasonText ?? (() => ""))
     .find((x) => x.audioId === audioId)
   if (!take) return { canVote: false, voted: false }
-  const refusal = !take.canValidate ? take.blockedReason : opts.outOfScope ?? undefined
-  if (!take.canValidate || refusal) return { canVote: false, voted: false, ...(refusal ? { refusal } : {}) }
-  return { canVote: true, voted: take.validators.includes(policy.username) }
+  const voted = take.validators.includes(policy.username)
+  // A refused removal is only ever the role floor, which the cast's own
+  // reason (`blockedReason`, the role's) already names.
+  const allowed = voted ? take.canWithdraw : take.canValidate
+  const refusal = !allowed ? take.blockedReason : opts.outOfScope ?? undefined
+  if (!allowed || refusal) return { canVote: false, voted, ...(refusal ? { refusal } : {}) }
+  return { canVote: true, voted }
 }
 
 /** Where a take a line's audio check stands for LIVES: the row's own cell, or
@@ -318,6 +346,7 @@ export function lineValidationTakes<C extends OwnedCell>(
         isGenerated: false,
         canValidate: false,
         blockedReason: reasonText("unrecorded"),
+        canWithdraw: false,
         unrecorded: true,
       })
       continue

@@ -9968,8 +9968,8 @@ export const editor = defineNamespace({
       },
       "editor.audioValidation.validatedAutomatically": {
         description:
-          "AQU-2733. Under your own name in the 'Audio validated by' list when your vote on the recording is the " +
-          "one the app cast for you automatically when you recorded it — not one you gave. The word is 'validate', never 'approve'.",
+          "AQU-2733. Under the recorder's name in the 'Audio validated by' list (shown to everyone) when their vote on the recording is the " +
+          "one the app cast for them automatically when they recorded it — not one a person gave. The word is 'validate', never 'approve'.",
       },
       "editor.audioValidation.validateItYourself": {
         description:

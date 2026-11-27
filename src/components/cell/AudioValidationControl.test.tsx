@@ -917,6 +917,22 @@ describe("your automatic vote on your own fresh take", () => {
     expect(fraction()).toHaveTextContent("1/2")
   })
 
+  // AQU-2733, Sam Nov 27 (Work Review question 115/116): everyone sees which
+  // vote is the app's, not only the recorder — a lead checking a line must not
+  // read the app's vote as the recorder's verdict.
+  it("shows 'Validated automatically' under the recorder's name to everyone else too", async () => {
+    draw([take({ audioId: "a", validatorCount: 2, validators: ["bo", "cy"], autoValidators: ["bo"] })])
+    await userEvent.click(listInfo())
+    const list = await screen.findByRole("dialog")
+    const line = within(list).getByTestId("audio-validation-auto-a")
+    expect(line).toHaveTextContent("Validated automatically")
+    // Under bo's name, and only there: cy's vote is a person's.
+    expect(line.closest("li")).toHaveTextContent(/^bo/)
+    expect(within(list).getAllByText("Validated automatically")).toHaveLength(1)
+    // Nothing to press on somebody else's vote.
+    expect(within(list).queryByRole("button", { name: "Validate it yourself" })).toBeNull()
+  })
+
   it("someone else's automatic vote does not change what a press does for you", async () => {
     const { onValidationChange } = draw([take({ audioId: "a", validatorCount: 1, validators: ["bo"], autoValidators: ["bo"] })])
     await userEvent.click(button()!)

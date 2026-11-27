@@ -573,7 +573,12 @@ export function AudioValidationControl({
                               second muted line — the same row shape the text
                               list uses, so the two popovers read alike. */}
                           <ValidatedOnLine value={take.validatorDecidedTs?.[validator]} />
-                          {validator === currentUsername && myVote === "auto" && (
+                          {/* AQU-2733 (Sam, Nov 27): everyone sees which
+                              vote is the app's, under the recorder's name;
+                              yours follows your own click at once. */}
+                          {(validator === currentUsername
+                            ? myVote === "auto"
+                            : (take.autoValidators ?? []).includes(validator)) && (
                             <span data-testid={`audio-validation-auto-${take.audioId}`} className="block text-[11px] text-muted-foreground">
                               {t("editor.audioValidation.validatedAutomatically")}
                             </span>

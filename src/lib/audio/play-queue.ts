@@ -7374,7 +7374,9 @@ function progReadyFits(ready: ProgReady, slot: ProgrammeSlot, target: { audioId:
  */
 function progPrepareNextTake(): void {
   if (timingMode !== "audioFirst" || state.kind !== "playing" || progGate) return
-  const next = progNextTake()
+  // (Review, Nov 27, finding 2): in the pause before this line's own take, the
+  // take still to come is this line's — the one made ready for it is kept.
+  const next = progLeadTake() ?? progNextTake()
   const dueInSec = next ? (next.slot.startSec + (next.slot.targetLeadSec ?? 0) - progLiveSec()) / (progress.rate || 1) : null
   progPrepareTake(next, 0, dueInSec)
 }
@@ -7497,6 +7499,16 @@ function progPrepareAhead(): void {
   progScheduleNextTake()
   progPrepareNextTake()
   progPrepareSpare()
+}
+
+/** This line's own take while the pause before it is waited out. */
+function progLeadTake(): { slot: ProgrammeSlot; cell: CellData; target: TargetAudioRef } | null {
+  const lead = progLead
+  const slot = lead && lead.then === "take" ? progCurrentSlot() : null
+  if (!slot || slot.cellId !== lead!.cellId || progMainEntry(slot.cellId)) return null
+  const cell = activeContext?.cells.find((c) => c.id === slot.cellId)
+  const target = cell && slot.targetWindow ? progTargetFor(cell) : null
+  return cell && target ? { slot, cell, target } : null
 }
 
 /** The next line to HEAR and its own take — what is decoded ahead first,

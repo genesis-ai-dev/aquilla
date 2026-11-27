@@ -1401,6 +1401,27 @@ describe("one seat kept for the next line's take on a player, at the ceiling (se
   })
 })
 
+// Review (Nov 27), finding 2: a line with a pause before its take. Its take's
+// player, made ready during the line before, was let go as the line opened
+// (the next line's was made ready instead), so the take opened cold at the
+// end of the pause and everything held while it loaded.
+describe("a line with a pause before its take, its take on a player (review finding 2)", () => {
+  afterEach(() => { FakeAudio.loadSec = 0 })
+  it("keeps the player made ready for it through the pause, and its take comes in on time, nothing held", async () => {
+    FakeAudio.loadSec = 0.2
+    startQueue(ctxFor([bookLine("p1", 2, { player: true }), bookLine("p2", 2, { player: true, leadMs: 500 }), bookLine("p3", 2, { player: true })]), 0)
+    await settle()
+    const states: string[] = []
+    for (let i = 0; i < 300; i++) {
+      await run(0.01)
+      states.push(getQueueState().kind)
+    }
+    expect(states).not.toContain("loading")
+    expect(FakeAudio.instances.filter((a) => a.madeFor === "p2")).toHaveLength(1)
+    expect(heardAt("p2")! - heardAt("p1")!).toBeLessThan(2.5 + 0.05)
+  })
+})
+
 describe("Play on a line whose take is on the device (AQU-2501)", () => {
   // (Browser pass, Nov 12): the page cues the run paused as it opens, before
   // there is any audio context; that cue gave line 1's take a player, and Play

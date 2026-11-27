@@ -113,3 +113,57 @@ describe("the PDF's print page", () => {
     expect([...page.matchAll(/<span class="li-label" aria-hidden="true">([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(["1.1.1.", "1.1.2.", "1."])
   })
 })
+
+// AQU-2799: a PDF typeset with bold and italic words, headings and lists (Sam's
+// CV) prints with them, as the new Word document is written with them.
+describe("the PDF's print page of a formatted PDF", () => {
+  /** As the app stores the cells: the source's HTML kept beside its text. */
+  async function importedWithLooks(pdf: ArrayBuffer): Promise<CellData[]> {
+    const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
+    return read.strings.map((s, i) => cell({
+      id: String(i), original: s.original, originalHtml: s.originalHtml, type: s.type, context: s.context,
+      paragraphStart: s.paragraphStart, metadata: s.metadata,
+    }))
+  }
+
+  it("prints its heading, bold and italic words, and bullet and numbered lists", async () => {
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: "Samuel Example", x: 72, y: 770, size: 22 },
+      { text: "", x: 72, y: 740, spans: [{ text: "Dual degree: " }, { text: "B.M. Music Composition", font: "bold" }, { text: " and " }, { text: "summa cum laude", font: "italic" }, { text: "." }] },
+      { text: "•", x: 74, y: 720, size: 8 },
+      { text: "", x: 84, y: 720, spans: [{ text: "Production:", font: "bold" }, { text: " Pro Tools" }] },
+      { text: "•", x: 74, y: 706, size: 8 },
+      { text: "Piano: advanced", x: 84, y: 706 },
+      { text: "Selected Works", x: 72, y: 680, font: "smallCaps" },
+      { text: "1. Mix the flour and the water.", x: 72, y: 660 },
+      { text: "2. Knead the dough.", x: 72, y: 646 },
+    ] }] })
+    const page = buildPrintPage(await importedWithLooks(pdf), { title: "cv" })
+    expect(body(page)).toBe([
+      "<body>",
+      "<h1>Samuel Example</h1>",
+      "<p>Dual degree: <strong>B.M. Music Composition</strong> and <em>summa cum laude</em>.</p>",
+      `<p class="li li-0"><span class="li-label" aria-hidden="true">•</span><strong>Production:</strong> Pro Tools</p>`,
+      `<p class="li li-0"><span class="li-label" aria-hidden="true">•</span>Piano: advanced</p>`,
+      "<h2>Selected Works</h2>",
+      `<p class="li li-0"><span class="li-label" aria-hidden="true">1.</span>Mix the flour and the water.</p>`,
+      `<p class="li li-0"><span class="li-label" aria-hidden="true">2.</span>Knead the dough.</p>`,
+      "",
+      "",
+    ].join("\n"))
+  })
+
+  it("prints a translation's own bold, italic, underlined and struck words, and never runs its HTML", () => {
+    const page = buildPrintPage([cell({
+      original: "A plain line.", translated: "Una línea <x> marcada.", paragraphStart: true,
+      translatedHtml: `<p>Una <b>línea</b> <i>&lt;x&gt;</i> <u>mar</u><s>cada</s>.<img src=x onerror=alert(1)></p>`,
+    })], { title: "t" })
+    expect(body(page)).toContain("<p>Una <strong>línea</strong> <em>&lt;x&gt;</em> <u>mar</u><s>cada</s>.</p>")
+  })
+
+  it("prints the source's looks only while the line falls back to that same source text", () => {
+    const print = (c: Partial<CellData>) => body(buildPrintPage([cell({ original: "A bold word.", originalHtml: "A <b>bold</b> word.", paragraphStart: true, ...c })], { title: "t" }))
+    expect(print({})).toContain("<p>A <strong>bold</strong> word.</p>")
+    expect(print({ translated: "Una palabra en negrita." })).toContain("<p>Una palabra en negrita.</p>")
+  })
+})

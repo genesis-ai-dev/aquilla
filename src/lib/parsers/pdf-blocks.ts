@@ -75,6 +75,13 @@ export interface PdfTextPiece {
   italic?: boolean
   /** AQU-2799: set in a small-caps face (from its font's name). */
   smallCaps?: boolean
+  /** AQU-2799: rebuilt in reading order from a line drawn in visual order
+   *  (see `readingOrder`): its text needs no right-to-left repair. */
+  ordered?: boolean
+  /** AQU-2799: a later piece of such a line. It continues the piece before
+   *  it, which it need not sit beside: no jump starts a line before it and no
+   *  gap adds a space (the rebuilt line has its spaces). */
+  cont?: boolean
 }
 
 /** AQU-2799: what a font's name says about its look. */
@@ -289,7 +296,7 @@ const MARK_AT_WORD_START = /(?:^|\s)\p{Mn}/u
  */
 function repairRtl(piece: PdfTextPiece, perGlyph: boolean, script: ArabicScript): PdfTextPiece {
   let s = piece.s
-  if (piece.dir === "rtl") {
+  if (piece.dir === "rtl" && !piece.ordered) {
     if (perGlyph && SEVERAL_LETTER_GLYPH.test(s)) s = unreverseGlyph(s)
     else if (MARK_AT_WORD_START.test(s)) s = s.replace(/(\p{Mn}+)(\p{L})/gu, "$2$1")
   }
@@ -382,6 +389,177 @@ function drawnPerGlyph(page: PdfPageContent): boolean {
   return pieces >= 8 && single >= 0.7 * pieces
 }
 
+// ─── lines drawn in visual order (AQU-2799) ─────────────────────────────────
+
+/** Letters of the right-to-left scripts. */
+const RTL_LETTER = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
+/** A piece of vowel marks only (pdf.js may put a space before them; a
+ *  shadda with its vowel can come as one presentation form, U+FC5E–FC63). */
+const MARKS_ONLY = /^\s*\p{M}+\s*$/u
+const marksOnly = (s: string) => MARKS_ONLY.test(s.normalize("NFKC").replace(/\u0640/g, ""))
+
+/** A piece's direction for reordering: R (right-to-left letters), L (other
+ *  letters, or digits, which keep their order on a right-to-left line), or N. */
+function strongOf(s: string): "R" | "L" | "N" {
+  let r = 0, l = 0
+  for (const c of s) {
+    if (/\p{L}/u.test(c)) { if (RTL_LETTER.test(c)) r++; else l++ }
+    else if (/\p{Nd}/u.test(c)) l++
+  }
+  return r > 0 && r >= l ? "R" : l > 0 ? "L" : "N"
+}
+
+/**
+ * AQU-2799 (Sam, Nov 27): Chrome (Skia) draws a right-to-left line in visual
+ * order: left to right, one glyph a piece, Arabic letters as presentation
+ * forms, each vowel mark its own glyph drawn before its letter. pdf.js gives
+ * the pieces in that order, so the line read backwards ("تقرير الترجمة" as
+ * "ةمجرتلر ايرقت"). A Mac or Word PDF draws in reading order, right to left.
+ *
+ * So the order is decided from where the glyphs sit: a stretch of one line
+ * whose right-to-left pieces run left to right is rebuilt in reading order.
+ * Its marks go on their letter (the next glyph drawn; within a glyph of
+ * several letters, the lam-alef or "الله", the letter under the mark), its
+ * spaces come from the gaps between glyphs (pdf.js adds false ones beside
+ * marks), and its runs are put in reading order as the bidi algorithm does:
+ * on a right-to-left line the runs read right to left and an English run or
+ * number left to right, and on a left-to-right line only its right-to-left
+ * runs turn. Every other line is left as drawn.
+ */
+function readingOrder(page: PdfPageContent, script: ArabicScript): PdfPageContent {
+  if (!page.items.some((it) => isPiece(it) && it.dir === "rtl")) return page
+  // each piece's owner: its marked-content id and whether it is an Artifact,
+  // so a stretch never mixes two tagged blocks
+  const owner: string[] = []
+  const stack: { id: string | null; tag: string | null }[] = []
+  page.items.forEach((it, i) => {
+    if (!isPiece(it)) { if (it.mc === "begin") stack.push({ id: it.id, tag: it.tag }); else stack.pop(); return }
+    let id = ""
+    for (let k = stack.length - 1; k >= 0; k--) if (stack[k].id) { id = stack[k].id!; break }
+    owner[i] = `${id}|${stack.some((e) => e.tag === "Artifact") ? "a" : ""}`
+  })
+  // one slot per item; a rebuilt stretch fills its first piece's slot
+  const out: PdfPageItem[][] = page.items.map((it) => [it])
+  let run: number[] = []
+  let ink: PdfTextPiece | null = null
+  let changed = false
+  const close = () => {
+    if (run.length > 1) {
+      const pieces = run.map((i) => page.items[i] as PdfTextPiece)
+      const rebuilt = drawnLeftToRight(pieces) ? rebuildLine(pieces, script) : null
+      if (rebuilt) {
+        run.forEach((i) => { out[i] = [] })
+        out[run[0]] = rebuilt
+        changed = true
+      }
+    }
+    run = []
+    ink = null
+  }
+  page.items.forEach((it, i) => {
+    if (!isPiece(it)) return
+    if (!it.s || Math.abs(it.b) > 0.01) { close(); return }
+    const blank = !it.s.trim() || marksOnly(it.s)
+    const h = Math.max(it.h, ink?.h ?? 0, 1)
+    // a mark or a space need only be on the line; a glyph also near the last
+    const joins = run.length > 0 && owner[i] === owner[run[0]]
+      && (!ink || (Math.abs(it.y - ink.y) <= 0.45 * h && (blank || gapBetween(ink, it) <= 3 * h)))
+    if (!joins) close()
+    run.push(i)
+    if (!blank) ink = it
+  })
+  close()
+  return changed ? { ...page, items: out.flat() } : page
+}
+
+/** True when the stretch's right-to-left pieces are drawn left to right. */
+function drawnLeftToRight(pieces: readonly PdfTextPiece[]): boolean {
+  let inc = 0, dec = 0
+  let prev: PdfTextPiece | null = null
+  for (const p of pieces) {
+    if (!p.s.trim() || marksOnly(p.s) || p.w <= 0) continue
+    const k = strongOf(p.s)
+    if (k === "L") { prev = null; continue }
+    if (k !== "R") continue
+    if (prev) { if (p.x + p.w / 2 > prev.x + prev.w / 2) inc++; else dec++ }
+    prev = p
+  }
+  return inc > 0 && inc >= 3 * dec
+}
+
+/** The stretch in reading order (see `readingOrder`), or null when it has no ink. */
+function rebuildLine(pieces: readonly PdfTextPiece[], script: ArabicScript): PdfTextPiece[] | null {
+  type Glyph = PdfTextPiece & { k: "R" | "L" | "N" }
+  const glyphs: Glyph[] = []
+  const pending: PdfTextPiece[] = []
+  const eol = pieces.some((p) => p.eol)
+  const putMark = (g: Glyph, m: PdfTextPiece) => {
+    const marks = normalizePresentationForms(m.s, script).replace(/[^\p{M}]/gu, "")
+    const chars = [...g.s]
+    const letters = chars.flatMap((c, j) => (/\p{L}/u.test(c) ? [j] : []))
+    if (!letters.length) { g.s += marks; return }
+    // the letter under the mark: right-to-left letters run from the right
+    const at = g.w > 0 ? (g.k === "R" ? g.x + g.w - m.x : m.x - g.x) / g.w : 0
+    let j = letters[Math.min(letters.length - 1, Math.max(0, Math.floor(at * letters.length)))]
+    while (j + 1 < chars.length && /\p{M}/u.test(chars[j + 1])) j++
+    chars.splice(j + 1, 0, marks)
+    g.s = chars.join("")
+  }
+  for (const p of pieces) {
+    if (!p.s.trim()) continue // pdf.js's spaces; the gaps give the real ones
+    if (marksOnly(p.s)) { pending.push(p); continue }
+    let s = normalizePresentationForms(p.s, script)
+    // pdf.js reversed the piece's glyphs, so its marks came before their letter
+    if (MARK_AT_WORD_START.test(s)) s = s.replace(/(\p{Mn}+)(\p{L})/gu, "$2$1")
+    const g: Glyph = { ...p, s, eol: false, ordered: true, k: strongOf(s) }
+    for (const m of pending.splice(0)) putMark(g, m)
+    glyphs.push(g)
+  }
+  if (!glyphs.length) return null
+  for (const m of pending) putMark(glyphs[glyphs.length - 1], m)
+  glyphs.sort((a, b) => a.x - b.x)
+  // the spaces: a visible gap between two glyphs
+  const seen: Glyph[] = []
+  glyphs.forEach((g, n) => {
+    const a = glyphs[n - 1]
+    if (a && g.x - (a.x + a.w) > 0.15 * Math.max(a.h, g.h, 1) && !/\s$/.test(a.s) && !/^\s/.test(g.s)) {
+      seen.push({ ...a, s: " ", x: a.x + a.w, w: g.x - (a.x + a.w), dir: "ltr", k: "N", bold: undefined, italic: undefined, smallCaps: undefined })
+    }
+    seen.push(g)
+  })
+  // bidi levels: the line's direction from its letters, a neutral between
+  // two runs of one direction takes it, else the line's
+  const letters = (k: "R" | "L") => seen.reduce((n, g) => n + (g.k === k ? (g.s.match(/[\p{L}\p{Nd}]/gu)?.length ?? 0) : 0), 0)
+  const rtl = letters("R") > letters("L")
+  const base = rtl ? 1 : 0
+  const strong = seen.map((g) => g.k)
+  const level = strong.map((_, n) => {
+    let k = strong[n]
+    if (k === "N") {
+      let a = n - 1, b = n + 1
+      while (a >= 0 && strong[a] === "N") a--
+      while (b < seen.length && strong[b] === "N") b++
+      k = a >= 0 && b < seen.length && strong[a] === strong[b] ? strong[a] : "N"
+    }
+    return k === "R" ? 1 : k === "L" ? (rtl ? 2 : 0) : base
+  })
+  const order = seen.map((_, n) => n)
+  for (let lv = Math.max(...level); lv >= 1; lv--) {
+    for (let n = 0; n < order.length; ) {
+      if (level[order[n]] < lv) { n++; continue }
+      let e = n
+      while (e < order.length && level[order[e]] >= lv) e++
+      const span = order.slice(n, e).reverse()
+      order.splice(n, e - n, ...span)
+      n = e
+    }
+  }
+  return order.map((n, i) => {
+    const { k: _k, ...g } = seen[n]
+    return { ...g, ordered: true, ...(i > 0 ? { cont: true } : {}), eol: eol && i === order.length - 1 }
+  })
+}
+
 /** Dot leaders (TOC lines) become one space; every whitespace run one space. */
 const clean = (s: string) => s.replace(/\s*\.{5,}\s*/g, " ").replace(/\s+/g, " ").trim()
 
@@ -445,7 +623,7 @@ class TextJoiner {
         if (pendingBreak) {
           pendingBreak = false
           s = this.joinHyphen(s, it.s).slice(0, -it.s.length || undefined)
-        } else if (prev && prev.w > 0 && it.w > 0 && !/\s$/.test(s) && !/^\s/.test(it.s) && !(mark && marksOnNext(mark, prev, it))) {
+        } else if (prev && prev.w > 0 && it.w > 0 && !it.cont && !/\s$/.test(s) && !/^\s/.test(it.s) && !(mark && marksOnNext(mark, prev, it))) {
           // Two pieces on one baseline with a visible gap, in either reading
           // direction, and no space between them: one space.
           const h = Math.max(it.h, prev.h, 1)
@@ -783,13 +961,13 @@ function layoutLines(page: PdfPageContent, script: ArabicScript, formatted: bool
     const inkJump = formatted && ink && it.s.trim() ? Math.max(it.x - (ink.x + ink.w), ink.x - (it.x + it.w)) : 0
     const newLine = !cur
       || Math.abs(it.y - cur.y) > 0.45 * Math.max(h, cur.h)
-      || (!zeroSpace && jump > 3 * h)
-      || inkJump > 3 * h
+      || (!zeroSpace && !it.cont && jump > 3 * h)
+      || (!it.cont && inkJump > 3 * h)
     const sup = !!cur && !newLine && h < 0.85 * cur.h && it.y - cur.y > 0.12 * cur.h
     if (newLine || !cur) {
       cur = { y: it.y, x: it.x, right: it.x + it.w, h, size: 0, sizeChars: new Map(), text: "", prev: null, mark: null, lastReal: null, rtlBalance: 0, rtl: false, bold: true, italic: true, pieces: [], lastInk: null, raised: false, look: "" }
       lines.push(cur)
-    } else if (!sup && cur.prev && !cur.prev.sup && cur.prev.w > 0 && it.w > 0 && gap > 0.15 * h && !/\s$/.test(cur.text) && !/^\s/.test(it.s) && !(cur.mark && marksOnNext(cur.mark, cur.prev, it))) {
+    } else if (!sup && !it.cont && cur.prev && !cur.prev.sup && cur.prev.w > 0 && it.w > 0 && gap > 0.15 * h && !/\s$/.test(cur.text) && !/^\s/.test(it.s) && !(cur.mark && marksOnNext(cur.mark, cur.prev, it))) {
       cur.text += " "
     }
     // re-review finding 5: as in TextJoiner.join, a zero-width piece is not
@@ -1094,9 +1272,11 @@ function layoutHeading(b: { lines: Line[]; size: number }, raw: string, body: nu
 /** Read the pages' paragraphs. Each page is read by its tags when it has them
  *  and they reach its text, otherwise by its layout, so a page added to a
  *  tagged PDF without tags keeps its text. */
-export function pdfPagesToParagraphs(pages: readonly PdfPageContent[], footnote: FootnoteMarker): PdfReadResult {
+export function pdfPagesToParagraphs(drawn: readonly PdfPageContent[], footnote: FootnoteMarker): PdfReadResult {
+  const script = documentScript(drawn)
+  // AQU-2799: lines drawn in visual order (Chrome) put in reading order
+  const pages = drawn.map((p) => readingOrder(p, script))
   const joiner = new TextJoiner(pages)
-  const script = documentScript(pages)
   // AQU-2799: a PDF with any text in a bold, italic or small-caps face is
   // read with its formatting; any other reads as before
   const formatted = pages.some((p) => p.items.some((it) => isPiece(it) && it.s.trim() !== "" && (it.bold || it.italic || it.smallCaps)))

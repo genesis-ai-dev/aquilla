@@ -8699,9 +8699,29 @@ export function placeInLines(
  */
 function refreshMemoryLevels(): void {
   for (const e of overlayPool) {
-    if (!e.memory) continue
-    e.memory.voice.setLevel(entryLevel(e, e.memory.plan.joinPieces))
+    if (e.memory) e.memory.voice.setLevel(entryLevel(e, e.memory.plan.joinPieces))
+    // (Review, Nov 27, finding 6): …and a take on a player too, so the two
+    // never disagree within a run (a volume set, evening out landing).
+    else if (e.element) relevel(e.element, e.slot, entryLevel(e, e.joinedPieces))
   }
+  // The main player: its take's level read as mixLineElement reads it.
+  const master = currentAudio
+  if (master && currentAttachmentUrl) {
+    const url = currentAttachmentUrl
+    for (const cell of activeContext?.cells ?? []) {
+      const found = Object.entries(cell.attachments ?? {}).find(([, a]) => a.url === url && !a.isDeleted && a.role !== "source")
+      if (!found) continue
+      relevel(master, found[1].slot ?? RECORDING_SLOT, takeLevelsOf(cell.attachments, found[0], 0))
+      break
+    }
+  }
+}
+
+/** A player's level now: on its take gain through the mixer, on its own
+ *  volume straight to the output. Never wires a player into the mixer. */
+function relevel(el: HTMLMediaElement, trackKey: string, level: ClipLevels | null): void {
+  if (isMixed(el)) mixElement(el, trackKey, level)
+  else playUnmixed(el, level, progress.volume)
 }
 
 /** Refresh the queue's snapshot of cells without restarting playback.

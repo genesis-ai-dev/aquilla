@@ -21,7 +21,7 @@ vi.mock("./upload", async (importOriginal) => ({
 
 import { __resetMixerForTests } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
-import { setQueueTimingMode, setQueueVolume, startQueue, stopQueue, type PlayContext } from "./play-queue"
+import { setQueueTimingMode, setQueueVolume, startQueue, stopQueue, updateQueueCells, type PlayContext } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 
 class StubParam {
@@ -153,4 +153,18 @@ describe("a take with a level that is not on this device, on the timeline", () =
     const el = await streamedTake("dubbing", line(undefined, {}))
     expect(el.volume).toBe(1)
   })
+})
+
+// Review (Nov 27), finding 6: a take's level changed while it plays (its
+// volume set, or evening out landing) reaches a take on a player at once, as
+// it reaches a take from memory — the two never disagree within one run.
+describe("a take's level changed while it plays on a player", () => {
+  for (const mode of ["dubbing", "audioFirst"] as const) {
+    it(`${mode === "dubbing" ? "following the source" : "following the recordings"}: the player takes the new level now`, async () => {
+      const el = await streamedTake(mode, line(mode === "audioFirst" ? "media" : undefined, { gainDb: -6 }))
+      updateQueueCells([line(mode === "audioFirst" ? "media" : undefined, { gainDb: -12 })])
+      await settle()
+      expect(el.volume).toBeCloseTo(dB(-12), 5)
+    })
+  }
 })

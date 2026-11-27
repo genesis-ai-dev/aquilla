@@ -303,14 +303,35 @@ describe("TargetAudioLane — per-line Change voice (AQU-2026)", () => {
   it.each([
     ["not-trained" as const, "Narrator can read text but can't re-voice recordings — Change voice works with character, trained and ElevenLabs voices."],
     ["up-to-date" as const, "This take is already in Narrator's voice"],
-    ["busy" as const, "Change voice"],
-  ])("greys the item and gives the reason when it cannot run (%s)", async (blocker, reason) => {
+  ])("greys the item under its own name, the reason behind its (i), when it cannot run (%s)", async (blocker, reason) => {
+    // AQU-2585 (browser pass, Nov 27): like every greyed item in this menu,
+    // Change voice keeps its short name and says why behind a click (i); its
+    // long reason used to be its label.
     const actions = menuActions({ changeVoiceState: vi.fn(() => changeVoiceState({ blocker })) })
     render(lane(actions))
     rightClick("tl-target-c1", 80)
     const item = await screen.findByTestId("tl-take-menu-change-voice")
     expect(item.getAttribute("aria-disabled") === "true" || item.hasAttribute("data-disabled")).toBe(true)
-    expect(item.textContent).toContain(reason)
+    expect(item).toHaveAccessibleName("Change voice")
+    expect(item).toHaveAccessibleDescription(reason)
+    const text = screen.getByTestId("tl-take-menu-change-voice-reason")
+    expect(text).toHaveAttribute("data-open", "false")
+    await userEvent.click(screen.getByRole("button", { name: "About Change voice" }))
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(text).toHaveTextContent(reason)
+    fireEvent.click(item)
+    expect(actions.changeVoice).not.toHaveBeenCalled()
+  })
+
+  // A conversion already running on the line has no extra words: greyed, no (i).
+  it("greys the item with no (i) while a conversion runs on the line", async () => {
+    const actions = menuActions({ changeVoiceState: vi.fn(() => changeVoiceState({ blocker: "busy" })) })
+    render(lane(actions))
+    rightClick("tl-target-c1", 80)
+    const item = await screen.findByTestId("tl-take-menu-change-voice")
+    expect(item.getAttribute("aria-disabled") === "true" || item.hasAttribute("data-disabled")).toBe(true)
+    expect(item.textContent).toBe("Change voice")
+    expect(screen.queryByTestId("tl-take-menu-change-voice-info")).toBeNull()
     fireEvent.click(item)
     expect(actions.changeVoice).not.toHaveBeenCalled()
   })
@@ -347,7 +368,8 @@ describe("TargetAudioLane — Change voice on a recording several lines share", 
     rightClick("tl-target-c1", 80)
     const item = await screen.findByTestId("tl-take-menu-change-voice")
     expect(item.getAttribute("aria-disabled") === "true" || item.hasAttribute("data-disabled")).toBe(true)
-    expect(item.textContent).toContain("This recording is shared by 24 lines, so Change voice can't re-voice one line of it yet.")
+    expect(item).toHaveAccessibleName("Change voice")
+    expect(item).toHaveAccessibleDescription("This recording is shared by 24 lines, so Change voice can't re-voice one line of it yet.")
     fireEvent.click(item)
     expect(actions.changeVoice).not.toHaveBeenCalled()
   })

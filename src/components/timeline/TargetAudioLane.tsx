@@ -2007,6 +2007,8 @@ function TargetAudioChip({
   const renameLabel = t("editor.timeline.takeMenuRename")
   const deleteLabel = t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")
   const reRecordLabel = t("editor.timeline.takeMenuReRecord")
+  const changeVoiceLabel = t("editor.voice.changeVoice")
+  const changeVoiceReasonId = `${reasonIdBase}-changeVoice-reason`
   const regenerateLabel = t("editor.timeline.takeMenuRegenerate")
   return (
     <>
@@ -2095,18 +2097,28 @@ function TargetAudioChip({
             cards (the lens is the timeline), so this menu is the only place a
             dubbing team can re-voice one line instead of the whole file.
 
-            A blocked item carries the reason as its LABEL rather than a
-            tooltip: a disabled menu item fires no pointer events, so a tooltip
-            on it would never open — the same trap `ChangeVoiceButton` works
-            around with a stand-in trigger, which a menu item cannot have. */}
+            AQU-2585 (browser pass, Nov 27): a blocked item keeps its name,
+            greyed, with the reason behind a click (i), as every refused item
+            here does; the reason used to be its label. A conversion already
+            running (`busy`) has no words, so no (i). */}
         {changeVoice && takeMenu?.changeVoice && (
           <ContextMenuItem
             data-testid="tl-take-menu-change-voice"
             disabled={changeVoiceBlocked != null}
             onClick={() => { if (changeVoiceBlocked == null) takeMenu.changeVoice?.(cell.id, audioId) }}
+            {...(changeVoiceReason != null ? { "aria-describedby": changeVoiceReasonId, "aria-label": changeVoiceLabel } : {})}
           >
-            <AudioLines className="h-3.5 w-3.5" />
-            {changeVoiceReason ?? t("editor.voice.changeVoice")}
+            {changeVoiceReason == null
+              ? <><AudioLines className="h-3.5 w-3.5" />{changeVoiceLabel}</>
+              : (
+                <MenuItemBody
+                  icon={<AudioLines className="h-3.5 w-3.5" />}
+                  label={changeVoiceLabel}
+                  texts={[changeVoiceReason]}
+                  textId={changeVoiceReasonId}
+                  testId="tl-take-menu-change-voice"
+                />
+              )}
           </ContextMenuItem>
         )}
         {/* AQU-1758 put "Make a character from this voice" here; AQU-2291

@@ -167,3 +167,26 @@ describe("the PDF's print page of a formatted PDF", () => {
     expect(print({ translated: "Una palabra en negrita." })).toContain("<p>Una palabra en negrita.</p>")
   })
 })
+
+// Sam, question 135 (Nov 27): the print page sets the date on its title's line, at the right.
+describe("the print page of a flush-right date", () => {
+  it("prints the title and its date on one line, the date at the right", () => {
+    const at = (blockPath: string) => ({ file: "page/1", blockPath })
+    const page = buildPrintPage([
+      cell({ id: "1", original: "Wheaton College", originalHtml: "<b>Wheaton College</b>", paragraphStart: true, sourceLocation: at("block[2]") }),
+      cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, sourceLocation: at("block[3]"), metadata: { rightTabOf: "block[2]" } }),
+    ], { title: "t" })
+    expect(page).toContain(".tab-row{display:flex;justify-content:space-between;align-items:baseline;gap:12pt}")
+    expect(body(page)).toContain(`<p class="tab-row"><span><strong>Wheaton College</strong></span><span class="tab-end">2022 – May 2026</span></p>`)
+  })
+
+  it("keeps a wholly bold title's bold off its plain date", () => {
+    const at = (blockPath: string) => ({ file: "page/1", blockPath })
+    const page = buildPrintPage([
+      cell({ id: "1", original: "Wheaton College", paragraphStart: true, sourceLocation: at("block[2]"), metadata: { paragraphBold: true } }),
+      cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, sourceLocation: at("block[3]"), metadata: { rightTabOf: "block[2]" } }),
+    ], { title: "t" })
+    expect(body(page)).toContain(`<p class="tab-row"><span class="b">Wheaton College</span><span class="tab-end">2022 – May 2026</span></p>`)
+  })
+})
+

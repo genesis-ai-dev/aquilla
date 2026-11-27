@@ -410,3 +410,32 @@ describe("a paragraph whose first line is left out", () => {
     expect(text(scopeCellsForExport(lines({ status: "unvalidated" }), "validated-only"))).toEqual(["T1 s1.", "T2 s2."])
   })
 })
+
+// Sam, question 135 (Nov 27): a PDF's flush-right date (its own line in the
+// editor) goes back on its title's line in Word, pushed right by a tab stop.
+describe("a flush-right date beside its title", () => {
+  const at = (blockPath: string) => ({ file: "page/1", blockPath })
+  const pair = (date: Partial<CellData> = {}) => [
+    cell({ id: "1", original: "Wheaton College", paragraphStart: true, sourceLocation: at("block[2]") }),
+    cell({ id: "2", original: "2022 – May 2026", paragraphStart: true, sourceLocation: at("block[3]"), metadata: { rightTabOf: "block[2]" }, ...date }),
+    cell({ id: "3", original: "Wheaton, Illinois", paragraphStart: true, sourceLocation: at("block[4]") }),
+  ]
+
+  it("is one Word paragraph: the title, a tab, the date, with a right tab stop at the text's width", () => {
+    const doc = docxFromLinesFiles(pair())["word/document.xml"]
+    const paragraphs = doc.match(/<w:p>[\s\S]*?<\/w:p>/g)!
+    expect(paragraphs).toHaveLength(2)
+    // A4 less two 1-inch margins: 11906 − 2 × 1440
+    expect(paragraphs[0]).toBe(
+      `<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9026"/></w:tabs></w:pPr>` +
+      `<w:r><w:t xml:space="preserve">Wheaton College</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t xml:space="preserve">2022 – May 2026</w:t></w:r></w:p>`,
+    )
+  })
+
+  it("stays its own paragraph when its title is not the line before it in the export", () => {
+    const [title, date, next] = pair()
+    expect(docxFromLinesFiles([date, next])["word/document.xml"].match(/<w:p>/g)).toHaveLength(2)
+    expect(docxFromLinesFiles([title, next, date])["word/document.xml"]).not.toContain("<w:tab/>")
+  })
+})
+

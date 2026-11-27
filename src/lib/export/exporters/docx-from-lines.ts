@@ -26,6 +26,9 @@
 //     words stay so, from the line's HTML (the translation's own formatting,
 //     or the source's when the line falls back to it unchanged: a PDF or Word
 //     import's `<b>`/`<i>`), for a line with no USFM marks of its own.
+//   * AQU-2799 (Sam, question 135): a PDF's flush-right date, its own line in
+//     the editor, goes back on its title's line after a tab, at a right tab
+//     stop on the text's edge.
 // An untranslated line falls back to its source text, as the other exports do.
 //
 // Valid against the ECMA-376 WordprocessingML schema (document, styles,
@@ -54,6 +57,10 @@ export interface LinesParagraph {
   /** AQU-2680: the whole paragraph is bold (italic): a PDF's subtitle, a quotation. */
   bold?: boolean
   italic?: boolean
+  /** AQU-2799 (Sam, question 135): a flush-right part of the paragraph's
+   *  line (a PDF's date beside its title, its own line in the editor), set
+   *  after a tab at a right tab stop; with its own whole bold and italic. */
+  right?: { runs: InlineRun[]; bold?: boolean; italic?: boolean }
 }
 
 /** AQU-2680: the list item a line's import recorded (`metadata.list`). */
@@ -130,10 +137,30 @@ export function linesToParagraphs(cells: readonly CellData[]): LinesParagraph[] 
     const plain = lines.length === 1 && lines[0].runs.length === 1 && lines[0].runs[0].kind === "text" && lines[0].runs[0].marks.length === 0
     const runs = (plain ? markedLines(text, lineHtml(cell)) : undefined) ?? lines.map((l) => l.runs)
     const current = paragraphs[paragraphs.length - 1]
+    // AQU-2799 (question 135): a flush-right date goes back on its title's
+    // line when the title is the line just before it here, in one line of
+    // left-to-right text
+    const tabOf = cell.metadata?.rightTabOf
+    if (
+      typeof tabOf === "string" && current !== undefined && prev !== null && !current.right && !current.list && style === null
+      && runs.length === 1 && prev.sourceLocation?.blockPath === tabOf && prev.sourceLocation.file === cell.sourceLocation?.file
+      && detectStrongTextDirection(text) !== "rtl" && detectStrongTextDirection(current.lines.flat().map((r) => r.text).join("")) !== "rtl"
+    ) {
+      current.right = {
+        runs: runs[0],
+        ...(cell.metadata?.paragraphBold === true ? { bold: true } : {}),
+        ...(cell.metadata?.paragraphItalic === true ? { italic: true } : {}),
+      }
+      prev = cell
+      continue
+    }
     const continues = current !== undefined && prev !== null
       && style === null && current.style === null
       && (byStarts ? cell.paragraphStart !== true : Boolean(cell.group) && cell.group === prev.group)
-    if (continues) {
+    if (continues && current.right) {
+      // the rest of a flush-right date cut into several lines
+      current.right.runs.push({ kind: "text", text: " ", marks: [], roles: [] }, ...runs.flat())
+    } else if (continues) {
       // joined with one space, as the other exports join a paragraph's lines
       const last = current.lines[current.lines.length - 1]
       last.push({ kind: "text", text: " ", marks: [], roles: [] }, ...runs[0])
@@ -306,6 +333,11 @@ export function pageMarginPoints(size: { width: number; height: number } | null)
   return Math.min(72, Math.min(size?.width ?? 595.3, size?.height ?? 841.9) / 8)
 }
 
+/** AQU-2799: the text's width between the margins, in twentieths of a point. */
+function textWidthTwips(size: { width: number; height: number } | null): number {
+  return (size ? Math.round(size.width * 20) : 11906) - 2 * Math.round(pageMarginPoints(size) * 20)
+}
+
 function pageMarginsXml(size: { width: number; height: number } | null): string {
   const m = Math.round(pageMarginPoints(size) * 20)
   const hf = Math.min(708, Math.round(m / 2))
@@ -396,17 +428,19 @@ export function buildDocxParts(paragraphs: readonly LinesParagraph[], pageSize: 
       }
     }
     const style = p.style ?? (p.list ? "ListParagraph" : null)
-    // the schema's order: style, numbering, right-to-left, then indent
-    const pPr = style || rtl
-      ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ""}${numPr}${rtl ? "<w:bidi/>" : ""}${ind}</w:pPr>`
+    // AQU-2799 (question 135): a right tab stop at the text's width, for a
+    // flush-right part of the line
+    const tabs = p.right ? `<w:tabs><w:tab w:val="right" w:pos="${textWidthTwips(pageSize)}"/></w:tabs>` : ""
+    // the schema's order: style, numbering, tabs, right-to-left, then indent
+    const pPr = style || rtl || tabs
+      ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ""}${numPr}${tabs}${rtl ? "<w:bidi/>" : ""}${ind}</w:pPr>`
       : ""
     const rPr = rtl ? "<w:rPr><w:rtl/></w:rPr>" : ""
     let runs = ""
-    p.lines.forEach((line, i) => {
-      if (i > 0) runs += `<w:r>${rPr}<w:br/></w:r>`
+    const lineRuns = (line: readonly InlineRun[], whole: { bold?: boolean; italic?: boolean }) => {
       for (const run of line) {
         if (run.kind === "text") {
-          runs += textRuns(run.text, runProps([...run.marks, ...(p.bold ? ["bold"] : []), ...(p.italic ? ["italic"] : [])], rtl, run.decor))
+          runs += textRuns(run.text, runProps([...run.marks, ...(whole.bold ? ["bold"] : []), ...(whole.italic ? ["italic"] : [])], rtl, run.decor))
           continue
         }
         const note = run.text.trim()
@@ -419,7 +453,15 @@ export function buildDocxParts(paragraphs: readonly LinesParagraph[], pageSize: 
         )
         runs += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${id}"/></w:r>`
       }
+    }
+    p.lines.forEach((line, i) => {
+      if (i > 0) runs += `<w:r>${rPr}<w:br/></w:r>`
+      lineRuns(line, p)
     })
+    if (p.right) {
+      runs += `<w:r>${rPr}<w:tab/></w:r>`
+      lineRuns(p.right.runs, p.right)
+    }
     body.push(`<w:p>${pPr}${runs}</w:p>`)
   })
   const sectPr = `<w:sectPr>${pageSizeXml(pageSize)}${pageMarginsXml(pageSize)}</w:sectPr>`

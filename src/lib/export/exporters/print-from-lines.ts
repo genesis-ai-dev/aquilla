@@ -10,6 +10,8 @@
 // margins the import recorded (`@page`), else A4. Inline text and notes go
 // through the HTML page export's own pieces (`lineInlineHtml`, the note
 // collector, `escapeHtml`), so nothing in a translation runs as markup.
+// AQU-2799: a line's bold, italic and other looks from its HTML, and a PDF's
+// flush-right date on its title's line, at the right (question 135).
 // Browsers have no page footnotes when printing, so the notes are listed at
 // the end, numbered, as the HTML page lists them.
 
@@ -39,6 +41,8 @@ p{margin:0 0 8pt;orphans:2;widows:2}
 .li-label{position:absolute;inset-inline-end:100%;margin-inline-end:6pt;white-space:nowrap}
 ${Array.from({ length: 9 }, (_, l) => `.li-${l}{margin-inline-start:${36 * (l + 1)}pt}`).join("")}
 .small-caps{font-variant-caps:small-caps}
+.tab-row{display:flex;justify-content:space-between;align-items:baseline;gap:12pt}
+.tab-end{white-space:nowrap}
 .note-marker{font-size:.7em;line-height:0;vertical-align:super}
 .note-marker a,.note-back{color:inherit;text-decoration:none}
 .notes{margin-top:18pt;padding-top:6pt;border-top:.5pt solid #000;font-size:10pt}
@@ -57,8 +61,17 @@ function pageRule(cells: readonly CellData[]): string {
 function paragraphHtml(p: LinesParagraph, number: string | null, notes: ReturnType<typeof createNoteCollector>): string {
   const plain = p.lines.flat().map((r) => r.text).join("")
   const dir = detectStrongTextDirection(plain) === "rtl" ? ` dir="rtl"` : ""
-  const inline = p.lines.map((runs) => lineInlineHtml({ indent: 0, blankBefore: false, runs }, notes)).join("<br>")
-  const classes = [...(p.list ? ["li", `li-${p.list.level}`] : []), ...(p.bold ? ["b"] : []), ...(p.italic ? ["i"] : [])]
+  let inline = p.lines.map((runs) => lineInlineHtml({ indent: 0, blankBefore: false, runs }, notes)).join("<br>")
+  // AQU-2799 (question 135): a flush-right part of the line (a date beside
+  // its title) on the same line, at the right, as the Word file's right tab
+  if (p.right) {
+    const own = [...(p.right.bold ? ["b"] : []), ...(p.right.italic ? ["i"] : [])]
+    const right = lineInlineHtml({ indent: 0, blankBefore: false, runs: p.right.runs }, notes)
+    // the title's whole bold and italic stay on the title
+    const title = [...(p.bold ? ["b"] : []), ...(p.italic ? ["i"] : [])]
+    inline = `<span${title.length ? ` class="${title.join(" ")}"` : ""}>${inline}</span><span class="${["tab-end", ...own].join(" ")}">${right}</span>`
+  }
+  const classes = [...(p.right ? ["tab-row"] : []), ...(p.list ? ["li", `li-${p.list.level}`] : []), ...(p.bold && !p.right ? ["b"] : []), ...(p.italic && !p.right ? ["i"] : [])]
   const cls = classes.length ? ` class="${classes.join(" ")}"` : ""
   if (p.style) {
     const tag = HEADING_TAG[p.style] ?? "h1"

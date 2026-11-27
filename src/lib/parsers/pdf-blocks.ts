@@ -151,6 +151,10 @@ export interface PdfParagraph {
   /** AQU-2799: the paragraph's text in runs of one look (their texts join
    *  to `text`), when some of it is bold or italic. */
   runs?: PdfTextRun[]
+  /** AQU-2799 (Sam, question 135): a part of the line before's line, set
+   *  flush with the column's end (a date beside its title). Its own
+   *  paragraph here; the exports set it back on that line, at the right. */
+  rightOfPrevious?: true
 }
 
 export interface PdfReadResult {
@@ -655,6 +659,8 @@ interface PageBlock extends WholeStyle {
   size: number | null
   /** AQU-2799 (formatted PDFs): the block's pieces, in its text's order. */
   pieces?: PdfTextPiece[]
+  /** AQU-2799: see PdfParagraph.rightOfPrevious. */
+  rightOfPrevious?: true
 }
 
 /** Page continuation: the first body paragraph of a page continues the last
@@ -691,7 +697,7 @@ function continueAcrossPages(pages: readonly PageBlock[][], joiner: TextJoiner):
   return out.map((b) => ({
     text: b.text, heading: b.heading, page: b.page,
     ...(b.list ? { list: b.list } : {}), ...(b.bold ? { bold: true as const } : {}), ...(b.italic ? { italic: true as const } : {}),
-    ...(b.pieces ? { pieces: b.pieces } : {}),
+    ...(b.pieces ? { pieces: b.pieces } : {}), ...(b.rightOfPrevious ? { rightOfPrevious: true as const } : {}),
   })).filter((p) => p.text)
 }
 
@@ -943,8 +949,8 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
       const box = boxOf(l)
       return lineEnd(l) >= box.end - l.size && lineStart(l) - lineEnd(kept[k - 1]) > 3 * l.size
     })
-    const blocks: { lines: Line[]; size: number; topY: number }[] = []
-    let blk: { lines: Line[]; size: number; topY: number } | null = null
+    const blocks: { lines: Line[]; size: number; topY: number; flushRight?: true }[] = []
+    let blk: { lines: Line[]; size: number; topY: number; flushRight?: true } | null = null
     let prev: Line | null = null
     for (const [k, l] of kept.entries()) {
       let brk = !blk || !prev || isCell[k] || isCell[k - 1]
@@ -987,7 +993,7 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
         }
       }
       if (brk || !blk) {
-        blk = { lines: [], size: l.size, topY: l.y }
+        blk = { lines: [], size: l.size, topY: l.y, ...(flushEnd[k] ? { flushRight: true as const } : {}) }
         blocks.push(blk)
       }
       blk.lines.push(l)
@@ -1009,7 +1015,7 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
       const list = formatted && !isNote ? layoutListItem(b, raw, blocks[n - 1], blocks[n + 1], p) : undefined
       if (list?.kind === "number") text = text.replace(NUMBER_START, "")
       const headingBy = formatted && !isNote && !list ? layoutHeading(b, raw, body) : undefined
-      return { text, size: b.size, footnote: isNote, used: false, style, list, headingBy, pieces: formatted ? b.lines.flatMap((l) => l.pieces) : undefined }
+      return { text, size: b.size, footnote: isNote, used: false, style, list, headingBy, pieces: formatted ? b.lines.flatMap((l) => l.pieces) : undefined, flushRight: b.flushRight }
     })
     // put each footnote at its mark, as the Word import does
     const notes = new Map<string, (typeof built)[number] & { body: string }>()
@@ -1031,6 +1037,7 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
       .map((b) => ({
         text: b.text.replace(/\u0001(\d+)\u0002/g, "$1"), page: p.n, heading: null, body: !b.footnote && !b.headingBy, size: b.size, ...b.style,
         ...(b.list ? { list: b.list } : {}), ...(b.headingBy ? { headingBy: b.headingBy } : {}), ...(b.pieces ? { pieces: b.pieces } : {}),
+        ...(b.flushRight ? { rightOfPrevious: true as const } : {}),
       }))
       .filter((b) => b.text)
   })

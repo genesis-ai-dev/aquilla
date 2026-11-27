@@ -459,9 +459,14 @@ function fontFace(font: { name?: unknown; bold?: unknown; italic?: unknown } | n
 function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>["paragraphs"], pageSizes: ReadonlyMap<number, PdfPageSize>, cellUnit: CellUnit = "sentence"): TranslatableString[] {
   const results: TranslatableString[] = []
   const perPage = new Map<number, number>()
+  let prevPage: number | null = null
   for (const p of paragraphs) {
     const k = (perPage.get(p.page) ?? 0) + 1
     perPage.set(p.page, k)
+    // AQU-2799 (Sam, question 135): a flush-right date names the paragraph
+    // whose line it sat on, so the exports set it back there
+    const tab = p.rightOfPrevious && prevPage === p.page && k > 1 ? { rightTabOf: `block[${k - 1}]` } : {}
+    prevPage = p.page
     const sourceLocation = { file: `page/${p.page}`, blockPath: `block[${k}]` }
     const segments = splitFootnoteAware(p.text, cellUnit)
     // AQU-2680: what the Word export needs of the paragraph, on each of its
@@ -476,7 +481,7 @@ function paragraphsToStrings(paragraphs: ReturnType<typeof pdfPagesToParagraphs>
       // AQU-2680: the page size rides on each page's first line, so the Word
       // export finds it even when some lines are left out of the export.
       const size = k === 1 && i === 0 ? pageSizes.get(p.page) : undefined
-      const metadata = { ...list, ...style, ...(size ? { pageSize: size } : {}) }
+      const metadata = { ...list, ...style, ...(size ? { pageSize: size } : {}), ...(i === 0 ? tab : {}) }
       results.push({
         id: uuid(),
         original: seg.text,

@@ -140,6 +140,24 @@ describe("an untagged PDF typeset with bold and italic fonts", () => {
     ])
   })
 
+  // Sam, question 135 (Nov 27): the date stays its own line in the editor, and
+  // the exports set it back on its title's line, pushed right with a tab
+  it("records which line a flush-right date sat on, for the exports", async () => {
+    const pdf = buildPdf({ pages: [{ runs: [
+      { text: BODY, x: 72, y: 760 },
+      { text: "Wheaton College", x: 72, y: 740, font: "bold" },
+      { text: "2022 – May 2026", x: 480, y: 740, size: 9 },
+      { text: "Wheaton, Illinois", x: 72, y: 728, font: "italic" },
+    ] }] })
+    const read = await extractPdfImport(pdf, { cellUnit: "paragraph" })
+    expect(read.strings.map((s) => [s.original, s.sourceLocation?.blockPath, s.metadata?.rightTabOf])).toEqual([
+      [BODY, "block[1]", undefined],
+      ["Wheaton College", "block[2]", undefined],
+      ["2022 – May 2026", "block[3]", "block[2]"],
+      ["Wheaton, Illinois", "block[4]", undefined],
+    ])
+  })
+
   it("keeps a flush-right date apart when the typesetter fills the gap with one wide space", async () => {
     // pdf.js gives a typesetter's fill as a space piece as wide as the gap
     const pdf = buildPdf({ pages: [{ runs: [

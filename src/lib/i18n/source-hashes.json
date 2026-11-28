@@ -5389,7 +5389,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -10763,7 +10765,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -16121,7 +16125,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -21508,7 +21514,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -28169,7 +28177,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -34832,7 +34842,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -41563,7 +41575,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -48345,7 +48359,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -55039,7 +55055,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -63681,7 +63699,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -72327,7 +72347,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -81368,7 +81390,9 @@
     "importExport.recordingChoice.findsLines": "0030166cbc7b2306",
     "importExport.recordingChoice.later": "208c0c4264b49613",
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
-    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86"
+    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -90071,7 +90095,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
-    "error.airtable.missingScopes": "9cb9eb92775ae9ed"
+    "error.airtable.missingScopes": "9cb9eb92775ae9ed",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -99131,7 +99157,9 @@
     "importExport.recordingChoice.findsLines": "0030166cbc7b2306",
     "importExport.recordingChoice.later": "208c0c4264b49613",
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
-    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86"
+    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -108187,7 +108215,9 @@
     "importExport.recordingChoice.findsLines": "0030166cbc7b2306",
     "importExport.recordingChoice.later": "208c0c4264b49613",
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
-    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86"
+    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -117278,7 +117308,9 @@
     "importExport.recordingChoice.findsLines": "0030166cbc7b2306",
     "importExport.recordingChoice.later": "208c0c4264b49613",
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
-    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86"
+    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -126356,7 +126388,9 @@
     "importExport.recordingChoice.findsLines": "0030166cbc7b2306",
     "importExport.recordingChoice.later": "208c0c4264b49613",
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
-    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86"
+    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -135426,6 +135460,8 @@
     "importExport.recordingChoice.findsLines": "0030166cbc7b2306",
     "importExport.recordingChoice.later": "208c0c4264b49613",
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
-    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86"
+    "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
+    "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
+    "editor.column.splitValue": "e15295c60a73c189"
   }
 }

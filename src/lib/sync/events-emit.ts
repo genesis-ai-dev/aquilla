@@ -842,6 +842,8 @@ export interface CellAudioAttachInput {
    *  Only the transcription path sends it; the server keeps it through corrections. */
   asr?: { text: string; model: string }
   /** Provenance of an AI cleanup. New timings without it clear the server's mark. */
+  /** AQU-2733: these timings are a person's own words (a transcript save). */
+  byPerson?: boolean
   transcriptAi?: { model: string; at: number; changes: number }
   /** AQU-2327: a Station version's changes and lines, for its History row. */
   versionChanges?: VersionChanges
@@ -919,6 +921,7 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
       ...(input.pieceOf !== undefined ? { pieceOf: input.pieceOf } : {}),
       ...(input.asr !== undefined ? { asr: input.asr } : {}),
       ...(input.transcriptAi !== undefined ? { transcriptAi: input.transcriptAi } : {}),
+      ...(input.byPerson ? { byPerson: true } : {}),
       ...(input.versionChanges !== undefined ? { versionChanges: input.versionChanges } : {}),
       ...targetLaneFields(input),
     },

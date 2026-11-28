@@ -34,6 +34,20 @@ describe("CellTranscriptPreview", () => {
     expect(onCorrect).toHaveBeenCalledWith("the house")
   })
 
+  // AQU-2733 review (Nov 27): unchanged words are no correction.
+  it("Save with the words unchanged saves nothing", () => {
+    const onCorrect = vi.fn()
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable onCorrectTranscript={onCorrect} />
+      </I18nProvider>,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Correct the transcript" }))
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(onCorrect).not.toHaveBeenCalled()
+    expect(screen.queryByRole("textbox")).toBeNull()
+  })
+
   // AQU-2733 review 5: a person approved this take, so the machine's
   // difference is not a flag — the card shows the transcript neutrally.
   it("on an approved take shows the transcript neutrally, not as a mismatch", () => {

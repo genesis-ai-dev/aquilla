@@ -671,6 +671,13 @@ export interface EventPayloads {
      */
     transcriptAi?: { model: string; at: number; changes: number }
     /**
+     * AQU-2733: these `timings` are a person's own words (a transcript they
+     * corrected and saved), not a transcription's. Kept in
+     * `cell_audio.transcript_by_person`; an attach with words and without it
+     * makes the transcript the machine's again.
+     */
+    byPerson?: boolean
+    /**
      * AQU-2327: a version saved from the Station (or made by its Remove noise):
      * which kinds of change it holds, each once ('deleted', 'inserted',
      * 'noise'), and the cells it went on. Read back from the event log by the

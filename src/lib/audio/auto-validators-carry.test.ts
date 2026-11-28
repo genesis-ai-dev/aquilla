@@ -87,3 +87,22 @@ describe("what ASR heard survives every copy of a take", () => {
     expect(attachmentOutFrom("take-1", aiRow.attachments!["take-1"]!, "recording").transcriptAi).toEqual(ai)
   })
 })
+
+// AQU-2733 review (Nov 27): whose words a transcript is rides every copy too.
+// A copy that dropped it would fall back to comparing with what ASR heard,
+// which reads a one-word correction (it taught a rule) as untouched.
+describe("whose words a transcript is survives every copy of a take", () => {
+  const mine = {
+    ...entry,
+    attachments: { "take-1": { ...entry.attachments["take-1"], asrText: "namo ore", asrModel: "omni", transcriptAi: null, transcriptByPerson: true } },
+    audioTimings: { "take-1": [{ word: "Namo", t0: 0, t1: 1, start: 0, end: 4 }, { word: "ořé", t0: 1, t1: 2, start: 5, end: 8 }] },
+  } as unknown as CellAudioEntry
+
+  it("mergeCellsWithAudio, applyRowOverlays and attachmentOutFrom keep transcriptByPerson", () => {
+    const [merged] = mergeCellsWithAudio([cell], new Map([["c1", mine]]))
+    expect(merged.attachments?.["take-1"]?.transcriptByPerson).toBe(true)
+    const row = applyRowOverlays(cell, { audioEntry: mine })
+    expect(row.attachments?.["take-1"]?.transcriptByPerson).toBe(true)
+    expect(attachmentOutFrom("take-1", row.attachments!["take-1"]!, "recording").transcriptByPerson).toBe(true)
+  })
+})

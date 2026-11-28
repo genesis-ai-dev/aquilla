@@ -160,3 +160,21 @@ describe("a transcript write is shown from the write itself (AQU-2654)", () => {
     expect(shadowsOf()).toEqual([])
   })
 })
+
+// AQU-2733 review (Nov 27): a person's save says the words are theirs, on the
+// wire and on screen at once; an AI cleanup's never does.
+describe("whose words a save is", () => {
+  beforeEach(() => { attaches.length = 0; clearOptimisticShadows("f1") })
+
+  it("a person's save sends byPerson and shows it at once", async () => {
+    await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "the house", author: "sam" })
+    expect(attaches[0]).toMatchObject({ byPerson: true })
+    const shadow = [...getOptimisticShadows("f1").values()].flat().find((x) => x.kind === "words")
+    expect(shadow && shadow.kind === "words" ? shadow.words.transcriptByPerson : undefined).toBe(true)
+  })
+
+  it("an AI cleanup's save does not", async () => {
+    await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "the house", author: "sam", ai: { model: "m", at: 1, changes: 1 } })
+    expect(attaches[0]).not.toHaveProperty("byPerson")
+  })
+})

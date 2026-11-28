@@ -174,5 +174,6 @@ export function attachmentOutFrom(audioId: string, att: CodexCellAttachment, slo
     ...(att.asrText != null ? { asrText: att.asrText } : {}),
     ...(att.asrModel != null ? { asrModel: att.asrModel } : {}),
     ...(att.transcriptAi ? { transcriptAi: att.transcriptAi } : {}),
+    ...(att.transcriptByPerson != null ? { transcriptByPerson: att.transcriptByPerson } : {}),
   }
 }

@@ -174,7 +174,8 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
             onKeyDown={(e) => {
               if (e.key === "Escape") setEditing(false)
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && editValue.trim()) {
-                onCorrectTranscript?.(editValue.trim())
+                // AQU-2733: unchanged words are no correction; nothing is saved.
+                if (editValue.trim() !== transcript) onCorrectTranscript?.(editValue.trim())
                 setEditing(false)
               }
             }}
@@ -191,7 +192,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
               disabled={!editValue.trim()}
               onClick={() => {
                 if (!editValue.trim()) return
-                onCorrectTranscript?.(editValue.trim())
+                if (editValue.trim() !== transcript) onCorrectTranscript?.(editValue.trim())
                 setEditing(false)
               }}
             >

@@ -18,6 +18,15 @@
 -- it is safe on a large table. Idempotent; a database loaded from schema.sql
 -- already has it.
 --
+-- Second statement (AQU-2733 review, Nov 27): `cell_audio.transcript_by_person`,
+-- whose words a take's transcript is. A person's transcript save sends
+-- `byPerson: true` on its `cell.audio.attach`; the projection keeps it, and
+-- any later attach that writes words (a transcription, an AI cleanup) sets it
+-- false. "Corrected transcript" and "Transcribe again asks before replacing"
+-- read it. Nullable with no default (metadata-only): NULL is a transcript
+-- written before this ships, which the app judges as it did before.
+--
 -- Numbered 0214: dev ends at 0213.
 
 ALTER TABLE cell_audio_validators ADD COLUMN IF NOT EXISTS auto BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE cell_audio ADD COLUMN IF NOT EXISTS transcript_by_person BOOLEAN;

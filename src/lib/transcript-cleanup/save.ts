@@ -72,10 +72,11 @@ export async function saveTranscript(args: TranscriptSaveArgs): Promise<boolean>
     ...clipFields(args),
     timings: nextTimings,
     ...(textBecomesCellText ? { transcription: text } : {}),
-    ...(args.ai ? { transcriptAi: args.ai } : {}),
+    ...(args.ai ? { transcriptAi: args.ai } : { byPerson: true }),
   })
   // A save without the AI mark clears it on the server (see the header).
-  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: nextTimings, transcriptAi: args.ai ?? null }, eventId)
+  // AQU-2733: and a save without it is a person's words.
+  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: nextTimings, transcriptAi: args.ai ?? null, transcriptByPerson: !args.ai }, eventId)
   return true
 }
 
@@ -122,6 +123,6 @@ export async function clearTranscript(args: ClipArgs): Promise<boolean> {
     asr: { text: "", model: asrModel },
     ...(isSourceSegmentSelected(owner) ? { transcription: "" } : {}),
   })
-  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: [], asrText: "", asrModel, transcriptAi: null }, eventId)
+  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: [], asrText: "", asrModel, transcriptAi: null, transcriptByPerson: false }, eventId)
   return true
 }

@@ -471,6 +471,9 @@ export interface OutboxEventPayloads {
     asr?: { text: string; model: string }
     /** Provenance of an AI cleanup; new timings without it clear the mark. */
     transcriptAi?: { model: string; at: number; changes: number }
+    /** AQU-2733: these timings are a person's own words (a transcript they
+     *  corrected and saved). Absent on every other words write. */
+    byPerson?: boolean
     /** AQU-2327: a version saved from the Station (or made by its Remove
      *  noise) — what changed and the lines (cell ids) it went on, which the
      *  Station's History reads back ("Version 2 saved: a part deleted, audio

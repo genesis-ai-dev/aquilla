@@ -1398,6 +1398,36 @@ describe("an overlay never speaks for what the transcription heard", () => {
     expect(att?.asrModel).toBe("omni-2")
   })
 
+  // AQU-2733 review (Nov 27): and whose words they are.
+  it("a failed trim's copy takes transcriptByPerson from the server row", async () => {
+    fetchMock.mockResolvedValue(serverWith({ asrText: "heard", transcriptByPerson: false }))
+    const { result } = mount()
+    await waitFor(() => expect(entryOf(result)?.attachments[LONG.audioId]?.transcriptByPerson).toBe(false))
+    queued("evt-trim")
+    act(() => injectOptimisticAudioAttachment("f1", "c1", { ...LONG, trimStartMs: 100, asrText: "heard", transcriptByPerson: false }, "evt-trim"))
+    quarantined("evt-trim")
+    fetchMock.mockResolvedValue(serverWith({ asrText: "heard", transcriptByPerson: true }))
+    await act(async () => { await result.current.revalidate() })
+    expect(entryOf(result)?.attachments[LONG.audioId]?.transcriptByPerson).toBe(true)
+  })
+
+  // AQU-2733 review (Nov 27), finding 3: the same for which vote is the app's.
+  it("a failed trim's copy shows the server's automatic mark while it lists the same voters", async () => {
+    fetchMock.mockResolvedValue(serverWith({ validators: ["sam"], validatorCount: 1, autoValidators: ["sam"] }))
+    const { result } = mount()
+    await waitFor(() => expect(entryOf(result)?.attachments[LONG.audioId]?.autoValidators).toEqual(["sam"]))
+    queued("evt-trim")
+    act(() => injectOptimisticAudioAttachment("f1", "c1", { ...LONG, trimStartMs: 100, validators: ["sam"], validatorCount: 1, autoValidators: ["sam"] }, "evt-trim"))
+    quarantined("evt-trim")
+    // sam approves it himself afterwards: the server no longer calls it automatic.
+    fetchMock.mockResolvedValue(serverWith({ validators: ["sam"], validatorCount: 1 }))
+    await act(async () => { await result.current.revalidate() })
+    const att = entryOf(result)?.attachments[LONG.audioId]
+    expect(att?.syncFailed).toBe(true)
+    expect(att?.autoValidators).toBeUndefined()
+    expect(takeApproved([att])).toBe(true)
+  })
+
   it("a cut's new piece, which the read does not hold yet, shows the words' provenance the server copies onto it", async () => {
     fetchMock.mockResolvedValue(serverWith({ asrText: "heard", asrModel: "omni", transcriptAi: null }))
     const { result } = mount()

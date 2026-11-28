@@ -174,6 +174,9 @@ export interface AudioWordsPatch {
   asrModel?: string
   /** The AI-cleanup mark; `null` when this write removes it. */
   transcriptAi: { model: string; at: number; changes: number } | null
+  /** AQU-2733: whose words these are (a person's save true, any other words
+   *  false), as the projection will store them. */
+  transcriptByPerson?: boolean
 }
 
 /** A word timing as the read hands it back (`CellAudioEntry.audioTimings`). */

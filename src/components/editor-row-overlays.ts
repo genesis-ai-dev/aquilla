@@ -75,6 +75,8 @@ export function applyRowOverlays(
         ...(attachment.asrText != null ? { asrText: attachment.asrText } : {}),
         ...(attachment.asrModel != null ? { asrModel: attachment.asrModel } : {}),
         ...(attachment.transcriptAi ? { transcriptAi: attachment.transcriptAi } : {}),
+        // AQU-2733 review: and whose words the transcript is.
+        ...(attachment.transcriptByPerson != null ? { transcriptByPerson: attachment.transcriptByPerson } : {}),
         // AQU-2495 (browser pass, Nov 11): and its volume and fades, so a
         // write made from this copy (a Recording-tab trim's overlay) keeps
         // the whole take.

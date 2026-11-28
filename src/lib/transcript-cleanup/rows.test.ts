@@ -13,6 +13,7 @@ import {
   pickWritingSamples,
   sectionsToTranscribe,
   stableTranscriptRows,
+  takeTranscriptHumanCorrected,
   transcriptRowOf,
   type TranscriptRow,
 } from "./rows"
@@ -337,5 +338,39 @@ describe("mayRetranscribeTake", () => {
     expect(mayRetranscribeTake({ asrText: "the translated lime" }, timings("the translated lime"), [], ask)).toBe(true)
     expect(mayRetranscribeTake(undefined, undefined, [], ask)).toBe(true)
     expect(ask).not.toHaveBeenCalled()
+  })
+})
+
+// AQU-2733 review (Nov 27): the server's word on whose words a transcript is
+// beats the comparison, which depends on this device's learned word fixes.
+describe("takeTranscriptHumanCorrected reads the server's marker first", () => {
+  // A person fixed "elimelek" to "Elimelech"; the edit taught that rule.
+  const rule: CorrectionRule = { heard: "elimelek", corrected: "Elimelech", count: 1, updatedAt: 1 }
+  const words = timings("namo Elimelech")
+
+  it("a person's one-word correction that taught a rule still reads as theirs", () => {
+    expect(takeTranscriptHumanCorrected({ asrText: "namo elimelek" }, words, [rule])).toBe(false) // the old comparison's miss
+    expect(takeTranscriptHumanCorrected({ asrText: "namo elimelek", transcriptByPerson: true }, words, [rule])).toBe(true)
+  })
+
+  it("the machine's words read as the machine's even when they differ from what was heard", () => {
+    // Transcribed after the rule was learned: the fix is the app's, not a person's.
+    expect(takeTranscriptHumanCorrected({ asrText: "namo elimelek", transcriptByPerson: false }, words, [])).toBe(false)
+  })
+
+  it("Transcribe again asks on a person's words and not on the machine's", () => {
+    const ask = vi.fn(() => false)
+    expect(mayRetranscribeTake({ asrText: "namo elimelek", transcriptByPerson: true }, words, [rule], ask)).toBe(false)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(mayRetranscribeTake({ asrText: "namo elimelek", transcriptByPerson: false }, words, [], ask)).toBe(true)
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it("the selected sections' run counts by the marker too", () => {
+    const theirs = take("a", { heard: "namo elimelek", transcript: "namo Elimelech" })
+    ;(theirs.attachments as unknown as Record<string, Record<string, unknown>>)["a-take1"].transcriptByPerson = true
+    const confirm = vi.fn(() => false)
+    expect(sectionsToTranscribe([theirs], [rule], confirm)).toEqual([])
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(1)
   })
 })

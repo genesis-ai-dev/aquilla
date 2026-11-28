@@ -1111,6 +1111,12 @@ CREATE TABLE cell_audio (
     asr_text           TEXT,
     asr_model          TEXT,
     transcript_ai      TEXT,
+    -- AQU-2733 (migration 0214): whose words the transcript is. true: a
+    -- person saved them; false: a transcription or an AI cleanup wrote them;
+    -- NULL: written before 0214 (the app falls back to comparing with what
+    -- ASR heard). Every attach that writes words sets it; one without words
+    -- (a trim) leaves it.
+    transcript_by_person BOOLEAN,
     selected           INTEGER NOT NULL DEFAULT 0,
     deleted            INTEGER NOT NULL DEFAULT 0,
     event_id           TEXT NOT NULL,

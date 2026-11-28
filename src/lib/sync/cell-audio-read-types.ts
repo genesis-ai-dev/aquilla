@@ -117,6 +117,10 @@ export interface AudioAttachmentOut {
   asrModel?: string | null
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null
+  /** AQU-2733: whose words the transcript is: true when a person saved
+   *  them, false when a transcription or an AI cleanup wrote them, absent when
+   *  unknown (written before migration 0214). */
+  transcriptByPerson?: boolean
 }
 
 /** AQU-1767: the piece group a take belongs to — its root's id. */

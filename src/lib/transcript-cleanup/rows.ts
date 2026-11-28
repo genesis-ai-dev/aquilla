@@ -24,6 +24,9 @@ export interface TranscriptRow {
   aiCleaned: boolean
   /** The take has at least one validation vote. Cleanup never touches it. */
   validated: boolean
+  /** AQU-2733: the server's word on whose words the transcript is; absent
+   *  when unknown (written before migration 0214). */
+  byPerson?: boolean
 }
 
 const loose = (s: string): string =>
@@ -63,6 +66,7 @@ export function transcriptRowOf(cell: CellData): TranscriptRow | null {
     transcript,
     aiCleaned: Boolean(attachment.transcriptAi),
     validated: (attachment.validatorCount ?? 0) > 0,
+    ...(attachment.transcriptByPerson != null ? { byPerson: attachment.transcriptByPerson } : {}),
   }
 }
 
@@ -72,7 +76,14 @@ export function transcriptRowOf(cell: CellData): TranscriptRow | null {
  * it is not an AI cleanup still waiting for review.
  */
 export function isHumanCorrected(row: TranscriptRow, learned: readonly CorrectionRule[]): boolean {
-  if (row.aiCleaned || !row.heard || !row.transcript) return false
+  if (row.aiCleaned || !row.transcript) return false
+  // AQU-2733 review (Nov 27): the server knows whose words these are. The
+  // comparison below depends on this device's learned word fixes, which are
+  // learned FROM corrections: a one-word fix teaches a rule, and the take it
+  // was made on then compared equal and read as untouched. It stays only for
+  // transcripts written before the server kept the mark.
+  if (row.byPerson !== undefined) return row.byPerson
+  if (!row.heard) return false
   // `sameWriting`, not a case- and punctuation-blind comparison: a person who
   // capitalised a name or added the full stops has corrected the transcript,
   // and that correction is exactly the orthography the next cleanup must copy.
@@ -85,14 +96,19 @@ export function isHumanCorrected(row: TranscriptRow, learned: readonly Correctio
  * "Transcribe again" asks before it replaces that person's work.
  */
 export function takeTranscriptHumanCorrected(
-  attachment: { asrText?: string | null; transcriptAi?: unknown } | null | undefined,
+  attachment: { asrText?: string | null; transcriptAi?: unknown; transcriptByPerson?: boolean } | null | undefined,
   timings: ReadonlyArray<{ word: string }> | null | undefined,
   learned: readonly CorrectionRule[],
 ): boolean {
   if (!attachment) return false
   const transcript = (timings ?? []).map((t) => t.word).join(" ").trim()
   return isHumanCorrected(
-    { heard: attachment.asrText?.trim() || null, transcript, aiCleaned: Boolean(attachment.transcriptAi) } as TranscriptRow,
+    {
+      heard: attachment.asrText?.trim() || null,
+      transcript,
+      aiCleaned: Boolean(attachment.transcriptAi),
+      ...(attachment.transcriptByPerson != null ? { byPerson: attachment.transcriptByPerson } : {}),
+    } as TranscriptRow,
     learned,
   )
 }
@@ -104,7 +120,7 @@ export function takeTranscriptHumanCorrected(
  * this, so neither replaces a person's words unasked.
  */
 export function mayRetranscribeTake(
-  attachment: { asrText?: string | null; transcriptAi?: unknown } | null | undefined,
+  attachment: { asrText?: string | null; transcriptAi?: unknown; transcriptByPerson?: boolean } | null | undefined,
   timings: ReadonlyArray<{ word: string }> | null | undefined,
   learned: readonly CorrectionRule[],
   confirmReplace: () => boolean,

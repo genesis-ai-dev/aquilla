@@ -113,7 +113,7 @@ function applyShadow(
     // meanwhile, or another lane's take) there is nothing to put words on.
     const att = base.attachments[shadow.audioId]
     if (!att) return base
-    const { timings, asrText, asrModel, transcriptAi } = shadow.words
+    const { timings, asrText, asrModel, transcriptAi, transcriptByPerson } = shadow.words
     return {
       ...base,
       attachments: {
@@ -123,6 +123,7 @@ function applyShadow(
           ...(asrText !== undefined ? { asrText } : {}),
           ...(asrModel !== undefined ? { asrModel } : {}),
           transcriptAi,
+          ...(transcriptByPerson !== undefined ? { transcriptByPerson } : {}),
         },
       },
       audioTimings: { ...(base.audioTimings as Record<string, unknown>), [shadow.audioId]: timings },
@@ -171,9 +172,20 @@ function applyShadow(
     delete merged.asrText
     delete merged.asrModel
     delete merged.transcriptAi
+    delete merged.transcriptByPerson
     if (under.asrText !== undefined) merged.asrText = under.asrText
     if (under.asrModel !== undefined) merged.asrModel = under.asrModel
     if (under.transcriptAi !== undefined) merged.transcriptAi = under.transcriptAi
+    if (under.transcriptByPerson !== undefined) merged.transcriptByPerson = under.transcriptByPerson
+    // AQU-2733 review (Nov 27): which vote is automatic is the server's to
+    // say too. While this copy and the row underneath list the same voters (a
+    // trim or a move, which change no vote), the row's mark wins, so a vote a
+    // person gave after this write left is not shown as the app's again. A
+    // cut changes the votes, so there the copy keeps its own.
+    if (sameVoters(att.validators, under.validators)) {
+      delete merged.autoValidators
+      if (under.autoValidators !== undefined) merged.autoValidators = under.autoValidators
+    }
   }
   // The flag rides the APPLIED copy only — the stored overlay stays pristine so
   // confirmation comparisons never trip over it.
@@ -210,6 +222,12 @@ function applyShadow(
   })
 }
 
+function sameVoters(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const x = [...(a ?? [])].sort()
+  const y = [...(b ?? [])].sort()
+  return x.length === y.length && x.every((name, i) => name === y[i])
+}
+
 /** Has the server read caught up with what this overlay was asserting? */
 function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticShadow): boolean {
   if (shadow.kind === "deselect") return !entry || !slotSelections(entry)[shadow.slot]
@@ -221,8 +239,9 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
     const server = entry?.attachments[shadow.audioId]
     // No such clip on the read: nothing is being asserted any more.
     if (!entry || !server) return true
-    const { timings, asrText, transcriptAi } = shadow.words
+    const { timings, asrText, transcriptAi, transcriptByPerson } = shadow.words
     if (asrText !== undefined && (server.asrText ?? "") !== asrText) return false
+    if (transcriptByPerson !== undefined && server.transcriptByPerson !== transcriptByPerson) return false
     if ((server.transcriptAi?.at ?? null) !== (transcriptAi?.at ?? null)) return false
     const read = (entry.audioTimings as Record<string, unknown>)[shadow.audioId]
     const words = Array.isArray(read) ? (read as Array<{ word?: unknown }>) : []
@@ -817,6 +836,8 @@ export function mergeCellsWithAudio(
         ...(a.asrText != null ? { asrText: a.asrText } : {}),
         ...(a.asrModel != null ? { asrModel: a.asrModel } : {}),
         ...(a.transcriptAi ? { transcriptAi: a.transcriptAi } : {}),
+        // AQU-2733 review: whose words the transcript is.
+        ...(a.transcriptByPerson != null ? { transcriptByPerson: a.transcriptByPerson } : {}),
       }
     }
     return {

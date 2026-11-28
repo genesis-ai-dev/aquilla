@@ -34,7 +34,8 @@ export interface TranscriptSaveArgs {
   /** Set for an AI cleanup; absent for a human correction. */
   ai?: { model: string; at: number; changes: number }
   /** False for a revert to what ASR heard: undoing an edit is not a word fix
-   *  to learn (it would teach the reverse of the person's correction). */
+   *  to learn (it would teach the reverse of the person's correction), and
+   *  the words are the machine's again (AQU-2733). */
   learn?: boolean
 }
 
@@ -57,6 +58,9 @@ export async function saveTranscript(args: TranscriptSaveArgs): Promise<boolean>
     reindexOffsets: textBecomesCellText,
   })
   if (nextTimings.length === 0) return false
+  // AQU-2733: a person's words, unless an AI cleanup wrote them or this puts
+  // back what the transcription heard (a Revert).
+  const byPerson = !args.ai && args.learn !== false
 
   if (!args.ai && args.learn !== false) {
     // AQU-463: best-effort and non-blocking — the correction is committed
@@ -72,11 +76,11 @@ export async function saveTranscript(args: TranscriptSaveArgs): Promise<boolean>
     ...clipFields(args),
     timings: nextTimings,
     ...(textBecomesCellText ? { transcription: text } : {}),
-    ...(args.ai ? { transcriptAi: args.ai } : { byPerson: true }),
+    ...(args.ai ? { transcriptAi: args.ai } : {}),
+    ...(byPerson ? { byPerson: true } : {}),
   })
   // A save without the AI mark clears it on the server (see the header).
-  // AQU-2733: and a save without it is a person's words.
-  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: nextTimings, transcriptAi: args.ai ?? null, transcriptByPerson: !args.ai }, eventId)
+  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: nextTimings, transcriptAi: args.ai ?? null, transcriptByPerson: byPerson }, eventId)
   return true
 }
 

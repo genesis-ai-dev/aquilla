@@ -146,6 +146,10 @@ describe("migration 0215", () => {
     await recorded(td, { cell: "c14", audioId: "a14.webm", recorder: "jade", attachClientTs: 140_000, voteClientTs: 141_500, voteServerTs: 141_800 })
     // 15. Programme audio attached as source.
     await recorded(td, { cell: "c15", audioId: "a15.webm", recorder: "jade", attachClientTs: 150_000, voteClientTs: 150_005, voteServerTs: 150_300, attachExtra: { role: "source" } })
+    // 16. A selection approve that names where it came from, at once.
+    await recorded(td, { cell: "c16", audioId: "a16.webm", recorder: "jade", attachClientTs: 160_000, voteClientTs: 160_005, voteServerTs: 160_300, votePayload: { audioId: "a16.webm", surface: "selection" } })
+    // 17. The recorder's own vote naming itself.
+    await recorded(td, { cell: "c17", audioId: "a17.webm", recorder: "jade", attachClientTs: 170_000, voteClientTs: 170_005, voteServerTs: 170_300, votePayload: { audioId: "a17.webm", surface: "recorder" } })
     // 10. Already marked by a 0214 client: stays marked.
     await take(td, "c10", "a10.webm", "jade")
     await vote(td, "c10", "a10.webm", "jade", 100_000, true)
@@ -160,6 +164,8 @@ describe("migration 0215", () => {
       "c13/a13.webm/jade": false,
       "c14/a14.webm/jade": false,
       "c15/a15.webm/jade": false,
+      "c16/a16.webm/jade": false,
+      "c17/a17.webm/jade": true,
       "c2/a2.webm/jade": true,
       "c3/a3.webm/jade": false,
       "c4/a4.webm/ana": false,

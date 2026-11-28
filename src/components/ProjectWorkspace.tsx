@@ -11697,7 +11697,7 @@ export function ProjectWorkspace() {
         ? findLineWordsRun({ projectId: line.projectId, fileId: line.fileId, cellId: line.cellId, audioId: line.audioId, lo, hi })
         : null
       const plan = planLineSplit({ line, pieces, cell: cellWithAudio(line.cellId), kept: kept?.line ? wordsOf(kept.line) : null, ...(given ? { given } : {}) })
-      const result = await splitRecordingLine({ line, pieces: plan.pieces, author: currentUsername, ...(plan.heard ? { heard: plan.heard } : {}) })
+      const result = await splitRecordingLine({ line, pieces: plan.pieces, author: currentUsername, ...(plan.heard ? { heard: plan.heard } : {}), ...(plan.byPerson ? { byPerson: true } : {}) })
       if (!result) return false
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       revalidateCells()

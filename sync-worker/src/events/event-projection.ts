@@ -1325,6 +1325,16 @@ export function buildEventProjectionStmts(
               )
               .bind(event.projectId, event.fileId, event.cellId),
           )
+          // AQU-2733: and the transcript's words are now a person's, so
+          // Transcribe again asks before replacing them.
+          stmts.push(
+            db
+              .prepare(
+                `UPDATE cell_audio SET transcript_by_person = true
+                  WHERE project_id = ? AND file_id = ? AND cell_id = ? AND role = 'source'`,
+              )
+              .bind(event.projectId, event.fileId, event.cellId),
+          )
           if (!opts?.deferFileCounters)
             stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
           return ['cells', 'files', 'cell_audio']

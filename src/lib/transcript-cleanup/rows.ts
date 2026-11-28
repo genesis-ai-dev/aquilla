@@ -164,7 +164,9 @@ export function pickCleanupPairs(
   const seen = new Set<string>()
   return rows
     .filter((r) => r !== target && r.isSourceSegment === target.isSourceSegment && r.cell.id !== target.cell.id)
-    .filter((r) => isHumanCorrected(r, learned) || (r.validated && !!r.heard && !sameWriting(r.heard, r.transcript)))
+    // An example needs both sides: a row with nothing heard is none (AQU-2733:
+    // a person's row from before the app kept what was heard).
+    .filter((r) => !!r.heard && (isHumanCorrected(r, learned) || (r.validated && !sameWriting(r.heard, r.transcript))))
     .map((r) => {
       let overlap = 0
       for (const w of wordSet(r.heard!)) if (words.has(w)) overlap++

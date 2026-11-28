@@ -173,6 +173,13 @@ describe("whose words a save is", () => {
     expect(shadow && shadow.kind === "words" ? shadow.words.transcriptByPerson : undefined).toBe(true)
   })
 
+  it("a Revert to what was heard (learn: false) does not", async () => {
+    await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "teh house", author: "sam", learn: false })
+    expect(attaches[0]).not.toHaveProperty("byPerson")
+    const shadow = [...getOptimisticShadows("f1").values()].flat().find((x) => x.kind === "words")
+    expect(shadow && shadow.kind === "words" ? shadow.words.transcriptByPerson : undefined).toBe(false)
+  })
+
   it("an AI cleanup's save does not", async () => {
     await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "the house", author: "sam", ai: { model: "m", at: 1, changes: 1 } })
     expect(attaches[0]).not.toHaveProperty("byPerson")

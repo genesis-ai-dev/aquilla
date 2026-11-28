@@ -374,3 +374,14 @@ describe("takeTranscriptHumanCorrected reads the server's marker first", () => {
     expect(confirm).toHaveBeenCalledExactlyOnceWith(1)
   })
 })
+
+// AQU-2733 review (Nov 28): a take corrected by a person but transcribed before
+// the app kept what was heard has no "heard" text. It is no cleanup example
+// (there is no heard side), and choosing examples must not stop on it.
+describe("pickCleanupPairs with a person's row that has nothing heard", () => {
+  it("skips it instead of failing", () => {
+    const old = { cell: take("a"), audioId: "a-take1", isSourceSegment: false, heard: null, transcript: "Namo Elimelech", aiCleaned: false, validated: false, byPerson: true } as TranscriptRow
+    const target = { cell: take("b"), audioId: "b-take1", isSourceSegment: false, heard: "namo", transcript: "namo", aiCleaned: false, validated: false } as TranscriptRow
+    expect(pickCleanupPairs([old, target], target, "namo", [])).toEqual([])
+  })
+})

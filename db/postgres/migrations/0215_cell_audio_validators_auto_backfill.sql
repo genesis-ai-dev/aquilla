@@ -22,7 +22,9 @@
 --     programme audio (`role` 'source');
 --   * the event that cast the standing vote (`cell.audio.validate`, same
 --     line, same take, same author, `server_ts` = the row's `decided_ts`)
---     carries no `auto` key (a client that has the key already said which),
+--     carries no `auto` key (a client that has the key already said which)
+--     and names no `surface` other than 'recorder' (a batch or selection
+--     approve that does name one is a person's),
 --     and was made 0-1000 ms after that first attach on the recorder's own
 --     device clock (`client_ts`). The app's vote follows its recording by a
 --     few milliseconds (2-10 ms measured on dev's recorder, Nov 27); a click
@@ -106,6 +108,8 @@ marked AS (
               AND v.server_ts = f.decided_ts
               AND j.p ->> 'audioId' = f.audio_id
               AND NOT (j.p ? 'auto')
+              -- a vote that names where it came from must name the recorder
+              AND COALESCE(j.p ->> 'surface', 'recorder') = 'recorder'
               AND v.client_ts - f.attach_ts BETWEEN 0 AND 1000
          )
 )

@@ -369,7 +369,10 @@ export function VoicePlaybackBar({
           <AppTooltip content={isPlaying ? t("common.pause") : t("audio.playbackBar.playAllSpace")}>
             {/* AQU-2677 (ETEN 3.2): as big as the Station's Play
                 (StationTransport, station-play: 32 px, a 16 px filled icon),
-                so it is easy to spot; Previous and Next keep their size. */}
+                so it is easy to spot; Previous and Next keep their size.
+                It stays dark while its tooltip is open or it is pressed: the
+                default Button turns its own colour pale blue then, which the
+                plain bg-foreground does not override. */}
             <Button
               type="button"
               size="icon"
@@ -378,7 +381,7 @@ export function VoicePlaybackBar({
               disabled={!canPlay}
               aria-label={isPlaying ? t("common.pause") : t("audio.playbackBar.playAll")}
               data-testid="transport-play"
-              className="rounded-md bg-foreground text-background hover:bg-foreground/90"
+              className="rounded-md bg-foreground text-background hover:bg-foreground/90 active:bg-foreground/90 hover:active:bg-foreground/90 data-popup-open:bg-foreground/90 hover:data-popup-open:bg-foreground/90"
             >
               {isLoading ? <Spinner /> : isPlaying ? <Pause className="size-4" fill="currentColor" /> : <Play className="size-4" fill="currentColor" />}
             </Button>

@@ -385,6 +385,7 @@ export const id: Catalog = {
   "error.airtable.disconnect": "Tidak dapat memutuskan koneksi Airtable.",
   "error.airtable.loadBases": "Tidak dapat memuat basis Airtable Anda.",
   "error.airtable.loadTables": "Tidak dapat memuat tabel dan bidang dari basis tersebut.",
+  "error.airtable.noTables": "Token Airtable ini belum memiliki akses ke tabel apa pun. Di Airtable, berikan token akses ke basis tempat Anda melacak kemajuan, lalu coba lagi.",
   "error.airtable.loadLink": "Tidak dapat memuat tautan proyek ini ke tabel Airtable.",
   "error.airtable.saveLink": "Tidak dapat menyimpan tautan ke tabel Airtable.",
   "error.airtable.updateLink": "Tidak dapat memperbarui tautan ke tabel Airtable.",

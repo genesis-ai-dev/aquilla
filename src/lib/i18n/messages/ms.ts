@@ -391,6 +391,7 @@ export const ms: Catalog = {
   "error.airtable.disconnect": "Tidak dapat memutuskan sambungan Airtable.",
   "error.airtable.loadBases": "Tidak dapat memuatkan pangkalan Airtable anda.",
   "error.airtable.loadTables": "Tidak dapat memuatkan jadual dan medan pangkalan tersebut.",
+  "error.airtable.noTables": "Token Airtable ini belum mempunyai akses kepada sebarang jadual. Dalam Airtable, berikan token akses kepada pangkalan tempat anda menjejaki kemajuan, kemudian cuba lagi.",
   "error.airtable.loadLink": "Tidak dapat memuatkan pautan projek ini ke jadual Airtable.",
   "error.airtable.saveLink": "Tidak dapat menyimpan pautan ke jadual Airtable.",
   "error.airtable.updateLink": "Tidak dapat mengemas kini pautan ke jadual Airtable.",

@@ -412,6 +412,7 @@ export const hi: Catalog = {
   "error.airtable.disconnect": "Airtable से कनेक्शन नहीं हटाया जा सका।",
   "error.airtable.loadBases": "आपके Airtable बेस लोड नहीं हो सके।",
   "error.airtable.loadTables": "उस बेस की टेबल और फ़ील्ड लोड नहीं हो सके।",
+  "error.airtable.noTables": "इस Airtable टोकन को अभी किसी भी टेबल का एक्सेस नहीं है। Airtable में टोकन को उस बेस का एक्सेस दें जिसमें आप प्रगति ट्रैक करते हैं, फिर दोबारा कोशिश करें।",
   "error.airtable.loadLink": "इस प्रोजेक्ट का Airtable टेबल से लिंक लोड नहीं हो सका।",
   "error.airtable.saveLink": "Airtable टेबल से लिंक सेव नहीं हो सका।",
   "error.airtable.updateLink": "Airtable टेबल से लिंक अपडेट नहीं हो सका।",

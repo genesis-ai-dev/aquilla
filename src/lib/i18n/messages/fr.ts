@@ -385,6 +385,7 @@ export const fr: Catalog = {
   "error.airtable.disconnect": "Impossible de déconnecter Airtable.",
   "error.airtable.loadBases": "Impossible de charger vos bases Airtable.",
   "error.airtable.loadTables": "Impossible de charger les tables et les champs de cette base.",
+  "error.airtable.noTables": "Ce jeton Airtable n'a encore accès à aucune table. Dans Airtable, donnez-lui accès à la base où vous suivez la progression, puis réessayez.",
   "error.airtable.loadLink": "Impossible de charger le lien entre ce projet et la table Airtable.",
   "error.airtable.saveLink": "Impossible d'enregistrer le lien avec la table Airtable.",
   "error.airtable.updateLink": "Impossible de mettre à jour le lien avec la table Airtable.",

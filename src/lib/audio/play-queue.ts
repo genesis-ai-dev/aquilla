@@ -2555,15 +2555,55 @@ function progCheckBoundary(): void {
     // AQU-2432: the line is over while its take still sounds.
     if (progRingOn(slot, entry, dubAudio)) return
   }
-  // The source's window end (live).
+  // The source's window end (live). Question 152: a beat lands up to 60 ms
+  // past it, and what plays on there is the next line's part of the
+  // recording — heard under Play selected, whose next line is elsewhere. So
+  // near the end a timer is aimed at it (`progSourceEdgeLeftSec`), as the
+  // source-following transport aims one at a part's end (`aimTakeEdge`).
   const el = currentAudio
-  if (el && slot.sourceWindow && !el.paused && el.currentTime >= slot.sourceWindow.end) {
+  if (el && slot.sourceWindow && !el.paused && progSourceEdgeLeftSec(slot, el) <= 0) {
+    progClearSourceEdgeTimer()
     if (progEffectiveClock(slot) === "source") progLineEnded(slot.startSec + slot.sourceLenSec)
     else {
       setProgress({ currentTime: slot.startSec + slot.sourceLenSec })
       progQuiet(el)
     }
   }
+}
+
+/** Question 152: aimed at the end of the current line's part of the source
+ *  recording, between the 60 ms beats. */
+let progSourceEdgeTimer: ReturnType<typeof setTimeout> | null = null
+/** A timer this close to a part's end ends it (LAYER_EARLY_SEC's twin): the
+ *  element's clock can read a hair short when the timer fires. */
+const SOURCE_EDGE_EARLY_SEC = 0.008
+
+function progClearSourceEdgeTimer(): void {
+  if (progSourceEdgeTimer == null) return
+  clearTimeout(progSourceEdgeTimer)
+  progSourceEdgeTimer = null
+}
+
+/**
+ * Question 152: what is left of `slot`'s part of the source recording playing
+ * on `el`, in seconds of real time — 0 once it is (all but) over. When it is
+ * near, inside the next beat, a timer is aimed at it that asks the boundary
+ * check again, so the part ends on time rather than up to a beat late. Every
+ * fire re-reads the live clock and programme, so a pause, seek, re-flow or
+ * new line in between leaves it nothing to do.
+ */
+function progSourceEdgeLeftSec(slot: ProgrammeSlot, el: HTMLAudioElement): number {
+  const win = slot.sourceWindow
+  if (!win) return Infinity
+  const leftSec = (win.end - el.currentTime) / (el.playbackRate || 1)
+  if (leftSec <= SOURCE_EDGE_EARLY_SEC) return 0
+  if (progSourceEdgeTimer == null && leftSec < (PROG_ENDSTOP_MS * 1.5) / 1000) {
+    progSourceEdgeTimer = setTimeout(() => {
+      progSourceEdgeTimer = null
+      progCheckBoundary()
+    }, leftSec * 1000)
+  }
+  return leftSec
 }
 
 function progStartEndStop(): void {
@@ -2573,6 +2613,7 @@ function progStartEndStop(): void {
 
 function progStopEndStop(): void {
   progClearRingOnTimer()
+  progClearSourceEdgeTimer()
   if (progEndStopTimer == null) return
   clearInterval(progEndStopTimer)
   progEndStopTimer = null

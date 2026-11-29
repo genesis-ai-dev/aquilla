@@ -393,6 +393,7 @@ export const my: Catalog = {
   "error.airtable.disconnect": "Airtable ချိတ်ဆက်မှုကို ဖြုတ်၍ မရပါ။",
   "error.airtable.loadBases": "သင်၏ Airtable ဒေတာဘေ့စ်များကို ဖွင့်၍ မရပါ။",
   "error.airtable.loadTables": "ထိုဒေတာဘေ့စ်၏ ဇယားများနှင့် အကွက်များကို ဖွင့်၍ မရပါ။",
+  "error.airtable.noTables": "ဤ Airtable တိုကင်သည် မည်သည့်ဇယားကိုမျှ ဝင်ရောက်ကြည့်ရှု၍ မရသေးပါ။ Airtable တွင် သင်လုပ်ငန်းတိုးတက်မှုကို ခြေရာခံသည့် ဒေတာဘေ့စ်သို့ ဝင်ရောက်ခွင့်ကို တိုကင်အား ပေးပြီးနောက် ထပ်မံကြိုးစားပါ။",
   "error.airtable.loadLink": "ဤပရောဂျက်နှင့် Airtable ဇယားတို့၏ ချိတ်ဆက်မှုကို ဖွင့်၍ မရပါ။",
   "error.airtable.saveLink": "Airtable ဇယားနှင့် ချိတ်ဆက်မှုကို သိမ်း၍ မရပါ။",
   "error.airtable.updateLink": "Airtable ဇယားနှင့် ချိတ်ဆက်မှုကို အပ်ဒိတ်လုပ်၍ မရပါ။",

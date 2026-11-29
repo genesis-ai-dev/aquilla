@@ -393,6 +393,7 @@ export const zh_Hant: Catalog = {
   "error.airtable.disconnect": "無法中斷 Airtable 連線。",
   "error.airtable.loadBases": "無法載入你的 Airtable 資料庫。",
   "error.airtable.loadTables": "無法載入該資料庫的資料表和欄位。",
+  "error.airtable.noTables": "此 Airtable 權杖尚無權存取任何資料表。請在 Airtable 中授予權杖存取你用來追蹤進度的資料庫的權限，然後重試。",
   "error.airtable.loadLink": "無法載入此專案與 Airtable 資料表的關聯。",
   "error.airtable.saveLink": "無法儲存與 Airtable 資料表的關聯。",
   "error.airtable.updateLink": "無法更新與 Airtable 資料表的關聯。",

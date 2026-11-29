@@ -393,6 +393,7 @@ export const zh_Hans: Catalog = {
   "error.airtable.disconnect": "无法断开 Airtable 连接。",
   "error.airtable.loadBases": "无法加载你的 Airtable 数据库。",
   "error.airtable.loadTables": "无法加载该数据库的表格和字段。",
+  "error.airtable.noTables": "此 Airtable 令牌尚无权访问任何表格。请在 Airtable 中授予令牌访问你用来跟踪进度的数据库的权限，然后重试。",
   "error.airtable.loadLink": "无法加载此项目与 Airtable 表格的关联。",
   "error.airtable.saveLink": "无法保存与 Airtable 表格的关联。",
   "error.airtable.updateLink": "无法更新与 Airtable 表格的关联。",

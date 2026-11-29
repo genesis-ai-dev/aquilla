@@ -394,6 +394,7 @@ export const ru: Catalog = {
   "error.airtable.disconnect": "Не удалось отключить Airtable.",
   "error.airtable.loadBases": "Не удалось загрузить ваши базы Airtable.",
   "error.airtable.loadTables": "Не удалось загрузить таблицы и поля этой базы.",
+  "error.airtable.noTables": "У этого токена Airtable пока нет доступа ни к одной таблице. В Airtable предоставьте токену доступ к базе, в которой вы отслеживаете ход работы, затем повторите попытку.",
   "error.airtable.loadLink": "Не удалось загрузить связь этого проекта с таблицей Airtable.",
   "error.airtable.saveLink": "Не удалось сохранить связь с таблицей Airtable.",
   "error.airtable.updateLink": "Не удалось обновить связь с таблицей Airtable.",

@@ -1429,7 +1429,9 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     setQueueTimingMode("dubbing")
   })
 
-  it("on a file with a linked film, counts a line nobody has recorded, and follows the film's word", async () => {
+  // Question 151 (Sam, Nov 29): following the recordings, a line nobody has
+  // recorded is counted with no film too — Play selected plays it in silence.
+  it("on a file with a linked film, counts a line nobody has recorded, as it does with no film", async () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
     // Verse 2 was never recorded.
     const audio = audioMapFor(["cell-1", "cell-3"])
@@ -1438,7 +1440,7 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
       audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: lines,
     })
-    expect(playButton().textContent).toContain("2")
+    expect(playButton().textContent).toContain("3")
 
     act(() => setProgrammeFilm({ endSec: 60, cellIds: new Set(THREE.map((c) => c.id)) }, "file-1"))
     expect(playButton().textContent).toContain("3")
@@ -1449,8 +1451,9 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
   })
 
   // The review (Nov 12), SHOULD 1: the count is what the run plays. A line
-  // laid out past the film's end has nothing to play, and the run skips it.
-  it("\"Play selected 3\" plays 3, or says 2: a line past the film's end is not counted", () => {
+  // laid out past the film's end has nothing to play; question 151 (Sam,
+  // Nov 29): Play selected plays it in silence all the same, so it counts.
+  it("\"Play selected 3\" plays 3: a line past the film's end is counted, played in silence", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
     // cell-1 recorded 1 s [0, 1); cell-2 a stand-in [1, 2.5), the film's to
     // 2 s; cell-3 a stand-in [2.5, 4), past the film's end.
@@ -1458,8 +1461,7 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
       audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: filmFile(audio, 2),
     })
-    expect(playButton().textContent).toContain("2")
-    expect(playButton().textContent).not.toContain("3")
+    expect(playButton().textContent).toContain("3")
   })
 
   it("on a file with a linked film, plays the chosen lines as a run of the file's lines, so the film follows it", async () => {
@@ -1525,11 +1527,11 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
   })
 
   // The check of the q44 fixes (Nov 12), SHOULD A: the count is the queue's
-  // own answer, which turns on the file's timing, its added tracks and "Skip
-  // lines with nothing to play". The bar reads the setting itself and is
-  // handed the file's timing and tracks, as the strip is, so a change to
-  // either moves the count at once.
-  describe("the count follows the timing and \"Skip lines with nothing to play\"", () => {
+  // own answer, which turns on the file's timing and its added tracks. The bar
+  // is handed the file's timing and tracks, as the strip is, so a change to
+  // either moves the count at once. Question 151 (Sam, Nov 29): never on "Skip
+  // lines with nothing to play" — Play selected plays every chosen line.
+  describe("the count follows the timing, not \"Skip lines with nothing to play\" (question 151)", () => {
     beforeEach(() => {
       localStorage.removeItem("aq.skip-silent-lines.v1")
       resetSkipSilentLinesPrefCacheForTests()
@@ -1557,16 +1559,35 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
       expect(playButton().textContent).toContain("2")
     })
 
-    it("Skip turned off with three lines chosen, one recorded: the count follows, 1 to 3", () => {
+    it("no film, following the recordings, Skip on: two unrecorded lines are still two lines to play", () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      renderWithTooltips(bar(true, new Map()))
+      expect(playButton()).not.toBeDisabled()
+      expect(playButton().textContent).toContain("2")
+    })
+
+    it("three lines chosen, one recorded: 3 to play, and turning Skip off or on again does not move it", () => {
       vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
       renderWithTooltips(bar(true, audioMapFor(["cell-1"])))
-      expect(playButton().textContent).toContain("1")
+      expect(playButton().textContent).toContain("3")
       act(() => setSkipSilentLinesPref(false))
+      expect(playButton().textContent).toContain("3")
+      act(() => setSkipSilentLinesPref(true))
       expect(playButton().textContent).toContain("3")
     })
 
+    it("Play selected hands the queue the file's lines to learn a silent line's pace from", async () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-2"]))
+      const audio = audioMapFor(["cell-1"])
+      renderWithTooltips(bar(true, audio))
+      await userEvent.setup().click(playButton())
+      const [ctx] = vi.mocked(startQueue).mock.calls[0]
+      expect(ctx.snapshot).toBe(true)
+      expect(ctx.cells.map((c) => c.id)).toEqual(["cell-2"])
+      expect(ctx.paceLines?.map((c) => c.id)).toEqual(["cell-1", "cell-2", "cell-3"])
+    })
+
     it("the file switched to follow its source with lines chosen: the count follows, 3 to 1", () => {
-      setSkipSilentLinesPref(false)
       vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
       const audio = audioMapFor(["cell-1"])
       const view = renderWithTooltips(bar(true, audio))
@@ -1700,21 +1721,24 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     })
     const btn = playButton()
     expect(btn).not.toBeDisabled()
-    expect(btn.textContent).toContain("2")
+    // Question 151: cell-3, recorded on no track, is played in silence and counted too.
+    expect(btn.textContent).toContain("3")
     await userEvent.setup().click(btn)
     expect(startQueue).toHaveBeenCalledTimes(1)
   })
 
-  // Question 59 with AQU-2579: with "Skip lines with nothing to play" off,
-  // following the recordings, the queue plays a line nobody has recorded in
-  // silence for its time — so Play is enabled on an unrecorded chapter, and
-  // Play selected over the same lines must be too. Following the source the
-  // queue plays none of them, so it stays greyed out there.
+  // Question 59 with AQU-2579, and question 151 (Sam, Nov 29): following the
+  // recordings, Play selected plays a line nobody has recorded in silence for
+  // its time, whatever "Skip lines with nothing to play" says — so it is
+  // enabled over such lines. Following the source the queue plays none of
+  // them, so it stays greyed out there.
   it.each([
-    ["following the recordings: enabled, and plays them", "audioFirst", false],
-    ["following the source: still greyed out", "dubbing", true],
-  ] as const)("with Skip off and no selected line recorded, %s", async (_label, mode, disabled) => {
-    setSkipSilentLinesPref(false)
+    ["Skip off, following the recordings: enabled, and plays them", false, "audioFirst", false],
+    ["Skip on, following the recordings: enabled, and plays them", true, "audioFirst", false],
+    ["Skip off, following the source: still greyed out", false, "dubbing", true],
+    ["Skip on, following the source: still greyed out", true, "dubbing", true],
+  ] as const)("no selected line recorded, %s", async (_label, skip, mode, disabled) => {
+    setSkipSilentLinesPref(skip)
     setQueueTimingMode(mode)
     try {
       vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
@@ -1729,19 +1753,6 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
       }
     } finally {
       setSkipSilentLinesPref(true)
-      setQueueTimingMode("dubbing")
-    }
-  })
-
-  it("with Skip on, following the recordings, no selected line recorded is still greyed out", () => {
-    setQueueTimingMode("audioFirst")
-    try {
-      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
-      renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
-        audioMode: true, session: SESSION, audioByCellId: new Map(), freeTiming: true,
-      })
-      expect(playButton()).toBeDisabled()
-    } finally {
       setQueueTimingMode("dubbing")
     }
   })

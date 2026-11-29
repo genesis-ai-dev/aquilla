@@ -1373,7 +1373,9 @@ function progRebuild(): void {
   // original, and one with no original is skipped.
   // AQU-2251: the same answer the timeline's ⋯ asks before it offers "Skip
   // lines with nothing to play", so the row and the playback cannot disagree.
-  const played = playedProgramme(ctx.cells, progTracks())
+  // Question 151: a run of chosen lines lays its unrecorded ones out at the
+  // file's reading pace (`paceLines`), as the timeline draws them.
+  const played = playedProgramme(ctx.cells, progTracks(), ctx.paceLines)
   if (!played) {
     programme = null
     progHiddenCellIds = new Set()
@@ -1439,19 +1441,34 @@ function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
     case "film":
       return true
     case "nothing":
-      return playsSilentLines(getSkipSilentLinesPref(), timingMode)
+      return playsSilentLines(runSkipsSilentLines(), timingMode)
     default:
       return false
   }
 }
 
 /**
+ * Question 151 (Sam, Nov 29): "for play selected, disregard the user's 'skip
+ * lines' preference and always play through silences." A run of chosen lines
+ * (a snapshot context, or one over its file's list, `only`) plays every one
+ * of them, a line with nothing to hear in silence for its time; every other
+ * run (Play all, Play, the chapter picker) follows "Skip lines with nothing
+ * to play".
+ */
+function runSkipsSilentLines(): boolean {
+  const ctx = activeContext
+  if (ctx?.snapshot || ctx?.only) return false
+  return getSkipSilentLinesPref()
+}
+
+/**
  * Question 59: does the queue play a line with nothing to hear through in
  * silence? Only following the recordings, with "Skip lines with nothing to
- * play" off. Following the source it never does (the file's own clock, or the
- * built-in one, decides that). The one answer for the queue here and for
- * `linesPlaybackStopsAt` (the bar's Play button, Play selected, the chapter
- * picker) and Play all's run into the next chapter.
+ * play" off — and for Play selected always, as if it were off (question 151,
+ * `runSkipsSilentLines`). Following the source it never does (the file's own
+ * clock, or the built-in one, decides that). The one answer for the queue
+ * here and for `linesPlaybackStopsAt` (the bar's Play button, Play selected,
+ * the chapter picker) and Play all's run into the next chapter.
  */
 export function playsSilentLines(skipSilent: boolean, mode: AudioTimingMode): boolean {
   return !skipSilent && mode === "audioFirst"
@@ -3234,6 +3251,14 @@ export interface PlayContext {
    * stop in the order it plays them, whatever start it is handed.
    */
   only?: ReadonlySet<string>
+  /**
+   * Question 151: the file's lines, for a run of only some of them (Play
+   * selected's snapshot run). Following the recordings, a line with nothing to
+   * hear lasts its stand-in length, from its words at a reading pace learned
+   * from the recorded lines: learned from these, the file's, so it lasts as
+   * long as the timeline draws it, whatever else is chosen. Absent, `cells`.
+   */
+  paceLines?: readonly CellData[]
 }
 
 let activeContext: PlayContext | null = null
@@ -5083,7 +5108,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
   // not count it).
   if (ctx.only) {
     const { only, ...rest } = ctx
-    ctx = { ...rest, cells: ctx.cells.filter((c) => only.has(c.id)), snapshot: true }
+    ctx = { ...rest, cells: ctx.cells.filter((c) => only.has(c.id)), snapshot: true, paceLines: rest.paceLines ?? ctx.cells }
     activeContext = ctx
     fromIndex = 0
   }

@@ -35,7 +35,6 @@ import { isBulkAudioValidatableByMe, isBulkAudioUnvalidatableByMe } from "@/lib/
 import { fileHasAudio as fileHasAnyAudio } from "@/lib/audio/file-has-audio"
 import { linesPlaybackStopsAt, startQueue, useProgrammeFilm } from "@/lib/audio/play-queue"
 import { filmOverRun, type BuildProgrammeOptions } from "@/lib/timeline/programme"
-import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
 import { audioEntryFromCell, audioValidationTakes } from "@/lib/audio/audio-validation-permissions"
@@ -414,14 +413,16 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // plays 3. On a file with a linked film a line nobody has recorded counts:
   // the film is its to play; a line laid out past the film's end does not.
   // The workspace's word about the film is read here so the count follows it.
-  // The check of the q44 fixes (Nov 12): so are "Skip lines with nothing to
-  // play" and the timing and tracks the bar is handed, and the stops are
-  // worked out again only when one of them, or the lines, change.
+  // The check of the q44 fixes (Nov 12): so are the timing and tracks the bar
+  // is handed, and the stops are worked out again only when one of them, or
+  // the lines, change. Question 151 (Sam, Nov 29): never "Skip lines with
+  // nothing to play" — Play selected plays every chosen line, one with nothing
+  // to hear in silence (the queue's `runSkipsSilentLines`), so it is asked
+  // as if the setting were off.
   const film = useProgrammeFilm()
-  const skipSilent = useSkipSilentLinesPref()
   const ask = useMemo(
-    () => ({ freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent }),
-    [freeTiming, programmeTracks, film, skipSilent],
+    () => ({ freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent: false }),
+    [freeTiming, programmeTracks, film],
   )
   // The second check (Nov 13), NOTE 2: the lines Play plays are laid out only
   // when it can be asked, a film behind them and something chosen in the
@@ -461,9 +462,9 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   const playableSelectedCount = selectionRun.stopCount
   // Question 59: the run has something to play when the queue stops at any
   // of its lines, the Play button's own question (`linesPlaybackStopsAt`).
-  // With "Skip lines with nothing to play" off, following the recordings,
-  // unrecorded lines play in silence for their time, so a selection of them
-  // can be played (and is counted: "Play selected 3" plays 3).
+  // Question 151: following the recordings, unrecorded lines play in silence
+  // for their time whatever "Skip lines with nothing to play" says, so a
+  // selection of them can be played (and is counted: "Play selected 3" plays 3).
   const canPlaySelected = playableSelectedCount > 0
 
   /**
@@ -495,10 +496,12 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   const onPlaySelected = useCallback(() => {
     if (!session?.jwt) return
     const { cells, only } = selectionRun
+    // Question 151: a chosen line with nothing to hear lasts as long as the
+    // timeline draws it, its words at the file's reading pace (`paceLines`).
     startQueue(only
       ? { cells, projectId: project.id, session, only }
-      : { cells, projectId: project.id, session, snapshot: true }, 0, true)
-  }, [selectionRun, project.id, session])
+      : { cells, projectId: project.id, session, snapshot: true, ...(playbackLines ? { paceLines: playbackLines } : {}) }, 0, true)
+  }, [selectionRun, project.id, session, playbackLines])
 
   // AQU-1722: a line's name the way the reader sees it — its reference, else
   // the table's # column, else nothing. The same rule the partial-validate

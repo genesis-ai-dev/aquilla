@@ -908,9 +908,14 @@ export function layOutProgramme(
   /** AQU-2252: which added tracks are laid in, and which of them are layers
    *  (see BuildProgrammeOptions). */
   opts?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">,
+  /** Question 151: the lines a line with no take learns its reading pace
+   *  from — the file's, when `cells` are only some of them (Play selected),
+   *  so a silent line lasts as long as the timeline draws it. Absent, `cells`. */
+  paceLines?: readonly CellData[],
 ): { programme: Programme; lines: CellData[]; untimed: boolean } {
   const { lines, untimed } = programmeLines(cells)
-  return { programme: buildProgramme(lines, { standInLenSec: standInEstimator(lines), ...opts }), lines, untimed }
+  const pace = paceLines ? programmeLines(paceLines).lines : lines
+  return { programme: buildProgramme(lines, { standInLenSec: standInEstimator(pace), ...opts }), lines, untimed }
 }
 
 /**
@@ -951,8 +956,10 @@ export function withoutHiddenTakes(prog: Programme, hiddenCellIds: ReadonlySet<s
 export function playedProgramme(
   cells: readonly CellData[],
   tracks?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">,
+  /** Question 151: where a line with no take learns its pace (`layOutProgramme`). */
+  paceLines?: readonly CellData[],
 ): { programme: Programme; hiddenCellIds: ReadonlySet<string>; underLayers: ReadonlySet<string> } | null {
-  const { programme: built, lines, untimed } = layOutProgramme(cells, tracks)
+  const { programme: built, lines, untimed } = layOutProgramme(cells, tracks, paceLines)
   if (untimed && built.slots.some((slot) => slot.targetLenSec > 0 && slot.targetWindow == null)) return null
   const hiddenCellIds = new Set(lines.filter(isHiddenCell).map((c) => c.id))
   const programme = withoutHiddenTakes(built, hiddenCellIds)

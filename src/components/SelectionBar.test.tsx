@@ -1587,6 +1587,39 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
       expect(ctx.paceLines?.map((c) => c.id)).toEqual(["cell-1", "cell-2", "cell-3"])
     })
 
+    // The review of question 151: a chosen row Play never plays (a chapter
+    // heading the timeline leaves out, a subtitle row of a heard-lines file),
+    // with nothing to hear, is not played in silence either.
+    it("a chosen row that is not one of the lines Play plays, with nothing to hear, is left out of the run and the count", async () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
+      renderWithTooltips(
+        <SelectionBar
+          project={makeProject(ROLE.CONTRIBUTOR)} cellStore={STORE} session={SESSION} username="alice" activeLane=""
+          myScopes={[]} completeBatch={vi.fn()} audioMode audioByCellId={new Map()}
+          playbackLines={[THREE[0], THREE[2]]} freeTiming programmeTracks={NO_TRACKS}
+        />,
+      )
+      expect(playButton().textContent).toContain("2")
+      await userEvent.setup().click(playButton())
+      const [ctx] = vi.mocked(startQueue).mock.calls[0]
+      expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-3"])
+    })
+
+    it("…but a chosen row with audio of its own is still handed on", async () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      const audio = audioMapFor(["cell-2"])
+      renderWithTooltips(
+        <SelectionBar
+          project={makeProject(ROLE.CONTRIBUTOR)} cellStore={STORE} session={SESSION} username="alice" activeLane=""
+          myScopes={[]} completeBatch={vi.fn()} audioMode audioByCellId={audio}
+          playbackLines={[THREE[0]]} freeTiming programmeTracks={NO_TRACKS}
+        />,
+      )
+      await userEvent.setup().click(playButton())
+      const [ctx] = vi.mocked(startQueue).mock.calls[0]
+      expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-2"])
+    })
+
     it("the file switched to follow its source with lines chosen: the count follows, 3 to 1", () => {
       vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
       const audio = audioMapFor(["cell-1"])

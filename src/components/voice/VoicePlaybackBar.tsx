@@ -205,12 +205,17 @@ export function VoicePlaybackBar({
   // a chapter recorded only on added tracks can be played.
   // The check of the q44 fixes (Nov 12): with "Skip lines with nothing to
   // play" read here and handed on, so a change to it moves Play at once.
+  // Question 151 review: a run the queue is playing on this file's lines can
+  // always be paused and stepped, whatever these lines would offer: Play
+  // selected plays a chosen line with nothing to hear in silence even with the
+  // setting on, so a run of only such lines must not leave Pause greyed out.
   const skipSilent = useSkipSilentLinesPref()
+  const queueRunning = transport.source === "queue" && transport.active
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo || linesPlaybackStopsAt(cells, {
+    () => audioLoaded && (drivesVideo || queueRunning || linesPlaybackStopsAt(cells, {
       freeTiming: filmCounts, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,
     }).size > 0),
-    [audioLoaded, drivesVideo, filmCounts, film, cells, programmeTracks, skipSilent],
+    [audioLoaded, drivesVideo, queueRunning, filmCounts, film, cells, programmeTracks, skipSilent],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined

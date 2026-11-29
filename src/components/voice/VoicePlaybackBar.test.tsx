@@ -105,6 +105,24 @@ describe("VoicePlaybackBar", () => {
     expect(screen.getByText("No voiced lines yet")).toBeTruthy()
   })
 
+  // Question 151 review: Play selected plays a chosen line with nothing to
+  // hear in silence even with "Skip lines with nothing to play" on, so while
+  // such a run plays on these lines the bar's Pause and steps stay usable.
+  it("with nothing to play, a run playing on its lines can still be paused and stepped", () => {
+    renderWithTooltips(
+      <VoicePlaybackBar cells={[cell(), cell({ id: "c2" })]} projectId="dev-project" session={null} settings={undefined} />,
+    )
+    expect((screen.getByLabelText("Play all") as HTMLButtonElement).disabled).toBe(true)
+    act(() => __setQueuePlaybackForTests({ cellId: "c1", currentTime: 0.5, playing: true, duration: 3 }))
+    try {
+      expect((screen.getByLabelText("Pause") as HTMLButtonElement).disabled).toBe(false)
+      expect((screen.getByLabelText("Next line") as HTMLButtonElement).disabled).toBe(false)
+      expect(screen.queryByText("No voiced lines yet")).toBeNull()
+    } finally {
+      act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 }))
+    }
+  })
+
   it("enables play-all when a line has playable audio", () => {
     const voiced = cell({
       selectedGeneratedVoiceAudioId: "a1",

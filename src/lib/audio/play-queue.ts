@@ -993,6 +993,9 @@ export function setQueueRate(rate: number): void {
   for (const e of overlayPool) if (e.element) e.element.playbackRate = rate
   setProgress({ rate })
   aimTakeEdge()
+  // Question 152 review: a part's end timer aimed at the old speed; the next
+  // boundary beat aims it again.
+  progClearSourceEdgeTimer()
   // AQU-2253 (Sam, Nov 9): over a linked film's tail the clock is a held one,
   // armed at the old speed; the film has just changed speed, so it follows.
   // AQU-2253 (review, Nov 9): so does every held clock: a line crossed in
@@ -1617,7 +1620,10 @@ function progLiveSec(): number {
   }
   const src = currentAudio
   if (src && !src.paused && slot.sourceWindow && src.currentTime < slot.sourceWindow.end) {
-    return slot.startSec + (src.currentTime - slot.sourceWindow.start)
+    // Question 152 review: never before the line's start — a part is ended a
+    // few ms early (SOURCE_EDGE_EARLY_SEC), and the next line carries on
+    // from there on the same recording.
+    return slot.startSec + Math.max(0, src.currentTime - slot.sourceWindow.start)
   }
   // A held clock (a take's pause, a silent verse, a line held under a layer)
   // reads exactly, not at its ticker's last beat.
@@ -2572,8 +2578,10 @@ function progCheckBoundary(): void {
 }
 
 /** Question 152: aimed at the end of the current line's part of the source
- *  recording, between the 60 ms beats. */
+ *  recording, between the 60 ms beats; `progSourceEdgeFor` is the line's
+ *  place in the programme it was aimed for. */
 let progSourceEdgeTimer: ReturnType<typeof setTimeout> | null = null
+let progSourceEdgeFor = -1
 /** A timer this close to a part's end ends it (LAYER_EARLY_SEC's twin): the
  *  element's clock can read a hair short when the timer fires. */
 const SOURCE_EDGE_EARLY_SEC = 0.008
@@ -2597,11 +2605,15 @@ function progSourceEdgeLeftSec(slot: ProgrammeSlot, el: HTMLAudioElement): numbe
   if (!win) return Infinity
   const leftSec = (win.end - el.currentTime) / (el.playbackRate || 1)
   if (leftSec <= SOURCE_EDGE_EARLY_SEC) return 0
+  // A timer still waiting for a line no longer playing (a seek, a skip, a
+  // line its take ended first) gives way to this line's.
+  if (progSourceEdgeTimer != null && progSourceEdgeFor !== progIndex) progClearSourceEdgeTimer()
   if (progSourceEdgeTimer == null && leftSec < (PROG_ENDSTOP_MS * 1.5) / 1000) {
+    progSourceEdgeFor = progIndex
     progSourceEdgeTimer = setTimeout(() => {
       progSourceEdgeTimer = null
       progCheckBoundary()
-    }, leftSec * 1000)
+    }, Math.max(leftSec * 1000, 4))
   }
   return leftSec
 }

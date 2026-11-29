@@ -7599,9 +7599,9 @@ export const editor = defineNamespace({
           "lines' audio one after another, in the order the table shows them, and " +
           "stops after the last one. 'Play' is a verb. A number beside it counts " +
           "the selected lines it will play. When the file follows its recordings " +
-          "that includes lines with nothing to hear yet: it always plays those in " +
-          "silence for their length, whatever the 'Skip lines with nothing to " +
-          "play' setting says.",
+          "that includes lines with nothing to hear yet (except hidden ones): it " +
+          "always plays those in silence for their length, whatever the 'Skip " +
+          "lines with nothing to play' setting says.",
         maxLength: 22,
       },
       "editor.selection.playSelectedNoAudio": {
@@ -8845,8 +8845,9 @@ export const editor = defineNamespace({
           "a subtitle). 'Nothing to play' means the line has no recording and no " +
           "original audio yet. When it is on, playback jumps over such lines; when " +
           "it is off, playback takes the line's length on the timeline in silence " +
-          "before going on to the next line. It does not apply to 'Play selected', " +
-          "which always plays every selected line, in silence where there is " +
+          "before going on to the next line. It does not apply to 'Play selected': " +
+          "when the file follows its recordings, that always plays every selected " +
+          "line Play would play (except hidden ones), in silence where there is " +
           "nothing to hear.",
       },
       "editor.timeline.snapToggleAria": {

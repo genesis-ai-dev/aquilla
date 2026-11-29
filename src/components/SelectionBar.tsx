@@ -174,6 +174,15 @@ type Running =
   | { kind: "voice" }
   | { kind: "validate-audio" }
 
+/** Question 151 review: the chosen rows a run of chosen lines is handed,
+ *  following the recordings: those Play plays (`lines`), and any other with
+ *  an audio attachment of its own (`linesPlaybackStopsAt` decides about it). */
+function runRows(chosen: CellData[], lines: readonly CellData[]): CellData[] {
+  const plays = new Set(lines.map((c) => c.id))
+  const kept = chosen.filter((c) => plays.has(c.id) || Object.values(c.attachments ?? {}).some((a) => a?.type === "audio"))
+  return kept.length === chosen.length ? chosen : kept
+}
+
 export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
@@ -457,8 +466,14 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         return { cells: playbackLines, only, stopCount: onTimeline.filter((id) => fileStops.has(id)).length }
       }
     }
-    return { cells: playbackRange, only: null, stopCount: linesPlaybackStopsAt(playbackRange, { ...ask, film: null }).size }
-  }, [anyChosen, playbackRange, playbackLines, fileStops, film, ask])
+    // Question 151 review: following the recordings, a chosen row with nothing
+    // to hear is played in silence only when it is one of the lines Play plays
+    // (`playbackLines`) — not a chapter heading the timeline leaves out while
+    // "Count headings" is off, nor a subtitle row of a file that plays its
+    // heard lines. A row with audio of its own is handed on as before.
+    const cells = freeTiming && playbackLines ? runRows(playbackRange, playbackLines) : playbackRange
+    return { cells, only: null, stopCount: linesPlaybackStopsAt(cells, { ...ask, film: null }).size }
+  }, [anyChosen, playbackRange, playbackLines, fileStops, film, ask, freeTiming])
   const playableSelectedCount = selectionRun.stopCount
   // Question 59: the run has something to play when the queue stops at any
   // of its lines, the Play button's own question (`linesPlaybackStopsAt`).

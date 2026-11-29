@@ -393,6 +393,7 @@ export const th: Catalog = {
   "error.airtable.disconnect": "ยกเลิกการเชื่อมต่อ Airtable ไม่สำเร็จ",
   "error.airtable.loadBases": "โหลดฐานข้อมูล Airtable ของคุณไม่สำเร็จ",
   "error.airtable.loadTables": "โหลดตารางและฟิลด์ของฐานข้อมูลนั้นไม่สำเร็จ",
+  "error.airtable.noTables": "โทเค็น Airtable นี้ยังเข้าถึงตารางใดไม่ได้ ใน Airtable ให้สิทธิ์โทเค็นเข้าถึงฐานข้อมูลที่คุณใช้ติดตามความคืบหน้า แล้วลองอีกครั้ง",
   "error.airtable.loadLink": "โหลดการเชื่อมโยงโปรเจกต์นี้กับตาราง Airtable ไม่สำเร็จ",
   "error.airtable.saveLink": "บันทึกการเชื่อมโยงกับตาราง Airtable ไม่สำเร็จ",
   "error.airtable.updateLink": "อัปเดตการเชื่อมโยงกับตาราง Airtable ไม่สำเร็จ",

@@ -409,6 +409,7 @@ export const pt: Catalog = {
   "error.airtable.disconnect": "Não foi possível desconectar o Airtable.",
   "error.airtable.loadBases": "Não foi possível carregar suas bases do Airtable.",
   "error.airtable.loadTables": "Não foi possível carregar as tabelas e os campos dessa base.",
+  "error.airtable.noTables": "Este token do Airtable ainda não tem acesso a nenhuma tabela. No Airtable, dê ao token acesso à base em que você acompanha o progresso e tente novamente.",
   "error.airtable.loadLink": "Não foi possível carregar o vínculo deste projeto com a tabela do Airtable.",
   "error.airtable.saveLink": "Não foi possível salvar o vínculo com a tabela do Airtable.",
   "error.airtable.updateLink": "Não foi possível atualizar o vínculo com a tabela do Airtable.",

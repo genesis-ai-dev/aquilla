@@ -393,6 +393,7 @@ export const ar: Catalog = {
   "error.airtable.disconnect": "تعذّر إلغاء ربط Airtable.",
   "error.airtable.loadBases": "تعذّر تحميل قواعد بياناتك في Airtable.",
   "error.airtable.loadTables": "تعذّر تحميل جداول قاعدة البيانات تلك وحقولها.",
+  "error.airtable.noTables": "لا يستطيع رمز Airtable هذا الوصول إلى أي جداول بعد. في Airtable، امنح الرمز صلاحية الوصول إلى قاعدة البيانات التي تتابع فيها التقدّم، ثم حاول مرة أخرى.",
   "error.airtable.loadLink": "تعذّر تحميل ارتباط هذا المشروع بجدول Airtable.",
   "error.airtable.saveLink": "تعذّر حفظ الارتباط بجدول Airtable.",
   "error.airtable.updateLink": "تعذّر تحديث الارتباط بجدول Airtable.",

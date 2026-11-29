@@ -21,7 +21,7 @@ vi.mock("@/hooks/useFrontierSession", () => ({
 // selectors). We only assert which index Play hands the queue (AQU-666).
 vi.mock("@/lib/audio/play-queue", async (importActual) => {
   const actual = await importActual<typeof import("@/lib/audio/play-queue")>()
-  return { ...actual, startQueue: vi.fn(), setQueueRate: vi.fn() }
+  return { ...actual, startQueue: vi.fn(), setQueueRate: vi.fn(), queueRunsChosenLines: vi.fn(() => false) }
 })
 
 // A film owns the clock. `useVideoController` is how the bar reaches it, and
@@ -70,7 +70,7 @@ vi.mock("@/lib/timeline/programme", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
-import { startQueue, setQueueRate, setProgrammeFilm, __setQueuePlaybackForTests } from "@/lib/audio/play-queue"
+import { startQueue, setQueueRate, setProgrammeFilm, queueRunsChosenLines, __setQueuePlaybackForTests } from "@/lib/audio/play-queue"
 import { layOutProgramme } from "@/lib/timeline/programme"
 import { TimingModeControl } from "@/components/timeline/TimingModeControl"
 import { pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
@@ -108,16 +108,33 @@ describe("VoicePlaybackBar", () => {
   // Question 151 review: Play selected plays a chosen line with nothing to
   // hear in silence even with "Skip lines with nothing to play" on, so while
   // such a run plays on these lines the bar's Pause and steps stay usable.
-  it("with nothing to play, a run playing on its lines can still be paused and stepped", () => {
+  it("with nothing to play, a Play selected run playing on its lines can still be paused and stepped", () => {
+    vi.mocked(queueRunsChosenLines).mockReturnValue(true)
     renderWithTooltips(
       <VoicePlaybackBar cells={[cell(), cell({ id: "c2" })]} projectId="dev-project" session={null} settings={undefined} />,
     )
-    expect((screen.getByLabelText("Play all") as HTMLButtonElement).disabled).toBe(true)
     act(() => __setQueuePlaybackForTests({ cellId: "c1", currentTime: 0.5, playing: true, duration: 3 }))
     try {
       expect((screen.getByLabelText("Pause") as HTMLButtonElement).disabled).toBe(false)
       expect((screen.getByLabelText("Next line") as HTMLButtonElement).disabled).toBe(false)
       expect(screen.queryByText("No voiced lines yet")).toBeNull()
+    } finally {
+      act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 }))
+      vi.mocked(queueRunsChosenLines).mockReturnValue(false)
+    }
+  })
+
+  // The browser pass of question 151: any other run on these lines (the
+  // timeline's restore cues the queue paused on a line) leaves Play greyed out
+  // on lines with nothing to play, as before.
+  it("with nothing to play, the queue cued on one of its lines (not a Play selected run) leaves Play greyed out", () => {
+    renderWithTooltips(
+      <VoicePlaybackBar cells={[cell(), cell({ id: "c2" })]} projectId="dev-project" session={null} settings={undefined} />,
+    )
+    act(() => __setQueuePlaybackForTests({ cellId: "c1", currentTime: 0.5, playing: true, duration: 3 }))
+    try {
+      expect((screen.getByLabelText("Next line") as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByLabelText("Previous line") as HTMLButtonElement).disabled).toBe(true)
     } finally {
       act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 }))
     }

@@ -63,6 +63,18 @@ function setState(next: QueueState): void {
 export function getQueueState(): QueueState { return state }
 
 /**
+ * Question 151 review: is the queue running a run of chosen lines (Play
+ * selected: a snapshot context, or one over its file's list, `only`)? Such a
+ * run plays a chosen line with nothing to hear in silence whatever "Skip
+ * lines with nothing to play" says, so the playback bar keeps its Pause and
+ * steps while it runs. Read on a state change (the state and the context
+ * change together).
+ */
+export function queueRunsChosenLines(): boolean {
+  return state.kind !== "idle" && Boolean(activeContext?.snapshot || activeContext?.only)
+}
+
+/**
  * True when an error is `fetchCellAudio`'s missing-bytes 404 sentinel — the R2
  * object for a `frontier-audio://` clip doesn't exist (deleted, or an upload
  * that never completed). Kept distinct from transient/auth failures so the

@@ -18,7 +18,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  linesPlaybackStopsAt, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  linesPlaybackStopsAt, pauseQueue, queueRunsChosenLines, queueClockIsFileTime, resumeQueue, seekQueueToTime,
   setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells, useProgrammeFilm,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
@@ -205,12 +205,13 @@ export function VoicePlaybackBar({
   // a chapter recorded only on added tracks can be played.
   // The check of the q44 fixes (Nov 12): with "Skip lines with nothing to
   // play" read here and handed on, so a change to it moves Play at once.
-  // Question 151 review: a run the queue is playing on this file's lines can
-  // always be paused and stepped, whatever these lines would offer: Play
-  // selected plays a chosen line with nothing to hear in silence even with the
-  // setting on, so a run of only such lines must not leave Pause greyed out.
+  // Question 151 review: a run of chosen lines the queue is running on this
+  // file's lines (Play selected) can always be paused and stepped, whatever
+  // these lines would offer: it plays a chosen line with nothing to hear in
+  // silence even with the setting on, so a run of only such lines must not
+  // leave Pause greyed out. Any other run (a line cued paused) asks as before.
   const skipSilent = useSkipSilentLinesPref()
-  const queueRunning = transport.source === "queue" && transport.active
+  const queueRunning = transport.source === "queue" && transport.active && queueRunsChosenLines()
   const canPlay = useMemo(
     () => audioLoaded && (drivesVideo || queueRunning || linesPlaybackStopsAt(cells, {
       freeTiming: filmCounts, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,

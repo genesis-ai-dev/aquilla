@@ -571,7 +571,7 @@ import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { StationMenuItems } from "@/components/station/StationHistory"
 import type { StationHost, StationTake } from "@/components/station/station-host"
 import type { InsertChoice } from "@/components/station/StationEdits"
-import { onStationShowRequest, openInStation, setStationAvailable } from "@/lib/station/target"
+import { onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden, setStationAvailable } from "@/lib/station/target"
 import { STATION_PICKS } from "@/lib/station/picks"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import type { SyncTokenResponse } from "@/lib/sync/sync-token"
@@ -15841,8 +15841,10 @@ export function ProjectWorkspace() {
       setPickedGhostIds([])
       setDockTab("voices")
     }
-    if (!STATION_PICKS.wayIn.followTimelineSelection || !stationShowingRef.current) return
-    if (owner) openInStation({ fileId: owner.fileId, cellId, audioId })
+    if (!STATION_PICKS.wayIn.followTimelineSelection || !owner) return
+    // Hidden: the Station opens on this take when it next shows (Sam, Nov 30).
+    if (stationShowingRef.current) openInStation({ fileId: owner.fileId, cellId, audioId })
+    else pickWhileHidden({ fileId: owner.fileId, cellId, audioId })
   }, [setDockTab])
   // AQU-928: transcribe EXACTLY the sections selected on the timeline. Same
   // per-cell path (and same post-run flush/revalidate) as transcribe-all, only
@@ -16740,6 +16742,7 @@ export function ProjectWorkspace() {
   const stationShowing = timelineStacked && dock.view.isShowing("station")
   useEffect(() => {
     stationShowingRef.current = stationShowing
+    if (stationShowing) openHiddenPick()
   }, [stationShowing])
   useEffect(() => {
     setStationAvailable(timelineStacked)

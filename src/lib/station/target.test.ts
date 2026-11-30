@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { __resetStationTargetForTests, getStationTarget, onStationShowRequest, openInStation } from "./target"
+import { __resetStationTargetForTests, getStationTarget, onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden } from "./target"
 
 describe("the Station's open recording", () => {
   afterEach(() => __resetStationTargetForTests())
@@ -30,5 +30,21 @@ describe("the Station's open recording", () => {
     off = onStationShowRequest(listen)
     openInStation({ fileId: "f", cellId: "c", audioId: "a.webm" }, { show: true })
     expect(calls).toBe(1)
+  })
+
+  // Sam, Nov 30: a take clicked on the timeline before the Station was opened
+  // didn't show in it until it was clicked again.
+  it("opens the take chosen while it was hidden when it shows", () => {
+    pickWhileHidden({ fileId: "f", cellId: "c", audioId: "a.webm" })
+    expect(getStationTarget()).toBeNull()
+    openHiddenPick()
+    expect(getStationTarget()).toEqual({ fileId: "f", cellId: "c", audioId: "a.webm" })
+  })
+
+  it("lets a later way in win over a take chosen while it was hidden", () => {
+    pickWhileHidden({ fileId: "f", cellId: "c", audioId: "a.webm" })
+    openInStation({ fileId: "f", cellId: "d", audioId: "b.webm" }, { show: true })
+    openHiddenPick()
+    expect(getStationTarget()).toEqual({ fileId: "f", cellId: "d", audioId: "b.webm" })
   })
 })

@@ -55,9 +55,28 @@ export function sameTarget(a: StationTarget | null, b: StationTarget | null): bo
 
 let message: string | null = null
 
+// Sam, Nov 30: a take clicked on the timeline while the Station is hidden is
+// what the Station opens on when it next shows; before this it kept whatever
+// it had (or nothing) until the take was clicked a second time. Any other way
+// in that opens a recording first wins, so "Edit in the Station" is never
+// overridden by an older click.
+let hiddenPick: StationTarget | null = null
+
+/** The timeline chose a take while the Station is hidden: open it when the
+ *  Station next shows (`openHiddenPick`). */
+export function pickWhileHidden(next: StationTarget): void {
+  hiddenPick = next
+}
+
+/** The Station just came on screen: open the take chosen while it was hidden. */
+export function openHiddenPick(): void {
+  if (hiddenPick) openInStation(hiddenPick)
+}
+
 /** Open a take in the Station; `show` also brings its tab forward, and
  *  `message` is said on the message line when it opens (item 3). */
 export function openInStation(next: StationTarget | null, opts: { show?: boolean; message?: string } = {}): void {
+  hiddenPick = null
   if (!sameTarget(target, next) || opts.message !== undefined) {
     target = next
     message = opts.message ?? null
@@ -98,6 +117,7 @@ export function useStationTarget(): StationTarget | null {
 export function __resetStationTargetForTests(): void {
   target = null
   message = null
+  hiddenPick = null
   available = false
   listeners.clear()
   showListeners.clear()

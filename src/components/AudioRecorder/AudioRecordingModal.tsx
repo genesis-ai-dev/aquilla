@@ -350,10 +350,13 @@ function GroupedTakes({
   onLastTakeRemoved,
   laneTag,
   trackFileId,
+  cellRef,
 }: {
   groups: Array<{ trackId: string; name: string; takes: AudioAttachmentOut[] }>
   project: ProjectRecord
   cell: CellData
+  /** The line's name as the recorder reads it, for the approve check's label. */
+  cellRef: string
   entry: CellAudioEntry | undefined
   sourceClip: AudioAttachmentOut | null
   username: string
@@ -390,6 +393,7 @@ function GroupedTakes({
               fileId={cell.fileId}
               trackFileId={trackFileId}
               cellId={cell.id}
+              cellRef={cellRef}
               takes={group.takes}
               onLastTakeRemoved={onLastTakeRemoved}
               selectedAudioId={selected}
@@ -2724,6 +2728,7 @@ export function AudioRecordingModal({
                   groups={takeGroups}
                   project={project}
                   cell={activeCell}
+                  cellRef={activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 })}
                   entry={audioEntry}
                   sourceClip={sourceClip}
                   username={username}

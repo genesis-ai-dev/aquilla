@@ -309,6 +309,22 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   // Item 35: render the edited recording and save it — over the take on
   // every line it is used on (Sam, Nov 2), or as a new version on this line
   // only or everywhere it is placed (slice 6).
+  /** Sam, Nov 30: Discard changes drops the unsaved edits at once, and the
+   *  message it leaves can bring them back (Undo), so it never asks first. */
+  const discard = () => {
+    const was = ed.discardUnsaved()
+    if (!was) return
+    const text = t("editor.station.discarded")
+    setMessage(text)
+    setMessageAction({
+      text,
+      label: t("editor.station.discardUndo"),
+      run: () => {
+        ed.restoreDraft(was)
+        setMessage(null)
+      },
+    })
+  }
   const save = async (how: SaveHow) => {
     if (!ed.pcm || !unsaved || saving) return
     // AQU-2493 (review, Nov 9): never while Record now counts in, records or
@@ -589,22 +605,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         isSource={isSource}
         controlsInfo={editable}
         onMessage={setMessage}
-        {...(unsaved
-          ? {
-              notSaved: changedText(changedKinds(ed.ops)),
-              save: (
-                <StationSave
-                  places={placeLines}
-                  openLine={line}
-                  saving={saving}
-                  locked={recording}
-                  onSave={(how) => void save(how)}
-                  menuOpen={saveMenu}
-                  onMenuOpen={setSaveMenu}
-                />
-              ),
-            }
-          : {})}
+        {...(unsaved ? { notSaved: changedText(changedKinds(ed.ops)) } : {})}
       />
       {isSource && !STATION_PICKS.sourceEditable ? (
         <p data-testid="station-source-note" className="shrink-0 px-3 pb-1 text-[11.5px] text-muted-foreground">
@@ -657,6 +658,36 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
             // the transport in the hint's place.
             {...(evenLineShown ? { lead: <StationEvenLine host={host} take={take} target={target} ownDb={ed.level.gainDb} editable={editable && !recording} /> } : {})}
             onMessage={setMessage}
+            // Sam, Nov 30: "nothing tells me the insert is unsaved, and there
+            // are no buttons to save with." While changes wait, what is not
+            // saved, Discard changes and a solid Save sit at the right of the
+            // transport, where the person works. The header has no Save of
+            // its own (one Save, never two).
+            {...(unsaved
+              ? {
+                  save: (
+                    <span data-testid="station-unsaved" className="ms-auto inline-flex items-center gap-2 ps-2">
+                      <span className="text-[11.5px] font-semibold text-amber-700 dark:text-amber-400">
+                        {t("editor.station.notSaved", { what: changedText(changedKinds(ed.ops)) })}
+                      </span>
+                      <Button type="button" variant="ghost" size="sm" data-testid="station-discard" disabled={saving || recording} onClick={discard} className="text-[12.5px] text-muted-foreground">
+                        {t("editor.station.discard")}
+                      </Button>
+                      <span className="solid-primary inline-flex">
+                        <StationSave
+                          places={placeLines}
+                          openLine={line}
+                          saving={saving}
+                          locked={recording}
+                          onSave={(how) => void save(how)}
+                          menuOpen={saveMenu}
+                          onMenuOpen={setSaveMenu}
+                        />
+                      </span>
+                    </span>
+                  ),
+                }
+              : {})}
           />
           <StationHistory
             host={host}

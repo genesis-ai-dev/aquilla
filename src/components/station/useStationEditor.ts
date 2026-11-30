@@ -629,6 +629,17 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
   }, [draft, pause, setDraft])
 
   const setScope = useCallback((scope: "clip" | "all") => setDraft({ ...draft, scope }), [draft, setDraft])
+  /** Sam, Nov 30: drop every unsaved change (Discard changes); the draft it
+   *  dropped is returned so the Station can offer to bring it back. */
+  const discardUnsaved = useCallback((): StationDraft | null => {
+    if (draft.ops.length === 0) return null
+    pause()
+    const was = draft
+    setDraft(EMPTY_DRAFT)
+    setSel(null)
+    return was
+  }, [draft, pause, setDraft])
+  const restoreDraft = useCallback((d: StationDraft) => setDraft(d), [setDraft])
   /** After a save: the edits are in the new version now. */
   const clearDraft = useCallback(() => setDraft(EMPTY_DRAFT), [setDraft])
 
@@ -692,6 +703,8 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     curveTool,
     toggleCurveTool,
     unsavedLine,
+    discardUnsaved,
+    restoreDraft,
     keepSelection,
   }
 }

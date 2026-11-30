@@ -194,7 +194,11 @@ export function StationTransport({
   locked = false,
   status,
   lead,
+  save,
 }: {
+  /** Sam, Nov 30: while changes are unsaved, what is unsaved, Discard and
+   *  Save, at the right of this row (where the person works). */
+  save?: ReactNode
   /** AQU-2664 (evidence 72D): the Even out line, in the hint's place, right
    *  under the transport. It stays while the hint would fade; Record now's
    *  line and the typing help still take the row over it. */
@@ -371,6 +375,7 @@ export function StationTransport({
             {formatStationLength(ed.trimB - ed.trimA)}
           </span>
         </span>
+        {save}
       </div>
       {/* Items 28–29 and Record now share one row that never changes height:
           the hint is always laid out and only fades, and the typing help or

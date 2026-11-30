@@ -1778,6 +1778,9 @@ export const editor = defineNamespace({
     "editor.station.kindInserted": "audio inserted",
     "editor.station.kindNoise": "noise removed",
     "editor.station.notSaved": "Not saved: {what}",
+    "editor.station.discard": "Discard changes",
+    "editor.station.discarded": "Unsaved changes discarded.",
+    "editor.station.discardUndo": "Undo",
     "editor.station.applyTo": "Where to use the new version",
     "editor.station.clipOnly": "For this clip only",
     "editor.station.everywhere": "Everywhere",
@@ -4073,6 +4076,15 @@ export const editor = defineNamespace({
       },
       "editor.station.kindNoise": {
         description: "What changed, in 'Not saved: …' under the recording's name. Lowercase.",
+      },
+      "editor.station.discard": {
+        description: "Quiet button beside Save under the Station's waveform while changes are unsaved: drops them (the message it leaves can bring them back).",
+      },
+      "editor.station.discarded": {
+        description: "Message after Discard changes, with an Undo action that brings the changes back.",
+      },
+      "editor.station.discardUndo": {
+        description: "Action on the 'Unsaved changes discarded.' message: bring the discarded changes back.",
       },
       "editor.station.notSaved": {
         description: "Amber text at the end of the line under the recording's name, after a change to its sound that is not saved yet.",

@@ -75,6 +75,24 @@ describe("DenoiseButton", () => {
     )
   })
 
+  // AQU-2274: the take dragged after the button first drew is cleaned where
+  // it now sits, not where it sat then.
+  it("cleans the take as it reads now: a place dragged since is kept", async () => {
+    const props = {
+      ...base,
+      selectedAudioId: "audio-a.webm",
+      selectedUrl: "frontier-audio://audio-a.webm",
+      referenceAudioId: null,
+      originalUrl: null,
+      originalDurationMs: null,
+    }
+    const { rerender } = render(<DenoiseButton {...props} source={{ slot: "recording", targetOffsetMs: 0 }} />)
+    rerender(<DenoiseButton {...props} source={{ slot: "recording", targetOffsetMs: 750 }} />)
+    fireEvent.click(screen.getByText("Remove noise"))
+    await waitFor(() => expect(denoiseTake).toHaveBeenCalledTimes(1))
+    expect(denoiseTake).toHaveBeenCalledWith(expect.objectContaining({ source: expect.objectContaining({ targetOffsetMs: 750 }) }))
+  })
+
   it("shows 'Noise removed' + 'Revert' when a denoised take is selected", () => {
     render(
       <DenoiseButton

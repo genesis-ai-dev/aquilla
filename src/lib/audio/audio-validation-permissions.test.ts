@@ -5,6 +5,7 @@
 // Where the two could drift, the test says which way the mistake must fall.
 import { describe, it, expect } from "vitest"
 import {
+  audioBlockedReason,
   audioEntryFromCell,
   audioValidationScope,
   audioValidationTakes,
@@ -13,6 +14,9 @@ import {
   takeVoteState,
 } from "./audio-validation-permissions"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import { translate } from "@/lib/i18n/translate"
+import type { RoleT } from "@/lib/frontier/roles"
+import { ROLE } from "@/lib/sync/role-policy"
 
 const reason = (r: string) => `blocked:${r}`
 const policy = (over: Partial<{ roleLevel: number | null; username: string }> = {}) =>
@@ -49,6 +53,38 @@ describe("audioValidationScope", () => {
   it("treats an empty allowlist as no allowlist", () => {
     expect(audioValidationScope({ validationNamedUsersAudio: [] }, policy()).canValidate).toBe(true)
   })
+
+  // AQU-2588: the server refuses an audio vote below Reviewer whatever the
+  // project sets, so a project with NO minimum still has that floor. Reading
+  // only the project's own minimum offered Approve to a Viewer or Commenter,
+  // and the press then did nothing.
+  it("refuses a Viewer or Commenter on a project that sets no minimum", () => {
+    expect(audioValidationScope({}, policy({ roleLevel: ROLE.VIEWER }))).toEqual({ canValidate: false, reason: "role" })
+    expect(audioValidationScope({}, policy({ roleLevel: ROLE.COMMENTER }))).toEqual({ canValidate: false, reason: "role" })
+  })
+
+  it("allows a Reviewer on a project that sets no minimum, or sets Reviewer", () => {
+    expect(audioValidationScope({}, policy({ roleLevel: ROLE.REVIEWER }))).toEqual({ canValidate: true, reason: null })
+    expect(audioValidationScope({ validationRoleFloorAudio: "reviewer" }, policy({ roleLevel: ROLE.REVIEWER })).canValidate).toBe(true)
+  })
+
+  it("still applies a project minimum above Reviewer", () => {
+    const project = { validationRoleFloorAudio: "maintainer" as const }
+    expect(audioValidationScope(project, policy({ roleLevel: ROLE.REVIEWER }))).toEqual({ canValidate: false, reason: "role" })
+    expect(audioValidationScope(project, policy({ roleLevel: ROLE.PROJECT_LEAD })).canValidate).toBe(false)
+    expect(audioValidationScope(project, policy({ roleLevel: ROLE.MAINTAINER })).canValidate).toBe(true)
+  })
+
+  it("refuses nothing for a project with no roles and no minimum", () => {
+    expect(audioValidationScope({}, policy({ roleLevel: null }))).toEqual({ canValidate: true, reason: null })
+  })
+
+  // A Viewer below the fixed floor is refused for their role, not for a
+  // named-validator list they are on or off: the server's order.
+  it("names the role before the allowlist for a Viewer", () => {
+    const project = { validationNamedUsersAudio: ["ana"] }
+    expect(audioValidationScope(project, policy({ roleLevel: ROLE.VIEWER })).reason).toBe("role")
+  })
 })
 
 describe("canValidateTake — self-validation", () => {
@@ -81,6 +117,53 @@ describe("canValidateTake — self-validation", () => {
     expect(canValidateTake({ recordedBy: "bo" }, {}, blocked, "ana")).toEqual({
       canValidate: false, reason: "role",
     })
+  })
+})
+
+// AQU-2588 (review question 2): taking back your OWN vote. The server's
+// cell.audio.unvalidate applies only its Reviewer floor to that; the project's
+// minimum, its named-validator list and the self-validation switch are rules
+// about CASTING a vote (route.ts). So one rule on every surface: you may take
+// back a vote you hold when your role reaches the unvalidate floor.
+describe("taking back your own audio vote", () => {
+  const entry = (validators: string[], recordedBy = "bo") =>
+    ({
+      attachments: { a: { audioId: "a", slot: "recording", validatorCount: validators.length, validators, recordedBy } },
+      selectedBySlot: { recording: "a" },
+      selectedAudioId: "a",
+      selectedGeneratedVoiceAudioId: null,
+      audioTimings: {},
+    }) as unknown as CellAudioEntry
+  const strict = {
+    validationRoleFloorAudio: "maintainer" as const,
+    validationNamedUsersAudio: ["cy"],
+    allowSelfValidationAudio: false,
+  }
+
+  it("lets a Reviewer take theirs back below a higher minimum, off the list, on their own recording", () => {
+    const [take] = audioValidationTakes(entry(["ana"], "ana"), strict, policy({ roleLevel: ROLE.REVIEWER }), reason)
+    expect(take.canValidate).toBe(false)
+    expect(take.canWithdraw).toBe(true)
+    expect(takeVoteState(entry(["ana"], "ana"), strict, policy({ roleLevel: ROLE.REVIEWER }), "a"))
+      .toEqual({ canVote: true, voted: true })
+  })
+
+  it("refuses a Viewer or Commenter who still holds a vote from a higher role", () => {
+    for (const roleLevel of [ROLE.VIEWER, ROLE.COMMENTER]) {
+      const [take] = audioValidationTakes(entry(["ana"]), {}, policy({ roleLevel }), reason)
+      expect(take.canWithdraw).toBe(false)
+      expect(takeVoteState(entry(["ana"]), {}, policy({ roleLevel }), "a")).toEqual({ canVote: false, voted: true })
+    }
+  })
+
+  it("lets anyone take theirs back on a project with no roles", () => {
+    const [take] = audioValidationTakes(entry(["ana"], "ana"), strict, policy({ roleLevel: null }), reason)
+    expect(take.canWithdraw).toBe(true)
+  })
+
+  it("still offers a vote only to who may cast one, when there is none to take back", () => {
+    expect(takeVoteState(entry([]), strict, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(entry([]), {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false })
   })
 })
 
@@ -205,11 +288,39 @@ describe("takeVoteState", () => {
     expect(marks).toEqual({ n: undefined, p1: "p1", p2: "p1", p3: "p1" })
   })
 
+  // AQU-2585: a take the project's rules refuse is greyed with the rule's
+  // reason, not hidden; so is one outside the person's assignment.
+  it("says why a take refuses the vote, when asked for the reason", () => {
+    const why = (r: string) => `why:${r}`
+    expect(takeVoteState(cut, { allowSelfValidationAudio: false }, policy({ username: "bo" }), "p1", { reasonText: why }))
+      .toEqual({ canVote: false, voted: false, refusal: "why:self" })
+    const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 0, validators: [] } }, { recording: "a" })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a", { reasonText: why }))
+      .toEqual({ canVote: false, voted: false, refusal: "why:role" })
+    expect(takeVoteState(whole, {}, policy(), "a", { reasonText: why, outOfScope: "Outside your assigned files" }))
+      .toEqual({ canVote: false, voted: false, refusal: "Outside your assigned files" })
+    // A take the line does not measure takes no vote and gives no reason.
+    expect(takeVoteState(whole, {}, policy(), "nope", { reasonText: why, outOfScope: "Outside your assigned files" }))
+      .toEqual({ canVote: false, voted: false })
+  })
+
   it("answers for a take never cut exactly as before", () => {
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 1, validators: ["ana"] } }, { recording: "a" })
     expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true })
     expect(takeVoteState(whole, {}, policy({ username: "cy" }), "a")).toEqual({ canVote: true, voted: false })
-    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: false, voted: false })
+    // Below the project's minimum: no vote to cast, but your own may still be
+    // taken back (AQU-2588; the server's unvalidate ignores the minimum).
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy({ username: "cy" }), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: true, voted: true })
+  })
+
+  // AQU-2588: the timeline take menu's Approve, for a Viewer on a project
+  // with no minimum. It used to read canVote: true.
+  it("takes no vote from a Viewer or Commenter on a project with no minimum", () => {
+    const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 0, validators: [] } }, { recording: "a" })
+    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.VIEWER }), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.COMMENTER }), "a")).toEqual({ canVote: false, voted: false })
+    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false })
   })
 })
 
@@ -362,5 +473,61 @@ describe("lineValidationTakes — takes on more than one track", () => {
     const one = { id: "line-1", fileId: "subs", attachments: { a: { slot: "recording", label: "Take 3" } }, selectedAudioId: "a" }
     const { takes } = lineValidationTakes(one, undefined, {}, policy(), reason, name, track)
     expect(takes[0].label).toBe("Take 3")
+  })
+})
+
+// AQU-2585 (browser pass, Nov 27): a project rule that stops a person
+// validating audio said only "Audio validation unavailable". The reason names
+// the rule: the project's role floor, read from the same setting the check
+// uses, or its list of named validators.
+describe("audioBlockedReason — names the project's rule", () => {
+  const t = ((key: string, vars?: Record<string, string | number>) => translate(undefined, key as never, vars)) as RoleT
+
+  it.each([
+    ["project_lead", "Only Project Leads and above can validate recordings in this project."],
+    ["maintainer", "Only Maintainers and above can validate recordings in this project."],
+    ["reviewer", "Only Reviewers and above can validate recordings in this project."],
+  ])("names the role floor (%s)", (floor, text) => {
+    expect(audioBlockedReason(t, { validationRoleFloorAudio: floor as never })("role")).toBe(text)
+  })
+
+  it("says only the people the project names can validate", () => {
+    expect(audioBlockedReason(t, {})("allowlist"))
+      .toBe("Only the people named in this project's settings can validate recordings.")
+  })
+
+  it("keeps the own-recording reason", () => {
+    expect(audioBlockedReason(t, {})("self")).toBe("You recorded this — someone else must validate it")
+  })
+
+  // AQU-2588 meets AQU-2585 (joined branch, Nov 27): an audio vote needs
+  // Reviewer even when the project sets no minimum, or one this client cannot
+  // read. The role reason names that floor, not "Audio validation unavailable",
+  // so a Viewer or Commenter is told which role validates.
+  it("names Reviewer when the project sets no minimum or one it cannot read", () => {
+    for (const project of [{}, { validationRoleFloorAudio: "someday" as never }, null]) {
+      expect(audioBlockedReason(t, project)("role")).toBe("Only Reviewers and above can validate recordings in this project.")
+    }
+  })
+
+  it("gives a Viewer and a Commenter the Reviewer reason on a project with no minimum", () => {
+    const whole: CellAudioEntry = {
+      attachments: { a: { audioId: "a", url: "", slot: "recording", mimeType: null, voiceId: null, referenceAudioId: null, durationMs: null, label: null, trimStartMs: null, trimEndMs: null } },
+      selectedBySlot: { recording: "a" }, selectedAudioId: "a", selectedGeneratedVoiceAudioId: null, audioTimings: {},
+    } as CellAudioEntry
+    for (const roleLevel of [ROLE.VIEWER, ROLE.COMMENTER]) {
+      expect(takeVoteState(whole, {}, policy({ roleLevel }), "a", { reasonText: audioBlockedReason(t, {}) }))
+        .toEqual({ canVote: false, voted: false, refusal: "Only Reviewers and above can validate recordings in this project." })
+    }
+  })
+
+  it("reaches the take menu's refusal through takeVoteState", () => {
+    const project = { validationRoleFloorAudio: "project_lead" as const }
+    const whole: CellAudioEntry = {
+      attachments: { a: { audioId: "a", url: "", slot: "recording", mimeType: null, voiceId: null, referenceAudioId: null, durationMs: null, label: null, trimStartMs: null, trimEndMs: null } },
+      selectedBySlot: { recording: "a" }, selectedAudioId: "a", selectedGeneratedVoiceAudioId: null, audioTimings: {},
+    } as CellAudioEntry
+    expect(takeVoteState(whole, project, policy({ roleLevel: 300 }), "a", { reasonText: audioBlockedReason(t, project) }).refusal)
+      .toBe("Only Project Leads and above can validate recordings in this project.")
   })
 })

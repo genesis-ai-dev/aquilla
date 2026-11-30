@@ -9,6 +9,11 @@
 // chapter picked and keeps playing, from its first line, in either timing —
 // the whole book from there, on the same clock the timeline draws. A chapter
 // with nothing to play cannot carry it on, so playback stops there.
+// (AQU-2253: following the recordings, a linked film behind a chapter's lines
+// is something to play for a pick, as for the strip's Play. Nov 12: a pick
+// asks the queue's own answer, `linesPlaybackStopsAt`, so with "Skip lines
+// with nothing to play" off a chapter nobody has recorded is played through
+// in silence, as Play plays it.)
 //
 // Paused on another chapter: that playback ends, as it always has. Picking
 // the chapter that is playing, or picking with nothing playing on this file,
@@ -21,14 +26,42 @@
 
 import type { CellData } from "@/hooks/useCells"
 import {
-  hasAnyPlayableAudio,
+  linesHaveAnythingOfTheirOwnToPlay,
+  linesPlaybackStopsAt,
   startQueue,
   stopQueue,
   type PlayContext,
+  type PlaybackAsk,
   type QueueState,
   type RanOut,
 } from "@/lib/audio/play-queue"
 import { chapterOfCell, nextPlayableChapter, scopeCells, type TimelineChapter } from "./sequence-timeline"
+
+/**
+ * AQU-2253 (review 2, Nov 9): where Play all goes when a run of one chapter
+ * plays out (ProjectWorkspace's `onQueueRanOut`): the next chapter with
+ * something of its OWN to play, a take or an original, or null, and Play all
+ * ends there. A linked film behind a chapter does not count here: this move
+ * is made only by a run that does not already hold the later chapters (a run
+ * of the whole-book timeline plays them itself), one on its own clock from
+ * 0:00, where the film behind a chapter nobody has recorded is only the
+ * film's opening again. (A chapter picked by
+ * hand counts the film, `planChapterPick`; play-queue's "anything to play"
+ * questions say which caller asks which and why.)
+ */
+export function nextChapterForPlayAll({
+  chapters,
+  lines,
+  playedKey,
+}: {
+  chapters: readonly TimelineChapter[]
+  /** The lines the book's timeline may draw, before any chapter. */
+  lines: readonly CellData[]
+  /** The chapter whose run just played out. */
+  playedKey: string
+}): TimelineChapter | null {
+  return nextPlayableChapter(chapters, playedKey, (chapter) => linesHaveAnythingOfTheirOwnToPlay(scopeCells(lines, chapter)))
+}
 
 export type ChapterPickPlan =
   | { kind: "show" }
@@ -41,6 +74,7 @@ export function planChapterPick({
   pickedKey,
   playingKey,
   queueKind,
+  ask,
 }: {
   chapters: readonly TimelineChapter[]
   /** The lines the book's timeline may draw, before any chapter. */
@@ -49,11 +83,17 @@ export function planChapterPick({
   /** The chapter playback is on in this file, or null. */
   playingKey: string | null
   queueKind: QueueState["kind"]
+  /** What the queue's answer turns on (its timing, tracks, film, Skip). */
+  ask: PlaybackAsk
 }): ChapterPickPlan {
   if (!playingKey || playingKey === pickedKey) return { kind: "show" }
   if (queueKind !== "playing" && queueKind !== "loading") return { kind: "stop" }
   const chapter = chapters.find((c) => c.key === pickedKey)
-  if (!chapter || !hasAnyPlayableAudio(scopeCells(lines, chapter))) return { kind: "stop" }
+  // AQU-2253 (review 2, Nov 9): a pick is someone asking for that chapter, so
+  // it asks what pressing Play on it asks: the lines the queue stops at
+  // (a take, an original, a linked film behind them, or, with Skip off, any
+  // line). Play all's own move asks for the chapter's own.
+  if (!chapter || linesPlaybackStopsAt(scopeCells(lines, chapter), ask).size === 0) return { kind: "stop" }
   return { kind: "play", chapter }
 }
 
@@ -128,7 +168,8 @@ export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: Ran
   // Split into milestones plays the page on screen and stops. The arrows
   // turn the page; starting the next milestone here would play lines the
   // timeline is no longer drawing.
-  if (!book || ctx.snapshot || book.oneMilestone) return null
+  // Sam, Nov 12: nor a run of chosen lines ("Play selected").
+  if (!book || ctx.snapshot || ctx.only || book.oneMilestone) return null
   const first = ctx.cells[0]
   if (!first || first.fileId !== book.fileId) return null
   const played = chapterOfCell(book.chapters, first.id)
@@ -139,7 +180,9 @@ export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: Ran
   const last = chapterOfCell(book.chapters, ctx.cells[ctx.cells.length - 1]?.id)
   if (last && last.key !== played.key) return null
   const linesOf = (chapter: TimelineChapter) => scopeCells(book.cells, chapter)
-  const next = nextPlayableChapter(book.chapters, played.key, (chapter) => hasAnyPlayableAudio(linesOf(chapter)))
+  // AQU-2253 (review 2, Nov 9): the next chapter with a take or an original
+  // of its own; one only a linked film could play ends Play all here.
+  const next = nextChapterForPlayAll({ chapters: book.chapters, lines: book.cells, playedKey: played.key })
   if (!next) return null
   // After the queue's own bookkeeping for the run that ended.
   queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0, false, ran.playing))

@@ -35,7 +35,12 @@ import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { visibleSourceSql } from "../lib/hidden-cells-scope"
 import { ROLE, type Env } from "../types"
-import { errorJson, requireAutopilotReleased, requireRole } from "./_contextual-helpers"
+import {
+  errorJson,
+  requireAutopilotReleased,
+  requireRole,
+  requireWriteRole,
+} from "./_contextual-helpers"
 import { isAutopilotReleased } from "../lib/contextual/release-gate"
 import { runAiGuard } from "../lib/ai-budget"
 import { checkAiSpendCeiling } from "../../../db/shared/ai-spend-ceiling"
@@ -1068,7 +1073,7 @@ contextual.post(
   zValidator("json", startSchema),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+    const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "start an Autopilot run")
     if (!gate.ok) return gate.res
     // AQU-1050 — admission. The release flag is checked before every other
     // guard below: a project that never opted in should not be told which of
@@ -1745,7 +1750,7 @@ contextual.post("/:projectId/contextual/runs/:runId/:action", authMiddleware, as
     const { body, status } = errorJson("not_found", `unknown action "${action}"`, 404)
     return c.json(body, status)
   }
-  const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+  const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "control an Autopilot run")
   if (!gate.ok) return gate.res
 
   // AQU-1050 — retries. `resume`, `continue` and `continue-all` all put the
@@ -1868,7 +1873,7 @@ contextual.post(
   zValidator("json", steeringSchema),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+    const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "steer an Autopilot run")
     if (!gate.ok) return gate.res
 
     const user = c.get("user")
@@ -1976,7 +1981,7 @@ contextual.post(
 // report — what it started and why it skipped everything else.
 contextual.post("/:projectId/contextual/react-check", authMiddleware, async (c) => {
   const projectId = c.req.param("projectId") ?? ""
-  const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+  const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "start a react check")
   if (!gate.ok) return gate.res
   // AQU-1050 — subsequent AI work, on demand. `reactCheckProject` refuses a
   // disabled project on its own (that is what covers the cron), but the route
@@ -2042,7 +2047,7 @@ contextual.post(
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
     const draftId = c.req.param("draftId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+    const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "review an Autopilot draft")
     if (!gate.ok) return gate.res
 
     const user = c.get("user")
@@ -2239,7 +2244,7 @@ contextual.put(
   zValidator("json", segmentationSchema),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.PROJECT_LEAD)
+    const gate = await requireWriteRole(c, projectId, ROLE.PROJECT_LEAD, "change a project's segmentation")
     if (!gate.ok) return gate.res
     const fileId = c.req.query("fileId")
     if (!fileId) {
@@ -2290,7 +2295,7 @@ contextual.post(
   zValidator("json", z.object({ note: z.string().max(MAX_NOTE_CHARS).optional() }).strict()),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.PROJECT_LEAD)
+    const gate = await requireWriteRole(c, projectId, ROLE.PROJECT_LEAD, "generate a project's segmentation")
     if (!gate.ok) return gate.res
     const fileId = c.req.query("fileId")
     if (!fileId) {

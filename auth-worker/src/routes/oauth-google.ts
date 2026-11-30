@@ -13,7 +13,7 @@ import { JWTService } from "../auth/jwt"
 import { sha256Hex } from "../../../db/shared/api-credentials"
 import { countRecentEvents, ipIdentifier, recordAuthEvent } from "../utils/rate-limit"
 import { verifyPassword } from "../utils/password"
-import { devAccessRefusal, legacyD1Config, legacyMigrationRuntime } from "./auth"
+import { devAccessRefusal, isAcceptableUsername, legacyD1Config, legacyMigrationRuntime } from "./auth"
 import { migrateLegacyUserCandidate, verifyLegacyUserForLogin, LegacyUserMigrationError } from "../services/legacy-user-migration"
 import { findLegacyUsersByIdentifier, hasLegacyIdentityCollision } from "../services/frontier-d1"
 import { withPostResponseDb } from "../lib/post-response-db"
@@ -315,6 +315,17 @@ routes.post("/finish", zValidator("json", proof.extend({ username: z.string().tr
     catch { return c.json({ error: "session_failed" }, 503) }
   }
   if (!username) return c.json({ error: "username_required" }, 400)
+  // The two username rules /register enforces (routes/auth.ts), which this
+  // second way of creating an account did not: no invisible, bidi or control
+  // characters (a name that renders as someone else's and passes the
+  // uniqueness check), and not a platform admin's address, which login would
+  // resolve as this username before the admin's email. The Google address
+  // itself is proven, so only the chosen name is checked against the table.
+  // Answered as "taken": the form already lets the person pick another name.
+  if (!isAcceptableUsername(username)) return c.json({ error: "identity_taken" }, 409)
+  const adminAddress = await c.env.AQUILLA_PG.prepare("SELECT 1 AS ok FROM platform_admins WHERE email = LOWER(?)")
+    .bind(username).first<{ ok: number }>()
+  if (adminAddress) return c.json({ error: "identity_taken" }, 409)
   if (c.env.ENVIRONMENT !== "production") {
     const reserved = parseAdminEmails(c.env)
     if (reserved.has(flow.email.toLowerCase()) || reserved.has(username.toLowerCase())) return c.json({ error: "identity_taken" }, 409)

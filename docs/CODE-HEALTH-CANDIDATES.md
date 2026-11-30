@@ -5058,7 +5058,14 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   gone), and the 2026-11-18 run's rule applies — do not put a correct comment above code
   that contradicts it.
 
-#### 🔴 BLOCKING, NEEDS A HUMAN — `e2e/specs/orgs/teams.smoke.spec.ts` is orphaned and `dev`'s smoke suite is red
+#### ~~🔴 BLOCKING, NEEDS A HUMAN~~ — `e2e/specs/orgs/teams.smoke.spec.ts` — **RESOLVED, do not reopen**
+
+> **Closed 2026-11-30.** A human landed the test-side fix two days after this entry was
+> filed: commit `36c330be` *"test(e2e): the Teams smoke journeys follow the folders on
+> People & access (AQU-2778)"* removed `e2e/specs/orgs/teams.smoke.spec.ts` and re-pointed
+> the mobile-sidebar assertion at the People & access folder tree. Verified on
+> `origin/dev` `d87738ab`: the spec file no longer exists. Kept below as the record of
+> what the breakage was and of why this routine could not fix it itself.
 
 - **Found**: 2026-11-27 run, at the final gate. **Proved against clean `origin/dev` with a zero
   diff** (`git stash` → re-run → `git stash pop`), so it is in no way this run's doing.
@@ -5080,3 +5087,190 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   human needs to open it in `Triage`** against AQU-2778's area. Also check
   `e2e/JOURNEYS.md` and `e2e/specs/partner-integrations/` for other `Teams`/`Members`
   assertions the same PR stranded.
+
+---
+
+## 2026-11-30 — type-tightening run: the `src/lib/idml` alignment cluster's redundant index assertions
+
+**Theme**: type tightening (routine theme 3) — "non-null assertions that a narrowing would
+prove". This run **completed** the slice the 2026-08-24 `!`-assertion entry queued and the
+2026-09-07 / 2026-09-11 runs chipped at, for the densest cluster left in the repo: the IDML
+style-alignment subsystem.
+
+**Files touched (4; 34 insertions / 34 deletions, every line a one-character change)**
+
+| File | `]!` → `]` | What the index reads are |
+| --- | --- | --- |
+| `src/lib/idml/force-align.ts` | 24 on 20 lines | `walls`/`ranges`/`slots`/`anchors`/`ends` loop-bounded reads, the `cost`/`step` 2-D DP matrices in `alignSentenceGroups`, `text[index]`/`text[index - 1]` string reads in `snapBoundaries`, and `numbers[0]` after `if (!numbers) return undefined` |
+| `src/lib/idml/align-styles.ts` | 10 | `original[originalIndex]`/`model[modelIndex]` string reads in `snapPlacementToWording` and `equivalentPlacementChar`, each already guarded by an explicit `index < length` in the *same* expression, plus `bounds[position]`/`indexes[position]` |
+| `src/lib/idml/segment-distribution.ts` | 3 | `filled[0]` after `if (filled.length !== 1) return false`, and `runs[start]`/`runs[end - 1]` inside the `while (start < end)` split loop |
+| `src/lib/idml/align-reimported-targets.ts` | 1 | `work[index]` after `if (index >= work.length) return` in the concurrency worker |
+
+Nothing else changed: no statements, no signatures, no exports, no comments.
+
+### Proof of preservation — this run has a stronger one than the usual green-to-green
+
+1. **No test file touched.** `git diff --stat` is the four files above plus this ledger.
+   `align-styles.test.ts`, `segment-distribution.test.ts` and
+   `align-reimported-targets.test.ts` are untouched and green; `force-align.ts` has no
+   colocated spec (it is exercised through `useCompletion.ts` and
+   `align-reimported-targets.ts`).
+2. **`tsc -b` is the per-site proof.** With `strict: true` but **no
+   `noUncheckedIndexedAccess`** in `tsconfig.app.json`, a plain `arr[i]` / `str[i]` already
+   types as non-optional, so each of these `!`s was a no-op. Removing all 38 at once and
+   getting `pnpm build` exit 0 proves every one of them individually — a site where the `!`
+   was load-bearing would have failed the build, exactly as
+   `src/lib/audio/whisper-worker.ts:186` did in the 2026-09-11 run. **Zero reverts needed
+   this run.**
+3. **NEW, and the strongest proof an edit in this routine has had: the shipped bundle is
+   byte-identical.** TypeScript's `!` emits no JavaScript, so this diff cannot reach runtime
+   — and that is measurable rather than argued. `find dist -type f | sort | xargs sha256sum
+   | sha256sum` over the 484-file `dist/` tree:
+   - with the diff: `9b1382db5cc93a22231a7ef80bfba1c7cbde8ab9c13d30870e8105d140d2e497`
+   - `git stash push -- src/lib/idml/`, rebuild from clean `dev`:
+     `9b1382db5cc93a22231a7ef80bfba1c7cbde8ab9c13d30870e8105d140d2e497`
+   Identical. Note how this *inverts* the 2026-10-21 entry's advice ("a differing chunk hash
+   is the expected outcome and carries no information") — that was right for a run that added
+   a local binding and a helper. For a **source-identical-emit** theme like `!` removal, the
+   hash is the whole proof, the same way it was the finding in the 2026-10-09 `eslint-disable`
+   run. **Recipe for next time**: the hash is only meaningful if you keep the two builds'
+   inputs otherwise identical — stash *only* the source paths you edited, do not touch
+   `node_modules`, and run the two builds back to back.
+
+### Methodology: the grep, and why `!` is unlike `any`
+
+The 2026-10-21 entry's rule ("enumerate `any` from the disable list, never from a regex")
+does **not** transfer: `@typescript-eslint/no-non-null-assertion` is **off** in this repo
+(baseline `pnpm lint` reports it only once, as an `Unused eslint-disable directive` in
+`e2e/specs/orgs/org-access-lifecycle.spec.ts:154`), so there is no disable list to read and a
+regex is the only enumeration available. The one that works is the 2026-08-24 entry's,
+widened slightly for dotted/negative indices:
+
+```
+grep -rEn "\w+\[[a-zA-Z0-9_+ .-]+\]!" src auth-worker/src sync-worker/src agent-worker/src worker \
+  --include=*.ts --include=*.tsx | grep -v "\.test\.\|\.spec\.\|__tests__"
+```
+
+Two guard-rails that made the bulk edit safe, and that the 2026-08-24 entry's warning about
+"bulk-edit transcription risk in dense assertion clusters" is really asking for:
+
+- **Substitute only `]!`, never the bare `!`.** That form cannot touch a property narrowing,
+  so the genuine assertions in the same files survived untouched and un-reviewed:
+  `cell.originalHtml!` (`force-align.ts:63`), `cell.translated!`
+  (`align-styles.ts:180`, `align-reimported-targets.ts:443`), `completion.valueHtml!`,
+  `paragraphStyleId!` (`align-styles.ts:474`, `merged-plain-align.ts:119`), `signal!`
+  (`idml-worker-client.ts:191`). Those narrow `T | undefined` through control flow TS cannot
+  re-derive locally — the same call the 2026-08-24 run made for `milestones.ts:401`'s
+  `fileId!`.
+- **Check for `]!=` first.** A naive `s/\]!/]/g` would eat the `!` of a `]!==` or `]!=`
+  comparison. Verified absent in all four files *before* running the substitution; the
+  verification is one grep and it is not optional.
+
+### What is left on this axis
+
+The grep above still returns ~24 files outside `src/lib/idml`, biggest first:
+`src/lib/timeline/video-sound.ts` (7), `src/lib/pericope/sections.ts` (5),
+`sync-worker/src/external/activity-route.ts` (4), `src/lib/timeline/split-recording-line.ts`
+(4), `src/lib/audio/transcribe-chunked.ts` (4),
+`auth-worker/src/lib/billing/pricing-model.ts` (4),
+`src/partner-integrations/biblica/study-notes.ts` (3), `src/lib/video/film-frame-rate.ts` (3),
+`src/components/overflow-menu-sections.ts` (3), `src/components/org/AssignWork.tsx` (3),
+`auth-worker/src/lib/billing/workspace-lifecycle.ts` (3), then a long tail of 1-2 each.
+A future run can take a coherent subsystem slice the way this one took `idml/` —
+`src/lib/timeline/*` (11 across two files) is the obvious next one, and
+`src/lib/video/hls-playlist.ts` + `film-frame-rate.ts` (5) a smaller alternative.
+**Two cautions this run did not have to face:**
+- The **worker packages are a separate test universe and separate tsconfigs** — a slice in
+  `sync-worker/src` or `auth-worker/src` needs that package's own `npm test` baselined and
+  re-run, and the bundle-hash proof above does not apply to them (no `vite build`).
+- `src/partner-integrations/biblica/` is partner-owned. Editing it is allowed (it is not a
+  frozen path) but the `scripts/make-public-copy.ts` filter and AQU-1286's seam rules apply,
+  so it is not a free slice.
+
+### Candidates this run found and could not fit
+
+#### `src/lib/prefs/person-prefs.ts:92` — the repo's last `any`, and it is load-bearing
+
+- **Found**: 2026-11-30 run, re-running the 2026-10-21 entry's disable-list enumeration.
+- **State**: that entry left non-test source `any`-free; **one has landed since**, with its
+  own directive: `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a
+  registry of mixed value types` above `const registry = new Map<string, PersonPref<any>>()`.
+- **Why deferred**: it is the honest shape for a heterogeneous registry keyed by string, and
+  the alternatives (an existential wrapper, or `PersonPref<unknown>` plus a cast at every
+  `get`) trade one erasure for several. Not a mechanical fix, and arguably not a fix at all.
+- **Proof needed**: whoever tries it should first decide whether the registry's *consumers*
+  can be typed, because that is where the `any` actually leaks. If the answer is no, close
+  this entry rather than carry it — and note that the invariant "non-test source is
+  `any`-free" is **not** guarded (the 2026-10-21 entry's closing note), which is why this
+  reappeared at all. Making `no-explicit-any` an error is an `eslint.config.js` change and
+  still worth a ticket.
+
+### Baseline and final gate — 2026-11-30 (`origin/dev` `d87738ab`)
+
+Run one gate at a time, per the 2026-11-25 note. Held again; nothing was OOM-killed.
+
+| Gate | Baseline | Final |
+| --- | --- | --- |
+| `pnpm lint` | exit 0 — 1100 problems (0 errors, 1100 warnings) | exit 0 — **1100 problems (0 errors)**, same per-rule histogram |
+| `pnpm build` | exit 0 | exit 0 |
+| `pnpm test` | exit 1 — `Test Files 1 failed \| 2678 passed \| 2 skipped (2681)`, `Tests 1 failed \| 32060 passed \| 1 expected fail \| 23 skipped (32085)`, 1132s | exit 1 — identical counts, same single test |
+| `pnpm test:e2e:smoke` | the documented pre-existing set below | exit 1 — guard 7 files / 70 tests passed; **s1 42 passed / 3 failed (11.4m), s2 30 passed (8.0m), s3 34 passed (6.3m)**; the 3 are that set |
+
+The one red is **pre-existing and NOT a full-suite flake** — it reproduces in isolation
+(`npx vitest run scripts/release-cut.test.ts` → 1 failed / 23 passed, 2.96s), which makes it
+a new shape for this ledger: every earlier pre-existing red here was an
+[#410](https://github.com/genesis-ai-dev/aquilla/issues/410)-family ordering flake.
+
+- `scripts/release-cut.test.ts > buildReleaseBranch against a scratch repo > fails loud when
+  the pick cannot commit, and leaves nothing in progress` — `expect(() =>
+  buildReleaseBranch(…)).toThrow()` receives `undefined`, i.e. the call **succeeded** where
+  the test expects a failure. The test arranges the failure by setting
+  `commit.gpgsign=true` plus `gpg.program=<a path that does not exist>` in a scratch repo
+  and expecting `git` to refuse the commit. On this container it does not refuse, so the
+  red is almost certainly **environmental** (git/gpg configuration of the sandbox image),
+  not a logic regression in `scripts/release-cut.ts`.
+- Frozen for this run either way (`scripts/` is not in this diff, and the file is a test).
+  **No Linear issue was filed**: this session still has no Linear MCP tooling (`save_issue`/
+  `get_issue` absent, re-checked), the same blocker the 2026-11-27 entry hit. A human should
+  decide whether this is worth a ticket at all — if it only fails in this sandbox image and
+  is green in CI, the right fix is a skip-unless-gpg-available guard in the spec, which this
+  routine may not write.
+
+### Sandbox notes — 2026-11-30
+
+The 2026-11-16/18/20/23/25 notes hold. Three refinements:
+
+- **`pnpm i` plain worked this run** — 10.1s, exit 0, `node_modules/.bin` fully linked. The
+  standing `--ignore-scripts` recipe (needed because `onnxruntime-node`'s postinstall used to
+  die with `read ECONNRESET`) was **not** required; the only output was the usual
+  `Ignored build scripts: @parcel/watcher, edgedriver, geckodriver, msgpackr-extract` warning.
+  Try plain `pnpm i` first now and keep `--ignore-scripts` as the fallback.
+- **Playwright revision gap unchanged from 2026-11-23/25**: `playwright-core` wants chromium
+  **1254** / chromium-headless-shell **1254** / ffmpeg **1013**; the image carries
+  1243/1243/1011. Same three symlinks under `/opt/pw-browsers/`. Still read the wanted
+  revisions out of `node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json`
+  rather than trusting any entry's numbers, this one included.
+- **Postgres is not running at session start** and `bash scripts/e2e-pg-native.sh` is still
+  the whole recipe (2026-11-06 step 2). `psql` is on `PATH`; nothing else was.
+
+### Smoke 2026-11-30: the standing red set held at 3, and the suite is 7 tests SMALLER
+
+The three s1 failures are precisely the set every entry since 2026-11-06 has recorded:
+all three parameterized variants of "alice imports YouTube \<fmt\> captions, persists across
+reload, and downloads original" in `e2e/specs/editor/import-and-edit.smoke.spec.ts`, each a
+15s `locator.click`/`locator.evaluate` timeout. **The line number moved `:339` → `:341`** —
+update the pointer when citing it; the file, the titles and the failure mode are unchanged.
+
+No A/B arm was run against clean `dev`, and deliberately so: the bundle-hash identity above
+is a **stronger** result than an A/B would be. An A/B shows two runs of a flaky suite
+agreeing; a byte-identical `dist/` shows the diff cannot reach the browser at all. If a
+future run on this theme sees a *new* smoke failure, that is a reason to doubt the hash
+comparison (did the stash cover every edited path?), not to doubt the theme.
+
+**The smoke suite shrank from 116 tests to 109** (prior runs: s1 42+3, s2 33, s3 38 = 116;
+this run: s1 42+3, s2 30, s3 34 = 109). Expected, not alarming: commit `36c330be` deleted
+`e2e/specs/orgs/teams.smoke.spec.ts` (10 tests) and re-pointed the Teams journeys onto the
+People & access folder tree, so some came back under other files. The s2/s3 split also
+reshards whenever the file set changes — **compare the s1 failure set across runs, never the
+per-shard pass counts**, which is the lesson the 2026-10-21 entry's "the suite is 102 tests
+now, not 101" note was already groping toward.

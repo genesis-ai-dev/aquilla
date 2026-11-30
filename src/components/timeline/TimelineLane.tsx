@@ -20,7 +20,7 @@ import { useRowMetrics } from "./useRowMetrics"
 import { SlotTooltipScope, TimelineSlotButton } from "./TimelineSlotButton"
 import { MIN_SLOT_PX, useHotSlot } from "./slot-hover"
 import { subtitleSpanSec } from "@/lib/timeline/lane-timing"
-import { TimelineCard } from "./TimelineCard"
+import { TimelineCard, type TimelineCardProps } from "./TimelineCard"
 import { EmptyLineMarker } from "./EmptyLineMarker"
 import { emptyLineMarkers, placeMarkerTabs, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import type { SelectMods } from "./selection"
@@ -86,6 +86,8 @@ export interface TimelineLaneProps {
   hiddenMarkers?: readonly EmptyLineMarkerSpec[]
   /** AQU-2503: "Show cell" from a hidden line's marker. */
   onShowHidden?(cellId: string): void
+  /** AQU-2426: per-card extras on the Source audio row (its menu, its notice). */
+  cardExtras?: (cell: CellData) => Pick<TimelineCardProps, "recordingMenu" | "notice"> | null
 }
 
 export function TimelineLane({
@@ -113,6 +115,7 @@ export function TimelineLane({
   emptyPrompt,
   hiddenMarkers,
   onShowHidden,
+  cardExtras,
 }: TimelineLaneProps) {
   const t = useT()
   const originPx = useTimelineOriginPx()
@@ -295,6 +298,7 @@ export function TimelineLane({
           onRetime={onRetime}
           onSeek={onSeek}
           onRemove={onRemove && canRemove?.(c) ? onRemove : undefined}
+          {...(cardExtras?.(c) ?? {})}
         />
         )
       })}

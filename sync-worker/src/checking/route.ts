@@ -125,11 +125,19 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       const parsed = joinCheckingSchema.safeParse(await body())
       if (!parsed.success) return jsonError("Enter your name and the PIN, if supplied.")
       if (link.locked_until && Number(link.locked_until) > Date.now()) return dead()
-      if (link.pin_hash && !await verifyPasswordWerkzeugScrypt(parsed.data.pin ?? "", link.pin_hash)) {
-        await db.prepare(`UPDATE checking_links SET failed_attempts = failed_attempts + 1,
-          locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN ? ELSE locked_until END WHERE token = ?`)
-          .bind(Date.now() + 15 * 60_000, link.token).run()
-        return dead()
+      if (link.pin_hash) {
+        // Charge the guess BEFORE checking it, in one statement that also
+        // re-reads the lock. The lock used to be judged from the row read at
+        // the top of the request and the failure counted only after the slow
+        // hash, so guesses sent together all got through: the whole join
+        // budget (50 per window) instead of five, which finds a four-digit PIN
+        // in about a day. A correct PIN clears the charge just below.
+        const now = Date.now()
+        const charged = await db.prepare(`UPDATE checking_links SET failed_attempts = failed_attempts + 1,
+          locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN ? ELSE locked_until END
+          WHERE token = ? AND (locked_until IS NULL OR locked_until <= ?) RETURNING token`)
+          .bind(now + 15 * 60_000, link.token, now).first()
+        if (!charged || !await verifyPasswordWerkzeugScrypt(parsed.data.pin ?? "", link.pin_hash)) return dead()
       }
       await db.prepare("UPDATE checking_links SET failed_attempts = 0, locked_until = NULL WHERE token = ?").bind(link.token).run()
       const now = Math.floor(Date.now() / 1000)

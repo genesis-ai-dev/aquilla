@@ -9,6 +9,10 @@ interface TargetDraftActionsProps {
   targetText: string
   status?: string
   editable: boolean
+  /** AQU-2675: why `editable` is false — the editor's own reason (role,
+   *  archived lane, git import, someone else editing). Absent → plain
+   *  "Read-only". */
+  readOnlyReason?: string | null
   isAnonymous: boolean
   isCompletionConfigured: boolean
   isCompletionAvailable: boolean
@@ -30,6 +34,7 @@ export function TargetDraftActions({
   targetText,
   status,
   editable,
+  readOnlyReason,
   isAnonymous,
   isCompletionConfigured,
   isCompletionAvailable,
@@ -78,7 +83,7 @@ export function TargetDraftActions({
           isAnonymous
             ? t("editor.ai.signInForTranslations")
             : !editable
-              ? t("common.readOnlyGit")
+              ? (readOnlyReason ?? t("common.readOnly"))
               : !isCompletionConfigured
                 ? t("editor.ai.setUpToEnable")
                 : !isCompletionAvailable

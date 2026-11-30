@@ -33,11 +33,14 @@ describe("the workspace's media lines leave hidden lines out (AQU-2503)", () => 
 
   it("builds the timeline's merged lines (and so the timeline, the queue and the dub driver) from the filtered lines", () => {
     has("const audioMergedCells = useMemo( () => mergeCellsWithAudio(mediaPlainCells, workspaceAudioByCellId),")
-    has("const dubDriverCells = audioCueCells ?? audioMergedCells")
+    // The merge with dev's film bundle: the heard lines of the milestone on
+    // the timeline, themselves read from the filtered heard lines.
+    has("const dubDriverCells = timelineHeardCells ?? audioMergedCells")
+    has("heardLinesOfMilestone(audioCueCells, timelineCells, timelineLines, timelineMilestoneLines, cueLinks.textForCue)")
   })
 
   it("hands the bottom strip the filtered lines when the timeline shows the whole file", () => {
-    has("timelineBarLines({ timelineCells, mergedLines: audioMergedCells, plainLines: mediaPlainCells })")
+    has("stripLinesFor(playbackCells, timelineCells, audioMergedCells, mediaPlainCells)")
     lacks("if (timelineCells === audioMergedCells) return legacyCells")
   })
 
@@ -62,9 +65,11 @@ describe("the workspace's media lines leave hidden lines out (AQU-2503)", () => 
 
   it("keeps the unfiltered lines where a hidden line must still be found", () => {
     // The recorder (its own filter keeps the line it was opened on).
-    has("cells={audioCueCellsAll ?? legacyCells}")
+    has("recorderLinesFor(timelineHeardCells, audioCueCellsAll, legacyCells, recordingCellId)")
+    has("audioCueCellsAll ?? legacyCells,")
     // The export dialog's audio.
-    has("audioCells={audioCueCellsAll ?? audioMergedAllCells}")
+    has("audioCells={audioCueCellsAll ?? exportAudioCells}")
+    has("? audioMergedAllCells : linesWithRecordings(legacyCells, workspaceAudioByCellId, audioValidationByCellId)")
     // The script-alignment dialog.
     has("cells={audioMergedAllCells} getToken={getTokenForFile}")
     // What kind of file this is must not change when a line is hidden.
@@ -209,7 +214,9 @@ describe("bringing a hidden line back (AQU-2503)", () => {
 describe("where Play starts once the selected line is hidden", () => {
   it("every start reads the one answer", () => {
     has("startLineFor(timelineSelectedCellId, legacyCells, timelineCells)")
-    has("timelineCells.findIndex((c) => c.id === timelineStartCellId)")
+    // …and on to the heard line a subtitle row plays from (dev's `playStartLineId`).
+    has("const start = timelineStartCellId")
+    has("playbackCells.findIndex((c) => c.id === timelinePlayStartId)")
     lacks("startCellId={timelineSelectedCellId}")
   })
 })
@@ -315,7 +322,8 @@ describe("Show line plans again (review, finding 10)", () => {
 describe("the bulk audio actions leave hidden lines out (review, finding 3)", () => {
   it("their shared lines, so the synth targets, the counts and the change-voice plan and cost do", () => {
     has("const batchAudioCells = useMemo(() => withoutHiddenLines(batchAudioCellsAll), [batchAudioCellsAll])")
-    has("resolveSynthTargets(batchAudioCells, cueLinkArgs)")
+    has("resolveSynthTargets(textViewAudioCells, cueLinkArgs)")
+    has(": withoutHiddenLines(linesWithRecordings(readAtVersion(cellStoreVersion, getActiveCells), workspaceAudioByCellId, audioValidationByCellId)),")
     has("const holders = audioCueCells ?? batchAudioCells")
     has("return planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)")
   })

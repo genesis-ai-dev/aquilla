@@ -26,7 +26,7 @@ function fakeDock(layout: DockLayout, presence: DockPresence = { film: true }, e
 
 function draw(dock: MediaDock, over: Partial<MediaPanelsMenuProps> = {}) {
   return renderWithTooltips(
-    <MediaPanelsMenu dock={dock} fileName="Episode 101" kind="dub" filmHiddenByTiming={false} {...over} />,
+    <MediaPanelsMenu dock={dock} fileName="Episode 101" kind="dub" {...over} />,
   )
 }
 
@@ -73,7 +73,7 @@ describe("MediaPanelsMenu", () => {
     draw(folded)
     const row = screen.getByTestId("panels-row-timeline")
     expect(row).toHaveAttribute("aria-checked", "false")
-    await expectTooltip(row, /^Across the top · folded$/)
+    await expectTooltip(row, /^Across the top · hidden$/)
     fireEvent.click(row)
     expect(folded.show).toHaveBeenCalledWith("timeline")
   })
@@ -127,7 +127,7 @@ describe("MediaPanelsMenu", () => {
     fireEvent.click(info)
     expect(info).toHaveAttribute("aria-expanded", "true")
     expect(folded).toHaveAttribute("data-open", "true")
-    expect(folded).toHaveTextContent("Full screen folded the bottom left, the bottom right, the left panel. Restoring unfolds just those.")
+    expect(folded).toHaveTextContent("Full screen hid the bottom left, the bottom right, the left panel (down to its icons). Restoring shows just those.")
     expect(dock.restore).not.toHaveBeenCalled()
     fireEvent.click(info)
     expect(info).toHaveAttribute("aria-expanded", "false")
@@ -136,16 +136,9 @@ describe("MediaPanelsMenu", () => {
     expect(dock.restore).toHaveBeenCalled()
   })
 
-  it("leaves the film out on a file without one, and says why when the file follows its recordings", async () => {
-    const { rerender } = draw(fakeDock(startDockLayout(), { film: false }), { kind: "scripture", fileName: "Ruth" })
+  it("leaves the film out on a file without one", async () => {
+    draw(fakeDock(startDockLayout(), { film: false }), { kind: "scripture", fileName: "Ruth" })
     expect(screen.queryByTestId("panels-row-film")).toBeNull()
-    rerender(
-      <MediaPanelsMenu dock={fakeDock(startDockLayout(), { film: false })} fileName="Ruth" kind="plain" filmHiddenByTiming />,
-    )
-    const film = screen.getByTestId("panels-row-film")
-    expect(film).toHaveAttribute("aria-disabled", "true")
-    expect(film).toHaveAttribute("aria-checked", "false")
-    expect(film).toHaveAttribute("aria-description", "Hidden while the file follows its recordings")
   })
 
   it("resets the layout; its (i) opens what Reset does and the keys beneath it, and closes them (Sam, Oct 28)", () => {
@@ -166,7 +159,7 @@ describe("MediaPanelsMenu", () => {
     expect(note).toHaveAttribute("data-open", "true")
     expect(note).not.toHaveAttribute("aria-hidden", "true")
     expect(note).toHaveTextContent(/^Remembered for you, for this file\..*Episode 101/)
-    expect(screen.getByTestId("panels-keys")).toHaveTextContent(/Panels .+ · Full screen .+ · Fold .+ · Restore Esc/)
+    expect(screen.getByTestId("panels-keys")).toHaveTextContent(/Panels .+ · Full screen .+ · Hide .+ · Restore Esc/)
     expect(screen.queryByRole("tooltip")).toBeNull()
     // The (i) never resets the layout, and a second click shuts it.
     expect(dock.resetLayout).toHaveBeenCalledTimes(1)

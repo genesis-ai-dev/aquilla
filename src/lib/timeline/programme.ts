@@ -1120,6 +1120,21 @@ export function slotHasNothingToPlay(
   return whatSlotPlays(slot, hiddenCellIds, underLayers, filmCoverSec) === "nothing"
 }
 
+/**
+ * Sam, Nov 30: where a selected-lines run's place (`QueueProgress.runLine`:
+ * a line and the seconds into its slot) falls on a programme laid out from
+ * more lines, the timeline's. The same seconds into that line's slot there,
+ * never past its end. Null when the timeline does not lay the line out.
+ */
+export function programmeSecOfLine(
+  slotsById: ReadonlyMap<string, ProgrammeSlot>,
+  line: { cellId: string; sec: number },
+): number | null {
+  const slot = slotsById.get(line.cellId)
+  if (!slot) return null
+  return slot.startSec + Math.min(Math.max(0, line.sec), slot.slotLenSec)
+}
+
 /** The slot a programme second falls in. Times past the end return null. */
 export function slotAtProgrammeSec(prog: Programme, sec: number): ProgrammeSlot | null {
   if (!Number.isFinite(sec) || sec < 0) return null

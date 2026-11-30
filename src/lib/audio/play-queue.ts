@@ -341,6 +341,16 @@ export interface QueueProgress {
    *  it: the panel reports the film's second while it follows the playhead,
    *  and once it is heard moving it is the clock again on the next line. */
   filmQuiet?: boolean
+  /**
+   * Sam, Nov 30: "play selected does not move the playhead along the
+   * timeline with what is playing." Following the recordings, a run of chosen
+   * lines (Play selected's snapshot run) lays only its own lines end to end,
+   * so `currentTime` is a second on the run's clock, not the timeline's, and
+   * `programmeClock` is false. This says where the run is in a way the
+   * timeline can place on its own layout: the line, and the seconds into that
+   * line's slot. Absent everywhere else.
+   */
+  runLine?: { cellId: string; sec: number }
 }
 
 let progress: QueueProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
@@ -364,8 +374,21 @@ function setProgress(patch: Partial<QueueProgress>): void {
     // …or the clock in hand IS the film's, whatever the lines under it do.
     filmClock: programmeClock && (progLead?.film != null || progFilmIsClockAt(next.currentTime)),
     filmQuiet: programmeClock && progFilmQuiet,
+    runLine: progRunLineAt(next.currentTime),
   }
   notifyProgress()
+}
+
+/** Nov 30: `QueueProgress.runLine` — where a selected-lines run following the
+ *  recordings is, as a line and the seconds into its slot. A second at or past
+ *  the run's end is its last line's end. */
+function progRunLineAt(sec: number): { cellId: string; sec: number } | undefined {
+  if (timingMode !== "audioFirst" || activeContext?.snapshot !== true) return undefined
+  if (!programme || progIndex < 0 || programme.slots.length === 0) return undefined
+  const last = programme.slots[programme.slots.length - 1]
+  const slot = slotAtProgrammeSec(programme, sec) ?? (sec >= last.startSec ? last : null)
+  if (!slot) return undefined
+  return { cellId: slot.cellId, sec: Math.min(Math.max(0, sec - slot.startSec), slot.slotLenSec) }
 }
 
 export function subscribeQueueProgress(listener: () => void): () => void {

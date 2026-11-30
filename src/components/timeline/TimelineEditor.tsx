@@ -6463,6 +6463,7 @@ export function TimelineEditor({
                 cellIds={cellIdSet}
                 cells={cells}
                 audioFirst={audioFirst}
+                programme={layout.programme}
                 scrubbingRef={scrubbingRef}
                 pxPerSec={pxPerSec}
                 follow={follow}

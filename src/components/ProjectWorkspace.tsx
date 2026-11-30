@@ -172,6 +172,9 @@ import { withDubDefaults } from "@/lib/dub/dub-link"
 import { planInheritedCharacters } from "@/lib/dub/dub-characters"
 import { holdsLinkedText, planPull, type PullFill, type PullPlan, type PullSubtitleLine } from "@/lib/dub/pull-linked-text"
 import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
+/** COMEANDSEE slice 1: one whole pull, undone and redone as one batch. */
+const DUB_PULL_STEP = "dub.pull"
+interface DubPullStepData { fileId: string; lane: string; lines: Array<{ cellId: string; text: string }> }
 import { useTimelineTextCells } from "@/hooks/useTimelineTextCells"
 import {
   createCaptionRowsImporter, createTrackRowsPromoter, importTimelineTextTrack,
@@ -321,7 +324,7 @@ import { injectOptimisticAudioTrim,
   injectOptimisticAudioPlace, injectOptimisticAudioAttachment, injectOptimisticAudioRemove, injectOptimisticAudioDeselect,
   notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { attachmentOutFrom, canCutAt, levelsAfterCut, newPieceAudioId, pieceLabels } from "@/lib/audio/cut-take"
-import { newestMatchingStep, recordGroup, recordStep, registerStepKinds, undoStepById, setHistoryRemote, setHistoryScope, setLaneSwitcher, setFileNamer, setOpenFileProbe, withGroup, type LaneSwitch } from "@/lib/history/history"
+import { newestMatchingStep, recordGroup, recordStep, registerStepKinds, type StepHandler, type StepOutcome, undoStepById, setHistoryRemote, setHistoryScope, setLaneSwitcher, setFileNamer, setOpenFileProbe, withGroup, type LaneSwitch } from "@/lib/history/history"
 import { httpHistoryRemote } from "@/lib/history/history-remote"
 import { laneAccessFor, laneShownReady, stepReadsRecordings, waitUntilReady, type LaneAccess } from "@/lib/history/lane-switch"
 import { CastStepBuilder, castValueOf, filmNow, fileMayFollowTiming, mediaStepHandlers, recordTimingSwitch, timingNow, timingStepHandlers, type CastValue, type CueLinksData, type CueLinkWrite, type PendingFilm, type PendingTiming } from "@/lib/history/media-steps"
@@ -12168,47 +12171,35 @@ export function ProjectWorkspace() {
    * Pulled text is someone else's words, so it is not approved in the
    * puller's name.
    */
-  const runDubPull = useCallback(
-    async (fills: readonly PullFill[]): Promise<number> => {
-      if (!project?.id || !activeFileId || fills.length === 0 || dubWriteFrozenRef.current) return 0
-      const prepared = fills
-        .map((fill) => ({ fill, cell: getActiveCell(fill.cellId) }))
-        .filter((p): p is { fill: PullFill; cell: CellData } => Boolean(p.cell) && !(p.cell?.translated ?? "").trim())
-      if (prepared.length === 0) return 0
-      const parents = prepared.map((p) => resolveTargetCommitParentId(p.cell))
-      applyOptimisticTargetEdits(prepared.map((p) => ({ cellId: p.cell.id, value: p.fill.text })))
+  const commitDubTexts = useCallback(
+    async (entries: ReadonlyArray<{ cell: CellData; value: string }>): Promise<boolean> => {
+      if (!project?.id || entries.length === 0) return false
+      const parents = entries.map((e) => resolveTargetCommitParentId(e.cell))
+      const restore = entries.map((e) => ({ cellId: e.cell.id, value: e.cell.translated ?? "" }))
+      applyOptimisticTargetEdits(entries.map((e) => ({ cellId: e.cell.id, value: e.value })))
       let eventIds: string[]
       try {
-        eventIds = await emitTargetCellCommits(prepared.map((p, i) => ({
+        eventIds = await emitTargetCellCommits(entries.map((e, i) => ({
           projectId: project.id,
-          fileId: p.cell.fileId,
-          cellId: p.cell.id,
+          fileId: e.cell.fileId,
+          cellId: e.cell.id,
           parentId: parents[i],
-          sourceEventId: p.cell.sourceEventId ?? null,
-          value: p.fill.text,
+          sourceEventId: e.cell.sourceEventId ?? null,
+          value: e.value,
           author: currentUsername,
           targetLang: activeLane,
         })))
       } catch (e) {
-        applyOptimisticTargetEdits(prepared.map((p) => ({ cellId: p.cell.id, value: "" })))
+        applyOptimisticTargetEdits(restore)
         revalidateCells()
-        console.warn("[dub] pull failed", e)
+        console.warn("[dub] pull write failed", e)
         toast.add({ type: "error", title: t("editor.dub.pullFailed") })
-        return 0
+        return false
       }
-      eventIds.forEach((eventId, i) => rememberPendingTargetCommit(prepared[i].cell.id, eventId, parents[i]))
-      recordGroup(
-        { labelKey: "editor.dub.pullStep", fileId: activeFileId },
-        prepared.map((p) => ({
-          kind: "text.commit",
-          data: { cellId: p.cell.id, lane: activeLane, side: "target", before: { value: "" }, after: { value: p.fill.text } },
-          labelKey: "editor.history.stepEditText",
-          fileId: activeFileId,
-        })),
-      )
+      eventIds.forEach((eventId, i) => rememberPendingTargetCommit(entries[i].cell.id, eventId, parents[i]))
       let sent = true
       try {
-        // Settle this pull's own events (the AI-draft batch path does the same).
+        // Settle this batch's own events (the AI-draft batch path does the same).
         await flushOutboxUntilSettled(eventIds, { getTokenForFile: getTokenForProjectFile })
       } catch (e) {
         // Queued, not lost: the outbox retries when the connection is back,
@@ -12221,17 +12212,60 @@ export function ProjectWorkspace() {
         // AQU-2654: one confirmation for the batch, never a read per line.
         const unconfirmed = confirmCommittedBatch(
           flushAppliedTracker,
-          prepared.map((p, i) => ({ cellId: p.cell.id, eventId: eventIds[i], saved: true })),
+          entries.map((e, i) => ({ cellId: e.cell.id, eventId: eventIds[i], saved: true })),
         )
         if (unconfirmed.refetchCell) revalidateCells()
         if (unconfirmed.refetchStats) revalidateAuditStats()
-        prepared.forEach((p, i) => liveBtNotifyRef.current(p.cell.id, eventIds[i]))
+        entries.forEach((e, i) => liveBtNotifyRef.current(e.cell.id, eventIds[i]))
       }
-      return prepared.length
+      return true
     },
-    [project?.id, activeFileId, getActiveCell, resolveTargetCommitParentId, applyOptimisticTargetEdits, currentUsername, activeLane,
+    [project?.id, resolveTargetCommitParentId, applyOptimisticTargetEdits, currentUsername, activeLane,
       rememberPendingTargetCommit, revalidateCells, revalidateAuditStats, flushAppliedTracker, getTokenForProjectFile, refreshOutboxPending, toast, t],
   )
+  const runDubPull = useCallback(
+    async (fills: readonly PullFill[]): Promise<number> => {
+      if (!project?.id || !activeFileId || fills.length === 0 || dubWriteFrozenRef.current) return 0
+      const entries = fills
+        .map((fill) => ({ cell: getActiveCell(fill.cellId), value: fill.text }))
+        .filter((e): e is { cell: CellData; value: string } => Boolean(e.cell) && !(e.cell?.translated ?? "").trim())
+      if (entries.length === 0) return 0
+      if (!(await commitDubTexts(entries))) return 0
+      // ONE history step, undone and redone as one batch (a group of per-line
+      // text steps would write and send each line on its own: minutes for an
+      // episode). Only lines still holding exactly the pulled text are emptied.
+      recordStep<DubPullStepData>({
+        kind: DUB_PULL_STEP,
+        data: { fileId: activeFileId, lane: activeLane, lines: entries.map((e) => ({ cellId: e.cell.id, text: e.value })) },
+        labelKey: "editor.dub.pullStep",
+        fileId: activeFileId,
+      })
+      return entries.length
+    },
+    [project?.id, activeFileId, activeLane, getActiveCell, commitDubTexts],
+  )
+  const dubPullStepRef = useRef<(d: DubPullStepData, which: "undo" | "redo") => Promise<StepOutcome>>(async () => ({ kind: "skipped", reason: "unavailable" }))
+  dubPullStepRef.current = async (d, which) => {
+    if (d.fileId !== activeFileId) return { kind: "blocked", reason: "elsewhere" }
+    if (d.lane !== activeLane) return { kind: "blocked", reason: "language" }
+    const entries: { cell: CellData; value: string }[] = []
+    for (const line of d.lines) {
+      const cell = getActiveCell(line.cellId)
+      if (!cell) continue
+      const now = (cell.translated ?? "").trim()
+      if (which === "undo" ? now === line.text.trim() : now === "") entries.push({ cell, value: which === "undo" ? "" : line.text })
+    }
+    if (entries.length === 0) return { kind: "skipped", reason: "changed" }
+    if (!(await commitDubTexts(entries))) return { kind: "skipped", reason: "unavailable" }
+    const skipped = d.lines.length - entries.length
+    return skipped > 0 ? { kind: "done", partial: { skipped } } : { kind: "done" }
+  }
+  useEffect(() => registerStepKinds({
+    [DUB_PULL_STEP]: {
+      undo: (d: DubPullStepData) => dubPullStepRef.current(d, "undo"),
+      redo: (d: DubPullStepData) => dubPullStepRef.current(d, "redo"),
+    } as StepHandler<never>,
+  }), [])
   const reportDubPull = useCallback((count: number) => {
     if (count > 0 && activeDubSubtitles) {
       toast.add({ type: "success", title: t("editor.dub.pullDone", { count, name: activeDubSubtitles.name }) })

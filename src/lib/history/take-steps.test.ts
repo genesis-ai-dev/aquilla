@@ -1197,10 +1197,10 @@ describe("the take's volume line (AQU-2668)", () => {
     expect(await handlers["take.gain"].undo(data)).toEqual({ kind: "done" })
   })
 
-  it("splits the line at a cut the way the server stores it", () => {
+  it("splits the line at a cut the way the server stores it (AQU-2494's fades: in on the first, out on the second)", () => {
     const { first, second } = levelsCutAt({ gainDb: -2.5, fadeInMs: 100, fadeOutMs: 200, gainPoints: now }, 2000)
-    expect(first).toEqual({ gainDb: -2.5, fadeInMs: 100, fadeOutMs: 200, gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1000, db: -6 }, { atMs: 2000, db: -3 }] })
-    expect(second).toEqual({ gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: [{ atMs: 2000, db: -3 }, { atMs: 3000, db: 0 }] })
+    expect(first).toEqual({ gainDb: -2.5, fadeInMs: 100, fadeOutMs: null, gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1000, db: -6 }, { atMs: 2000, db: -3 }] })
+    expect(second).toEqual({ gainDb: -2.5, fadeInMs: null, fadeOutMs: 200, gainPoints: [{ atMs: 2000, db: -3 }, { atMs: 3000, db: 0 }] })
   })
 
   const record = (): CutRecord => ({

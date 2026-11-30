@@ -65,9 +65,11 @@ describe("the Station plays and draws the shaped level", () => {
     const placed = [{ src: "base", a: 0, b: 4, t0: 0, t1: 4 }]
     const lookup = () => ({ data, rate: 100 })
     const peaks = viewPeaks(placed as never, lookup as never, 0, 4, 4, 1, clip({ line: ramp, trimA: 1, trimB: 3 }))
-    expect(peaks[0]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 500)), 4)
-    expect(peaks[2]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 2500)), 4)
-    expect(peaks[3]).toBeCloseTo(0.5 * dbToGain(lineDbAt(ramp, 3500)), 4)
+    // AQU-2664 (board 72): drawn against full scale with its headroom (1.05).
+    const H = 1.05
+    expect(peaks[0]).toBeCloseTo((0.5 * dbToGain(lineDbAt(ramp, 500))) / H, 4)
+    expect(peaks[2]).toBeCloseTo((0.5 * dbToGain(lineDbAt(ramp, 2500))) / H, 4)
+    expect(peaks[3]).toBeCloseTo((0.5 * dbToGain(lineDbAt(ramp, 3500))) / H, 4)
     // Sam, Nov 19: a silent stretch is drawn (and played) as nothing at all.
     const hushed = viewPeaks(placed as never, lookup as never, 0, 4, 4, 1, clip({ line: [{ atMs: 0, db: 0 }, { atMs: 1000, db: null }, { atMs: 4000, db: null }] }))
     expect(peaks[0]).toBeGreaterThan(0)

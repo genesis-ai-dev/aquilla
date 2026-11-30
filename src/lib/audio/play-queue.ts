@@ -5449,6 +5449,20 @@ function dubbingSkipAnchor(): number {
   return -1
 }
 
+/**
+ * Sam (Nov 30): how far into a line Previous still takes you back to the line
+ * before. Further in, it goes to the start of the line you are in, as every
+ * media player's Previous does; a second press, just after that start, goes
+ * on to the line before.
+ */
+export const PREVIOUS_RESTARTS_AFTER_SEC = 1
+
+/** Sam (Nov 30): Previous and Next leave playback as it was — playing plays
+ *  on from the new line, paused stays paused there. */
+function progSkipKeepsPlaying(): boolean {
+  return state.kind === "playing" || state.kind === "loading"
+}
+
 export function skipForward(): void {
   if (!activeContext) return
   if (timingMode === "audioFirst" && progIndex >= 0) {
@@ -5458,7 +5472,7 @@ export function skipForward(): void {
       return
     }
     progLayersPurge() // AQU-2252: a jump
-    void progPlaySlot(next, null, true)
+    void progPlaySlot(next, null, progSkipKeepsPlaying())
     return
   }
   // AQU-2495 (review, Nov 9): following the recordings, with the run over
@@ -5482,11 +5496,28 @@ export function skipForward(): void {
 export function skipBack(): void {
   if (!activeContext) return
   if (timingMode === "audioFirst" && progIndex >= 0) {
+    const play = progSkipKeepsPlaying()
     // AQU-2252: from the stretch after the last line, back is the last line.
-    const prev = progPrevPlayable(progInTail() ? progIndex : progIndex - 1)
-    if (prev < 0) return
+    if (progInTail()) {
+      const last = progPrevPlayable(progIndex)
+      if (last < 0) return
+      progLayersPurge() // AQU-2252: a jump
+      void progPlaySlot(last, null, play)
+      return
+    }
+    // Sam (Nov 30): Previous did nothing a second into the first line, and
+    // from any line it jumped a whole line back. Now: more than a second into
+    // a line that is a stop, its start; else the stop before it (the same
+    // stops as Next: "Skip lines with nothing to play" decides whether a line
+    // with nothing to hear is one); with none before, the start of this one.
+    const slot = progCurrentSlot()
+    const into = slot ? progress.currentTime - slot.startSec : 0
+    const here = slot && progIsStop(slot) ? progIndex : -1
+    const prev = here >= 0 && into > PREVIOUS_RESTARTS_AFTER_SEC ? here : progPrevPlayable(progIndex - 1)
+    const to = prev >= 0 ? prev : here
+    if (to < 0) return
     progLayersPurge() // AQU-2252: a jump
-    void progPlaySlot(prev, null, true)
+    void progPlaySlot(to, null, play)
     return
   }
   const cur = dubbingSkipAnchor()

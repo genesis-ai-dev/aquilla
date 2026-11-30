@@ -255,6 +255,24 @@ describe("VoicePlaybackBar — Next and Previous with nothing playing (AQU-2495)
     expect(started()).toEqual([["r1v1", true], ["r1v4", true]])
   })
 
+  // Sam (Nov 30): a run that ended inside a line leaves the playhead there;
+  // Previous goes to that line's start, as it does while playing or paused,
+  // and only from its first second to the line before.
+  it("following the recordings, more than a second into the selected line, Previous starts that line again", () => {
+    const { programme } = layOutProgramme(ruth1)
+    const slot = programme.slots.find((s) => s.cellId === "r1v3")!
+    expect(slot.slotLenSec).toBeGreaterThan(1.25)
+    __setQueuePlaybackForTests({ cellId: null, currentTime: slot.startSec + 1.2, playing: false })
+    const { unmount } = render(<VoicePlaybackBar cells={ruth1} projectId="p" session={session} settings={undefined} startCellId="r1v3" freeTiming />)
+    fireEvent.click(screen.getByLabelText("Previous line"))
+    unmount()
+    __setQueuePlaybackForTests({ cellId: null, currentTime: slot.startSec + 0.5, playing: false })
+    render(<VoicePlaybackBar cells={ruth1} projectId="p" session={session} settings={undefined} startCellId="r1v3" freeTiming />)
+    fireEvent.click(screen.getByLabelText("Previous line"))
+    expect(started()).toEqual([["r1v3", true], ["r1v1", true]])
+    __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false })
+  })
+
   it("past either end of the chapter there is nothing to step to, and nothing starts", () => {
     const { unmount } = render(bar("r1v4"))
     fireEvent.click(screen.getByLabelText("Next line"))

@@ -5431,6 +5431,7 @@ export function stopQueue(): void {
   progLayers = NO_LAYERS
   progIndex = -1
   progSuppressPause = 0
+  lastPrevious = null
   setState(IDLE)
   activeContext = null
 }
@@ -5450,10 +5451,11 @@ function dubbingSkipAnchor(): number {
 }
 
 /**
- * Sam (Nov 30): how far into a line Previous still takes you back to the line
- * before. Further in, it goes to the start of the line you are in, as every
- * media player's Previous does; a second press, just after that start, goes
- * on to the line before.
+ * Sam (Nov 30), as Spotify does it: Previous goes to the start of the take
+ * that is sounding (or chosen) — where its audio begins on the timeline,
+ * which is not always its line's start. Within this sliver of that start it
+ * goes on to the line before instead, landing on the start of ITS take, so
+ * presses in a row chain back line by line.
  */
 export const PREVIOUS_RESTARTS_AFTER_SEC = 1
 
@@ -5461,6 +5463,46 @@ export const PREVIOUS_RESTARTS_AFTER_SEC = 1
  *  on from the new line, paused stays paused there. */
 function progSkipKeepsPlaying(): boolean {
   return state.kind === "playing" || state.kind === "loading"
+}
+
+/**
+ * Sam (Nov 30): the last Previous, and the line it landed on. Playing, the
+ * playhead moves on from a take's start while the next press is on its way;
+ * a press within the sliver's time of the last one, still on the line it
+ * landed on, is "again", and goes a line further back.
+ */
+let lastPrevious: { at: number; cellId: string } | null = null
+
+function previousPressedAgain(cellId: string | undefined): boolean {
+  return lastPrevious != null && lastPrevious.cellId === cellId &&
+    performance.now() - lastPrevious.at < PREVIOUS_RESTARTS_AFTER_SEC * 1000
+}
+
+function notePrevious(cellId: string | undefined): void {
+  lastPrevious = cellId ? { at: performance.now(), cellId } : null
+}
+
+/** Following the recordings: where a line's take starts sounding on the
+ *  programme — after any pause left before it. A line with no take of its
+ *  own (or one that sounds only under the lines after it) starts at its start. */
+function progTakeStartSec(slot: ProgrammeSlot): number {
+  return slot.targetWindow && !progTakeAfterLine(slot) ? slot.startSec + (slot.targetLeadSec ?? 0) : slot.startSec
+}
+
+/**
+ * Line by line: where a line's take starts sounding, on the clock its master
+ * reports (`progress.currentTime`). Over a source recording that is the file:
+ * the take's own place, which can be later inside its line; on a take of its
+ * own, the take's clock: the start of its kept part.
+ */
+function dubbingTakeStartSec(cell: CellData): number {
+  const w = masterWindowForCell(cell)
+  if (queueClockIsFileTime(cell)) {
+    const target = activeTargetForCell(cell)
+    const due = target ? targetDueSec(cell, cell.attachments?.[target.audioId]) : null
+    if (due != null && (!w || (due >= w.start && due < w.end))) return due
+  }
+  return w?.start ?? 0
 }
 
 export function skipForward(): void {
@@ -5490,7 +5532,7 @@ export function skipForward(): void {
     stopQueue()
     return
   }
-  void playAt(next)
+  void playAt(next, { autoplay: state.kind !== "paused" })
 }
 
 export function skipBack(): void {
@@ -5505,25 +5547,39 @@ export function skipBack(): void {
       void progPlaySlot(last, null, play)
       return
     }
-    // Sam (Nov 30): Previous did nothing a second into the first line, and
-    // from any line it jumped a whole line back. Now: more than a second into
-    // a line that is a stop, its start; else the stop before it (the same
-    // stops as Next: "Skip lines with nothing to play" decides whether a line
-    // with nothing to hear is one); with none before, the start of this one.
+    // Sam (Nov 30): more than the sliver past the start of this line's take
+    // (and not pressed again just now), back to that start; else the line
+    // before with something to play (the same lines as Next: "Skip lines with
+    // nothing to play" decides whether a line with nothing to hear is one),
+    // at its take's start; with none before, this take's start.
     const slot = progCurrentSlot()
-    const into = slot ? progress.currentTime - slot.startSec : 0
     const here = slot && progIsStop(slot) ? progIndex : -1
-    const prev = here >= 0 && into > PREVIOUS_RESTARTS_AFTER_SEC ? here : progPrevPlayable(progIndex - 1)
+    const restart = here >= 0 && !previousPressedAgain(slot?.cellId) &&
+      progress.currentTime - progTakeStartSec(slot!) > PREVIOUS_RESTARTS_AFTER_SEC
+    const prev = restart ? here : progPrevPlayable(progIndex - 1)
     const to = prev >= 0 ? prev : here
-    if (to < 0) return
+    const toSlot = programme?.slots[to]
+    if (!toSlot) return
+    notePrevious(toSlot.cellId)
     progLayersPurge() // AQU-2252: a jump
-    void progPlaySlot(to, null, play)
+    void progPlaySlot(to, progTakeStartSec(toSlot), play)
     return
   }
+  // Line by line (following the source): the same rule, on the master's clock.
+  const cells = activeContext.cells
   const cur = dubbingSkipAnchor()
-  const prev = findPrevPlayable(activeContext.cells, cur - 1)
+  const curCell = cells[cur]
+  const playing = state.kind === "playing" || state.kind === "loading"
+  if (curCell && (playing || state.kind === "paused") && !previousPressedAgain(curCell.id) &&
+    progress.currentTime - dubbingTakeStartSec(curCell) > PREVIOUS_RESTARTS_AFTER_SEC) {
+    notePrevious(curCell.id)
+    seekQueueInCell(curCell.id, dubbingTakeStartSec(curCell))
+    return
+  }
+  const prev = findPrevPlayable(cells, cur - 1)
   if (prev < 0) return
-  void playAt(prev)
+  notePrevious(cells[prev].id)
+  void playAt(prev, { atSeconds: dubbingTakeStartSec(cells[prev]), autoplay: playing || state.kind === "idle" })
 }
 
 /** Refresh the queue's snapshot of cells without restarting playback.

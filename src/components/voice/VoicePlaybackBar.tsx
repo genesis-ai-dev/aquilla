@@ -325,12 +325,12 @@ export function VoicePlaybackBar({
             freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,
           })
           // Sam (Nov 30): as while playing or paused, Previous more than a
-          // second into the line (a run that ended in it leaves the playhead
-          // there) goes to that line's start, not the line before.
+          // second past the start of the line's take (a run that ended in it
+          // leaves the playhead there) plays that line again, not the line before.
           if (freeTiming && at >= 0 && stops.has(cells[at].id)) {
             const slots = (playedProgramme(cells, programmeTracks)?.programme ?? layOutProgramme(cells, programmeTracks).programme).slots
             const slot = slots.find((s) => s.cellId === cells[at].id)
-            if (slot && currentTime > slot.startSec + PREVIOUS_RESTARTS_AFTER_SEC && currentTime <= slot.startSec + slot.slotLenSec + 0.05) {
+            if (slot && currentTime > slot.startSec + (slot.targetWindow ? (slot.targetLeadSec ?? 0) : 0) + PREVIOUS_RESTARTS_AFTER_SEC && currentTime <= slot.startSec + slot.slotLenSec + 0.05) {
               startAt(at)
               return
             }

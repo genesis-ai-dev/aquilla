@@ -114,11 +114,16 @@ export function settingsBackupPath(dir: string, projectId: string, version: numb
  * `prunePhantomVoices` makes the authoritative decision on what it hands back,
  * so this erring wide costs a read and erring narrow would miss a project.
  *
+ * Two alternatives, matching the two shapes `isVerseNamedVoice` reads: a full
+ * reference ("MAT 5:3"), and a bare verse number, part-verse or bridge ("7",
+ * "12a", "1-2"). Optional parts are spelled `{0,1}` for the reason below.
+ *
  * Bound as a parameter rather than inlined because the Postgres shim rewrites
  * every literal `?` into a placeholder (`db/shim/postgres.ts#toPg`) — a `?` in
  * the pattern would silently become `$2`.
  */
-export const CANDIDATE_NAME_PATTERN = '^[[:space:]]*[1-3]{0,1}[A-Za-z]{2,3} +[0-9]+:[0-9]+'
+export const CANDIDATE_NAME_PATTERN =
+  '^[[:space:]]*([1-3]{0,1}[A-Za-z]{2,3} +[0-9]+:[0-9]+|[0-9]{1,3}[A-Za-z]{0,1}[[:space:]]*([-–][[:space:]]*[0-9]{1,3}[A-Za-z]{0,1}){0,1}[[:space:]]*$)'
 
 export const CANDIDATE_SQL = `SELECT ps.project_id, p.name AS project_name
     FROM project_settings ps

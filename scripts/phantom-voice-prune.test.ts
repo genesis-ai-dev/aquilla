@@ -184,6 +184,25 @@ beforeEach(async () => {
   await seedProject("no-tts", "Never opened the Studio", undefined)
 })
 
+/** An eBible-made Codex project: the migration minted one voice per distinct
+ *  verse NUMBER, not per reference. */
+async function seedNumbered(): Promise<void> {
+  const numbered: Voice[] = Array.from({ length: 40 }, (_, i) => ({ id: `num-${i + 1}`, name: String(i + 1), color: "#475569" }))
+  const castAssignments: Record<string, string> = {}
+  for (let cell = 0; cell < 120; cell++) castAssignments[`cell-${cell}`] = `num-${(cell % 40) + 1}`
+  await seedProject("numbered", "Hindi — Judges", {
+    defaultVoiceId: narrator.id,
+    voices: [narrator, ...numbered],
+    castAssignments,
+  })
+  // Numbers a person would type as an id, not a verse — the prefilter must not
+  // pull this project in.
+  await seedProject("long-numbers", "Episode ids", {
+    defaultVoiceId: narrator.id,
+    voices: [narrator, { id: "ep", name: "2026", color: "#475569" }, { id: "sp", name: "Speaker 1", color: "#475569" }],
+  })
+}
+
 afterEach(async () => {
   await pg.close()
 })
@@ -199,6 +218,12 @@ describe("listPruneCandidates", () => {
   it("finds the projects with verse-named voices and no others", async () => {
     const ids = (await listPruneCandidates(db)).map((r) => r.project_id)
     expect(ids).toEqual(["all-kept", "bloated"])
+  })
+
+  it("finds a project whose voices are bare verse numbers", async () => {
+    await seedNumbered()
+    const ids = (await listPruneCandidates(db)).map((r) => r.project_id)
+    expect(ids).toEqual(["all-kept", "bloated", "numbered"])
   })
 
   it("carries the project name for the report", async () => {
@@ -231,6 +256,15 @@ describe("planProjectPrune", () => {
     expect(r.versionAfter).toBeNull()
     expect(r.applied).toBe(false)
     expect(await version("bloated")).toBe(3)
+  })
+
+  it("plans the prune of a verse-numbered project down to its narrator", async () => {
+    await seedNumbered()
+    const plan = await planProjectPrune(db, { project_id: "numbered", project_name: "Hindi — Judges" })
+    expect(plan?.report.totalVoices).toBe(41)
+    expect(plan?.report.versePhantomVoices).toBe(40)
+    expect(plan?.report.keptVoices).toBe(1)
+    expect(plan?.report.assignmentsToDrop).toBe(120)
   })
 
   it("declines a project whose verse-named voices are all kept", async () => {

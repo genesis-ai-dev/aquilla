@@ -148,6 +148,12 @@ export function VoicePlaybackBar({
   // the SAME controller store instead, so every one of them stays two-way and
   // this rename is the whole change.
   const drivesVideo = transport.source !== "queue"
+  // The speaker and its slider belong to the film only where a film plays.
+  // On a timed file with no film the virtual clock drives, and what you hear
+  // is the takes, played by the queue: the speaker is the queue's volume, as
+  // on a text document. It read "Mute the film's own sound" there and its
+  // slider moved a volume nothing plays at.
+  const filmSound = transport.source === "video"
   const sourceAudible = useQueueAudibility().source
   const { currentTime, duration, rate, volume } = transport.progress
   // AQU-1758: before anything plays, the queue has no length to report, and a
@@ -399,11 +405,11 @@ export function VoicePlaybackBar({
           <VolumeControl
             compact
             volume={volume}
-            muted={drivesVideo ? !sourceAudible : volume === 0}
-            what={drivesVideo ? "the film's own sound" : "playback"}
-            onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
+            muted={filmSound ? !sourceAudible : volume === 0}
+            what={filmSound ? "the film's own sound" : "playback"}
+            onChange={(v) => (filmSound ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
-              if (drivesVideo && fileId) {
+              if (filmSound && fileId) {
                 toggleAudibility(fileId, "source")
                 return
               }
@@ -503,15 +509,15 @@ export function VoicePlaybackBar({
             // corner button owns — the same one, so the two surfaces cannot
             // disagree. Driving the queue there is no such flag and mute stays
             // what it always was: volume 0.
-            muted={drivesVideo ? !sourceAudible : volume === 0}
+            muted={filmSound ? !sourceAudible : volume === 0}
             // Driving the film this reaches the SOURCE flag only, so the dub
             // takes playing over the picture are untouched — which is exactly
             // what an operator wants and could not tell from the word "Mute".
             // Driving the queue it is the queue's own volume, i.e. everything.
-            what={drivesVideo ? "the film's own sound" : "playback"}
-            onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
+            what={filmSound ? "the film's own sound" : "playback"}
+            onChange={(v) => (filmSound ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
-              if (drivesVideo && fileId) {
+              if (filmSound && fileId) {
                 toggleAudibility(fileId, "source")
                 return
               }

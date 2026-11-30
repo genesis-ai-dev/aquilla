@@ -1,4 +1,5 @@
-// AQU-2733 — migration 0215 marks the recorder votes the app cast before
+// AQU-2733 — the one-time data fix (db/postgres/rollout/
+// aqu2733-validators-auto-backfill.sql) marks the recorder votes the app cast before
 // 0214 shipped as automatic.
 //
 // WHY: a fresh recording gets its recorder's approval from the app (AQU-490).
@@ -26,7 +27,7 @@ import { makeTestDb, type TestDb } from "./helpers/pg-test-db"
 const MIGRATION = readFileSync(
   path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
-    "../../../db/postgres/migrations/0215_cell_audio_validators_auto_backfill.sql",
+    "../../../db/postgres/rollout/aqu2733-validators-auto-backfill.sql",
   ),
   "utf8",
 )
@@ -97,7 +98,7 @@ async function autoOf(td: TestDb): Promise<Record<string, boolean>> {
   return Object.fromEntries(rows.map((r) => [r.k, r.auto]))
 }
 
-describe("migration 0215", () => {
+describe("rollout aqu2733-validators-auto-backfill", () => {
   it("marks only the recorder votes the app cast on a fresh take, and is safe to re-run", async () => {
     const td = (t = await makeTestDb())
 

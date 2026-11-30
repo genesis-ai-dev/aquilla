@@ -11,7 +11,8 @@
 -- Every row stored before this ships reads false here: counted as a person's
 -- approval, which is how the app treated every vote until now. The recorder
 -- votes the app cast before this ships are marked by the one-time data fix
--- that follows, 0215_cell_audio_validators_auto_backfill.sql.
+-- db/postgres/rollout/aqu2733-validators-auto-backfill.sql, run by hand once
+-- after the sync worker deploys (not by the migration step).
 --
 -- One statement. ADD COLUMN with a constant DEFAULT and NOT NULL is a
 -- metadata-only change in Postgres 11+ (no table rewrite, no long lock), so

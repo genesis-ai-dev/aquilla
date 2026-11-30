@@ -1074,7 +1074,8 @@ CREATE TABLE cell_audio_validators (
     -- AQU-2733 (migration 0214): the app cast this vote by itself for the
     -- recorder of a fresh take; not a person's verdict on the words, so the
     -- transcript check does not count it. A later vote replaces the row.
-    -- Votes cast before 0214 shipped are marked by the data fix 0215.
+    -- Votes cast before 0214 shipped are marked by the one-time data fix
+    -- db/postgres/rollout/aqu2733-validators-auto-backfill.sql.
     auto       BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id, username)
 );

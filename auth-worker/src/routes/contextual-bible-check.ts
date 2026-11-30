@@ -15,7 +15,11 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
-import { errorJson, requireAutopilotReleased, requireRole } from "./_contextual-helpers"
+import {
+  errorJson,
+  requireAutopilotReleased,
+  requireWriteRole,
+} from "./_contextual-helpers"
 import { selectCellPairs } from "../lib/agent/tools/select-cells"
 import { loadProjectContext } from "../lib/contextual/project-context"
 import { prepareBibleWave } from "../lib/contextual/bible-run"
@@ -38,7 +42,7 @@ bibleCheck.post(
   zValidator("json", checkSchema),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.MAINTAINER)
+    const gate = await requireWriteRole(c, projectId, ROLE.MAINTAINER, "start a Bible-data check")
     if (!gate.ok) return gate.res
     const released = await requireAutopilotReleased(c, projectId)
     if (!released.ok) return released.res

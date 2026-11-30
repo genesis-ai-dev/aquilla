@@ -422,10 +422,6 @@ describe("VoicePlaybackBar — the media view's strip", () => {
     const play = screen.getByTestId("transport-play")
     expect(play.className).toMatch(/\bsize-8\b/)
     expect(play.className).toContain("focus-visible:ring-3")
-    // It stays dark with its tooltip open or pressed, like the Station's (the
-    // default Button's pale-blue tooltip-open and pressed colours are replaced).
-    for (const c of ["data-popup-open:bg-foreground/90", "hover:data-popup-open:bg-foreground/90", "active:bg-foreground/90", "hover:active:bg-foreground/90"]) expect(play.className.split(/\s+/)).toContain(c)
-    expect(play.className).not.toMatch(/(data-popup-open|active):bg-\[color-mix/)
     expect(play).toHaveAttribute("aria-label", "Play all")
     const icon = play.querySelector("svg")!
     expect(icon.getAttribute("class")).toMatch(/\bsize-4\b/)

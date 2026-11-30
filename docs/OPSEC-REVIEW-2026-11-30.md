@@ -370,6 +370,19 @@ the fix was applied — the series' standard decisive check.
   stranded-run sweep) is present on `HEAD` as well and is untouched here.
 * Root `npx tsc -b --force`: **exit 0, no diagnostics.**
 * `pnpm run check:doc-pins`: **252 pins resolve across 424 docs.**
+* **CI on the PR head** (`6a0c7072`, PR #2257): **16 checks green, 11 skipped,
+  0 failures**, run in a clean container rather than this one — the stronger
+  form of the two suite runs above. That includes both `auth-worker-tests`
+  shards (where this pass's 21 new assertions run), all three `unit` shards
+  (where the ledger guard runs), `lint`, `sync-worker-tests`,
+  `agent-worker-tests` and `schema-migrations`. The `qa-walk` commit status is
+  the one gate left pending, and it is set by the separate walk routine rather
+  than by this suite; on PR #2173 (11-23) it settled an equally backend-only
+  change as *"No UI claim to walk"*, and this change touches no UI either.
+  Note for whoever repeats this: `mergeable_state` reads **`unstable`** rather
+  than `clean` while that status is pending, and `check-runs` alone cannot see
+  it — it is a legacy commit status, so `commits/:sha/status` is the second
+  call you need before believing a PR is fully green.
 
 Environment note, for whoever re-runs this: dependencies are **not** installed
 in this container at session start. Use **`pnpm install --ignore-scripts`** at

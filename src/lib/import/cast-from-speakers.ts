@@ -18,6 +18,8 @@ export interface CastAdditions {
  *  ("clip 3", "segment_12"), and media/subtitle filenames. */
 const NON_SPEAKER_LABEL: readonly RegExp[] = [
   /^\d+([.,:]\d+)*$/,
+  // Verse bridges and part-verses from scripture projects: "1-2", "12a", "3b-4a".
+  /^\d+[a-z]?(\s*[-–—,]\s*\d+[a-z]?)+$|^\d+[a-z]$/i,
   /^(clip|cue|segment|section|cell|line|track|part|chunk|take|item|row)[\s_-]*\d+$/i,
   /\.(wav|mp3|m4a|aac|ogg|opus|flac|webm|mp4|mov|mkv|vtt|srt|txt|json)$/i,
 ]
@@ -94,6 +96,64 @@ export function buildCastAdditions(
     castAssignments[cellId] = voiceId
   }
   return { voices, castAssignments }
+}
+
+export interface PhantomVoicePrune {
+  /** Settings with the phantom voices and their line assignments removed. */
+  settings: ProjectTtsSettings
+  /** The voices that were dropped, in library order. */
+  removedVoices: Voice[]
+  /** How many cellId → voiceId entries pointed at a dropped voice. */
+  removedAssignments: number
+}
+
+/** The only fields `buildCastAdditions` ever writes on a voice it mints. */
+const MINTED_VOICE_KEYS: ReadonlySet<string> = new Set(["id", "name", "color"])
+
+/**
+ * Remove voices an import minted from labels that were never speakers.
+ *
+ * Projects migrated before the AQU-813 guard got one Voice per distinct
+ * `cellLabel`. In a scripture project that label is the verse number, so the
+ * cast filled up with voices named "1", "2", "3" … and every verse was assigned
+ * to one. The guard stops new ones; this removes the ones already stored.
+ *
+ * A voice is dropped only when ALL of these hold, so nothing a person made or
+ * touched is lost:
+ *   - its name is structurally an identifier (`NON_SPEAKER_LABEL`);
+ *   - it carries nothing beyond id/name/color — i.e. it was minted by an import
+ *     and never configured (no engine, base voice, prompt or clone reference);
+ *   - it is not a built-in and not the project's default voice.
+ *
+ * Line assignments pointing at a dropped voice go with it, so those lines fall
+ * back to the default voice rather than to a voice id that no longer exists.
+ *
+ * Pure; no I/O. Returns the same `settings` object when there is nothing to do.
+ */
+export function prunePhantomVoices(settings: ProjectTtsSettings | undefined): PhantomVoicePrune {
+  const current: ProjectTtsSettings = settings ?? {}
+  const removedVoices: Voice[] = []
+  const voices: Voice[] = []
+  for (const v of current.voices ?? []) {
+    const untouched = Object.entries(v).every(([k, val]) => val === undefined || MINTED_VOICE_KEYS.has(k))
+    const phantom = untouched && !v.builtIn && v.id !== current.defaultVoiceId && !isSpeakerName(v.name.trim())
+    if (phantom) removedVoices.push(v)
+    else voices.push(v)
+  }
+  if (removedVoices.length === 0) return { settings: current, removedVoices, removedAssignments: 0 }
+
+  const removedIds = new Set(removedVoices.map((v) => v.id))
+  const castAssignments: Record<string, string> = {}
+  let removedAssignments = 0
+  for (const [cellId, voiceId] of Object.entries(current.castAssignments ?? {})) {
+    if (removedIds.has(voiceId)) removedAssignments++
+    else castAssignments[cellId] = voiceId
+  }
+  return {
+    settings: { ...current, voices, ...(current.castAssignments ? { castAssignments } : {}) },
+    removedVoices,
+    removedAssignments,
+  }
 }
 
 /**

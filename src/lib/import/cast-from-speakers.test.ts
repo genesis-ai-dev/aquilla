@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { buildCastAdditions, buildCastRemovals, carriesCharacterSheetData, castLikeSpeakers } from "./cast-from-speakers"
+import { buildCastAdditions, buildCastRemovals, carriesCharacterSheetData, castLikeSpeakers, prunePhantomVoices } from "./cast-from-speakers"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 
 describe("buildCastAdditions", () => {
@@ -194,5 +194,61 @@ describe("carriesCharacterSheetData", () => {
     // An empty name is what a cleared cell looks like mid-flight; counting it
     // would make a second clear promise lines it would not change.
     expect(carriesCharacterSheetData({ metadata: { cast_name: "", line_number: "" } })).toBe(false)
+  })
+})
+
+describe("prunePhantomVoices", () => {
+  const narrator = { id: "preset-narrator", name: "Narrator", color: "#475569", voiceName: "Charon", builtIn: true }
+
+  it("drops import-minted verse-number voices and their line assignments", () => {
+    const settings: ProjectTtsSettings = {
+      provider: "inworld",
+      voices: [
+        narrator,
+        { id: "v1", name: "1", color: "#0e7490" },
+        { id: "v2", name: "2", color: "#0d9488" },
+        { id: "v12a", name: "12a", color: "#2563eb" },
+        { id: "vbridge", name: "1-2", color: "#b45309" },
+      ],
+      castAssignments: { c1: "v1", c2: "v2", c3: "v1", c4: "vbridge" },
+    }
+    const result = prunePhantomVoices(settings)
+    expect(result.removedVoices.map((v) => v.name)).toEqual(["1", "2", "12a", "1-2"])
+    expect(result.removedAssignments).toBe(4)
+    expect(result.settings).toEqual({ provider: "inworld", voices: [narrator], castAssignments: {} })
+  })
+
+  it("keeps real cast names, and their assignments, beside the phantoms", () => {
+    const mary = { id: "v-mary", name: "MARY MAGDALENE", color: "#be123c" }
+    const result = prunePhantomVoices({
+      voices: [narrator, mary, { id: "v7", name: "7", color: "#15803d" }],
+      castAssignments: { c1: "v-mary", c2: "v7" },
+    })
+    expect(result.settings.voices).toEqual([narrator, mary])
+    expect(result.settings.castAssignments).toEqual({ c1: "v-mary" })
+  })
+
+  it("keeps a numerically named voice that somebody configured", () => {
+    const configured = { id: "v3", name: "3", color: "#0ea5e9", voiceName: "Dennis" }
+    const cloned = { id: "v4", name: "4", color: "#ea580c", referenceAudioId: "clip.wav" }
+    const settings: ProjectTtsSettings = { voices: [narrator, configured, cloned], castAssignments: { c1: "v3" } }
+    const result = prunePhantomVoices(settings)
+    expect(result.removedVoices).toEqual([])
+    expect(result.settings).toBe(settings)
+  })
+
+  it("keeps the project's default voice even when it looks like a phantom", () => {
+    const settings: ProjectTtsSettings = {
+      voices: [{ id: "v1", name: "1", color: "#0e7490" }, { id: "v2", name: "2", color: "#0d9488" }],
+      defaultVoiceId: "v1",
+      castAssignments: { c1: "v1", c2: "v2" },
+    }
+    const result = prunePhantomVoices(settings)
+    expect(result.settings.voices?.map((v) => v.id)).toEqual(["v1"])
+    expect(result.settings.castAssignments).toEqual({ c1: "v1" })
+  })
+
+  it("is a no-op for settings with no voices", () => {
+    expect(prunePhantomVoices(undefined)).toEqual({ settings: {}, removedVoices: [], removedAssignments: 0 })
   })
 })

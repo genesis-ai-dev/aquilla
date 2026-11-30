@@ -193,13 +193,12 @@ describe("the volume line (AQU-2668, board 75)", () => {
 
   it("fix: the level beside the pointer reads the line as it is now, not as it was when the pointer last moved", () => {
     const ed = fakeEditor(DIP)
-    const { container, rerender } = render(<StationLevels ed={ed} lane={null} hover />)
+    const { rerender } = render(<StationLevels ed={ed} lane={null} hover />)
     const band = screen.getByTestId("station-volume-line")
     fireEvent.pointerMove(band, { clientX: 0, clientY: 0 })
     expect(screen.getByTestId("station-level-box").textContent).toBe("0.0 dB")
     rerender(<StationLevels ed={fakeEditor([{ atMs: 0, db: -20 }])} lane={null} hover />)
     expect(screen.getByTestId("station-level-box").textContent).toBe("−20.0 dB")
-    expect(container).toBeTruthy()
   })
 
   it("fix: while edits wait unsaved, one short line says the points come back after saving", () => {

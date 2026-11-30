@@ -210,6 +210,10 @@ export function isMixed(el: HTMLMediaElement | null | undefined): boolean {
   return Boolean(el && routes.has(el))
 }
 
+/** How long after a step's moment its new level is set, so the ramp into the
+ *  step and the step are two events, never one replacing the other. */
+const STEP_SEC = 1 / 48_000
+
 /** Can this param take the line, on this device? (The weak-hardware rule.) */
 function canScheduleLine(p: AudioParam): boolean {
   return typeof p.exponentialRampToValueAtTime === "function" && !isLowMemoryActive()
@@ -281,10 +285,27 @@ function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, line: r
     const floor = amp(SILENCE_FLOOR_DB)
     let silent = here === -Infinity
     let lastAt = now
+    let prevSec: number | null = null
     for (const pt of line) {
       const sec = pt.atMs / 1000
       if (sec <= pos) continue
       const at = now + (sec - pos) / rate
+      // Review (Nov 30): two points at one moment — where a joined copy's part
+      // ends and the next begins (`partsLine`) — are a STEP. A second ramp to
+      // the same time would replace the first, gliding the whole part toward
+      // the next one's level; the step is set just after the first ramp lands.
+      if (prevSec != null && sec === prevSec) {
+        if (pt.db == null) {
+          p.setValueAtTime(0, at)
+          silent = true
+        } else {
+          p.setValueAtTime(amp(pt.db), at + STEP_SEC)
+          silent = false
+        }
+        lastAt = at
+        continue
+      }
+      prevSec = sec
       if (pt.db == null) {
         if (!silent) {
           p.exponentialRampToValueAtTime(floor, at)

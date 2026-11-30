@@ -1,7 +1,7 @@
 // AQU-2327 slice 8: the one mixer's level arithmetic, and that nothing is
 // routed where there is no AudioContext (every element keeps its volume).
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume } from "./mixer"
+import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, partsLine, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
 import { setLowMemoryMode } from "@/lib/perf/low-memory"
@@ -304,6 +304,29 @@ describe("a take's volume line on playback", () => {
       [10.5, Math.round(amp(-10) * 1e6) / 1e6],
       [11.5, 1],
     ])
+  })
+
+  // Review (Nov 30): a joined copy's parts meet at one moment. The second
+  // point there is a STEP (set just after), never a second ramp to the same
+  // time, which a browser would let replace the first.
+  it("plays a joined copy's parts back to back, stepping where the next begins", () => {
+    const parts = [
+      { gainDb: -6, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 1 },
+      { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 1, endSec: 2, line: [{ atMs: 1000, db: 6 }, { atMs: 2000, db: 0 }] },
+    ]
+    expect(partsLine(parts)).toEqual([{ atMs: 0, db: -6 }, { atMs: 1000, db: -6 }, { atMs: 1000, db: 6 }, { atMs: 2000, db: 0 }])
+    const { calls } = stubContext()
+    const { el } = element(0, false)
+    expect(mixElement(el, "recording", parts)).toBe(true)
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node && (c.op === "exp" || c.op === "set"))
+    const atStep = mine.filter((c) => Math.abs(c.t! - 11) < 0.001)
+    expect(atStep.map((c) => [c.op, Math.round(c.v! * 1e6) / 1e6])).toEqual([
+      ["exp", Math.round(amp(-6) * 1e6) / 1e6],
+      ["set", Math.round(amp(6) * 1e6) / 1e6],
+    ])
+    expect(atStep[1].t!).toBeGreaterThan(atStep[0].t!)
+    expect(mine.filter((c) => c.op === "exp" && Math.abs(c.t! - 11) < 0.001)).toHaveLength(1)
   })
 
   it("holds at the line's level on pause, and picks the line up again from there on resume", () => {

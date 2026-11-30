@@ -39,6 +39,8 @@ export interface UseDubLinkedTextArgs {
 export interface UseDubLinkedTextResult {
   links: CueLinkIndex
   linksLoaded: boolean
+  /** The pairings could not be read (offline, or refused). */
+  linksError: boolean
   subtitles: ReadonlyMap<string, PullSubtitleLine>
   status: DubLinkedStatus
   reload(): Promise<ReadonlyMap<string, PullSubtitleLine> | null>
@@ -55,7 +57,7 @@ export function useDubLinkedText({
   getToken,
 }: UseDubLinkedTextArgs): UseDubLinkedTextResult {
   const active = enabled && Boolean(projectId && dubFileId && subtitlesFileId)
-  const { index: links, hasLoaded: linksLoaded } = useFileCellLinks({
+  const { index: links, hasLoaded: linksLoaded, error: linksReadError } = useFileCellLinks({
     projectId,
     fileId: active ? dubFileId : null,
   })
@@ -104,5 +106,5 @@ export function useDubLinkedText({
     void read()
   }, [read])
 
-  return { links, linksLoaded, subtitles, status, reload: read }
+  return { links, linksLoaded, linksError: Boolean(linksReadError), subtitles, status, reload: read }
 }

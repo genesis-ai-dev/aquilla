@@ -1,4 +1,5 @@
 import { buildFileLinks } from "@/lib/dub/dub-link"
+import { isAudioCueFile } from "@/lib/parsers/types"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeSignal } from "@/hooks/useStableCallback"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -650,7 +651,9 @@ export function ExpandableFileList({
                             active={file.id === activeFileId}
                             expanded={isExpanded}
                             expandable={canExpand}
-                            progress={fileProgress.get(file.id)}
+                            // COMEANDSEE slice 1: a Dub's own progress is per-file
+                            // counting, which comes with Delivers per file (slice 2).
+                            progress={isAudioCueFile(file) ? undefined : fileProgress.get(file.id)}
                             unassigned={dimUnassigned && !assigned.has(file.id)}
                             linkDirection={fileLinks.get(file.id)?.direction}
                             linkOtherName={fileLinks.get(file.id)?.otherName}

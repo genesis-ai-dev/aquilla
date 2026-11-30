@@ -6365,7 +6365,7 @@ export function ProjectWorkspace() {
    * Dub as it was.
    */
   const fillDubFromSubtitles = useCallback(
-    async (overrides?: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>) => {
+    async (overrides?: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>, step?: CastStepBuilder) => {
       const dubFileId = audioCueSibling?.id
       if (!project?.id || !dubFileId || !audioCues?.length || !cueLinksLoaded) return
       try {
@@ -6379,7 +6379,11 @@ export function ProjectWorkspace() {
             : view)
         }
         const changes = planInheritedCharacters({ dubLines: audioCues, textForCue: cueLinks.textForCue, subtitles })
+        const cueById = new Map(audioCues.map((c) => [c.id, c]))
         for (const change of changes) {
+          // Part of the sheet import's own Undo step, when there is one.
+          const cue = cueById.get(change.cellId)
+          if (step && cue) step.cell(dubFileId, cue, { castName: change.castName, ...(change.cameraState ? { cameraState: change.cameraState } : {}) })
           await emitCastAssign({
             projectId: project.id,
             fileId: dubFileId,
@@ -6476,7 +6480,7 @@ export function ProjectWorkspace() {
       // COMEANDSEE slice 1 (Q106): the Dub takes these characters where its
       // own lines have none (the camera, above all: the cue file carries
       // none). Same fill as the cue import's, with this sheet's answers.
-      await fillDubFromSubtitles(new Map(plan.assignments.map((a) => [a.cellId, a])))
+      await fillDubFromSubtitles(new Map(plan.assignments.map((a) => [a.cellId, a])), step)
 
       characterWriteBusy.current = false
       setCharacterWrite(null)
@@ -7573,10 +7577,16 @@ export function ProjectWorkspace() {
   // BIA forecasting — ghost-text next words and "words that fit here" — from
   // the project's own target text, in a Web Worker (see useForecastCorpus).
   const ghostTextEnabled = useGhostTextEnabled()
+  const forecastFiles = useMemo(
+    () => (projectFiles.some(isAudioCueFile) ? projectFiles.filter((f) => !isAudioCueFile(f)) : projectFiles),
+    [projectFiles],
+  )
   const forecastClient = useForecastCorpus({
     enabled: true,
     projectId: project?.id,
-    files: projectFiles,
+    // COMEANDSEE slice 1: the Dub's English cue words are not this project's
+    // text, so they stay out of the prediction corpus as before.
+    files: forecastFiles,
     activeFileId,
     activeCells: corpusSource,
     getToken: getTokenForFile,
@@ -12132,7 +12142,7 @@ export function ProjectWorkspace() {
     enabled: editorFirstPaint,
     getToken: getTokenForFile,
   })
-  const dubPullReady = activeDubSubtitles !== null && dubLinked.status === "ready" && dubLinked.linksLoaded
+  const dubPullReady = activeDubSubtitles !== null && dubLinked.status === "ready" && dubLinked.linksLoaded && !dubLinked.linksError
   // Set below, where the lane's write gate is worked out; the pull reads it at
   // the moment it runs (the row checks its own `editable` before offering).
   const dubWriteFrozenRef = useRef(true)
@@ -12196,18 +12206,31 @@ export function ProjectWorkspace() {
           fileId: activeFileId,
         })),
       )
+      let sent = true
       try {
-        await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+        // Settle this pull's own events (the AI-draft batch path does the same).
+        await flushOutboxUntilSettled(eventIds, { getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        // Queued, not lost: the outbox retries when the connection is back.
+        // Queued, not lost: the outbox retries when the connection is back,
+        // and the tab-wide refusal listener restores any line it refuses.
+        sent = false
         console.warn("[dub] pull saved locally; sending later", e)
       }
       await refreshOutboxPending()
-      eventIds.forEach((eventId, i) => confirmCommitted(prepared[i].cell.id, eventId))
+      if (sent) {
+        // AQU-2654: one confirmation for the batch, never a read per line.
+        const unconfirmed = confirmCommittedBatch(
+          flushAppliedTracker,
+          prepared.map((p, i) => ({ cellId: p.cell.id, eventId: eventIds[i], saved: true })),
+        )
+        if (unconfirmed.refetchCell) revalidateCells()
+        if (unconfirmed.refetchStats) revalidateAuditStats()
+        prepared.forEach((p, i) => liveBtNotifyRef.current(p.cell.id, eventIds[i]))
+      }
       return prepared.length
     },
     [project?.id, activeFileId, getActiveCell, resolveTargetCommitParentId, applyOptimisticTargetEdits, currentUsername, activeLane,
-      rememberPendingTargetCommit, revalidateCells, getTokenForProjectFile, refreshOutboxPending, confirmCommitted, toast, t],
+      rememberPendingTargetCommit, revalidateCells, revalidateAuditStats, flushAppliedTracker, getTokenForProjectFile, refreshOutboxPending, toast, t],
   )
   const reportDubPull = useCallback((count: number) => {
     if (count > 0 && activeDubSubtitles) {
@@ -12232,14 +12255,17 @@ export function ProjectWorkspace() {
   }, [activeDubSubtitles, dubPullReady, dubLinked.links, dubLinked.subtitles, pullDubLines])
   // Board 80 D: the whole file, from the file ⋯ menu, through its window.
   const [dubPullWindow, setDubPullWindow] = useState<{ plan: PullPlan | null; status: "loading" | "ready" | "error"; busy: boolean } | null>(null)
+  const reloadDubSubtitles = dubLinked.reload
+  const dubLinksUsable = dubLinked.linksLoaded && !dubLinked.linksError
   const openDubPullWindow = useCallback(async () => {
     setDubPullWindow({ plan: null, status: "loading", busy: false })
-    // A fresh read, so the counts are never older than the window.
-    const fresh = await dubLinked.reload()
-    setDubPullWindow((cur) => cur && (fresh
+    // A fresh read, so the counts are never older than the window. Without
+    // the pairings there is nothing honest to count, so that is an error too.
+    const fresh = await reloadDubSubtitles()
+    setDubPullWindow((cur) => cur && (fresh && dubLinksUsable
       ? { ...cur, plan: planDubPull(null, fresh), status: "ready" }
       : { ...cur, status: "error" }))
-  }, [dubLinked, planDubPull])
+  }, [reloadDubSubtitles, dubLinksUsable, planDubPull])
   const confirmDubPullWindow = useCallback(async () => {
     const plan = dubPullWindow?.plan
     if (!plan) return
@@ -12892,13 +12918,22 @@ export function ProjectWorkspace() {
     // function's server ids are what reconcile the optimistic rows away, and
     // thinning them there would strand any row it dropped. (`role` arrives
     // nullable off the server read, hence the coalesce.)
-    const isDocument = (f: FileSummary) => !isHiddenTimelineFile({ role: f.role ?? undefined })
+    //
+    // COMEANDSEE slice 1 (review): a Dub is an ordinary file now, so one a
+    // person deleted must stay restorable. Only a cue file a NEWER live one
+    // replaced (the leftover of a replace) stays out of the list.
+    const liveDubAnchors = new Set(
+      (hydratedProject?.files ?? []).filter((f) => isAudioCueFile(f) && f.anchorFileId).map((f) => f.anchorFileId),
+    )
+    const isDocument = (f: FileSummary) => isAudioCueFile({ role: f.role ?? undefined })
+      ? !(f.anchorFileId && liveDubAnchors.has(f.anchorFileId))
+      : !isHiddenTimelineFile({ role: f.role ?? undefined })
     for (const f of deletedFiles) if (isDocument(f)) byId.set(f.fileId, f)
     for (const f of optimisticTrash) {
       if (isDocument(f) && !byId.has(f.fileId)) byId.set(f.fileId, f)
     }
     return Array.from(byId.values())
-  }, [deletedFiles, optimisticTrash])
+  }, [deletedFiles, optimisticTrash, hydratedProject?.files])
 
   const applyRenames = useCallback(async (
     renames: Array<{ fileId: string; name: string }>,
@@ -20168,7 +20203,7 @@ export function ProjectWorkspace() {
         id: "dub-pull-linked",
         label: t("editor.dub.pullIntoEmpty"),
         icon: ArrowDownToLine,
-        disabled: laneWriteFrozen || !canPerform("target.cell.commit", project?.syncRole?.level ?? null),
+        disabled: laneWriteFrozen || cellsLoading || !dubPullReady || !canPerform("target.cell.commit", project?.syncRole?.level ?? null),
         onClick: () => { void openDubPullWindow() },
       })
     }
@@ -20319,6 +20354,8 @@ export function ProjectWorkspace() {
     // COMEANDSEE slice 1: the Dub's "Pull linked text into empty lines…".
     activeDubSubtitles,
     openDubPullWindow,
+    dubPullReady,
+    cellsLoading,
     laneWriteFrozen,
     project?.syncRole?.level,
     activeFile,
@@ -23199,7 +23236,9 @@ export function ProjectWorkspace() {
           // AQU-2211: the round-trip exports write into the original upload; a
           // file migrated from Codex has none, so the dialog hides them for it.
           activeFileHasOriginalSource={activeFile ? originalSourceIds.has(activeFile.id) : undefined}
-          projectFiles={project.files.map((f) => ({ id: f.id, name: f.name, type: f.type }))}
+          // COMEANDSEE slice 1: a project export stays as it was (the Dub is
+          // left out) until each file delivers on its own (slice 2, board 83).
+          projectFiles={project.files.filter((f) => !isAudioCueFile(f)).map((f) => ({ id: f.id, name: f.name, type: f.type }))}
           sourceLanguage={activeSourceLanguage}
           targetLanguage={activeLaneTargetLanguage}
           targetLang={activeLane}

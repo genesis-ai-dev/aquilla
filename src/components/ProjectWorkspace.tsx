@@ -312,7 +312,7 @@ import { clearedToastText, ranToastText } from "@/lib/audio/even-out-toasts"
 import { flushEvenOutWrites } from "@/lib/audio/even-out-flush"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { takeStory } from "@/lib/audio/take-story"
-import { injectOptimisticAudioTrim,
+import { injectOptimisticAudioTrim, type AttachmentEditField,
   injectOptimisticAudioPlace, injectOptimisticAudioAttachment, injectOptimisticAudioRemove, injectOptimisticAudioDeselect,
   notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { attachmentOutFrom, canCutAt, levelsAfterCut, newPieceAudioId, pieceLabels } from "@/lib/audio/cut-take"
@@ -4686,11 +4686,12 @@ export function ProjectWorkspace() {
       // new window (AQU-1767): a hand-listed copy dropped `pieceOf`, `label`
       // and the placement, and a cut piece vanished from the timeline while
       // its trim saved. Votes ride along too (AQU-490: trim keeps them).
+      // AQU-2540: it paints the new window only, over the live take.
       injectOptimisticAudioTrim(takeFileId, cellId, {
         ...attachmentOutFrom(audioId, att, slot),
         trimStartMs: held.trimStartMs ?? null,
         trimEndMs: held.trimEndMs ?? null,
-      }, trimP)
+      }, trimP, ["trimStartMs", "trimEndMs"])
       await trimP
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(takeFileId)
@@ -4748,7 +4749,7 @@ export function ProjectWorkspace() {
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
-      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...level }, p)
+      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...level }, p, ["gainDb", "fadeInMs", "fadeOutMs"])
       await p
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(owner.fileId)
@@ -4788,7 +4789,7 @@ export function ProjectWorkspace() {
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
-      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), evenTargetLufs: targetLufs }, p)
+      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), evenTargetLufs: targetLufs }, p, ["evenTargetLufs"])
       const eventId = await p
       if (opts?.flush === false) return { fileId: owner.fileId, eventId }
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
@@ -4831,7 +4832,7 @@ export function ProjectWorkspace() {
           ...(activeLane ? { targetLang: activeLane } : {}),
           author: currentUsername,
         })
-        injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...reading }, p)
+        injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...reading }, p, Object.keys(reading) as AttachmentEditField[])
         await p
       },
     })
@@ -5143,7 +5144,12 @@ export function ProjectWorkspace() {
         validatorCount: firstVoters.length,
         validators: firstVoters,
         ...(labels.firstLabel ? { label: labels.firstLabel } : {}),
-      }, cutP)
+      }, cutP, [
+        // AQU-2540: what the cut changes on the first piece, and only that.
+        "trimEndMs", "validatorCount", "validators",
+        ...(Object.keys(levels.first) as AttachmentEditField[]),
+        ...(labels.firstLabel ? (["label"] as const) : []),
+      ])
       injectOptimisticAudioAttachment(takeFileId, cellId, {
         ...shared,
         ...levels.second,
@@ -5204,7 +5210,12 @@ export function ProjectWorkspace() {
         validatorCount: wholeVoters.length,
         validators: wholeVoters,
         ...(c.renamed ? { label: c.before.label } : {}),
-      }, batchP)
+      }, batchP, [
+        // AQU-2540: what the join changes, and only that.
+        "trimStartMs", "trimEndMs", "validatorCount", "validators",
+        ...(Object.keys(c.before.level ?? {}) as AttachmentEditField[]),
+        ...(c.renamed ? (["label"] as const) : []),
+      ])
       await batchP
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(fileId)

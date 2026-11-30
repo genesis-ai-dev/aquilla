@@ -108,6 +108,12 @@ export type OptimisticShadow = ShadowCore &
          *  older select superseded by a later one keeps its attachment visible
          *  but must never resurrect its selection once the newer one lands. */
         claimsSelection: boolean
+        /** AQU-2540: an EDIT of a take the read already holds (a trim, a move,
+         *  a volume change, a cut): the fields it changed. Readers paint only
+         *  these over the live take, so a newer change to its other fields (a
+         *  colleague's rename, your own volume change) shows while it saves.
+         *  Absent: the whole take (a new take, a re-attach). */
+        fields?: readonly AttachmentEditField[]
       }
     | { kind: "remove"; audioId: string; slot: AudioSlot }
     /** The slot is left with nothing selected (2026-09-28). The takes stay;
@@ -143,6 +149,16 @@ export interface AudioWordTiming {
   end: number
   t0: number
   t1: number
+}
+
+/** AQU-2540: a field of a take an edit can change. */
+export type AttachmentEditField = Exclude<keyof AudioAttachmentOut, "audioId" | "slot" | "pendingSync" | "syncFailed">
+
+/** The edit's fields of `att`, and only those. */
+export function pickEditFields(att: AudioAttachmentOut, fields: readonly AttachmentEditField[]): Partial<AudioAttachmentOut> {
+  const out: Partial<AudioAttachmentOut> = {}
+  for (const f of fields) (out as Record<string, unknown>)[f] = att[f]
+  return out
 }
 
 /** How long an overlay outlives its event's departure from the outbox. */
@@ -361,7 +377,13 @@ export function injectOptimisticAudioTrim(
   cellId: string,
   base: AudioAttachmentOut,
   eventId?: string | Promise<string>,
+  /** AQU-2540: the fields this edit changes; see {@link injectOptimisticAudioEdit}. */
+  fields?: readonly AttachmentEditField[],
 ): void {
+  if (fields) {
+    injectOptimisticAudioEdit(fileId, cellId, base, fields, eventId)
+    return
+  }
   const attachment = withoutViewFlags(base)
   const byCell = cellMap(fileId)
   const list = byCell.get(cellId) ?? []
@@ -426,27 +448,59 @@ export function injectOptimisticAudioPlace(
   base: AudioAttachmentOut,
   eventId?: string | Promise<string>,
 ): void {
+  // AQU-2540: a move changes the take's two places and nothing else.
+  injectOptimisticAudioEdit(fileId, cellId, base, PLACE_FIELDS, eventId)
+}
+
+/** AQU-2540: the fields a move changes (AQU-2267: both places). */
+const PLACE_FIELDS: readonly AttachmentEditField[] = ["targetOffsetMs", "recordingsOffsetMs"]
+
+/**
+ * AQU-2540: ONE RULE for every edit of a take the read already holds — a
+ * trim, a move, a volume change, an even-out, a cut. What is drawn while the
+ * edit saves holds only what that edit changed, over the live take: the
+ * overlay is the edit's `fields` of `base`. Before, it was the whole take as
+ * it read when the edit was made, and for up to the grace after the save it
+ * hid every newer change to the take's other fields (a colleague's rename,
+ * move or volume change; your own volume change, which Undo then read as
+ * changed by someone else; a cut's new name and approvals).
+ *
+ * Edits of the same take while one is still saving go into ONE overlay, its
+ * fields the union, the newest value of each winning: two overlays of the
+ * same take, each a whole take, were what made a second quick trim snap back
+ * to the first.
+ *
+ * A pending delete outranks an edit. A live whole-take overlay (a take this
+ * device has just made) takes the edit's fields and stays whole.
+ */
+export function injectOptimisticAudioEdit(
+  fileId: string,
+  cellId: string,
+  base: AudioAttachmentOut,
+  fields: readonly AttachmentEditField[],
+  eventId?: string | Promise<string>,
+): void {
   const attachment = withoutViewFlags(base)
   const byCell = cellMap(fileId)
   const list = byCell.get(cellId) ?? []
-
-  // A pending delete outranks a placement, exactly as it outranks a trim:
-  // moving a take the user just removed is no reason to paint it back.
   if (list.some((s) => s.kind === "remove" && s.audioId === attachment.audioId)) return
-
+  const patch = pickEditFields(attachment, fields)
   const live = list.find((s) => s.kind === "attach" && s.att.audioId === attachment.audioId)
   if (live && live.kind === "attach") {
-    // AQU-2267: both places — a move states the take's place in each timing.
-    live.att = {
-      ...live.att,
-      targetOffsetMs: attachment.targetOffsetMs,
-      recordingsOffsetMs: attachment.recordingsOffsetMs,
+    live.att = { ...live.att, ...patch }
+    if (live.fields) live.fields = [...new Set([...live.fields, ...fields])]
+    // Follow the newest edit's event (the outbox sends in order): bound to
+    // the first one, the overlay ended the grace after it left, while this
+    // edit was still waiting (review).
+    if (eventId) {
+      live.eventId = null
+      live.phase = "binding"
+      live.graceStartedAt = Date.now()
     }
     attachEventBinding(fileId, live, eventId)
     broadcast(fileId, cellId, live)
     return
   }
-
   const shadow: OptimisticShadow = {
     key: nextShadowKey++,
     eventId: null,
@@ -455,6 +509,7 @@ export function injectOptimisticAudioPlace(
     kind: "attach",
     att: attachment,
     claimsSelection: false,
+    fields: [...fields],
   }
   byCell.set(cellId, [...list, shadow])
   attachEventBinding(fileId, shadow, eventId)

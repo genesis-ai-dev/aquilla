@@ -54,6 +54,12 @@ export function readingIsStale(att: CodexCellAttachment): boolean {
   return (att.loudnessFromMs ?? 0) !== (att.trimStartMs ?? 0) || (att.loudnessToMs ?? null) !== (att.trimEndMs ?? null)
 }
 
+export interface MeasureOptions {
+  /** No later take of this run shares the recording: the decode can be
+   *  metered in place (no copy) and let go. */
+  last?: boolean
+}
+
 /** What the actions need from the workspace. */
 export interface EvenOutHost {
   /** The take as it reads now (null when gone or deleted). */
@@ -68,7 +74,17 @@ export interface EvenOutHost {
    *  refuses the action up front, before anything is downloaded. */
   allowed?: boolean
   /** Measure a take that has no reading (see makeTakeMeasurer); null = couldn't. */
-  measure(cellId: string, audioId: string, att: CodexCellAttachment, signal?: AbortSignal): Promise<LoudnessFields | null>
+  measure(cellId: string, audioId: string, att: CodexCellAttachment, signal?: AbortSignal, opts?: MeasureOptions): Promise<LoudnessFields | null>
+  /** The run is over: let go of what measuring held (the decoded recording,
+   *  the recordings that failed this run). */
+  release?(): void
+  /** Review M2: a FRESH measurer for each run (its own held decode, results
+   *  and failures), let go when the run ends. When given, `measure` and
+   *  `release` are not used. Two runs never share one: one run's decode,
+   *  handed to the worker, would be gone under the other. */
+  newMeasurer?(): TakeMeasurer
+  /** Review M2: one Even out (or Clear) at a time; a second waits its turn. */
+  queue?: EvenOutQueue
   /** The file the takes are in, for the history step ("open … to undo this"). */
   fileId?: string | null
   fileName?: string | null
@@ -81,6 +97,12 @@ export interface EvenOutOptions {
   signal?: AbortSignal
   /** Measuring progress: takes looked at so far, of how many need measuring. */
   onProgress?: (done: number, total: number) => void
+  /** A run over a file or tracks (the window, or the q89 switch): its steps
+   *  are ⌘Z's to take back, not the Station's own Undo (board 73C). */
+  markAsRun?: boolean
+  /** Called at once when another Even out is still running and this one
+   *  waits for it (the window says so). */
+  onWaiting?: () => void
 }
 
 export interface EvenOutResult {
@@ -102,6 +124,13 @@ export interface EvenOutResult {
   failed: number
   /** The person may not even takes out here: nothing was done. */
   notAllowed?: true
+  /** The run's undo step (a toast's Undo takes it back); null when nothing changed. */
+  stepId?: string | null
+  /** Takes this run changed (written): the History step's count, and the
+   *  toast's. `evened` also counts takes that already were at the target. */
+  changed?: number
+  /** Of `held`, the ones this run changed. */
+  heldChanged?: number
 }
 
 export interface ClearResult {
@@ -109,6 +138,8 @@ export interface ClearResult {
   gone: number
   failed: number
   notAllowed?: true
+  /** The clear's undo step; null when nothing changed. */
+  stepId?: string | null
 }
 
 /**
@@ -117,8 +148,8 @@ export interface ClearResult {
  * step is recorded as the writes start (an Undo pressed meanwhile waits for
  * them) and, once they end, holds only the takes that were written.
  */
-async function applyAsOneStep(host: EvenOutHost, labelKey: string, parts: TakeEvenData[]): Promise<number> {
-  if (parts.length === 0) return 0
+async function applyAsOneStep(host: EvenOutHost, labelKey: string, parts: TakeEvenData[]): Promise<{ failed: number; stepId: string | null; landed: Set<string> }> {
+  if (parts.length === 0) return { failed: 0, stepId: null, landed: new Set<string>() }
   const landed = new Set<string>()
   const key = (d: { cellId: string; audioId: string }) => `${d.cellId}\u0000${d.audioId}`
   let stepId: string | null = null
@@ -153,13 +184,51 @@ async function applyAsOneStep(host: EvenOutHost, labelKey: string, parts: TakeEv
     fileId: host.fileId ?? null,
     fileName: host.fileName ?? null,
   }))
-  stepId = recordGroup({ labelKey, fileId: host.fileId ?? null, fileName: host.fileName ?? null }, steps, { pending: writes })
+  // The step is named with its count (board 73: "Even out loudness · 212 takes").
+  stepId = recordGroup({ labelKey, labelParams: { count: parts.length }, fileId: host.fileId ?? null, fileName: host.fileName ?? null }, steps, { pending: writes })
   await writes
-  return parts.length - landed.size
+  return { failed: parts.length - landed.size, stepId: landed.size > 0 ? stepId : null, landed }
 }
 
 /** Even out `takes` to the target, measuring any that have no reading yet. */
+/** Review M2: runs Even out (and Clear) one at a time, in the order asked. */
+export interface EvenOutQueue {
+  run<T>(fn: () => Promise<T>, onWaiting?: () => void): Promise<T>
+  busy(): boolean
+}
+
+export function createEvenOutQueue(): EvenOutQueue {
+  let tail: Promise<unknown> = Promise.resolve()
+  let running = 0
+  return {
+    run<T>(fn: () => Promise<T>, onWaiting?: () => void): Promise<T> {
+      if (running > 0) onWaiting?.()
+      running++
+      const go = async () => {
+        try {
+          return await fn()
+        } finally {
+          running--
+        }
+      }
+      // Idle: start now. Busy: after the run before it, however it ended.
+      const next = running === 1 ? go() : tail.then(go, go)
+      tail = next.catch(() => {})
+      return next
+    },
+    busy: () => running > 0,
+  }
+}
+
 export async function evenOutTakes(host: EvenOutHost, takes: readonly TakeRef[], opts: EvenOutOptions = {}): Promise<EvenOutResult> {
+  if (host.queue) return host.queue.run(() => evenOutTakesNow(host, takes, opts), opts.onWaiting)
+  return evenOutTakesNow(host, takes, opts)
+}
+
+async function evenOutTakesNow(hostIn: EvenOutHost, takes: readonly TakeRef[], opts: EvenOutOptions): Promise<EvenOutResult> {
+  // This run's own measurer, when the host makes them (review M2).
+  const own = hostIn.newMeasurer?.()
+  const host: EvenOutHost = own ? { ...hostIn, measure: own, release: () => own.release() } : hostIn
   const targetLufs = opts.targetLufs ?? DEFAULT_EVEN_TARGET_LUFS
   const result: EvenOutResult = { targetLufs, evened: 0, skipped: 0, unmeasured: 0, silent: 0, gone: 0, held: [], failed: 0 }
   if (host.allowed === false) return { ...result, notAllowed: true }
@@ -170,19 +239,45 @@ export async function evenOutTakes(host: EvenOutHost, takes: readonly TakeRef[],
   })
   // Measure what has no reading, or a reading of another window, one take at
   // a time (one decode in memory).
-  const toMeasure = live.filter((t) => {
-    const att = host.readTake(t.cellId, t.audioId)
-    return att != null && (att.loudnessLufs == null || readingIsStale(att))
-  })
+  // Takes of one recording go together (a stable sort, by recording), so a
+  // shared recording — cut pieces, an import's sections — is downloaded and
+  // decoded once, however its takes sit among the others.
+  const urlOf = (t: TakeRef) => host.readTake(t.cellId, t.audioId)?.url ?? ""
+  const toMeasure = live
+    .filter((t) => {
+      const att = host.readTake(t.cellId, t.audioId)
+      return att != null && (att.loudnessLufs == null || readingIsStale(att))
+    })
+    .map((t, i) => ({ t, i, url: urlOf(t) }))
+    .sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : a.i - b.i))
+    .map((x) => x.t)
+  try {
+    return await evenOutMeasured(host, live, toMeasure, targetLufs, result, opts)
+  } finally {
+    host.release?.()
+  }
+}
+
+async function evenOutMeasured(
+  host: EvenOutHost,
+  live: readonly TakeRef[],
+  toMeasure: readonly TakeRef[],
+  targetLufs: number,
+  result: EvenOutResult,
+  opts: EvenOutOptions,
+): Promise<EvenOutResult> {
   let done = 0
   if (toMeasure.length > 0) opts.onProgress?.(0, toMeasure.length)
   const readings = new Map<string, LoudnessFields>()
-  for (const t of toMeasure) {
+  for (let k = 0; k < toMeasure.length; k++) {
+    const t = toMeasure[k]
     if (opts.signal?.aborted) break
     const att = host.readTake(t.cellId, t.audioId)
     if (att) {
+      const next = toMeasure[k + 1]
+      const last = !next || host.readTake(next.cellId, next.audioId)?.url !== att.url
       try {
-        const r = await host.measure(t.cellId, t.audioId, att, opts.signal)
+        const r = await host.measure(t.cellId, t.audioId, att, opts.signal, { last })
         if (r) readings.set(`${t.cellId}\u0000${t.audioId}`, r)
       } catch {
         // The fallback: an unmeasured take is skipped below.
@@ -213,16 +308,28 @@ export async function evenOutTakes(host: EvenOutHost, takes: readonly TakeRef[],
     const g = evenOutCorrection({ ...att, ...(reading ?? {}), evenTargetLufs: targetLufs })
     if (g.held) result.held.push({ ...t, reason: g.held, shortDb: Math.round((g.wantedDb - g.correctionDb) * 10) / 10 })
     result.evened++
-    if (before !== targetLufs) parts.push({ ...t, before, after: targetLufs })
+    if (before !== targetLufs) parts.push({ ...t, before, after: targetLufs, ...(opts.markAsRun ? { run: true as const } : {}) })
   }
-  result.failed = await applyAsOneStep(host, "editor.history.stepEvenOut", parts)
+  const written = await applyAsOneStep(host, "editor.history.stepEvenOut", parts)
+  result.failed = written.failed
+  result.stepId = written.stepId
+  // Evidence 73A/B: what the toast counts — the takes this run changed (the
+  // History step's count), and the held ones among them.
+  const k = (t: TakeRef) => `${t.cellId}\u0000${t.audioId}`
+  result.changed = written.landed.size
+  result.heldChanged = result.held.filter((h) => written.landed.has(k(h))).length
   result.evened -= result.failed
   result.skipped = result.unmeasured + result.silent + result.gone
   return result
 }
 
 /** Take evening out off `takes`: each plays at its own volume again. */
-export async function clearEvenOut(host: EvenOutHost, takes: readonly TakeRef[]): Promise<ClearResult> {
+export async function clearEvenOut(host: EvenOutHost, takes: readonly TakeRef[], opts: { onWaiting?: () => void } = {}): Promise<ClearResult> {
+  if (host.queue) return host.queue.run(() => clearEvenOutNow(host, takes), opts.onWaiting)
+  return clearEvenOutNow(host, takes)
+}
+
+async function clearEvenOutNow(host: EvenOutHost, takes: readonly TakeRef[]): Promise<ClearResult> {
   if (host.allowed === false) return { cleared: 0, gone: 0, failed: 0, notAllowed: true }
   let gone = 0
   const parts: TakeEvenData[] = []
@@ -236,8 +343,8 @@ export async function clearEvenOut(host: EvenOutHost, takes: readonly TakeRef[])
     if (before == null) continue
     parts.push({ ...t, before, after: null })
   }
-  const failed = await applyAsOneStep(host, "editor.history.stepClearEvenOut", parts)
-  return { cleared: parts.length - failed, gone, failed }
+  const { failed, stepId } = await applyAsOneStep(host, "editor.history.stepClearEvenOut", parts)
+  return { cleared: parts.length - failed, gone, failed, stepId }
 }
 
 /**
@@ -256,6 +363,88 @@ export function takesToEvenOut(cells: readonly CellData[], opts: { slots?: reado
       if (slots && !slots.has(a.slot ?? "recording")) continue
       out.push({ cellId: c.id, audioId })
     }
+  }
+  return out
+}
+
+/** Each live take in `cells` (on `slots`, or all), with its attachment. */
+function* liveTakes(cells: readonly CellData[], slots: readonly string[] | undefined): Generator<[TakeRef, CodexCellAttachment]> {
+  const only = slots ? new Set(slots) : null
+  for (const c of cells) {
+    for (const [audioId, a] of Object.entries(c.attachments ?? {})) {
+      if (!a || a.isDeleted || a.role === "source") continue
+      if (a.type && !a.type.startsWith("audio")) continue
+      if (only && !only.has(a.slot ?? "recording")) continue
+      yield [{ cellId: c.id, audioId }, a]
+    }
+  }
+}
+
+/**
+ * A track's ≈ (board 74): "none" while the track has no takes or any take on
+ * it isn't evened out; "full" when every one is; "part" when every one is and
+ * at least one couldn't go all the way (take-gain's `held`, drawn amber).
+ */
+export function evenStateOf(cells: readonly CellData[], slots: readonly string[]): "none" | "full" | "part" {
+  let any = false
+  let held = false
+  for (const [, a] of liveTakes(cells, slots)) {
+    if (a.evenTargetLufs == null) return "none"
+    any = true
+    if (!held && evenOutCorrection(a).held) held = true
+  }
+  return !any ? "none" : held ? "part" : "full"
+}
+
+/** The evened takes a Clear over these tracks (or the file) would take back. */
+export function evenedTakesIn(cells: readonly CellData[], opts: { slots?: readonly string[] } = {}): TakeRef[] {
+  const out: TakeRef[] = []
+  for (const [ref, a] of liveTakes(cells, opts.slots)) if (a.evenTargetLufs != null) out.push(ref)
+  return out
+}
+
+/**
+ * QUESTION 89 (settled Nov 19: ON): an evened track stays even. New, cut and
+ * trimmed takes on an evened track are evened out quietly in the background,
+ * measured the same way (worker or yielding page meter), one undo step per
+ * batch; each shows ≈ and can be cleared in the Station. Read in one place —
+ * ProjectWorkspace hands it to the auto-even queue (auto-even-queue.ts), which
+ * starts only from this tab's own actions on a take (review M1).
+ *
+ * Fallback: a take that can't be measured plays at its own volume, as any
+ * unmeasured take does.
+ */
+export const AUTO_EVEN_CHANGED_TAKES = true
+
+/**
+ * Of the takes THIS TAB just made or changed (review M1: never every take
+ * that merely looks un-evened), the ones auto-even evens. The rule needs no
+ * new state (re-check, Sam):
+ * - a NEW take (`kind: "new"`: recorded, attached, a version, Remove noise)
+ *   with no target, on a track (slot) where some take is evened out;
+ * - a CUT or TRIMMED take (`kind: "changed"`) only if it already HAD a
+ *   target and its reading is now of another window. A cleared take has no
+ *   target, so a later trim or cut leaves it cleared.
+ * A new take that inherited its target (a version) is measured when it is
+ * made, so it is left alone. None when `enabled` is off.
+ */
+export function autoEvenCandidates(
+  cells: readonly CellData[],
+  refs: ReadonlyArray<TakeRef & { kind: "new" | "changed" }>,
+  enabled: boolean,
+): TakeRef[] {
+  if (!enabled || refs.length === 0) return []
+  const evenedSlots = new Set<string>()
+  for (const [, a] of liveTakes(cells, undefined)) if (a.evenTargetLufs != null) evenedSlots.add(a.slot ?? "recording")
+  const kindOf = new Map(refs.map((r) => [`${r.cellId}\u0000${r.audioId}`, r.kind] as const))
+  const out: TakeRef[] = []
+  for (const [ref, a] of liveTakes(cells, undefined)) {
+    const kind = kindOf.get(`${ref.cellId}\u0000${ref.audioId}`)
+    if (!kind) continue
+    const wanted = kind === "new"
+      ? a.evenTargetLufs == null && evenedSlots.has(a.slot ?? "recording")
+      : a.evenTargetLufs != null && readingIsStale(a)
+    if (wanted) out.push(ref)
   }
   return out
 }
@@ -286,10 +475,11 @@ export interface TakeMeasurerDeps {
    */
   decodeWindow?(bytes: Uint8Array, startSec: number, endSec: number): Promise<Float32Array | null>
   /** Store the reading (emitCellAudioMeasure + an optimistic overlay). */
-  emit(cellId: string, audioId: string, reading: LoudnessFields, durationMs: number): Promise<void>
+  /** `durationMs`: the take's length when known (its own, else the decode's), null when not. */
+  emit(cellId: string, audioId: string, reading: LoudnessFields, durationMs: number | null): Promise<void>
   /** The meter. Default: off the page in the loudness worker, else on the
    *  page in yielding chunks (loudness-client.ts). It may take the samples. */
-  meter?: (pcm: Float32Array, rate: number) => Promise<LoudnessReading>
+  meter?: (pcm: Float32Array, rate: number, signal?: AbortSignal) => Promise<LoudnessReading>
   pcmBudgetBytes?: number
   timeoutMs?: number
 }
@@ -312,13 +502,18 @@ interface HeldRecording {
  * long for the budget, a long recording that can't be decoded in parts — is
  * a null, never a throw: the take is then skipped and plays at its own volume.
  */
-export function makeTakeMeasurer(deps: TakeMeasurerDeps): EvenOutHost["measure"] {
+export type TakeMeasurer = EvenOutHost["measure"] & { release(): void }
+
+export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
   const budget = deps.pcmBudgetBytes ?? MEASURE_PCM_BUDGET_BYTES
   const timeoutMs = deps.timeoutMs ?? MEASURE_TIMEOUT_MS
-  const meter = deps.meter ?? ((pcm: Float32Array, rate: number) => loudnessClient().measure([pcm], rate))
+  const meter = deps.meter ?? ((pcm: Float32Array, rate: number, signal?: AbortSignal) => loudnessClient().measure([pcm], rate, signal))
   // One recording at a time (one decode in memory).
   let held: HeldRecording | null = null
-  const results = new Map<string, LoudnessFields>()
+  const results = new Map<string, { reading: LoudnessFields; durationMs: number | null }>()
+  // Recordings whose download failed or ran out of time this run: their
+  // other takes are skipped at once instead of downloading again.
+  const failed = new Set<string>()
 
   const windowOf = (att: CodexCellAttachment): { startSec: number; endSec: number | null } => ({
     startSec: Math.max(0, (att.trimStartMs ?? 0) / 1000),
@@ -328,7 +523,13 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): EvenOutHost["measure"]
   const recordingFor = async (att: CodexCellAttachment, where: TakeRef, signal: AbortSignal): Promise<HeldRecording | null> => {
     if (held?.url === att.url) return held
     held = null
-    const bytes = await deps.fetchBytes(att, where, signal)
+    let bytes: Uint8Array
+    try {
+      bytes = await deps.fetchBytes(att, where, signal)
+    } catch (e) {
+      failed.add(att.url)
+      throw e
+    }
     if (signal.aborted) return null
     const decodedBytes = att.durationMs != null ? (att.durationMs / 1000) * PCM_BYTES_PER_SEC : bytes.length * WORST_EXPANSION
     const pcm = decodedBytes <= budget ? await deps.decode(bytes) : null
@@ -337,7 +538,7 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): EvenOutHost["measure"]
     return held
   }
 
-  const run = async (where: TakeRef, att: CodexCellAttachment, signal: AbortSignal): Promise<{ reading: LoudnessFields; durationMs: number } | null> => {
+  const run = async (where: TakeRef, att: CodexCellAttachment, signal: AbortSignal, last: boolean): Promise<{ reading: LoudnessFields; durationMs: number | null } | null> => {
     const { startSec, endSec } = windowOf(att)
     // A part too long for this device's memory: don't fetch anything.
     const knownEnd = endSec ?? (att.durationMs != null ? att.durationMs / 1000 : null)
@@ -345,22 +546,32 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): EvenOutHost["measure"]
     const rec = await recordingFor(att, where, signal)
     if (!rec) return null
     let part: Float32Array | null
-    let durationMs: number
+    let durationMs: number | null
     if (rec.pcm) {
       durationMs = Math.round((rec.pcm.length / TARGET_RATE) * 1000)
       const a = Math.min(rec.pcm.length, Math.round(startSec * TARGET_RATE))
       const b = endSec != null ? Math.min(rec.pcm.length, Math.round(endSec * TARGET_RATE)) : rec.pcm.length
-      // A copy: the meter may take (transfer) it, and the decode stays for
-      // the recording's next section.
-      part = rec.pcm.slice(a, Math.max(a, b))
+      if (last) {
+        // Nothing later needs the decode: meter it in place (the worker may
+        // take it) and let it go — no second copy in memory.
+        part = a === 0 && b === rec.pcm.length ? rec.pcm : rec.pcm.subarray(a, Math.max(a, b))
+        held = null
+      } else {
+        // A copy: the meter may take (transfer) it, and the decode stays for
+        // the recording's next section.
+        part = rec.pcm.slice(a, Math.max(a, b))
+      }
     } else {
       // Too long to decode whole: just this part, if the recording allows it.
       if (knownEnd == null || !deps.decodeWindow) return null
       part = await deps.decodeWindow(rec.bytes, startSec, knownEnd)
-      durationMs = att.durationMs ?? 0
+      durationMs = att.durationMs ?? null
     }
-    if (!part || signal.aborted) return null
-    const r = await meter(part, TARGET_RATE)
+    // No samples (a detached or empty decode) is not silence: store nothing
+    // rather than a −70 LUFS reading (review M2).
+    if (!part || part.length === 0 || signal.aborted) return null
+    // Cancel and the timeout stop the meter too, not just the download.
+    const r = await meter(part, TARGET_RATE, signal)
     if (signal.aborted) return null
     return {
       reading: { loudnessLufs: r.integratedLufs, truePeakDb: r.truePeakDb, loudnessFromMs: att.trimStartMs ?? 0, loudnessToMs: att.trimEndMs ?? null },
@@ -368,10 +579,12 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): EvenOutHost["measure"]
     }
   }
 
-  return async (cellId, audioId, att, signal) => {
+  const measure = async (cellId: string, audioId: string, att: CodexCellAttachment, signal?: AbortSignal, mopts?: MeasureOptions): Promise<LoudnessFields | null> => {
+    if (failed.has(att.url)) return null
     const key = `${att.url}\u0000${att.trimStartMs ?? 0}\u0000${att.trimEndMs ?? ""}`
-    let reading = results.get(key) ?? null
-    let durationMs = att.durationMs ?? 0
+    const hit = results.get(key)
+    let reading = hit?.reading ?? null
+    let durationMs: number | null = att.durationMs ?? hit?.durationMs ?? null
     if (!reading) {
       // Its own controller: Cancel and the timeout both stop the download,
       // and nothing is decoded or metered after either.
@@ -383,26 +596,38 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): EvenOutHost["measure"]
       try {
         // Settles on abort too, even if a download ignores its signal.
         const aborted = new Promise<null>((resolve) => ac.signal.addEventListener("abort", () => resolve(null), { once: true }))
-        const m = await Promise.race([run({ cellId, audioId }, att, ac.signal).catch(() => null), aborted])
+        const m = await Promise.race([run({ cellId, audioId }, att, ac.signal, mopts?.last ?? false).catch(() => null), aborted])
         if (!m) {
-          // A failure is not remembered: the next run may have a better network.
-          if (ac.signal.aborted) held = null
+          // Ran out of time (not Cancel): this recording is skipped for the
+          // rest of the run. Nothing outlives the run: the next one may have
+          // a better network.
+          if (ac.signal.aborted) {
+            if (!signal?.aborted && held?.url !== att.url) failed.add(att.url)
+            held = null
+          }
           return null
         }
         reading = m.reading
         if (!durationMs) durationMs = m.durationMs
-        results.set(key, reading)
+        results.set(key, { reading, durationMs: m.durationMs })
       } finally {
         clearTimeout(timer)
         signal?.removeEventListener("abort", cancel)
       }
     }
     try {
-      await deps.emit(cellId, audioId, reading, durationMs)
+      await deps.emit(cellId, audioId, reading, durationMs && durationMs > 0 ? durationMs : null)
     } catch {
       // Not saved (the outbox refused it): it still counts in this session,
       // and the take is measured again next time.
     }
     return reading
   }
+  return Object.assign(measure, {
+    release() {
+      held = null
+      failed.clear()
+      results.clear()
+    },
+  })
 }

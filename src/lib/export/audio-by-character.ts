@@ -25,7 +25,7 @@
 // production wires real Web Audio + sync-worker fetch.
 
 import type { GainPoint } from "@/lib/audio/volume-line"
-import { applyClipLevelPcm, guardPeak, levelFields } from "@/lib/export/clip-level"
+import { applyClipLevelPcm, exportGainDb, guardPeak, levelFields } from "@/lib/export/clip-level"
 import JSZip from "jszip"
 import { resolvePcmWindow } from "@/lib/audio/pcm-window"
 import type { CellData } from "@/hooks/useCells"
@@ -67,6 +67,8 @@ export interface CharacterClip {
   trimEndMs?: number | null
   /** AQU-2327: the take's volume and fades, applied as the timeline plays them. */
   gainDb?: number | null
+  /** AQU-2664 (review M3): its track's volume, apart from the take's (−∞ = silence). */
+  trackGainDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
   /** AQU-2668: its volume line, the correction already in each point (levelFields). */
@@ -626,7 +628,7 @@ export async function exportAudioByCharacter(
           // AQU-2327: its volume and fades, as the timeline plays them.
           const audible = applyClipLevelPcm(kept, TARGET_RATE, clip, win.isFull ? 0 : (win.start / TARGET_RATE) * 1000)
           // AQU-2668: raised anywhere along its line counts too.
-          const raised = (clip.gainDb ?? 0) > 0 || (clip.gainPoints ?? []).some((p) => (p.db ?? -Infinity) > 0)
+          const raised = exportGainDb(clip) > 0 || (clip.gainPoints ?? []).some((p) => (p.db ?? -Infinity) + (clip.trackGainDb ?? 0) > 0)
           placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...(raised ? { raised: true } : {}) })
         }
       } catch (err) {

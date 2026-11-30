@@ -5,7 +5,7 @@
 // The correction depends on the recording and the target ALONE, so a user's
 // volume reads relative to the evened level: 0 dB means "as evened".
 import { describe, expect, it } from "vitest"
-import { DEFAULT_EVEN_TARGET_LUFS, MAX_EVEN_CUT_DB, MAX_EVEN_RAISE_DB, PEAK_CEILING_DBTP, takeGain, takeGainDb, takeFlatDb, takeGainAt, takeLineDbAt } from "./take-gain"
+import { DEFAULT_EVEN_TARGET_LUFS, MAX_EVEN_CUT_DB, MAX_EVEN_RAISE_DB, MONO_METER_OFFSET_DB, PEAK_CEILING_DBTP, takeGain, takeGainDb, takeFlatDb, takeGainAt, takeLineDbAt, waveLevelScale } from "./take-gain"
 import { SILENT_LUFS } from "./loudness"
 import { lineAverageDb } from "./volume-line"
 
@@ -152,5 +152,64 @@ describe("a take's volume line", () => {
     expect(g.ownDb).toBeCloseTo(lineAverageDb(line, 1000, 2000), 9)
     expect(g.stages[1]).toEqual({ stage: "ownVolume", db: g.ownDb })
     expect(takeGain({ gainDb: -2 }).line).toBeNull()
+  })
+})
+
+// AQU-2664 (board 72): a clip's waveform is drawn at the level it plays — its
+// recording's peak after evening out and its own volume.
+describe("the height a clip's waveform is drawn at", () => {
+  it("is full for a take with no reading, as today", () => {
+    expect(waveLevelScale({})).toBe(1)
+    expect(waveLevelScale({ loudnessLufs: -20 })).toBe(1)
+  })
+
+  it("follows the peak as it plays: quiet small, evened taller", () => {
+    const quiet = { loudnessLufs: -27, truePeakDb: -12 }
+    expect(waveLevelScale(quiet)).toBeCloseTo(Math.pow(10, -12 / 20), 6)
+    // Evened: +11 dB, so it peaks at −1 dBTP.
+    expect(waveLevelScale({ ...quiet, evenTargetLufs: -16 })).toBeCloseTo(Math.pow(10, -1 / 20), 6)
+    // Its own volume on top.
+    expect(waveLevelScale({ ...quiet, evenTargetLufs: -16, gainDb: -6 })).toBeCloseTo(Math.pow(10, -7 / 20), 6)
+  })
+
+  it("never draws below 0.12 or above full", () => {
+    expect(waveLevelScale({ loudnessLufs: -60, truePeakDb: -50 })).toBe(0.12)
+    expect(waveLevelScale({ loudnessLufs: -10, truePeakDb: 0, gainDb: 6 })).toBe(1)
+  })
+})
+
+// Sam, question 93: "Mono loudness" in the export — as heard (default), or as
+// a single-channel meter reads it (+3 dB on an evened mono take).
+describe("mono loudness as a meter reads it (question 93)", () => {
+  const take = { loudnessLufs: -24, truePeakDb: -16, evenTargetLufs: -16 }
+
+  it("raises an evened mono take by the dual-mono 3 dB, and nothing else", () => {
+    expect(MONO_METER_OFFSET_DB).toBeCloseTo(10 * Math.log10(2), 6)
+    expect(takeGainDb({ ...take, monoLoudness: "meter" }) - takeGainDb(take)).toBeCloseTo(MONO_METER_OFFSET_DB, 6)
+    expect(takeGainDb({ ...take, monoLoudness: "heard" })).toBe(takeGainDb(take))
+  })
+
+  it("leaves a take that isn't evened alone", () => {
+    expect(takeGainDb({ loudnessLufs: -26, truePeakDb: -14, gainDb: -2, monoLoudness: "meter" })).toBe(-2)
+  })
+
+  // Re-check S3 (Sam): the +12 dB cap is about hiss, so it holds the whole
+  // raise — the evening and the 3 dB together — and a take it stops is held.
+  it("caps the total raise at +12 dB, and marks the take held", () => {
+    const quiet = { loudnessLufs: -26, truePeakDb: -30, evenTargetLufs: -16 }
+    expect(takeGain(quiet).held).toBeNull()
+    const g = takeGain({ ...quiet, monoLoudness: "meter" })
+    expect(g.correctionDb).toBe(MAX_EVEN_RAISE_DB)
+    expect(g.held).toBe("range")
+    expect(g.wantedDb - g.correctionDb).toBeCloseTo(10 + MONO_METER_OFFSET_DB - 12, 6)
+  })
+
+  it("is still held by the peak ceiling, and marked as held", () => {
+    // Evening out alone fits (+9 to a −3 dBTP peak); the extra 3 dB would pass −1 dBTP.
+    const hot = { loudnessLufs: -25, truePeakDb: -12, evenTargetLufs: -16 }
+    expect(takeGain(hot).held).toBeNull()
+    const g = takeGain({ ...hot, monoLoudness: "meter" })
+    expect(g.held).toBe("peak")
+    expect(g.correctionDb).toBeCloseTo(PEAK_CEILING_DBTP - hot.truePeakDb, 6)
   })
 })

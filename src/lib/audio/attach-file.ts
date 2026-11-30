@@ -238,18 +238,29 @@ export interface AttachUploadedTakeArgs {
   targetLang?: string
   surface: TelemetrySurface
   username: string
+  /** AQU-2525: the part of the bytes it plays, when it is not all of them (a
+   *  recording placed on another line from the Library plays the part it
+   *  plays where it came from). */
+  trimStartMs?: number
+  trimEndMs?: number
+  /** AQU-2525: the AI voice that made the bytes, so an AI voice placed on
+   *  another line is still one (`isGeneratedTake`). */
+  voiceId?: string
+  /** AQU-2525 (review, Nov 11): its volume and fades, sent right after the
+   *  attach as the `cell.audio.gain` the Station's Save also sends (a take's
+   *  level is its own event, never part of the attach). A recording placed on
+   *  another line plays as it did where the person heard it. AQU-2668: and its
+   *  volume line; "Join into one recording" gives the joined take its pieces'
+   *  stitched level. */
+  level?: TakeLevel | null
   /** Runs when the attach event could not be queued, before the error is
    *  re-thrown — the caller decides whether the uploaded bytes may go. */
   onEmitFailed?: () => void
   /** AQU-2491 (review, Nov 9): the take's own place, written right after the
    *  attach (lib/audio/new-take-place). Absent or null: none. */
   place?: TakePlace | null
-  /** AQU-2668: its volume (a line, or flat) and fades, sent right after the
-   *  attach as the `cell.audio.gain` the Station's Save also sends (a take's
-   *  level is its own event, never part of the attach). "Join into one
-   *  recording" gives the joined take its pieces' stitched level. (AQU-2525
-   *  adds the same field on its branch.) */
-  level?: TakeLevel | null
+  /** Re-check S2: bulk upload — don't start auto-even for this take. */
+  skipAutoEven?: boolean
 }
 
 /**
@@ -272,11 +283,15 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
       mimeType,
       durationMs,
       label,
+      ...(args.trimStartMs !== undefined ? { trimStartMs: args.trimStartMs } : {}),
+      ...(args.trimEndMs !== undefined ? { trimEndMs: args.trimEndMs } : {}),
+      ...(args.voiceId !== undefined ? { voiceId: args.voiceId } : {}),
       ...(args.targetLang ? { targetLang: args.targetLang } : {}),
       // AQU-1572: the originating attach gesture — this is the one that counts.
       audioOrigin: "attach",
       surface: args.surface,
       author: username,
+      ...(args.skipAutoEven ? { skipAutoEven: true } : {}),
     })
   } catch (emitErr) {
     args.onEmitFailed?.()
@@ -290,6 +305,8 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     author: username,
   })
   const level = args.level && (args.level.gainDb != null || args.level.fadeInMs != null || args.level.fadeOutMs != null || args.level.gainPoints?.length) ? args.level : null
+  // Its level, after its attach, as the Station's Save sends it; the paint
+  // waits for that last event.
   const levelEventId = level
     ? await emitCellAudioGain({ projectId, fileId, cellId, audioId, ...level, ...(args.targetLang ? { targetLang: args.targetLang } : {}), author: username })
     : null
@@ -309,12 +326,12 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     // catch a hard-coded one written where a variable belongs.
     slot,
     mimeType: mimeType ?? null,
-    voiceId: null,
+    voiceId: args.voiceId ?? null,
     referenceAudioId: null,
     durationMs: durationMs ?? null,
     label,
-    trimStartMs: null,
-    trimEndMs: null,
+    trimStartMs: args.trimStartMs ?? null,
+    trimEndMs: args.trimEndMs ?? null,
     ...placedFields(args.place, placeEventId),
     ...(level?.gainDb != null ? { gainDb: level.gainDb } : {}),
     ...(level?.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),

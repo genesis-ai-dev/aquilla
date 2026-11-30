@@ -53,6 +53,14 @@ export const MAX_EVEN_RAISE_DB = 12
 export const MAX_EVEN_CUT_DB = 20
 /** No take is raised by evening out past this true peak. */
 export const PEAK_CEILING_DBTP = -1
+/**
+ * Sam, question 93: a mono file plays on both speakers, so it is heard about
+ * 3 dB louder than one channel measures (BS.1770's dual mono). An export with
+ * "Mono loudness: as a single-channel meter reads it" evens a mono take this
+ * much hotter, so a single-channel meter reads the target. Playback never
+ * does: only an export stamps `monoLoudness` (export/mono-loudness.ts).
+ */
+export const MONO_METER_OFFSET_DB = 10 * Math.log10(2)
 
 /** The stored fields the rule reads (CodexCellAttachment / AudioAttachmentOut). */
 export interface TakeGainFields {
@@ -64,6 +72,10 @@ export interface TakeGainFields {
   truePeakDb?: number | null
   /** The target it was evened out to, LUFS (cell.audio.even); null = not evened out. */
   evenTargetLufs?: number | null
+  /** Question 93: set by an export only. "meter": a mono take evened so a
+   *  single-channel meter reads the target (MONO_METER_OFFSET_DB hotter);
+   *  absent or "heard": as heard, as playback always is. */
+  monoLoudness?: "heard" | "meter" | null
   /** AQU-2668: its volume line, on the recording's clock; absent/empty = flat at `gainDb`. */
   gainPoints?: readonly GainPoint[] | null
   /** The kept part (for the line's average and the fades). */
@@ -110,7 +122,12 @@ export function evenOutCorrection(att: TakeGainFields | null | undefined): { cor
   const peak = num(att?.truePeakDb)
   const target = num(att?.evenTargetLufs)
   if (target == null || loudness == null || loudness <= SILENT_LUFS) return { correctionDb: 0, wantedDb: 0, held: null }
-  const wantedDb = target - loudness
+  // Question 93: an export read on a single-channel meter wants a mono take
+  // 3 dB hotter. Re-check S3 (Sam): the +12 dB cap is about not raising hiss,
+  // so it bounds the whole raise, the 3 dB included; the peak ceiling below
+  // still holds the sum. A take either stops is `held`.
+  const meter = att?.monoLoudness === "meter" ? MONO_METER_OFFSET_DB : 0
+  const wantedDb = target - loudness + meter
   let correctionDb = Math.max(-MAX_EVEN_CUT_DB, Math.min(MAX_EVEN_RAISE_DB, wantedDb))
   let held: TakeGain["held"] = correctionDb !== wantedDb ? "range" : null
   if (correctionDb > 0) {
@@ -198,4 +215,21 @@ export function takeGainAt(att: TakeLineFields | null | undefined, ms: number): 
  */
 export function takeFlatDb(att: TakeGainFields | null | undefined): number {
   return takeGain(att).gainDb
+}
+
+/** The lowest a measured take's waveform is drawn (board 72's floor), so a
+ *  very quiet take still shows its shape. */
+const WAVE_FLOOR = 0.12
+
+/**
+ * AQU-2664 (board 72): how tall a clip's waveform is drawn, 0.12…1 of the
+ * clip — "at the level it plays": the recording's true peak after evening out
+ * and its own volume (the peaks are normalised so the loudest bin is 1, which
+ * is that peak). A take with no reading draws full height, as before.
+ */
+export function waveLevelScale(att: TakeGainFields | null | undefined): number {
+  const peak = num(att?.truePeakDb)
+  if (peak == null || num(att?.loudnessLufs) == null) return 1
+  const scale = Math.pow(10, (peak + takeGainDb(att)) / 20)
+  return Math.max(WAVE_FLOOR, Math.min(1, scale))
 }

@@ -1,3 +1,4 @@
+import accountSecurityRoutes from "./routes/account-security"
 // aquilla-identity (Phase D) — full identity worker for the codex-web frontend.
 //
 // Promoted from stub auth surface to the complete identity + project surface.
@@ -81,6 +82,8 @@ import usersRoutes from "./routes/users"
 import meRoutes from "./routes/me"
 import accessRoutes from "./routes/access"
 import orgAccessRoutes from "./routes/org-access"
+import orgAccessLaneRoutes from "./routes/org-access-lanes"
+import orgAccessPersonRoutes from "./routes/org-access-person"
 import accessAuditRoutes from "./routes/access-audit"
 import adminRoutes from "./routes/admin"
 import testResetRoutes from "./routes/test-reset"
@@ -317,6 +320,7 @@ app.get("/healthz", (c) => c.json({ ok: true }))
 app.get("/api/v2/health", (c) => c.json({ ok: true, name: "aquilla-identity" }))
 
 app.route("/api/v2/auth/email-change", emailChangeRoutes)
+app.route("/api/v2/auth/security", accountSecurityRoutes)
 app.route("/api/v2/auth/oauth/google", googleLoginRoutes)
 app.route("/api/v2/auth", authRoutes)
 // Legacy alias: old clients (and frontier-server-era tokens) still hit
@@ -327,6 +331,8 @@ app.route("/api/v2/users", usersRoutes)
 app.route("/api/v2/users", accessRoutes)
 app.route("/api/v2/me", meRoutes)
 app.route("/api/v2/orgs", orgAccessRoutes)
+app.route("/api/v2/orgs", orgAccessLaneRoutes)
+app.route("/api/v2/orgs", orgAccessPersonRoutes)
 app.route("/api/v2/orgs", accessAuditRoutes)
 app.route("/api/v2/orgs", orgSettingsRoutes)
 // Org termbase publish/subscribe (migration 0030). Mounted under BOTH prefixes
@@ -503,6 +509,8 @@ app.route("/__marketing__", marketingSeedRoutes)
 app.notFound((c) => c.json({ error: "Not found" }, 404))
 
 app.onError((err, c) => {
+  if (err.message === "rate_limited") return c.json({error:err.message},429)
+  if (["settings_verification_required","fresh_verification_required"].includes(err.message)) return c.json({error:err.message},403)
   console.error("Unhandled error in auth-worker:", err)
   return c.json({ error: "Internal server error" }, 500)
 })

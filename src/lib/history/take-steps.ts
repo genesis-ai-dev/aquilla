@@ -13,6 +13,7 @@ import { sameLine, splitLineAt, type GainPoint } from "@/lib/audio/volume-line"
 import { completeStep, historyView, matchingSteps, recordStep, type StepHandler, type StepOutcome } from "./history"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { clearTakeUndone, markTakeUndone } from "@/lib/audio/undone-takes"
+import { levelsAfterCut } from "@/lib/audio/cut-take"
 
 export type TakeWindow = { trimStartMs?: number; trimEndMs?: number }
 
@@ -74,21 +75,35 @@ export function hasTakeLevel(att: { gainDb?: number | null; fadeInMs?: number | 
 }
 
 /**
- * What a cut at `atMs` leaves each piece of a take with this level, as this
- * server's cut stores it: the first piece keeps the volume and fades, the
- * second has none (AQU-2494 changes that); AQU-2668: each gets its half of
- * the line (`splitLineAt`). A level with no line named names none here.
+ * What a cut at `atMs` leaves each piece of a take with this level, as the
+ * server's cut stores it: AQU-2494's rule for the volume and fades
+ * (`levelsAfterCut`: the volume on both, the fade-in on the first piece, the
+ * fade-out on the new one); AQU-2668: each gets its half of the line
+ * (`splitLineAt`). A level with no line named names none here. `window` is
+ * the take's kept part before the cut (the fades are held to their piece).
  */
-export function levelsCutAt(level: TakeLevel, atMs: number): { first: TakeLevel; second: TakeLevel } {
-  const none = { gainDb: null, fadeInMs: null, fadeOutMs: null }
-  if (level.gainPoints === undefined) return { first: level, second: none }
+export function levelsCutAt(
+  level: TakeLevel,
+  atMs: number,
+  window: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null } = {},
+): { first: TakeLevel; second: TakeLevel } {
+  const cut = levelsAfterCut({ ...level, ...window }, atMs)
+  if (level.gainPoints === undefined) return cut
   const { first, second } = splitLineAt(level.gainPoints, atMs)
-  return { first: { ...level, gainPoints: first }, second: { ...none, gainPoints: second } }
+  return { first: { ...cut.first, gainPoints: first }, second: { ...cut.second, gainPoints: second } }
 }
 /** AQU-2664: evening a take out (or clearing it): the loudness it is evened
  *  out to before and after, null = not evened out. Its own step, as it is its
  *  own stage: it never carries or checks the take's volume and fades. */
-export interface TakeEvenData { cellId: string; audioId: string; before: number | null; after: number | null }
+export interface TakeEvenData {
+  cellId: string
+  audioId: string
+  before: number | null
+  after: number | null
+  /** AQU-2664 (board 73C): part of a run of Even out over a file or tracks — ⌘Z's
+   *  to take back, never the Station's own Undo (a Clear there is). */
+  run?: true
+}
 /** A change to a take's volume or fades (the Station's volume line and corners). */
 export interface TakeGainData { cellId: string; audioId: string; before: TakeLevel; after: TakeLevel }
 /** AQU-2267: a take's place in each timing, as stored (null = not placed there). */
@@ -235,6 +250,13 @@ export interface TakeAddData {
    * them again. Absent: none.
    */
   heals?: TakePlaceData[]
+  /**
+   * AQU-2493 (review, Nov 9): the pieces that were in its take already when
+   * the action added it AS a piece (the Station saving one piece of a cut
+   * take: the piece it replaced, and the others). They are not a change made
+   * since, so undo accepts them; absent on any other add.
+   */
+  joined?: string[]
 }
 
 export interface TakeStepContext {
@@ -368,18 +390,20 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
       levelsIntact(c, first, second)
     )
   }
-  // AQU-2492 (review, Nov 9), finding 7: …and each still has the volume and
-  // fades the cut left it — the first piece the take's, the second none (this
-  // server's cut gives it no level). A level changed on either since is work
-  // the join would throw away: the server gives the joined take the level it
-  // had before the cut.
-  // AQU-2668: the line the cut gave each piece is the take's split at the cut
-  // (`levelsCutAt`), so that is what each must still have.
+  // AQU-2494 (review, Nov 9): …and each still has the volume and fades the cut
+  // gave it. A level changed on either piece since is work the join would
+  // throw away (the new piece goes, and the first gets the old level back).
+  // AQU-2668: and its half of the line (`levelsCutAt`).
   const sameLevel = (att: CodexCellAttachment, l: TakeLevel) => hasTakeLevel(att, l)
   const levelsIntact = (c: CutRecord, first: CodexCellAttachment, second: CodexCellAttachment | null): boolean => {
     if (!c.before.level) return true
-    const cut = levelsCutAt(c.before.level, c.atMs)
-    return sameLevel(first, cut.first) && (second == null || sameLevel(second, cut.second))
+    const cut = levelsCutAt(c.before.level, c.atMs, { trimStartMs: first.trimStartMs, trimEndMs: c.before.trimEndMs, durationMs: first.durationMs })
+    if (sameLevel(first, cut.first) && (second == null || sameLevel(second, cut.second))) return true
+    // AQU-2494 (review, Nov 9), finding 5: or as a sync worker from before
+    // levels went with a cut stores it — the take's whole level left on the
+    // first piece, none on the new one — when the web app is deployed first.
+    // The join then needs no level of its own: the first piece already has it.
+    return sameLevel(first, c.before.level) && (second == null || sameLevel(second, { gainDb: null, fadeInMs: null, fadeOutMs: null }))
   }
   const whole = (c: CutRecord): boolean | null => {
     const first = ctx.readTake(c.cellId, c.audioId)
@@ -487,8 +511,10 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         }
         // Cut, trimmed or partly removed since: someone has worked on it.
         if (live.length !== ids.length) return CHANGED
+        // AQU-2493 (review, Nov 9): a piece that joined a cut take counts
+        // only the pieces that came after it; the ones it joined were there.
         const group = ctx.liveGroup?.(d.cellId, d.audioId)
-        if (group && group.some((id) => !ids.includes(id))) return CHANGED
+        if (group && group.some((id) => !ids.includes(id) && !(d.joined ?? []).includes(id))) return CHANGED
         const first = ctx.readTake(d.cellId, d.audioId)
         if (d.window && first && !sameWindow(first, d.window)) return CHANGED
         const playingNow = ctx.selectedIn(d.cellId, d.slot)

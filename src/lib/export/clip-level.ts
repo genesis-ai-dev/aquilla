@@ -19,16 +19,28 @@ import { lineDbAt, plusDb, type GainPoint } from "@/lib/audio/volume-line"
 export interface ClipLevelFields extends TakeGainFields {
   fadeInMs?: number | null
   fadeOutMs?: number | null
+  /** AQU-2664: the take's TRACK volume, dB (the header's fader), stamped on
+   *  by `withTrackVolumes` for an export. Playback never reads it: there the
+   *  mixer's track node applies it. */
+  trackGainDb?: number | null
+}
+
+/** The gain an export applies: the take's stages, then its track's volume
+ *  (−∞ = silence). The one helper every export path goes through. */
+export function exportGainDb(att: ClipLevelFields): number {
+  return takeGainDb(att) + (att.trackGainDb ?? 0)
 }
 
 /** Does this take play at anything other than its recorded level? */
 export function hasClipLevel(att: ClipLevelFields | null | undefined): boolean {
-  return Boolean(att && (takeGainDb(att) !== 0 || lineOf(att) != null || (att.fadeInMs ?? 0) > 0 || (att.fadeOutMs ?? 0) > 0))
+  return Boolean(att && (exportGainDb(att) !== 0 || lineOf(att) != null || (att.fadeInMs ?? 0) > 0 || (att.fadeOutMs ?? 0) > 0))
 }
 
 /** Just the level fields, for carrying on an export's own clip records: the
- *  gain as it plays (evening out already in it), its line (AQU-2668, the
- *  correction already in each point), and the fades. */
+ *  take's gain as it plays (evening out already in it), its line (AQU-2668,
+ *  the correction already in each point), the TRACK's volume on its own
+ *  (review M3: folded together, a track at −∞ read as 0 dB, since a take's
+ *  gain must be finite), and the fades. `exportGainDb` adds the two. */
 export function levelFields(att: ClipLevelFields | null | undefined): ClipLevelFields {
   if (!hasClipLevel(att)) return {}
   const line = lineOf(att)
@@ -36,6 +48,7 @@ export function levelFields(att: ClipLevelFields | null | undefined): ClipLevelF
   return {
     gainDb: takeGainDb(att),
     ...(line ? { gainPoints: line.map((p) => plusDb(p, c)) } : {}),
+    trackGainDb: att!.trackGainDb ?? null,
     fadeInMs: att!.fadeInMs ?? null,
     fadeOutMs: att!.fadeOutMs ?? null,
   }
@@ -55,8 +68,9 @@ function lineWalker(points: readonly GainPoint[], offsetDb: number): (ms: number
 export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLevelFields | null | undefined, keptStartMs?: number): Float32Array {
   if (!hasClipLevel(att)) return kept
   const line = lineOf(att)
-  const flat = Math.pow(10, takeGainDb(att) / 20)
-  const dbAt = line ? lineWalker(line, evenOutCorrection(att).correctionDb) : null
+  const flat = Math.pow(10, exportGainDb(att!) / 20)
+  // The line's own reading, plus the correction and the track's volume.
+  const dbAt = line ? lineWalker(line, evenOutCorrection(att).correctionDb + (att!.trackGainDb ?? 0)) : null
   const startMs = keptStartMs ?? Math.max(0, att!.trimStartMs ?? 0)
   const msPerSample = 1000 / rate
   const fin = Math.round(((att!.fadeInMs ?? 0) / 1000) * rate)

@@ -636,7 +636,8 @@ export interface OutboxEventPayloads {
   // measuring an arbitrary take can never change which take is active.
   "cell.audio.measure": {
     audioId: string
-    durationMs: number
+    /** AQU-2664: left out when not known (never 0). */
+    durationMs?: number
     /** AQU-2664: the recording's loudness and true peak, both or neither,
      *  and the window of it they measured (to null = the end). */
     loudnessLufs?: number
@@ -979,6 +980,9 @@ export interface OutboxEventPayloads {
       sourceTrackId?: string | null
       /** AQU-2252: false makes an added track a layer; null clears it. */
       setsLineLengths?: boolean | null
+      /** AQU-2664: the track's volume, dB (−150…+6), or "-inf" for silence;
+     *  null clears it to 0 dB. */
+      volumeDb?: number | "-inf" | null
     } | null
   }
   // Timeline editor: set/clear a file's core video URL (timeline preview).

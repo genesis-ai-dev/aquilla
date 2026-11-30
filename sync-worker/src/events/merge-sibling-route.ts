@@ -50,6 +50,7 @@ import {
   retryingLaneIdCollision,
 } from '../../../db/shared/lanes'
 import { grantNewLaneStmt } from '../../../db/shared/lane-grants'
+import { visibleTagsForMember } from '../../../db/shared/lane-visibility'
 import { laneDisplayName } from '../../../src/lib/lanes/lane-display'
 import {
   chooseDonorLane,
@@ -142,6 +143,12 @@ export async function mergeSibling(
      * guessed. See {@link chooseDonorLane}.
      */
     donorLaneId?: string | null
+    /**
+     * [Pen test 2026-11-26] Donor lane ids the caller may read. `null` means
+     * every lane (wall off, Maintainer+, platform). A lane outside the set is
+     * treated as if it did not exist: never folded, never named in a refusal.
+     */
+    readableDonorLaneIds?: ReadonlySet<string> | null
   },
 ): Promise<MergeSiblingResult> {
   const { hostProjectId, donorProjectId, lane } = args
@@ -157,6 +164,7 @@ export async function mergeSibling(
       legacyTag: row.legacyTag,
       archivedAt: row.archivedAt,
     }))
+    .filter((row) => args.readableDonorLaneIds == null || args.readableDonorLaneIds.has(row.id))
   const chosen = chooseDonorLane({ lanes: donorLanes, donorLaneId: args.donorLaneId })
   if (!chosen.ok) throw new MergeSiblingRefusal(chosen.reason, chosen.candidates)
   const donorLane = chosen.lane
@@ -282,19 +290,23 @@ export async function mergeSibling(
   // that use it commit together: a fold that fails before writing anything
   // leaves no empty lane behind, and a re-run finds the record and reuses it.
   // AQU-1606: that statement mints an id. A global collision rolls the batch
-  // back, so the same statements run again with a new id and nothing is written twice.
+  // back, and the retry builds the lane statements again, so each attempt
+  // carries a new id (AQU-2587: built once outside the retry, every attempt
+  // reused the clashing id and the merge failed). Nothing is written twice.
   // AQU-1781: the fold's lane is new to the host, so nobody holds a grant for
   // it — under the read wall every host member below Maintainer would read an
   // empty lane. The grant statement follows the lane statement in the same
   // batch, keyed by the tag because the lane statement keeps an existing record.
-  const laneStmts = [
+  const laneStmts = () => [
     ensureTargetLaneStmt(db, hostProjectId, lane),
     grantNewLaneStmt(db, hostProjectId, { legacyTag: lane }, null),
   ]
-  const lead = Math.min(BATCH_LIMIT - laneStmts.length, allStmts.length)
-  await retryingLaneIdCollision(() =>
-    runFoldBatch(db, [...laneStmts, ...allStmts.slice(0, lead)]),
-  )
+  const lead = await retryingLaneIdCollision(async () => {
+    const head = laneStmts()
+    const take = Math.min(BATCH_LIMIT - head.length, allStmts.length)
+    await runFoldBatch(db, [...head, ...allStmts.slice(0, take)])
+    return take
+  })
   for (let i = lead; i < allStmts.length; i += BATCH_LIMIT) {
     await runFoldBatch(db, allStmts.slice(i, i + BATCH_LIMIT))
   }
@@ -372,6 +384,8 @@ const MERGE_MIN_ROLE = 500
 export interface MergeSiblingRouteEnv {
   AQUILLA_PG?: AquillaDb
   SYNC_SECRET_KEY?: string
+  /** AQU-730: "1" or "true" turns the lane read wall on. */
+  LANE_READ_WALL?: string
 }
 
 export async function handleMergeSiblingRequest(
@@ -424,6 +438,7 @@ export async function handleMergeSiblingRequest(
   // other tenant's translations into their own project. Platform operators
   // (`src: "platform"`) have no membership rows and are exempt, matching the
   // write perimeter. Fail closed: a missing/low donor role is a 403.
+  let readableDonorLaneIds: ReadonlySet<string> | null = null
   if (auth.claims.src !== 'platform') {
     const donor = await checkProjectMembershipDetailed(
       env.AQUILLA_PG,
@@ -435,6 +450,19 @@ export async function handleMergeSiblingRequest(
         status: 403,
       })
     }
+    // [Pen test 2026-11-26] Project Lead (500) sits below the read wall's
+    // Maintainer floor, so a lane-walled donor lead must not fold (and so
+    // read, via the host they own or `skipped[].preview`) a donor lane they
+    // were never granted. The same grants every walled read route uses.
+    readableDonorLaneIds = (
+      await visibleTagsForMember(
+        env.AQUILLA_PG,
+        env.LANE_READ_WALL,
+        donorProjectId,
+        auth.claims.userId,
+        donor.roleLevel,
+      )
+    ).visible
   }
 
   let result: MergeSiblingResult
@@ -444,6 +472,7 @@ export async function handleMergeSiblingRequest(
       donorProjectId,
       lane,
       donorLaneId: donorLaneId || undefined,
+      readableDonorLaneIds,
     })
   } catch (err) {
     // AQU-1602: an unchoosable donor lane is the caller's to resolve, not a

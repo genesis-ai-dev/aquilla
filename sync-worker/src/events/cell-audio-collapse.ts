@@ -35,13 +35,13 @@ interface AudioRowRaw {
   gain_db?: number | null
   fade_in_ms?: number | null
   fade_out_ms?: number | null
-  /** AQU-2664 (0206): loudness, true peak, evened-out target. Optional, absent = none. */
+  /** AQU-2664 (0211): loudness, true peak, evened-out target. Optional, absent = none. */
   loudness_lufs?: number | null
   true_peak_db?: number | null
   loudness_from_ms?: number | string | null
   loudness_to_ms?: number | string | null
   even_target_lufs?: number | null
-  /** AQU-2668 (0207): the take's volume line, JSON text. Optional, absent = none. */
+  /** AQU-2668 (0214): the take's volume line, JSON text. Optional, absent = none. */
   gain_points_json?: string | null
   timings_json: string | null
   selected: number

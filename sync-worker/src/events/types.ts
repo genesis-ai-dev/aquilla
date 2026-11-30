@@ -933,7 +933,9 @@ export interface EventPayloads {
   // a no-op, so the event is idempotent and can never overwrite fresher data.
   'cell.audio.measure': {
     audioId: string
-    durationMs: number
+    /** AQU-2664: may be left out (or 0) by a loudness reading whose take's
+     *  length isn't known; nothing is then stored — never a 0. */
+    durationMs?: number
     /** AQU-2664: the recording's integrated loudness (LUFS, -70 = silent)
      *  and true peak (dBTP), both or neither. Fill-only, like the duration. */
     loudnessLufs?: number
@@ -1389,6 +1391,11 @@ export interface EventPayloads {
       /** AQU-2252: false makes an added track a layer (its takes set no line's
        *  length while the file follows its recordings); null clears it. */
       setsLineLengths?: boolean | null
+      /** AQU-2664 (board 74): the track's volume, dB, −150…+6, or "-inf" for
+       *  silence — shared and exported. null clears it back to 0 dB. A look,
+       *  not a structure: an ungated key (track-editing-authority.ts), and on
+       *  its own it needs only a take's volume floor (Contributor). */
+      volumeDb?: number | '-inf' | null
     } | null
   }
 

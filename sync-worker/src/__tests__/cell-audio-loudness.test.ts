@@ -1,6 +1,6 @@
 // AQU-2664: evening out the loudness of takes, non-destructively.
 //
-// Two facts are stored on the take (cell_audio, migration 0206):
+// Two facts are stored on the take (cell_audio, migration 0211):
 //   - its recording's loudness and true peak, measured once in the browser and
 //     sent on `cell.audio.measure` (fill-only, like its duration: the bytes of
 //     an audio id never change, so a second reading has nothing to add);
@@ -125,6 +125,18 @@ describe('a take\'s loudness (cell.audio.measure)', () => {
     expect(await stored('take-a')).toMatchObject({ loudness: null, peak: null, target: -16 })
     await project('cell.audio.measure', { audioId: 'take-a', durationMs: 4_600, loudnessLufs: -12, truePeakDb: -1.5 })
     expect(await stored('take-a')).toMatchObject({ loudness: -12, peak: -1.5 })
+  })
+
+  // Re-check S5: a measure never stores a duration of 0 (fill-only, it would
+  // stay for good); a reading without a known duration leaves it out.
+  it('a reading with no duration, or a duration of 0, leaves duration_ms alone', async () => {
+    await project('cell.audio.attach', { audioId: 'take-z', url: 'https://r2.invalid/take-z', slot: 'recording', label: 'Take 1' })
+    await project('cell.audio.measure', { audioId: 'take-z', durationMs: 0, loudnessLufs: -20, truePeakDb: -6 })
+    expect(await stored('take-z')).toMatchObject({ duration: null, loudness: -20 })
+    await project('cell.audio.measure', { audioId: 'take-z', loudnessLufs: -20, truePeakDb: -6, loudnessFromMs: 0, loudnessToMs: 1000 })
+    expect(await stored('take-z')).toMatchObject({ duration: null })
+    await project('cell.audio.measure', { audioId: 'take-z', durationMs: 4_200 })
+    expect(await stored('take-z')).toMatchObject({ duration: 4_200 })
   })
 
   it('refuses a reading that is not a finite number', () => {

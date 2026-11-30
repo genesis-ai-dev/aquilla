@@ -41,7 +41,10 @@ export interface JoinPiece {
   targetOffsetMs?: number | null
   recordingsOffsetMs?: number | null
   /** AQU-2668: its volume (a line, or flat) and fades, which the joined take
-   *  stitches (`joinedLevelOf`). */
+   *  stitches (`joinedLevelOf`). This replaces AQU-2494's "the level undoing
+   *  the cut would give it" (`levelBeforeCut`): a cut's two pieces, unchanged
+   *  since, still join back into exactly that level, and a piece changed
+   *  since keeps its change in the joined take. */
   gainDb?: number | null
   gainPoints?: readonly GainPoint[] | null
   fadeInMs?: number | null

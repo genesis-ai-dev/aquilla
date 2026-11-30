@@ -43,9 +43,9 @@ export interface AudioAttachmentOut {
   gainDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
-  /** AQU-2668 (0207): the clip's volume line; absent = flat at `gainDb`. */
+  /** AQU-2668 (0214): the clip's volume line; absent = flat at `gainDb`. */
   gainPoints?: GainPoint[] | null
-  /** AQU-2664 (0206): the recording's loudness (LUFS) and true peak (dBTP),
+  /** AQU-2664 (0211): the recording's loudness (LUFS) and true peak (dBTP),
    *  measured once; and the target it is evened out to. Absent = none. */
   loudnessLufs?: number | null
   truePeakDb?: number | null

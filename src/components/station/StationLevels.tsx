@@ -117,6 +117,12 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   // Shaping the line needs the right to change takes, and no unsaved deletes
   // or inserts (the points are on the recording's own clock).
   const editable = canEdit && ed.lineEditable
+  // The line as drawn: the points themselves while they may be shaped; with
+  // deletes or inserts unsaved, the line carried through them onto the
+  // edited clock (Sam, Nov 30: an insert pushes the automation along with
+  // the audio after it, and holds the level across the new part) — exactly
+  // what plays (`ed.clip.line`) and what Save stores.
+  const drawn = ed.lineEditable || !lined ? points : (ed.clip.line ?? null)
   // Review (Nov 30): a take with no points keeps today's flat-line drag even
   // while deletes or inserts wait unsaved; only adding a point waits.
   const canDragLine = editable || (canEdit && !(ed.points?.length))
@@ -320,13 +326,13 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     const xs: number[] = []
     const N = 240
     for (let k = 0; k <= N; k++) xs.push(va + (w * k) / N)
-    if (points) for (const p of points) if (p.atMs / 1000 > va && p.atMs / 1000 < vb) xs.push(p.atMs / 1000)
+    if (drawn) for (const p of drawn) if (p.atMs / 1000 > va && p.atMs / 1000 < vb) xs.push(p.atMs / 1000)
     // A bent segment is drawn as its curve: 96 more samples along it.
-    if (points)
-      for (let i = 0; i < points.length - 1; i++) {
-        if (!isBent(points[i])) continue
-        const a = points[i].atMs / 1000
-        const b = points[i + 1].atMs / 1000
+    if (drawn)
+      for (let i = 0; i < drawn.length - 1; i++) {
+        if (!isBent(drawn[i])) continue
+        const a = drawn[i].atMs / 1000
+        const b = drawn[i + 1].atMs / 1000
         if (b <= va || a >= vb) continue
         for (let k = 1; k < 96; k++) {
           const x = a + ((b - a) * k) / 96
@@ -336,11 +342,11 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     xs.sort((a, b) => a - b)
     return xs
       .map((x) => {
-        const db = points?.length ? lineDbAt(points, x * 1000) : flatDb
+        const db = drawn?.length ? lineDbAt(drawn, x * 1000) : flatDb
         return `${(((x - va) / w) * 1000).toFixed(2)},${levelTopPct(db).toFixed(2)}`
       })
       .join(" ")
-  }, [points, flatDb, va, w, vb])
+  }, [drawn, flatDb, va, w, vb])
 
   const shown = ((hover || touchOnly) && canEdit) || lined || dragging != null
   if (!shown) return null

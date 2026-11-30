@@ -38,6 +38,42 @@ describe("the line through the Station's edits", () => {
     expect(lineDbAt(points, 5000)).toBeCloseTo(-12, 6)
   })
 
+  // Sam, Nov 30: "it should bump the volume automation out of the way."
+  it("an insert moves every point after it later by its length; the points before stay put", () => {
+    const dip = [{ atMs: 600, db: -3 }, { atMs: 1300, db: -9 }, { atMs: 2100, db: -9 }, { atMs: 2900, db: 3 }]
+    const placed = placeSegments(segmentsOf("base", 4, [{ kind: "ins", at: 1, src: "rec", len: 1.5, label: "New recording" }]))
+    const { points } = lineThroughEdits(dip, 0, placed, "base")
+    // Before the insert: as it was.
+    expect(lineDbAt(points, 600)).toBeCloseTo(-3, 6)
+    expect(lineDbAt(points, 800)).toBeCloseTo(lineDbAt(dip, 800), 2)
+    // Across the new 1.5 s: the level the line had at 1 s, flat.
+    const at1 = lineDbAt(dip, 1000)
+    for (const ms of [1000, 1500, 2000, 2490]) expect(lineDbAt(points, ms)).toBeCloseTo(at1, 2)
+    // After it: every point 1.5 s later.
+    for (const p of dip.slice(1)) expect(lineDbAt(points, p.atMs + 1500)).toBeCloseTo(p.db, 2)
+    expect(lineDbAt(points, 1150 + 1500)).toBeCloseTo(lineDbAt(dip, 1150), 2)
+  })
+
+  it("an insert inside a bent segment splits it; each piece keeps its part of the curve", () => {
+    const bent = [{ atMs: 0, db: -12, curve: 0.7 }, { atMs: 2000, db: 0 }]
+    const placed = placeSegments(segmentsOf("base", 3, [{ kind: "ins", at: 0.8, src: "rec", len: 1, label: "x" }]))
+    const { points } = lineThroughEdits(bent, 0, placed, "base")
+    for (const ms of [200, 500, 790]) expect(lineDbAt(points, ms)).toBeCloseTo(lineDbAt(bent, ms), 2)
+    for (const ms of [810, 1200, 1500, 1990]) expect(lineDbAt(points, ms + 1000)).toBeCloseTo(lineDbAt(bent, ms), 2)
+    expect(points!.filter((p) => p.curve).length).toBe(2)
+  })
+
+  it("a delete closes the line up the opposite way: the points after it move earlier by its length", () => {
+    const dip = [{ atMs: 600, db: -3 }, { atMs: 1300, db: -9 }, { atMs: 2100, db: -9 }, { atMs: 2900, db: 3 }]
+    const placed = placeSegments(segmentsOf("base", 4, [{ kind: "del", a: 1.5, b: 2 }]))
+    const { points } = lineThroughEdits(dip, 0, placed, "base")
+    for (const p of dip.slice(2)) expect(lineDbAt(points, p.atMs - 500)).toBeCloseTo(p.db, 2)
+    // An insert, then deleting exactly what went in, gives the line back.
+    const back = placeSegments(segmentsOf("base", 4, [{ kind: "ins", at: 1, src: "rec", len: 1, label: "x" }, { kind: "del", a: 1, b: 2 }]))
+    const same = lineThroughEdits(dip, 0, back, "base").points
+    for (const ms of [0, 700, 1000, 1700, 2500, 3500]) expect(lineDbAt(same, ms)).toBeCloseTo(lineDbAt(dip, ms), 2)
+  })
+
   it("a take with no line has none through any edit", () => {
     const placed = placeSegments(segmentsOf("base", 4, [{ kind: "del", a: 1, b: 3 }]))
     expect(lineThroughEdits(null, -3, placed, "base")).toEqual({ points: null, flatDb: -3 })

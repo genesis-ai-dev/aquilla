@@ -98,6 +98,26 @@ describe("the volume's full range (Sam, Nov 30: −∞ to +24 dB)", () => {
   })
 })
 
+describe("an insert moves the volume line (Sam, Nov 30)", () => {
+  it("plays and draws the points after an insert later by its length, holds the level across it, and Undo puts both back", async () => {
+    const { view } = await open(take(LINE))
+    act(() => view.result.current.select(1.5, 1.5))
+    act(() => view.result.current.insertAudio("rec-1", { data: new Float32Array(48_000), rate: 48_000, duration: 1, peak: 1 } as never, { kind: "recording", label: "New recording" } as never))
+    const ed = view.result.current
+    expect(ed.lineEditable).toBe(false)
+    const line = ed.clip.line!
+    const at = (ms: number) => line.reduce((best, p) => (Math.abs(p.atMs - ms) < Math.abs(best.atMs - ms) ? p : best)).db
+    // Before 1.5 s: as it was (a point at 1 s, 0 dB).
+    expect(at(1000)).toBe(0)
+    // After the new second: the points at 2 s and 3 s now sit at 3 s and 4 s.
+    expect(at(3000)).toBeCloseTo(-6, 2)
+    expect(at(4000)).toBeCloseTo(0, 2)
+    act(() => { view.result.current.undoUnsaved() })
+    expect(view.result.current.lineEditable).toBe(true)
+    expect(view.result.current.clip.line).toEqual(LINE)
+  })
+})
+
 describe("review fixes (Nov 30)", () => {
   it("a fade change on a shaped take sends its volume exactly as stored, so the line never moves", async () => {
     const { host, view } = await open(take(LINE, -3.7))

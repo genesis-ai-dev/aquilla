@@ -20,6 +20,7 @@ function fakeEditor(points: GainPoint[] | null, over: Partial<StationEditor> = {
     trimB: 6.58,
     pcm: { duration: 6.58 },
     points,
+    clip: { line: points },
     lineEditable: true,
     selPoint: null,
     setLiveLevel: vi.fn(),
@@ -208,5 +209,18 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(screen.getByTestId("station-points-wait").textContent).toBe("Volume points come back after you save")
     render(<StationLevels ed={fakeEditor(DIP)} lane={null} hover />)
     expect(screen.getAllByTestId("station-points-wait")).toHaveLength(1)
+  })
+})
+
+// Sam, Nov 30: with an insert unsaved, the line drawn is the one that plays —
+// carried through the edit onto the edited clock (ed.clip.line), never the
+// recording's own points, which would sit over the new audio.
+describe("the line while deletes or inserts are unsaved", () => {
+  it("draws the line carried through the edits, not the recording's points", () => {
+    const shifted = [{ atMs: 1000, db: -6 }, { atMs: 4000, db: -6 }]
+    const ed = fakeEditor(DIP, { lineEditable: false, clip: { line: shifted } } as unknown as Partial<StationEditor>)
+    const { container } = render(<StationLevels ed={ed} lane={null} hover={false} />)
+    const ys = new Set(container.querySelector("polyline")!.getAttribute("points")!.split(" ").map((xy) => xy.split(",")[1]))
+    expect([...ys]).toEqual([levelTopPct(-6).toFixed(2)])
   })
 })

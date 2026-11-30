@@ -5,6 +5,7 @@ import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement,
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
 import { CEILING_HEADROOM, ceilingCurve } from "./peak-guard"
+import { lineDbAt } from "./volume-line"
 import { setLowMemoryMode } from "@/lib/perf/low-memory"
 import { lineAverageDb, SILENCE_FLOOR_DB } from "./volume-line"
 
@@ -169,7 +170,7 @@ describe("a take's level in an export", () => {
     const line = partsLine(parts)!
     expect(line.length).toBeGreaterThan(50)
     expect(line.every((p) => p.curve === undefined)).toBe(true)
-    expect(levelAt(0.5, parts)).toBeCloseTo(Math.pow(10, -6 / 20), 6)
+    expect(levelAt(0.5, parts)).toBeCloseTo(Math.pow(10, lineDbAt(parts[0].line!, 500) / 20), 6)
   })
 
   it("puts the exports' ceiling after the limiter, so a +24 dB line never clips in playback (Sam, Nov 30)", () => {
@@ -275,9 +276,9 @@ describe("an evened-out take in an export", () => {
 
 // AQU-2668: a take's volume LINE on playback. The line rides its own gain node
 // after the take's fades (element → fades → line → track → main → guard),
-// scheduled as automation on the shared context: straight in dB between
-// points (exponentialRampToValueAtTime is exactly that), from where the
-// element is now — at its start, after a seek, and after a hold.
+// scheduled as automation on the shared context: the line as drawn (Sam,
+// Nov 30: straight on screen), sampled every ~10 ms into exponential ramps,
+// from where the element is now — at its start, after a seek, and after a hold.
 describe("a take's volume line on playback", () => {
   const line = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -10 }, { atMs: 3000, db: 0 }]
   const amp = (db: number) => Math.pow(10, db / 20)
@@ -328,9 +329,10 @@ describe("a take's volume line on playback", () => {
 
   it("reads the line onto the take's level, correction included, with its average as the fallback", () => {
     const l = clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000, loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16 })!
-    expect(l.line).toEqual([{ atMs: 1000, db: 8 }, { atMs: 2000, db: -2 }, { atMs: 3000, db: 8 }])
+    // The correction raises the line's level and keeps the shape drawn from its own points.
+    for (const ms of [1000, 1500, 2000, 2700, 3000]) expect(lineDbAt(l.line, ms)).toBeCloseTo(8 + lineDbAt(line, ms), 2)
     expect(l.gainDb).toBeCloseTo(8 + lineAverageDb(line, 1000, 3000), 6)
-    expect(levelAt(1.5, l)).toBeCloseTo(amp(3), 6)
+    expect(levelAt(1.5, l)).toBeCloseTo(amp(8 + lineDbAt(line, 1500)), 3)
     // A take with only a line (0 dB average, no fades) still has a level.
     expect(clipLevelOf({ gainPoints: [{ atMs: 0, db: 3 }, { atMs: 1000, db: -3 }], trimEndMs: 1000 })).not.toBeNull()
   })
@@ -342,12 +344,14 @@ describe("a take's volume line on playback", () => {
     const node = lineNode(calls)!
     const mine = calls.filter((c) => c.node === node)
     expect(mine[0].op).toBe("cancel")
-    expect(mine.find((c) => c.op === "set")!.v).toBeCloseTo(amp(-5), 6)
+    expect(mine.find((c) => c.op === "set")!.v).toBeCloseTo(amp(lineDbAt(line, 1500)), 6)
+    // Each ramp lands on the line as drawn, where the take will be then; the
+    // points themselves are among them.
     const ramps = mine.filter((c) => c.op === "exp")
-    expect(ramps.map((r) => [Math.round(r.t! * 1000) / 1000, Math.round(r.v! * 1e6) / 1e6])).toEqual([
-      [10.5, Math.round(amp(-10) * 1e6) / 1e6],
-      [11.5, 1],
-    ])
+    for (const r of ramps) expect(r.v!).toBeCloseTo(amp(lineDbAt(line, (1.5 + r.t! - 10) * 1000)), 6)
+    expect(ramps.some((r) => Math.abs(r.t! - 10.5) < 1e-9 && Math.abs(r.v! - amp(-10)) < 1e-9)).toBe(true)
+    expect(ramps.at(-1)!.t).toBeCloseTo(11.5, 9)
+    expect(ramps.at(-1)!.v).toBeCloseTo(1, 9)
   })
 
   // Review (Nov 30): a joined copy's parts meet at one moment. The second
@@ -358,7 +362,10 @@ describe("a take's volume line on playback", () => {
       { gainDb: -6, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 1 },
       { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 1, endSec: 2, line: [{ atMs: 1000, db: 6 }, { atMs: 2000, db: 0 }] },
     ]
-    expect(partsLine(parts)).toEqual([{ atMs: 0, db: -6 }, { atMs: 1000, db: -6 }, { atMs: 1000, db: 6 }, { atMs: 2000, db: 0 }])
+    const pl = partsLine(parts)!
+    expect(pl.slice(0, 3)).toEqual([{ atMs: 0, db: -6 }, { atMs: 1000, db: -6 }, { atMs: 1000, db: 6 }])
+    expect(pl.at(-1)).toEqual({ atMs: 2000, db: 0 })
+    for (const p of pl.slice(3)) expect(p.db).toBeCloseTo(lineDbAt(parts[1].line!, p.atMs), 6)
     const { calls } = stubContext()
     const { el } = element(0, false)
     expect(mixElement(el, "recording", parts)).toBe(true)
@@ -385,14 +392,14 @@ describe("a take's volume line on playback", () => {
     fire("pause")
     const held = calls.filter((c) => c.node === node)
     expect(held.map((c) => c.op)).toEqual(["cancel", "set"])
-    expect(held[1].v).toBeCloseTo(amp(-5), 6)
+    expect(held[1].v).toBeCloseTo(amp(lineDbAt(line, 2500)), 6)
     calls.length = 0
     el.paused = false
     fire("play")
     const resumed = calls.filter((c) => c.node === node)
-    expect(resumed.map((c) => c.op)).toEqual(["cancel", "set", "exp"])
-    expect(resumed[2].t).toBeCloseTo(20.5, 6)
-    expect(resumed[2].v).toBeCloseTo(1, 6)
+    expect(resumed.slice(0, 3).map((c) => c.op)).toEqual(["cancel", "set", "exp"])
+    expect(resumed.at(-1)!.t).toBeCloseTo(20.5, 6)
+    expect(resumed.at(-1)!.v).toBeCloseTo(1, 6)
   })
 
   it("re-schedules from the new place after a seek", () => {
@@ -405,7 +412,10 @@ describe("a take's volume line on playback", () => {
     fire("seeked")
     const mine = calls.filter((c) => c.node === node)
     expect(mine.find((c) => c.op === "set")!.v).toBeCloseTo(amp(-10), 6)
-    expect(mine.filter((c) => c.op === "exp")).toHaveLength(1)
+    // Nothing behind the new place is scheduled: only what is ahead of 2 s.
+    const exps = mine.filter((c) => c.op === "exp")
+    expect(exps.every((c) => c.t! > 10)).toBe(true)
+    expect(exps.at(-1)!.v).toBeCloseTo(1, 9)
   })
 
   it("plays at the line's average when the context can't schedule it (no ramp, or a ramp that throws)", () => {
@@ -445,11 +455,16 @@ describe("a take's volume line on playback", () => {
     mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 1000, db: 0 }, { atMs: 2000, db: null }, { atMs: 3000, db: 0 }], trimStartMs: 1000, trimEndMs: 3000 }))
     const node = lineNode(calls)!
     const mine = calls.filter((c) => c.node === node).slice(2)
-    expect(mine.map((c) => [c.op, Math.round(c.t! * 1000) / 1000])).toEqual([["exp", 10.5], ["set", 10.5], ["set", 10.5], ["exp", 11.5]])
-    expect(mine[0].v).toBeCloseTo(floor, 12)
-    expect(mine[1].v).toBe(0)
-    expect(mine[2].v).toBeCloseTo(floor, 12)
-    expect(mine[3].v).toBeCloseTo(1, 9)
+    // Down along the line, never under the floor, to 0 at the point…
+    const at = mine.filter((c) => Math.abs(c.t! - 10.5) < 1e-9)
+    expect(at.map((c) => c.op)).toEqual(["exp", "set", "set"])
+    expect(at[0].v).toBeCloseTo(floor, 12)
+    expect(at[1].v).toBe(0)
+    // …then up again from the floor.
+    expect(at[2].v).toBeCloseTo(floor, 12)
+    expect(mine.filter((c) => c.op === "exp").every((c) => c.v! >= floor - 1e-12)).toBe(true)
+    expect(mine.at(-1)!.t).toBeCloseTo(11.5, 9)
+    expect(mine.at(-1)!.v).toBeCloseTo(1, 9)
   })
 
   // Sam, Nov 19 (sample-level zoom): a point's time is kept to the microsecond.
@@ -468,11 +483,11 @@ describe("a take's volume line on playback", () => {
     mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 0, db: null }, { atMs: 1000, db: null }, { atMs: 2000, db: 0 }], trimEndMs: 2000 }))
     const node = lineNode(calls)!
     const mine = calls.filter((c) => c.node === node)
-    expect(mine.map((c) => c.op)).toEqual(["cancel", "set", "set", "exp"])
+    expect(mine.slice(0, 4).map((c) => c.op)).toEqual(["cancel", "set", "set", "exp"])
     expect(mine[1].v).toBe(0)
     expect(mine[2].v).toBeCloseTo(amp(SILENCE_FLOOR_DB), 12)
     expect(mine[2].t).toBeCloseTo(10.5, 9)
-    expect(mine[3].t).toBeCloseTo(11.5, 9)
+    expect(mine.at(-1)!.t).toBeCloseTo(11.5, 9)
   })
 
   // Review S2: low-memory mode switched on mid-session. The line node must

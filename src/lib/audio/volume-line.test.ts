@@ -1,5 +1,6 @@
 // AQU-2668: a take's volume line — the pure model every reader shares.
 import { describe, expect, it } from "vitest"
+import { lineDbOpen, linePos, linePosOpen } from "./line-scale"
 import {
   insertPoint,
   sampledLine,
@@ -27,6 +28,9 @@ import {
 
 /** Points; `null` dB is silence (−∞), the one stored form (JSON has no −Infinity). */
 const L = (...p: [number, number | null][]): GainPoint[] => p.map(([atMs, db]) => ({ atMs, db }))
+/** Sam, Nov 30: a segment is straight ON SCREEN — in the line scale's
+ *  position — so the level `u` of the way from `a` to `b` dB is this. */
+const onScale = (a: number, b: number, u: number) => lineDbOpen(linePosOpen(a) + (linePosOpen(b) - linePosOpen(a)) * u)
 /** The average gain over [a, b] as a dense sum, in dB — the check on the closed form. */
 const ampAvgDb = (line: GainPoint[], a: number, b: number) => {
   let sum = 0
@@ -36,13 +40,26 @@ const ampAvgDb = (line: GainPoint[], a: number, b: number) => {
 }
 
 describe("reading the line", () => {
-  it("is straight in dB between points, and holds its ends outside them", () => {
+  it("is straight on screen between points (in the scale's position), and holds its ends outside them", () => {
     const line = L([1000, 0], [2000, -10])
     expect(lineDbAt(line, 0)).toBe(0)
     expect(lineDbAt(line, 1000)).toBe(0)
-    expect(lineDbAt(line, 1500)).toBeCloseTo(-5, 9)
-    expect(lineDbAt(line, 1900)).toBeCloseTo(-9, 9)
+    expect(lineDbAt(line, 1500)).toBeCloseTo(onScale(0, -10, 0.5), 9)
+    expect(lineDbAt(line, 1900)).toBeCloseTo(onScale(0, -10, 0.9), 9)
     expect(lineDbAt(line, 5000)).toBe(-10)
+    // Above 0 dB the scale is straight in dB, so the line is too.
+    expect(lineDbAt(L([0, 0], [1000, 12]), 500)).toBeCloseTo(6, 9)
+  })
+
+  // Sam, Nov 30: "why is this line curved when I've not used the curve tool?"
+  it("a 0 → −40 segment's middle is the middle of the screen positions", () => {
+    const line = L([0, 0], [1000, -40])
+    const mid = lineDbAt(line, 500)
+    expect(linePos(mid)).toBeCloseTo((linePos(0) + linePos(-40)) / 2, 9)
+    // Not the old straight-in-dB −20, which drew as a sweeping curve.
+    expect(mid).toBeGreaterThan(-20)
+    // A player sampling it, and the gain it renders, read the same level.
+    expect(lineDbAt(sampledLine(line), 500)).toBeCloseTo(mid, 6)
   })
 
   it("has no line without points: the caller's flat volume reads", () => {
@@ -75,13 +92,14 @@ describe("silence", () => {
     expect(lineDbAt(L([0, null]), 50)).toBe(-Infinity)
   })
 
-  it("ramps toward and away from it straight in dB, through the floor", () => {
+  it("ramps toward and away from it straight on screen, all the way down to the scale's bottom", () => {
     const line = L([0, 0], [1000, null], [2000, -6])
-    // Board 75 draws the same floor: one constant for the drawing, playback and exports.
     expect(SILENCE_FLOOR_DB).toBe(-80)
-    expect(lineDbAt(line, 500)).toBeCloseTo(-40, 9)
-    expect(lineDbAt(line, 999)).toBeCloseTo(-79.92, 9)
-    expect(lineDbAt(line, 1500)).toBeCloseTo(-43, 9)
+    expect(lineDbAt(line, 500)).toBeCloseTo(onScale(0, -Infinity, 0.5), 9)
+    expect(lineDbAt(line, 999)).toBeLessThan(-60)
+    expect(lineDbAt(line, 1500)).toBeCloseTo(onScale(-Infinity, -6, 0.5), 9)
+    // A player's sampled ramp stops at the floor, then is 0 at the point.
+    expect(Math.min(...sampledLine(line).filter((p) => p.db != null).map((p) => p.db as number))).toBeGreaterThanOrEqual(SILENCE_FLOOR_DB)
   })
 
   it("averages in amplitude, so a silent stretch lowers the average and doesn't sink it", () => {
@@ -115,7 +133,7 @@ describe("silence", () => {
       { points: null, flatDb: 0, fromMs: 0, toMs: 1000, atMs: 1000 },
     ])
     expect(joined.points).toEqual(L([1000 - SEAM_RAMP_MS / 2, null], [1000 + SEAM_RAMP_MS / 2, 0]))
-    expect(lineDbAt(joined.points, 1000)).toBeCloseTo(SILENCE_FLOOR_DB / 2, 6)
+    expect(lineDbAt(joined.points, 1000)).toBeCloseTo(onScale(-Infinity, 0, 0.5), 6)
     expect(lineDbAt(joined.points, 500)).toBe(-Infinity)
   })
 })
@@ -380,10 +398,13 @@ describe("bent segments", () => {
   it("a bow: positive starts slow, negative starts fast; an S passes through the middle", () => {
     expect(lineDbAt(bow(0.5), 500)).toBeLessThan(-6)
     expect(lineDbAt(bow(-0.5), 500)).toBeGreaterThan(-6)
-    expect(lineDbAt(ess(0.6), 500)).toBeCloseTo(-6, 9)
+    // Bends sit on the straight-on-screen segment: the S crosses its middle.
+    expect(lineDbAt(ess(0.6), 500)).toBeCloseTo(onScale(-12, 0, 0.5), 9)
+    expect(lineDbAt(bow(0.5), 500)).toBeLessThan(onScale(-12, 0, 0.5))
+    expect(lineDbAt(bow(-0.5), 500)).toBeGreaterThan(onScale(-12, 0, 0.5))
     // Slow, fast, slow: under the straight line early, over it late.
-    expect(lineDbAt(ess(0.6), 200)).toBeLessThan(-12 + 12 * 0.2)
-    expect(lineDbAt(ess(0.6), 800)).toBeGreaterThan(-12 + 12 * 0.8)
+    expect(lineDbAt(ess(0.6), 200)).toBeLessThan(onScale(-12, 0, 0.2))
+    expect(lineDbAt(ess(0.6), 800)).toBeGreaterThan(onScale(-12, 0, 0.8))
     // The S's two halves meet with one slope (no corner at the middle).
     const slope = (u: number) => (segmentFrac(u + 1e-6, 0.6, "s") - segmentFrac(u - 1e-6, 0.6, "s")) / 2e-6
     expect(slope(0.5 - 1e-4)).toBeCloseTo(slope(0.5 + 1e-4), 2)
@@ -452,8 +473,9 @@ describe("bent segments", () => {
     expect(s.every((p) => p.curve === undefined)).toBe(true)
     // Straight between neighbours, the sampled line stays within 0.1 dB of the curve.
     for (let ms = 0; ms <= 1000; ms += 7) expect(Math.abs(lineDbAt(s, ms) - lineDbAt(line, ms))).toBeLessThan(0.1)
-    const plain = L([0, 0], [10, -3])
-    expect(sampledLine(plain)).toBe(plain)
+    // A level line has nothing to sample.
+    const level = L([0, -3], [10, -3])
+    expect(sampledLine(level)).toBe(level)
   })
 
   it("adding a point on a bend keeps the curve where it was", () => {

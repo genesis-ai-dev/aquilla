@@ -53,3 +53,22 @@ export function lineDb(pos: number): number {
 
 /** The ticks at the lane's edge, top to bottom. */
 export const LINE_SCALE_TICKS: readonly number[] = [24, 18, 12, 6, 0, -6, -12, -20, -40, -Infinity]
+
+/**
+ * The scale's position for a level, NOT held at the top: above +24 it keeps
+ * going at the same rate (a corrected level can pass +24). What a segment is
+ * interpolated in (volume-line.ts): straight here is straight on screen.
+ * −∞ is 0.
+ */
+export function linePosOpen(db: number): number {
+  if (Number.isNaN(db) || db === -Infinity) return 0
+  if (db >= 0) return 0.5 + (db / LINE_SCALE_MAX_DB) * 0.5
+  return linePos(db)
+}
+
+/** The inverse of `linePosOpen`: position → dB, past 1 above +24; 0 or less is −∞. */
+export function lineDbOpen(pos: number): number {
+  if (!(pos > 0)) return -Infinity
+  if (pos >= 0.5) return ((pos - 0.5) / 0.5) * LINE_SCALE_MAX_DB
+  return lineDb(pos)
+}

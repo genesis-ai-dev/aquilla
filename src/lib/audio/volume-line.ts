@@ -6,9 +6,15 @@
 // THE MODEL.
 // - A list of points: `atMs` on the take's RECORDING clock (the same clock as
 //   its trim, so a trim never moves the line off the sound under it) and `db`.
-// - Straight segments between points, straight in dB (what a dB-scaled line
-//   draws; Web Audio's exponentialRampToValueAtTime is exactly this, so
-//   playback and export agree to the sample).
+// - Straight segments between points, STRAIGHT ON SCREEN (Sam, Nov 30: "why
+//   is this line curved when I've not used the curve tool?"): a segment is
+//   interpolated in the line scale's POSITION (line-scale.ts, the taper the
+//   Station's lane draws), the way Logic's automation is straight in its
+//   fader's scale, and sounds the way it looks. Until Nov 30 segments were
+//   straight in dB, which that scale drew as a sweeping curve below 0 dB.
+//   SAVED LINES KEEP THEIR POINTS: only the shape between them changed.
+//   Every reader goes through `segmentDb`: the drawing, every export (per
+//   sample, `lineDbAt`), and playback (`sampledLine`, short ramps).
 // - CURVES (Sam, Nov 30: "Logic's built it. Just build that"): a segment may
 //   bend, stored on its FIRST point as `curve` (−1…1) and `shape` (absent: one
 //   bow, fast-then-slow or slow-then-fast; "s": an S). Never extra points.
@@ -41,7 +47,10 @@
 //   line it holds the line's average GAIN (amplitude, so silence lowers it
 //   without sinking it), held in those limits: `storedFlatDb`.
 // The sync worker imports this file for its own check (events/volume-line.ts),
-// so the two can never disagree. Keep it pure: no imports.
+// so the two can never disagree. Keep it pure: its one import is the pure
+// line-scale.ts.
+
+import { lineDbOpen, linePosOpen } from "./line-scale"
 
 export interface GainPoint {
   /** On the take's recording clock, ms, to the microsecond (Sam, Nov 19:
@@ -104,12 +113,15 @@ export const storedPointDb = (db: number): number | null => (db === -Infinity ? 
 /** A point's level raised or lowered by `deltaDb` (the correction); silence stays silence. */
 export const plusDb = (p: GainPoint, deltaDb: number): GainPoint => ({ ...p, db: p.db == null ? null : p.db + deltaDb })
 
-/** Between two points, at `ms`: straight in dB (or along `a`'s bend), a silent end read as the floor. */
+/** Between two points, at `ms`: straight in the line scale's position (or
+ *  along `a`'s bend in it); a silent end is the scale's bottom, so the level
+ *  falls all the way to silence there. */
 function segmentDb(a: GainPoint, b: GainPoint, ms: number): number {
   if (a.db == null && b.db == null) return -Infinity
-  const da = a.db ?? SILENCE_FLOOR_DB
-  const dbb = b.db ?? SILENCE_FLOOR_DB
-  return da + (dbb - da) * segmentFrac((ms - a.atMs) / (b.atMs - a.atMs), a.curve, a.shape)
+  if (a.db === b.db) return a.db as number
+  const pa = linePosOpen(pointDb(a))
+  const pb = linePosOpen(pointDb(b))
+  return lineDbOpen(pa + (pb - pa) * segmentFrac((ms - a.atMs) / (b.atMs - a.atMs), a.curve, a.shape))
 }
 
 /** The line's level at `ms`, dB (−Infinity: silent); `flatDb` when there is no line. */
@@ -164,15 +176,14 @@ export function lineAverageDb(points: readonly GainPoint[] | null | undefined, f
     const d0 = at(t0)
     const d1 = at(t1)
     if (d0 === -Infinity && d1 === -Infinity) continue
-    let seg = -1
-    for (let k = 0; k < points.length && points[k].atMs <= t0; k++) seg = k
-    if (seg >= 0 && seg < points.length - 1 && isBent(points[seg])) {
-      // A bent stretch: Simpson's rule over its gain (smooth, so 64 steps is plenty).
+    if (d0 !== d1) {
+      // A sloping stretch (straight in the scale, or bent): Simpson's rule
+      // over its gain (smooth, so 64 steps is plenty).
       const N = 64
       const h = (t1 - t0) / N
       let acc = 0
       for (let k = 0; k <= N; k++) {
-        const g = gainOf(k === 0 ? d0 : k === N ? d1 : lineDbAt(points, t0 + k * h))
+        const g = gainOf(lineDbAt(points, t0 + k * h))
         acc += g * (k === 0 || k === N ? 1 : k % 2 ? 4 : 2)
       }
       sum += (acc * h) / 3
@@ -323,24 +334,35 @@ export function sliceLine(points: readonly GainPoint[], fromMs: number, toMs: nu
 }
 
 /** The line for a player that ramps straight in dB (Web Audio's exponential
- *  ramps): each bent segment sampled into short straight pieces, about every
- *  `stepMs` (8 to 96 per segment), so playback follows the curve. A line with
- *  no bends comes back as it is. */
+ *  ramps): each sloping segment (straight in the scale, or bent) sampled into
+ *  short straight-in-dB pieces, about every `stepMs` (8 to 96 per segment),
+ *  so playback follows the line as drawn. Toward silence a piece stops at
+ *  SILENCE_FLOOR_DB (the player sets 0 at the silent point). A line of level
+ *  stretches only comes back as it is. */
 export function sampledLine(points: readonly GainPoint[], stepMs = 10): readonly GainPoint[] {
-  if (!points.some(isBent)) return points
+  // A step (two points at one moment, where a joined copy's parts meet) is not sampled.
+  const slopes = (i: number) => i < points.length - 1 && points[i].db !== points[i + 1].db && points[i + 1].atMs > points[i].atMs
+  if (!points.some((_, i) => slopes(i))) return points
   const out: GainPoint[] = []
   for (let i = 0; i < points.length; i++) {
     const a = points[i]
     out.push({ atMs: a.atMs, db: a.db })
     const b = points[i + 1]
-    if (!b || !isBent(a) || (a.db == null && b.db == null)) continue
+    if (!b || !slopes(i)) continue
     const n = Math.max(8, Math.min(96, Math.ceil((b.atMs - a.atMs) / stepMs)))
     for (let k = 1; k < n; k++) {
       const t = a.atMs + ((b.atMs - a.atMs) * k) / n
-      out.push({ atMs: t, db: segmentDb(a, b, t) })
+      out.push({ atMs: t, db: Math.max(SILENCE_FLOOR_DB, segmentDb(a, b, t)) })
     }
   }
   return out
+}
+
+/** The line with `deltaDb` added to its LEVEL (the evening-out correction, a
+ *  track's volume), keeping its shape: sampled first (`sampledLine`), so the
+ *  shape is the one drawn from the person's own points, then raised. */
+export function offsetLine(points: readonly GainPoint[], deltaDb: number): GainPoint[] {
+  return sampledLine(points).map((p) => plusDb({ atMs: p.atMs, db: p.db }, deltaDb))
 }
 
 /** How far the line would move at `p` if it were dropped (dB; silence weighs heavily). */
@@ -481,7 +503,7 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
     const b = out[i + 1]
     if (a && b && !isBent(a) && !isBent(p)) {
       if (a.db == null && p.db == null && b.db == null) continue
-      if (a.db != null && p.db != null && b.db != null && Math.abs(a.db + ((b.db - a.db) * (p.atMs - a.atMs)) / (b.atMs - a.atMs) - p.db) < 0.005) continue
+      if (a.db != null && p.db != null && b.db != null && Math.abs(segmentDb(a, b, p.atMs) - p.db) < 0.005) continue
     }
     lean.push(p)
   }

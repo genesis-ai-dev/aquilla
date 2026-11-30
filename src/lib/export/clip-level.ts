@@ -14,7 +14,7 @@
 // caller names where its kept part starts on the recording's clock.
 
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "@/lib/audio/take-gain"
-import { lineDbAt, plusDb, type GainPoint } from "@/lib/audio/volume-line"
+import { lineDbAt, type GainPoint } from "@/lib/audio/volume-line"
 import { guardPeak } from "@/lib/audio/peak-guard"
 
 export interface ClipLevelFields extends TakeGainFields {
@@ -24,6 +24,11 @@ export interface ClipLevelFields extends TakeGainFields {
    *  by `withTrackVolumes` for an export. Playback never reads it: there the
    *  mixer's track node applies it. */
   trackGainDb?: number | null
+  /** On an export's own clip record (`levelFields`): the evening-out
+   *  correction the record's line is raised by. Kept apart from the points
+   *  (Sam, Nov 30): a segment is straight on screen between the person's own
+   *  points, so a level added to the points would bend it. */
+  lineOffsetDb?: number | null
 }
 
 /** The gain an export applies: the take's stages, then its track's volume
@@ -48,7 +53,7 @@ export function levelFields(att: ClipLevelFields | null | undefined): ClipLevelF
   const c = evenOutCorrection(att).correctionDb
   return {
     gainDb: takeGainDb(att),
-    ...(line ? { gainPoints: line.map((p) => plusDb(p, c)) } : {}),
+    ...(line ? { gainPoints: line, ...(c ? { lineOffsetDb: c } : {}) } : {}),
     trackGainDb: att!.trackGainDb ?? null,
     fadeInMs: att!.fadeInMs ?? null,
     fadeOutMs: att!.fadeOutMs ?? null,
@@ -71,7 +76,7 @@ export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLev
   const line = lineOf(att)
   const flat = Math.pow(10, exportGainDb(att!) / 20)
   // The line's own reading, plus the correction and the track's volume.
-  const dbAt = line ? lineWalker(line, evenOutCorrection(att).correctionDb + (att!.trackGainDb ?? 0)) : null
+  const dbAt = line ? lineWalker(line, evenOutCorrection(att).correctionDb + (att!.lineOffsetDb ?? 0) + (att!.trackGainDb ?? 0)) : null
   const startMs = keptStartMs ?? Math.max(0, att!.trimStartMs ?? 0)
   const msPerSample = 1000 / rate
   const fin = Math.round(((att!.fadeInMs ?? 0) / 1000) * rate)

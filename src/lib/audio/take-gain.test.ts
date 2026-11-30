@@ -5,6 +5,7 @@
 // The correction depends on the recording and the target ALONE, so a user's
 // volume reads relative to the evened level: 0 dB means "as evened".
 import { describe, expect, it } from "vitest"
+import { lineDbAt } from "./volume-line"
 import { DEFAULT_EVEN_TARGET_LUFS, MAX_EVEN_CUT_DB, MAX_EVEN_RAISE_DB, MONO_METER_OFFSET_DB, PEAK_CEILING_DBTP, takeGain, takeGainDb, takeFlatDb, takeGainAt, takeLineDbAt, waveLevelScale } from "./take-gain"
 import { SILENT_LUFS } from "./loudness"
 import { lineAverageDb } from "./volume-line"
@@ -117,13 +118,13 @@ describe("a take's volume line", () => {
   })
 
   it("with points plays the line, and the stored flat volume is only for copies that can't", () => {
-    expect(takeLineDbAt({ gainDb: -3, gainPoints: line }, 1500)).toBeCloseTo(-5, 9)
+    expect(takeLineDbAt({ gainDb: -3, gainPoints: line }, 1500)).toBeCloseTo(lineDbAt(line, 1500), 9)
     expect(takeLineDbAt({ gainDb: -3, gainPoints: line }, 0)).toBe(0)
   })
 
   it("adds the evening-out correction before the line, which it never changes", () => {
     const evened = { loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16, gainPoints: line }
-    expect(takeLineDbAt(evened, 1500)).toBeCloseTo(8 - 5, 9)
+    expect(takeLineDbAt(evened, 1500)).toBeCloseTo(8 + lineDbAt(line, 1500), 9)
     expect(takeLineDbAt(evened, 2500)).toBeCloseTo(8 - 10, 9)
     expect(takeGain(evened).correctionDb).toBeCloseTo(8, 9)
   })
@@ -131,7 +132,7 @@ describe("a take's volume line", () => {
   it("puts the fades on top, inside the kept part", () => {
     const att = { gainPoints: line, trimStartMs: 1000, trimEndMs: 3000, fadeInMs: 500, fadeOutMs: 1000 }
     expect(takeGainAt(att, 1000)).toBe(0)
-    expect(takeGainAt(att, 1250)).toBeCloseTo(0.5 * Math.pow(10, -2.5 / 20), 9)
+    expect(takeGainAt(att, 1250)).toBeCloseTo(0.5 * Math.pow(10, lineDbAt(line, 1250) / 20), 9)
     expect(takeGainAt(att, 2500)).toBeCloseTo(0.5 * Math.pow(10, -10 / 20), 9)
     expect(takeGainAt(att, 3000)).toBe(0)
   })

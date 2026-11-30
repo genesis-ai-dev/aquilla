@@ -7,8 +7,9 @@
 // AQU-2668: a take whose volume is a LINE (volume-line.ts) gets a second gain
 // node after its fades, made the first time it needs one, which carries the
 // line (correction included) as automation on this one shared context:
-// exponentialRampToValueAtTime between points, which is exactly a straight
-// line in dB — the same curve every export renders. The fade node then
+// exponentialRampToValueAtTime between the line's points sampled every ~10 ms
+// (`sampledLine`: straight in the Station's scale, bends included), the same
+// curve every export renders per sample. The fade node then
 // carries the fades alone. Re-scheduled from where the element is on play,
 // seek, pause (a hold: the level there, nothing ahead) and rate changes.
 // WEAK HARDWARE (Sam's standing rule): where the line can't be scheduled
@@ -31,7 +32,7 @@
 
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "./take-gain"
-import { lineDbAt, plusDb, sampledLine, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
+import { lineDbAt, offsetLine, sampledLine, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
 import { CEILING_HEADROOM, ceilingCurve } from "./peak-guard"
 import { isLowMemoryActive } from "@/lib/perf/low-memory"
 
@@ -72,7 +73,8 @@ export function clipLevelOf(att: (TakeGainFields & {
   const level: ClipLevel = { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
   if (own) {
     const c = evenOutCorrection(att).correctionDb
-    level.line = own.map((p) => plusDb(p, c))
+    // The correction raises the line's level and keeps its drawn shape.
+    level.line = c ? offsetLine(own, c) : own
   }
   return level
 }

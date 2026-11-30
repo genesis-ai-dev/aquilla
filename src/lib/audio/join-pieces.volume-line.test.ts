@@ -103,8 +103,9 @@ describe("joinTakePieces writes the stitched level", () => {
     const pts = gains[0].gainPoints as { atMs: number; db: number }[]
     // The first piece's 800 ms, then the second's ramp from 0 to -12 over 1 s.
     expect(lineDbAt(pts, 400)).toBe(-6)
+    const second = [{ atMs: 1500, db: 0 }, { atMs: 2500, db: -12 }]
     expect(lineDbAt(pts, 800)).toBeCloseTo(-3, 1)
-    expect(lineDbAt(pts, 1300)).toBeCloseTo(-6, 1)
+    expect(lineDbAt(pts, 1300)).toBeCloseTo(lineDbAt(second, 2000), 1)
     expect(lineDbAt(pts, 1800)).toBe(-12)
   })
 

@@ -9,6 +9,8 @@ import { exportAudioByCharacter } from "./audio-by-character"
 import { exportAudioPerLine } from "./audio-per-line"
 import { applyClipLevelPcm, guardPeak, hasClipLevel, levelFields } from "./clip-level"
 import { takeGainAt } from "@/lib/audio/take-gain"
+import { lineDbAt, sampledLine } from "@/lib/audio/volume-line"
+import { linePos } from "@/lib/audio/line-scale"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
@@ -45,15 +47,16 @@ describe("the line on a take's samples", () => {
     expect(out[Math.round(1 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -5 / 20), 6)
   })
 
-  // Sam, Nov 19: a silent point is −∞. The export follows the same curve as
-  // playback (straight in dB toward the −80 dB floor) and silence is exact zeros.
-  it("renders silence as exact zeros, and the ramp into it through the floor", () => {
+  // Sam, Nov 19: a silent point is −∞, and silence is exact zeros. Nov 30: the
+  // ramp into it is the line as drawn (straight on screen), the same reading
+  // playback samples.
+  it("renders silence as exact zeros, and the ramp into it as the line is drawn", () => {
     const att = { gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1000, db: null }, { atMs: 2000, db: null }, { atMs: 3000, db: 0 }] }
     const out = applyClipLevelPcm(new Float32Array(3 * RATE).fill(LEVEL), RATE, att, 0)
-    expect(out[Math.round(0.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -40 / 20), 9)
+    expect(out[Math.round(0.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, lineDbAt(att.gainPoints, 500) / 20), 6)
     for (let i = RATE; i <= 2 * RATE; i += 97) expect(out[i]).toBe(0)
     expect(out[2 * RATE]).toBe(0)
-    expect(out[Math.round(2.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, -40 / 20), 9)
+    expect(out[Math.round(2.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, lineDbAt(att.gainPoints, 2500) / 20), 6)
     for (const i of [100, 30_000, 120_000, 140_000]) expect(out[i]).toBeCloseTo(guardPeak(LEVEL * takeGainAt(att, (i * 1000) / RATE)), 6)
   })
 
@@ -64,7 +67,7 @@ describe("the line on a take's samples", () => {
     const out = applyClipLevelPcm(new Float32Array(2 * RATE).fill(LEVEL), RATE, att, 0)
     expect(out[59259]).toBeCloseTo(LEVEL, 9)
     expect(out[59260]).toBeLessThan(LEVEL * 0.95)
-    expect(out[59260]).toBeCloseTo(LEVEL * Math.pow(10, (-80 * (1234.5833333 - 1234.567)) / 0.1 / 20), 4)
+    expect(out[59260]).toBeCloseTo(LEVEL * Math.pow(10, lineDbAt(att.gainPoints, (59260 * 1000) / RATE) / 20), 4)
   })
 
   it("reads the kept part's start off the take when the caller doesn't name it", () => {
@@ -75,7 +78,9 @@ describe("the line on a take's samples", () => {
   it("a take with only a line has a level; its export record carries the line, correction included", () => {
     expect(hasClipLevel({ gainPoints: [{ atMs: 0, db: 2 }, { atMs: 100, db: -2 }] })).toBe(true)
     const rec = levelFields(take)
-    expect(rec.gainPoints).toEqual([{ atMs: 800, db: 4 }, { atMs: 1500, db: -5 }, { atMs: 2200, db: 6 }])
+    // The person's own points, the correction beside them (never in them: it would bend the line).
+    expect(rec.gainPoints).toEqual(take.gainPoints)
+    expect(rec.lineOffsetDb).toBeCloseTo(4, 9)
     const kept = new Float32Array(RATE).fill(LEVEL)
     const fromRec = applyClipLevelPcm(kept, RATE, { ...rec, trimStartMs: take.trimStartMs, trimEndMs: take.trimEndMs }, take.trimStartMs)
     const fromTake = applyClipLevelPcm(kept, RATE, take, take.trimStartMs)
@@ -146,5 +151,20 @@ describe("the line in every export", () => {
     const [name] = Object.keys(zip.files).filter((n) => n.endsWith(".wav"))
     const all = await samplesOf(await zip.files[name].async("uint8array"))
     expectKept(all, firstSound(all))
+  })
+})
+
+// Sam, Nov 30: a plain segment is straight ON SCREEN and sounds the way it
+// looks — the drawing, playback's sampled ramps and an export read one level.
+describe("a straight segment, everywhere", () => {
+  it("0 → −40: its middle is the middle of the screen positions, in the drawing, playback and the export", () => {
+    const points = [{ atMs: 0, db: 0 }, { atMs: 1000, db: -40 }]
+    const mid = lineDbAt(points, 500)
+    expect(linePos(mid)).toBeCloseTo((linePos(0) + linePos(-40)) / 2, 9)
+    // Playback: the mixer ramps between the line sampled every ~10 ms.
+    expect(lineDbAt(sampledLine(points), 500)).toBeCloseTo(mid, 6)
+    // Export: the sample at 500 ms.
+    const out = applyClipLevelPcm(new Float32Array(RATE).fill(LEVEL), RATE, { gainPoints: points }, 0)
+    expect(out[Math.round(0.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, mid / 20), 6)
   })
 })

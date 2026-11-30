@@ -61,6 +61,8 @@ export interface ChapterClip {
   fadeOutMs?: number | null
   /** AQU-2668: its volume line, the correction already in each point (levelFields). */
   gainPoints?: readonly GainPoint[] | null
+  /** The correction its line is raised by (clip-level.ts `levelFields`). */
+  lineOffsetDb?: number | null
   /**
    * AQU-965: validated-only withdrew this take, so the stitch writes a GAP of
    * its length here instead of its audio.

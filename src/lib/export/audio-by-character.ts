@@ -69,6 +69,8 @@ export interface CharacterClip {
   gainDb?: number | null
   /** AQU-2664 (review M3): its track's volume, apart from the take's (−∞ = silence). */
   trackGainDb?: number | null
+  /** The correction its line is raised by (clip-level.ts `levelFields`). */
+  lineOffsetDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
   /** AQU-2668: its volume line, the correction already in each point (levelFields). */
@@ -628,7 +630,7 @@ export async function exportAudioByCharacter(
           // AQU-2327: its volume and fades, as the timeline plays them.
           const audible = applyClipLevelPcm(kept, TARGET_RATE, clip, win.isFull ? 0 : (win.start / TARGET_RATE) * 1000)
           // AQU-2668: raised anywhere along its line counts too.
-          const raised = exportGainDb(clip) > 0 || (clip.gainPoints ?? []).some((p) => (p.db ?? -Infinity) + (clip.trackGainDb ?? 0) > 0)
+          const raised = exportGainDb(clip) > 0 || (clip.gainPoints ?? []).some((p) => (p.db ?? -Infinity) + (clip.lineOffsetDb ?? 0) + (clip.trackGainDb ?? 0) > 0)
           placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...(raised ? { raised: true } : {}) })
         }
       } catch (err) {

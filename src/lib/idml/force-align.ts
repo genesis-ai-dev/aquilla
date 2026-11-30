@@ -104,8 +104,8 @@ function distributeByShape(
   }
   const walls = monotonicAnchors(anchors)
   for (let wall = 0; wall < walls.length - 1; wall += 1) {
-    const left = walls[wall]!
-    const right = walls[wall + 1]!
+    const left = walls[wall]
+    const right = walls[wall + 1]
     const pairs = alignSentenceGroups(
       sentenceSpans(source.slice(left.source, right.source)),
       sentenceSpans(translation.slice(left.target, right.target)),
@@ -133,7 +133,7 @@ function distributeByShape(
   for (let index = 0; index < ranges.length; index += 1) {
     const piece = carry + translation.slice(mapped[index] ?? 0, mapped[index + 1] ?? translation.length)
     carry = ""
-    const slot = ranges[index]!.slot
+    const slot = ranges[index].slot
     if (slot.glue) {
       carry = piece
       texts.set(slot.index, "")
@@ -152,7 +152,7 @@ function distributeByShape(
 
 function shiftSpaceSlots(slots: readonly AlignSlot[], texts: Map<number, string>): void {
   for (let index = 0; index < slots.length; index += 1) {
-    const slot = slots[index]!
+    const slot = slots[index]
     if (slot.glue || slot.text.replace(/\u00AD/g, "").trim()) continue
     const piece = texts.get(slot.index) ?? ""
     if (!letterCount(piece)) continue
@@ -194,14 +194,14 @@ function takeContentWord(
   const taken = side === "next" ? tokens.slice(0, contentAt + 1) : tokens.slice(contentAt)
   const left = side === "next" ? tokens.slice(contentAt + 1) : tokens.slice(0, contentAt)
   texts.set(slot.index, left.join(""))
-  const current = slots[index]!
+  const current = slots[index]
   const piece = taken.join("")
   texts.set(current.index, side === "next" ? (texts.get(current.index) ?? "") + piece : piece + (texts.get(current.index) ?? ""))
   return true
 }
 
 function moveLeadingFunctionWords(slots: readonly AlignSlot[], texts: Map<number, string>, index: number): void {
-  const slot = slots[index]!
+  const slot = slots[index]
   const tokens = (texts.get(slot.index) ?? "").match(/\s+|[^\s]+/g) ?? []
   const contentAt = tokens.findIndex((token) => isContentWord(token))
   if (contentAt <= 0) return
@@ -223,7 +223,7 @@ function isContentWord(token: string): boolean {
 }
 
 function mapOffset(offset: number, anchors: readonly OffsetAnchor[]): number {
-  let previous = anchors[0]!
+  let previous = anchors[0]
   for (const anchor of anchors) {
     if (anchor.source < offset) {
       previous = anchor
@@ -233,13 +233,13 @@ function mapOffset(offset: number, anchors: readonly OffsetAnchor[]): number {
     const ratio = (offset - previous.source) / (anchor.source - previous.source)
     return Math.round(previous.target + ratio * (anchor.target - previous.target))
   }
-  return anchors[anchors.length - 1]!.target
+  return anchors[anchors.length - 1].target
 }
 
 function snapBoundaries(mapped: number[], text: string, locked: ReadonlySet<number>): number[] {
   const edges = [0, text.length]
   for (let index = 1; index < text.length; index += 1) {
-    if (/\s/u.test(text[index - 1]!) !== /\s/u.test(text[index]!)) edges.push(index)
+    if (/\s/u.test(text[index - 1]) !== /\s/u.test(text[index])) edges.push(index)
   }
   const result = mapped.slice()
   for (let index = 1; index < result.length - 1; index += 1) {
@@ -282,7 +282,7 @@ function sentenceSpans(text: string): { start: number; end: number }[] {
   const ends = [0, ...sentenceEnds(text), text.length]
   const spans: { start: number; end: number }[] = []
   for (let index = 0; index < ends.length - 1; index += 1) {
-    if (ends[index + 1]! > ends[index]!) spans.push({ start: ends[index]!, end: ends[index + 1]! })
+    if (ends[index + 1] > ends[index]) spans.push({ start: ends[index], end: ends[index + 1] })
   }
   return spans
 }
@@ -309,20 +309,20 @@ function alignSentenceGroups(
   const infinite = Number.POSITIVE_INFINITY
   const cost = Array.from({ length: sourceCount + 1 }, () => Array<number>(targetCount + 1).fill(infinite))
   const step = Array.from({ length: sourceCount + 1 }, () => Array<string>(targetCount + 1).fill(""))
-  cost[0]![0] = 0
+  cost[0][0] = 0
   const lengthOf = (span: { start: number; end: number }) => span.end - span.start
   const consider = (sourceIndex: number, targetIndex: number, kind: string, sourceLength: number, targetLength: number) => {
     const previousSource = sourceIndex - (kind === "21" ? 2 : 1)
     const previousTarget = targetIndex - (kind === "12" ? 2 : 1)
     const next = (cost[previousSource]?.[previousTarget] ?? infinite) + Math.abs(sourceLength - targetLength)
     if (next < (cost[sourceIndex]?.[targetIndex] ?? infinite)) {
-      cost[sourceIndex]![targetIndex] = next
-      step[sourceIndex]![targetIndex] = kind
+      cost[sourceIndex][targetIndex] = next
+      step[sourceIndex][targetIndex] = kind
     }
   }
   for (let sourceIndex = 0; sourceIndex <= sourceCount; sourceIndex += 1) {
     for (let targetIndex = 0; targetIndex <= targetCount; targetIndex += 1) {
-      if (cost[sourceIndex]![targetIndex] === infinite) continue
+      if (cost[sourceIndex][targetIndex] === infinite) continue
       const sourceSpan = sourceSpans[sourceIndex]
       const targetSpan = targetSpans[targetIndex]
       if (sourceSpan && targetSpan) consider(sourceIndex + 1, targetIndex + 1, "11", lengthOf(sourceSpan), lengthOf(targetSpan))
@@ -336,16 +336,16 @@ function alignSentenceGroups(
       }
     }
   }
-  if (cost[sourceCount]![targetCount] === infinite) return []
+  if (cost[sourceCount][targetCount] === infinite) return []
   const groups: { source: number; target: number }[] = []
   let sourceIndex = sourceCount
   let targetIndex = targetCount
   while (sourceIndex > 0 && targetIndex > 0) {
-    const kind = step[sourceIndex]![targetIndex]
+    const kind = step[sourceIndex][targetIndex]
     if (!kind) break
     groups.push({
-      source: sourceSpans[sourceIndex - 1]!.end,
-      target: targetSpans[targetIndex - 1]!.end,
+      source: sourceSpans[sourceIndex - 1].end,
+      target: targetSpans[targetIndex - 1].end,
     })
     if (kind === "12") {
       sourceIndex -= 1
@@ -410,9 +410,9 @@ function locateReference(
   const budget = source.replace(/\u00AD/g, "").trim().length + 20
   let search = Math.max(0, from)
   while (search < translation.length) {
-    const start = translation.indexOf(numbers[0]!, search)
+    const start = translation.indexOf(numbers[0], search)
     if (start < 0) return undefined
-    let cursor = start + numbers[0]!.length
+    let cursor = start + numbers[0].length
     let fits = true
     for (const number of numbers.slice(1)) {
       const next = translation.indexOf(number, cursor)

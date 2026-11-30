@@ -179,7 +179,7 @@ export async function alignReimportedIdmlTargets(
       const index = cursor
       cursor += 1
       if (index >= work.length) return
-      const cell = work[index]!
+      const cell = work[index]
       let finished = false
       try {
         const placed = await placeCell(cell, ask, options.signal)

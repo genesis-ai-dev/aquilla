@@ -138,6 +138,9 @@ function StationZoom({ ed }: { ed: StationEditor }) {
       >
         <ZoomOut className="size-[13px]" />
       </button>
+      {/* The slider fills its box (w-full wins over a width class on it),
+          so the box carries board 84's 84 px. */}
+      <span className="inline-flex w-[84px] shrink-0">
       <Slider
         data-testid="station-zoom-slider"
         aria-label={t("editor.station.zoomSlider")}
@@ -147,8 +150,9 @@ function StationZoom({ ed }: { ed: StationEditor }) {
         step={1}
         value={[Math.round(sliderOf(w, minW, maxW) * 1000)]}
         onValueChange={(next) => zoomAt((Array.isArray(next) ? next[0] : next) / 1000)}
-        className="w-[84px]"
+        className="w-full"
       />
+      </span>
       <button
         type="button"
         aria-label={t("editor.station.zoomIn")}

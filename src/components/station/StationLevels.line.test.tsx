@@ -175,4 +175,37 @@ describe("the volume line (AQU-2668, board 75)", () => {
       window.matchMedia = mm
     }
   })
+  it("fix: the point's menu works with the mouse, and its presses never reach the waveform under it", async () => {
+    const ed = fakeEditor(DIP)
+    const laneDown = vi.fn()
+    render(
+      <div onPointerDown={laneDown}>
+        <StationLevels ed={ed} lane={null} hover />
+      </div>,
+    )
+    fireEvent.contextMenu(screen.getAllByTestId("station-volume-point")[1])
+    const del = await screen.findByTestId("station-point-delete")
+    fireEvent.pointerDown(del, { button: 0 })
+    fireEvent.click(del)
+    expect(laneDown).not.toHaveBeenCalled()
+    expect(ed.deletePoint).toHaveBeenCalledWith(1)
+  })
+
+  it("fix: the level beside the pointer reads the line as it is now, not as it was when the pointer last moved", () => {
+    const ed = fakeEditor(DIP)
+    const { container, rerender } = render(<StationLevels ed={ed} lane={null} hover />)
+    const band = screen.getByTestId("station-volume-line")
+    fireEvent.pointerMove(band, { clientX: 0, clientY: 0 })
+    expect(screen.getByTestId("station-level-box").textContent).toBe("0.0 dB")
+    rerender(<StationLevels ed={fakeEditor([{ atMs: 0, db: -20 }])} lane={null} hover />)
+    expect(screen.getByTestId("station-level-box").textContent).toBe("−20.0 dB")
+    expect(container).toBeTruthy()
+  })
+
+  it("fix: while edits wait unsaved, one short line says the points come back after saving", () => {
+    render(<StationLevels ed={fakeEditor(DIP, { lineEditable: false } as Partial<StationEditor>)} lane={null} hover />)
+    expect(screen.getByTestId("station-points-wait").textContent).toBe("Volume points come back after you save")
+    render(<StationLevels ed={fakeEditor(DIP)} lane={null} hover />)
+    expect(screen.getAllByTestId("station-points-wait")).toHaveLength(1)
+  })
 })

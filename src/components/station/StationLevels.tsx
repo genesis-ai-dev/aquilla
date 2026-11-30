@@ -338,7 +338,9 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       </svg>
       {/* Board 75 B: the level right beside the pointer on the line. */}
       {hover && pointer && dragging == null && editable ? (
-        <LevelBox t={pointer.t} db={pointer.db} va={va} w={w} off={8} />
+        // The line's level there NOW (a typed level, an Undo, a colleague's
+        // change), never the one read when the pointer last moved.
+        <LevelBox t={pointer.t} db={lineAt(pointer.t)} va={va} w={w} off={8} />
       ) : null}
       {/* The points (board 75 B–F, O, P). */}
       {handles && points
@@ -367,7 +369,12 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
               )
             }
             return (
-              <ContextMenu key={`pt-${i}`}>
+              // The menu is drawn elsewhere on the page but its presses still
+              // pass up React's tree to the lane, which took them as a click
+              // on the waveform (the menu did nothing and a cursor landed).
+              // They stop here.
+              <span key={`pt-${i}`} className="contents" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+              <ContextMenu>
                 <ContextMenuTrigger
                   render={
                     <button
@@ -436,6 +443,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                   </ContextMenuItem>
                 </ContextMenuContent>
               </ContextMenu>
+              </span>
             )
           })
         : null}
@@ -496,6 +504,13 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
           >
             +
           </button>
+        </span>
+      ) : null}
+      {/* Points wait while deletes or inserts are unsaved (they are on the
+          recording's own clock): one short line says so, where they were. */}
+      {lined && canEdit && !ed.lineEditable && active ? (
+        <span data-testid="station-points-wait" className="pointer-events-none absolute right-[5px] bottom-1 z-[5] text-[11px] text-muted-foreground/70">
+          {t("editor.station.pointsAfterSave")}
         </span>
       ) : null}
       {lined && editable && (active || readoutFocus) ? (

@@ -17,7 +17,10 @@
 // plays (it ignores the points), and what weak hardware falls back to: the
 // writer stores the line's average there (storedFlatDb).
 //
-// THE LIMITS (Sam, Nov 19): a point goes from +6 dB down to −∞, SILENCE.
+// THE LIMITS (Sam, Nov 19; Nov 30: "plus 24 is a reasonable ask … this is
+// volume automation"): a point goes from +24 dB down to −∞, SILENCE. Louder
+// than full scale is held by the peak guard at the end of every path (the
+// mixer's limiter and ceiling, the exports' guardPeak), never by the line.
 // - Silence is stored as `db: null`, the one form everywhere (JSON has no
 //   −Infinity): the payload, the column, the history steps and in memory.
 //   `lineDbAt` reads it as −Infinity (a gain of exactly 0).
@@ -26,7 +29,8 @@
 //   point; between two silent points it is silent throughout. That is the
 //   curve an exponential ramp can play (it can't reach 0: the mixer ramps to
 //   the floor and sets 0 at the point), and every export renders the same.
-// - The flat volume (gain_db, the Station's control) stays −12…+6. With a
+// - The flat volume (gain_db) stays −12…+6 (older copies read it); the
+//   Station's control sets a level outside that as a line of one point. With a
 //   line it holds the line's average GAIN (amplitude, so silence lowers it
 //   without sinking it), held in those limits: `storedFlatDb`.
 // The sync worker imports this file for its own check (events/volume-line.ts),
@@ -40,8 +44,9 @@ export interface GainPoint {
   db: number | null
 }
 
-/** The loudest a point may be, dB. There is no lowest: null is silence. */
-export const LINE_MAX_DB = 6
+/** The loudest a point may be, dB. There is no lowest: null is silence.
+ *  Only ever widen it: a rebuild re-checks old events (Nov 30: +6 → +24). */
+export const LINE_MAX_DB = 24
 /** The most points a take's line may hold. */
 export const LINE_MAX_POINTS = 500
 /** The latest a point may sit, ms (24 h): a ceiling so no time overflows the

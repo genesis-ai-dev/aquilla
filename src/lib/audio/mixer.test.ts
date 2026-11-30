@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, partsLine, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
+import { CEILING_HEADROOM, ceilingCurve } from "./peak-guard"
 import { setLowMemoryMode } from "@/lib/perf/low-memory"
 import { lineAverageDb, SILENCE_FLOOR_DB } from "./volume-line"
 
@@ -158,6 +159,38 @@ describe("a take's level in an export", () => {
     expect(guardPeak(0.5)).toBe(0.5)
     expect(guardPeak(1.8)).toBeLessThan(1)
     expect(guardPeak(-1.8)).toBeGreaterThan(-1)
+  })
+
+  it("puts the exports' ceiling after the limiter, so a +24 dB line never clips in playback (Sam, Nov 30)", () => {
+    const connections: string[] = []
+    let curve: Float32Array | null = null
+    const node = (name: string) => ({
+      name,
+      gain: { value: 1 },
+      threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+      set curve(c: Float32Array) { curve = c },
+      connect: (to: { name?: string }) => connections.push(`${name}→${to.name ?? "out"}`),
+    })
+    let gains = 0
+    vi.stubGlobal("AudioContext", function AC(this: unknown) {
+      return {
+        state: "running", currentTime: 0, destination: { name: "out" },
+        createGain: () => node(`gain${gains++}`),
+        createDynamicsCompressor: () => node("guard"),
+        createWaveShaper: () => node("ceiling"),
+        resume: () => Promise.resolve(),
+      }
+    } as unknown as typeof AudioContext)
+    expect(mixerInput()).not.toBeNull()
+    expect(connections).toEqual(["gain1→guard", "guard→gain0", "gain0→ceiling", "ceiling→out"])
+    // The curve is guardPeak over ±CEILING_HEADROOM (the input comes in ÷ that).
+    const c = curve!
+    const at = (x: number) => c[Math.round(((x / CEILING_HEADROOM + 1) / 2) * (c.length - 1))]
+    expect(at(0.5)).toBeCloseTo(0.5, 6)
+    expect(at(2)).toBeCloseTo(guardPeak(2), 6)
+    expect(Math.max(...c)).toBeLessThanOrEqual(1)
+    expect(Math.min(...c)).toBeGreaterThanOrEqual(-1)
+    expect(ceilingCurve().length).toBe(c.length)
   })
 })
 

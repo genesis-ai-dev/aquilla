@@ -15,6 +15,7 @@
 
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "@/lib/audio/take-gain"
 import { lineDbAt, plusDb, type GainPoint } from "@/lib/audio/volume-line"
+import { guardPeak } from "@/lib/audio/peak-guard"
 
 export interface ClipLevelFields extends TakeGainFields {
   fadeInMs?: number | null
@@ -88,13 +89,6 @@ export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLev
 
 /**
  * Where clips SUM (the by-character stems), a peak guard instead of a hard
- * clip: unchanged up to -1 dBFS, then a smooth knee that never passes full
- * scale. Raised takes overlap more often than recorded ones clipped.
+ * clip (lib/audio/peak-guard.ts, shared with the playback mixer's ceiling).
  */
-export function guardPeak(x: number): number {
-  const T = 0.891 // -1 dBFS
-  const a = Math.abs(x)
-  if (a <= T) return x
-  const over = (a - T) / (1 - T)
-  return Math.sign(x) * (T + (1 - T) * Math.tanh(over))
-}
+export { guardPeak }

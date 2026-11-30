@@ -2,7 +2,7 @@
 // phase 1b reuses it to even out takes). Built on the ONE long-lived output
 // context (output-context.ts says why there is only one):
 //
-//     element ─▶ take gain (its volume, its fades) ─▶ [its volume line] ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//     element ─▶ take gain (its volume, its fades) ─▶ [its volume line] ─▶ track gain ─▶ main volume ─▶ peak guard (limiter, ceiling) ─▶ out
 //
 // AQU-2668: a take whose volume is a LINE (volume-line.ts) gets a second gain
 // node after its fades, made the first time it needs one, which carries the
@@ -32,6 +32,7 @@
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "./take-gain"
 import { lineDbAt, plusDb, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
+import { CEILING_HEADROOM, ceilingCurve } from "./peak-guard"
 import { isLowMemoryActive } from "@/lib/perf/low-memory"
 
 /** A take's level on its own clock: its volume, its fades, its kept part. */
@@ -127,6 +128,10 @@ interface Graph {
   /** Null where the context has no compressor: the main volume then goes
    *  straight out, unguarded, rather than the whole graph failing. */
   guard: DynamicsCompressorNode | null
+  /** After the limiter, the exports' own ceiling (peak-guard.ts), so what the
+   *  limiter lets through on a fast or very hot peak never passes full scale.
+   *  Null where the context has no WaveShaper. */
+  ceiling: WaveShaperNode | null
   tracks: Map<string, GainNode>
 }
 
@@ -168,15 +173,32 @@ function ensureGraph(): Graph | null {
     guard.attack.value = 0.003
     guard.release.value = 0.1
   }
+  // Sam, Nov 30: a take's volume line reaches +24 dB, past what the limiter
+  // alone holds (a 20:1 ratio lets a peak 25 dB over through ~1 dB hot). The
+  // exports' ceiling, guardPeak, follows it: unchanged under −1 dBFS, a
+  // smooth knee above that never reaches full scale. It never touches the
+  // person's line; it only keeps the sum from clipping.
+  let ceiling: WaveShaperNode | null = null
+  let ceilingIn: GainNode | null = null
+  if (guard && typeof ctx.createWaveShaper === "function") {
+    ceilingIn = ctx.createGain()
+    ceilingIn.gain.value = 1 / CEILING_HEADROOM
+    ceiling = ctx.createWaveShaper()
+    ceiling.curve = ceilingCurve()
+  }
   const master = ctx.createGain()
   master.gain.value = masterVolume
   if (guard) {
     master.connect(guard)
-    guard.connect(ctx.destination)
+    if (ceiling && ceilingIn) {
+      guard.connect(ceilingIn)
+      ceilingIn.connect(ceiling)
+      ceiling.connect(ctx.destination)
+    } else guard.connect(ctx.destination)
   } else {
     master.connect(ctx.destination)
   }
-  graph = { ctx, master, guard, tracks: new Map() }
+  graph = { ctx, master, guard, ceiling, tracks: new Map() }
   return graph
 }
 

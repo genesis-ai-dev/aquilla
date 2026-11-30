@@ -53,9 +53,9 @@ describe("the Station's volume line (AQU-2668)", () => {
   })
 
   it("− and + on a shaped line move every point by 3 dB; silence stays silent", async () => {
-    const { host, view } = await open(take([{ atMs: 0, db: null }, { atMs: 1000, db: 4 }]))
+    const { host, view } = await open(take([{ atMs: 0, db: null }, { atMs: 1000, db: 22 }]))
     await act(async () => { await view.result.current.shiftPoints(3) })
-    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, expect.objectContaining({ gainPoints: [{ atMs: 0, db: null }, { atMs: 1000, db: 6 }] }))
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, expect.objectContaining({ gainPoints: [{ atMs: 0, db: null }, { atMs: 1000, db: 24 }] }))
   })
 
   it("picking a point clears the audio selection, and selecting audio clears the point (⌫ means one thing)", async () => {
@@ -73,6 +73,28 @@ describe("the Station's volume line (AQU-2668)", () => {
     act(() => view.result.current.setLivePoints([{ atMs: 500, db: -12 }]))
     expect(view.result.current.clip.line).toEqual([{ atMs: 500, db: -12 }])
     expect(view.result.current.points).toEqual([{ atMs: 500, db: -12 }])
+  })
+})
+
+describe("the volume's full range (Sam, Nov 30: −∞ to +24 dB)", () => {
+  it("a flat volume inside −12…+6 stays a flat volume", async () => {
+    const { host, view } = await open(take(null))
+    await act(async () => { await view.result.current.commitLevel({ ...view.result.current.level, gainDb: -9 }) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, { gainDb: -9, fadeInMs: 300, fadeOutMs: null })
+  })
+
+  it("a flat volume louder than +6, quieter than −12, or silent is saved as one point at the start", async () => {
+    for (const [want, db] of [[20, 20], [24.2, 24], [-30, -30], [-Infinity, null]] as const) {
+      const { host, view } = await open(take(null))
+      await act(async () => { await view.result.current.commitLevel({ ...view.result.current.level, gainDb: want }) })
+      expect(host.setLevel).toHaveBeenCalledWith("c1", ID, { gainDb: null, fadeInMs: 300, fadeOutMs: null, gainPoints: [{ atMs: 0, db }] })
+    }
+  })
+
+  it("a point at +20 is saved as it is", async () => {
+    const { host, view } = await open(take(null))
+    await act(async () => { await view.result.current.commitLine([{ atMs: 1000, db: 20 }, { atMs: 2000, db: 30 }]) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, expect.objectContaining({ gainPoints: [{ atMs: 1000, db: 20 }, { atMs: 2000, db: 24 }] }))
   })
 })
 

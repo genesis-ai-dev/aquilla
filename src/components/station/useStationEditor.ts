@@ -30,7 +30,7 @@ import { previewCanMix, StationPreview } from "@/lib/station/preview"
 import { mixWhole, renderSegments, type PcmSource } from "@/lib/station/render"
 import { stationClipLevel, stationLevelOf } from "@/lib/station/station-level"
 import type { StationTarget } from "@/lib/station/target"
-import { normalizeLine, sameLine, shiftLine, type GainPoint } from "@/lib/audio/volume-line"
+import { FLAT_MAX_DB, FLAT_MIN_DB, LINE_MAX_DB, normalizeLine, sameLine, shiftLine, storedPointDb, type GainPoint } from "@/lib/audio/volume-line"
 import { spanLimits, zoomedView } from "@/lib/station/zoom"
 import { glideZoom, zoomFromWheel } from "@/lib/timeline/zoom-gesture"
 import type { StationHost, StationTake } from "./station-host"
@@ -224,7 +224,7 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
       setLivePoints(undefined)
       const norm = normalizeLine(next)
       if (sameLine(norm, storedPoints)) return
-      const flat = norm ? (take.att.gainDb ?? null) : Math.max(-12, Math.min(6, Math.round((flatDb ?? take.att.gainDb ?? 0) * 2) / 2))
+      const flat = norm ? (take.att.gainDb ?? null) : Math.max(FLAT_MIN_DB, Math.min(FLAT_MAX_DB, Math.round((flatDb ?? take.att.gainDb ?? 0) * 2) / 2))
       await host.setLevel(target.cellId, target.audioId, {
         gainDb: flat === 0 ? null : flat,
         fadeInMs: take.att.fadeInMs ?? null,
@@ -267,12 +267,12 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
         return
       }
       // The last point: the take goes flat at its level. A flat volume holds
-      // −12…+6 dB only (older copies read it), so a level outside that —
-      // quieter, or silence — stays a line of one point at the take's start,
+      // FLAT_MIN_DB…FLAT_MAX_DB only (older copies read it), so a level outside
+      // that — quieter, louder, or silence — stays a line of one point at the take's start,
       // which plays flat at exactly that level (review, Nov 30: never louder
       // than the person left it).
       const db = gone.db
-      if (db == null || db < -12 || db > 6) await commitLine([{ atMs: 0, db }])
+      if (db == null || db < FLAT_MIN_DB || db > FLAT_MAX_DB) await commitLine([{ atMs: 0, db }])
       else await commitLine(null, db)
     },
     [commitLine, storedPoints],
@@ -287,9 +287,27 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
       // shaped take's stored volume is its line's average (to 0.1 dB), and
       // rounding it here would read as a volume change and move the line
       // when only a fade was touched.
-      const gainDb = next.gainDb === stored.gainDb ? stored.gainDb : Math.max(-12, Math.min(6, Math.round(next.gainDb * 2) / 2))
+      let gainDb =
+        next.gainDb === stored.gainDb ? stored.gainDb : next.gainDb === -Infinity ? -Infinity : Math.min(LINE_MAX_DB, Math.round(next.gainDb * 2) / 2)
       const fadeIn = Math.max(0, Math.min(half, round2(next.fadeIn)))
       const fadeOut = Math.max(0, Math.min(half, round2(next.fadeOut)))
+      // Sam, Nov 30: the volume reaches +24 dB and down to −∞. The flat volume
+      // (gain_db) holds FLAT_MIN_DB…FLAT_MAX_DB only (older copies read it), so
+      // a level outside that is saved as a line of one point at the take's
+      // start, which plays flat at exactly that level — the rule a take's
+      // last deleted point already follows.
+      if (gainDb !== stored.gainDb && !storedPoints && (gainDb < FLAT_MIN_DB || gainDb > FLAT_MAX_DB)) {
+        await host.setLevel(target.cellId, target.audioId, {
+          gainDb: stored.gainDb === 0 ? null : stored.gainDb,
+          fadeInMs: fadeIn > 0 ? Math.round(fadeIn * 1000) : null,
+          fadeOutMs: fadeOut > 0 ? Math.round(fadeOut * 1000) : null,
+          gainPoints: [{ atMs: 0, db: storedPointDb(gainDb) }],
+        })
+        return
+      }
+      // Otherwise (a flat take in range, or a shaped one, whose line moves by
+      // the change) the flat volume is held in its own limits.
+      if (gainDb !== stored.gainDb) gainDb = Math.max(FLAT_MIN_DB, Math.min(FLAT_MAX_DB, gainDb))
       if (gainDb === stored.gainDb && fadeIn === stored.fadeIn && fadeOut === stored.fadeOut) return
       await host.setLevel(target.cellId, target.audioId, {
         gainDb: gainDb === 0 ? null : gainDb,
@@ -297,7 +315,7 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
         fadeOutMs: fadeOut > 0 ? Math.round(fadeOut * 1000) : null,
       })
     },
-    [host, stored, target.audioId, target.cellId, trimA, trimB],
+    [host, stored, storedPoints, target.audioId, target.cellId, trimA, trimB],
   )
 
   /** Save a trim as one Undo step; null on an end = back to the edge. While

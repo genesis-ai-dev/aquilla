@@ -136,7 +136,7 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
     const bad = [
       line([500, 0], [400, 0]),
       line([500, 0], [500, -1]),
-      line([0, 7]),
+      line([0, 24.5]),
       [{ atMs: 0, db: Number.NEGATIVE_INFINITY }],
       [{ atMs: 0, db: '-inf' }],
       line([-5, 0]),
@@ -149,8 +149,15 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
       expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints }), stmts)).toThrow(/malformed/)
     }
     expect(lineProblem(shape)).toBeNull()
-    // Sam, Nov 19: from +6 down to −∞; silence is stored as `db: null`.
-    expect(lineProblem([{ atMs: 0, db: null }, { atMs: 10, db: -60 }])).toBeNull()
+    // Sam, Nov 19 / Nov 30: from +24 down to −∞; silence is stored as `db: null`.
+    expect(lineProblem([{ atMs: 0, db: null }, { atMs: 10, db: -60 }, { atMs: 20, db: 24 }])).toBeNull()
+  })
+
+  it('stores a point at +20 dB and reads it back the same (Sam, Nov 30)', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: 6, gainPoints: line([0, 0], [500, 20]) })
+    expect((await stored('take-a')).points).toEqual(line([0, 0], [500, 20]))
+    expect((await read())['take-a']).toMatchObject({ gainPoints: line([0, 0], [500, 20]) })
   })
 
   it('stores silence as null and reads it back the same', async () => {

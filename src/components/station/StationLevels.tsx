@@ -8,8 +8,8 @@
 // With no fade the knob waits just inside the top corner.
 //
 // AQU-2668 (Sam, Nov 19; board 75): the volume is a LINE you shape, like Pro
-// Tools' clip gain. On Logic's fader scale (fader-scale.ts: +6 dB at the top,
-// −∞ at the bottom, most of the height +6 to −20), with its ticks at the
+// Tools' clip gain. On the line's own scale (line-scale.ts; Sam, Nov 30: 0 dB
+// in the middle, +24 at the top, −∞ at the bottom), with its ticks at the
 // lane's left edge.
 // - A take with points always shows its line, thin and quiet (A); its points
 //   show while the pointer is over the lane (B).
@@ -31,35 +31,38 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { RotateCcw, Trash2 } from "lucide-react"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { faderDb, faderPos, formatDbValue, parseDbValue, FADER_MAX_DB } from "@/lib/audio/fader-scale"
-import { lineDbAt, pointDb, roundTimeMs, storedPointDb, type GainPoint } from "@/lib/audio/volume-line"
+import { formatDbValue, parseDbValue } from "@/lib/audio/fader-scale"
+import { LINE_SCALE_TICKS, lineDb, linePos } from "@/lib/audio/line-scale"
+import { LINE_MAX_DB, SILENCE_FLOOR_DB, lineDbAt, pointDb, roundTimeMs, storedPointDb, type GainPoint } from "@/lib/audio/volume-line"
 import { round2 } from "@/lib/station/edit-list"
 import { formatStationTime } from "@/lib/station/time"
 import { formatSampleNumber, formatStationTimeMs, snapStep, snapTime } from "@/lib/station/zoom"
 import { cn } from "@/lib/utils"
 import type { StationEditor } from "./useStationEditor"
 
-const MIN_DB = -12
-const MAX_DB = 6
 /** With no fade, how far inside its corner a knob sits, clear of the edge's
  *  own drag strip and the Start / End flag's point. */
 const KNOB_INSET_PX = 12
-/** Board 75: the scale runs from 4% (top, +6 dB) to 96% (bottom, −∞) of the lane. */
+/** The scale runs from 4% (top, +24 dB) through 50% (0 dB) to 96% (bottom, −∞) of the lane. */
 const TOP_PCT = 4
 const RANGE_PCT = 92
 /** Within this many px of the bottom, a dragged point is silence (−∞). */
 const SILENCE_SNAP_PX = 4
-/** Board 75's ticks at the lane's edge. */
-const SCALE: readonly number[] = [6, 0, -6, -20, -40, -Infinity]
-
 /** dB → the line's height on the lane, % from the top. */
-export const levelTopPct = (db: number) => TOP_PCT + (1 - faderPos(db)) * RANGE_PCT
+export const levelTopPct = (db: number) => TOP_PCT + (1 - linePos(db)) * RANGE_PCT
 /** A height on the lane (0…1 from the top) → dB, −∞ in the bottom few px. */
 function levelAtY(y: number, heightPx: number): number {
   if ((1 - y) * heightPx <= SILENCE_SNAP_PX + 0.04 * heightPx) return -Infinity
   const pos = 1 - (y * 100 - TOP_PCT) / RANGE_PCT
-  const db = faderDb(Math.max(0, Math.min(1, pos)))
-  return db === -Infinity ? db : Math.min(FADER_MAX_DB, Math.round(db * 10) / 10)
+  const db = lineDb(Math.max(0, Math.min(1, pos)))
+  return db === -Infinity ? db : Math.min(LINE_MAX_DB, Math.round(db * 10) / 10)
+}
+/** A level as the line keeps it once set: to `step` dB, never louder than
+ *  LINE_MAX_DB, and silence (−∞) at or below the floor (SILENCE_FLOOR_DB). */
+export function heldDb(db: number, step = 0.1): number {
+  if (!(db > SILENCE_FLOOR_DB)) return -Infinity
+  const r = Math.min(LINE_MAX_DB, Math.round(db / step) * step)
+  return Math.round(r * 10) / 10 || 0
 }
 const tickLabel = (db: number) => (db === -Infinity ? "−∞" : db > 0 ? `+${db}` : db < 0 ? `−${-db}` : "0")
 /** "−6 to 0 dB": the line's range, as the corner readout shows it. */
@@ -168,7 +171,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     else if (d.kind === "fadeOut") ed.setLiveLevel({ ...lv, fadeOut: round2(Math.max(0, Math.min(half, ed.trimB - p.t))) })
     else if (d.kind === "vol") {
       const db = levelAtY(p.y, p.h)
-      ed.setLiveLevel({ ...lv, gainDb: Math.max(MIN_DB, Math.min(MAX_DB, db === -Infinity ? MIN_DB : Math.round(db * 2) / 2)) })
+      ed.setLiveLevel({ ...lv, gainDb: heldDb(db, 0.5) })
     } else if (d.kind === "point") {
       const prev = d.from[d.i - 1]
       const next = d.from[d.i + 1]
@@ -187,7 +190,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       const db = levelAtY(p.y, p.h)
       if (!d.from) {
         // No points: today's flat line, dragged up or down.
-        ed.setLiveLevel({ ...lv, gainDb: Math.max(MIN_DB, Math.min(MAX_DB, db === -Infinity ? MIN_DB : Math.round(db * 2) / 2)) })
+        ed.setLiveLevel({ ...lv, gainDb: heldDb(db, 0.5) })
         return
       }
       // Between two points: both move up or down together.
@@ -196,7 +199,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       let j = d.from.findIndex((q) => q.atMs > ms)
       if (j === -1) j = d.from.length
       const pair = j === 0 ? [0] : j === d.from.length ? [d.from.length - 1] : [j - 1, j]
-      d.last = d.from.map((q, k) => (pair.includes(k) && q.db != null ? { atMs: q.atMs, db: Math.min(FADER_MAX_DB, Math.round((q.db + delta) * 10) / 10) } : q))
+      d.last = d.from.map((q, k) => (pair.includes(k) && q.db != null ? { atMs: q.atMs, db: storedPointDb(heldDb(q.db + delta)) } : q))
       ed.setLivePoints(d.last)
     }
   }
@@ -278,7 +281,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   const fadeInT = lv.fadeIn > 0 ? t("editor.station.fadeInLen", { len: lv.fadeIn.toFixed(2) }) : t("editor.station.fadeIn")
   const fadeOutT = lv.fadeOut > 0 ? t("editor.station.fadeOutLen", { len: lv.fadeOut.toFixed(2) }) : t("editor.station.fadeOut")
   const flatTop = `${levelTopPct(flatDb)}%`
-  const volT = `${flatDb > 0 ? "+" : flatDb < 0 ? "−" : ""}${Math.abs(flatDb)} dB`
+  const volT = flatDb === -Infinity ? "−∞ dB" : `${flatDb > 0 ? "+" : flatDb < 0 ? "−" : ""}${Math.abs(flatDb)} dB`
   const knob =
     "absolute top-0 z-[6] size-[11px] -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border-[1.5px] border-sky-700 bg-white p-0 shadow-sm transition-transform hover:scale-125 dark:border-sky-400 dark:bg-background"
   // Where each knob sits: on the fade's end, or just inside its corner.
@@ -293,8 +296,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
 
   return (
     <>
-      {/* Board 75: the fader scale's ticks at the lane's left edge. */}
-      {SCALE.map((db) => (
+      {/* The line scale's ticks at the lane's left edge. */}
+      {LINE_SCALE_TICKS.map((db) => (
         <span key={db} aria-hidden className="pointer-events-none absolute left-0 z-[3]" style={{ top: `${levelTopPct(db)}%` }}>
           <span className="absolute left-0 h-px w-[5px] bg-foreground/50" />
           <span className="absolute top-[-6px] left-[7px] font-mono text-[9px] leading-3 text-foreground/50">{tickLabel(db)}</span>
@@ -361,9 +364,9 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                   onDone={(text) => {
                     setTyping(null)
                     if (text == null) return
-                    const v = parseDbValue(text)
+                    const v = parseDbValue(text, LINE_MAX_DB)
                     if (v == null) return
-                    void ed.commitLine(points.map((q, k) => (k === i ? { atMs: q.atMs, db: storedPointDb(Math.min(FADER_MAX_DB, v)) } : q)))
+                    void ed.commitLine(points.map((q, k) => (k === i ? { atMs: q.atMs, db: storedPointDb(Math.min(LINE_MAX_DB, v)) } : q)))
                   }}
                 />
               )
@@ -411,7 +414,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                         if (k === "ArrowUp" || k === "ArrowDown") {
                           const by = (e.shiftKey ? 3 : 0.5) * (k === "ArrowUp" ? 1 : -1)
                           const from = cur.db == null ? (by > 0 ? -60 : -Infinity) : cur.db + by
-                          next = { atMs: cur.atMs, db: storedPointDb(from === -Infinity ? from : Math.min(FADER_MAX_DB, Math.round(from * 10) / 10)) }
+                          next = { atMs: cur.atMs, db: storedPointDb(heldDb(from)) }
                         } else {
                           const stepMs = (snap ?? 1 / rate) * 1000 * (e.shiftKey ? 10 : 1)
                           const lo = i > 0 ? points[i - 1].atMs + 0.001 : 0
@@ -481,7 +484,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
             type="button"
             aria-label={t("editor.station.quieter")}
             title={t("editor.station.quieterTip")}
-            onClick={() => void ed.commitLevel({ ...lv, gainDb: Math.max(MIN_DB, lv.gainDb - 3) })}
+            onClick={() => void ed.commitLevel({ ...lv, gainDb: heldDb(lv.gainDb - 3, 0.5) })}
             className="size-[18px] p-0 text-[13px] text-sky-700 dark:text-sky-400"
           >
             −
@@ -499,7 +502,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
             type="button"
             aria-label={t("editor.station.louder")}
             title={t("editor.station.louderTip")}
-            onClick={() => void ed.commitLevel({ ...lv, gainDb: Math.min(MAX_DB, lv.gainDb + 3) })}
+            onClick={() => void ed.commitLevel({ ...lv, gainDb: heldDb(lv.gainDb === -Infinity ? -60 : lv.gainDb + 3, 0.5) })}
             className="size-[18px] p-0 text-[13px] text-sky-700 dark:text-sky-400"
           >
             +

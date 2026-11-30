@@ -58,9 +58,11 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(pts).toHaveLength(4)
     expect(pts[1].style.top).toBe(`${levelTopPct(-6)}%`)
     expect(pts[1].getAttribute("aria-label")).toBe("Volume point 2: −6.0 dB")
-    // −6 dB sits lower than 0 dB, and +6 is the top (4%).
+    // Sam, Nov 30: 0 dB in the middle, +24 the top (4%), −∞ the bottom.
     expect(levelTopPct(-6)).toBeGreaterThan(levelTopPct(0))
-    expect(levelTopPct(6)).toBeCloseTo(4, 9)
+    expect(levelTopPct(0)).toBeCloseTo(50, 9)
+    expect(levelTopPct(24)).toBeCloseTo(4, 9)
+    expect(levelTopPct(12)).toBeCloseTo(27, 9)
     expect(levelTopPct(-Infinity)).toBeCloseTo(96, 9)
   })
 

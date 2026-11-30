@@ -125,9 +125,10 @@ describe("what the server and the client accept", () => {
     expect(lineProblem(L([-1, 0]))).toBe("outside")
     expect(lineProblem(L([1200, 0]), { durationMs: 1000 })).toBe("outside")
     expect(lineProblem(L([0, LINE_MAX_DB + 0.5]))).toBe("range")
-    // Sam, Nov 19: from +6 down to −∞, silence stored as null; no floor.
-    expect(LINE_MAX_DB).toBe(6)
-    expect(lineProblem(L([0, null], [10, -60], [20, -13], [30, 6]))).toBeNull()
+    // Sam, Nov 19 / Nov 30: from +24 down to −∞, silence stored as null; no floor.
+    expect(LINE_MAX_DB).toBe(24)
+    expect(lineProblem(L([0, null], [10, -60], [20, -13], [30, 6], [40, 20], [50, 24]))).toBeNull()
+    expect(lineProblem(L([0, 24.5]))).toBe("range")
     expect(lineProblem([{ atMs: 0, db: -Infinity }])).toBe("malformed")
     expect(lineProblem([{ atMs: 0, db: "-inf" }])).toBe("malformed")
     expect(lineProblem([{ atMs: 0 }])).toBe("malformed")
@@ -147,7 +148,7 @@ describe("what the server and the client accept", () => {
   })
 
   it("normalizes what a drag gives it: to the microsecond, sorted, clamped, empty = no line", () => {
-    expect(normalizeLine([{ atMs: 20.4, db: 9 }, { atMs: 10, db: -80 }])).toEqual(L([10, -80], [20.4, LINE_MAX_DB]))
+    expect(normalizeLine([{ atMs: 20.4, db: 30 }, { atMs: 10, db: -80 }])).toEqual(L([10, -80], [20.4, LINE_MAX_DB]))
     expect(normalizeLine(L([1234.5674, 0], [1234.5676, -3]))).toEqual(L([1234.567, 0], [1234.568, -3]))
     expect(normalizeLine(L([1234.567, 0]))).toEqual(L([1234.567, 0]))
     expect(normalizeLine([])).toBeNull()
@@ -157,7 +158,8 @@ describe("what the server and the client accept", () => {
   })
 
   it("shifts the whole line, held in the limits", () => {
-    expect(shiftLine(L([0, 0], [10, 5]), 3)).toEqual(L([0, 3], [10, LINE_MAX_DB]))
+    expect(shiftLine(L([0, 0], [10, 23]), 3)).toEqual(L([0, 3], [10, LINE_MAX_DB]))
+    expect(shiftLine(L([0, 0], [10, 5]), 3)).toEqual(L([0, 3], [10, 8]))
   })
 
   it("compares lines by value", () => {

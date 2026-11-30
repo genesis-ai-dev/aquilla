@@ -3,8 +3,8 @@
 //
 // A line is a list of points `{ atMs, db }`: ms to the microsecond (never
 // rounded to whole ms; Sam, Nov 19) on the take's recording, at most 24 h,
-// strictly increasing, each at most +6 dB or null for silence (−∞; Sam,
-// Nov 19), at most LINE_MAX_POINTS. The flat volume stays −12…+6. null or [] = no line (flat at gain_db).
+// strictly increasing, each at most +24 dB (Sam, Nov 30) or null for silence
+// (−∞; Sam, Nov 19), at most LINE_MAX_POINTS. The flat volume stays −12…+6. null or [] = no line (flat at gain_db).
 // Whether the points fit inside the recording is checked against the row
 // (its duration), in SQL, by the statement that writes them.
 

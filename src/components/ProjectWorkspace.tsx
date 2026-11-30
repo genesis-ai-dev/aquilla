@@ -571,7 +571,7 @@ import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { StationMenuItems } from "@/components/station/StationHistory"
 import type { StationHost, StationTake } from "@/components/station/station-host"
 import type { InsertChoice } from "@/components/station/StationEdits"
-import { onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden, setStationAvailable } from "@/lib/station/target"
+import { followNewTake, onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden, setStationAvailable } from "@/lib/station/target"
 import { STATION_PICKS } from "@/lib/station/picks"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import type { SyncTokenResponse } from "@/lib/sync/sync-token"
@@ -11422,8 +11422,9 @@ export function ProjectWorkspace() {
   // same way the cast-assign handler above does. The context sees one identity
   // for the life of the workspace.
   const ensureTargetRowForTakeRef = useRef<(cellId: string) => void>(() => {})
-  const handleTakeSaved = useCallback((cellId: string) => {
+  const handleTakeSaved = useCallback((cellId: string, audioId?: string) => {
     ensureTargetRowForTakeRef.current(cellId)
+    if (audioId) followNewTake(cellId, audioId)
   }, [])
   // …and its twin for a delete in the Recording tab: the reset and the
   // cue-to-lines lookup are declared further down too.
@@ -22672,8 +22673,9 @@ export function ProjectWorkspace() {
           // A take on a cue still counts as work done on the LINES it performs,
           // so the target row is given to each of them, not to the cue (which
           // has no target side and never appears in the table).
-          onTakeSaved={(cellId) => {
+          onTakeSaved={(cellId, audioId) => {
             for (const textId of linkedTextIdsFor(cellId)) void ensureTargetRowForTake(textId)
+            if (audioId) followNewTake(cellId, audioId)
           }}
           onLastTakeRemoved={(cellId) => {
             for (const textId of linkedTextIdsFor(cellId)) void resetTargetRowAfterLastTake(textId)

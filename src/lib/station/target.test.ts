@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { __resetStationTargetForTests, getStationTarget, onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden } from "./target"
+import { __resetStationTargetForTests, followNewTake, getStationTarget, onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden } from "./target"
 
 describe("the Station's open recording", () => {
   afterEach(() => __resetStationTargetForTests())
@@ -46,5 +46,26 @@ describe("the Station's open recording", () => {
     openInStation({ fileId: "f", cellId: "d", audioId: "b.webm" }, { show: true })
     openHiddenPick()
     expect(getStationTarget()).toEqual({ fileId: "f", cellId: "d", audioId: "b.webm" })
+  })
+
+  // Sam, Nov 30: after re-recording a line, the Station stayed on the take
+  // recorded over instead of the new one.
+  it("moves to a new take recorded on the line it shows", () => {
+    openInStation({ fileId: "f", cellId: "c", audioId: "old.webm" })
+    followNewTake("c", "new.webm")
+    expect(getStationTarget()).toEqual({ fileId: "f", cellId: "c", audioId: "new.webm" })
+  })
+
+  it("stays put when the new take is on another line", () => {
+    openInStation({ fileId: "f", cellId: "c", audioId: "old.webm" })
+    followNewTake("d", "new.webm")
+    expect(getStationTarget()).toEqual({ fileId: "f", cellId: "c", audioId: "old.webm" })
+  })
+
+  it("opens the new take when the line was chosen while the Station was hidden", () => {
+    pickWhileHidden({ fileId: "f", cellId: "c", audioId: "old.webm" })
+    followNewTake("c", "new.webm")
+    openHiddenPick()
+    expect(getStationTarget()).toEqual({ fileId: "f", cellId: "c", audioId: "new.webm" })
   })
 })

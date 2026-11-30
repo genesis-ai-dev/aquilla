@@ -73,6 +73,18 @@ export function openHiddenPick(): void {
   if (hiddenPick) openInStation(hiddenPick)
 }
 
+/** Sam, Nov 30: a new take was just recorded or uploaded on `cellId`. If the
+ *  Station is on that line (or will open on it), it moves to the new take, so
+ *  it never stays on the take you re-recorded over. */
+export function followNewTake(cellId: string, audioId: string): void {
+  if (hiddenPick && hiddenPick.cellId === cellId) hiddenPick = { ...hiddenPick, audioId }
+  if (target && target.cellId === cellId && target.audioId !== audioId) {
+    const pick = hiddenPick
+    openInStation({ ...target, audioId })
+    hiddenPick = pick
+  }
+}
+
 /** Open a take in the Station; `show` also brings its tab forward, and
  *  `message` is said on the message line when it opens (item 3). */
 export function openInStation(next: StationTarget | null, opts: { show?: boolean; message?: string } = {}): void {

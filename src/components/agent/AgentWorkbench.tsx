@@ -92,6 +92,8 @@ export interface AgentWorkbenchProps {
     scopeAvailable?: boolean
     loading?: boolean
     editable?: boolean
+    /** AQU-2675: why `editable` is false (see AgentContextRows). */
+    readOnlyReason?: string | null
     onCommitTarget?: (
       cellId: string,
       snapshot: TranslatedEditorCommit,

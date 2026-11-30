@@ -45,7 +45,8 @@ export function isBulkAudioValidatableByMe(
 }
 
 /**
- * Can this viewer withdraw a vote from this take? True when they have one.
+ * Can this viewer withdraw a vote from this take? True when they have one
+ * and their role may remove one (`canWithdraw`).
  *
  * DELIBERATELY NOT GATED ON `canValidate`. That flag is false for a take you
  * recorded yourself on a project with self-validation off — which is right for
@@ -63,5 +64,6 @@ export function isBulkAudioUnvalidatableByMe(
   activeLane: string,
 ): boolean {
   if (!isInMemberScope(myScopes, cell.fileId, activeLane)) return false
-  return take.validators.includes(username)
+  // AQU-2588: the same role floor every surface's Remove asks (`canWithdraw`).
+  return take.canWithdraw && take.validators.includes(username)
 }

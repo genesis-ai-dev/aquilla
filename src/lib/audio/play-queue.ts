@@ -351,6 +351,15 @@ export interface QueueProgress {
    * line's slot. Absent everywhere else.
    */
   runLine?: { cellId: string; sec: number }
+  /**
+   * Sam, Nov 30 (again): following the source, Play selected plays a chosen
+   * line with no part of a shared recording under it from its own take, so
+   * `currentTime` is that take's own second, restarting at 0 on each line,
+   * and the playhead stood still. This names the take and the second in it,
+   * so the timeline can place it where it draws that take. Absent everywhere
+   * else (a run on the shared recording's clock needs nothing more).
+   */
+  runTake?: { cellId: string; audioId: string; sec: number }
 }
 
 let progress: QueueProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
@@ -375,6 +384,7 @@ function setProgress(patch: Partial<QueueProgress>): void {
     filmClock: programmeClock && (progLead?.film != null || progFilmIsClockAt(next.currentTime)),
     filmQuiet: programmeClock && progFilmQuiet,
     runLine: progRunLineAt(next.currentTime),
+    runTake: runTakeAt(next.currentTime),
   }
   notifyProgress()
 }
@@ -389,6 +399,19 @@ function progRunLineAt(sec: number): { cellId: string; sec: number } | undefined
   const slot = slotAtProgrammeSec(programme, sec) ?? (sec >= last.startSec ? last : null)
   if (!slot) return undefined
   return { cellId: slot.cellId, sec: Math.min(Math.max(0, sec - slot.startSec), slot.slotLenSec) }
+}
+
+/** Nov 30: `QueueProgress.runTake` — following the source, the take a
+ *  selected-lines run is playing on its own clock, and the second in it. */
+function runTakeAt(sec: number): { cellId: string; audioId: string; sec: number } | undefined {
+  if (timingMode === "audioFirst" || activeContext?.snapshot !== true) return undefined
+  const cell = activeContext.cells[currentIndex]
+  if (!cell || queueClockIsFileTime(cell)) return undefined
+  const take = masterAudioForCell(cell)
+  // Only once the element in hand is this line's take: while the next line
+  // opens, the clock still belongs to the one before.
+  if (!take || currentAttachmentUrl !== take.url) return undefined
+  return { cellId: cell.id, audioId: take.audioId, sec }
 }
 
 export function subscribeQueueProgress(listener: () => void): () => void {

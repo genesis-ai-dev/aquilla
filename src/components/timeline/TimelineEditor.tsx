@@ -2842,6 +2842,17 @@ export function TimelineEditor({
     () => targetAudioHidden ? [] : targetSource.flatMap((c) => piecesAsItems(c, resolveTargetPieces(c))),
     [targetAudioHidden, targetSource],
   )
+  // Sam, Nov 30: following the source, where a take's sample zero sits on the
+  // timeline — the playhead's place for a Play selected run playing that take
+  // on its own clock (`TimelineTransportClock`).
+  const takeZeroSec = useCallback(
+    (cellId: string, audioId: string): number | null => {
+      const cell = targetSource.find((c) => c.id === cellId) ?? cells.find((c) => c.id === cellId)
+      if (!cell) return null
+      return layout.targetGeom(cell, cell.attachments?.[audioId], audioId)?.anchor ?? null
+    },
+    [targetSource, cells, layout],
+  )
   // SUB-51: the complement — sections still waiting for a dub. Their empty
   // space in the Target row offers a record button on hover.
   const emptyTargets = useMemo(
@@ -6464,6 +6475,7 @@ export function TimelineEditor({
                 cells={cells}
                 audioFirst={audioFirst}
                 programme={layout.programme}
+                takeZeroSec={takeZeroSec}
                 scrubbingRef={scrubbingRef}
                 pxPerSec={pxPerSec}
                 follow={follow}

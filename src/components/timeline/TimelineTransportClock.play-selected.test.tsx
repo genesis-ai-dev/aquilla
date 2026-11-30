@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@testing-library/react"
 import { getQueueProgress, setQueueTimingMode, startQueue, stopQueue, type PlayContext } from "@/lib/audio/play-queue"
+import { buildTimelineLayout } from "@/lib/timeline/layout"
 import { layOutProgramme } from "@/lib/timeline/programme"
 import { resetSkipSilentLinesPrefCacheForTests } from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
@@ -184,7 +185,7 @@ describe("Play selected moves the timeline's playhead with what is playing (Sam,
     expect(store.sec()).toBeLessThanOrEqual(8)
   })
 
-  it("only Play selected's run says where it is on its line: Play all, and following the source, never do", async () => {
+  it("only Play selected's run says where it is on its line: Play all never does, and following the source it names the take instead", async () => {
     const file = book()
     act(() => startQueue({ cells: file, projectId: "p1", session }, 0))
     await wait()
@@ -194,5 +195,83 @@ describe("Play selected moves the timeline's playhead with what is playing (Sam,
     act(() => startQueue(selected([file[0], file[2]], file), 0))
     await wait()
     expect(getQueueProgress().runLine).toBeUndefined()
+    expect(getQueueProgress().runTake).toMatchObject({ cellId: "b1" })
+    act(() => stopQueue())
+    act(() => startQueue({ cells: file, projectId: "p1", session }, 0))
+    await wait()
+    expect(getQueueProgress().runTake).toBeUndefined()
+  })
+})
+
+// Sam, Nov 30 (again, in the demo): following the source the playhead still
+// stood still. There a chosen line with no shared recording under it plays
+// from its own take, on that take's clock (0 at each line's start), which the
+// head was never given. The first fix and its test covered only following the
+// recordings; this mounts the clock the way the timeline does following the
+// source (`audioFirst` false, the take's place from the timeline's layout).
+describe("Play selected moves the playhead following the source too", () => {
+  /** A timed line; recorded = a take of `takeMs`, placed `offsetMs` into it. */
+  function timedLine(id: string, start: number, end: number, takeMs: number, offsetMs?: number): CellData {
+    const takeId = `audio-${id}-1700000000-take.webm`
+    return {
+      id, fileId: "f1", original: `${id} words`, translated: "", medium: "text",
+      startTime: start, endTime: end, selectedAudioId: takeId,
+      attachments: {
+        [takeId]: {
+          type: "audio", url: `http://audio.test/${id}.webm`, durationMs: takeMs,
+          ...(offsetMs != null ? { targetOffsetMs: offsetMs } : {}),
+        },
+      },
+    } as unknown as CellData
+  }
+  // d1 [0, 3) its take from 0; d2 [3, 6); d3 [10, 14) its take placed at 10.5.
+  const timed = () => [
+    timedLine("d1", 0, 3, 2_000), timedLine("d2", 3, 6, 2_000), timedLine("d3", 10, 14, 3_000, 500),
+  ]
+
+  function mountSourceClock(file: CellData[]) {
+    const store = createPlayheadStore()
+    const layout = buildTimelineLayout("dubbing", file, file)
+    const takeZeroSec = (cellId: string, audioId: string): number | null => {
+      const cell = file.find((c) => c.id === cellId)
+      return cell ? layout.targetGeom(cell, cell.attachments?.[audioId], audioId)?.anchor ?? null : null
+    }
+    render(
+      <TimelineTransportClock
+        store={store}
+        cellIds={new Set(file.map((c) => c.id))}
+        cells={file}
+        audioFirst={false}
+        programme={null}
+        takeZeroSec={takeZeroSec}
+        scrubbingRef={{ current: false }}
+        pxPerSec={100}
+        follow={false}
+        viewportPx={800}
+        trackWidthPx={2000}
+        scrollRef={{ current: null }}
+        scrollTrackTo={() => {}}
+      />,
+    )
+    return store
+  }
+
+  it("along d1's take, then a jump to where d3's take sits and along it", async () => {
+    setQueueTimingMode("dubbing")
+    const file = timed()
+    const store = mountSourceClock(file)
+    act(() => startQueue({ cells: [file[0], file[2]], projectId: "p1", session, snapshot: true }, 0))
+    await wait()
+    act(() => dubEl("d1")!.tick(1.2))
+    await wait()
+    expect(store.sec()).toBeCloseTo(1.2, 2)
+    expect(store.transportPlaying()).toBe(true)
+    act(() => { const d1 = dubEl("d1")!; d1.tick(2); d1.ended = true; d1.onended?.() })
+    await wait()
+    act(() => dubEl("d3")!.tick(1))
+    await wait()
+    // d3's take restarts its own clock at 0; on the timeline it is 10.5 + 1.
+    expect(store.sec()).toBeCloseTo(11.5, 2)
+    expect(store.transportPlaying()).toBe(true)
   })
 })

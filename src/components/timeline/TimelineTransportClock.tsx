@@ -30,6 +30,10 @@ export interface TimelineTransportClockProps {
   /** The programme the timeline draws following the recordings (null
    *  following the source): where a Play selected run's line sits on it. */
   programme?: Programme | null
+  /** Following the source: where the timeline draws a take's sample zero
+   *  (its chip's anchor), so a Play selected run playing that take on its own
+   *  clock is placed on the timeline. Null when the take is not drawn. */
+  takeZeroSec?: (cellId: string, audioId: string) => number | null
   /** True from the moment the head is grabbed. The writers stand down. */
   scrubbingRef: RefObject<boolean>
   pxPerSec: number
@@ -41,7 +45,7 @@ export interface TimelineTransportClockProps {
 }
 
 export function TimelineTransportClock({
-  store, cellIds, cells, audioFirst, programme = null, scrubbingRef, pxPerSec,
+  store, cellIds, cells, audioFirst, programme = null, takeZeroSec, scrubbingRef, pxPerSec,
   follow, viewportPx, trackWidthPx, scrollRef, scrollTrackTo,
 }: TimelineTransportClockProps) {
   const sec = useSyncExternalStore(store.subscribe, store.sec, store.sec)
@@ -74,10 +78,16 @@ export function TimelineTransportClock({
     return byId
   }, [programme])
   const runLineSec = audioFirst && queueProgress.runLine ? programmeSecOfLine(slotsById, queueProgress.runLine) : null
-  const queueSec = runLineSec ?? queueProgress.currentTime
+  // Following the source, a line Play selected plays from its own take runs
+  // on that take's clock (`runTake`); the head goes to where the timeline
+  // draws that take, that far into it.
+  const runTake = audioFirst ? undefined : queueProgress.runTake
+  const runTakeZero = runTake && takeZeroSec ? takeZeroSec(runTake.cellId, runTake.audioId) : null
+  const runTakeSec = runTake && runTakeZero != null ? runTakeZero + runTake.sec : null
+  const queueSec = runLineSec ?? runTakeSec ?? queueProgress.currentTime
   const queueClockOnTimeline = audioFirst
     ? queueProgress.programmeClock || runLineSec != null
-    : queueClockIsFileTime(queueSoundingCell)
+    : queueClockIsFileTime(queueSoundingCell) || runTakeSec != null
 
   // THREE WRITERS, each gated on the others being idle: two writers on one
   // clock is what made the playhead and the film detach. While the head is

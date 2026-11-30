@@ -1,6 +1,6 @@
 // AQU-2668 (board 75) and AQU-2670 (board 84): the Station editor's volume
 // line and its smooth zoom.
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { useStationEditor } from "./useStationEditor"
 import type { StationHost, StationTake } from "./station-host"
@@ -11,6 +11,8 @@ vi.mock("@/lib/station/load", () => ({
   putStationPcm: (_id: string, p: unknown) => p,
   pcmKey: (u: string) => u,
 }))
+
+afterEach(() => localStorage.clear())
 
 const ID = "t.wav"
 const LINE: { atMs: number; db: number | null }[] = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -6 }, { atMs: 3000, db: 0 }]
@@ -104,7 +106,8 @@ describe("an insert moves the volume line (Sam, Nov 30)", () => {
     act(() => view.result.current.select(1.5, 1.5))
     act(() => view.result.current.insertAudio("rec-1", { data: new Float32Array(48_000), rate: 48_000, duration: 1, peak: 1 } as never, { kind: "recording", label: "New recording" } as never))
     const ed = view.result.current
-    expect(ed.lineEditable).toBe(false)
+    // Sam, Nov 30: the line stays editable while the insert waits unsaved.
+    expect(ed.lineEditable).toBe(true)
     const line = ed.clip.line!
     const at = (ms: number) => line.reduce((best, p) => (Math.abs(p.atMs - ms) < Math.abs(best.atMs - ms) ? p : best)).db
     // Before 1.5 s: as it was (a point at 1 s, 0 dB).
@@ -115,6 +118,53 @@ describe("an insert moves the volume line (Sam, Nov 30)", () => {
     act(() => { view.result.current.undoUnsaved() })
     expect(view.result.current.lineEditable).toBe(true)
     expect(view.result.current.clip.line).toEqual(LINE)
+  })
+
+  const insertOneSecondAt = (view: Awaited<ReturnType<typeof open>>["view"], at: number) => {
+    act(() => view.result.current.select(at, at))
+    act(() => view.result.current.insertAudio("rec-1", { data: new Float32Array(48_000), rate: 48_000, duration: 1, peak: 1 } as never, { kind: "recording", label: "New recording" } as never))
+  }
+
+  it("while an insert waits unsaved, adding, dragging and bending points shape the line on the edited clock, one Undo step each, never the take", async () => {
+    const { host, view } = await open(take(LINE))
+    insertOneSecondAt(view, 1.5)
+    const shown = view.result.current.points!
+    // Its points as seen: 1 s stays, 2 s and 3 s are now 3 s and 4 s.
+    expect(shown.map((p) => p.atMs)).toEqual(expect.arrayContaining([1000, 3000, 4000]))
+    // Add a point inside the new audio, at -20 dB.
+    const added = [...shown, { atMs: 2000, db: -20 }].sort((a, b) => a.atMs - b.atMs)
+    await act(async () => { await view.result.current.commitLine(added) })
+    expect(host.setLevel).not.toHaveBeenCalled()
+    expect(view.result.current.points!.find((p) => p.atMs === 2000)?.db).toBe(-20)
+    expect(view.result.current.unsavedLine!.find((p) => p.atMs === 2000)?.db).toBe(-20)
+    // Drag it to -12, then bend the segment after it.
+    const dragged = view.result.current.points!.map((p) => (p.atMs === 2000 ? { ...p, db: -12 } : p))
+    await act(async () => { await view.result.current.commitLine(dragged) })
+    const bent = view.result.current.points!.map((p) => (p.atMs === 2000 ? { ...p, curve: 0.5 } : p))
+    await act(async () => { await view.result.current.commitLine(bent) })
+    expect(view.result.current.clip.line!.find((p) => p.atMs === 2000)).toMatchObject({ db: -12, curve: 0.5 })
+    // Each is an Undo step: back through the bend, the drag and the point.
+    act(() => { view.result.current.undoUnsaved() })
+    expect(view.result.current.points!.find((p) => p.atMs === 2000)).toEqual({ atMs: 2000, db: -12 })
+    act(() => { view.result.current.undoUnsaved() })
+    act(() => { view.result.current.undoUnsaved() })
+    expect(view.result.current.points!.some((p) => p.atMs === 2000)).toBe(false)
+    act(() => { view.result.current.undoUnsaved() })
+    expect(view.result.current.points).toEqual(LINE)
+    expect(host.setLevel).not.toHaveBeenCalled()
+  })
+
+  it("a line shaped before a later insert moves with that insert too", async () => {
+    const { view } = await open(take(LINE))
+    insertOneSecondAt(view, 0.5)
+    // Shaped now: points at 2 s, 3 s, 4 s on this clock; add one at 3.5 s.
+    const added = [...view.result.current.points!, { atMs: 3500, db: -20 }].sort((a, b) => a.atMs - b.atMs)
+    await act(async () => { await view.result.current.commitLine(added) })
+    insertOneSecondAt(view, 2.5)
+    expect(view.result.current.points!.find((p) => Math.abs(p.atMs - 4500) < 0.01)?.db).toBe(-20)
+    act(() => { view.result.current.undoUnsaved() })
+    act(() => { view.result.current.undoUnsaved() })
+    act(() => { view.result.current.undoUnsaved() })
   })
 })
 

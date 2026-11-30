@@ -131,7 +131,7 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(screen.queryByTestId("station-point-field")).toBeNull()
   })
 
-  it("with deletes or inserts waiting unsaved, a shaped line shows but its points wait", () => {
+  it("while Record now runs, a shaped line shows but its points wait", () => {
     render(<StationLevels ed={fakeEditor(DIP, { lineEditable: false } as Partial<StationEditor>)} lane={null} hover />)
     expect(screen.queryAllByTestId("station-volume-point")).toHaveLength(0)
     expect(screen.queryByTestId("station-volume-line")).toBeNull()
@@ -204,22 +204,19 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(screen.getByTestId("station-level-box").textContent).toBe("−20.0 dB")
   })
 
-  it("fix: while edits wait unsaved, one short line says the points come back after saving", () => {
-    render(<StationLevels ed={fakeEditor(DIP, { lineEditable: false } as Partial<StationEditor>)} lane={null} hover />)
-    expect(screen.getByTestId("station-points-wait").textContent).toBe("Volume points come back after you save")
+  it("Sam, Nov 30: with edits unsaved the points are there to shape, and no note says they wait", () => {
     render(<StationLevels ed={fakeEditor(DIP)} lane={null} hover />)
-    expect(screen.getAllByTestId("station-points-wait")).toHaveLength(1)
+    expect(screen.queryByTestId("station-points-wait")).toBeNull()
+    expect(screen.getAllByTestId("station-volume-point")).toHaveLength(4)
   })
 })
 
-// Sam, Nov 30: with an insert unsaved, the line drawn is the one that plays —
-// carried through the edit onto the edited clock (ed.clip.line), never the
-// recording's own points, which would sit over the new audio.
+// Sam, Nov 30: with an insert unsaved, the editor hands over the points on the
+// edited clock (useStationEditor); the line is drawn from them.
 describe("the line while deletes or inserts are unsaved", () => {
-  it("draws the line carried through the edits, not the recording's points", () => {
+  it("draws the points it is given", () => {
     const shifted = [{ atMs: 1000, db: -6 }, { atMs: 4000, db: -6 }]
-    const ed = fakeEditor(DIP, { lineEditable: false, clip: { line: shifted } } as unknown as Partial<StationEditor>)
-    const { container } = render(<StationLevels ed={ed} lane={null} hover={false} />)
+    const { container } = render(<StationLevels ed={fakeEditor(shifted)} lane={null} hover={false} />)
     const ys = new Set(container.querySelector("polyline")!.getAttribute("points")!.split(" ").map((xy) => xy.split(",")[1]))
     expect([...ys]).toEqual([levelTopPct(-6).toFixed(2)])
   })

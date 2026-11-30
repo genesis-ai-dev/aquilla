@@ -2221,6 +2221,44 @@ function progLeadNowSec(lead: ProgLead): number {
   return Math.min(lead.atSec + elapsedSec * lead.rate, lead.endSec)
 }
 
+/**
+ * Where the queue's clock is NOW, on the same clock `progress.currentTime`
+ * publishes, read straight off whatever is clocking it: the line's playing
+ * take or original, or a silent hold's timer. Null when it can't be read
+ * this way (not playing, a film is the clock, nothing sounding yet): the
+ * caller keeps following the published ticks.
+ *
+ * Why (Sam, Nov 30: the playhead moved choppily over a take, at the same
+ * spots on every replay, while the take's own ▶ glided): `progress` is
+ * published on the player's `timeupdate`, about four times a second, at the
+ * same spots of the take on every replay. The playhead guessed between those
+ * ticks and corrected itself at each one: a stall, then a catch-up. Read
+ * every frame, there is nothing to correct.
+ */
+export function queueLiveClockSec(): number | null {
+  if (state.kind !== "playing") return null
+  if (progOwnsProgressClock()) {
+    const lead = progLead
+    if (lead) return lead.film ? null : progLeadNowSec(lead)
+    const slot = progCurrentSlot()
+    if (!slot) return null
+    if (slot.clock === "target" && slot.targetWindow) {
+      const el = overlayPool.find((e) => !e.layer && e.cellId === slot.cellId && e.element && !e.element.paused)?.element
+      if (!el) return null
+      const t = slot.startSec + (slot.targetLeadSec ?? 0) + (el.currentTime - slot.targetWindow.start)
+      return Math.min(Math.max(t, slot.startSec), slot.startSec + slot.slotLenSec)
+    }
+    if (progEffectiveClock(slot) === "source" && slot.sourceWindow && currentAudio && !currentAudio.paused) {
+      const at = currentAudio.currentTime
+      if (at >= slot.sourceWindow.end) return null
+      return slot.startSec + (at - slot.sourceWindow.start)
+    }
+    return null
+  }
+  if (timingMode === "audioFirst" || !queueTickAt || !currentAudio || currentAudio.paused) return null
+  return currentAudio.currentTime
+}
+
 /** Hold the clock in silence from `atSec` — to the end of the take's pause,
  *  then bring the take in at its start ("take"); or to the end of the verse,
  *  then go on to the next one ("next", AQU-2251). */

@@ -9,9 +9,9 @@
 // through `PlayheadStore` when a handler needs it, and subscribes only to what
 // changes at a line boundary.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react"
 import type { CellData } from "@/hooks/useCells"
-import { queueClockIsFileTime, useQueueForFile } from "@/lib/audio/play-queue"
+import { queueClockIsFileTime, queueLiveClockSec, useQueueForFile } from "@/lib/audio/play-queue"
 import { armOutputLatency, displaySec } from "@/lib/audio/output-latency"
 import { computeFollowScroll } from "@/lib/timeline/follow"
 import { secToPx } from "@/lib/timeline/scale"
@@ -117,6 +117,14 @@ export function TimelineTransportClock({
   // While scrubbing the hand IS the position: latency describes where a sound
   // will be heard, and means nothing for a picture being dragged.
   const shownSec = scrubSec != null ? scrubSec : displaySec(sec, outputLatencySec, compensating)
+  // Sam (Nov 30): the queue's clock read on every frame, shifted the same way,
+  // so the head glides over a take instead of correcting at each tick.
+  const queueOwnsHead = queueActive && queueClockOnTimeline && scrubSec == null
+  const liveSec = useCallback(() => {
+    if (!queueOwnsHead) return null
+    const live = queueLiveClockSec()
+    return live == null ? null : displaySec(live, outputLatencySec, compensating)
+  }, [queueOwnsHead, outputLatencySec, compensating])
   useLayoutEffect(() => {
     store.publish(shownSec, transportPlaying)
   }, [store, shownSec, transportPlaying])
@@ -143,6 +151,7 @@ export function TimelineTransportClock({
       // extrapolating FORWARD over the scrub position.
       playing={transportPlaying && scrubSec == null}
       rate={transportRate}
+      liveSec={liveSec}
     />
   )
 }

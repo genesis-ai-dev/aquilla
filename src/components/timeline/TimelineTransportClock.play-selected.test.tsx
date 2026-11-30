@@ -9,7 +9,7 @@
 // queue's own Play selected tests do) and the real playhead clock reads it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@testing-library/react"
-import { setQueueTimingMode, startQueue, stopQueue, type PlayContext } from "@/lib/audio/play-queue"
+import { getQueueProgress, setQueueTimingMode, startQueue, stopQueue, type PlayContext } from "@/lib/audio/play-queue"
 import { layOutProgramme } from "@/lib/timeline/programme"
 import { resetSkipSilentLinesPrefCacheForTests } from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
@@ -182,5 +182,17 @@ describe("Play selected moves the timeline's playhead with what is playing (Sam,
     // the run's 3.5 (b1 + b2 laid end to end).
     expect(store.sec()).toBeGreaterThanOrEqual(6.5)
     expect(store.sec()).toBeLessThanOrEqual(8)
+  })
+
+  it("only Play selected's run says where it is on its line: Play all, and following the source, never do", async () => {
+    const file = book()
+    act(() => startQueue({ cells: file, projectId: "p1", session }, 0))
+    await wait()
+    expect(getQueueProgress().runLine).toBeUndefined()
+    act(() => stopQueue())
+    setQueueTimingMode("dubbing")
+    act(() => startQueue(selected([file[0], file[2]], file), 0))
+    await wait()
+    expect(getQueueProgress().runLine).toBeUndefined()
   })
 })

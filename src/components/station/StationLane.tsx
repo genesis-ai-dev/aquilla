@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { Check, Plus, Trash2 } from "lucide-react"
 import { WaveformRect } from "@/components/audio/WaveformRect"
 import { TRIM_NUDGE_COARSE_SEC, TRIM_NUDGE_SEC } from "@/lib/audio/trim-edit"
+import { MIN_WAVE_PX } from "@/lib/audio/waveform-shape"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { joinsOf, round2, type ClipMix } from "@/lib/station/edit-list"
 import { viewPeaks, viewSamples, viewSigned } from "@/lib/station/render"
@@ -576,7 +577,7 @@ function Flag({
 }
 
 /** Board 84 E: the signed shape, lowest to highest sample per column, about
- *  the lane's middle, in the take's own ink. */
+ *  the lane's middle, in the take's own ink, never thinner than MIN_WAVE_PX. */
 function SignedWave({ lo, hi }: { lo: Float32Array; hi: Float32Array }) {
   const n = hi.length
   const d = useMemo(() => {
@@ -593,9 +594,13 @@ function SignedWave({ lo, hi }: { lo: Float32Array; hi: Float32Array }) {
       data-testid="station-wave-signed"
       viewBox={`0 0 ${n} 100`}
       preserveAspectRatio="none"
-      className={cn("pointer-events-none absolute inset-0 h-full w-full opacity-90", TRACK_WAVE_FILL_CLASS)}
+      className={cn("pointer-events-none absolute inset-0 h-full w-full", TRACK_WAVE_FILL_CLASS)}
     >
-      <path d={d} />
+      {/* Sam, Nov 30: where the columns collapse (quiet audio, deep zoom) the
+          shape is still at least MIN_WAVE_PX thick — an outline of that width
+          in the same full ink, in screen px whatever the zoom (non-scaling),
+          so it never thins to a pale hairline. */}
+      <path d={d} strokeWidth={MIN_WAVE_PX} strokeLinejoin="round" vectorEffect="non-scaling-stroke" className="stroke-[color:var(--tl-track-wave)]" />
     </svg>
   )
 }

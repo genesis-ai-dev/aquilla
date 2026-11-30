@@ -138,9 +138,13 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
   // Build a helpful denial message for viewers who cannot comment.
   // AQU-1002: name the org's configured create floor, not the static one, so
   // the sentence matches the bar the server will actually apply.
-  const commentDenialReason = !canComment
-    ? denialMessage(t, floors.createMinRole, roleLevel)
-    : null
+  // AQU-2675: with no syncRole the gate above is the git import's own
+  // permissions, so the reason is the import, not a role floor.
+  const commentDenialReason = canComment
+    ? null
+    : roleLevel !== null
+      ? denialMessage(t, floors.createMinRole, roleLevel)
+      : t("common.readOnlyGit")
 
   // AQU-1957: one line for the refused comments, naming the dominant reason.
   // `forbiddenReasonCopy` turns the server's reason into a past-tense clause
@@ -348,7 +352,7 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
         <div>
           {/* AQU-427: show a human-readable denial for roles that cannot comment. */}
           <p className="text-xs text-muted-foreground" data-testid="comments-drawer-denial">
-            {commentDenialReason ?? t("common.readOnlyGit")}
+            {commentDenialReason}
           </p>
         </div>
       )}

@@ -212,6 +212,8 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
               ...(p.pieceOf && p.replacedStretch
                 ? { replaces: p.fromAudioId, stretches: { [audioId]: { ...p.replacedStretch, pieceOf: p.pieceOf } } }
                 : {}),
+              // AQU-2541: the approvals it had, as the take.remove below notes them.
+              ...(p.pieceOf && p.approvedBy ? { replacesApprovedBy: [...p.approvedBy] } : {}),
             },
             { fileId: p.fileId },
           )

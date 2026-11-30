@@ -22086,7 +22086,7 @@ export function ProjectWorkspace() {
             </div>
             {timelineStacked && activeFile && project ? (
               // Sam, Oct 27: the playback controls back at the bottom, in a
-              // very narrow footprint — a 32 px strip across the view, outside
+              // very narrow footprint — a 40 px strip across the view, outside
               // the panels, so no fold or full screen ever hides it.
               <VoicePlaybackBar
                 variant="strip"

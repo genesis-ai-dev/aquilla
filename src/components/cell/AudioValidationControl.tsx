@@ -522,9 +522,9 @@ export function AudioValidationControl({
           </li>
           {displayed.map((take) => {
             const myVote = myTakeVote(take, currentUsername)
-            // AQU-2733: your automatic vote carries ONE action on your name:
-            // validate it yourself, or — where you may not (self-validation
-            // off) — take it away, so it is never stranded.
+            // AQU-2733: your automatic vote offers "Validate it yourself"
+            // (where you may) and, always, the bin to take it away (Sam,
+            // Nov 30, question 189), so it is never stranded.
             const autoToGive = myVote === "auto" && take.canValidate && !readOnly
             const short = take.unrecorded ? 0 : Math.max(0, requirement - take.validatorCount)
             return (
@@ -607,7 +607,10 @@ export function AudioValidationControl({
                             that setting afterwards used to strand the vote
                             with no way to remove it here. The bulk predicate
                             already refuses this gate for the same reason. */}
-                        {validator === currentUsername && !readOnly && !autoToGive && (
+                        {/* AQU-2733 (Sam, Nov 30, question 189): the bin shows beside
+                            "Validate it yourself" too, so an automatic vote can be
+                            removed in one click. */}
+                        {validator === currentUsername && !readOnly && (
                           <AppTooltip content={t("editor.validation.removeYours")}>
                             <button
                               type="button"

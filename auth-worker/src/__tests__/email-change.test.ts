@@ -122,6 +122,32 @@ describe("verified email changes", () => {
     expect((await request()).status).toBe(200)
     expect((await post("confirm", { token: code() })).status).toBe(200)
   })
+  it("caps wrong codes per account and change emails per address over a day, across fresh requests", async () => {
+    // A new request used to reset the five guesses, so guessing never ran out.
+    for (let round = 0; round < 3; round++) {
+      // Each round is a new request; age the request throttle so only the day cap is in play.
+      await env.AQUILLA_PG.prepare("DELETE FROM auth_rate_limit_events WHERE kind='social_link'").run()
+      expect((await post("request", { email: `guess${round}@example.com`, password: "a strong password" })).status).toBe(200)
+      const wrong = code() === "000000" ? "111111" : "000000"
+      for (let i = 0; i < 5; i++) expect((await post("confirm", { token: wrong })).status).toBe(400)
+    }
+    await env.AQUILLA_PG.prepare("DELETE FROM auth_rate_limit_events WHERE kind='social_link'").run()
+    send.mockClear()
+    expect((await request()).status).toBe(429)
+    expect(send).not.toHaveBeenCalled()
+    expect((await post("confirm", { token: "123456" })).status).toBe(429)
+
+    // Another account, same destination: the address stops receiving codes.
+    await seedUser(2, "bob")
+    await env.AQUILLA_PG.prepare("UPDATE users SET password_hash=(SELECT password_hash FROM users WHERE id=1) WHERE id=2").run()
+    jwt = await jwtFor("bob")
+    const statuses: number[] = []
+    for (let i = 0; i < 7; i++) {
+      await env.AQUILLA_PG.prepare("DELETE FROM auth_rate_limit_events WHERE kind='social_link'").run()
+      statuses.push((await request()).status)
+    }
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 200, 429])
+  })
   it("allows a correct fifth attempt and rejects malformed codes", async () => {
     await request()
     const valid = code()

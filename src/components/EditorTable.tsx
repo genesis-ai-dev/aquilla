@@ -298,6 +298,7 @@ import {
   editorHeaderGridCols,
   type EditorGridCols,
 } from "@/lib/editor/editor-grid"
+import { EditorSplitDivider } from "./EditorSplitDivider"
 import { rowScripture, type RowScripture } from "@/lib/parallel-bibles/row-verses"
 import {
   AddBibleMenu as AddBibleMenuImpl,
@@ -351,6 +352,7 @@ import { needsSplitNotice, sourceRecordingLine } from "@/lib/timeline/recording-
 import { useEditorActions } from "@/context/EditorActionsContext"
 import { isInMemberScope } from "@/lib/sync/member-scopes"
 import { textValidationBlock, textValidationScope } from "@/lib/review/text-validation-policy"
+import { editorReadOnlyText } from "@/lib/permissions/read-only-reason"
 import { SourceSelectionToolbar } from "./SourceSelectionToolbar"
 import { SOURCE_CELL_MENU_Z } from "@/lib/editor/source-cell-layers"
 import { buildSourceChip, type ContextChip } from "@/lib/agent/context-chip"
@@ -1583,24 +1585,21 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // AQU-1902: no target write or validation until the active lane's row is known.
   const canEdit = roleCanEdit && !languagesLoading
   const canValidate = roleCanValidate && !languagesLoading
-  // AQU-1571: the reviewer banner promised "you can validate" even where the
-  // project's minimum role or named-validator list shuts this reader out of
-  // text validation, while every check below it said "unavailable" (walk
-  // 10-02). The banner now asks the same rule the checks do.
-  const readOnlyLabel =
-    roleReadOnlyLabel && !canEdit && canValidate
-    && !textValidationScope(project, { roleLevel: project.syncRole?.level ?? null, username }).canValidate
-      ? t("editor.readOnly.reviewerNoTextValidation")
-      : roleReadOnlyLabel
-  // AQU-2003: a platform admin who has not entered the step-up code opens a
-  // foreign project at Viewer (the sync-token mint reopened reads only). Say
-  // so, and offer the code prompt, instead of the generic viewer banner. An
-  // archived lane keeps its own banner, and an elevated admin (level 700)
-  // never lands here.
-  const platformViewOnly =
-    archivedLaneLabel === null &&
-    project.syncRole?.source === "platform" &&
-    (project.syncRole.level ?? 0) < ROLE.CONTRIBUTOR
+  // AQU-1571 / AQU-2003 / AQU-2675: the read-only banner's sentence (the
+  // reviewer label that asks the project's text rule, or the admin-code
+  // line), shared with the agent pane so the two never disagree.
+  // AQU-2675: it is also the reason the rows give (the AI-draft tooltip).
+  // While the languages are still loading every line is briefly read-only
+  // (AQU-1902) with no role reason, so the rows say that instead of a bare
+  // "Read-only".
+  const { platformViewOnly, text: readOnlyBannerText } = editorReadOnlyText(
+    project,
+    { canEdit, canValidate, readOnlyLabel: roleReadOnlyLabel },
+    { archivedLaneLabel, username },
+    t,
+  )
+  const rowReadOnlyReason =
+    readOnlyBannerText ?? (languagesLoading ? t("workspace.loadingLanguagesBanner") : null)
   // Probe mic permission once (shared across all rows) so the help affordance
   // on CellAudioRecordButton activates when the user has blocked the mic.
   // AQU-1758: in Media, where the recorder opens from the rows and the
@@ -2125,6 +2124,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     parentRef.current = node instanceof HTMLElement ? node : null
   }, [])
   const getListQueryRoot = useCallback(() => parentRef.current ?? listRootRef.current, [])
+  // AQU-2678: LegendList's react build hands refScrollView a control object,
+  // not the node, so parentRef stays empty; its handle names the real scroller.
+  const getListScrollElement = useCallback(() => listRef.current?.getScrollableNode() ?? null, [])
 
   /** Every rendered row's display index and vertical bounds, live from the
    *  DOM — the chapter heading reads it on scroll and AQU-2153's lens switch
@@ -2913,6 +2915,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // usable width); otherwise they stack under the source text and the grid
   // stays three tracks.
   const tableRootRef = useRef<HTMLDivElement | null>(null)
+  const columnHeadersRef = useRef<HTMLDivElement | null>(null)
   // The rows in view, and a margin either side so the next rows' chapters are
   // already loading — their chapters are what the Bible columns fetch.
   const visibleBibleRows = useMemo(() => {
@@ -3030,6 +3033,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
 
   const handleChapterListKeyDownCapture = useCallback((event: React.KeyboardEvent) => {
     const target = event.target
+    // AQU-2678: Home on the Source/Target divider resets the divider; it is not list navigation.
+    if (target instanceof Element && target.closest("[role='separator']")) return
     if (
       target instanceof HTMLElement
       && (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']"))
@@ -3525,6 +3530,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           canValidate={canValidate}
           canEditSource={canEditSource}
           sourceReadOnlyReason={sourceReadOnlyReason}
+          readOnlyReason={rowReadOnlyReason}
           onCellCommitted={onCellCommitted}
           onValidated={onValidated}
           repetitionCount={repetitionCounts?.get(cell.id)}
@@ -3680,6 +3686,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     canEdit,
     canEditSource,
     canValidate,
+    rowReadOnlyReason,
     cellStore,
     cellLockHolders,
     cellOpenCommentCount,
@@ -3902,13 +3909,13 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
             AQU-1463: and for an archived lane, which freezes the lane for every
             role. The testid carries which of the two it is, so a test can tell a
             lane that went read-only from a reader who always was. */}
-        {(platformViewOnly || readOnlyLabel) && (
+        {readOnlyBannerText && (
           <div
             data-testid={archivedLaneLabel !== null ? "lane-archived-banner" : "role-read-only-banner"}
             className="flex items-center gap-2 border-b bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 flex-shrink-0"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            {platformViewOnly ? t("editor.readOnly.platformView") : readOnlyLabel}
+            {readOnlyBannerText}
             {platformViewOnly && (
               <Button
                 type="button"
@@ -3938,8 +3945,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
             of the marks and heading. Both reserve the same gutter instead — this one as an
             overflow-hidden scroll container; every popup here portals. */}
         {!hideColumnHeaders && (
-        <div data-testid="table-column-headers" className={cn(
-            "grid grid-cols-2 gap-2 overflow-hidden border-b border-border ps-2.5 pe-4 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]",
+        <div ref={columnHeadersRef} data-testid="table-column-headers" className={cn(
+            // relative: the AQU-2678 header grip is positioned on the Target track.
+            "relative grid grid-cols-2 gap-2 overflow-hidden border-b border-border ps-2.5 pe-4 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]",
             castGutter
               ? editorHeaderGridCols(true, extraTrackCount)
               : editorHeaderGridCols(false, extraTrackCount),
@@ -4124,7 +4132,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
       {displayCellIds.length > 0 ? (
         <div
           ref={listRootRef}
-          className="flex min-h-0 flex-1"
+          // relative: the Source/Target divider's overlay (AQU-2678) fills it.
+          className="relative flex min-h-0 flex-1"
           onPointerDownCapture={handleChapterListPointerDownCapture}
           onWheelCapture={() => {
             userScrolledRef.current = true
@@ -4167,6 +4176,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
             />
             </RowUiStateContext.Provider>
           </BibleDataProvider>
+          {/* AQU-2678: the draggable line before Target (with a grip in the
+              column headings). */}
+          <EditorSplitDivider rootRef={tableRootRef} headerRef={columnHeadersRef} getScrollElement={getListScrollElement} gridCols={gridCols} bibleTracks={bibleTrackCount} />
         </div>
       ) : isTimeOrdered ? (
         // Shared with the Smart Extensions editor surface (AQU-1565/1566).
@@ -4962,6 +4974,9 @@ interface MemoizedRowProps {
    *  pencil would be, and surfaced when a mid-edit capability flip force-closes
    *  an open source editor. See useProjectPermissions.sourceReadOnlyReason. */
   sourceReadOnlyReason: string | null
+  /** AQU-2675: why target lines are not editable (the read-only banner's
+   *  reason), or null. Read by the AI-draft button's tooltip. */
+  readOnlyReason?: string | null
   /** Phase 5 / AD-9: source has advanced since this target was last committed.
    *  Resolved once per file by the parent (membership look-up) so this prop
    *  is just a stable boolean — preserves the row's React.memo invariant. */
@@ -5274,7 +5289,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
     onActivateEditor,
     getEditorActivationVersion,
     onDeactivateEditor,
-    project, username, activeLane, editable, canValidate, canEditSource, sourceReadOnlyReason, isCompletionConfigured, isCompletionAvailable,
+    project, username, activeLane, editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable,
     ruleMap, onCompleteSingle, onCompleteParagraph, onAlignStyles, paragraphGroupSize,
     paragraphDraftableCount, paragraphGroupInFlight,
     insertAboveReason, insertBelowReason, removeReason,
@@ -5388,6 +5403,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         canValidate={canValidate}
         canEditSource={canEditSource}
         sourceReadOnlyReason={sourceReadOnlyReason}
+        readOnlyReason={readOnlyReason}
         isStaleSource={isStaleSource}
         isUpstreamStaleSource={isUpstreamStaleSource}
         isCompletionConfigured={isCompletionConfigured}
@@ -5552,6 +5568,8 @@ interface EditorRowProps {
    *  hint where the pencil would be and is the message shown when a mid-edit
    *  capability flip force-closes the source editor. */
   sourceReadOnlyReason: string | null
+  /** AQU-2675: see the row wrapper's prop of the same name. */
+  readOnlyReason?: string | null
   /** Phase 5 / AD-9 — true when the source has advanced since the last
    *  target commit. Renders a small warning badge next to the validation
    *  status. Computed once-per-file by the parent. */
@@ -6526,7 +6544,7 @@ function EditorRow({
   project, cell, linkedTakes, audioColumn, audioOnlyLane = false, isEditorActive, isRowFocused,
   detailOpen, detailHasPrev, detailHasNext, onOpenCellDetail, onCloseCellDetail, onStepCellDetail,
   onRowFocusPin, onRowFocusRelease, onClearCellErrors, onActivateEditor, getEditorActivationVersion, onDeactivateEditor,
-  username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
+  username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
   completionPreview, loadingPhase,
   cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint,
   cellInfractions, waivedInfractions, ruleMap,
@@ -9083,7 +9101,7 @@ function EditorRow({
     linkedTakes,
     project,
     { roleLevel: project.syncRole?.level ?? null, username },
-    audioBlockedReason(t),
+    audioBlockedReason(t, project),
     (cue) => cue.original?.trim()
       ? `“${cue.original.trim()}”`
       : t("editor.audio.heardLineAt", {
@@ -10523,6 +10541,7 @@ function EditorRow({
                     targetText={visibleTranslated}
                     status={cell.status}
                     editable={editable}
+                    readOnlyReason={readOnlyReason}
                     isAnonymous={Boolean(isAnonymous)}
                     isCompletionConfigured={isCompletionConfigured}
                     isCompletionAvailable={isCompletionAvailable}

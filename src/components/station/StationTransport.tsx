@@ -3,9 +3,13 @@
 // kept length (click to type), the typing help row, the zoom scroll bar and
 // the quiet hint.
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Pause, Play, Repeat } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { Pause, Play, Repeat, ZoomIn, ZoomOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Slider } from "@/components/ui/slider"
+import { envelopePathD } from "@/lib/audio/waveform-shape"
+import { viewPeaks } from "@/lib/station/render"
+import { sliderOf, snapStep, spanAtSlider, spanReading, ZOOM_KEY_STEP } from "@/lib/station/zoom"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,27 +20,164 @@ import {
 import { useT } from "@/lib/i18n/I18nProvider"
 import { clampTrim } from "@/lib/station/edit-list"
 import { formatStationLength, formatStationTime, parseStationTime } from "@/lib/station/time"
+import { isApplePlatform } from "@/lib/platform"
 import { cn } from "@/lib/utils"
-import { isRange, MAX_ZOOM, SPEEDS, type StationEditor } from "./useStationEditor"
+import { isRange, SPEEDS, type StationEditor } from "./useStationEditor"
 
-/** Item 32: under the lane while zoomed. */
-export function StationScroll({ ed }: { ed: StationEditor }) {
+/**
+ * Item 32, AQU-2670 (board 84 D): under the lane while zoomed, the whole
+ * take's waveform with the visible span boxed. Drag it (one finger on an
+ * iPad) or click to move the view. Drawn from the coarsest peaks, so it costs
+ * next to nothing.
+ */
+export function StationOverview({ ed, trackVars }: { ed: StationEditor; trackVars?: Record<string, string> }) {
   const t = useT()
-  const { zoom, w, va } = ed.view
-  if (zoom <= 1) return null
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  const { w, va, whole } = ed.view
+  const bins = 160
+  const peaks = useMemo(
+    () => (ed.pcm && !whole ? viewPeaks(ed.placed, ed.lookup, 0, ed.length, bins, ed.pcm.peak, ed.clip) : null),
+    [ed.pcm, ed.placed, ed.lookup, ed.length, ed.clip, whole],
+  )
+  const drag = useRef<{ grab: number } | null>(null)
+  if (whole) return null
   const max = Math.max(0, ed.length - w)
+  const timeAt = (clientX: number) => {
+    const r = box?.getBoundingClientRect()
+    if (!r || r.width <= 0) return 0
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * ed.length
+  }
+  const a = (va / ed.length) * 100
+  const width = (w / ed.length) * 100
   return (
     <div className="shrink-0 px-3 pt-2">
-      <input
-        type="range"
+      <div
+        ref={setBox}
+        role="slider"
+        tabIndex={0}
+        data-testid="station-overview"
+        aria-label={t("editor.station.scroll")}
+        title={t("editor.station.overviewTip")}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(max * 1000)}
+        aria-valuenow={Math.round(va * 1000)}
+        aria-valuetext={formatStationTime(va)}
+        style={trackVars as CSSProperties}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          const at = timeAt(e.clientX)
+          // Inside the box: it is carried from where it was taken; outside, it centres there.
+          const grab = at >= va && at <= va + w ? at - va : w / 2
+          drag.current = { grab }
+          ed.setViewStart(Math.max(0, Math.min(max, at - grab)))
+        }}
+        onPointerMove={(e) => {
+          if (!drag.current) return
+          ed.setViewStart(Math.max(0, Math.min(max, timeAt(e.clientX) - drag.current.grab)))
+        }}
+        onPointerUp={(e) => {
+          drag.current = null
+          e.currentTarget.releasePointerCapture?.(e.pointerId)
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+          e.preventDefault()
+          e.stopPropagation()
+          const by = (e.key === "ArrowLeft" ? -1 : 1) * w * (e.shiftKey ? 0.5 : 0.1)
+          ed.setViewStart(Math.max(0, Math.min(max, va + by)))
+        }}
+        className="relative h-[18px] cursor-pointer touch-none overflow-hidden rounded-[4px] bg-[var(--tl-track-ground,var(--muted))] outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40"
+      >
+        {peaks ? (
+          <svg aria-hidden viewBox={`0 0 ${bins} 18`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+            <path d={envelopePathD(peaks, 18)} className="fill-[var(--tl-track-wave,var(--muted-foreground))] opacity-45" />
+          </svg>
+        ) : null}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute top-0 bottom-0 rounded-[3px] border-[1.5px] border-sky-700 bg-sky-500/20 dark:border-sky-400"
+          style={{ left: `${a}%`, width: `max(3px, ${width}%)` }}
+        />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * AQU-2670 (board 84 B): the zoom control, in the stepper's place: a slider
+ * between a zoom-out and a zoom-in glyph on the gestures' own exponential
+ * scale, the span it shows ("6.58 s", "400 ms", "48 samples"), and Fit. The
+ * gestures (pinch, ⌘ or Ctrl + scroll over the waveform) stay the main way.
+ * Board 84 G: "Snap off" once dragged times land exactly where dropped.
+ */
+function StationZoom({ ed }: { ed: StationEditor }) {
+  const t = useT()
+  const { w, minW, maxW, whole, rate, laneWidth } = ed.view
+  const reading = spanReading(w, rate)
+  const span =
+    reading.unit === "samples"
+      ? t("editor.station.zoomSamples", { n: reading.value })
+      : reading.unit === "ms"
+        ? t("editor.station.zoomMs", { n: reading.value })
+        : t("editor.station.zoomSec", { n: reading.value })
+  const zoomAt = (pos: number) => {
+    const mid = ed.view.va + w / 2
+    ed.zoomTo(spanAtSlider(pos, minW, maxW), mid, 0.5)
+  }
+  return (
+    <span data-testid="station-zoom" className="ms-2.5 inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        aria-label={t("editor.station.zoomOut")}
+        title={t("editor.station.zoomOut")}
+        disabled={whole}
+        onClick={() => ed.zoomBy(1 / ZOOM_KEY_STEP)}
+        className="inline-flex text-muted-foreground hover:text-foreground disabled:opacity-40"
+      >
+        <ZoomOut className="size-[13px]" />
+      </button>
+      <Slider
+        data-testid="station-zoom-slider"
+        aria-label={t("editor.station.zoomSlider")}
+        title={t("editor.station.zoomSliderTip", { mod: isApplePlatform() ? "⌘" : "Ctrl" })}
         min={0}
         max={1000}
-        value={max > 0 ? Math.round((va / max) * 1000) : 0}
-        onChange={(e) => ed.setViewStart((max * Number(e.target.value)) / 1000)}
-        aria-label={t("editor.station.scroll")}
-        className="m-0 w-full accent-sky-700"
+        step={1}
+        value={[Math.round(sliderOf(w, minW, maxW) * 1000)]}
+        onValueChange={(next) => zoomAt((Array.isArray(next) ? next[0] : next) / 1000)}
+        className="w-[84px]"
       />
-    </div>
+      <button
+        type="button"
+        aria-label={t("editor.station.zoomIn")}
+        title={t("editor.station.zoomIn")}
+        disabled={w <= minW + 1e-12}
+        onClick={() => ed.zoomBy(ZOOM_KEY_STEP)}
+        className="inline-flex text-muted-foreground hover:text-foreground disabled:opacity-40"
+      >
+        <ZoomIn className="size-[13px]" />
+      </button>
+      <span data-testid="station-zoom-span" className="min-w-16 font-mono text-[11px] text-foreground/80">
+        {span}
+      </span>
+      <button
+        type="button"
+        data-testid="station-zoom-fit"
+        title={t("editor.station.zoomFitTip")}
+        disabled={whole}
+        onClick={ed.fit}
+        className="text-[11.5px] text-sky-700 hover:underline disabled:text-foreground/30 disabled:no-underline dark:text-sky-400"
+      >
+        {t("editor.station.zoomFit")}
+      </button>
+      {laneWidth > 0 && snapStep(w, laneWidth) == null ? (
+        <span data-testid="station-snap-off" title={t("editor.station.snapOffTip")} className="ms-1 text-[11.5px] text-muted-foreground">
+          {t("editor.station.snap")} <b className="font-semibold text-foreground/80">{t("editor.station.snapOff")}</b>
+        </span>
+      ) : null}
+    </span>
   )
 }
 
@@ -175,7 +316,9 @@ export function StationTransport({
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* Q8: Loop, after the speed. */}
+        {/* Q8: Loop, after the speed. Board 84 J: it folds away when the
+            lane is under 520 px (L still loops). */}
+        {ed.view.laneWidth > 0 && ed.view.laneWidth < 520 ? null : (
         <button
           type="button"
           data-testid="station-loop"
@@ -190,34 +333,13 @@ export function StationTransport({
           <Repeat className="size-[13px]" />
           {t("editor.station.loop")}
         </button>
+        )}
         {/* Item 26 */}
         <span data-testid="station-time" className="text-[11px] text-muted-foreground tabular-nums">
           {t("editor.station.timeOf", { at: formatStationTime(at), len: formatStationTime(ed.trimB - ed.trimA) })}
         </span>
-        {/* Item 31 */}
-        <span className="ms-2.5 inline-flex items-center rounded-[4.8px] border border-border">
-          <button
-            type="button"
-            aria-label={t("editor.station.zoomOut")}
-            title={t("editor.station.zoomOut")}
-            disabled={ed.view.zoom <= 1}
-            onClick={() => ed.zoomBy(0.5)}
-            className="size-6 text-sm text-muted-foreground hover:text-foreground disabled:opacity-40"
-          >
-            −
-          </button>
-          <span className="min-w-[30px] text-center font-mono text-[11px] text-muted-foreground">{ed.view.zoom}×</span>
-          <button
-            type="button"
-            aria-label={t("editor.station.zoomIn")}
-            title={t("editor.station.zoomIn")}
-            disabled={ed.view.zoom >= MAX_ZOOM}
-            onClick={() => ed.zoomBy(2)}
-            className="size-6 text-sm text-muted-foreground hover:text-foreground disabled:opacity-40"
-          >
-            +
-          </button>
-        </span>
+        {/* Item 31, AQU-2670: the zoom (board 84 B). */}
+        <StationZoom ed={ed} />
         {/* Item 27 */}
         <span className="ms-auto inline-flex items-center gap-0.5">
           {field("start")}

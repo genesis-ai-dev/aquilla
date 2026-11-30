@@ -1,0 +1,110 @@
+// AQU-2668 (board 75) and AQU-2670 (board 84): the Station editor's volume
+// line and its smooth zoom.
+import { describe, expect, it, vi } from "vitest"
+import { act, renderHook, waitFor } from "@testing-library/react"
+import { useStationEditor } from "./useStationEditor"
+import type { StationHost, StationTake } from "./station-host"
+import type { StationTarget } from "@/lib/station/target"
+
+vi.mock("@/lib/station/load", () => ({
+  loadStationPcm: async () => ({ data: new Float32Array(48_000 * 6), rate: 48_000, duration: 6, peak: 1 }),
+  putStationPcm: (_id: string, p: unknown) => p,
+  pcmKey: (u: string) => u,
+}))
+
+const ID = "t.wav"
+const LINE: { atMs: number; db: number | null }[] = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -6 }, { atMs: 3000, db: 0 }]
+
+function take(gainPoints: typeof LINE | null, gainDb: number | null = null): StationTake {
+  const att = { url: `frontier-audio://${ID}`, type: "audio", slot: "recording", durationMs: 6000, gainDb, fadeInMs: 300, gainPoints }
+  return {
+    fileId: "f1",
+    cell: { id: "c1", fileId: "f1", attachments: { [ID]: att } } as unknown as StationTake["cell"],
+    att: att as StationTake["att"],
+  }
+}
+const target: StationTarget = { fileId: "f1", cellId: "c1", audioId: ID }
+
+async function open(tk: StationTake) {
+  const host = { project: { id: "p1" }, username: "ana", editable: true, getSyncToken: async () => "jwt", readTake: () => tk, trim: vi.fn(async () => {}), setLevel: vi.fn(async () => {}) } as unknown as StationHost
+  const view = renderHook(() => useStationEditor(host, tk, target, false))
+  await waitFor(() => expect(view.result.current.status).toBe("ready"))
+  return { host, view }
+}
+
+describe("the Station's volume line (AQU-2668)", () => {
+  it("saves a shaped line as one level, keeping the stored fades", async () => {
+    const { host, view } = await open(take(null))
+    const next = [{ atMs: 1234.5678, db: -3 }]
+    await act(async () => { await view.result.current.commitLine(next) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, { gainDb: null, fadeInMs: 300, fadeOutMs: null, gainPoints: [{ atMs: 1234.568, db: -3 }] })
+  })
+
+  it("an unchanged line saves nothing", async () => {
+    const { host, view } = await open(take(LINE))
+    await act(async () => { await view.result.current.commitLine(LINE.map((p) => ({ ...p }))) })
+    expect(host.setLevel).not.toHaveBeenCalled()
+  })
+
+  it("removing the last point leaves the take flat at that point's level", async () => {
+    const { host, view } = await open(take([{ atMs: 1000, db: -4.5 }], -4.5))
+    await act(async () => { await view.result.current.deletePoint(0) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, { gainDb: -4.5, fadeInMs: 300, fadeOutMs: null, gainPoints: null })
+  })
+
+  it("− and + on a shaped line move every point by 3 dB; silence stays silent", async () => {
+    const { host, view } = await open(take([{ atMs: 0, db: null }, { atMs: 1000, db: 4 }]))
+    await act(async () => { await view.result.current.shiftPoints(3) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, expect.objectContaining({ gainPoints: [{ atMs: 0, db: null }, { atMs: 1000, db: 6 }] }))
+  })
+
+  it("picking a point clears the audio selection, and selecting audio clears the point (⌫ means one thing)", async () => {
+    const { view } = await open(take(LINE))
+    act(() => view.result.current.select(1, 2))
+    act(() => view.result.current.pickPoint(1))
+    expect(view.result.current.sel).toBeNull()
+    expect(view.result.current.selPoint).toBe(1)
+    act(() => view.result.current.select(3, 3))
+    expect(view.result.current.selPoint).toBeNull()
+  })
+
+  it("plays and draws a line being dragged before it is saved", async () => {
+    const { view } = await open(take(LINE))
+    act(() => view.result.current.setLivePoints([{ atMs: 500, db: -12 }]))
+    expect(view.result.current.clip.line).toEqual([{ atMs: 500, db: -12 }])
+    expect(view.result.current.points).toEqual([{ atMs: 500, db: -12 }])
+  })
+})
+
+describe("the Station's zoom (AQU-2670)", () => {
+  it("starts fitted, zooms around an anchor, and Fit shows the whole take again", async () => {
+    const { view } = await open(take(null))
+    act(() => view.result.current.setLaneWidth(600))
+    expect(view.result.current.view.whole).toBe(true)
+    act(() => view.result.current.zoomTo(0.5, 2, 0.25))
+    const v = view.result.current.view
+    expect(v.w).toBeCloseTo(0.5, 9)
+    expect(v.va + 0.25 * v.w).toBeCloseTo(2, 9)
+    act(() => view.result.current.fit())
+    expect(view.result.current.view.whole).toBe(true)
+    expect(view.result.current.view.va).toBe(0)
+  })
+
+  it("goes no deeper than 20 px a sample", async () => {
+    const { view } = await open(take(null))
+    act(() => view.result.current.setLaneWidth(600))
+    act(() => view.result.current.zoomTo(1e-9, 3, 0.5))
+    expect(view.result.current.view.w * 48_000).toBeCloseTo(30, 6)
+  })
+
+  it("the keys zoom by 1.3 about the selection's middle", async () => {
+    const { view } = await open(take(null))
+    act(() => view.result.current.setLaneWidth(600))
+    act(() => view.result.current.select(2, 2.2))
+    act(() => view.result.current.zoomBy(1.3))
+    const v = view.result.current.view
+    expect(v.w).toBeCloseTo(6 / 1.3, 9)
+    // The selection's middle keeps its place on screen.
+    expect((2.1 - v.va) / v.w).toBeCloseTo(2.1 / 6, 9)
+  })
+})

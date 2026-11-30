@@ -30,6 +30,9 @@ import { previewCanMix, StationPreview } from "@/lib/station/preview"
 import { mixWhole, renderSegments, type PcmSource } from "@/lib/station/render"
 import { stationClipLevel, stationLevelOf } from "@/lib/station/station-level"
 import type { StationTarget } from "@/lib/station/target"
+import { normalizeLine, sameLine, shiftLine, type GainPoint } from "@/lib/audio/volume-line"
+import { spanLimits, zoomedView } from "@/lib/station/zoom"
+import { glideZoom, zoomFromWheel } from "@/lib/timeline/zoom-gesture"
 import type { StationHost, StationTake } from "./station-host"
 
 export const BASE_SRC = "base"
@@ -41,7 +44,6 @@ export const STATION_LONG_SEC = 120
  *  rendering; trims, approval, volume and fades work at any length. */
 export const STATION_EDIT_MAX_SEC = 600
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const
-export const MAX_ZOOM = 16
 
 export interface Selection {
   a: number
@@ -194,14 +196,70 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
   // AQU-2668: the take's volume line, carried through the edits onto the
   // edited recording's clock, which the preview plays and the waveform draws.
   const gainPoints = take.att.gainPoints
-  const line = useMemo(
+  const throughEdits = useMemo(
     () => (gainPoints?.length ? lineThroughEdits(gainPoints, take.att.gainDb ?? 0, placed, BASE_SRC).points : null),
     [gainPoints, take.att.gainDb, placed],
   )
+  // AQU-2668 (board 75): the line's points as they are being shaped — a
+  // point added, dragged or removed shows (and plays) at once and is saved
+  // on release as one Undo step. Undefined = nothing being shaped.
+  const [livePoints, setLivePoints] = useState<GainPoint[] | null | undefined>(undefined)
+  const storedPoints = useMemo(() => (gainPoints?.length ? gainPoints : null), [gainPoints])
+  // The points are shaped on the recording's own clock, which is the
+  // Station's while no deletes or inserts wait unsaved (and nothing is being
+  // recorded here). With unsaved edits the line shows, carried through them,
+  // and waits to be shaped until they are saved.
+  const lineEditable = ops.length === 0 && !live
+  const points: readonly GainPoint[] | null = livePoints !== undefined ? livePoints : storedPoints
+  const line = livePoints !== undefined ? (livePoints?.length ? livePoints : null) : throughEdits
   const clip: ClipMix = useMemo(
-    () => ({ trimA, trimB, fadeIn: level.fadeIn, fadeOut: level.fadeOut, gainDb: level.gainDb, correctionDb, ...(line ? { line } : {}) }),
+    () => ({ trimA, trimB, fadeIn: level.fadeIn, fadeOut: level.fadeOut, gainDb: level.gainDb, correctionDb, ...(line?.length ? { line } : {}) }),
     [trimA, trimB, level.fadeIn, level.fadeOut, level.gainDb, correctionDb, line],
   )
+  /** AQU-2668: save the volume line as one Undo step (`take.gain`), with the
+   *  volume and fades as stored. No points: the take goes back to one flat
+   *  volume, `flatDb` (the last point's level, or the line's average). */
+  const commitLine = useCallback(
+    async (next: readonly GainPoint[] | null, flatDb?: number) => {
+      setLivePoints(undefined)
+      const norm = normalizeLine(next)
+      if (sameLine(norm, storedPoints)) return
+      const flat = norm ? (take.att.gainDb ?? null) : Math.max(-12, Math.min(6, Math.round((flatDb ?? take.att.gainDb ?? 0) * 2) / 2))
+      await host.setLevel(target.cellId, target.audioId, {
+        gainDb: flat === 0 ? null : flat,
+        fadeInMs: take.att.fadeInMs ?? null,
+        fadeOutMs: take.att.fadeOutMs ?? null,
+        gainPoints: norm,
+      })
+    },
+    [host, storedPoints, take.att.fadeInMs, take.att.fadeOutMs, take.att.gainDb, target.audioId, target.cellId],
+  )
+  /** Board 75 Q/R: − and + on a shaped line move every point by `deltaDb`
+   *  (each held at +6; silence stays silent). */
+  const shiftPoints = useCallback(
+    (deltaDb: number) => (storedPoints ? commitLine(shiftLine(storedPoints, deltaDb)) : Promise.resolve()),
+    [commitLine, storedPoints],
+  )
+  // The one selected point (board 75 E), by index into `points`. Picking a
+  // point clears the audio selection and selecting audio clears the point,
+  // so ⌫ only ever means one thing.
+  const [selPoint, setSelPoint] = useState<number | null>(null)
+  useEffect(() => {
+    if (selPoint != null && (points == null || selPoint >= points.length)) setSelPoint(null)
+  }, [points, selPoint])
+  /** Remove point `i` (⌫, Option-click, its menu). The last one leaves the
+   *  take flat at that point's level. */
+  const deletePoint = useCallback(
+    async (i: number) => {
+      if (!storedPoints || i < 0 || i >= storedPoints.length) return
+      setSelPoint(null)
+      const gone = storedPoints[i]
+      const rest = storedPoints.filter((_, k) => k !== i)
+      await commitLine(rest.length ? rest : null, gone.db == null ? -12 : gone.db)
+    },
+    [commitLine, storedPoints],
+  )
+
   /** Save the level as one Undo step (`take.gain`). */
   const commitLevel = useCallback(
     async (next: { gainDb: number; fadeIn: number; fadeOut: number }) => {
@@ -244,15 +302,27 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
   const [sel, setSel] = useState<Selection | null>(null)
   const select = useCallback((a: number, b: number) => {
     setSel({ a: Math.min(a, b), b: Math.max(a, b) })
+    setSelPoint(null)
+  }, [])
+  const pickPoint = useCallback((i: number | null) => {
+    setSelPoint(i)
+    if (i != null) setSel(null)
   }, [])
   const clearSel = useCallback(() => setSel(null), [])
 
-  // ——— View (zoom 1–16×, 40b)
-  const [zoom, setZoom] = useState(1)
+  // ——— View. AQU-2670 (board 84): a span of any width from the whole take
+  // down to a few dozen samples (DEEPEST_PX_PER_SAMPLE apart), zoomed
+  // smoothly like the timeline's track zoom. `span` null = fitted, so the
+  // whole take stays shown as its length changes.
+  const [laneWidth, setLaneWidth] = useState(0)
+  const rate = pcm?.rate ?? 48000
+  const { minW, maxW } = spanLimits(length, laneWidth, rate)
+  const [span, setSpan] = useState<number | null>(null)
   const [viewStart, setViewStart] = useState(0)
-  const w = length / zoom
+  const w = span == null ? maxW : Math.max(minW, Math.min(maxW, span))
   const va = Math.max(0, Math.min(length - w, viewStart))
-  const view = { va, vb: va + w, w, zoom }
+  const whole = w >= maxW - 1e-9
+  const view = { va, vb: va + w, w, zoom: maxW / w, whole, minW, maxW, rate, laneWidth }
 
   // ——— The player (lib/station/preview.ts says why it is an element)
   const [playT, setPlayT] = useState<number | null>(null)
@@ -372,20 +442,69 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
 
   // Zoomed in, the view keeps the playhead in sight (40b: 10% from the left).
   useEffect(() => {
-    if (!playing || playT == null || zoom <= 1) return
+    if (!playing || playT == null || whole) return
     if (playT > va + w || playT < va) setViewStart(Math.max(0, playT - w * 0.1))
-  }, [playT, playing, va, w, zoom])
+  }, [playT, playing, va, w, whole])
 
+  /** Zoom to span `nw`, keeping `anchorT` at `anchorFrac` of the lane's
+   *  width (the time under the pointer stays under it). */
+  const zoomTo = useCallback(
+    (nw: number, anchorT: number, anchorFrac: number) => {
+      const held = Math.max(minW, Math.min(maxW, nw))
+      const v = zoomedView(anchorT, anchorFrac, held, length)
+      setSpan(held >= maxW - 1e-9 ? null : v.w)
+      setViewStart(v.va)
+    },
+    [length, maxW, minW],
+  )
+  /** The keys and buttons (= and −, ×1.3): around the playhead while it
+   *  plays, else the selection's middle, else the lane's centre (spec a3). */
   const zoomBy = useCallback(
     (f: number) => {
-      const z = Math.max(1, Math.min(MAX_ZOOM, zoom * f))
-      const focus = sel ? (sel.a + sel.b) / 2 : playT != null ? playT : va + w / 2
-      const nw = length / z
-      setZoom(z)
-      setViewStart(Math.max(0, Math.min(length - nw, focus - nw / 2)))
+      const focus = playing && playT != null ? playT : sel ? (sel.a + sel.b) / 2 : playT != null ? playT : va + w / 2
+      const frac = focus >= va && focus <= va + w ? (focus - va) / w : 0.5
+      zoomTo(w / f, focus, frac)
     },
-    [length, playT, sel, va, w, zoom],
+    [playT, playing, sel, va, w, zoomTo],
   )
+  /** 0 and Fit: the whole take. */
+  const fit = useCallback(() => {
+    setSpan(null)
+    setViewStart(0)
+  }, [])
+  // The pinch / ⌘ or Ctrl + scroll glide: the timeline's accumulator and
+  // easing (lib/timeline/zoom-gesture.ts) on pixels per second, anchored on
+  // the pointer through every frame of the glide.
+  const glide = useRef<{ target: number; cur: number; anchor: { t: number; frac: number }; raf: number | null } | null>(null)
+  const zoomToRef = useRef(zoomTo)
+  zoomToRef.current = zoomTo
+  const pxPerSec = laneWidth > 0 ? laneWidth / w : 0
+  const wheelZoom = useCallback(
+    (deltaY: number, anchorT: number, anchorFrac: number) => {
+      if (!(laneWidth > 0)) return
+      const minPps = laneWidth / maxW
+      const maxPps = laneWidth / minW
+      const g = glide.current ?? { target: pxPerSec, cur: pxPerSec, anchor: { t: anchorT, frac: anchorFrac }, raf: null }
+      g.target = zoomFromWheel(g.target, deltaY, minPps, maxPps)
+      g.anchor = { t: anchorT, frac: anchorFrac }
+      glide.current = g
+      const step = () => {
+        const cur = glide.current
+        if (!cur) return
+        const next = glideZoom(cur.cur, cur.target)
+        cur.cur = next
+        zoomToRef.current(laneWidth / next, cur.anchor.t, cur.anchor.frac)
+        if (next !== cur.target) cur.raf = requestAnimationFrame(step)
+        else glide.current = null
+      }
+      if (g.raf == null) step()
+    },
+    [laneWidth, maxW, minW, pxPerSec],
+  )
+  useEffect(() => () => {
+    if (glide.current?.raf != null) cancelAnimationFrame(glide.current.raf)
+    glide.current = null
+  }, [])
 
   /** Keep this (item 17): the selection becomes the kept part, one Undo step. */
   const keepSelection = useCallback(async () => {
@@ -473,7 +592,19 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     clearSel,
     view,
     setViewStart,
+    setLaneWidth,
+    zoomTo,
     zoomBy,
+    fit,
+    wheelZoom,
+    points,
+    lineEditable,
+    setLivePoints,
+    commitLine,
+    shiftPoints,
+    selPoint,
+    pickPoint,
+    deletePoint,
     playT,
     setPlayT,
     playing,

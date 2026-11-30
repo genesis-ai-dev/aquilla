@@ -22,6 +22,7 @@ import { placeHoldingStart } from "@/lib/station/hold-place"
 import { cutSinceStationStep, movedSinceStationStep, newestStationStep } from "@/lib/station/own-steps"
 import { levelsShown, STATION_PICKS } from "@/lib/station/picks"
 import { setStationUi } from "@/lib/station/ui"
+import { ZOOM_KEY_STEP } from "@/lib/station/zoom"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
 import { decodeToMono48k } from "@/lib/audio/decode-mono"
 import { draftKey, readDraft } from "@/lib/station/drafts"
@@ -50,7 +51,7 @@ import { StationHistory } from "./StationHistory"
 import { StationLane } from "./StationLane"
 import { StationLevels } from "./StationLevels"
 import { StationRecordBar, useStationRecorder } from "./StationRecorder"
-import { StationScroll, StationTransport } from "./StationTransport"
+import { StationOverview, StationTransport } from "./StationTransport"
 import { BASE_SRC, STATION_EDIT_MAX_SEC, useStationEditor } from "./useStationEditor"
 import { pieceStretchOf } from "@/lib/history/take-steps"
 
@@ -517,6 +518,9 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     else if (letter === "k") {
       if (editable) void ed.keepSelection()
     }
+    // AQU-2668 (board 75 E): with a volume point selected, ⌫ removes the
+    // point and never the audio (picking a point clears the audio selection).
+    else if ((k === "Backspace" || k === "Delete") && editable && ed.selPoint != null) void ed.deletePoint(ed.selPoint)
     else if ((k === "Backspace" || k === "Delete") && editable && !tooLong) ed.deleteSelection()
     else if (letter === "i" && editable && !tooLong && ed.sel) setInsertOpen(true)
     // AQU-2493 (review, Nov 9): the source recording shows no Approve button
@@ -524,14 +528,17 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     else if (letter === "a") {
       if (!isSource) approve()
     }
-    else if (k === "=" || k === "+") ed.zoomBy(2)
-    else if (k === "-") ed.zoomBy(0.5)
+    // AQU-2670 (board 84): = and − zoom smoothly, ×1.3 a press; 0 fits the take.
+    else if (k === "=" || k === "+") ed.zoomBy(ZOOM_KEY_STEP)
+    else if (k === "-") ed.zoomBy(1 / ZOOM_KEY_STEP)
+    else if (k === "0") ed.fit()
     else if (letter === "l") ed.toggleLoop()
     // The timeline's S (split) and B (blade) listen on the whole window: from
     // the Station they would cut the take open here, unseen. They stop here.
     else if (letter === "s" || letter === "b") handled = true
     else if (k === "Escape") {
       ed.clearSel()
+      ed.pickPoint(null)
       setInsertOpen(false)
     } else handled = false
     if (handled) {
@@ -550,7 +557,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       }}
       // Item 33: Esc here clears the selection and closes Insert; while there
       // is one of those, full screen's own Esc stands down (useMediaDock).
-      data-owns-escape={ed.sel != null || insertOpen || rec.busy ? "true" : undefined}
+      data-owns-escape={ed.sel != null || ed.selPoint != null || insertOpen || rec.busy ? "true" : undefined}
       onKeyDown={onKeyDown}
       className="flex h-full min-h-0 flex-col overflow-y-auto outline-none"
     >
@@ -611,7 +618,9 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
             // and the takes lists about which takes wear it.
             generated={isGeneratedTake(take.cell, target.audioId, take.att)}
             onHover={setHovering}
-            {...(editable && levelsShown() ? { hoverLayer: (h: boolean, lane: HTMLElement | null) => <StationLevels ed={ed} lane={lane} hover={h} /> } : {})}
+            // AQU-2668 (board 75 A): a shaped line shows to everyone; only
+            // someone who may change takes gets its points and controls.
+            {...(levelsShown() ? { hoverLayer: (h: boolean, lane: HTMLElement | null) => <StationLevels ed={ed} lane={lane} hover={h} editable={editable} /> } : {})}
             {...(editable && tooLong ? { editNote: t("editor.station.tooLong") } : {})}
             {...(editable && !tooLong
               ? {
@@ -629,7 +638,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
                 }
               : {})}
           />
-          <StationScroll ed={ed} />
+          <StationOverview ed={ed} trackVars={host.trackVars(take.fileId, take.att.slot)} />
           <StationTransport
             ed={ed}
             editable={editable && !recording}

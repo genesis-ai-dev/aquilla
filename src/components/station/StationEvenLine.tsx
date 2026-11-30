@@ -97,7 +97,8 @@ export function StationEvenLine({ host, take, target, ownDb, editable }: {
         </span>
       )}
       {dot}
-      <span className="text-foreground/80">{t("editor.station.yourVolume", { db: volume })}</span>
+      {/* AQU-2668 (board 75 H): a take shaped with points reads "your volume line". */}
+      <span className="text-foreground/80">{take.att.gainPoints?.length ? t("editor.station.yourVolumeLine") : t("editor.station.yourVolume", { db: volume })}</span>
       {editable && (evened ? host.clearEvenOut || host.clearEvenOutTake : host.evenOut) ? (
         <>
           {dot}

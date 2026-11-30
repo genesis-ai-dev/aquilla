@@ -12866,7 +12866,11 @@ export function ProjectWorkspace() {
   // across renders (React throws "Rendered more hooks" otherwise).
 
   const suggestions = useMemo(
-    () => (project ? detectSuggestions(project) : []),
+    // COMEANDSEE slice 1: a Dub is named after its Subtitles file; its name is
+    // not an episode name to "make friendly" (slice 2 renames both).
+    () => (project
+      ? detectSuggestions(project.files.some(isAudioCueFile) ? { ...project, files: project.files.filter((f) => !isAudioCueFile(f)) } : project)
+      : []),
     [project]
   )
   const bannerSuggestions = useMemo(() => {

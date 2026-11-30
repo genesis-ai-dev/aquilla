@@ -121,17 +121,22 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
   }, [box])
   // Board 84 J: on an iPad, a two-finger pinch on the lane zooms around the
   // fingers' midpoint (a finger pinch never reaches the page as a wheel).
-  const touches = useRef(new Map<number, number>())
+  const touches = useRef(new Map<number, { x: number; y: number }>())
+  // The fingers' spread (straight-line, review Nov 30: two fingers one above
+  // the other must not start a pinch at a few px) and their midpoint.
+  const spread = () => {
+    const [a, b] = [...touches.current.values()]
+    return { d: Math.max(40, Math.hypot(b.x - a.x, b.y - a.y)), mid: (a.x + b.x) / 2 }
+  }
   const pinch = useRef<{ d0: number; w0: number; t: number } | null>(null)
   const pinchMove = (e: PointerEvent<HTMLDivElement>): boolean => {
     if (e.pointerType !== "touch" || !touches.current.has(e.pointerId)) return false
-    touches.current.set(e.pointerId, e.clientX)
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const p = pinch.current
     if (!p || touches.current.size < 2) return p != null
-    const [x1, x2] = [...touches.current.values()]
-    const d = Math.max(8, Math.abs(x2 - x1))
+    const { d, mid } = spread()
     const r = box?.getBoundingClientRect()
-    const frac = r && r.width > 0 ? Math.max(0, Math.min(1, ((x1 + x2) / 2 - r.left) / r.width)) : 0.5
+    const frac = r && r.width > 0 ? Math.max(0, Math.min(1, (mid - r.left) / r.width)) : 0.5
     ed.zoomTo((p.w0 * p.d0) / d, p.t, frac)
     return true
   }
@@ -140,13 +145,13 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
   // plays pauses it when you let go.
   const onLaneDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "touch") {
-      touches.current.set(e.pointerId, e.clientX)
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touches.current.size === 2) {
         // A second finger: a pinch, not a selection.
-        const [x1, x2] = [...touches.current.values()]
+        const { d, mid } = spread()
         const r = box?.getBoundingClientRect()
-        const frac = r && r.width > 0 ? Math.max(0, Math.min(1, ((x1 + x2) / 2 - r.left) / r.width)) : 0.5
-        pinch.current = { d0: Math.max(8, Math.abs(x2 - x1)), w0: w, t: va + frac * w }
+        const frac = r && r.width > 0 ? Math.max(0, Math.min(1, (mid - r.left) / r.width)) : 0.5
+        pinch.current = { d0: d, w0: w, t: va + frac * w }
         dragRef.current = null
         ed.clearSel()
         e.currentTarget.setPointerCapture?.(e.pointerId)

@@ -76,6 +76,32 @@ describe("the Station's volume line (AQU-2668)", () => {
   })
 })
 
+describe("review fixes (Nov 30)", () => {
+  it("a fade change on a shaped take sends its volume exactly as stored, so the line never moves", async () => {
+    const { host, view } = await open(take(LINE, -3.7))
+    await act(async () => { await view.result.current.commitLevel({ ...view.result.current.level, fadeOut: 0.5 }) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, { gainDb: -3.7, fadeInMs: 300, fadeOutMs: 500 })
+  })
+
+  it("removing a last point quieter than a flat volume can be keeps the take at its level, never louder", async () => {
+    const { host, view } = await open(take([{ atMs: 1500, db: -30 }], -12))
+    await act(async () => { await view.result.current.deletePoint(0) })
+    expect(host.setLevel).toHaveBeenCalledWith("c1", ID, expect.objectContaining({ gainPoints: [{ atMs: 0, db: -30 }] }))
+    const silent = await open(take([{ atMs: 1500, db: null }], -12))
+    await act(async () => { await silent.view.result.current.deletePoint(0) })
+    expect(silent.host.setLevel).toHaveBeenCalledWith("c1", ID, expect.objectContaining({ gainPoints: [{ atMs: 0, db: null }] }))
+  })
+
+  it("the selected point stays the same point when an earlier one goes", async () => {
+    const { view } = await open(take(LINE))
+    act(() => view.result.current.pickPoint(2))
+    act(() => view.result.current.setLivePoints(LINE.slice(1)))
+    expect(view.result.current.selPoint).toBe(1)
+    act(() => view.result.current.setLivePoints(LINE.slice(0, 2)))
+    expect(view.result.current.selPoint).toBeNull()
+  })
+})
+
 describe("the Station's zoom (AQU-2670)", () => {
   it("starts fitted, zooms around an anchor, and Fit shows the whole take again", async () => {
     const { view } = await open(take(null))

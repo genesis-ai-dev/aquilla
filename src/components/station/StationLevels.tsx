@@ -73,15 +73,16 @@ function rangeText(points: readonly GainPoint[]): string {
 
 type Drag =
   | { kind: "fadeIn" | "fadeOut" | "vol"; x: number; y: number; moved: boolean }
-  | { kind: "point"; i: number; x: number; y: number; moved: boolean; from: GainPoint[] }
-  | { kind: "line"; x: number; y: number; moved: boolean; t: number; db0: number; from: GainPoint[] | null }
+  | { kind: "point"; i: number; x: number; y: number; moved: boolean; from: GainPoint[]; last?: GainPoint[] }
+  | { kind: "line"; x: number; y: number; moved: boolean; t: number; db0: number; from: GainPoint[] | null; last?: GainPoint[] }
 
 export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { ed: StationEditor; lane: HTMLElement | null; hover: boolean; editable?: boolean }) {
   const t = useT()
   const dragRef = useRef<Drag | null>(null)
   const [dragging, setDragging] = useState<Drag["kind"] | null>(null)
   const [pointer, setPointer] = useState<{ t: number; db: number } | null>(null)
-  const [typing, setTyping] = useState<number | null>(null)
+  // The point being typed, by its time (review, Nov 30: never a neighbour after an Undo).
+  const [typingAt, setTypingAt] = useState<number | null>(null)
   const [readoutFocus, setReadoutFocus] = useState(false)
   const { va, w, laneWidth, rate } = ed.view
   const vb = va + w
@@ -100,11 +101,18 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   // Shaping the line needs the right to change takes, and no unsaved deletes
   // or inserts (the points are on the recording's own clock).
   const editable = canEdit && ed.lineEditable
+  // Review (Nov 30): a take with no points keeps today's flat-line drag even
+  // while deletes or inserts wait unsaved; only adding a point waits.
+  const canDragLine = editable || (canEdit && !(ed.points?.length))
+  // Review (Nov 30): on a touch screen there is no hover before the finger
+  // lands, so the line and its points take a finger whenever they may.
+  const touchOnly = useTouchOnly()
   const snap = snapStep(w, laneWidth)
-  // A point that went (Undo, a colleague's change) ends its typing.
-  useEffect(() => {
-    if (typing != null && (!points || typing >= points.length)) setTyping(null)
-  }, [points, typing])
+  const typing = typingAt == null || !points ? null : (() => {
+    const i = points.findIndex((p) => p.atMs === typingAt)
+    return i < 0 ? null : i
+  })()
+  const setTyping = (i: number | null) => setTypingAt(i == null ? null : (points?.[i]?.atMs ?? null))
 
   const at = (e: { clientX: number; clientY: number }) => {
     const r = lane?.getBoundingClientRect()
@@ -135,7 +143,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     dragRef.current = { kind: "point", i, x: e.clientX, y: e.clientY, moved: false, from: points.map((p) => ({ ...p })) }
   }
   const downLine = (e: PointerEvent<SVGElement>) => {
-    if (e.button !== 0 || !editable) return
+    if (e.button !== 0 || !canDragLine) return
     e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -172,7 +180,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       ms = Math.max(lo, Math.min(hi, ms))
       const db = levelAtY(p.y, p.h)
       const moved = { atMs: ms, db: storedPointDb(db) }
-      ed.setLivePoints(d.from.map((q, k) => (k === d.i ? moved : q)))
+      d.last = d.from.map((q, k) => (k === d.i ? moved : q))
+      ed.setLivePoints(d.last)
       setPointer({ t: ms / 1000, db })
     } else if (d.kind === "line") {
       const db = levelAtY(p.y, p.h)
@@ -187,9 +196,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       let j = d.from.findIndex((q) => q.atMs > ms)
       if (j === -1) j = d.from.length
       const pair = j === 0 ? [0] : j === d.from.length ? [d.from.length - 1] : [j - 1, j]
-      ed.setLivePoints(
-        d.from.map((q, k) => (pair.includes(k) && q.db != null ? { atMs: q.atMs, db: Math.min(FADER_MAX_DB, Math.round((q.db + delta) * 10) / 10) } : q)),
-      )
+      d.last = d.from.map((q, k) => (pair.includes(k) && q.db != null ? { atMs: q.atMs, db: Math.min(FADER_MAX_DB, Math.round((q.db + delta) * 10) / 10) } : q))
+      ed.setLivePoints(d.last)
     }
   }
   const up = (e: PointerEvent<Element>) => {
@@ -200,24 +208,28 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     e.currentTarget.releasePointerCapture?.(e.pointerId)
     if (d.kind === "point") {
       if (d.moved) {
-        void ed.commitLine(ed.points)
-        ed.pickPoint(d.i)
+        // The last move's points, never the last render's (a quick flick
+        // lets go before its final move has drawn).
+        const last = d.last ?? ed.points
+        void ed.commitLine(last)
+        const at = last?.[d.i]?.atMs
+        if (at != null) ed.pickPointAt(at)
       } else ed.pickPoint(d.i)
       return
     }
     if (d.kind === "line") {
       if (d.moved) {
-        if (d.from) void ed.commitLine(ed.points)
+        if (d.from) void ed.commitLine(d.last ?? ed.points)
         else void ed.commitLevel(ed.level)
         return
       }
       // A click on the line adds a point there, at the line's own level, so
       // nothing sounds different until it is dragged (board 75 C).
+      if (!editable) return
       const ms = roundTimeMs(snapTime(d.t, snap) * 1000)
       const db = lineAt(ms / 1000)
       const next = [...(points ?? []), { atMs: ms, db: storedPointDb(db) }].sort((a, b) => a.atMs - b.atMs)
-      const i = next.findIndex((q) => q.atMs === ms)
-      void ed.commitLine(next).then(() => ed.pickPoint(i))
+      void ed.commitLine(next).then(() => ed.pickPointAt(ms))
       return
     }
     if (d.moved) {
@@ -227,6 +239,17 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     // A click on a corner turns its fade on or off (40b).
     if (d.kind === "fadeIn") void ed.commitLevel({ ...lv, fadeIn: lv.fadeIn > 0 ? 0 : step })
     if (d.kind === "fadeOut") void ed.commitLevel({ ...lv, fadeOut: lv.fadeOut > 0 ? 0 : step })
+  }
+
+  /** A drag the browser took back (a system gesture, a lost capture): nothing
+   *  is saved and nothing stays live. */
+  const cancel = () => {
+    const d = dragRef.current
+    dragRef.current = null
+    setDragging(null)
+    if (!d) return
+    if (d.kind === "point" || (d.kind === "line" && d.from)) ed.setLivePoints(undefined)
+    else ed.setLiveLevel(null)
   }
 
   // The line, sampled across the view (straight in dB between points, so it
@@ -245,9 +268,13 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       .join(" ")
   }, [points, flatDb, va, w, vb])
 
-  const shown = (hover && canEdit) || lined || dragging != null
+  const shown = ((hover || touchOnly) && canEdit) || lined || dragging != null
   if (!shown) return null
-  const handles = (hover || dragging != null || ed.selPoint != null || typing != null) && editable
+  // Board 75: points show over the lane; on a touch screen whenever they may
+  // be shaped. Otherwise they are there but unseen, so the keyboard still
+  // reaches them (review, Nov 30) and one shows as it takes the focus.
+  const handlesShown = hover || touchOnly || dragging != null || ed.selPoint != null || typing != null
+  const handles = editable
   const fadeInT = lv.fadeIn > 0 ? t("editor.station.fadeInLen", { len: lv.fadeIn.toFixed(2) }) : t("editor.station.fadeIn")
   const fadeOutT = lv.fadeOut > 0 ? t("editor.station.fadeOutLen", { len: lv.fadeOut.toFixed(2) }) : t("editor.station.fadeOut")
   const flatTop = `${levelTopPct(flatDb)}%`
@@ -257,7 +284,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   // Where each knob sits: on the fade's end, or just inside its corner.
   const fadeInLeft = lv.fadeIn > 0 ? pct(fadeInAt) : `calc(${pct(ed.trimA)} + ${KNOB_INSET_PX}px)`
   const fadeOutLeft = lv.fadeOut > 0 ? pct(fadeOutAt) : `calc(${pct(ed.trimB)} - ${KNOB_INSET_PX}px)`
-  const active = hover || dragging != null
+  const active = hover || touchOnly || dragging != null
   const dragPoint = dragging === "point" && dragRef.current?.kind === "point" ? dragRef.current.i : null
   // Board 84 G: deep in, the time tag reads between samples.
   const deep = snap == null
@@ -288,7 +315,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
           vectorEffect="non-scaling-stroke"
           className={cn("stroke-sky-700 dark:stroke-sky-400", active ? "opacity-100" : "opacity-50")}
         />
-        {editable && hover ? (
+        {canDragLine && (hover || touchOnly) ? (
           <polyline
             data-testid="station-volume-line"
             points={path}
@@ -300,6 +327,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
             onPointerDown={downLine}
             onPointerMove={move}
             onPointerUp={up}
+            onPointerCancel={cancel}
+            onLostPointerCapture={() => dragRef.current && cancel()}
             onPointerLeave={() => !dragRef.current && setPointer(null)}
             className="cursor-copy touch-none"
           >
@@ -350,6 +379,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                       onPointerDown={downPoint(i)}
                       onPointerMove={move}
                       onPointerUp={up}
+                      onPointerCancel={cancel}
+                      onLostPointerCapture={() => dragRef.current && cancel()}
                       onDoubleClick={(e) => {
                         e.stopPropagation()
                         setTyping(i)
@@ -359,11 +390,34 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                           e.preventDefault()
                           e.stopPropagation()
                           setTyping(i)
+                          return
                         }
+                        // Review (Nov 30): the keyboard shapes a point too —
+                        // ↑ ↓ 0.5 dB (Shift: 3 dB), ← → one snap step (or one
+                        // sample deep in), between its neighbours.
+                        const k = e.key
+                        if (k !== "ArrowUp" && k !== "ArrowDown" && k !== "ArrowLeft" && k !== "ArrowRight") return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const cur = points[i]
+                        let next: GainPoint
+                        if (k === "ArrowUp" || k === "ArrowDown") {
+                          const by = (e.shiftKey ? 3 : 0.5) * (k === "ArrowUp" ? 1 : -1)
+                          const from = cur.db == null ? (by > 0 ? -60 : -Infinity) : cur.db + by
+                          next = { atMs: cur.atMs, db: storedPointDb(from === -Infinity ? from : Math.min(FADER_MAX_DB, Math.round(from * 10) / 10)) }
+                        } else {
+                          const stepMs = (snap ?? 1 / rate) * 1000 * (e.shiftKey ? 10 : 1)
+                          const lo = i > 0 ? points[i - 1].atMs + 0.001 : 0
+                          const hi = i < points.length - 1 ? points[i + 1].atMs - 0.001 : (ed.pcm?.duration ?? vb) * 1000
+                          next = { atMs: roundTimeMs(Math.max(lo, Math.min(hi, cur.atMs + (k === "ArrowRight" ? stepMs : -stepMs)))), db: cur.db }
+                        }
+                        void ed.commitLine(points.map((q, j) => (j === i ? next : q))).then(() => ed.pickPointAt(next.atMs))
                       }}
                       onFocus={() => ed.pickPoint(i)}
                       className={cn(
-                        "absolute z-[6] size-2 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-[1.5px] border-sky-700 p-0 dark:border-sky-400",
+                        // A finger gets a 24 px target around the 8 px point.
+                        "absolute z-[6] size-2 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-[1.5px] border-sky-700 p-0 outline-none after:absolute after:-inset-2 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 dark:border-sky-400",
+                        !handlesShown && "pointer-events-none opacity-0",
                         filled ? "bg-sky-700 dark:bg-sky-400" : "bg-white dark:bg-background",
                         dragPoint === i && "shadow-[0_0_0_3px_rgba(0,166,244,.25)]",
                       )}
@@ -561,4 +615,20 @@ function PointField({ left, top, value, label, onDone }: { left: string; top: st
       </span>
     </span>
   )
+}
+
+const TOUCH_ONLY_QUERY = "(hover: none) and (pointer: coarse)"
+/** A device whose only pointer is a finger (a phone, an iPad without a
+ *  trackpad): nothing hovers before it touches. */
+function useTouchOnly(): boolean {
+  const get = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(TOUCH_ONLY_QUERY).matches
+  const [on, setOn] = useState(get)
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return
+    const mq = window.matchMedia(TOUCH_ONLY_QUERY)
+    const read = () => setOn(mq.matches)
+    mq.addEventListener?.("change", read)
+    return () => mq.removeEventListener?.("change", read)
+  }, [])
+  return on
 }

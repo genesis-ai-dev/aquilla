@@ -217,6 +217,20 @@ describe('a cut splits the line', () => {
     expect((await stored('take-b')).points).toEqual(second)
   })
 
+  // Review (Nov 30): a take with fades AND a line — AQU-2494's fade rule and
+  // the line's halves share the cut's statements, their binds interleaved.
+  it('with fades too: each piece its half of the line, the volume on both, fade-in first, fade-out second', async () => {
+    await attach('take-a')
+    await gain('take-a', { gainDb: -2.5, fadeInMs: 300, fadeOutMs: 500, gainPoints: shape })
+    await project('cell.audio.cut', { audioId: 'take-a', atMs: 2_000, newAudioId: 'take-b', firstGainPoints: first, secondGainPoints: second, splitFromGainPoints: shape })
+    const rows = (await h.pg.query<Record<string, unknown>>(
+      `SELECT audio_id, gain_db, fade_in_ms, fade_out_ms, gain_points_json FROM cell_audio WHERE audio_id IN ('take-a', 'take-b') ORDER BY audio_id`,
+    )).rows.map((r) => ({ id: r.audio_id, gain: r.gain_db == null ? null : Number(r.gain_db), fin: r.fade_in_ms == null ? null : Number(r.fade_in_ms), fout: r.fade_out_ms == null ? null : Number(r.fade_out_ms), pts: JSON.parse(String(r.gain_points_json)) }))
+    expect(rows[0]).toMatchObject({ id: 'take-a', fin: 300, fout: null, pts: first })
+    expect(rows[1]).toMatchObject({ id: 'take-b', fin: null, fout: 500, pts: second })
+    expect(rows[1].gain).toBe(rows[0].gain)
+  })
+
   it('a cut from an older client gives the new piece the take\'s whole line', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: -2.5, gainPoints: shape })

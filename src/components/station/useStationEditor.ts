@@ -240,13 +240,20 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     (deltaDb: number) => (storedPoints ? commitLine(shiftLine(storedPoints, deltaDb)) : Promise.resolve()),
     [commitLine, storedPoints],
   )
-  // The one selected point (board 75 E), by index into `points`. Picking a
-  // point clears the audio selection and selecting audio clears the point,
-  // so ⌫ only ever means one thing.
-  const [selPoint, setSelPoint] = useState<number | null>(null)
-  useEffect(() => {
-    if (selPoint != null && (points == null || selPoint >= points.length)) setSelPoint(null)
-  }, [points, selPoint])
+  // The one selected point (board 75 E). Picking a point clears the audio
+  // selection and selecting audio clears the point, so ⌫ only ever means one
+  // thing. Kept by its TIME (review, Nov 30), so an Undo or a colleague's
+  // change that adds or removes an earlier point never moves the selection
+  // onto a neighbour; `selPoint` is its index now, null when it is gone.
+  const [selPointAt, setSelPointAt] = useState<number | null>(null)
+  const setSelPoint = setSelPointAt
+  const selPoint = useMemo(() => {
+    if (selPointAt == null || !points) return null
+    const i = points.findIndex((p) => p.atMs === selPointAt)
+    return i < 0 ? null : i
+  }, [points, selPointAt])
+  const pointsRef = useRef(points)
+  pointsRef.current = points
   /** Remove point `i` (⌫, Option-click, its menu). The last one leaves the
    *  take flat at that point's level. */
   const deletePoint = useCallback(
@@ -255,7 +262,18 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
       setSelPoint(null)
       const gone = storedPoints[i]
       const rest = storedPoints.filter((_, k) => k !== i)
-      await commitLine(rest.length ? rest : null, gone.db == null ? -12 : gone.db)
+      if (rest.length) {
+        await commitLine(rest)
+        return
+      }
+      // The last point: the take goes flat at its level. A flat volume holds
+      // −12…+6 dB only (older copies read it), so a level outside that —
+      // quieter, or silence — stays a line of one point at the take's start,
+      // which plays flat at exactly that level (review, Nov 30: never louder
+      // than the person left it).
+      const db = gone.db
+      if (db == null || db < -12 || db > 6) await commitLine([{ atMs: 0, db }])
+      else await commitLine(null, db)
     },
     [commitLine, storedPoints],
   )
@@ -265,7 +283,11 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     async (next: { gainDb: number; fadeIn: number; fadeOut: number }) => {
       setLiveLevel(null)
       const half = Math.max(0, (trimB - trimA) / 2)
-      const gainDb = Math.max(-12, Math.min(6, Math.round(next.gainDb * 2) / 2))
+      // Review (Nov 30): an unchanged volume goes back exactly as stored — a
+      // shaped take's stored volume is its line's average (to 0.1 dB), and
+      // rounding it here would read as a volume change and move the line
+      // when only a fade was touched.
+      const gainDb = next.gainDb === stored.gainDb ? stored.gainDb : Math.max(-12, Math.min(6, Math.round(next.gainDb * 2) / 2))
       const fadeIn = Math.max(0, Math.min(half, round2(next.fadeIn)))
       const fadeOut = Math.max(0, Math.min(half, round2(next.fadeOut)))
       if (gainDb === stored.gainDb && fadeIn === stored.fadeIn && fadeOut === stored.fadeOut) return
@@ -304,9 +326,16 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     setSel({ a: Math.min(a, b), b: Math.max(a, b) })
     setSelPoint(null)
   }, [])
+  /** Select point `i` of the points as they are now (null: none). */
   const pickPoint = useCallback((i: number | null) => {
-    setSelPoint(i)
-    if (i != null) setSel(null)
+    const p = i == null ? null : pointsRef.current?.[i]
+    setSelPointAt(p ? p.atMs : null)
+    if (p) setSel(null)
+  }, [])
+  /** Select the point at `atMs` (one just added or dragged there). */
+  const pickPointAt = useCallback((atMs: number) => {
+    setSelPointAt(atMs)
+    setSel(null)
   }, [])
   const clearSel = useCallback(() => setSel(null), [])
 
@@ -604,6 +633,7 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     shiftPoints,
     selPoint,
     pickPoint,
+    pickPointAt,
     deletePoint,
     playT,
     setPlayT,

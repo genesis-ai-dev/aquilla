@@ -28,18 +28,19 @@ function fakeEditor(points: GainPoint[] | null, over: Partial<StationEditor> = {
     commitLine: vi.fn(async () => {}),
     shiftPoints: vi.fn(async () => {}),
     pickPoint: vi.fn(),
+    pickPointAt: vi.fn(),
     deletePoint: vi.fn(async () => {}),
     ...over,
   } as unknown as StationEditor
 }
 
 describe("the volume line (AQU-2668, board 75)", () => {
-  it("A: a shaped take always shows its line, thin and quiet, with no points until the pointer is over the lane", () => {
+  it("A: a shaped take always shows its line, thin and quiet, with no points seen until the pointer is over the lane", () => {
     const { container } = render(<StationLevels ed={fakeEditor(DIP)} lane={null} hover={false} />)
     const line = container.querySelector("polyline")!
     expect(line.getAttribute("stroke-width")).toBe("1")
     expect(line.getAttribute("class")).toContain("opacity-50")
-    expect(screen.queryAllByTestId("station-volume-point")).toHaveLength(0)
+    for (const p of screen.queryAllByTestId("station-volume-point")) expect(p.className).toContain("opacity-0")
     // The fader scale's ticks at the lane's edge.
     expect(screen.getByText("−∞")).toBeTruthy()
     expect(screen.getByText("−20")).toBeTruthy()
@@ -127,7 +128,7 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(screen.queryByTestId("station-point-field")).toBeNull()
   })
 
-  it("with deletes or inserts waiting unsaved, the line shows but its points wait", () => {
+  it("with deletes or inserts waiting unsaved, a shaped line shows but its points wait", () => {
     render(<StationLevels ed={fakeEditor(DIP, { lineEditable: false } as Partial<StationEditor>)} lane={null} hover />)
     expect(screen.queryAllByTestId("station-volume-point")).toHaveLength(0)
     expect(screen.queryByTestId("station-volume-line")).toBeNull()
@@ -138,5 +139,40 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(screen.queryAllByTestId("station-volume-point")).toHaveLength(0)
     expect(screen.queryByTestId("station-fade-in")).toBeNull()
     expect(screen.queryByTestId("station-line-range")).toBeNull()
+  })
+  it("review: a take with no points keeps today's flat-line drag while edits wait unsaved", () => {
+    render(<StationLevels ed={fakeEditor(null, { lineEditable: false } as Partial<StationEditor>)} lane={null} hover />)
+    expect(screen.getByTestId("station-volume-line")).toBeTruthy()
+  })
+
+  it("review: the arrow keys shape a focused point (↑ 0.5 dB, Shift ↓ 3 dB, → one snap step)", () => {
+    const ed = fakeEditor(DIP)
+    render(<StationLevels ed={ed} lane={null} hover />)
+    const p = screen.getAllByTestId("station-volume-point")[1]
+    fireEvent.keyDown(p, { key: "ArrowUp" })
+    expect(ed.commitLine).toHaveBeenLastCalledWith([DIP[0], { atMs: 2000, db: -5.5 }, DIP[2], DIP[3]])
+    fireEvent.keyDown(p, { key: "ArrowDown", shiftKey: true })
+    expect(ed.commitLine).toHaveBeenLastCalledWith([DIP[0], { atMs: 2000, db: -9 }, DIP[2], DIP[3]])
+    fireEvent.keyDown(p, { key: "ArrowRight" })
+    expect(ed.commitLine).toHaveBeenLastCalledWith([DIP[0], { atMs: 2010, db: -6 }, DIP[2], DIP[3]])
+  })
+
+  it("review: points are there for the keyboard at rest, unseen until they show", () => {
+    render(<StationLevels ed={fakeEditor(DIP)} lane={null} hover={false} />)
+    const pts = screen.getAllByTestId("station-volume-point")
+    expect(pts).toHaveLength(4)
+    expect(pts[0].className).toContain("opacity-0")
+  })
+
+  it("review: on a touch screen the points show and take a finger without hover", () => {
+    const mm = window.matchMedia
+    window.matchMedia = ((q: string) => ({ matches: q.includes("hover: none"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+    try {
+      render(<StationLevels ed={fakeEditor(DIP)} lane={null} hover={false} />)
+      expect(screen.getAllByTestId("station-volume-point")[0].className).not.toContain("opacity-0")
+      expect(screen.getByTestId("station-volume-line")).toBeTruthy()
+    } finally {
+      window.matchMedia = mm
+    }
   })
 })

@@ -128,6 +128,22 @@ export type RateLimitKind =
   | "feedback"
   | "tool_web_fetch"
   | "email_verification_resend"
+  | "email_change_confirm"
+  | "email_change_destination"
+
+// [Pen test] Auth & session (2026-11-30). The email-change code is six digits
+// and each request allows five guesses, but a new request reset the guesses
+// and five requests fit in a window: 25 guesses per 15 minutes, for as long as
+// the caller liked, toward a VERIFIED address they do not hold. These two caps
+// are over 24 hours (the events table keeps a day), so they bound the long run
+// rather than the burst.
+//  - wrong codes per account: three full rounds of five, which someone
+//    mistyping their own code does not reach;
+//  - change emails per destination address, across all accounts: also what
+//    stops the route being used to flood a stranger's inbox.
+export const EMAIL_CHANGE_DAY_MINUTES = 24 * 60
+export const EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY = 15
+export const EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY = 6
 
 /**
  * Keep `auth_rate_limit_events` bounded.
@@ -194,14 +210,17 @@ export async function countRecentEvents(
   db: AquillaDb,
   kind: RateLimitKind,
   identifier: string,
-  opts: { onlyFailures: boolean },
+  opts: { onlyFailures: boolean; windowMinutes?: number },
 ): Promise<number> {
+  // An integer of minutes, at most the day the prune keeps (see
+  // pruneAuthRateLimitEvents). Interpolated, so never caller-supplied text.
+  const minutes = Math.min(24 * 60, Math.max(1, Math.trunc(opts.windowMinutes ?? WINDOW_MINUTES)))
   try {
     const row = await db
       .prepare(
         `SELECT COUNT(*)::int AS n FROM auth_rate_limit_events
          WHERE kind = ? AND identifier = ?
-           AND created_at > now() - interval '${WINDOW_MINUTES} minutes'
+           AND created_at > now() - interval '${minutes} minutes'
            ${opts.onlyFailures ? "AND success = 0" : ""}`,
       )
       .bind(kind, identifier)

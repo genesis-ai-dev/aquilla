@@ -432,7 +432,8 @@ describe("the Station", () => {
     render(<StationPanel host={makeHost(take)} visible />)
     const row = screen.getByTestId("station-status-row")
     expect(row.className).toMatch(/(^|\s)min-h-\[30px\](\s|$)/)
-    expect(row.className).toMatch(/(^|\s)pb-1\.5(\s|$)/)
+    // Sam, Nov 30: the space under the help line is a little more than the band over the lane.
+    expect(row.className).toMatch(/(^|\s)pb-5(\s|$)/)
   })
 
   it("opens the source recording to listen only, and says why (Q10)", () => {

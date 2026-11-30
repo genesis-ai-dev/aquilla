@@ -227,7 +227,11 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
   const inserted = ed.placed.filter((g) => g.ins && g.t1 > va && g.t0 < vb)
 
   return (
-    <div className="relative flex min-h-[190px] flex-1 flex-col px-3 pt-[62px]">
+    // Sam, Nov 30: the band above the lane is only as tall as the Start / End
+    // flags need (23 px and a little air). It used to keep 62 px free for the
+    // selection's action bar, which shows only while there is a selection; the
+    // bar now sits in the flags' row over the lane's top edge instead.
+    <div className="relative flex min-h-[158px] flex-1 flex-col px-3 pt-[30px]">
       <div
         ref={setBox}
         role="group"
@@ -372,7 +376,7 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
           <div
             data-testid="station-actions"
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute -top-[62px] z-[6] flex -translate-x-1/2 flex-col items-center gap-1"
+            className="absolute -top-[30px] z-[6] flex -translate-x-1/2 flex-col items-center gap-1"
             style={{ left: `${mid}%` }}
           >
             <div className="flex items-center gap-0.5 rounded-md bg-popover p-[3px] whitespace-nowrap shadow-md ring-1 ring-border">

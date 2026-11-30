@@ -378,8 +378,9 @@ export function StationTransport({
           so a row that came and went made it jump (Sam, Nov 2: it grew on
           hover, when the hint stepped aside). Its height is the tallest line's:
           Record now's and the typing help's 24 px buttons and the 6 px under
-          them, so the lane keeps its height when they show too. */}
-      <div data-testid="station-status-row" className="grid min-h-[30px] shrink-0 items-center px-3 pb-1.5">
+          them, so the lane keeps its height when they show too. Sam, Nov 30:
+          the space under it is a little more than the band over the lane. */}
+      <div data-testid="station-status-row" className="grid min-h-[30px] shrink-0 items-center px-3 pb-5">
         {lead ? (
           <div
             aria-hidden={typing != null || status != null}

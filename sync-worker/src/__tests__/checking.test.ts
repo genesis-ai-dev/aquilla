@@ -120,4 +120,15 @@ describe("checking capabilities", () => {
     await data.db.prepare("UPDATE checking_links SET expires_at = 1 WHERE token = ?").bind(expired).run()
     expect((await request(`/${expired}/join`, undefined, { name: "Kathryn" })).status).toBe(401)
   })
+  it("locks a PIN after five guesses even when they arrive together", async () => {
+    // Eight at once: the test database refuses more statements in flight than one request's pool.
+    const link = await create("viewer", "1234")
+    const guesses = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+      request(`/${link}/join`, undefined, { name: "Guest", pin: String(2000 + i) })))
+    expect(guesses.map((r) => r.status)).toEqual(Array(8).fill(401))
+    // Only five were ever compared; the rest met the lock before the hash.
+    expect(await data.db.prepare("SELECT failed_attempts FROM checking_links WHERE token = ?").bind(link).first())
+      .toEqual({ failed_attempts: 5 })
+    expect((await request(`/${link}/join`, undefined, { name: "Kathryn", pin: "1234" })).status).toBe(401)
+  })
 })

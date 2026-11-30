@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { fileDisplayName } from "@/lib/file-display-name"
-import { ChevronRight, MoreHorizontal, Sparkles } from "lucide-react"
+import { ChevronRight, Link, MoreHorizontal, Sparkles } from "lucide-react"
 import type { FileReference } from "@/lib/parsers/types"
 import { fileHasSections } from "@/lib/parsers/types"
 import { cn } from "@/lib/utils"
@@ -71,6 +71,14 @@ export interface FileRowProps {
   /** AQU-1569: Move up / Move down for this row. Omit below Project Lead —
    *  the drag handle is withheld from those roles too. */
   reorder?: FileReorderActions
+  /**
+   * COMEANDSEE slice 1 (board 77, Q87): this file is one of a linked
+   * Subtitles → Dub pair. "to" on the Subtitles file, "from" on the Dub; the
+   * small mark after the name says which way, its tooltip names the other.
+   * Two scalars rather than an object so `FileRowSlot`'s compare holds.
+   */
+  linkDirection?: "to" | "from"
+  linkOtherName?: string
 }
 
 export function FileRow(props: FileRowProps) {
@@ -78,7 +86,7 @@ export function FileRow(props: FileRowProps) {
     file, active, expanded, progress, hasSuggestion, editing,
     onEditCommit, onEditCancel, onToggleExpand, onSelect, onShowDetails, onStartRename,
     onMove, onExport, onDownloadOriginal, downloadOriginalDisabledReason, onAssignWork, onSegmentation, onReimport, onUploadRecordings, onDelete,
-    onApplySuggestion, unassigned = false, reorder,
+    onApplySuggestion, unassigned = false, reorder, linkDirection, linkOtherName,
   } = props
   const t = useT()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -234,19 +242,24 @@ export function FileRow(props: FileRowProps) {
                 onClick={(e) => e.stopPropagation()}
               />
             ) : (
-              // Keep the name tooltip clear of the adjacent file-actions button.
-              <AppTooltip content={fileNameTooltip} side="bottom" align="start">
-                <button
-                  type="button"
-                  className="block w-full truncate text-left"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onSelect()
-                  }}
-                >
-                  {shownName}
-                </button>
-              </AppTooltip>
+              <span className="flex min-w-0 items-center gap-[5px]">
+                {/* Keep the name tooltip clear of the adjacent file-actions button. */}
+                <AppTooltip content={fileNameTooltip} side="bottom" align="start">
+                  <button
+                    type="button"
+                    className={cn("block truncate text-left", linkDirection ? "min-w-0" : "w-full")}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onSelect()
+                    }}
+                  >
+                    {shownName}
+                  </button>
+                </AppTooltip>
+                {linkDirection && linkOtherName && (
+                  <FileLinkMark direction={linkDirection} otherName={linkOtherName} />
+                )}
+              </span>
             )}
           </div>
           {/* AQU-341: reserve a fixed-width slot for the progress meter whether or
@@ -341,5 +354,31 @@ export function FileRow(props: FileRowProps) {
         </DropdownMenuContent>
       </DropdownMenu>
     </>
+  )
+}
+
+/**
+ * COMEANDSEE slice 1 (board 77, Q87): the small mark after a linked file's
+ * name. The link icon and an arrow, in the app's sky (the colour the timeline
+ * already uses for the source side); no pill. → on the Subtitles file (it links
+ * to the Dub), ← on the Dub (linked from the Subtitles file).
+ */
+function FileLinkMark({ direction, otherName }: { direction: "to" | "from"; otherName: string }) {
+  const t = useT()
+  const label = direction === "to"
+    ? t("nav.fileRow.linksTo", { name: otherName })
+    : t("nav.fileRow.linkedFrom", { name: otherName })
+  return (
+    <AppTooltip content={label} side="bottom" align="start">
+      <span
+        data-testid={`file-link-mark-${direction}`}
+        aria-label={label}
+        role="img"
+        className="inline-flex shrink-0 items-center gap-px text-[11px] font-semibold text-sky-700 dark:text-sky-400"
+      >
+        <Link className="h-3 w-3" aria-hidden="true" />
+        <span className="text-[10px]" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
+      </span>
+    </AppTooltip>
   )
 }

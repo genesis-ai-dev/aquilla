@@ -37,6 +37,8 @@ export function FileRowSlot(props: FileRowProps) {
       hasSuggestion={props.hasSuggestion}
       editing={props.editing}
       unassigned={props.unassigned}
+      linkDirection={props.linkDirection}
+      linkOtherName={props.linkOtherName}
       hasShowDetails={props.onShowDetails !== undefined}
       hasExport={props.onExport !== undefined}
       hasDownloadOriginal={props.onDownloadOriginal !== undefined}
@@ -58,7 +60,7 @@ interface StableFileRowProps
   extends Pick<
     FileRowProps,
     | "file" | "active" | "expanded" | "expandable" | "progress" | "openCommentCount"
-    | "hasSuggestion" | "editing" | "unassigned"
+    | "hasSuggestion" | "editing" | "unassigned" | "linkDirection" | "linkOtherName"
   > {
   getLatest: () => FileRowProps
   hasShowDetails: boolean

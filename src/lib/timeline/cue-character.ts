@@ -56,7 +56,7 @@ export const ownCastName = (cell: Pick<CellData, "metadata">): string | null =>
     : null
 
 /** One state, or `mixed` when they disagree. Undefined when none are known. */
-function mergeCamera(states: readonly (CameraState | undefined)[]): CameraState | undefined {
+export function mergeCamera(states: readonly (CameraState | undefined)[]): CameraState | undefined {
   const known = [...new Set(states.filter((s): s is CameraState => Boolean(s)))]
   if (known.length === 0) return undefined
   return known.length === 1 ? known[0] : "mixed"

@@ -38,6 +38,7 @@ import { extractVttStrings, repairShortFormCueTimestamps } from "@/lib/parsers/s
 import { AUDIO_CUES_ROLE, type TranslatableString } from "@/lib/parsers/types"
 import { bulkUploadSource } from "@/lib/sync/bulk-import"
 import type { LinkableCue } from "@/lib/timeline/cue-links"
+import { dubFileName } from "@/lib/dub/dub-link"
 import { applyTimebaseScale } from "./timebase"
 
 export interface AudioVttReport {
@@ -180,18 +181,26 @@ export interface UploadedAudioCueFile {
    * against a file that may not have propagated yet.
    */
   cues: LinkableCue[]
+  /**
+   * COMEANDSEE slice 1: cue id → the character its speaker tag named (`<v
+   * SIMON>`), for the cues that had one. Written onto the line as its
+   * character; returned so the import can fill in what the cue file does not
+   * carry (the camera) from the subtitle lines it pairs with.
+   */
+  characters: Map<string, string>
 }
 
 /**
- * Write the parsed cues as the anchor file's hidden audio-cue sibling.
+ * Write the parsed cues as the anchor file's audio-cue file — since COMEANDSEE
+ * slice 1 listed as the episode's Dub file ("<episode> · Dub").
  *
  * The cells are built by `buildBulkCellsWithSpeakers` — the exact mapping a
  * real VTT import uses (UUIDv7 ids, `anchorCellId` chained in cue order,
  * `sequenceIndex`, seconds → `startMs`/`endMs`, `type: "cue"`). Critically it
  * never sets `medium`, so these read as ordinary text cells: `medium` is the
  * app's only cell→surface discriminator, and "media" would put them on the
- * wrong surfaces entirely. Speaker pairs are discarded — an audio cue is not
- * addressable in the dialogue table, so there is no Cast row to build.
+ * wrong surfaces entirely. Each speaker tag becomes the line's character
+ * (`metadata.cast_name`); the dialogue table's speaker pairs are not built.
  *
  * Atomicity comes free from `bulkUploadSource`'s staged-create → finalize: the
  * file is created hidden and only published once every cell has landed, so a
@@ -207,17 +216,27 @@ export async function uploadAudioCueFile(
   args: UploadAudioCueFileArgs,
 ): Promise<UploadedAudioCueFile> {
   const fileId = uuidv7()
+  // COMEANDSEE slice 1 (Q106): the speaker tag on each cue is the Dub's own
+  // character sheet, so it is kept as the line's character (`cast_name`, the
+  // field casting by character and the character check read). It used to be
+  // thrown away, when these rows were cue data nobody could open.
   const { cells } = buildBulkCellsWithSpeakers(args.cues, {
     fileName: args.sourceFileName,
     fileType: "vtt",
+    speakerAsCastName: true,
   })
+  const characters = new Map<string, string>()
+  for (const c of cells) {
+    const name = c.metadata?.cast_name
+    if (typeof name === "string" && name !== "") characters.set(c.cellId, name)
+  }
 
   await bulkUploadSource({
     projectId: args.projectId,
     fileId,
     file: {
       id: uuidv7(),
-      name: `${args.anchorFileName} · audio cues`,
+      name: dubFileName(args.anchorFileName),
       fileType: "vtt",
       // `role` is the discriminator; `kind: "vtt"` keeps `fileType` deriving as
       // an ordinary subtitle type, so no FileType union has to learn about it.
@@ -251,5 +270,6 @@ export async function uploadAudioCueFile(
       ...(c.endMs !== undefined ? { endTime: c.endMs / 1000 } : {}),
       original: c.value,
     })),
+    characters,
   }
 }

@@ -1,3 +1,4 @@
+import { buildFileLinks } from "@/lib/dub/dub-link"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeSignal } from "@/hooks/useStableCallback"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -284,6 +285,8 @@ export function ExpandableFileList({
     for (const fileId of expanded) prefetchFileProgress(projectId, fileId, getTokenForFile, lane)
   }, [activeFileId, deferSectionProgress, expanded, getTokenForFile, lane, projectId])
 
+  // COMEANDSEE slice 1 (board 77): the Subtitles → Dub link marks.
+  const fileLinks = useMemo(() => buildFileLinks(files), [files])
   const groups = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     // AQU-1937: the filter finds a file by what the row shows AND its stored name.
@@ -649,6 +652,8 @@ export function ExpandableFileList({
                             expandable={canExpand}
                             progress={fileProgress.get(file.id)}
                             unassigned={dimUnassigned && !assigned.has(file.id)}
+                            linkDirection={fileLinks.get(file.id)?.direction}
+                            linkOtherName={fileLinks.get(file.id)?.otherName}
                             hasSuggestion={suggestionFileIds.has(file.id)}
                             editing={isEditing}
                             onEditCommit={(name) => {

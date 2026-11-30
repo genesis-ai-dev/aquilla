@@ -133,7 +133,7 @@ import { fileOrderedBy, infractionSeverity, isMediaFileType, isTranslationMemory
 import { resolveBibleEnrichment } from "../../db/shared/bible-enrichments"
 import { isBibleDataExperimentOn, isBibleOpen } from "@/lib/bible-data/experiment"
 import { hasNothingToFollow } from "@/lib/timeline/stand-in"
-import { isAudioCueFile, isExtensionDataFile, isHiddenTimelineFile, isSubtitleImportFile, linkSwitchesTimingToSource, resolveFileTimingMode, type AudioTimingMode } from "@/lib/parsers/types"
+import { isAudioCueFile, isExtensionDataFile, isHiddenTimelineFile, isListedFile, isSubtitleImportFile, linkSwitchesTimingToSource, resolveFileTimingMode, type AudioTimingMode } from "@/lib/parsers/types"
 import { isAutopilotVisible } from "@/lib/features/flags"
 import { isDiscourseFile } from "@/lib/contextual/discourse-file"
 import {
@@ -167,6 +167,8 @@ import {
 } from "./pending-cell-scroll"
 import { laneTargetLanguages, resolveActiveTargetLanguage } from "./project-workspace-lane-target"
 import { useAudioCueCells } from "@/hooks/useAudioCueCells"
+import { withDubDefaults } from "@/lib/dub/dub-link"
+import { planInheritedCharacters } from "@/lib/dub/dub-characters"
 import { useTimelineTextCells } from "@/hooks/useTimelineTextCells"
 import {
   createCaptionRowsImporter, createTrackRowsPromoter, importTimelineTextTrack,
@@ -1283,8 +1285,14 @@ export function ProjectWorkspace() {
     const rawFiles = hydratedProject?.files ?? []
     // apiRev 7: extension data files are hidden companions too, unless the
     // user chose "Show extension data files" (Smart Extensions settings).
-    const hidden = (f: (typeof rawFiles)[number]) => isHiddenTimelineFile(f) && !(showDataFiles && isExtensionDataFile(f))
-    const serverFiles = rawFiles.some(hidden) ? rawFiles.filter((f) => !hidden(f)) : rawFiles
+    //
+    // COMEANDSEE slice 1: the audio cue file is no longer hidden here. It is
+    // the episode's Dub file (Media Redesign boards 76–83), listed and opened
+    // like any file; `isListedFile` is the one rule. It shows in its Subtitles
+    // file's folder and plays that file's film unless it has its own
+    // (`withDubDefaults`, display only).
+    const hidden = (f: (typeof rawFiles)[number]) => !isListedFile(f) && !(showDataFiles && isExtensionDataFile(f))
+    const serverFiles = withDubDefaults(rawFiles.some(hidden) ? rawFiles.filter((f) => !hidden(f)) : rawFiles)
     // Overlay optimistic renames so the new label shows instantly and
     // detectSuggestions drops the applied file from the banner. Reconciled away
     // by the effect below once the server read reflects the new name.
@@ -6344,6 +6352,50 @@ export function ProjectWorkspace() {
    * Since AQU-2125 it casts each CHARACTER once instead of every line: the
    * lines have just been given their names, so the name finds the voice.
    */
+  /**
+   * COMEANDSEE slice 1 (Q106, board 82 E): fill the open Subtitles file's Dub
+   * lines that have no character or no camera from the subtitle lines they
+   * perform. Only empty fields; a Dub line's own value always stands.
+   * `overrides` are values just written to subtitle lines (a sheet import),
+   * which the cell views may not show yet. Non-fatal: a failure leaves the
+   * Dub as it was.
+   */
+  const fillDubFromSubtitles = useCallback(
+    async (overrides?: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>) => {
+      const dubFileId = audioCueSibling?.id
+      if (!project?.id || !dubFileId || !audioCues?.length || !cueLinksLoaded) return
+      try {
+        const subtitles = new Map<string, Pick<CellData, "id" | "metadata" | "cameraState" | "startTime">>()
+        for (const summary of cellStore.getAllSummaries()) {
+          const view = cellStore.getCellView(summary.id)
+          if (!view) continue
+          const o = overrides?.get(summary.id)
+          subtitles.set(summary.id, o
+            ? { ...view, metadata: { ...(view.metadata ?? {}), cast_name: o.castName }, cameraState: o.cameraState ?? view.cameraState }
+            : view)
+        }
+        const changes = planInheritedCharacters({ dubLines: audioCues, textForCue: cueLinks.textForCue, subtitles })
+        for (const change of changes) {
+          await emitCastAssign({
+            projectId: project.id,
+            fileId: dubFileId,
+            cellId: change.cellId,
+            castName: change.castName,
+            ...(change.cameraState ? { cameraState: change.cameraState } : {}),
+            author: currentUsername,
+          })
+        }
+        if (changes.length > 0) {
+          await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+          refreshAudioCues()
+        }
+      } catch (e) {
+        console.warn("[dub] taking characters from the subtitles failed", e)
+      }
+    },
+    [audioCueSibling?.id, project?.id, audioCues, cueLinksLoaded, cueLinks, cellStore, currentUsername, getTokenForProjectFile, refreshAudioCues],
+  )
+
   const handleImportCharacters = useCallback(
     async (plan: CharacterAssignmentPlan) => {
       if (!project?.id || !activeFileId) return
@@ -6417,6 +6469,11 @@ export function ProjectWorkspace() {
         toast.add({ type: "warning", title: "Characters imported, but the cast list could not be updated." })
       }
 
+      // COMEANDSEE slice 1 (Q106): the Dub takes these characters where its
+      // own lines have none (the camera, above all: the cue file carries
+      // none). Same fill as the cue import's, with this sheet's answers.
+      await fillDubFromSubtitles(new Map(plan.assignments.map((a) => [a.cellId, a])))
+
       characterWriteBusy.current = false
       setCharacterWrite(null)
       revalidateCells()
@@ -6436,6 +6493,7 @@ export function ProjectWorkspace() {
       reportCharacterWrite,
       cellStore,
       recordCastStep,
+      fillDubFromSubtitles,
     ],
   )
 
@@ -6811,6 +6869,9 @@ export function ProjectWorkspace() {
       // found a subtitle line, never the pairings (import map
       // X-avtt-paired-count: 548 heard lines read "paired 648 of them").
       let paired = { heardLines: 0, subtitleLines: 0 }
+      // COMEANDSEE slice 1: the pairings this run wrote, for the character
+      // fill below (heard line → the subtitle lines it performs).
+      const linkedTextForCue = new Map<string, string[]>()
       setCueLinksPending(true)
       try {
         toast.update(importToastId, { type: "loading", title: t("editor.timeline.audioCuesPairing") })
@@ -6832,6 +6893,9 @@ export function ProjectWorkspace() {
             author: currentUsername,
           })
           linkCount++
+          const held = linkedTextForCue.get(plan.cueCellId)
+          if (held) held.push(plan.textCellId)
+          else linkedTextForCue.set(plan.cueCellId, [plan.textCellId])
           // Same throttle as reportCharacterWrite, same reason: the loop
           // `await`s per link, so every update is its own render. Progress is
           // a share of the work, since pairings are not lines.
@@ -6857,6 +6921,45 @@ export function ProjectWorkspace() {
         setCueLinksPending(false)
       }
 
+      // COMEANDSEE slice 1 (Q106, board 82 E): linking the two files links
+      // their characters. A heard line with no character, or no camera (the
+      // cue file never carries one), takes its subtitle lines' through the
+      // pairings just made. Only empty fields are filled; a line's own value
+      // stands, and a disagreement is left for the character check to list.
+      // Non-fatal like the linker: the Dub is in, and characters can be set by
+      // hand or by importing a sheet.
+      try {
+        const subtitleViews = new Map<string, CellData>()
+        for (const summary of cellStore.getAllSummaries()) {
+          const view = cellStore.getCellView(summary.id)
+          if (view) subtitleViews.set(summary.id, view)
+        }
+        const inherited = planInheritedCharacters({
+          dubLines: uploaded.cues.map((c) => {
+            const castName = uploaded.characters.get(c.id)
+            return { id: c.id, startTime: c.startTime, metadata: castName ? { cast_name: castName } : undefined, cameraState: undefined }
+          }),
+          textForCue: linkedTextForCue,
+          subtitles: subtitleViews,
+        })
+        for (const change of inherited) {
+          await emitCastAssign({
+            projectId: project.id,
+            fileId: uploaded.fileId,
+            cellId: change.cellId,
+            castName: change.castName,
+            ...(change.cameraState ? { cameraState: change.cameraState } : {}),
+            author: currentUsername,
+          })
+        }
+        if (inherited.length > 0) {
+          await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+          refreshAudioCues()
+        }
+      } catch (e) {
+        console.warn("[audio-cues] taking characters from the subtitles failed", e)
+      }
+
       // Sam, 2026-08-21: no frame-rate talk anywhere a user reads. The dialog's
       // FYI line already said the timings would be adjusted; the manifest keeps
       // the details for whoever debugs.
@@ -6865,7 +6968,7 @@ export function ProjectWorkspace() {
           ? `${imported} ${t("editor.timeline.audioCuesFoundLines", { count: paired.heardLines })}`
           : imported })
     },
-    [project?.id, activeFile, audioCueSiblings, currentUsername, getTokenForFile, getTokenForProjectFile, refresh, refreshCueLinks, cellStore, t],
+    [project?.id, activeFile, audioCueSiblings, currentUsername, getTokenForFile, getTokenForProjectFile, refresh, refreshCueLinks, refreshAudioCues, cellStore, t],
   )
 
   /**

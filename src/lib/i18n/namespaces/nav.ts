@@ -379,6 +379,8 @@ export const nav = defineNamespace({
     "nav.fileRow.collapse": "Collapse",
     "nav.fileRow.expand": "Expand",
     "nav.fileRow.importedAsTooltip": "{name} (imported as {originalName})",
+    "nav.fileRow.linksTo": "Links to {name}",
+    "nav.fileRow.linkedFrom": "Linked from {name}",
     "nav.fileRow.progressAriaLabel": "{translated}% translated, {validated}% validated",
     "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% audio validated",
     "nav.fileRow.progressWithAudioAriaLabel":
@@ -1528,6 +1530,19 @@ export const nav = defineNamespace({
       },
       "nav.fileRow.expand": {
         description: "Accessible name for the chevron toggle in its collapsed state.",
+      },
+      "nav.fileRow.linksTo": {
+        description:
+          "Tooltip on the small link mark after a subtitle file's name in the sidebar: " +
+          "this subtitle file is linked to a dub file (the dubbing workflow; the dub file " +
+          "takes its text and characters from it). Short.",
+        placeholders: { name: "The linked dub file's name (user content)." },
+      },
+      "nav.fileRow.linkedFrom": {
+        description:
+          "Tooltip on the small link mark after a dub file's name in the sidebar: this dub " +
+          "file is linked from a subtitle file (the dubbing workflow). Short.",
+        placeholders: { name: "The subtitle file's name (user content)." },
       },
       "nav.fileRow.importedAsTooltip": {
         description:

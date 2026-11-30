@@ -264,6 +264,25 @@ export interface EditorActionsContextValue {
    *  a toggle: the lock is project-wide, so they should see its scope before
    *  changing it (Sam, 2026-09-09). */
   onOpenTimingSettings?: () => void
+  /**
+   * COMEANDSEE slice 1 (board 80, Q95): Pull linked text, on a Dub file only.
+   * Absent on every other file. The row still applies its own `editable` gate
+   * before offering the entry; `offered` answers only "is there something to
+   * pull into this line". Both readers take the line's current text from the
+   * row, which has it, so the workspace never reads the store per row.
+   */
+  pullLinkedText?: PullLinkedTextActions
+}
+
+export interface PullLinkedTextActions {
+  /** The line is empty and its linked subtitles have text in this language. */
+  offered(cellId: string, text: string): boolean
+  /** Fill this one line (the row's ⋯ › Pull linked text). */
+  pull(cellId: string): void
+  /** The line holds exactly its linked subtitles' text: the "pulled from" mark. */
+  holdsLinked(cellId: string, text: string): boolean
+  /** The Subtitles file's name, for the mark. */
+  subtitlesName: string
 }
 
 const EditorActionsContext = createContext<EditorActionsContextValue>({})

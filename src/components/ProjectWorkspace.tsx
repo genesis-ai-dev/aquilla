@@ -167,8 +167,11 @@ import {
 } from "./pending-cell-scroll"
 import { laneTargetLanguages, resolveActiveTargetLanguage } from "./project-workspace-lane-target"
 import { useAudioCueCells } from "@/hooks/useAudioCueCells"
+import { useDubLinkedText } from "@/hooks/useDubLinkedText"
 import { withDubDefaults } from "@/lib/dub/dub-link"
 import { planInheritedCharacters } from "@/lib/dub/dub-characters"
+import { holdsLinkedText, planPull, type PullFill, type PullPlan, type PullSubtitleLine } from "@/lib/dub/pull-linked-text"
+import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
 import { useTimelineTextCells } from "@/hooks/useTimelineTextCells"
 import {
   createCaptionRowsImporter, createTrackRowsPromoter, importTimelineTextTrack,
@@ -469,7 +472,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -582,6 +585,7 @@ import { filmLabelFor, MediaTopBar } from "@/components/timeline/MediaTopBar"
 import { MediaStatusRing } from "@/components/timeline/MediaStatusRing"
 import { PanelMenuItemsContext, regionControls } from "@/components/timeline/MediaPanelChrome"
 import { TimingModeChangedDialog } from "./timeline/TimingModeChangedDialog"
+import { PullLinkedTextDialog } from "./dub/PullLinkedTextDialog"
 import { useTimingModeAck } from "@/hooks/useTimingModeAck"
 import { PeerPresence } from "./PeerPresence"
 import { ViewSettingsMenu as ViewSettingsMenuImpl, type ViewSettingsMenuHandle } from "./ViewSettingsMenu"
@@ -12112,6 +12116,139 @@ export function ProjectWorkspace() {
     return { ...(recordingMenu ? { recordingMenu } : {}), ...(notice ? { notice } : {}) }
   }, [canSplitLines, transcribeBlockNow, openSplitIntoLines, splitAtPausesNow, t])
 
+  // ── COMEANDSEE slice 1b: Pull linked text on a Dub file (board 80, Q95) ──
+  // The open file is a Dub when it is an audio cue file whose Subtitles file
+  // (its anchor) is in the project. Its links and the Subtitles file's text in
+  // the open language are read once the editor has painted (useDubLinkedText).
+  const activeDubSubtitles = useMemo(() => {
+    if (!activeFile || !isAudioCueFile(activeFile) || !activeFile.anchorFileId) return null
+    return (hydratedProject?.files ?? []).find((f) => f.id === activeFile.anchorFileId) ?? null
+  }, [activeFile, hydratedProject?.files])
+  const dubLinked = useDubLinkedText({
+    projectId: project?.id ?? null,
+    dubFileId: activeDubSubtitles ? (activeFileId ?? null) : null,
+    subtitlesFileId: activeDubSubtitles?.id ?? null,
+    lane: activeLane,
+    enabled: editorFirstPaint,
+    getToken: getTokenForFile,
+  })
+  const dubPullReady = activeDubSubtitles !== null && dubLinked.status === "ready" && dubLinked.linksLoaded
+  // Set below, where the lane's write gate is worked out; the pull reads it at
+  // the moment it runs (the row checks its own `editable` before offering).
+  const dubWriteFrozenRef = useRef(true)
+  /** What a pull would do to these lines (null = the whole open Dub). */
+  const planDubPull = useCallback(
+    (cellIds: readonly string[] | null, subtitles: ReadonlyMap<string, PullSubtitleLine> = dubLinked.subtitles): PullPlan => {
+      const ids = cellIds ?? cellStore.getAllSummaries().map((c) => c.id)
+      const lines: { id: string; translated: string }[] = []
+      for (const id of ids) {
+        const cell = getActiveCell(id)
+        if (cell) lines.push({ id, translated: cell.translated ?? "" })
+      }
+      return planPull({ lines, textForCue: dubLinked.links.textForCue, subtitles })
+    },
+    [cellStore, getActiveCell, dubLinked.links, dubLinked.subtitles],
+  )
+  /**
+   * Write a pull: ONE outbox batch of ordinary target commits (the AI-draft
+   * batch path, so offline it queues and lands later), and ONE history group,
+   * so a single Undo takes the whole pull back — line by line, only where the
+   * line still holds the pulled text (the text step's own rule). A line that
+   * gained text since the plan was made is skipped, never overwritten.
+   * Pulled text is someone else's words, so it is not approved in the
+   * puller's name.
+   */
+  const runDubPull = useCallback(
+    async (fills: readonly PullFill[]): Promise<number> => {
+      if (!project?.id || !activeFileId || fills.length === 0 || dubWriteFrozenRef.current) return 0
+      const prepared = fills
+        .map((fill) => ({ fill, cell: getActiveCell(fill.cellId) }))
+        .filter((p): p is { fill: PullFill; cell: CellData } => Boolean(p.cell) && !(p.cell?.translated ?? "").trim())
+      if (prepared.length === 0) return 0
+      const parents = prepared.map((p) => resolveTargetCommitParentId(p.cell))
+      applyOptimisticTargetEdits(prepared.map((p) => ({ cellId: p.cell.id, value: p.fill.text })))
+      let eventIds: string[]
+      try {
+        eventIds = await emitTargetCellCommits(prepared.map((p, i) => ({
+          projectId: project.id,
+          fileId: p.cell.fileId,
+          cellId: p.cell.id,
+          parentId: parents[i],
+          sourceEventId: p.cell.sourceEventId ?? null,
+          value: p.fill.text,
+          author: currentUsername,
+          targetLang: activeLane,
+        })))
+      } catch (e) {
+        applyOptimisticTargetEdits(prepared.map((p) => ({ cellId: p.cell.id, value: "" })))
+        revalidateCells()
+        console.warn("[dub] pull failed", e)
+        toast.add({ type: "error", title: t("editor.dub.pullFailed") })
+        return 0
+      }
+      eventIds.forEach((eventId, i) => rememberPendingTargetCommit(prepared[i].cell.id, eventId, parents[i]))
+      recordGroup(
+        { labelKey: "editor.dub.pullStep", fileId: activeFileId },
+        prepared.map((p) => ({
+          kind: "text.commit",
+          data: { cellId: p.cell.id, lane: activeLane, side: "target", before: { value: "" }, after: { value: p.fill.text } },
+          labelKey: "editor.history.stepEditText",
+          fileId: activeFileId,
+        })),
+      )
+      try {
+        await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+      } catch (e) {
+        // Queued, not lost: the outbox retries when the connection is back.
+        console.warn("[dub] pull saved locally; sending later", e)
+      }
+      await refreshOutboxPending()
+      eventIds.forEach((eventId, i) => confirmCommitted(prepared[i].cell.id, eventId))
+      return prepared.length
+    },
+    [project?.id, activeFileId, getActiveCell, resolveTargetCommitParentId, applyOptimisticTargetEdits, currentUsername, activeLane,
+      rememberPendingTargetCommit, revalidateCells, getTokenForProjectFile, refreshOutboxPending, confirmCommitted, toast, t],
+  )
+  const reportDubPull = useCallback((count: number) => {
+    if (count > 0 && activeDubSubtitles) {
+      toast.add({ type: "success", title: t("editor.dub.pullDone", { count, name: activeDubSubtitles.name }) })
+    }
+  }, [activeDubSubtitles, toast, t])
+  /** Board 80 B / C: one line, or the selected lines. */
+  const pullDubLines = useCallback(async (cellIds: readonly string[]) => {
+    reportDubPull(await runDubPull(planDubPull(cellIds).fills))
+  }, [runDubPull, planDubPull, reportDubPull])
+  const pullLinkedTextActions = useMemo<PullLinkedTextActions | undefined>(() => {
+    if (!activeDubSubtitles || !dubPullReady) return undefined
+    const { textForCue } = dubLinked.links
+    const subtitles = dubLinked.subtitles
+    return {
+      offered: (cellId, text) =>
+        text.trim() === "" && planPull({ lines: [{ id: cellId, translated: "" }], textForCue, subtitles }).fills.length > 0,
+      pull: (cellId) => { void pullDubLines([cellId]) },
+      holdsLinked: (cellId, text) => holdsLinkedText({ id: cellId, translated: text }, textForCue, subtitles),
+      subtitlesName: activeDubSubtitles.name,
+    }
+  }, [activeDubSubtitles, dubPullReady, dubLinked.links, dubLinked.subtitles, pullDubLines])
+  // Board 80 D: the whole file, from the file ⋯ menu, through its window.
+  const [dubPullWindow, setDubPullWindow] = useState<{ plan: PullPlan | null; status: "loading" | "ready" | "error"; busy: boolean } | null>(null)
+  const openDubPullWindow = useCallback(async () => {
+    setDubPullWindow({ plan: null, status: "loading", busy: false })
+    // A fresh read, so the counts are never older than the window.
+    const fresh = await dubLinked.reload()
+    setDubPullWindow((cur) => cur && (fresh
+      ? { ...cur, plan: planDubPull(null, fresh), status: "ready" }
+      : { ...cur, status: "error" }))
+  }, [dubLinked, planDubPull])
+  const confirmDubPullWindow = useCallback(async () => {
+    const plan = dubPullWindow?.plan
+    if (!plan) return
+    setDubPullWindow((cur) => cur && { ...cur, busy: true })
+    const count = await runDubPull(plan.fills)
+    setDubPullWindow(null)
+    reportDubPull(count)
+  }, [dubPullWindow, runDubPull, reportDubPull])
+
   const editorActionsValue = useMemo(() => ({
     onInfractionClick: handleInfractionClick,
     onOpenComments: handleOpenComments,
@@ -12159,7 +12296,8 @@ export function ProjectWorkspace() {
     // AQU-2204: following its recordings, a file shows no source times — so
     // a line's "Edit timestamps" is unavailable, with the reason.
     followsRecordings: timingMode === "audioFirst",
-  }), [handleInfractionClick, handleOpenComments, handleOpenHistory, handleOpenAttachment, attachmentsByCell, handleAttachmentAdded, handleOpenTerminologyConcept, handleAiSetupNeeded, handleOpenRecording, trainFromTake, handleLineVoicePicked, handleApplyLineVoice, addVoiceForLine, handleMediaRowActivate, handleAssignCastVoice, handleClearCastVoice, handleCountCastLines, handleTakeSaved, handleLastTakeRemoved, lineNumberFor, audioHomeFor, myScopes, cellStore, handleAddLineAt, handleInsertCellBeside, handleRemoveCell, handleRequestSplitAtQuotes, splitLinesActions, handleSetCellHiddenStable, handleSetMilestoneFromCell, handleRetimeSubtitle, timingLocked, canUnlockTiming, handleOpenTimingSettings, timingMode])
+    pullLinkedText: pullLinkedTextActions, // COMEANDSEE slice 1 (board 80)
+  }), [handleInfractionClick, handleOpenComments, handleOpenHistory, handleOpenAttachment, attachmentsByCell, handleAttachmentAdded, handleOpenTerminologyConcept, handleAiSetupNeeded, handleOpenRecording, trainFromTake, handleLineVoicePicked, handleApplyLineVoice, addVoiceForLine, handleMediaRowActivate, handleAssignCastVoice, handleClearCastVoice, handleCountCastLines, handleTakeSaved, handleLastTakeRemoved, lineNumberFor, audioHomeFor, myScopes, cellStore, handleAddLineAt, handleInsertCellBeside, handleRemoveCell, handleRequestSplitAtQuotes, splitLinesActions, handleSetCellHiddenStable, handleSetMilestoneFromCell, handleRetimeSubtitle, timingLocked, canUnlockTiming, handleOpenTimingSettings, timingMode, pullLinkedTextActions])
 
 
   // Drives the editor-area rendering: loading skeleton vs. empty state vs.
@@ -12238,6 +12376,8 @@ export function ProjectWorkspace() {
    */
   // AQU-1902: …and, briefly, while the active lane's row is not yet known.
   const laneWriteFrozen = isReadOnly || activeLaneLock !== null || lanesPending
+  // COMEANDSEE slice 1: the pull writes target text, under the same gate.
+  dubWriteFrozenRef.current = laneWriteFrozen || !canPerform("target.cell.commit", project?.syncRole?.level ?? null)
   /** AQU-2675: the agent pane's role gate and read-only reason — the same
    *  answer the editor grid gets from useEditorCapabilities. */
   const agentCaps = resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null })
@@ -20021,6 +20161,18 @@ export function ProjectWorkspace() {
       })
     }
 
+    // COMEANDSEE slice 1 (board 80 D): on a Dub file, fill its empty lines
+    // from the subtitles they are linked to, through a window that counts.
+    if (activeDubSubtitles) {
+      fileRuns.push({
+        id: "dub-pull-linked",
+        label: t("editor.dub.pullIntoEmpty"),
+        icon: ArrowDownToLine,
+        disabled: laneWriteFrozen || !canPerform("target.cell.commit", project?.syncRole?.level ?? null),
+        onClick: () => { void openDubPullWindow() },
+      })
+    }
+
     if (fileRuns.length > 0) {
       items.push({ id: "sep-actions-heading", type: "separator" })
       items.push({ id: "runs-section", type: "label", label: t("nav.fileMenu.section.runs") })
@@ -20164,6 +20316,11 @@ export function ProjectWorkspace() {
     actionCtx,
     // AQU-2664: actionCtx reads the take count through a ref.
     evenOutTakesInFile,
+    // COMEANDSEE slice 1: the Dub's "Pull linked text into empty lines…".
+    activeDubSubtitles,
+    openDubPullWindow,
+    laneWriteFrozen,
+    project?.syncRole?.level,
     activeFile,
     activeFileId,
     activeLane,
@@ -21144,6 +21301,14 @@ export function ProjectWorkspace() {
                   programmeTracks={programmeTracks}
                   audioOnlyLane={activeLaneDelivers === "audio"}
                   orderedBy={activeFile ? fileOrderedBy(activeFile) : undefined}
+                  // COMEANDSEE slice 1 (board 80 C): only on a Dub, for
+                  // whoever may write text in this language here.
+                  {...(pullLinkedTextActions && !dubWriteFrozenRef.current
+                    ? {
+                        onPullLinked: (sel: CellData[]) => { void pullDubLines(sel.map((c) => c.id)) },
+                        countPullLinked: (sel: CellData[]) => planDubPull(sel.map((c) => c.id)).fills.length,
+                      }
+                    : {})}
                   onVoiceTogether={async (sel) => {
                     if (!activeFileId || !project) return
                     const result = await generateCombinedVoice({
@@ -23395,6 +23560,20 @@ export function ProjectWorkspace() {
       />
       {/* A remote timing-mode change, acknowledged (2026-08-06). */}
       <TimingModeChangedDialog ack={timingAck.ack} onAcknowledge={timingAck.acknowledge} />
+      {/* COMEANDSEE slice 1 (board 80 D2): the whole-file pull says what it
+          will do before it does it. */}
+      {dubPullWindow && activeFile && (
+        <PullLinkedTextDialog
+          open
+          fileName={activeFile.name}
+          languageName={laneLabels[activeLane] || activeLaneTargetLanguage || null}
+          plan={dubPullWindow.plan}
+          status={dubPullWindow.status}
+          busy={dubPullWindow.busy}
+          onConfirm={() => void confirmDubPullWindow()}
+          onCancel={() => setDubPullWindow(null)}
+        />
+      )}
       {/* Flow B (2026-08-05, simplified 2026-08-06): linking a video under
           Free timing warns that it will stay hidden. Mode changes stay in
           Project Settings only — no combined switch-and-link action. */}

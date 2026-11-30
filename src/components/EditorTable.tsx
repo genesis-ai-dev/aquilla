@@ -24,6 +24,7 @@ import {
   X,
   ArrowUp,
   ArrowDown,
+  ArrowDownToLine,
   Clock,
   Copy,
   MoreHorizontal,
@@ -222,6 +223,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { AppTooltip } from "@/components/ui/tooltip"
@@ -4535,6 +4537,10 @@ function CellSourceMenu({
    *  same reason: a contributor must not learn that naming a range is a thing
    *  this file does, and the answer never changes while they are in the file. */
   onSetMilestone,
+  /** COMEANDSEE slice 1 (board 80 B): fill this Dub line from its linked
+   *  subtitles. Absent ⇒ no entry (not a Dub line, nothing to pull, or no
+   *  permission to write here). */
+  onPullLinked,
 }: {
   /** The source column. It becomes the menu's trigger. */
   children: React.ReactElement
@@ -4566,6 +4572,7 @@ function CellSourceMenu({
   onToggleHidden?: () => void
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
+  onPullLinked?: () => void
 }) {
   const t = useT()
   const [timesOpen, setTimesOpen] = useState(false)
@@ -4712,6 +4719,18 @@ function CellSourceMenu({
           align={anchoredToButton ? "end" : "start"}
           side="bottom"
         >
+          {/* Board 80 B2: "Pull linked text" first, then the line's own actions. */}
+          {onPullLinked && (
+            <>
+              <RowInsertItem
+                testId="cell-menu-pull-linked"
+                icon={<ArrowDownToLine className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                label={t("editor.dub.pullLinked")}
+                onSelect={onPullLinked}
+              />
+              <ContextMenuSeparator />
+            </>
+          )}
           {copyText ? (
             <RowInsertItem
               testId="cell-menu-copy-source"
@@ -6613,7 +6632,15 @@ function EditorRow({
     cellStore: previewCellStore,
     onAddLineAt, onInsertCellBeside, onRemoveCell, onSetCellHidden, onSetMilestone, onRetimeCell, onSplitAtQuotes,
     timingLocked, canUnlockTiming, onOpenTimingSettings, followsRecordings, splitLines,
+    pullLinkedText,
   } = useEditorActions()
+  // COMEANDSEE slice 1 (board 80): on a Dub line, Pull linked text and the
+  // "pulled from <Subtitles>" mark. Both read the line's own current text.
+  const rowTargetText = cell.translated ?? ""
+  const onPullLinkedForCell = pullLinkedText && editable && pullLinkedText.offered(cell.id, rowTargetText)
+    ? () => pullLinkedText.pull(cell.id)
+    : undefined
+  const pulledFromName = pullLinkedText?.holdsLinked(cell.id, rowTargetText) ? pullLinkedText.subtitlesName : null
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
   const sourceLine = useMemo(
@@ -9613,6 +9640,7 @@ function EditorRow({
           hiddenDisabledReason={mayParkCells && onSetCellHidden ? hiddenDisabledReason : null}
           // AQU-2308: absent ⇒ no entry, for the same reason park's is.
           onSetMilestone={onSetMilestoneForCell}
+          onPullLinked={onPullLinkedForCell}
         >
         <div
           data-showcase="editor.source"
@@ -9982,6 +10010,15 @@ function EditorRow({
                   {labelText}
                 </span>
               </AppTooltip>
+            )}
+            {pulledFromName && (
+              <span
+                data-testid={`dub-pulled-mark-${cell.id}`}
+                className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-muted-foreground"
+              >
+                <ArrowDownToLine className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("editor.dub.pulledMark", { name: pulledFromName })}</span>
+              </span>
             )}
             <CellPresenceBadges peers={remoteCellPresence} />
             {/* AQU-1191: low-memory mode drops the presence badges above, which

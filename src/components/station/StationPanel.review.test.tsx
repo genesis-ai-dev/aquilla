@@ -54,6 +54,7 @@ vi.mock("@/lib/station/preview", () => ({
 }))
 
 const { StationPanel } = await import("./StationPanel")
+const { isStationSaving } = await import("@/lib/station/saving")
 const { StationMenuItems } = await import("./StationHistory")
 const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } = await import("@/components/ui/dropdown-menu")
 
@@ -429,5 +430,57 @@ describe("while Record now is running, the ⋯ menu's Remove noise and Change th
     fireEvent.click(noise)
     await act(async () => {})
     expect(removeNoise).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Sam (Nov 30): on a slow connection a Save takes seconds to upload. An edit
+// made meanwhile was thrown away when the Station started afresh on the saved
+// version, the timeline gave no sign that the take was being replaced, and a
+// failed upload offered nothing but its message.
+describe("while a Save uploads (Sam, Nov 30)", () => {
+  const unsavedDelete = () =>
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ops: [{ kind: "del", a: 2, b: 3 }], trim: null, sources: {}, undo: [{ ops: [], trim: null }], scope: "clip" }))
+  const draftOps = () => (JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}") as { ops?: unknown[] }).ops ?? []
+
+  it("the recording waits: an edit made during the upload is refused, not lost after it", async () => {
+    unsavedDelete()
+    let finish: (v: { audioIds: string[]; url: string; durationMs: number }) => void = () => {}
+    mocks.save.mockImplementationOnce(() => new Promise((res) => { finish = res }))
+    const { lane } = await open(makeTake())
+    fireEvent.click(screen.getByTestId("station-save"))
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1))
+    const before = draftOps().length
+    selectRange(lane, 0.2, 0.6)
+    fireEvent.keyDown(screen.getByTestId("station"), { key: "Delete", code: "Delete" })
+    await act(async () => {})
+    expect(draftOps().length).toBe(before)
+    await act(async () => finish({ audioIds: ["new.wav"], url: "frontier-audio://new.wav", durationMs: 4000 }))
+  })
+
+  it("the timeline marks the take being saved over until the save is done", async () => {
+    unsavedDelete()
+    let finish: (v: { audioIds: string[]; url: string; durationMs: number }) => void = () => {}
+    mocks.save.mockImplementationOnce(() => new Promise((res) => { finish = res }))
+    await open(makeTake())
+    expect(isStationSaving("c331", "t2.webm")).toBe(false)
+    fireEvent.click(screen.getByTestId("station-save"))
+    await waitFor(() => expect(isStationSaving("c331", "t2.webm")).toBe(true))
+    await act(async () => finish({ audioIds: ["new.wav"], url: "frontier-audio://new.wav", durationMs: 4000 }))
+    expect(isStationSaving("c331", "t2.webm")).toBe(false)
+  })
+
+  it("a failed upload says so and offers to try again, which saves again", async () => {
+    unsavedDelete()
+    mocks.save.mockImplementationOnce(async () => {
+      throw new Error("audio upload failed (503)")
+    })
+    await open(makeTake())
+    fireEvent.click(screen.getByTestId("station-save"))
+    await waitFor(() => expect(screen.getByTestId("station-message").textContent).toMatch(/couldn’t be saved: audio upload failed \(503\)/))
+    expect(isStationSaving("c331", "t2.webm")).toBe(false)
+    // The edit is still there to save.
+    expect(screen.getByTestId("station-not-saved")).toBeTruthy()
+    fireEvent.click(screen.getByTestId("station-message-action"))
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2))
   })
 })

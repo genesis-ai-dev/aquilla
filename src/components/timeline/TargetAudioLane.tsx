@@ -91,6 +91,7 @@ import type { TakeVoiceNote } from "@/lib/audio/take-voice"
 import type { TakeMenuRefusals } from "./take-menu-refusals"
 import { MenuItemBody } from "@/components/ui/menu-item-body"
 import { dragSlopPx } from "@/lib/timeline/drag-slop"
+import { useStationSaving } from "@/lib/station/saving"
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
  *  button is drawn around it (board 54); the bar's height is its target. */
@@ -578,7 +579,9 @@ function TargetAudioChip({
   // height gate below reads exactly as it did before it existed.
   const { chipH } = useRowMetrics()
   // SUB-48: this clip is saved on this device but its event is still queued.
-  const pendingSync = Boolean(chipAtt?.pendingSync)
+  // Sam (Nov 30): …or a Station save is replacing it and is still uploading.
+  const stationSaving = useStationSaving(cell.id, chip.item.audioId)
+  const pendingSync = Boolean(chipAtt?.pendingSync) || stationSaving
   // AQU-924: saved on this device, and its attach event will NOT reach the
   // server without user action (quarantined / out of retries).
   const syncFailed = Boolean(chipAtt?.syncFailed)

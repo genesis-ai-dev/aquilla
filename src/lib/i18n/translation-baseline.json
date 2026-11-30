@@ -3497,7 +3497,6 @@
   "org.orgHome.table.noTextToTranslateAria": ["ar","es","fr","hi","id","ms","my","pt","ru","th","zh-Hans","zh-Hant"],
   "org.orgHome.table.textValidatedHeaderLabel": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.orgHome.teamVisibilityRosterFloorHint": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
-  "org.orgProjectsDataTable.awaitingValidation": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.orgSidebar.admin": ["es","fr","id","pt"],
   "org.overviewLaneTable.actionsColumn": ["fr"],
   "org.overviewLaneTable.addLanguageAction": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],

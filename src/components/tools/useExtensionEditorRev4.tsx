@@ -188,7 +188,7 @@ export function useExtensionEditorRev4(args: ExtensionEditorRev4Args): Extension
         args_.linkedTakesByCell?.get(cell.id) ?? null,
         args_.project as ProjectRecord,
         { roleLevel: args_.project?.syncRole?.level ?? null, username: args_.username },
-        audioBlockedReason(t),
+        audioBlockedReason(t, args_.project),
         (cue) => cue.original?.trim()
           ? `“${cue.original.trim()}”`
           : t("editor.audio.heardLineAt", { range: `${fmtClock(cue.startTime ?? 0, true)}–${fmtClock(cue.endTime ?? cue.startTime ?? 0, true)}` }),

@@ -109,7 +109,7 @@ export function PanelControlButtons({
   region: DockRegion
   controls: RegionLayoutControls
   menu: ReactNode
-  /** The timeline says "Fold the timeline"; an area, "Fold this area". */
+  /** The timeline says "Hide timeline"; an area, "Hide this area". */
   foldTip: string
   /** Room for two squares only (the narrow track names): Fold stays in the ⋯. */
   compact?: boolean

@@ -55,6 +55,13 @@ export interface AudioValidationTake {
   /** Why not, when `canValidate` is false. Shown as the tooltip. */
   blockedReason?: string
   /**
+   * AQU-2588: may the viewer take back a vote of theirs on this take? Only the
+   * role floor for removing one, which is all the server checks for your own
+   * vote: not the project's minimum, its named list or self-validation, which
+   * are rules about casting one.
+   */
+  canWithdraw: boolean
+  /**
    * Not a take: a heard line performing this line that nobody has recorded
    * yet (a line split across heard lines, some done). It takes no vote, and
    * while it is there the line never reads fully validated.
@@ -201,6 +208,11 @@ export function AudioValidationControl({
   const showFraction = recorded.length > 1 && state !== "full" && mineToGive.length > 0
   const allMine = recorded.length > 0 && mineToGive.length === 0
     && recorded.every((take) => take.validators.includes(currentUsername))
+  // AQU-2588: whether the list holds a vote of mine I may take back, so the
+  // label never says "click to remove" to someone who can remove nothing.
+  const mineToTakeBack = !readOnly && recorded.some(
+    (take) => take.canWithdraw && take.validators.includes(currentUsername),
+  )
 
   const change = (audioId: string, validated: boolean) => {
     const atRequest = takes
@@ -328,14 +340,14 @@ export function AudioValidationControl({
     // every take. A line others finished used to say it to someone who had
     // never voted (Sam, 2026-09-23) — the text control's "by others" twin.
     ? (allMine
-        ? t("editor.audioValidation.ariaValidated", { ref: cellRef })
+        ? t(mineToTakeBack ? "editor.audioValidation.ariaValidated" : "editor.audioValidation.ariaValidatedNoAction", { ref: cellRef })
         : clickable
           ? t("editor.audioValidation.ariaValidatedByOthers", { ref: cellRef })
           : t("editor.audioValidation.ariaValidatedNoAction", { ref: cellRef }))
     : state === "self"
       ? (shortBy > 0
           ? t("editor.audioValidation.ariaYoursMoreNeeded", { ref: cellRef, count: shortBy })
-          : t("editor.audioValidation.ariaValidated", { ref: cellRef }))
+          : t(mineToTakeBack ? "editor.audioValidation.ariaValidated" : "editor.audioValidation.ariaValidatedNoAction", { ref: cellRef }))
       : showFraction
         // Slice 3A: a cut take's pieces are pieces, here too. With one piece
         // left a press votes on it alone, so "the rest" is that piece.
@@ -552,8 +564,12 @@ export function AudioValidationControl({
                             recorder auto-validates a fresh take, so flipping
                             that setting afterwards used to strand the vote
                             with no way to remove it here. The bulk predicate
-                            already refuses this gate for the same reason. */}
-                        {validator === currentUsername && !readOnly && (
+                            already refuses this gate for the same reason.
+                            AQU-2588: it is gated on `canWithdraw`, the role
+                            floor for removing a vote, so a Viewer demoted
+                            after voting is not offered a press that the
+                            server would refuse. */}
+                        {validator === currentUsername && !readOnly && take.canWithdraw && (
                           <AppTooltip content={t("editor.validation.removeYours")}>
                             <button
                               type="button"

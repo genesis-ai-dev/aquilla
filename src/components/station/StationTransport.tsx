@@ -4,7 +4,7 @@
 // the quiet hint.
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
-import { Pause, Play, Repeat, ZoomIn, ZoomOut } from "lucide-react"
+import { Pause, Play, Repeat, Spline, ZoomIn, ZoomOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { envelopePathD } from "@/lib/audio/waveform-shape"
@@ -336,6 +336,25 @@ export function StationTransport({
         >
           <Repeat className="size-[13px]" />
           {t("editor.station.loop")}
+        </button>
+        )}
+        {/* Sam, Nov 30: the volume line's Curve tool (Logic's), beside Loop in
+            its style; holding ⌘ / Ctrl turns it on while held. Folds away
+            with Loop on a narrow lane (⌘ still curves). */}
+        {ed.view.laneWidth > 0 && ed.view.laneWidth < 520 ? null : (
+        <button
+          type="button"
+          data-testid="station-curve-tool"
+          aria-pressed={ed.curveTool}
+          title={t("editor.station.curveTip", { mod: isApplePlatform() ? "⌘" : "Ctrl" })}
+          onClick={ed.toggleCurveTool}
+          className={cn(
+            "inline-flex h-6 items-center gap-1 rounded-sm px-1 text-xs font-semibold",
+            ed.curveTool ? "bg-sky-500/15 text-sky-700 dark:text-sky-400" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <Spline className="size-[13px]" />
+          {t("editor.station.curve")}
         </button>
         )}
         {/* Item 26 */}

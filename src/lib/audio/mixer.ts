@@ -31,7 +31,7 @@
 
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "./take-gain"
-import { lineDbAt, plusDb, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
+import { lineDbAt, plusDb, sampledLine, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
 import { CEILING_HEADROOM, ceilingCurve } from "./peak-guard"
 import { isLowMemoryActive } from "@/lib/perf/low-memory"
 
@@ -103,7 +103,7 @@ export function joinedLevelsOf(
     if (own) any = true
     const level: ClipLevel = { ...(own ?? FLAT_LEVEL), startSec: at, endSec: at + (p.end - p.start) }
     // AQU-2668: its line moves from the recording's clock onto the copy's.
-    if (own?.line) level.line = own.line.map((pt) => ({ atMs: pt.atMs + (at - p.start) * 1000, db: pt.db }))
+    if (own?.line) level.line = own.line.map((pt) => ({ ...pt, atMs: pt.atMs + (at - p.start) * 1000 }))
     at = level.endSec as number
     return level
   })
@@ -280,7 +280,11 @@ function lineNodeOf(r: Route, ctx: AudioContext): GainNode | null {
  * point and ramps up from there. Straight in dB to the floor, then silent:
  * the curve `lineDbAt` reads and every export renders.
  */
-function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, line: readonly GainPoint[]): boolean {
+function scheduleLine(el: HTMLMediaElement, r: Route, ctx: AudioContext, shaped: readonly GainPoint[]): boolean {
+  // Sam, Nov 30: a bent segment plays its curve, sampled into short
+  // straight-in-dB ramps (every ~10 ms) — what `lineDbAt` reads to within
+  // a hair, and what every export renders per sample.
+  const line = sampledLine(shaped)
   const n = lineNodeOf(r, ctx)
   if (!n) return false
   if (!canScheduleLine(n.gain)) {
@@ -371,7 +375,8 @@ export function partsLine(levels: ClipLevels): readonly GainPoint[] | null {
       return { atMs: ms, db: db === -Infinity ? null : db }
     }
     out.push(at(a))
-    if (s.line) for (const pt of s.line) if (pt.atMs > a && (b == null || pt.atMs < b)) out.push(pt)
+    // Bends sampled here (each part's own), so a part's edge never cuts one.
+    if (s.line) for (const pt of sampledLine(s.line)) if (pt.atMs > a && (b == null || pt.atMs < b)) out.push({ atMs: pt.atMs, db: pt.db })
     if (b != null) out.push(at(b))
   }
   return out

@@ -8,7 +8,14 @@
 //   its trim, so a trim never moves the line off the sound under it) and `db`.
 // - Straight segments between points, straight in dB (what a dB-scaled line
 //   draws; Web Audio's exponentialRampToValueAtTime is exactly this, so
-//   playback and export agree to the sample). Curves come later.
+//   playback and export agree to the sample).
+// - CURVES (Sam, Nov 30: "Logic's built it. Just build that"): a segment may
+//   bend, stored on its FIRST point as `curve` (−1…1) and `shape` (absent: one
+//   bow, fast-then-slow or slow-then-fast; "s": an S). Never extra points.
+//   `segmentFrac` is the one curve: `lineDbAt` reads it (so every export
+//   renders it per sample), the Station draws it, and the mixer plays it
+//   sampled into short straight-in-dB ramps (`sampledLine`). A cut or a
+//   join splits a bent segment into two that keep its shape (`insertPoint`).
 // - Outside its first and last point the line holds their level.
 // - No points = no line: the take plays at its stored flat volume (`gain_db`),
 //   exactly as before. Nothing is lost.
@@ -42,7 +49,31 @@ export interface GainPoint {
   atMs: number
   /** dB, at most LINE_MAX_DB; null = silence (−∞). */
   db: number | null
+  /** The bend of the segment from this point to the next, −1…1; absent or 0:
+   *  straight. A bow: positive starts slow and ends fast, negative starts
+   *  fast and ends slow. An S: positive is slow, fast, slow; negative fast,
+   *  slow, fast. Meaningless (and dropped) on the last point. */
+  curve?: number
+  /** The bend's kind: "s" for an S-curve; absent for one bow. */
+  shape?: "s"
 }
+
+/** How far a bend of 1 goes: the bow's exponent (e^(K·u)). */
+const CURVE_K = 6
+
+const bowFrac = (u: number, a: number) => (Math.abs(a) < 1e-9 ? u : Math.expm1(a * u) / Math.expm1(a))
+
+/** How far along its levels a segment is at `u` (0…1 of its time): `u` when
+ *  straight, else its bow or S (smooth, 0 at 0 and 1 at 1). */
+export function segmentFrac(u: number, curve: number | undefined, shape: "s" | undefined): number {
+  if (!curve) return u
+  const a = Math.max(-1, Math.min(1, curve)) * CURVE_K
+  if (shape !== "s") return bowFrac(u, a)
+  return u < 0.5 ? 0.5 * bowFrac(2 * u, a) : 0.5 + 0.5 * bowFrac(2 * u - 1, -a)
+}
+
+/** Is this segment (from `p`) bent? */
+export const isBent = (p: GainPoint | undefined): boolean => !!p?.curve
 
 /** The loudest a point may be, dB. There is no lowest: null is silence.
  *  Only ever widen it: a rebuild re-checks old events (Nov 30: +6 → +24). */
@@ -71,14 +102,14 @@ export const pointDb = (p: GainPoint): number => (p.db == null ? -Infinity : p.d
 /** A level as a point stores it: null for silence (−Infinity). */
 export const storedPointDb = (db: number): number | null => (db === -Infinity ? null : db)
 /** A point's level raised or lowered by `deltaDb` (the correction); silence stays silence. */
-export const plusDb = (p: GainPoint, deltaDb: number): GainPoint => ({ atMs: p.atMs, db: p.db == null ? null : p.db + deltaDb })
+export const plusDb = (p: GainPoint, deltaDb: number): GainPoint => ({ ...p, db: p.db == null ? null : p.db + deltaDb })
 
-/** Between two points, at `ms`: straight in dB, a silent end read as the floor. */
+/** Between two points, at `ms`: straight in dB (or along `a`'s bend), a silent end read as the floor. */
 function segmentDb(a: GainPoint, b: GainPoint, ms: number): number {
   if (a.db == null && b.db == null) return -Infinity
   const da = a.db ?? SILENCE_FLOOR_DB
   const dbb = b.db ?? SILENCE_FLOOR_DB
-  return da + ((dbb - da) * (ms - a.atMs)) / (b.atMs - a.atMs)
+  return da + (dbb - da) * segmentFrac((ms - a.atMs) / (b.atMs - a.atMs), a.curve, a.shape)
 }
 
 /** The line's level at `ms`, dB (−Infinity: silent); `flatDb` when there is no line. */
@@ -133,6 +164,20 @@ export function lineAverageDb(points: readonly GainPoint[] | null | undefined, f
     const d0 = at(t0)
     const d1 = at(t1)
     if (d0 === -Infinity && d1 === -Infinity) continue
+    let seg = -1
+    for (let k = 0; k < points.length && points[k].atMs <= t0; k++) seg = k
+    if (seg >= 0 && seg < points.length - 1 && isBent(points[seg])) {
+      // A bent stretch: Simpson's rule over its gain (smooth, so 64 steps is plenty).
+      const N = 64
+      const h = (t1 - t0) / N
+      let acc = 0
+      for (let k = 0; k <= N; k++) {
+        const g = gainOf(k === 0 ? d0 : k === N ? d1 : lineDbAt(points, t0 + k * h))
+        acc += g * (k === 0 || k === N ? 1 : k % 2 ? 4 : 2)
+      }
+      sum += (acc * h) / 3
+      continue
+    }
     sum += stretchArea(d0, d1, t1 - t0)
   }
   const avg = sum / (toMs - fromMs)
@@ -158,6 +203,7 @@ export type LineProblem = "malformed" | "unsorted" | "outside" | "range" | "too-
  * What is wrong with a line, or null when it may be stored: points with
  * times to the microsecond in strictly increasing order, on the recording (0
  * to its length when it is known, and never past LINE_MAX_MS), each a finite dB no louder than LINE_MAX_DB or null (silence),
+ * a bend (when it has one) of −1…1 and a shape of "s" or none,
  * at most LINE_MAX_POINTS. The server runs this same function (sync-worker
  * events/volume-line.ts).
  */
@@ -168,9 +214,11 @@ export function lineProblem(points: unknown, take?: { durationMs?: number | null
   let prev = -Infinity
   for (const p of points as unknown[]) {
     if (!p || typeof p !== "object") return "malformed"
-    const { atMs, db } = p as Record<string, unknown>
+    const { atMs, db, curve, shape } = p as Record<string, unknown>
     if (typeof atMs !== "number" || !Number.isFinite(atMs)) return "malformed"
     if (db !== null && (typeof db !== "number" || !Number.isFinite(db))) return "malformed"
+    if (curve !== undefined && (typeof curve !== "number" || !Number.isFinite(curve) || Math.abs(curve) > 1)) return "malformed"
+    if (shape !== undefined && shape !== "s") return "malformed"
     if (atMs < 0 || atMs > LINE_MAX_MS || (take?.durationMs != null && atMs > take.durationMs)) return "outside"
     if (Math.abs(atMs * 1000 - Math.round(atMs * 1000)) > 1e-3) return "malformed"
     if (db !== null && db > LINE_MAX_DB) return "range"
@@ -188,19 +236,117 @@ const toStored = (db: number): number | null => (db === -Infinity ? null : round
  *  top, silence as null, one point per time (the later wins); empty = null. */
 export function normalizeLine(points: readonly GainPoint[] | null | undefined): GainPoint[] | null {
   if (!isLine(points)) return null
-  const byMs = new Map<number, number | null>()
+  const byMs = new Map<number, GainPoint>()
   for (const p of points) {
     if (!Number.isFinite(p.atMs)) continue
     const db = p.db == null ? -Infinity : p.db
     if (Number.isNaN(db) || db === Infinity) continue
-    byMs.set(Math.max(0, roundTimeMs(p.atMs)), toStored(db))
+    const atMs = Math.max(0, roundTimeMs(p.atMs))
+    byMs.set(atMs, withBend({ atMs, db: toStored(db) }, p.curve, p.shape))
   }
-  const out = [...byMs].sort((a, b) => a[0] - b[0]).map(([atMs, db]) => ({ atMs, db }))
-  return out.length > 0 ? thinLine(out) : null
+  const out = [...byMs.values()].sort((a, b) => a.atMs - b.atMs)
+  if (out.length === 0) return null
+  // The last point starts no segment.
+  const last = out[out.length - 1]
+  delete last.curve
+  delete last.shape
+  return thinLine(out)
+}
+
+/** A point with a bend as it is stored: −1…1 to 0.001, none when 0 (and a
+ *  shape only with a bend). */
+export function withBend(p: GainPoint, curve: number | undefined, shape: "s" | undefined): GainPoint {
+  const out: GainPoint = { atMs: p.atMs, db: p.db }
+  const c = typeof curve === "number" && Number.isFinite(curve) ? Math.round(Math.max(-1, Math.min(1, curve)) * 1000) / 1000 : 0
+  if (c) {
+    out.curve = c
+    if (shape === "s") out.shape = "s"
+  }
+  return out
+}
+
+/**
+ * The line with a point at `atMs` (when it has none there), at the level the
+ * line has there, splitting the segment it falls in. A bent segment's two
+ * pieces keep its shape: a bow's pieces are exactly the same curve; an S's
+ * piece that holds its middle stays an S of the same bend (the nearest), the
+ * other piece is exactly the bow it is. Before the first point or after the
+ * last, the new point holds that level, straight.
+ */
+export function insertPoint(points: readonly GainPoint[], atMs: number): GainPoint[] {
+  const at = roundTimeMs(atMs)
+  const out = points.map((p) => ({ ...p }))
+  const j = out.findIndex((p) => p.atMs >= at)
+  if (j >= 0 && out[j].atMs === at) return out
+  const db = toStored(lineDbAt(points, at))
+  if (j <= 0) {
+    out.splice(j === -1 ? out.length : 0, 0, { atMs: at, db })
+    return out
+  }
+  const a = out[j - 1]
+  const b = out[j]
+  const mid: GainPoint = { atMs: at, db }
+  if (isBent(a)) {
+    const t = (at - a.atMs) / (b.atMs - a.atMs)
+    const c = a.curve as number
+    if (a.shape !== "s") {
+      Object.assign(out[j - 1], withBend(a, c * t, undefined))
+      Object.assign(mid, withBend(mid, c * (1 - t), undefined))
+    } else if (t <= 0.5) {
+      // The first half of an S is a bow of 2·t of its bend (a·2t in the exponent).
+      const first = withBend(a, c * 2 * t, undefined)
+      delete out[j - 1].curve
+      delete out[j - 1].shape
+      Object.assign(out[j - 1], first)
+      Object.assign(mid, t === 0.5 ? withBend(mid, -c, undefined) : withBend(mid, c, "s"))
+    } else {
+      Object.assign(mid, withBend(mid, -c * 2 * (1 - t), undefined))
+    }
+  }
+  out.splice(j, 0, mid)
+  return out
+}
+
+/** The stretch [fromMs, toMs] of a line: its points inside, with a point at
+ *  each end at the line's level there (bends split by `insertPoint`). */
+export function sliceLine(points: readonly GainPoint[], fromMs: number, toMs: number): GainPoint[] {
+  const cut = insertPoint(insertPoint(points, fromMs), toMs)
+  const a = roundTimeMs(fromMs)
+  const b = roundTimeMs(toMs)
+  const out = cut.filter((p) => p.atMs >= a && p.atMs <= b)
+  const last = out[out.length - 1]
+  if (last) {
+    delete last.curve
+    delete last.shape
+  }
+  return out
+}
+
+/** The line for a player that ramps straight in dB (Web Audio's exponential
+ *  ramps): each bent segment sampled into short straight pieces, about every
+ *  `stepMs` (8 to 96 per segment), so playback follows the curve. A line with
+ *  no bends comes back as it is. */
+export function sampledLine(points: readonly GainPoint[], stepMs = 10): readonly GainPoint[] {
+  if (!points.some(isBent)) return points
+  const out: GainPoint[] = []
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i]
+    out.push({ atMs: a.atMs, db: a.db })
+    const b = points[i + 1]
+    if (!b || !isBent(a) || (a.db == null && b.db == null)) continue
+    const n = Math.max(8, Math.min(96, Math.ceil((b.atMs - a.atMs) / stepMs)))
+    for (let k = 1; k < n; k++) {
+      const t = a.atMs + ((b.atMs - a.atMs) * k) / n
+      out.push({ atMs: t, db: segmentDb(a, b, t) })
+    }
+  }
+  return out
 }
 
 /** How far the line would move at `p` if it were dropped (dB; silence weighs heavily). */
 function dropCost(prev: GainPoint, p: GainPoint, next: GainPoint): number {
+  // A bend on either side is the person's shape: dropped last.
+  if (isBent(prev) || isBent(p)) return 500
   const without = segmentDb(prev, next, p.atMs)
   if (p.db == null) return without === -Infinity ? 0 : 1000
   if (without === -Infinity) return 1000
@@ -237,7 +383,7 @@ export function shiftLine(points: readonly GainPoint[] | null | undefined, delta
 export function sameLine(a: readonly GainPoint[] | null | undefined, b: readonly GainPoint[] | null | undefined): boolean {
   const x = isLine(a) ? a : []
   const y = isLine(b) ? b : []
-  return x.length === y.length && x.every((p, i) => p.atMs === y[i].atMs && p.db === y[i].db)
+  return x.length === y.length && x.every((p, i) => p.atMs === y[i].atMs && p.db === y[i].db && (p.curve ?? 0) === (y[i].curve ?? 0) && p.shape === y[i].shape)
 }
 
 /**
@@ -249,12 +395,13 @@ export function sameLine(a: readonly GainPoint[] | null | undefined, b: readonly
 export function splitLineAt(points: readonly GainPoint[] | null | undefined, atMs: number): { first: GainPoint[] | null; second: GainPoint[] | null } {
   if (!isLine(points)) return { first: null, second: null }
   const at = roundTimeMs(atMs)
-  const edge = { atMs: at, db: toStored(lineDbAt(points, at)) }
-  const on = points.find((p) => p.atMs === at)
-  const cutPoint = on ? { ...on } : edge
+  // A bent segment the cut falls in is split into two that keep its shape.
+  const all = insertPoint(points, at)
+  const k = all.findIndex((p) => p.atMs === at)
+  const end = { atMs: at, db: all[k].db }
   return {
-    first: [...points.filter((p) => p.atMs < at).map((p) => ({ ...p })), cutPoint],
-    second: [{ ...cutPoint }, ...points.filter((p) => p.atMs > at).map((p) => ({ ...p }))],
+    first: [...all.slice(0, k), end],
+    second: all.slice(k).map((p) => ({ ...p })),
   }
 }
 
@@ -284,14 +431,15 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
   if (live.length === 0) return { points: null, flatDb: 0 }
   const at = (part: StitchPart, joinedMs: number) => lineDbAt(part.points, part.fromMs + (joinedMs - part.atMs), part.flatDb)
   const out: GainPoint[] = []
-  const push = (atMs: number, db: number) => {
+  const push = (atMs: number, db: number, bend?: GainPoint) => {
     const t = roundTimeMs(atMs)
+    const pt = withBend({ atMs: t, db: toStored(db) }, bend?.curve, bend?.shape)
     const prev = out[out.length - 1]
     if (prev && t <= prev.atMs) {
-      if (t === prev.atMs) prev.db = toStored(db)
+      if (t === prev.atMs) out[out.length - 1] = pt
       return
     }
-    out.push({ atMs: t, db: toStored(db) })
+    out.push(pt)
   }
   for (let i = 0; i < live.length; i++) {
     const part = live[i]
@@ -313,9 +461,14 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
       push(lo, at(part, lo))
     } else push(start, at(part, start))
     if (next && stepAt(part, next, end)) hi = end - half(part, next)
-    for (const p of part.points ?? []) {
-      const t = part.atMs + (p.atMs - part.fromMs)
-      if (t > lo && t < hi) push(t, pointDb(p))
+    if (isLine(part.points)) {
+      // Its own stretch, bends split where it is cut (the ends were pushed
+      // or are pushed below at the level there).
+      const own = sliceLine(part.points, part.fromMs + (lo - part.atMs), part.fromMs + (hi - part.atMs))
+      for (const p of own) {
+        const t = part.atMs + (p.atMs - part.fromMs)
+        if (t >= lo && t < hi) push(t, pointDb(p), p)
+      }
     }
     push(hi, at(part, hi))
   }
@@ -326,7 +479,7 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
     const a = lean[lean.length - 1]
     const p = out[i]
     const b = out[i + 1]
-    if (a && b) {
+    if (a && b && !isBent(a) && !isBent(p)) {
       if (a.db == null && p.db == null && b.db == null) continue
       if (a.db != null && p.db != null && b.db != null && Math.abs(a.db + ((b.db - a.db) * (p.atMs - a.atMs)) / (b.atMs - a.atMs) - p.db) < 0.005) continue
     }
@@ -335,6 +488,9 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
   // And the ends: a line holds its first and last level anyway.
   while (lean.length > 1 && lean[0].db === lean[1].db) lean.shift()
   while (lean.length > 1 && lean[lean.length - 1].db === lean[lean.length - 2].db) lean.pop()
+  const tail = lean[lean.length - 1]
+  delete tail.curve
+  delete tail.shape
   if (lean[0].db != null && lean.every((p) => p.db === lean[0].db)) return { points: null, flatDb: lean[0].db }
   const lastPart = live[live.length - 1]
   // Review S3: a join of long lines is thinned to the limit, never refused.
@@ -350,8 +506,7 @@ export function stitchLines(parts: readonly StitchPart[]): { points: GainPoint[]
 function heldToLength(points: readonly GainPoint[] | null | undefined, durationMs: number | null | undefined): readonly GainPoint[] | null | undefined {
   if (!isLine(points) || durationMs == null || !(durationMs >= 0)) return points
   if (points[points.length - 1].atMs <= durationMs) return points
-  const inside = points.filter((p) => p.atMs < durationMs)
-  return [...inside, { atMs: durationMs, db: toStored(lineDbAt(points, durationMs)) }]
+  return insertPoint(points, durationMs).filter((p) => p.atMs <= roundTimeMs(durationMs))
 }
 
 /**

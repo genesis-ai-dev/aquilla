@@ -474,6 +474,12 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     [pause, playing, preview],
   )
 
+  // Sam, Nov 30 (Logic's curve tool): while on, a drag on the volume line
+  // between two points bends that segment instead of moving it. Holding ⌘
+  // (Ctrl elsewhere) turns it on for as long as it is held (StationLevels).
+  const [curveTool, setCurveTool] = useState(false)
+  const toggleCurveTool = useCallback(() => setCurveTool((on) => !on), [])
+
   const toggleLoop = useCallback(() => {
     setLoop((on) => {
       const next = !on
@@ -663,6 +669,8 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     setSpeed,
     loop,
     toggleLoop,
+    curveTool,
+    toggleCurveTool,
     keepSelection,
   }
 }

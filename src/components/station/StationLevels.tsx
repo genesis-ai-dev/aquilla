@@ -23,6 +23,10 @@
 //   the first point. With points, − value + shrinks to a quiet readout of the
 //   line's range in the lane's corner, at full strength on hover or focus,
 //   and moves the whole line (Q, R).
+// Sam, Nov 30 (Logic's curve tool): with Curve on, or ⌘ / Ctrl held, a drag
+// on the line between two points bends that segment and moves nothing: up or
+// down for one bow toward the pointer, sideways for an S; a double-click makes
+// it straight again. The bend is the segment's own (volume-line.ts `curve`).
 // AQU-2670 (board 84 G): points go wherever the zoom shows — between samples
 // at the deepest zoom, where snapping is off; their times keep the
 // microsecond (volume-line.ts).
@@ -33,7 +37,8 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { useT } from "@/lib/i18n/I18nProvider"
 import { formatDbValue, parseDbValue } from "@/lib/audio/fader-scale"
 import { LINE_SCALE_TICKS, lineDb, linePos } from "@/lib/audio/line-scale"
-import { LINE_MAX_DB, SILENCE_FLOOR_DB, lineDbAt, pointDb, roundTimeMs, storedPointDb, type GainPoint } from "@/lib/audio/volume-line"
+import { LINE_MAX_DB, SILENCE_FLOOR_DB, insertPoint, isBent, lineDbAt, pointDb, roundTimeMs, storedPointDb, withBend, type GainPoint } from "@/lib/audio/volume-line"
+import { isApplePlatform } from "@/lib/platform"
 import { round2 } from "@/lib/station/edit-list"
 import { formatStationTime } from "@/lib/station/time"
 import { formatSampleNumber, formatStationTimeMs, snapStep, snapTime } from "@/lib/station/zoom"
@@ -46,6 +51,13 @@ const KNOB_INSET_PX = 12
 /** The scale runs from 4% (top, +24 dB) through 50% (0 dB) to 96% (bottom, −∞) of the lane. */
 const TOP_PCT = 4
 const RANGE_PCT = 92
+/** Curve tool: this many px of drag bends a segment all the way (−1…1). */
+const CURVE_PX = 120
+/** The Curve tool's pointer: a small S, dark with a light halo so it reads on
+ *  the waveform in either theme; ns-resize where custom cursors don't load. */
+const CURVE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M3 16 C 9 16, 11 4, 17 4" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/><path d="M3 16 C 9 16, 11 4, 17 4" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round"/><circle cx="3" cy="16" r="2" fill="black" stroke="white"/><circle cx="17" cy="4" r="2" fill="black" stroke="white"/></svg>',
+)}") 10 10, ns-resize`
 /** Within this many px of the bottom, a dragged point is silence (−∞). */
 const SILENCE_SNAP_PX = 4
 /** dB → the line's height on the lane, % from the top. */
@@ -78,6 +90,7 @@ type Drag =
   | { kind: "fadeIn" | "fadeOut" | "vol"; x: number; y: number; moved: boolean }
   | { kind: "point"; i: number; x: number; y: number; moved: boolean; from: GainPoint[]; last?: GainPoint[] }
   | { kind: "line"; x: number; y: number; moved: boolean; t: number; db0: number; from: GainPoint[] | null; last?: GainPoint[] }
+  | { kind: "curve"; seg: number; x: number; y: number; moved: boolean; axis: "v" | "h" | null; from: GainPoint[]; last?: GainPoint[] }
 
 export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { ed: StationEditor; lane: HTMLElement | null; hover: boolean; editable?: boolean }) {
   const t = useT()
@@ -110,6 +123,9 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   // Review (Nov 30): on a touch screen there is no hover before the finger
   // lands, so the line and its points take a finger whenever they may.
   const touchOnly = useTouchOnly()
+  // The Curve tool: its button, or ⌘ (Ctrl elsewhere) held.
+  const modHeld = useModHeld()
+  const curving = ed.curveTool || modHeld
   const snap = snapStep(w, laneWidth)
   const typing = typingAt == null || !points ? null : (() => {
     const i = points.findIndex((p) => p.atMs === typingAt)
@@ -145,8 +161,27 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     e.currentTarget.setPointerCapture?.(e.pointerId)
     dragRef.current = { kind: "point", i, x: e.clientX, y: e.clientY, moved: false, from: points.map((p) => ({ ...p })) }
   }
+  /** The segment (its first point's index) under `e`, between two points; null outside them. */
+  const segAt = (e: { clientX: number; clientY: number }) => {
+    if (!points || points.length < 2) return null
+    const ms = at(e).t * 1000
+    const j = points.findIndex((q) => q.atMs > ms)
+    return j > 0 ? j - 1 : null
+  }
   const downLine = (e: PointerEvent<SVGElement>) => {
-    if (e.button !== 0 || !canDragLine) return
+    if (e.button !== 0) return
+    // Sam, Nov 30 (Logic's curve tool): with Curve on, or ⌘ / Ctrl held, a
+    // drag between two points bends that segment and never moves the line.
+    if (curving || (isApplePlatform() ? e.metaKey : e.ctrlKey)) {
+      e.preventDefault()
+      e.stopPropagation()
+      const seg = editable ? segAt(e) : null
+      if (seg == null || !points) return
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      dragRef.current = { kind: "curve", seg, x: e.clientX, y: e.clientY, moved: false, axis: null, from: points.map((q) => ({ ...q })) }
+      return
+    }
+    if (!canDragLine) return
     e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -182,10 +217,29 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       const hi = next ? next.atMs - 0.001 : (ed.pcm?.duration ?? vb) * 1000
       ms = Math.max(lo, Math.min(hi, ms))
       const db = levelAtY(p.y, p.h)
-      const moved = { atMs: ms, db: storedPointDb(db) }
+      const moved = { ...orig, atMs: ms, db: storedPointDb(db) }
       d.last = d.from.map((q, k) => (k === d.i ? moved : q))
       ed.setLivePoints(d.last)
       setPointer({ t: ms / 1000, db })
+    } else if (d.kind === "curve") {
+      // Up or down: one bow toward the pointer. Sideways: an S. The first
+      // clear direction picks which, for the whole drag.
+      const dx = e.clientX - d.x
+      const dy = e.clientY - d.y
+      if (!d.axis) d.axis = Math.abs(dy) >= Math.abs(dx) ? "v" : "h"
+      const a = d.from[d.seg]
+      const b = d.from[d.seg + 1]
+      const shape = d.axis === "h" ? ("s" as const) : undefined
+      const c0 = a.shape === shape ? (a.curve ?? 0) : 0
+      let c = c0 + dx / CURVE_PX
+      if (d.axis === "v") {
+        // Toward the pointer: a bow whose middle moves the way it is dragged.
+        const ya = levelTopPct(pointDb(a))
+        const yb = levelTopPct(pointDb(b))
+        c = Math.abs(yb - ya) < 0.01 ? c0 : c0 - (dy / CURVE_PX) * Math.sign(yb - ya)
+      }
+      d.last = d.from.map((q, k) => (k === d.seg ? withBend(q, c, shape) : q))
+      ed.setLivePoints(d.last)
     } else if (d.kind === "line") {
       const db = levelAtY(p.y, p.h)
       if (!d.from) {
@@ -199,7 +253,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       let j = d.from.findIndex((q) => q.atMs > ms)
       if (j === -1) j = d.from.length
       const pair = j === 0 ? [0] : j === d.from.length ? [d.from.length - 1] : [j - 1, j]
-      d.last = d.from.map((q, k) => (pair.includes(k) && q.db != null ? { atMs: q.atMs, db: storedPointDb(heldDb(q.db + delta)) } : q))
+      d.last = d.from.map((q, k) => (pair.includes(k) && q.db != null ? { ...q, db: storedPointDb(heldDb(q.db + delta)) } : q))
       ed.setLivePoints(d.last)
     }
   }
@@ -220,6 +274,10 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       } else ed.pickPoint(d.i)
       return
     }
+    if (d.kind === "curve") {
+      if (d.moved) void ed.commitLine(d.last ?? ed.points)
+      return
+    }
     if (d.kind === "line") {
       if (d.moved) {
         if (d.from) void ed.commitLine(d.last ?? ed.points)
@@ -231,7 +289,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
       if (!editable) return
       const ms = roundTimeMs(snapTime(d.t, snap) * 1000)
       const db = lineAt(ms / 1000)
-      const next = [...(points ?? []), { atMs: ms, db: storedPointDb(db) }].sort((a, b) => a.atMs - b.atMs)
+      // A point on a bent segment splits it into two that keep its curve.
+      const next = points?.length ? insertPoint(points, ms) : [{ atMs: ms, db: storedPointDb(db) }]
       void ed.commitLine(next).then(() => ed.pickPointAt(ms))
       return
     }
@@ -251,7 +310,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     dragRef.current = null
     setDragging(null)
     if (!d) return
-    if (d.kind === "point" || (d.kind === "line" && d.from)) ed.setLivePoints(undefined)
+    if (d.kind === "point" || d.kind === "curve" || (d.kind === "line" && d.from)) ed.setLivePoints(undefined)
     else ed.setLiveLevel(null)
   }
 
@@ -262,6 +321,18 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
     const N = 240
     for (let k = 0; k <= N; k++) xs.push(va + (w * k) / N)
     if (points) for (const p of points) if (p.atMs / 1000 > va && p.atMs / 1000 < vb) xs.push(p.atMs / 1000)
+    // A bent segment is drawn as its curve: 96 more samples along it.
+    if (points)
+      for (let i = 0; i < points.length - 1; i++) {
+        if (!isBent(points[i])) continue
+        const a = points[i].atMs / 1000
+        const b = points[i + 1].atMs / 1000
+        if (b <= va || a >= vb) continue
+        for (let k = 1; k < 96; k++) {
+          const x = a + ((b - a) * k) / 96
+          if (x > va && x < vb) xs.push(x)
+        }
+      }
     xs.sort((a, b) => a - b)
     return xs
       .map((x) => {
@@ -333,9 +404,18 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
             onPointerCancel={cancel}
             onLostPointerCapture={() => dragRef.current && cancel()}
             onPointerLeave={() => !dragRef.current && setPointer(null)}
-            className="cursor-copy touch-none"
+            onDoubleClick={(e) => {
+              // Curve tool: a double-click makes the segment straight again.
+              if (!(curving || (isApplePlatform() ? e.metaKey : e.ctrlKey)) || !points || !editable) return
+              e.stopPropagation()
+              const seg = segAt(e)
+              if (seg == null || !isBent(points[seg])) return
+              void ed.commitLine(points.map((q, k) => (k === seg ? { atMs: q.atMs, db: q.db } : q)))
+            }}
+            className={cn("touch-none", !curving && "cursor-copy")}
+            style={curving ? { cursor: CURVE_CURSOR } : undefined}
           >
-            <title>{t("editor.station.volumeDragTip")}</title>
+            <title>{t(curving ? "editor.station.curveLineTip" : "editor.station.volumeDragTip")}</title>
           </polyline>
         ) : null}
       </svg>
@@ -366,7 +446,7 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                     if (text == null) return
                     const v = parseDbValue(text, LINE_MAX_DB)
                     if (v == null) return
-                    void ed.commitLine(points.map((q, k) => (k === i ? { atMs: q.atMs, db: storedPointDb(Math.min(LINE_MAX_DB, v)) } : q)))
+                    void ed.commitLine(points.map((q, k) => (k === i ? { ...q, db: storedPointDb(Math.min(LINE_MAX_DB, v)) } : q)))
                   }}
                 />
               )
@@ -414,12 +494,12 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
                         if (k === "ArrowUp" || k === "ArrowDown") {
                           const by = (e.shiftKey ? 3 : 0.5) * (k === "ArrowUp" ? 1 : -1)
                           const from = cur.db == null ? (by > 0 ? -60 : -Infinity) : cur.db + by
-                          next = { atMs: cur.atMs, db: storedPointDb(heldDb(from)) }
+                          next = { ...cur, db: storedPointDb(heldDb(from)) }
                         } else {
                           const stepMs = (snap ?? 1 / rate) * 1000 * (e.shiftKey ? 10 : 1)
                           const lo = i > 0 ? points[i - 1].atMs + 0.001 : 0
                           const hi = i < points.length - 1 ? points[i + 1].atMs - 0.001 : (ed.pcm?.duration ?? vb) * 1000
-                          next = { atMs: roundTimeMs(Math.max(lo, Math.min(hi, cur.atMs + (k === "ArrowRight" ? stepMs : -stepMs)))), db: cur.db }
+                          next = { ...cur, atMs: roundTimeMs(Math.max(lo, Math.min(hi, cur.atMs + (k === "ArrowRight" ? stepMs : -stepMs)))) }
                         }
                         void ed.commitLine(points.map((q, j) => (j === i ? next : q))).then(() => ed.pickPointAt(next.atMs))
                       }}
@@ -633,6 +713,28 @@ function PointField({ left, top, value, label, onDone }: { left: string; top: st
       </span>
     </span>
   )
+}
+
+/** Is ⌘ (Ctrl off Apple) held right now? Let go on blur, so a ⌘-Tab away
+ *  never leaves the Curve tool stuck on. */
+function useModHeld(): boolean {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const key = isApplePlatform() ? "Meta" : "Control"
+    const down = (e: KeyboardEvent) => e.key === key && setHeld(true)
+    const up = (e: KeyboardEvent) => e.key === key && setHeld(false)
+    const off = () => setHeld(false)
+    window.addEventListener("keydown", down)
+    window.addEventListener("keyup", up)
+    window.addEventListener("blur", off)
+    return () => {
+      window.removeEventListener("keydown", down)
+      window.removeEventListener("keyup", up)
+      window.removeEventListener("blur", off)
+    }
+  }, [])
+  return held
 }
 
 const TOUCH_ONLY_QUERY = "(hover: none) and (pointer: coarse)"

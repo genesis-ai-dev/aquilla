@@ -18,6 +18,10 @@ export interface GainPointPayload {
   atMs: number
   /** null = silence (−∞): JSON has no −Infinity (Sam, Nov 19). */
   db: number | null
+  /** The bend of the segment from this point, −1…1 (Sam, Nov 30); absent: straight. */
+  curve?: number
+  /** "s": the bend is an S; absent: one bow. */
+  shape?: 's'
 }
 
 /**
@@ -29,7 +33,10 @@ export function storedLine(points: unknown, what: string): string | null {
   const problem = lineProblem(points)
   if (problem) throw new Error(`${what} has a malformed payload (volume line: ${problem})`)
   if (!Array.isArray(points) || points.length === 0) return null
-  return JSON.stringify((points as GainPointPayload[]).map((p) => ({ atMs: p.atMs, db: p.db })))
+  // A bent segment keeps its bend and shape on its first point (Sam, Nov 30).
+  return JSON.stringify(
+    (points as GainPointPayload[]).map((p) => ({ atMs: p.atMs, db: p.db, ...(p.curve ? { curve: p.curve, ...(p.shape === 's' ? { shape: p.shape } : {}) } : {}) })),
+  )
 }
 
 /** The last point's ms of a stored line (for the inside-the-recording check), or null. */

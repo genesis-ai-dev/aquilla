@@ -645,7 +645,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
             locked={recording}
             {...(rec.busy ? { status: <StationRecordBar rec={rec} /> } : {})}
             calm={calm}
-            hint={editable ? t("editor.station.hint", { mod: modKey() }) : t("editor.station.hintListen")}
+            hint={editable ? t("editor.station.hint", { mod: modKey(), hold: isApplePlatform() ? "⌘" : "Ctrl" }) : t("editor.station.hintListen")}
             // AQU-2664 (board 72, evidence 72D): the Even out line, right under
             // the transport in the hint's place.
             {...(evenLineShown ? { lead: <StationEvenLine host={host} take={take} target={target} ownDb={ed.level.gainDb} editable={editable && !recording} /> } : {})}
@@ -867,7 +867,7 @@ function StationControlsHelp() {
     [t("editor.station.helpSelectTerm"), t("editor.station.helpSelect")],
     [t("editor.station.helpTrimTerm"), t("editor.station.helpTrim")],
     [t("editor.station.helpEditTerm"), t("editor.station.helpEdit")],
-    [t("editor.station.helpVolumeTerm"), t("editor.station.helpVolume")],
+    [t("editor.station.helpVolumeTerm"), t("editor.station.helpVolume", { mod: isApplePlatform() ? "⌘" : "Ctrl" })],
     // AQU-2664 (board 72F): evening out comes before your volume.
     [t("editor.station.helpEvenTerm"), t("editor.station.helpEven")],
     [t("editor.station.helpFadesTerm"), t("editor.station.helpFades")],

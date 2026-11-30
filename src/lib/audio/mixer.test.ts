@@ -161,6 +161,17 @@ describe("a take's level in an export", () => {
     expect(guardPeak(-1.8)).toBeGreaterThan(-1)
   })
 
+  it("plays a bent segment as its curve: a joined copy's parts come sampled into short straight ramps (Sam, Nov 30)", () => {
+    const parts = [
+      { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 1, line: [{ atMs: 0, db: -12, curve: 0.6, shape: "s" as const }, { atMs: 1000, db: 0 }] },
+      { gainDb: -3, fadeInSec: 0, fadeOutSec: 0, startSec: 1, endSec: 2 },
+    ]
+    const line = partsLine(parts)!
+    expect(line.length).toBeGreaterThan(50)
+    expect(line.every((p) => p.curve === undefined)).toBe(true)
+    expect(levelAt(0.5, parts)).toBeCloseTo(Math.pow(10, -6 / 20), 6)
+  })
+
   it("puts the exports' ceiling after the limiter, so a +24 dB line never clips in playback (Sam, Nov 30)", () => {
     const connections: string[] = []
     let curve: Float32Array | null = null

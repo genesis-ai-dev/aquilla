@@ -153,6 +153,16 @@ describe('a take\'s volume line (cell.audio.gain)', () => {
     expect(lineProblem([{ atMs: 0, db: null }, { atMs: 10, db: -60 }, { atMs: 20, db: 24 }])).toBeNull()
   })
 
+  it('stores a bent segment (its curve and shape on its first point) and reads it back the same (Sam, Nov 30)', async () => {
+    await attach('take-a')
+    const bent = [{ atMs: 0, db: -6, curve: 0.5 }, { atMs: 500, db: 0, curve: -0.25, shape: 's' }, { atMs: 1_000, db: -3 }]
+    await gain('take-a', { gainDb: -3, gainPoints: bent })
+    expect((await stored('take-a')).points).toEqual(bent)
+    expect((await read())['take-a']).toMatchObject({ gainPoints: bent })
+    const stmts: AquillaStatement[] = []
+    expect(() => buildEventProjectionStmts(h.db, event('cell.audio.gain', { audioId: 'a', gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: [{ atMs: 0, db: 0, curve: 2 }] }), stmts)).toThrow(/malformed/)
+  })
+
   it('stores a point at +20 dB and reads it back the same (Sam, Nov 30)', async () => {
     await attach('take-a')
     await gain('take-a', { gainDb: 6, gainPoints: line([0, 0], [500, 20]) })

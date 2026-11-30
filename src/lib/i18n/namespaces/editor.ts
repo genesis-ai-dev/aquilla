@@ -1665,7 +1665,7 @@ export const editor = defineNamespace({
     "editor.station.helpEditTerm": "Edit",
     "editor.station.helpEdit": "With a part selected, Keep this trims to it and Delete this cuts it out. Insert audio here adds another recording, a file or a new recording at the cursor.",
     "editor.station.helpVolumeTerm": "Volume",
-    "editor.station.helpVolume": "Click the line to add a point; drag a point to change the volume there. Select a point and press ⌫ to remove it.",
+    "editor.station.helpVolume": "Click the line to add a point; drag a point to change the volume there. Select a point and press ⌫ to remove it. To bend the line between two points, hold {mod} (or turn on Curve) and drag it: up or down for a bow, sideways for an S.",
     "editor.station.helpFadesTerm": "Fades",
     "editor.station.helpFades": "Drag the round knob at a top corner inward to fade in or out. Click it to turn the fade on or off.",
     "editor.station.helpSaveTerm": "Saving",
@@ -1750,12 +1750,15 @@ export const editor = defineNamespace({
     "editor.station.joinMark": "A part was deleted here",
     "editor.station.loop": "Loop",
     "editor.station.loopTip": "Play the selection over and over (L)",
+    "editor.station.curve": "Curve",
+    "editor.station.curveTip": "Curve tool: drag the volume line between two points up or down to bow it, or sideways for an S. Double-click it to make it straight again. Hold {mod} to use it for a moment.",
+    "editor.station.curveLineTip": "Drag up or down to bow, sideways for an S. Double-click: straight again.",
     "editor.station.removeNoise": "Remove noise…",
     "editor.station.changeVoice": "Change the voice…",
     "editor.station.makesVersion": "Makes a new version",
     "editor.station.hDraftDeleted": "{n}. Deleted {len} at {time} · not saved yet",
     "editor.station.hDraftInserted": "{n}. Inserted {label} ({len}) at {time} · not saved yet",
-    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes.",
+    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes. Hold {hold} to curve the volume line.",
     "editor.station.fromLibrary": "From the library",
     "editor.station.libraryEmpty": "No other recordings in this file yet.",
     "editor.station.fromFile": "From a file…",
@@ -3727,7 +3730,7 @@ export const editor = defineNamespace({
       "editor.station.helpEditTerm": { description: "Term in the Station's (i) explanation: cutting and inserting." },
       "editor.station.helpEdit": { description: "The Station's (i) explanation: Keep this, Delete this and Insert audio here." },
       "editor.station.helpVolumeTerm": { description: "Term in the Station's (i) explanation: the clip's volume." },
-      "editor.station.helpVolume": { description: "The Station's (i) explanation: the volume line and its − and + buttons." },
+      "editor.station.helpVolume": { description: "The Station's (i) explanation: the volume line and its − and + buttons, and bending it with the Curve tool.", placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere." } },
       "editor.station.helpFadesTerm": { description: "Term in the Station's (i) explanation: fades." },
       "editor.station.helpFades": { description: "The Station's (i) explanation: the round fade knobs at the waveform's top corners." },
       "editor.station.helpSaveTerm": { description: "Term in the Station's (i) explanation: saving a new version." },
@@ -3974,6 +3977,16 @@ export const editor = defineNamespace({
       "editor.station.loopTip": {
         description: "Tooltip of the Loop button; L is its shortcut.",
       },
+      "editor.station.curve": {
+        description: "Button after Loop: the volume line's Curve tool. While on, dragging the line between two points bends it instead of moving it.",
+      },
+      "editor.station.curveTip": {
+        description: "Tooltip of the Curve button.",
+        placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere: the key held to use the tool for a moment." },
+      },
+      "editor.station.curveLineTip": {
+        description: "Tooltip on the volume line while the Curve tool is on.",
+      },
       "editor.station.removeNoise": {
         description: "Item in the Station's ⋯ menu: clean the recording's background noise.",
       },
@@ -4002,7 +4015,7 @@ export const editor = defineNamespace({
       },
       "editor.station.hint": {
         description: "One quiet line under the Station's controls when nothing is selected, naming the shortcuts.",
-        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere." },
+        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere.", hold: "⌘ on a Mac, Ctrl elsewhere: the key held to curve the volume line." },
       },
       "editor.station.fromLibrary": {
         description: "First choice in the Insert menu: insert another recording. Until the project has a recordings library it lists this file's other recordings.",

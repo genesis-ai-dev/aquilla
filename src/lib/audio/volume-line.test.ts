@@ -1,6 +1,9 @@
 // AQU-2668: a take's volume line — the pure model every reader shares.
 import { describe, expect, it } from "vitest"
 import {
+  insertPoint,
+  sampledLine,
+  segmentFrac,
   LINE_MAX_DB,
   LINE_MAX_POINTS,
   FLAT_MAX_DB,
@@ -355,5 +358,108 @@ describe("a line that runs past the take's end", () => {
 
   it("is untouched when the length isn't known", () => {
     expect(settledLevel({ gainDb: null, fadeInMs: null, fadeOutMs: null, gainPoints: L([0, 0], [5000, -6]) }, {}).gainPoints).toEqual(L([0, 0], [5000, -6]))
+  })
+})
+
+// Sam, Nov 30 (Logic's curve tool): a segment bends as one bow or an S,
+// stored on its first point as `curve` and `shape`, never as extra points.
+describe("bent segments", () => {
+  const bow = (c: number): GainPoint[] => [{ atMs: 0, db: -12, curve: c }, { atMs: 1000, db: 0 }]
+  const ess = (c: number): GainPoint[] => [{ atMs: 0, db: -12, curve: c, shape: "s" }, { atMs: 1000, db: 0 }]
+
+  it("the curve is smooth, 0 at the start and 1 at the end, straight with no bend", () => {
+    for (const [c, sh] of [[0.5, undefined], [-0.7, undefined], [0.6, "s"], [-0.4, "s"]] as const) {
+      expect(segmentFrac(0, c, sh)).toBeCloseTo(0, 12)
+      expect(segmentFrac(1, c, sh)).toBeCloseTo(1, 12)
+      for (let u = 0.01; u < 1; u += 0.01) expect(segmentFrac(u, c, sh)).toBeGreaterThan(segmentFrac(u - 0.01, c, sh))
+    }
+    expect(segmentFrac(0.3, undefined, undefined)).toBe(0.3)
+    expect(segmentFrac(0.3, 0, "s")).toBe(0.3)
+  })
+
+  it("a bow: positive starts slow, negative starts fast; an S passes through the middle", () => {
+    expect(lineDbAt(bow(0.5), 500)).toBeLessThan(-6)
+    expect(lineDbAt(bow(-0.5), 500)).toBeGreaterThan(-6)
+    expect(lineDbAt(ess(0.6), 500)).toBeCloseTo(-6, 9)
+    // Slow, fast, slow: under the straight line early, over it late.
+    expect(lineDbAt(ess(0.6), 200)).toBeLessThan(-12 + 12 * 0.2)
+    expect(lineDbAt(ess(0.6), 800)).toBeGreaterThan(-12 + 12 * 0.8)
+    // The S's two halves meet with one slope (no corner at the middle).
+    const slope = (u: number) => (segmentFrac(u + 1e-6, 0.6, "s") - segmentFrac(u - 1e-6, 0.6, "s")) / 2e-6
+    expect(slope(0.5 - 1e-4)).toBeCloseTo(slope(0.5 + 1e-4), 2)
+  })
+
+  it("is stored as it is (to 0.001, −1…1), dropped on the last point, and checked", () => {
+    expect(normalizeLine([{ atMs: 0, db: -3, curve: 0.12345, shape: "s" }, { atMs: 10, db: 0, curve: 0.4 }])).toEqual([
+      { atMs: 0, db: -3, curve: 0.123, shape: "s" },
+      { atMs: 10, db: 0 },
+    ])
+    expect(normalizeLine([{ atMs: 0, db: -3, curve: 3 }, { atMs: 10, db: 0 }])![0].curve).toBe(1)
+    expect(normalizeLine([{ atMs: 0, db: -3, curve: 0, shape: "s" }, { atMs: 10, db: 0 }])![0]).toEqual({ atMs: 0, db: -3 })
+    expect(lineProblem(bow(0.5))).toBeNull()
+    expect(lineProblem(ess(-1))).toBeNull()
+    expect(lineProblem([{ atMs: 0, db: 0, curve: 1.5 }])).toBe("malformed")
+    expect(lineProblem([{ atMs: 0, db: 0, curve: "x" } as unknown as GainPoint])).toBe("malformed")
+    expect(lineProblem([{ atMs: 0, db: 0, curve: 0.2, shape: "z" } as unknown as GainPoint])).toBe("malformed")
+    // A bend is part of the line's value (Undo and the server compare it).
+    expect(sameLine(bow(0.5), bow(0.5))).toBe(true)
+    expect(sameLine(bow(0.5), bow(0.4))).toBe(false)
+    expect(sameLine(bow(0.5), [{ atMs: 0, db: -12, curve: 0.5, shape: "s" }, { atMs: 1000, db: 0 }])).toBe(false)
+    // Moving a level keeps the bend.
+    expect(shiftLine(bow(0.5), 3)).toEqual([{ atMs: 0, db: -9, curve: 0.5 }, { atMs: 1000, db: 3 }])
+  })
+
+  it("a cut inside a bow gives two bows that are the same curve (to the stored rounding)", () => {
+    const line = bow(0.8)
+    const { first, second } = splitLineAt(line, 300)
+    for (const ms of [0, 100, 200, 299]) expect(lineDbAt(first, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
+    for (const ms of [300, 450, 700, 1000]) expect(lineDbAt(second, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
+    expect(first![0].curve).toBeCloseTo(0.24, 3)
+    expect(second![0].curve).toBeCloseTo(0.56, 3)
+  })
+
+  it("a cut inside an S: the piece without the middle is exact, the other stays an S", () => {
+    const line = ess(0.6)
+    const { first, second } = splitLineAt(line, 250)
+    for (const ms of [0, 100, 249]) expect(lineDbAt(first, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
+    expect(second![0].shape).toBe("s")
+    const mid = splitLineAt(line, 500)
+    for (const ms of [0, 200, 400]) expect(lineDbAt(mid.first, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
+    for (const ms of [600, 800, 1000]) expect(lineDbAt(mid.second, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
+  })
+
+  it("a join keeps each piece's bends, and a join of a cut gives the curve back", () => {
+    const line = bow(0.8)
+    const { first, second } = splitLineAt(line, 300)
+    const joined = stitchLines([
+      { points: first, flatDb: 0, fromMs: 0, toMs: 300, atMs: 0 },
+      { points: second, flatDb: 0, fromMs: 300, toMs: 1000, atMs: 300 },
+    ])
+    for (const ms of [0, 150, 300, 600, 900]) expect(lineDbAt(joined.points, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
+    expect(joined.points!.some((p) => p.curve)).toBe(true)
+  })
+
+  it("its average gain counts the curve", () => {
+    const straight = lineAverageDb(bow(0), 0, 1000)
+    expect(lineAverageDb(bow(0.8), 0, 1000)).toBeLessThan(straight)
+    expect(lineAverageDb(bow(-0.8), 0, 1000)).toBeGreaterThan(straight)
+  })
+
+  it("a player gets it sampled into short straight ramps that follow it", () => {
+    const line = ess(0.6)
+    const s = sampledLine(line)
+    expect(s.length).toBeGreaterThan(50)
+    expect(s.every((p) => p.curve === undefined)).toBe(true)
+    // Straight between neighbours, the sampled line stays within 0.1 dB of the curve.
+    for (let ms = 0; ms <= 1000; ms += 7) expect(Math.abs(lineDbAt(s, ms) - lineDbAt(line, ms))).toBeLessThan(0.1)
+    const plain = L([0, 0], [10, -3])
+    expect(sampledLine(plain)).toBe(plain)
+  })
+
+  it("adding a point on a bend keeps the curve where it was", () => {
+    const line = bow(0.8)
+    const more = insertPoint(line, 400)
+    expect(more).toHaveLength(3)
+    for (const ms of [100, 400, 800]) expect(lineDbAt(more, ms)).toBeCloseTo(lineDbAt(line, ms), 2)
   })
 })

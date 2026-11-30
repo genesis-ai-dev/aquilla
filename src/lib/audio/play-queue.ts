@@ -5457,7 +5457,12 @@ function dubbingSkipAnchor(): number {
  * goes on to the line before instead, landing on the start of ITS take, so
  * presses in a row chain back line by line.
  */
-export const PREVIOUS_RESTARTS_AFTER_SEC = 1
+export const PREVIOUS_RESTARTS_AFTER_SEC = 0.5
+
+/** A second Previous this soon after the last one is "again" even when
+ *  playback has carried the playhead past the sliver (Sam, Nov 30: the
+ *  sliver itself was too wide at 1 s; the press window stays 1 s). */
+export const PREVIOUS_AGAIN_WITHIN_SEC = 1
 
 /** Sam (Nov 30): Previous and Next leave playback as it was — playing plays
  *  on from the new line, paused stays paused there. */
@@ -5475,7 +5480,7 @@ let lastPrevious: { at: number; cellId: string } | null = null
 
 function previousPressedAgain(cellId: string | undefined): boolean {
   return lastPrevious != null && lastPrevious.cellId === cellId &&
-    performance.now() - lastPrevious.at < PREVIOUS_RESTARTS_AFTER_SEC * 1000
+    performance.now() - lastPrevious.at < PREVIOUS_AGAIN_WITHIN_SEC * 1000
 }
 
 function notePrevious(cellId: string | undefined): void {

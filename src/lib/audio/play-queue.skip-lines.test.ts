@@ -206,12 +206,22 @@ describe("Previous, following the recordings (Sam, Nov 30)", () => {
     expect(getQueueProgress().currentTime).toBeCloseTo(0, 5)
   })
 
-  it("within a second of a take's start: the line before, at its take's start", async () => {
-    await pausedAt("l4", 0.5)
+  it("within half a second of a take's start: the line before, at its take's start", async () => {
+    await pausedAt("l4", 0.3)
     skipBack()
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "l1" })
     expect(getQueueProgress().currentTime).toBeCloseTo(0, 5)
+  })
+
+  // Sam (Nov 30): the sliver was too wide at 1 s; it is half a second.
+  it("0.8 s into a take (past the half-second sliver): back to that take's start, not the line before", async () => {
+    const start4 = await line4Start()
+    await pausedAt("l4", 0.8)
+    skipBack()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "l4" })
+    expect(getQueueProgress().currentTime).toBeCloseTo(start4 + PAUSE4, 5)
   })
 
   describe("playing, a second press soon after the first goes a line back, though the take has moved on", () => {

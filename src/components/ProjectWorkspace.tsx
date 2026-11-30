@@ -282,7 +282,8 @@ import { useFileSync } from "@/hooks/useFileSync"
 import { useFileMeta } from "@/hooks/useFileMeta"
 import { useCellLabelsPreference } from "@/hooks/useCellLabelsPreference"
 import { useTargetKeyTermHighlightPreference } from "@/hooks/useTargetKeyTermHighlightPreference"
-import { mayEditSourceText, sourceTextAuthority, useProjectPermissions } from "@/hooks/useProjectPermissions"
+import { mayEditSourceText, resolveEditorCapabilities, sourceTextAuthority, useProjectPermissions } from "@/hooks/useProjectPermissions"
+import { editorReadOnlyText } from "@/lib/permissions/read-only-reason"
 import { sourceTextFloorLevel } from "../../db/shared/source-text-floor"
 import { laneGrantLevelsFromSyncToken } from "@/lib/sync/lane-grant-levels"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
@@ -413,6 +414,7 @@ import type { TimelineActivateRequest } from "@/components/timeline/TimelineEdit
 import { createVideoSeekStore } from "@/components/timeline/video-seek-store"
 import { createPlayingCueStore, type PlayingCueStore } from "@/components/editor-playing-cue"
 import type { ChangeVoiceMenuState } from "@/components/timeline/TargetAudioLane"
+import { takeMenuRefusals } from "@/components/timeline/take-menu-refusals"
 import { applyPresenceFrame, applyLockClaimed, applyLockReleased } from "@/lib/sync/cell-lock-state"
 import { canAttachSourceAudio, canPerform, canSetTrackVolume, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor, canDownloadOriginals, resolveExportFloor, canMutateComment, commentFloorsFrom } from "@/lib/sync/role-policy"
 import { laneComboboxOptions } from "@/components/lane-options"
@@ -736,7 +738,7 @@ import { getBookName } from "@/lib/file-labeling/bible-book-names"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { visibleFootnoteEntriesFor } from "@/lib/footnotes/visible-entries"
 import { useExtensionEditorRev4 } from "./tools/useExtensionEditorRev4"
-import { audioEntryFromCell, audioValidationScope, audioValidationTakes, takeVoteState } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, audioEntryFromCell, audioValidationScope, audioValidationTakes, takeVoteState } from "@/lib/audio/audio-validation-permissions"
 import { clearSelection, getSelectedIds, setSelection } from "@/lib/audio/selection"
 import { useFileMilestones } from "@/hooks/useFileMilestones"
 import {
@@ -12133,6 +12135,9 @@ export function ProjectWorkspace() {
    */
   // AQU-1902: …and, briefly, while the active lane's row is not yet known.
   const laneWriteFrozen = isReadOnly || activeLaneLock !== null || lanesPending
+  /** AQU-2675: the agent pane's role gate and read-only reason — the same
+   *  answer the editor grid gets from useEditorCapabilities. */
+  const agentCaps = resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null })
 
   /**
    * AQU-646: give a cell a TARGET ROW when it gains a recording, so that a line
@@ -15139,18 +15144,29 @@ export function ProjectWorkspace() {
    * whether you have. A piece of a cut take answers for itself alone
    * (decision 7, replacing Sam's 2026-10-15 ruling).
    */
+  //
+  // AQU-2585: a take that refuses the vote says why, and the menu greys the
+  // item with it: the project's rules, or a file outside the person's
+  // assignment, which `handleVoteTimelineTake` refuses (the open file's scope,
+  // as the line's own check asks it).
+  const audioVoteFloor = project?.validationRoleFloorAudio
+  const audioVoteReason = useMemo(() => audioBlockedReason(t, { validationRoleFloorAudio: audioVoteFloor }), [t, audioVoteFloor])
   const timelineVoteState = useCallback(
     (cellId: string, audioId: string) => {
       const owner = resolveTakeCellRef.current(cellId)
       if (!owner || !project) return { canVote: false, voted: false }
+      const outOfScope = activeFileId && !isInMemberScope(myScopes, activeFileId, activeLane)
+        ? t("editor.audioValidation.outOfScopeTooltip")
+        : null
       return takeVoteState(
         audioEntryFromCell(owner.cell),
         project,
         { roleLevel: project.syncRole?.level ?? null, username: currentUsername },
         audioId,
+        { reasonText: audioVoteReason, outOfScope },
       )
     },
-    [project, currentUsername],
+    [project, currentUsername, activeFileId, myScopes, activeLane, audioVoteReason, t],
   )
   const handleVoteTimelineTake = useCallback(
     async (cellId: string, audioId: string, validated: boolean) => {
@@ -15202,6 +15218,13 @@ export function ProjectWorkspace() {
       }
     },
     [project, activeFileId, myScopes, activeLane, readTake, currentUsername, getTokenForProjectFile, t],
+  )
+  // AQU-2585: the take menu's Split here, Re-record, Rename, Delete take and
+  // approval, greyed out with the reason for a role the policy refuses.
+  const timelineRoleLevel = project?.syncRole?.level ?? null
+  const timelineTakeMenuRefusals = useMemo(
+    () => takeMenuRefusals(t, timelineRoleLevel),
+    [t, timelineRoleLevel],
   )
   const handleRegenerateTimelineVoice = useCallback(
     // AQU-2577: resolves to whether a take was made, and `quiet` leaves the
@@ -21330,7 +21353,18 @@ export function ProjectWorkspace() {
             }
             workspace={{
               ...agentWorkbenchWorkspace,
-              editable: !laneWriteFrozen,
+              // AQU-2675: the role decides too (the commit path checks it
+              // anyway), and the reason is the editor's own, not always "git".
+              editable: !laneWriteFrozen && agentCaps.canEdit,
+              // The editor banner's own sentence (admin code, the reviewer
+              // label that asks the text rule), not the bare role label.
+              readOnlyReason: editorReadOnlyText(
+                project,
+                { canEdit: agentCaps.canEdit, canValidate: agentCaps.canValidate && !lanesPending, readOnlyLabel: agentCaps.readOnlyLabel },
+                { archivedLaneLabel: activeLaneLock?.label ?? null, username: currentUsername },
+                t,
+              ).text
+                ?? (lanesPending ? t("workspace.loadingLanguagesBanner") : null),
               onCommitTarget: handleAgentTargetCommit,
               isAnonymous: !frontierSession,
               isCompletionConfigured: sparkleReady,
@@ -21559,6 +21593,7 @@ export function ProjectWorkspace() {
                     onRemoveTake={handleRemoveTimelineTake}
                     onVoteTake={handleVoteTimelineTake}
                     voteStateFor={timelineVoteState}
+                    takeMenuRefusals={timelineTakeMenuRefusals}
                     onEditInStation={STATION_PICKS.wayIn.takeMenuItem ? handleEditInStation : undefined}
                     onTakeChosen={handleTakeChosen}
                     onHistoryResult={reportHistory}

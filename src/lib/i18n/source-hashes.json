@@ -5392,7 +5392,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -10769,7 +10771,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -16131,7 +16135,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -21521,7 +21527,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -28185,7 +28193,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -34851,7 +34861,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -41586,7 +41598,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -48371,7 +48385,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -55068,7 +55084,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -63713,7 +63731,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -72362,7 +72382,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -81406,7 +81428,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
-    "editor.column.splitValue": "e15295c60a73c189"
+    "editor.column.splitValue": "e15295c60a73c189",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -90112,7 +90136,9 @@
     "error.airtable.missingScopes": "9cb9eb92775ae9ed",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
     "editor.column.splitValue": "e15295c60a73c189",
-    "error.airtable.noTables": "674509908e984bff"
+    "error.airtable.noTables": "674509908e984bff",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -99174,7 +99200,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
-    "editor.column.splitValue": "e15295c60a73c189"
+    "editor.column.splitValue": "e15295c60a73c189",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -108232,7 +108260,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
-    "editor.column.splitValue": "e15295c60a73c189"
+    "editor.column.splitValue": "e15295c60a73c189",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -117325,7 +117355,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
-    "editor.column.splitValue": "e15295c60a73c189"
+    "editor.column.splitValue": "e15295c60a73c189",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -126405,7 +126437,9 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
-    "editor.column.splitValue": "e15295c60a73c189"
+    "editor.column.splitValue": "e15295c60a73c189",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -135477,6 +135511,8 @@
     "workspace.transcribeBadge.waitingForLimitPill": "a1e53a6e288cd0db",
     "workspace.transcribeBadge.waitingForLimitTooltip": "d4d3d760a08e4a86",
     "editor.column.resizeSplit": "5e65bdf17ab2b9fd",
-    "editor.column.splitValue": "e15295c60a73c189"
+    "editor.column.splitValue": "e15295c60a73c189",
+    "editor.audioValidation.roleFloorTooltip": "eeb2d5e09c0853ee",
+    "editor.audioValidation.namedValidatorsOnlyTooltip": "bd870cf4a07ecccc"
   }
 }

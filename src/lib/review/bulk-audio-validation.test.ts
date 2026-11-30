@@ -5,7 +5,7 @@ import { isBulkAudioUnvalidatableByMe, isBulkAudioValidatableByMe } from "./bulk
 import type { AudioValidationTake } from "@/components/cell/AudioValidationControl"
 
 const take = (over: Partial<AudioValidationTake>): AudioValidationTake => ({
-  audioId: "t", label: null, slot: "recording", validatorCount: 0, validators: [], isGenerated: false, canValidate: true, ...over,
+  audioId: "t", label: null, slot: "recording", validatorCount: 0, validators: [], isGenerated: false, canValidate: true, canWithdraw: true, ...over,
 })
 const cell = { fileId: "f" }
 

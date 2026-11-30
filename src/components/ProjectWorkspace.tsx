@@ -415,6 +415,7 @@ import { createVideoSeekStore } from "@/components/timeline/video-seek-store"
 import { createPlayingCueStore, type PlayingCueStore } from "@/components/editor-playing-cue"
 import type { ChangeVoiceMenuState } from "@/components/timeline/TargetAudioLane"
 import { takeMenuRefusals } from "@/components/timeline/take-menu-refusals"
+import { stationChangeVoiceRefusal } from "@/components/station/station-change-voice"
 import { applyPresenceFrame, applyLockClaimed, applyLockReleased } from "@/lib/sync/cell-lock-state"
 import { canAttachSourceAudio, canPerform, canSetTrackVolume, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor, canDownloadOriginals, resolveExportFloor, canMutateComment, commentFloorsFrom } from "@/lib/sync/role-policy"
 import { laneComboboxOptions } from "@/components/lane-options"
@@ -15594,12 +15595,14 @@ export function ProjectWorkspace() {
         const slot = resolveTakeCellRef.current(cellId)?.cell.attachments?.[audioId]?.slot
         const onLayer = slot != null && deriveTracksForFile(project.files.find((f) => f.id === activeFileId))
           .some((tr) => tr.kind === "audio" && tr.setsLineLengths === false && slotForTrack(tr.id) === slot)
-        if (onLayer) return t("editor.station.voiceUnavailable")
-        const state = timelineChangeVoiceState(cellId, audioId)
-        // AQU-2291: one conversion, no quality to pick — it runs when nothing
-        // blocks it, else the Station says why not.
-        if (state?.blocker === "shared") return t("editor.voice.changeVoiceShared", { count: state.sharedLines ?? 2 }) // AQU-2499 (review, Nov 9)
-        if (!state || state.blocker != null) return t("editor.station.voiceUnavailable")
+        // The role's reason first, as the take menu gives it (AQU-2585).
+        const refusal = stationChangeVoiceRefusal({
+          roleRefusal: timelineTakeMenuRefusals.changeVoice,
+          onLayer,
+          state: timelineChangeVoiceState(cellId, audioId),
+          t,
+        })
+        if (refusal != null) return refusal
         handleChangeTimelineVoice(cellId, { audioId })
         return null
       },
@@ -15652,7 +15655,7 @@ export function ProjectWorkspace() {
         return out
       },
     }
-  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, handleEvenOut, handleClearEvenOut, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells])
+  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, handleEvenOut, handleClearEvenOut, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells, timelineTakeMenuRefusals])
   // AQU-2327 (Q1): open a take in the Station from the timeline's take menu,
   // and — while the Station's tab shows — follow the take you click.
   const handleEditInStation = useCallback((cellId: string, audioId: string) => {

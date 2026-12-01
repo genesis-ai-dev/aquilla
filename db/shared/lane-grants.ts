@@ -245,12 +245,16 @@ function teamMembersSql(pending: boolean): string {
   // the planned ids join the stored rows. A planned id that is already a member
   // is dropped rather than unioned in at role_level NULL, which would double
   // count them and understate their level.
+  // Cast through TEXT before jsonb: postgres.js infers OID jsonb from
+  // `?::jsonb` and JSON-serializes the JS string a second time into a JSON
+  // string scalar, causing `jsonb_array_elements_text` to fail with
+  // "cannot extract elements from a scalar" in production Workers.
   return `SELECT gm0.user_id AS user_id, gm0.role_level AS role_level
             FROM group_members gm0
            WHERE gm0.group_id = ?
           UNION ALL
           SELECT x.v::BIGINT, NULL::INTEGER
-            FROM jsonb_array_elements_text(?::jsonb) AS x(v)
+            FROM jsonb_array_elements_text((?::TEXT)::jsonb) AS x(v)
            WHERE NOT EXISTS (SELECT 1 FROM group_members gm1
                               WHERE gm1.group_id = ? AND gm1.user_id = x.v::BIGINT)`
 }

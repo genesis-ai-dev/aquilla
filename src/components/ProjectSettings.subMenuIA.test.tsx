@@ -33,6 +33,14 @@ import { ProjectSettings, ProjectSettingsDialog } from "./ProjectSettings"
 import { projectLanguageSettingsPath } from "@/lib/navigation/org-paths"
 
 
+// The "this setting moved" notes end on a calendar date (AQU-2265). These tests
+// are about the note's place in the pane, so the date is held open here; the
+// expiry itself is covered in settings/SettingMovedNote.test.tsx.
+vi.mock("@/lib/settings/setting-moved", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/settings/setting-moved")>()),
+  settingMovedNotesShowing: () => true,
+}))
+
 vi.mock("@/components/org/OrgSidebar", () => ({
   OrgSidebar: () => <div data-testid="org-sidebar">sidebar</div>,
 }))

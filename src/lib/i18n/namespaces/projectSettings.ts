@@ -468,7 +468,6 @@ export const projectSettings = defineNamespace({
     "projectSettings.section.projectInfo": "Project info",
     "projectSettings.section.languages": "Languages",
     "projectSettings.section.import": "Import",
-    "projectSettings.section.user": "User",
     // ── AQU-1993: leaving a project (the one self-service control here) ──
     "projectSettings.section.leaveProject": "Leave project",
     "projectSettings.leave.rowLabel": "Leave project",

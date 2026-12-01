@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { SearchSelect } from "@/components/ui/search-select"
-import { SettingMovedNote } from "@/components/settings/SettingMovedNote"
-import { settingMovedNotesShowing } from "@/lib/settings/setting-moved"
-import { authorNameFor, LOCAL_AUTHOR_NAME_SETTING_ID } from "@/lib/store/local-author-name"
+import { authorNameFor } from "@/lib/store/local-author-name"
 import { notifySmartExtensionsChanged } from "@/lib/tools/smart-extensions-enabled"
 import { Navigate, useLocation, useParams, useNavigate, useSearchParams, type Location } from "react-router-dom"
 import {
@@ -1025,8 +1023,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
         }
       : { id: "section-bible-resources", label: t("bibleData.card.title"), keywords: ["bible resources", "aquifer", "bibletranslation", "reference", "scholarly", "translation notes"] },
     { id: "section-import", label: t("projectSettings.section.import"), keywords: ["import", "usfm", "front matter", "book title", "book name", "introduction", "toc", "running header", "paratext", "door43"] },
-    // AQU-2259: only the "this setting moved" note is left here, until it expires.
-    { id: "section-user", label: t("projectSettings.section.user"), keywords: ["username", "author"], visible: settingMovedNotesShowing() },
     // AQU-1993: self-service, so it is NOT in the Members pane — that pane can
     // be hidden by the organization's member-list policy, which would hide the
     // way out from the very people who need it.
@@ -1145,7 +1141,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.generalDescription"),
       icon: SlidersHorizontal,
       hub: "project",
-      sectionIds: ["section-project-info", "section-languages", "section-cell-editing", "section-bible-resources", "section-import", "section-user", "section-leave-project"],
+      sectionIds: ["section-project-info", "section-languages", "section-cell-editing", "section-bible-resources", "section-import", "section-leave-project"],
     },
     {
       id: "members",
@@ -1313,7 +1309,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-languages",
       "section-bible-resources",
       "section-import",
-      "section-user",
       "section-leave-project",
       "section-members",
       "section-instructions",
@@ -1951,21 +1946,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     </Select>
                   </DisabledFieldTooltip>
                 }
-              />
-            </SettingsGroup>
-          </div>
-        )}
-
-        {searchGroupLabel("section-user")}
-        {sectionsToRender.some((s) => s.id === "section-user") && (
-          <div id="section-user">
-            <SettingsGroup label={t("projectSettings.section.user")}>
-              {/* AQU-2259: a person's own setting, so it lives in Preferences now. */}
-              <SettingMovedNote
-                to="/preferences"
-                target={LOCAL_AUTHOR_NAME_SETTING_ID}
-                where={[t("nav.account.preferences"), t("common.general")]}
-                onNavigate={requestNavigate}
               />
             </SettingsGroup>
           </div>

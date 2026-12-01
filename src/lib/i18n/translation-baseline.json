@@ -4825,8 +4825,6 @@
   "settings.monday.failure.rejected": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
   "settings.monday.failure.timeout": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
   "settings.monday.openMondayButton": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
-  "settings.moved.goThere": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
-  "settings.moved.note": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "settings.notifications.section.title": ["fr"],
   "settings.orgIdentity.deleteBlockedProjects": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
   "settings.orgIdentity.deleteConfirmBody": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],

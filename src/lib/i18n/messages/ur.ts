@@ -5656,7 +5656,6 @@ export const ur: Catalog = {
   "projectSettings.section.projectInfo": "منصوبے کی معلومات",
   "projectSettings.section.languages": "زبانیں",
   "projectSettings.section.import": "درآمد",
-  "projectSettings.section.user": "صارف",
   "projectSettings.section.aiInstructions": "اے آئی ہدایات",
   "projectSettings.section.draftContext": "مسودہ سیاق",
   "projectSettings.section.advancedLlm": "اعلیٰ LLM",

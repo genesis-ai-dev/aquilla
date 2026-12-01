@@ -5574,7 +5574,6 @@ export const hi: Catalog = {
   "projectSettings.section.projectInfo": "परियोजना जानकारी",
   "projectSettings.section.languages": "भाषाएँ",
   "projectSettings.section.import": "आयात",
-  "projectSettings.section.user": "उपयोगकर्ता",
   "projectSettings.section.aiInstructions": "एआई निर्देश",
   "projectSettings.section.draftContext": "मसौदा संदर्भ",
   "projectSettings.section.advancedLlm": "उन्नत LLM",

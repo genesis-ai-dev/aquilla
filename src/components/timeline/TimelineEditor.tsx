@@ -2196,6 +2196,12 @@ export function TimelineEditor({
     if (queueRunning || videoPlaying) setFollowReleased(false)
   }, [queueRunning, videoPlaying])
 
+  // Where the open milestone's stretch of film starts, in seconds and pixels.
+  // Read by the scroll and wheel handlers, which close over older renders.
+  // Declared above them, and written on every render where both values are
+  // worked out, further down.
+  const clipRef = useRef({ startSec: 0, startPx: 0 })
+
   // Measure the scroll viewport before first paint + on resizes — the
   // windowing math and follow-scroll both need a real clientWidth.
   useLayoutEffect(() => {
@@ -3209,7 +3215,6 @@ export function TimelineEditor({
   const trackWidthPx = secToPx(spanSec, pxPerSec)
   const clipStartPx = secToPx(clipStartSec, pxPerSec)
   // Read by the scroll and wheel handlers, which close over older renders.
-  const clipRef = useRef({ startSec: clipStartSec, startPx: clipStartPx })
   clipRef.current = { startSec: clipStartSec, startPx: clipStartPx }
   // The film-length gap label reads the scroll on the film's clock; a new
   // window or zoom moves it with no scroll event to say so.

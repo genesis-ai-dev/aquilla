@@ -18,7 +18,7 @@ import { v7 as uuidv7 } from "uuid"
 import { enqueueOutboxEvent, enqueueOutboxEvents, type EnqueueBatchOptions } from "./outbox"
 import { getCqrsOutboxBridge } from "./cqrs-bridge"
 import { noteLocalTakeChange } from "@/lib/audio/local-take-changes"
-import { canAttachSourceAudio, canImportSourceFiles, canPerform, importDenialFloor, requiredRoleFor, ROLE, SOURCE_AUDIO_ATTACH_FLOOR } from "./role-policy"
+import { canAttachSourceAudio, canImportSourceFiles, canPerform, floorKindFor, importDenialFloor, requiredRoleFor, ROLE, SOURCE_AUDIO_ATTACH_FLOOR } from "./role-policy"
 import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
 import {
   OUTBOX_SCHEMA_VERSION,
@@ -281,11 +281,12 @@ function authorityForKind(kind: string, roleLevel: number | null): number | null
   return typeof elevated === "number" ? Math.max(roleLevel, elevated) : roleLevel
 }
 
-function refuseEventBelowFloor(kind: string, roleLevel: number | null, sourceTextExempt = false): void {
+function refuseEventBelowFloor(kind: string, roleLevel: number | null, sourceTextExempt = false, payload?: unknown): void {
   const authority = authorityForKind(kind, roleLevel)
   if (authority == null) return
-  if (!canPerform(kind, authority)) {
-    throw new InsufficientRoleError(kind, authority, requiredRoleFor(kind) ?? 0)
+  const floorKind = floorKindFor(kind, payload)
+  if (!canPerform(floorKind, authority)) {
+    throw new InsufficientRoleError(kind, authority, requiredRoleFor(floorKind) ?? 0)
   }
   // An extension data file is not the source text translators work from.
   // The server exempts that commit; the client must not refuse it first.
@@ -309,7 +310,7 @@ export async function enqueueEvent<K extends OutboxEventKind>(
   opts?: { sourceTextExempt?: boolean },
 ): Promise<{ event: OutboxRawEvent<K>; eventId: string }> {
   const roleLevel = getCqrsOutboxBridge()?.roleLevel ?? null
-  refuseEventBelowFloor(rawInput.kind, roleLevel, opts?.sourceTextExempt === true)
+  refuseEventBelowFloor(rawInput.kind, roleLevel, opts?.sourceTextExempt === true, rawInput.payload)
   const input = withResolvedTargetLane(rawInput)
   const event = buildRawEvent(input)
   // The legacy outbox accepts CqrsRawEvent; our OutboxRawEvent is a superset
@@ -331,7 +332,7 @@ export async function enqueueEvents<K extends OutboxEventKind>(
   if (inputs.length === 0) return []
   const roleLevel = getCqrsOutboxBridge()?.roleLevel ?? null
   const events = inputs.map((input) => {
-    refuseEventBelowFloor(input.kind, roleLevel)
+    refuseEventBelowFloor(input.kind, roleLevel, false, input.payload)
     // AQU-1902: resolved before anything is written, so one unresolvable
     // event refuses the whole batch rather than half-queuing it.
     return buildRawEvent(withResolvedTargetLane(input))

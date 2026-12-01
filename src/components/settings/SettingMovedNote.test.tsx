@@ -1,5 +1,5 @@
 // AQU-2265: the temporary note left where a setting used to live.
-import { describe, it, expect, vi, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
@@ -7,6 +7,14 @@ import { SettingMovedNote } from "./SettingMovedNote"
 import { SETTING_MOVED_NOTES_UNTIL, settingMovedNotesShowing } from "@/lib/settings/setting-moved"
 import { SettingHighlighter } from "@/hooks/useSettingHighlight"
 
+// The notes end on a calendar date, so every test names its own "today": the
+// last day they show, unless a test sets a later one. Without this the suite
+// goes red the morning after SETTING_MOVED_NOTES_UNTIL.
+beforeEach(() => {
+  const [y, m, d] = SETTING_MOVED_NOTES_UNTIL.split("-").map(Number)
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(new Date(y, m - 1, d, 9))
+})
 afterEach(() => vi.useRealTimers())
 
 function Where() {

@@ -26,7 +26,8 @@
 //   7. The AI pane keeps one NavRow to the project instructions
 //      (memory/instructions) with a preview of the text (AQU-2342).
 
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { SETTING_MOVED_NOTES_UNTIL } from "@/lib/settings/setting-moved"
 import { render, screen, fireEvent, cleanup } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, Link, useLocation } from "react-router-dom"
 import { ProjectSettings, ProjectSettingsDialog } from "./ProjectSettings"
@@ -315,6 +316,15 @@ function renderModalAt(path: string) {
     </MemoryRouter>,
   )
 }
+
+// The "this setting moved" notes end on a calendar date; these tests read the
+// page on the last day they show, so the suite does not turn red the day after.
+beforeEach(() => {
+  const [y, m, d] = SETTING_MOVED_NOTES_UNTIL.split("-").map(Number)
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(new Date(y, m - 1, d, 9))
+})
+afterEach(() => vi.useRealTimers())
 
 beforeEach(() => {
   vi.clearAllMocks()

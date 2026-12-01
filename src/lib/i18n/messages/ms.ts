@@ -4785,7 +4785,6 @@ export const ms: Catalog = {
   "projectSettings.section.projectInfo": "Maklumat Projek",
   "projectSettings.section.languages": "Bahasa",
   "projectSettings.section.import": "Impost",
-  "projectSettings.section.user": "Pengguna",
   "projectSettings.section.aiInstructions": "Arahan AI",
   "projectSettings.section.draftContext": "Konteks Draf",
   "projectSettings.section.advancedLlm": "LLM Lanjutan",

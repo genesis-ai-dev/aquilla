@@ -4804,7 +4804,6 @@ export const my: Catalog = {
   "projectSettings.section.projectInfo": "ပရောဂျက် အချက်အလက်",
   "projectSettings.section.languages": "ဘာသာစကားများ",
   "projectSettings.section.import": "တင်သွင်းမှု",
-  "projectSettings.section.user": "အသုံးပြုသူ",
   "projectSettings.section.aiInstructions": "AI ညွှန်ကြားချက်များ",
   "projectSettings.section.draftContext": "မူကြမ်း အကြောင်းအရာ",
   "projectSettings.section.advancedLlm": "အဆင့်မြင့် LLM",

@@ -4822,7 +4822,6 @@ export const zh_Hant: Catalog = {
   "projectSettings.section.projectInfo": "專案資訊",
   "projectSettings.section.languages": "語言",
   "projectSettings.section.import": "匯入",
-  "projectSettings.section.user": "使用者",
   "projectSettings.section.aiInstructions": "AI 指示",
   "projectSettings.section.draftContext": "草擬上下文",
   "projectSettings.section.advancedLlm": "進階 LLM",

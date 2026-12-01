@@ -4871,7 +4871,6 @@ export const fr: Catalog = {
   "projectSettings.section.projectInfo": "Informations du projet",
   "projectSettings.section.languages": "Langues",
   "projectSettings.section.import": "Importation",
-  "projectSettings.section.user": "Utilisateur",
   "projectSettings.section.aiInstructions": "Instructions IA",
   "projectSettings.section.draftContext": "Contexte de brouillon",
   "projectSettings.section.advancedLlm": "LLM avancé",

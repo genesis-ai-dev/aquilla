@@ -4938,7 +4938,6 @@ export const ru: Catalog = {
   "projectSettings.section.projectInfo": "Сведения о проекте",
   "projectSettings.section.languages": "Языки",
   "projectSettings.section.import": "Импорт",
-  "projectSettings.section.user": "Пользователь",
   "projectSettings.section.aiInstructions": "Инструкции для ИИ",
   "projectSettings.section.draftContext": "Контекст черновика",
   "projectSettings.section.advancedLlm": "Расширенные настройки модели",

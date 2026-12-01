@@ -5660,7 +5660,6 @@ export const pa: Catalog = {
   "projectSettings.section.projectInfo": "ਪ੍ਰੋਜੈਕਟ ਜਾਣਕਾਰੀ",
   "projectSettings.section.languages": "ਭਾਸ਼ਾਵਾਂ",
   "projectSettings.section.import": "ਇੰਪੋਰਟ",
-  "projectSettings.section.user": "ਵਰਤੋਂਕਾਰ",
   "projectSettings.section.aiInstructions": "AI ਹਦਾਇਤਾਂ",
   "projectSettings.section.draftContext": "ਖਰੜਾ ਸੰਦਰਭ",
   "projectSettings.section.advancedLlm": "ਉੱਨਤ LLM",

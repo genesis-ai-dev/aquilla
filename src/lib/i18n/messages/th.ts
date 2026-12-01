@@ -4805,7 +4805,6 @@ export const th: Catalog = {
   "projectSettings.section.projectInfo": "ข้อมูลโปรเจกต์",
   "projectSettings.section.languages": "ภาษา",
   "projectSettings.section.import": "นำเข้า",
-  "projectSettings.section.user": "ผู้ใช้",
   "projectSettings.section.aiInstructions": "คำสั่ง AI",
   "projectSettings.section.draftContext": "บริบทฉบับร่าง",
   "projectSettings.section.advancedLlm": "LLM ขั้นสูง",

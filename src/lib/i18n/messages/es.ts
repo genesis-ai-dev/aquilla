@@ -5545,7 +5545,6 @@ export const es: Catalog = {
   "projectSettings.section.projectInfo": "Información del proyecto",
   "projectSettings.section.languages": "Idiomas",
   "projectSettings.section.import": "Importación",
-  "projectSettings.section.user": "Usuario",
   "projectSettings.section.aiInstructions": "Instrucciones de IA",
   "projectSettings.section.draftContext": "Contexto del borrador",
   "projectSettings.section.advancedLlm": "LLM avanzado",

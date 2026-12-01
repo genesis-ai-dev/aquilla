@@ -26,6 +26,7 @@ import {
 import { stageAndRespond } from './stage'
 import { assertCredentialScope } from './token-bridge'
 import { renderBriefSummary } from './brief-summary-bridge'
+import { briefInertWarnings } from './brief-inert-warning'
 import type {
   ChangesetSummary,
   ExternalEnv,
@@ -64,12 +65,13 @@ export interface SetBriefCommand {
   ifMatchVersion: number
 }
 
-/** Same floor PatchSettings applies to a non-`terminology` settings key. Kept
+/** Same floor PatchSettings applies to the `translationBrief` key. Kept
  *  identical on purpose — see the header note on not being a cheaper door. */
 export const SET_BRIEF_REQUIRED_ROLE = ROLE.MAINTAINER
 
-/** Per-field answer cap. The brief is injected into every copilot prompt via
- *  its L1/L2, so an unbounded field is a token-budget hazard, not just a big
+/** Per-field answer cap. Until the project writes `translationInstructions`,
+ *  the brief is composed into them on read (AQU-2342) and so rides in every
+ *  drafting prompt; an unbounded field is a token-budget hazard, not just a big
  *  string. Generous enough for a real answer paragraph. */
 export const BRIEF_FIELD_MAX_CHARS = 4000
 /** Freeform notes hold the leftovers that don't fit a field — a little roomier. */
@@ -249,7 +251,9 @@ export async function prepareSetBrief(
     projectId: urlProjectId,
     ifMatchVersion: cmd.ifMatchVersion,
     settingsChanges: briefChangesPreview(cmd),
-    warnings: [],
+    // AQU-2425: no brief change passes approval silently once the project's
+    // saved Instructions are what every prompt reads.
+    warnings: briefInertWarnings(current.settings),
   }
 
   return stageAndRespond(db, env, {

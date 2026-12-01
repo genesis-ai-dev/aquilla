@@ -7,6 +7,8 @@
 
 import { describe, it, expect } from "vitest"
 import {
+  progressSpanFraction,
+  progressSpanSec,
   selectTransportForFile,
   videoOwnsFile,
   virtualOwnsFile,
@@ -22,7 +24,7 @@ const idleQueue: QueueForFile = {
   cellId: null,
   kind: "idle",
   errorMessage: null,
-  progress: { currentTime: 0, duration: 0, rate: 1, volume: 1 },
+  progress: { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false },
 }
 
 const runningQueue: QueueForFile = {
@@ -32,7 +34,7 @@ const runningQueue: QueueForFile = {
   cellId: "c9",
   kind: "playing",
   errorMessage: null,
-  progress: { currentTime: 4, duration: 10, rate: 1.5, volume: 0.8 },
+  progress: { currentTime: 4, duration: 10, rate: 1.5, volume: 0.8, programmeClock: false },
 }
 
 const video = (over: Partial<VideoTransportInput> = {}): VideoTransportInput => ({
@@ -69,6 +71,14 @@ describe("videoOwnsFile", () => {
     // find no controller behind it — every control on it dead, on a file whose
     // queue could have played it perfectly well.
     expect(videoOwnsFile("https://cdn/master.m3u8", false, false)).toBe(false)
+  })
+
+  it("following the recordings, the programme owns the file and the picture follows it (AQU-2253)", () => {
+    // The pane is on screen in both timings now, but the takes are laid end to
+    // end and only the queue's programme plays them. The film follows that
+    // clock: the playhead's time is the film's time.
+    expect(videoOwnsFile("https://cdn/master.m3u8", false, true, true)).toBe(false)
+    expect(videoOwnsFile("https://cdn/master.m3u8", false, true, false)).toBe(true)
   })
 })
 
@@ -244,6 +254,14 @@ describe("virtualOwnsFile", () => {
   it("takes over when a linked film is not actually the transport", () => {
     expect(virtualOwnsFile(videoOwnsFile("https://cdn/x.m3u8", false, false), false, 640)).toBe(true)
   })
+
+  // AQU-1704: a video-less subtitle file in Free timing has no film and no
+  // source recording, which used to hand it to the virtual clock. That clock
+  // fires takes at their cue times, so the queue must own it instead.
+  it("is not the transport in Free timing, so the queue plays the programme", () => {
+    expect(virtualOwnsFile(false, false, 640, true)).toBe(false)
+    expect(virtualOwnsFile(false, false, 640, false)).toBe(true)
+  })
 })
 
 describe("selectTransportForFile — the virtual arm", () => {
@@ -254,7 +272,7 @@ describe("selectTransportForFile — the virtual arm", () => {
     expect(t.playing).toBe(true)
     expect(t.kind).toBe("playing")
     expect(t.cellId).toBe("cue-7")
-    expect(t.progress).toEqual({ currentTime: 12.5, duration: 640, rate: 1, volume: 1 })
+    expect(t.progress).toEqual({ currentTime: 12.5, duration: 640, rate: 1, volume: 1, programmeClock: false })
   })
 
   it("is idle before it takes the file", () => {
@@ -287,5 +305,32 @@ describe("selectTransportForFile — the virtual arm", () => {
 
   it("is the queue when nothing else is offered — every ordinary file", () => {
     expect(selectTransportForFile(idleQueue, null, null).source).toBe("queue")
+  })
+})
+
+// AQU-2711 x AQU-2253 (review, Nov 25): split into milestones, a subtitle
+// file's line-by-line clock starts at the milestone's first heard line (10:00
+// here) and runs to its end (11:00). The bar covers that span only, so it
+// starts empty, and a press on it lands inside the milestone.
+describe("a clock that starts later than 0:00: the bar covers its span", () => {
+  const idle = idleQueue
+  it("starts empty at the milestone's start and is full at its end", () => {
+    const at = (sec: number) =>
+      progressSpanFraction(selectTransportForFile(idle, null, virtual({ currentSec: sec, durationSec: 660, startSec: 600 })).progress)
+    expect(at(600)).toBe(0)
+    expect(at(630)).toBeCloseTo(0.5, 6)
+    expect(at(660)).toBe(1)
+  })
+
+  it("a press on the bar seeks inside the milestone", () => {
+    const { progress } = selectTransportForFile(idle, null, virtual({ currentSec: 600, durationSec: 660, startSec: 600 }))
+    expect(progressSpanSec(progress, 0)).toBe(600)
+    expect(progressSpanSec(progress, 0.5)).toBe(630)
+  })
+
+  it("no start: the whole file, as before", () => {
+    const { progress } = selectTransportForFile(idle, null, virtual({ currentSec: 160, durationSec: 640 }))
+    expect(progressSpanFraction(progress)).toBeCloseTo(0.25, 6)
+    expect(progressSpanSec(progress, 0.5)).toBe(320)
   })
 })

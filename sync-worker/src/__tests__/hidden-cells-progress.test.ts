@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { makeTestDb } from './helpers/pg-test-db'
+import { progressRowsForLane } from './helpers/progress-rows'
 import {
   fileProgressRecomputeStmt,
   fullProgressRecomputeStmts,
@@ -73,9 +74,14 @@ interface ProgressRow {
   filled_count: number
 }
 
-async function fileRow(db: Awaited<ReturnType<typeof fixture>>): Promise<ProgressRow | undefined> {
-  const all = await db.rows<ProgressRow>('file_section_progress')
-  return all.find((row) => row.scope === 'file')
+/**
+ * The DEFAULT LANE's file row. AQU-1599 gave the source lane a row of its own,
+ * so the whole table holds two rows per key and `find(scope === 'file')` would
+ * pick whichever one the engine listed first.
+ */
+async function fileRow(t: Awaited<ReturnType<typeof fixture>>): Promise<ProgressRow | undefined> {
+  const lane = await progressRowsForLane<ProgressRow>(t.pg, PROJECT, 'target', { tag: '' })
+  return lane.find((row) => row.scope === 'file')
 }
 
 describe('AQU-1424 — hidden cells leave the progress projection', () => {
@@ -93,7 +99,7 @@ describe('AQU-1424 — hidden cells leave the progress projection', () => {
   it('makes the section and book rows agree with the file figure', async () => {
     const hidden = await fixture(tenCells({ hideC10: true }))
     await hidden.db.batch(fullProgressRecomputeStmts(hidden.db, PROJECT, FILE, 100))
-    const all = await hidden.rows<ProgressRow>('file_section_progress')
+    const all = await progressRowsForLane<ProgressRow>(hidden.pg, PROJECT, 'target', { tag: '' })
     expect(all.find((r) => r.scope === 'section' && r.section_key === 'GEN 1'))
       .toMatchObject({ total_count: 9, filled_count: 9 })
     expect(all.find((r) => r.scope === 'book'))
@@ -109,7 +115,7 @@ describe('AQU-1424 — hidden cells leave the progress projection', () => {
       source('c2', 'GEN 2:1'), target('c2', 'dos'),
     ])
     await t.db.batch(fullProgressRecomputeStmts(t.db, PROJECT, FILE, 100))
-    expect((await t.rows<ProgressRow>('file_section_progress'))
+    expect((await progressRowsForLane<ProgressRow>(t.pg, PROJECT, 'target', { tag: '' }))
       .some((r) => r.section_key === 'GEN 2')).toBe(true)
 
     await t.pg.query(
@@ -118,7 +124,7 @@ describe('AQU-1424 — hidden cells leave the progress projection', () => {
       [PROJECT, FILE],
     )
     await t.db.batch(fullProgressRecomputeStmts(t.db, PROJECT, FILE, 101))
-    expect((await t.rows<ProgressRow>('file_section_progress'))
+    expect((await progressRowsForLane<ProgressRow>(t.pg, PROJECT, 'target', { tag: '' }))
       .some((r) => r.section_key === 'GEN 2')).toBe(false)
     expect(await fileRow(t)).toMatchObject({ total_count: 1, filled_count: 1 })
   })
@@ -216,8 +222,8 @@ describe('AQU-1424 — hidden cells are not searchable', () => {
     const project = makeVerifiedProjectId(claims)
     // Both sides: the flag lives on the source row, so a target-side match has
     // to be filtered by looking at the source row rather than at itself.
-    expect(await queryScopedSearch(t.db, project, 'quokka', {})).toEqual([])
-    expect(await queryScopedExact(t.db, project, 'quokka', {})).toEqual([])
+    expect(await queryScopedSearch(t.db, project, 'quokka', { laneIds: null })).toEqual([])
+    expect(await queryScopedExact(t.db, project, 'quokka', { laneIds: null })).toEqual([])
     // ...and Find & Replace, whose candidates are exactly these results, then has
     // nothing to rewrite in text the reviewer cannot see.
   })
@@ -232,7 +238,7 @@ describe('AQU-1424 — hidden cells are not searchable', () => {
       `UPDATE cells SET hidden_at = NULL WHERE project_id = $1 AND cell_id = 'c2' AND side = 'source'`,
       [PROJECT],
     )
-    const hits = await queryScopedSearch(t.db, makeVerifiedProjectId(claims), 'quokka', {})
+    const hits = await queryScopedSearch(t.db, makeVerifiedProjectId(claims), 'quokka', { laneIds: null })
     expect(hits.map((h) => `${h.cellId}:${h.side}`).sort()).toEqual(['c2:source', 'c2:target'])
   })
 
@@ -241,7 +247,7 @@ describe('AQU-1424 — hidden cells are not searchable', () => {
       source('c1', 'GEN 1:1'), target('c1', 'a visible rendering'),
       { ...source('c2', 'GEN 1:2'), value: 'quokka' },
     ])
-    const hits = await queryScopedSearch(t.db, makeVerifiedProjectId(claims), 'quokka', {})
+    const hits = await queryScopedSearch(t.db, makeVerifiedProjectId(claims), 'quokka', { laneIds: null })
     expect(hits.map((h) => h.cellId)).toEqual(['c2'])
   })
 })

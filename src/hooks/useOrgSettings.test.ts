@@ -218,7 +218,7 @@ describe("useOrgSettings — write floor matches server (AQU-255 follow-up)", ()
     const lead = renderHook(() => useOrgSettings(1, 500))
     await waitFor(() => expect(lead.result.current.hasFetched).toBe(true))
     expect(lead.result.current.canEdit).toBe(false)
-    // Project leads can still *request* promotion (server floor is 500 there).
+    // Project Leads can still *request* promotion (server floor is 500 there).
     expect(lead.result.current.canRequestPromotion).toBe(true)
 
     const maintainer = renderHook(() => useOrgSettings(1, 600))
@@ -326,6 +326,143 @@ describe("useOrgSettings — rollback on rejected writes (AQU-255 follow-up)", (
 
     expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
     expect(result.current.version).toBe(4)
+  })
+
+  // A change must go from "what I chose" straight to "what the server holds",
+  // never back through the old value on the way.
+  it("shows a change before the server has said anything", async () => {
+    mockFetchResponse = serverTruth()
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+
+    // The pre-write read never answers: the value must not wait for it.
+    vi.mocked(restClient.fetchOrgSettings).mockImplementationOnce(() => new Promise(() => {}))
+    act(() => {
+      void result.current.patch({ rules: [rule("r1"), rule("r2")] })
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
+  })
+
+  it("keeps a change when a read from before the write lands during it", async () => {
+    mockFetchResponse = serverTruth()
+    let answer!: (result: OrgPatchResult) => void
+    vi.mocked(restClient.patchOrgSettings).mockImplementationOnce(
+      () => new Promise<OrgPatchResult>((resolve) => { answer = resolve }),
+    )
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+
+    let outcome!: Promise<unknown>
+    act(() => {
+      outcome = result.current.patch({ rules: [rule("r1"), rule("r2")] })
+    })
+    await waitFor(() => expect(restClient.patchOrgSettings).toHaveBeenCalled())
+    // A re-read (a return to the tab) answers with the row as it was.
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
+
+    const saved: OrgSettingsResponse = { ...serverTruth(), settings: { rules: [rule("r1"), rule("r2")] }, version: 4 }
+    await act(async () => {
+      answer({ kind: "ok", value: saved })
+      await outcome
+    })
+    expect(result.current.version).toBe(4)
+
+    // And one that lands after it, still holding the old row, is dropped.
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
+    expect(result.current.version).toBe(4)
+  })
+
+  it("keeps the settings it holds when a re-read fails", async () => {
+    mockFetchResponse = serverTruth()
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1"]))
+
+    mockFetchResponse = null
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1"])
+  })
+
+  it("a save whose reply lacks the override counts keeps the last known counts (AQU-1771)", async () => {
+    // The reset prompt reads these before each change; losing them after one
+    // save meant it never came back.
+    mockFetchResponse = { ...serverTruth(), validationCountOverrides: 1, countStructuralOverrides: 2 }
+    vi.mocked(restClient.patchOrgSettings).mockResolvedValueOnce({
+      kind: "ok",
+      value: { orgId: 1, settings: { validationCount: 2 }, version: 4, updatedAt: null, updatedBy: 9 },
+    })
+
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.validationCountOverrides).toBe(1))
+
+    await act(async () => {
+      await result.current.patch({ validationCount: 2 })
+    })
+
+    expect(result.current.version).toBe(4)
+    expect(result.current.validationCountOverrides).toBe(1)
+    expect(result.current.countStructuralOverrides).toBe(2)
+  })
+
+  it("keeps the media defaults' override counts across a save too (AQU-1768)", async () => {
+    mockFetchResponse = { ...serverTruth(), mediaDefaultOverrides: { timingLocked: 2 } }
+    vi.mocked(restClient.patchOrgSettings).mockResolvedValueOnce({
+      kind: "ok",
+      value: { orgId: 1, settings: { timingLocked: false }, version: 4, updatedAt: null, updatedBy: 9 },
+    })
+
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.mediaDefaultOverrides.timingLocked).toBe(2))
+    await act(async () => {
+      await result.current.patch({ timingLocked: false })
+    })
+    expect(result.current.mediaDefaultOverrides.timingLocked).toBe(2)
+  })
+
+  it("a reply that carries the counts replaces them, so a reset to 0 sticks", async () => {
+    mockFetchResponse = { ...serverTruth(), validationCountOverrides: 1 }
+    vi.mocked(restClient.patchOrgSettings).mockResolvedValueOnce({
+      kind: "ok",
+      value: { orgId: 1, settings: {}, version: 4, updatedAt: null, updatedBy: 9, validationCountOverrides: 0 },
+    })
+
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.validationCountOverrides).toBe(1))
+    await act(async () => {
+      await result.current.patch({ validationCount: 3 })
+    })
+    expect(result.current.validationCountOverrides).toBe(0)
+  })
+
+  it("names the projects behind each count, and a save whose reply lacks them keeps them (AQU-1938)", async () => {
+    const genesis = { total: 1, projects: [{ id: "p1", name: "Genesis" }] }
+    mockFetchResponse = {
+      ...serverTruth(),
+      validationCountOverrides: 1,
+      overrideProjects: { validationCount: genesis },
+    }
+    vi.mocked(restClient.patchOrgSettings).mockResolvedValueOnce({
+      kind: "ok",
+      value: { orgId: 1, settings: { validationCount: 2 }, version: 4, updatedAt: null, updatedBy: 9 },
+    })
+
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.overrideProjects.validationCount).toEqual(genesis))
+    // Not sent: the line keeps its bare count.
+    expect(result.current.overrideProjects.validationCountAudio).toBeNull()
+
+    await act(async () => {
+      await result.current.patch({ validationCount: 2 })
+    })
+    expect(result.current.version).toBe(4)
+    expect(result.current.overrideProjects.validationCount).toEqual(genesis)
   })
 })
 
@@ -490,10 +627,9 @@ describe("useOrgSettings — assignmentMinRole (AQU-1037)", () => {
   })
 })
 
-// AQU-1086: languageEditMinRole — the second write-gating permission-policy
-// key. Unlike the termbase floor its default is MAINTAINER (600), i.e. the
-// behaviour before the setting existed; an org opts IN by lowering it.
-describe("useOrgSettings — languageEditMinRole (AQU-1086)", () => {
+// AQU-1086 / AQU-984: languageEditMinRole. Absence is "never set" and resolves
+// to PROJECT_LEAD (500). A stored number, including an explicit 600, is kept.
+describe("useOrgSettings — languageEditMinRole (AQU-1086 / AQU-984)", () => {
   function makeLanguageResponse(languageEditMinRole?: number): OrgSettingsResponse {
     return {
       orgId: 1,
@@ -504,14 +640,21 @@ describe("useOrgSettings — languageEditMinRole (AQU-1086)", () => {
     }
   }
 
-  it("defaults to maintainer (600) when the org has not set it", async () => {
+  it("defaults to project lead (500) when the org has not set it", async () => {
     mockFetchResponse = makeLanguageResponse()
+    const { result } = renderHook(() => useOrgSettings(1, 700))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    expect(result.current.languageEditMinRole).toBe(500)
+  })
+
+  it("keeps an explicit maintainer floor (600)", async () => {
+    mockFetchResponse = makeLanguageResponse(600)
     const { result } = renderHook(() => useOrgSettings(1, 700))
     await waitFor(() => expect(result.current.hasFetched).toBe(true))
     expect(result.current.languageEditMinRole).toBe(600)
   })
 
-  it("reads an explicitly lowered floor (project lead 500)", async () => {
+  it("reads an explicitly stored project-lead floor (500)", async () => {
     mockFetchResponse = makeLanguageResponse(500)
     const { result } = renderHook(() => useOrgSettings(1, 700))
     await waitFor(() => expect(result.current.hasFetched).toBe(true))
@@ -522,7 +665,7 @@ describe("useOrgSettings — languageEditMinRole (AQU-1086)", () => {
     mockFetchResponse = makeLanguageResponse(9999)
     const { result } = renderHook(() => useOrgSettings(1, 700))
     await waitFor(() => expect(result.current.hasFetched).toBe(true))
-    expect(result.current.languageEditMinRole).toBe(600)
+    expect(result.current.languageEditMinRole).toBe(500)
   })
 })
 
@@ -733,9 +876,10 @@ describe("useOrgSettings — cross-instance sync of confirmed writes", () => {
     // The sibling now evaluates against the promoted rule …
     expect(sibling.result.current.orgRules.map((r) => r.id)).toEqual(["r1", "promoted"])
     expect(sibling.result.current.version).toBe(4)
-    // … without any network of its own: two initial loads + patch()'s own
+    // … without any network of its own: one initial load (the two instances
+    // mount in the same turn and share it, AQU-2655) + patch()'s own
     // pre-write re-read of truth, nothing else.
-    expect(vi.mocked(restClient.fetchOrgSettings)).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(restClient.fetchOrgSettings)).toHaveBeenCalledTimes(2)
     // … and at the cost of exactly one extra render (setServer; hasFetched was
     // already true so that setter bails out).
     expect(renders()).toBe(rendersBefore + 1)
@@ -826,5 +970,81 @@ describe("orgRules identity (AQU-1104)", () => {
     expect(result.current.orgRules).toBe(afterFetch)
     expect(afterFetch).toBe(beforeFetch)
     expect(afterFetch).toEqual([])
+  })
+})
+
+// A setting changed in another tab used to reach an open editor only on reload.
+describe("useOrgSettings — re-reads when the tab comes back", () => {
+  it("fetches again on return, but not more than once per 10 seconds", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000)
+    mockFetchResponse = makeResponse()
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    const fetches = () => vi.mocked(restClient.fetchOrgSettings).mock.calls.length
+    const first = fetches()
+
+    // Straight back: too soon to ask again.
+    now.mockReturnValue(1_005_000)
+    act(() => { window.dispatchEvent(new Event("focus")) })
+    expect(fetches()).toBe(first)
+
+    // Later, another tab saved; returning picks up the new version.
+    mockFetchResponse = { ...makeResponse(), version: 2, settings: { countStructuralCells: false } }
+    now.mockReturnValue(1_020_000)
+    act(() => { window.dispatchEvent(new Event("focus")) })
+    await waitFor(() => expect(result.current.version).toBe(2))
+    expect(result.current.countStructuralCells).toBe(false)
+    expect(fetches()).toBe(first + 1)
+    now.mockRestore()
+  })
+
+  // AQU-2654: a return that finds the row unchanged is not a change.
+  it("keeps what it holds when the row read on return says the same thing", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(2_000_000)
+    // A new, equal object per read, as the network gives.
+    vi.mocked(restClient.fetchOrgSettings).mockImplementation(async () => makeResponse())
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return useOrgSettings(1, 600)
+    })
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    const fetches = () => vi.mocked(restClient.fetchOrgSettings).mock.calls.length
+    const first = fetches()
+    const settingsBefore = result.current.settings
+    const rendersBefore = renders
+
+    now.mockReturnValue(2_020_000)
+    act(() => { window.dispatchEvent(new Event("focus")) })
+    await waitFor(() => expect(fetches()).toBe(first + 1))
+    await act(async () => { await Promise.resolve() })
+
+    expect(result.current.settings).toBe(settingsBefore)
+    expect(renders).toBe(rendersBefore)
+    now.mockRestore()
+  })
+})
+
+// AQU-2655: every org route mounts this hook twice for one org (the sidebar
+// and the page), and each instance used to GET the row on its own.
+describe("useOrgSettings — one read per mount, not one per instance", () => {
+  it("two instances mounted together share one GET and both get the row", async () => {
+    mockFetchResponse = makeResponse(700)
+    vi.mocked(restClient.fetchOrgSettings).mockImplementation(async () => mockFetchResponse)
+    const { result } = renderHook(() => [useOrgSettings(1, 600), useOrgSettings(1, 600)] as const)
+    await waitFor(() => expect(result.current[0].hasFetched && result.current[1].hasFetched).toBe(true))
+    expect(restClient.fetchOrgSettings).toHaveBeenCalledTimes(1)
+    expect(result.current[0].exportMinRole).toBe(700)
+    expect(result.current[1].exportMinRole).toBe(700)
+  })
+
+  it("a re-read after a reset gets its own GET, so it sees what the reset cleared", async () => {
+    mockFetchResponse = makeResponse()
+    const { result } = renderHook(() => useOrgSettings(1, 700))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    vi.mocked(restClient.fetchOrgSettings).mockClear()
+    await act(async () => { await result.current.refresh() })
+    await act(async () => { await result.current.refresh() })
+    expect(restClient.fetchOrgSettings).toHaveBeenCalledTimes(2)
   })
 })

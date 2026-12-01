@@ -17,8 +17,8 @@ function summary(fileId: string, hasOriginalSource: boolean): FileSummary {
     projectId: "p1",
     name: fileId,
     fileType: "codex",
-    sourceLanguage: "en",
-    targetLanguage: "fr",
+    declaredSourceLanguage: "en",
+    declaredTargetLanguage: "fr",
     cellCount: 10,
     approvedCount: 0,
     filledCount: 0,
@@ -105,5 +105,18 @@ describe("useOriginalSourceFlags (AQU-350)", () => {
     const second = renderHook(() => useOriginalSourceFlags("p1", files, getToken))
     await waitFor(() => expect(second.result.current.has("GEN")).toBe(true))
     expect(listFiles).toHaveBeenCalledTimes(2)
+  })
+
+  it("reads originals when a restored session replaces an unavailable token", async () => {
+    const unavailable = vi.fn(async () => null)
+    const { result, rerender } = renderHook(
+      ({ token }: { token: () => Promise<string | null> }) => useOriginalSourceFlags("p1", files, token),
+      { initialProps: { token: unavailable as () => Promise<string | null> } },
+    )
+    await waitFor(() => expect(unavailable).toHaveBeenCalled())
+    expect(listFiles).not.toHaveBeenCalled()
+    rerender({ token: getToken })
+    await waitFor(() => expect(result.current.has("GEN")).toBe(true))
+    expect(result.current.has("EXO")).toBe(false)
   })
 })

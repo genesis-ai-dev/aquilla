@@ -8,6 +8,7 @@ import {
   parseIdml,
   partitionIdmlUnitAtLineBreaks,
   projectIdmlUnitToLocator,
+  releaseOversizedNoBreakInPackage,
   sliceIdmlUnit,
   validateExport,
 } from "./engine.js"
@@ -106,7 +107,7 @@ describe("IDML structural parser", () => {
     })
   })
 
-  it("discovers designmap stories first and appends remaining stories deterministically", async () => {
+  it("places a spread's story before stories named only in the designmap inventory", async () => {
     const parsed = await parseIdml(await makeIdml())
     expect(parsed.units.map((unit) => unit.locator.memberPath)).toEqual([
       "Stories/Story_u1.xml",
@@ -115,6 +116,41 @@ describe("IDML structural parser", () => {
       "Stories/Story_u3.xml",
       "Stories/Story_u9.xml",
       "Resources/TextVariables.xml",
+    ])
+  })
+
+  it("reads each spread from top to bottom, and earlier spreads before later ones", async () => {
+    const story = (storyId: string) =>
+      `<?xml version="1.0"?><idPkg:Story xmlns:idPkg="urn:test"><Story Self="${storyId}"><ParagraphStyleRange Self="p-${storyId}"><CharacterStyleRange><Content>${storyId}</Content></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>`
+    const frame = (storyId: string, x: number, y: number) =>
+      `<TextFrame ParentStory="${storyId}" ItemTransform="1 0 0 1 ${x} ${y}"/>`
+    const page = (name: string) =>
+      `<Page Name="${name}" GeometricBounds="0 0 800 600" ItemTransform="1 0 0 1 0 0"/>`
+    const parsed = await parseIdml(await makeIdml({
+      "designmap.xml":
+        `<?xml version="1.0"?><idPkg:DesignMap xmlns:idPkg="urn:test">`
+        + `<idPkg:Spread src="Spreads/Spread_page1.xml"/>`
+        + `<idPkg:Spread src="Spreads/Spread_page2.xml"/>`
+        + `<idPkg:Story src="Stories/Story_next.xml"/>`
+        + `<idPkg:Story src="Stories/Story_footer.xml"/>`
+        + `<idPkg:Story src="Stories/Story_body.xml"/>`
+        + `</idPkg:DesignMap>`,
+      "Spreads/Spread_page1.xml":
+        `<?xml version="1.0"?><idPkg:Spread xmlns:idPkg="urn:test"><Spread>${page("1")}${frame("footer", 40, 700)}${frame("body", 40, 80)}</Spread></idPkg:Spread>`,
+      "Spreads/Spread_page2.xml":
+        `<?xml version="1.0"?><idPkg:Spread xmlns:idPkg="urn:test"><Spread>${page("2")}${frame("next", 40, 80)}</Spread></idPkg:Spread>`,
+      "Stories/Story_u1.xml": null,
+      "Stories/Story_u3.xml": null,
+      "Stories/Story_u9.xml": null,
+      "Stories/Story_body.xml": story("body"),
+      "Stories/Story_footer.xml": story("footer"),
+      "Stories/Story_next.xml": story("next"),
+    }))
+
+    expect(parsed.units.map((unit) => unit.locator.elementId).filter((id) => id !== "TextVariable/Custom")).toEqual([
+      "p-body",
+      "p-footer",
+      "p-next",
     ])
   })
 
@@ -473,6 +509,47 @@ describe("strict surgical IDML export", () => {
       rejected: 0,
       changedMemberPaths: ["Stories/Story_u1.xml"],
     })
+  })
+
+
+  it("keeps the divine-name character style around translated text and rejects flattening it", async () => {
+    // AQU-1959: the divine name (YHWH) is marked by the source's `\nd`
+    // character style, which the Biblica IDML exports as a `cv:nd`
+    // CharacterStyleRange. A translator types inside that run; the run — and
+    // so its small caps — must survive the commit and the export.
+    const divineNameStory = `<?xml version="1.0" encoding="UTF-8"?>
+<idPkg:Story xmlns:idPkg="urn:adobe:ns:indesign/idml/1.0/packaging"><Story Self="u1"><ParagraphStyleRange Self="pnd" AppliedParagraphStyle="ParagraphStyle/text%3ap"><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>When the </Content></CharacterStyleRange><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/cv%3and"><Content>LORD</Content></CharacterStyleRange><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content> God made</Content></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>`
+    const bytes = await makeIdml({ "Stories/Story_u1.xml": divineNameStory })
+    const parsed = await parseIdml(bytes)
+    const unit = unitById(parsed.units, "pnd")
+
+    expect(unit.slots.map((slot) => slot.characterStyleId)).toEqual([
+      "CharacterStyle/$ID/[No character style]",
+      "CharacterStyle/cv%3and",
+      "CharacterStyle/$ID/[No character style]",
+    ])
+
+    const targetHtml = unit.sourceHtml
+      .replace(">When the <", ">Quando o <")
+      .replace(">LORD<", ">SENHOR<")
+      .replace("> God made<", "> Deus fez<")
+    const exported = await exportIdml(bytes, [translationFor(unit, targetHtml)], {
+      strict: true,
+    })
+    const storyXml = await memberText(exported.bytes, "Stories/Story_u1.xml")
+
+    expect(storyXml).toContain(
+      'AppliedCharacterStyle="CharacterStyle/cv%3and"><Content>SENHOR</Content>',
+    )
+    expect(storyXml).not.toContain("LORD")
+    await expect(validateExport(exported.bytes, parsed.manifest)).resolves.toEqual([])
+
+    // Dropping the marked run — what a plain-text editor would do — is not a
+    // valid target: the commit is refused rather than silently unstyled.
+    const flattened = `<p data-idml-version="2"><span data-idml-slot="0" data-idml-character-style="CharacterStyle/$ID/[No character style]" data-idml-protected="slot">Quando o SENHOR Deus fez</span></p>`
+    expect(
+      validateIdmlTranslation(unit.sourceHtml, flattened, unit.metadata).valid,
+    ).toBe(false)
   })
 
   it("encodes user line breaks as Br and additional Content nodes in the original style run", async () => {
@@ -1190,6 +1267,35 @@ describe("sliceIdmlUnit / mergeIdmlSliceTargetHtml", () => {
       ...unit.locator,
       slotIndexes: [7, 8],
     })).toBeUndefined()
+  })
+
+  it("keeps NoBreak through export so validation passes, then releases a run too long for one line", async () => {
+    const sentence =
+      ". Davi era senhor e rei. Mas o senhor e rei aqui não era Davi."
+    const story = `<?xml version="1.0" encoding="UTF-8"?><idPkg:Story xmlns:idPkg="urn:test"><Story Self="u1"><ParagraphStyleRange Self="pnote" AppliedParagraphStyle="ParagraphStyle/intro%3aipi"><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/k_xt" NoBreak="true"><Content>Melchizedek</Content></CharacterStyleRange><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" NoBreak="true"><Content>.</Content></CharacterStyleRange></ParagraphStyleRange><ParagraphStyleRange Self="plock"><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" NoBreak="true"><Content>os d</Content></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>`
+    const bytes = await makeIdml({ "Stories/Story_u1.xml": story })
+    const parsed = await parseIdml(bytes)
+    const unit = unitById(parsed.units, "pnote")
+    const targetHtml = unit.sourceHtml.replace(
+      /(<span data-idml-slot="1"[^>]*>)\.(<\/span>)/,
+      `$1${sentence}$2`,
+    )
+
+    const exported = await exportIdml(bytes, [translationFor(unit, targetHtml)], { strict: true })
+    const exportedStory = await memberText(exported.bytes, "Stories/Story_u1.xml")
+    const diagnostics = await validateExport(exported.bytes, parsed.manifest)
+
+    expect(diagnostics).toEqual([])
+    expect(exportedStory).toContain(`NoBreak="true"><Content>${sentence}</Content>`)
+
+    const repairedStory = await memberText(
+      await releaseOversizedNoBreakInPackage(exported.bytes),
+      "Stories/Story_u1.xml",
+    )
+    expect(repairedStory).toContain(`NoBreak="true"><Content>Melchizedek</Content>`)
+    expect(repairedStory).toContain(`NoBreak="true"><Content>os d</Content>`)
+    expect(repairedStory).toContain(`<Content>${sentence}</Content>`)
+    expect(repairedStory).not.toContain(`NoBreak="true"><Content>${sentence}</Content>`)
   })
 })
 

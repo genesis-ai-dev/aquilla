@@ -10,8 +10,11 @@
 // neighboring edges when snapping is on — preview and commit run through the
 // same seconds-domain transform, so what you see is what lands.
 
-import { useRef, useState } from "react"
-import { X } from "lucide-react"
+import { useRef, useState, type ReactNode } from "react"
+import { Ellipsis, Rows3, X } from "lucide-react"
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { cn } from "@/lib/utils"
 import { TRACK_HOVER_FILL_CLASS } from "@/lib/timeline/track-colors"
 import { secToPx, pxToSec, clampRange, chipRadiusPx } from "@/lib/timeline/scale"
@@ -30,7 +33,11 @@ import { readSelectMods, type SelectMods } from "./selection"
 import { fmtClock, fmtDragTime } from "./format"
 import { DragTimeChip } from "./DragTimeChip"
 import type { CellData } from "@/hooks/useCells"
+import { isHiddenCell } from "@/lib/cells/hidden"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { dragSlopPx } from "@/lib/timeline/drag-slop"
+import { useTimelineOriginPx } from "./timeline-origin"
+import { AppTooltip } from "@/components/ui/tooltip"
 
 const MIN_DUR_SEC = 0.2
 
@@ -109,6 +116,13 @@ export interface TimelineCardProps {
   /** SUB-53: where this card sits, resolved by the lane's layout. Absent falls
    *  back to the pre-SUB-53 computation (the dubbing answer). */
   span?: { start: number; end: number }
+  /** AQU-2204: leave the time range off this card. A file that follows its
+   *  recordings shows no SOURCE times anywhere (Sam, Oct 26), so its source
+   *  rows' cards carry their words and nothing else. */
+  hideTime?: boolean
+  /** AQU-2204: the card's length is a stand-in — the line has no times of its
+   *  own and no recording yet — so it is drawn dashed and shows no time. */
+  standIn?: boolean
   /**
    * AQU-646 round 8: hard walls this card may not cross. Absent = unbounded,
    * which is every lane but the VTT-plus-footage Subtitles track.
@@ -136,6 +150,18 @@ export interface TimelineCardProps {
   /** AQU-646: offered only on a line a person added that is still empty —
    *  the workspace decides, this just draws the control. */
   onRemove?(cellId: string): void
+  /**
+   * AQU-2426: a SOURCE recording clip's own menu — a ⋯ on hover (as on a
+   * take) and the same menu on a right-click: what the clip is, then Split
+   * into lines…. Absent on every other card.
+   *
+   * AQU-2426 (review, Nov 9): `splitDisabledReason` greys Split into lines…
+   * and says why under it: a recording added by web address is streamed, not
+   * stored, so it can't be split here.
+   */
+  recordingMenu?: { details: string; name: string; onSplitIntoLines(): void; splitDisabledReason?: string | null }
+  /** AQU-2426: drawn inside the clip after its name and times ("Not split into lines yet"). */
+  notice?: ReactNode
 }
 
 export function TimelineCard({
@@ -150,10 +176,14 @@ export function TimelineCard({
   snap,
   span,
   bounds,
+  hideTime = false,
+  standIn = false,
   onSelect,
   onRetime,
   onSeek,
   onRemove,
+  recordingMenu,
+  notice,
 }: TimelineCardProps) {
   const t = useT()
   // Round 6: a subtitle card on a media cell shows its INDEPENDENT span.
@@ -221,21 +251,22 @@ export function TimelineCard({
   // the number under the cursor disagreed with the box being drawn.
   const dragged = drag ? proposeSpan(drag.mode, pxToSec(drag.dx, pxPerSec)) : null
 
-  const left = secToPx((dragged?.startSec ?? startSec) - laneStartSec, pxPerSec)
+  const originPx = useTimelineOriginPx()
+  const left = secToPx((dragged?.startSec ?? startSec) - laneStartSec, pxPerSec) - originPx
   const width = Math.max(
     secToPx((dragged?.endSec ?? endSec) - (dragged?.startSec ?? startSec), pxPerSec),
     secToPx(MIN_DUR_SEC, pxPerSec),
   )
 
-  // Round 9b: the corner shrinks with the chip. A constant 8px radius on a 26px
+  // Round 9b: the corner shrinks with the chip. A full corner on a 26px
   // chip is a third of its width, and against a dashed neighbour that reads as
   // two shapes interlocking. See chipRadiusPx.
   //
   // Stage 3 caps it by HEIGHT as well, through the existing `maxPx` parameter:
-  // 8px of corner on an 18px band leaves almost no straight edge and the chip
+  // a full corner on an 18px band leaves almost no straight edge and the chip
   // reads as a lozenge rather than as a stripe of the track. A third of the
-  // height is the cap — unchanged at 46px (min(8, 15) is still 8), 6px at 18.
-  const radiusPx = chipRadiusPx(width, Math.min(8, Math.round(chipH / 3)))
+  // height is the cap — at 46px that is still the app's rounded-lg (6px).
+  const radiusPx = chipRadiusPx(width, Math.min(6, Math.round(chipH / 3)))
 
   // Round 9: what there is room to SAY at this width. Stage 3 asks the same
   // question on the other axis, one gate per piece of furniture, because they
@@ -278,6 +309,8 @@ export function TimelineCard({
     if (e.button !== 0 || e.ctrlKey) return
     e.stopPropagation()
     const startX = e.clientX
+    // AQU-2491 (review, Nov 9): a finger's tap wanders further than a mouse's.
+    const slopPx = dragSlopPx(e.pointerType)
     try {
       ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
     } catch {
@@ -286,13 +319,17 @@ export function TimelineCard({
     setDrag({ mode, dx: 0 })
     movedRef.current = false
     const onMove = (ev: PointerEvent) => {
-      if (Math.abs(ev.clientX - startX) > 3) movedRef.current = true
+      if (Math.abs(ev.clientX - startX) > slopPx) movedRef.current = true
       setDrag((d) => (d ? { ...d, dx: ev.clientX - startX } : d))
     }
     const onUp = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", onMove)
       window.removeEventListener("pointerup", onUp)
       setDrag(null)
+      // AQU-2491 (review, Nov 9): a press that never crossed the drag
+      // threshold is a click, and a click retimes nothing. The release used
+      // to save the pixel or two the hand slipped.
+      if (!movedRef.current) return
       const s = proposeSpan(mode, pxToSec(ev.clientX - startX, pxPerSec))
       if (s.startSec !== startSec || s.endSec !== endSec) {
         onRetime(cell.id, s.startSec, s.endSec)
@@ -330,12 +367,15 @@ export function TimelineCard({
   // The em-dash placeholder reads as content. A line nobody has written yet
   // shows its timecode and nothing else, in either track.
   const label = blank ? "" : labelText || cell.cellLabel || "—"
+  // A hidden line's text card, not the source-audio region it sits on.
+  const hiddenLine = isHiddenCell(cell) && !isDialogue
   const castName =
     cell.metadata && typeof cell.metadata.cast_name === "string"
       ? (cell.metadata.cast_name as string)
       : null
 
-  return (
+  const menuOnClip = Boolean(recordingMenu && isDialogue)
+  const card = (
     <div
       data-testid={`tl-card-${cell.id}`}
       role="button"
@@ -344,6 +384,9 @@ export function TimelineCard({
       // honors this opt-in) — a card's activation is selection, already done.
       data-spacebar-transport=""
       data-multi-selected={multiSelected ? "" : undefined}
+      data-hidden-line={hiddenLine ? "" : undefined}
+      data-stand-in={standIn ? "" : undefined}
+      data-tl-drag={drag ? "" : undefined}
       onClick={(e) => {
         // AQU-928: a modified click BUILDS a selection — it must not also yank
         // playback to this clip, which is what makes multi-select usable.
@@ -367,10 +410,15 @@ export function TimelineCard({
       // this stops the custom one. That is the intended outcome, not an
       // oversight — noted here because "nothing happened" is otherwise a
       // reasonable thing to file a bug about.
-      onContextMenu={(e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      }}
+      // AQU-2426: a source recording clip has a menu of its own; its trigger
+      // owns `onContextMenu` then and stops the event itself, so the track's
+      // menu still never opens over the clip.
+      {...(menuOnClip ? {} : {
+        onContextMenu: (e: React.MouseEvent) => {
+          e.preventDefault()
+          e.stopPropagation()
+        },
+      })}
       onPointerDown={(e) => {
         // …and must not start a retime drag either, or ⌘-clicking a subtitle
         // card would nudge its span.
@@ -378,7 +426,9 @@ export function TimelineCard({
         beginDrag("move", e)
       }}
       className={cn(
-        "group absolute flex touch-none select-none flex-col justify-center gap-0.5 border transition-colors",
+        // Hover fill stays. No colour transition: the pointer is already on
+        // the card, so a fade only lags the wash behind it.
+        "group absolute flex touch-none select-none flex-col justify-center gap-0.5 border",
         // The row's live geometry, or 10-46-10 outside a timeline.
         TL_CHIP_BOX_CLASS,
         // The padding comes off before the chip gets narrow enough for it to
@@ -411,6 +461,9 @@ export function TimelineCard({
         // The Source track reserves it for the opposite — audio with no cell —
         // so a blank cell there is an ordinary chip with nothing written on it.
         blank && !isDialogue && "border-dashed bg-transparent",
+        // AQU-2204: a stand-in length is not a real time — dashed, like the
+        // app's other placeholders, so it never reads as a measured span.
+        standIn && "border-dashed",
         selected && "z-10 ring-2 ring-sky-500 ring-offset-1 ring-offset-background",
         // AQU-928: no ring-offset — the lighter, flush ring reads as "also in
         // the selection" next to the primary's offset one.
@@ -429,6 +482,10 @@ export function TimelineCard({
         // .24 → .12 on source audio, which is where it was obvious enough to
         // report (2026-08-27).
         !selected && !multiSelected && !drag && (isDialogue ? TRACK_HOVER_FILL_CLASS : "hover:bg-muted/30"),
+        // Sam's decision: a hidden line is drawn where it sits, faded the way
+        // the table fades a revealed hidden row. Its source-audio card is not:
+        // the recording under it still plays.
+        hiddenLine && "opacity-60",
       )}
       style={{ left: `${left}px`, width: `${width}px`, borderRadius: `${radiusPx}px` }}
     >
@@ -452,26 +509,48 @@ export function TimelineCard({
         // Same manners as the slot buttons: nothing at rest, faint on the
         // chip's hover. It must not reach the card's own click, which would
         // select and seek on the way out.
+        <AppTooltip content={t("editor.timeline.removeThisLine")}>
+          <button
+            type="button"
+            aria-label={t("editor.timeline.removeThisLine")}
+            data-testid={`tl-card-${cell.id}-remove`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              onRemove(cell.id)
+            }}
+            className="absolute right-1 top-1 z-20 flex h-4 w-4 items-center justify-center rounded-lg text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover:opacity-70 focus-visible:opacity-100"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </AppTooltip>
+      )}
+      {menuOnClip && (
+        // As on a take: nothing at rest, shown on the clip's hover; it opens
+        // the same menu a right-click does.
         <button
           type="button"
-          title={t("editor.timeline.removeThisLine")}
-          aria-label={t("editor.timeline.removeThisLine")}
-          data-testid={`tl-card-${cell.id}-remove`}
+          aria-label={t("editor.splitLines.clipMenuLabel")}
+          aria-haspopup="menu"
+          data-testid={`tl-card-${cell.id}-more`}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
-            onRemove(cell.id)
+            const r = e.currentTarget.getBoundingClientRect()
+            e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+              bubbles: true, cancelable: true, button: 2, clientX: r.left + r.width / 2, clientY: r.bottom,
+            }))
           }}
-          className="absolute right-1 top-1 z-20 flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-foreground group-hover:opacity-70 focus-visible:opacity-100"
+          className="absolute right-1 top-1 z-20 flex h-4 w-4 items-center justify-center rounded text-foreground/80 opacity-0 transition-opacity hover:bg-background group-hover:opacity-90 focus-visible:opacity-100"
         >
-          <X className="h-3 w-3" />
+          <Ellipsis className="h-3 w-3" />
         </button>
       )}
       {showsGrips && (
         <span
           aria-hidden
           onPointerDown={(e) => beginDrag("resize-l", e)}
-          className="absolute inset-y-0 flex w-2 cursor-ew-resize items-center justify-center opacity-0 transition-opacity group-hover:opacity-100"
+          className="absolute inset-y-0 flex w-2 cursor-ew-resize items-center justify-center opacity-0 group-hover:opacity-100"
           // Starts where the accent bar ENDS. At left-0 its line landed flush
           // against the stripe, and the two read as one thick left edge — which
           // is what made the handle look mis-set to the left next to a right
@@ -481,7 +560,10 @@ export function TimelineCard({
           <span className="h-4 w-0.5 rounded bg-foreground/30" />
         </span>
       )}
-      {showsLabel && <div className="truncate pl-1 text-[11px] leading-tight">{label}</div>}
+      {/* `dir="auto"` (AQU-2340): the timeline is pinned left to right, and
+          the line's words are not. An Arabic line reads right to left on its
+          chip, an English one left to right, whatever the interface language. */}
+      {showsLabel && <div dir="auto" className="truncate pl-1 text-[11px] leading-tight">{label}</div>}
       {showsMeta && (
       // min-w-0 + truncate: the clock now shrinks to an ellipsis like the label
       // above it instead of wrapping onto extra lines and being sliced
@@ -496,7 +578,10 @@ export function TimelineCard({
             the header above the dialogue table, which describes ONE selected
             line at a fixed height, and the recording modal, where "on camera"
             is the fact that changes how a take is performed. */}
-        {castName && <span className="font-medium text-foreground/80">{castName}</span>}
+        {castName && <span dir="auto" className="font-medium text-foreground/80">{castName}</span>}
+        {/* AQU-2204: no time on a card whose times aren't shown (a source row
+            while the file follows its recordings) or aren't real (a stand-in). */}
+        {(drag || (!hideTime && !standIn)) && (
         <span className="truncate font-mono tabular-nums">
           {/* SUB-11: while dragging, show the live preview bounds (ms) rather
               than the stale committed props. */}
@@ -504,17 +589,45 @@ export function TimelineCard({
             ? `${fmtDragTime(previewStart)}–${fmtDragTime(previewEnd)}`
             : `${fmtClock(startSec, true)}–${fmtClock(endSec, true)}`}
         </span>
+        )}
+        {notice}
       </div>
       )}
       {showsGrips && (
         <span
           aria-hidden
           onPointerDown={(e) => beginDrag("resize-r", e)}
-          className="absolute inset-y-0 right-0 flex w-2 cursor-ew-resize items-center justify-center opacity-0 transition-opacity group-hover:opacity-100"
+          className="absolute inset-y-0 right-0 flex w-2 cursor-ew-resize items-center justify-center opacity-0 group-hover:opacity-100"
         >
           <span className="h-4 w-0.5 rounded bg-foreground/30" />
         </span>
       )}
     </div>
+  )
+  if (!menuOnClip || !recordingMenu) return card
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={card} />
+      <ContextMenuContent className="w-56" data-testid={`tl-card-${cell.id}-menu`}>
+        <div className="flex flex-col gap-0.5 px-2 py-1.5 text-xs text-muted-foreground">
+          <span>{recordingMenu.details}</span>
+          <span className="truncate">{recordingMenu.name}</span>
+        </div>
+        <ContextMenuSeparator />
+        <ContextMenuItem data-testid={`tl-card-${cell.id}-split-lines`}
+          disabled={Boolean(recordingMenu.splitDisabledReason)}
+          onClick={() => { if (!recordingMenu.splitDisabledReason) recordingMenu.onSplitIntoLines() }}>
+          <Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />
+          <span className="flex min-w-0 flex-col">
+            <span>{t("editor.splitLines.menuItem")}</span>
+            {recordingMenu.splitDisabledReason ? (
+              <span data-testid={`tl-card-${cell.id}-split-lines-reason`} className="text-xs text-muted-foreground">
+                {recordingMenu.splitDisabledReason}
+              </span>
+            ) : null}
+          </span>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }

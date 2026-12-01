@@ -1,6 +1,30 @@
 import { useMemo } from "react";
 import type { ProjectRecord, ProjectPermissions } from "@/lib/parsers/types";
 import { ROLE } from "@/lib/frontier/roles";
+import { t } from "@/lib/i18n/standalone";
+import {
+  meetsSourceTextFloor,
+  sourceTextAuthorityLevel,
+  sourceTextFloorLevel,
+} from "../../db/shared/source-text-floor";
+
+/**
+ * Clearance compared with the source-text floor: the project role, or a
+ * higher grant on any language lane. Null when this is not a cloud project.
+ * Until a sync token arrives, only the project role is known.
+ */
+export function sourceTextAuthority(project: ProjectRecord | null | undefined): number | null {
+  const projectRole = project?.syncRole?.level
+  if (projectRole == null || !Number.isFinite(projectRole)) return null
+  return sourceTextAuthorityLevel({ projectRole, laneLevels: project?.laneGrantLevels })
+}
+
+/** True when this person meets the source-text floor. Live links and a DCS pin are separate. */
+export function mayEditSourceText(project: ProjectRecord | null | undefined): boolean {
+  const authority = sourceTextAuthority(project)
+  if (authority == null) return false
+  return meetsSourceTextFloor(authority, sourceTextFloorLevel(project?.sourceTextFloor))
+}
 
 export const defaultLocalPermissions: ProjectPermissions = {
   source: "local",
@@ -65,6 +89,11 @@ export interface EditorCapabilities {
 export const DCS_SOURCE_LOCK_REASON =
   "Source is synced from Door43 — a maintainer can detach it in Project Settings."
 
+/** Banner copy for a member whose lane has been archived (AQU-1463). */
+export function archivedLaneReadOnlyLabel(laneLabel: string): string {
+  return `${laneLabel} is archived — read-only. You can still read, search, export and comment.`
+}
+
 export interface EditorCapabilityOpts {
   /**
    * True while the project's settings carry a `dcsUpstream` cursor (Door43-
@@ -77,6 +106,18 @@ export interface EditorCapabilityOpts {
    * delays the affordance for cloud project_lead+ users by one settings GET.
    */
   hasDcsUpstream?: boolean
+  /**
+   * AQU-1463: the label of the archived lane the editor is pointed at, or null
+   * when the active lane is open for business.
+   *
+   * An archived lane is frozen for EVERY role — AQU-1462 has the sync-worker
+   * refuse a write that names one, Maintainer included — so this overrides the
+   * role ladder below rather than being folded into it: a project lead sitting
+   * in an archived lane is as read-only as a viewer. It covers the target side
+   * only. Source editing, comments, reading, search and export are not lane
+   * writes and stay exactly as the caller's role leaves them.
+   */
+  archivedLaneLabel?: string | null
 }
 
 export function resolveEditorCapabilities(
@@ -85,14 +126,29 @@ export function resolveEditorCapabilities(
 ): EditorCapabilities {
   const level = project?.syncRole?.level ?? null
   const hasDcsUpstream = opts?.hasDcsUpstream === true
-  // Source editing: cloud project_lead+ (500), never on a live-linked
-  // downstream, never while pinned to a DCS upstream (see EditorCapabilityOpts).
+  const archivedLaneLabel = opts?.archivedLaneLabel ?? null
+  // AQU-2647: the project's source-text floor (default Maintainer). A lane
+  // grant counts. Never on a live-linked downstream, never while pinned to a
+  // DCS upstream (see EditorCapabilityOpts).
   const canEditSource =
-    level !== null &&
-    level >= ROLE.PROJECT_LEAD &&
+    mayEditSourceText(project) &&
     project?.sourceLinkMode !== "live" &&
     !hasDcsUpstream
   const sourceReadOnlyReason = hasDcsUpstream ? DCS_SOURCE_LOCK_REASON : null
+
+  // AQU-1463: an archived lane is frozen for every role, so the target-side
+  // answer is no before the role ladder is consulted. `canEditSource` and the
+  // source reason are computed above and ride through untouched — archiving a
+  // target lane says nothing about the source lane.
+  if (archivedLaneLabel !== null) {
+    return {
+      canEdit: false,
+      canValidate: false,
+      canEditSource,
+      sourceReadOnlyReason,
+      readOnlyLabel: archivedLaneReadOnlyLabel(archivedLaneLabel),
+    }
+  }
 
   // Local project (no syncRole): full edit, no badge.
   // Also covers git-imported projects that carry a ProjectPermissions object.
@@ -104,7 +160,7 @@ export function resolveEditorCapabilities(
         canValidate: perms.canEditContent,  // legacy: validation was gated on edit
         canEditSource,  // false for local/git projects (level === null)
         sourceReadOnlyReason,
-        readOnlyLabel: perms.canEditContent ? null : "Read-only (imported from git)",
+        readOnlyLabel: perms.canEditContent ? null : t("common.readOnlyGit"),
       }
     }
     return { canEdit: true, canValidate: true, canEditSource, sourceReadOnlyReason, readOnlyLabel: null }
@@ -155,8 +211,9 @@ export function useEditorCapabilities(
   opts?: EditorCapabilityOpts,
 ): EditorCapabilities {
   const hasDcsUpstream = opts?.hasDcsUpstream
+  const archivedLaneLabel = opts?.archivedLaneLabel ?? null
   return useMemo(
-    () => resolveEditorCapabilities(project, { hasDcsUpstream }),
-    [project, hasDcsUpstream],
+    () => resolveEditorCapabilities(project, { hasDcsUpstream, archivedLaneLabel }),
+    [project, hasDcsUpstream, archivedLaneLabel],
   );
 }

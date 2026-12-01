@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import { type ColumnDef } from "@tanstack/react-table"
 import { FolderOpen } from "lucide-react"
 import { DataTable, DataTableColumnHeader } from "@/components/ui/data-table"
@@ -22,9 +22,11 @@ import { OrgWithAvatar } from "@/components/OrgWithAvatar"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { Badge } from "@/components/ui/badge"
 import { ADMIN_TABLE_PANEL_CLASS } from "@/components/admin/shared"
+import { AdminDirectoryCount, type AdminTableServer } from "@/components/admin/admin-directory-ui"
+import { adminOrgHref } from "@/lib/admin/drilldown-paths"
 import { useT } from "@/lib/i18n/I18nProvider"
 
-type Lens = "all" | "needs-attention" | "active" | "archived"
+export type Lens = "all" | "needs-attention" | "active" | "archived"
 const LENSES: { value: Lens; label: string }[] = [
   { value: "all", label: "All" },
   { value: "needs-attention", label: "Needs attention" },
@@ -38,13 +40,42 @@ const LENSES: { value: Lens; label: string }[] = [
  * (overdue / due-soon / stalled) instead of a bare "Active", turning the old
  * flat table into something an operator can triage from.
  */
-export function AdminProjectsSection({ projects }: { projects: AdminProject[] }) {
+export function AdminProjectsSection({
+  projects,
+  initialLens = "all",
+  hideOrg = false,
+  onSelectOrg,
+  server,
+  fill = false,
+}: {
+  projects: AdminProject[]
+  /** Starting filter, e.g. "needs-attention" when a stat tile opened this tab. */
+  initialLens?: Lens
+  /** Drop the Org column, for a list already scoped to one org. */
+  hideOrg?: boolean
+  /** Makes the Org cell a link to that org's admin page. */
+  onSelectOrg?: (orgId: number) => void
+  /**
+   * When set, the lens, search, and sort are the server's. The rows are shown
+   * as returned — a query is not applied again on this page. Scrolling asks
+   * for the next rows.
+   */
+  server?: AdminTableServer & {
+    lens: Lens
+    onLensChange: (lens: Lens) => void
+  }
+  /** The table fills the page and loads the next rows when its end scrolls into view. */
+  fill?: boolean
+}) {
   const t = useT()
   const navigate = useNavigate()
   const [now] = useState(() => Date.now())
-  const [lens, setLens] = useState<Lens>("all")
+  const [localLens, setLocalLens] = useState<Lens>(initialLens)
+  const lens = server?.lens ?? localLens
+  const setLens = server?.onLensChange ?? setLocalLens
 
   const data = useMemo(() => {
+    if (server) return projects
     switch (lens) {
       case "needs-attention":
         return projects.filter((p) => !p.archived && attentionReasons(p, now).length > 0)
@@ -55,7 +86,7 @@ export function AdminProjectsSection({ projects }: { projects: AdminProject[] })
       default:
         return projects
     }
-  }, [projects, lens, now])
+  }, [projects, lens, now, server])
 
   const columns = useMemo<ColumnDef<AdminProject>[]>(
     () => [
@@ -83,12 +114,28 @@ export function AdminProjectsSection({ projects }: { projects: AdminProject[] })
         accessorFn: (p) => missingLast((p.orgName ?? "").toLowerCase()),
         sortUndefined: SORT_MISSING_LAST,
         header: ({ column }) => <DataTableColumnHeader column={column} title="Org" />,
-        cell: ({ row }) =>
-          row.original.orgName ? (
-            <OrgWithAvatar name={row.original.orgName} size="xs" nameClassName="font-normal" />
-          ) : (
-            "—"
-          ),
+        cell: ({ row }) => {
+          const { orgName, orgId } = row.original
+          if (!orgName) return "—"
+          const chip = <OrgWithAvatar name={orgName} size="xs" nameClassName="font-normal" />
+          if (orgId == null || !onSelectOrg) return chip
+          return (
+            <Link
+              to={adminOrgHref(orgId)}
+              className="inline-flex max-w-full hover:underline"
+              onClick={(e) => {
+                // Row click opens the project; this link opens the org.
+                e.stopPropagation()
+                if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault()
+                  onSelectOrg(orgId)
+                }
+              }}
+            >
+              {chip}
+            </Link>
+          )
+        },
       },
       {
         id: "creator",
@@ -150,7 +197,11 @@ export function AdminProjectsSection({ projects }: { projects: AdminProject[] })
         },
       },
     ],
-    [now, t],
+    [now, t, onSelectOrg],
+  )
+  const visibleColumns = useMemo(
+    () => (hideOrg ? columns.filter((c) => c.id !== "org") : columns),
+    [columns, hideOrg],
   )
 
   const emptyCopy = useMemo(() => {
@@ -178,13 +229,15 @@ export function AdminProjectsSection({ projects }: { projects: AdminProject[] })
     }
   }, [lens])
 
-  const emptyState = (
+  const catalogEmpty =
+    server == null || (!server.loading && server.total === 0 && !server.search.trim())
+  const emptyState = catalogEmpty ? (
     <TableEmptyState
       icon={FolderOpen}
       title={emptyCopy.title}
       description={emptyCopy.description}
     />
-  )
+  ) : undefined
 
   const initialSorting = useMemo(
     () =>
@@ -199,22 +252,37 @@ export function AdminProjectsSection({ projects }: { projects: AdminProject[] })
       // Remount when the lens changes so sort resets to the lens default
       // (status urgency for needs-attention; name A→Z otherwise).
       key={lens}
-      columns={columns}
+      columns={visibleColumns}
       data={data}
       getRowId={(p) => p.id}
       onRowClick={(p) => {
         if (!p.archived) navigate(`/projects/${p.id}`)
       }}
+      rowLink={{ columnId: "name", to: (p) => `/projects/${p.id}` }}
       initialSorting={initialSorting}
       searchPlaceholder="Search projects…"
-      globalFilterFn={(row, _columnId, filterValue) => {
-        const q = String(filterValue).trim().toLowerCase()
-        if (!q) return true
-        const p = row.original
-        return `${p.name} ${p.orgName ?? ""} ${p.creatorUsername ?? ""} ${p.shared ? "shared" : ""}`
-          .toLowerCase()
-          .includes(q)
-      }}
+      searchValue={server?.search}
+      onSearchChange={server?.onSearchChange}
+      searching={server?.searching}
+      loading={server?.loading}
+      loadingMore={server?.loadingMore}
+      hasMore={server?.hasMore}
+      onLoadMore={server?.onLoadMore}
+      loadMoreTestId="admin-projects-load-more"
+      onSortingChange={server?.onSortingChange}
+      fillHeight={fill}
+      globalFilterFn={
+        server
+          ? undefined
+          : (row, _columnId, filterValue) => {
+              const q = String(filterValue).trim().toLowerCase()
+              if (!q) return true
+              const p = row.original
+              return `${p.name} ${p.orgName ?? ""} ${p.creatorUsername ?? ""} ${p.shared ? "shared" : ""}`
+                .toLowerCase()
+                .includes(q)
+            }
+      }
       toolbar={(table) => (
         <>
           <Select
@@ -235,11 +303,15 @@ export function AdminProjectsSection({ projects }: { projects: AdminProject[] })
               </SelectGroup>
             </SelectContent>
           </Select>
-          <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-            {table.getFilteredRowModel().rows.length === data.length
-              ? `${data.length}`
-              : `${table.getFilteredRowModel().rows.length} of ${data.length}`}
-          </span>
+          {server ? (
+            <AdminDirectoryCount total={server.total} />
+          ) : (
+            <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+              {table.getFilteredRowModel().rows.length === data.length
+                ? `${data.length}`
+                : `${table.getFilteredRowModel().rows.length} of ${data.length}`}
+            </span>
+          )}
         </>
       )}
       emptyState={emptyState}

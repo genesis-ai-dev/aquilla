@@ -12,6 +12,7 @@ vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: { username: "tester" }, loading: false }),
 }))
 let projectCellsEnabled = false
+let violationsEnabled = false
 let projectCellsLoading = false
 let projectCellFiles: Array<{ id: string; cells: Array<{
   id: string
@@ -34,6 +35,43 @@ vi.mock("@/hooks/useProjectCells", () => ({
     return { files: projectCellFiles, isLoading: projectCellsLoading, isTruncated: false }
   },
 }))
+let occurrenceCells: Array<{
+  id: string
+  fileId: string
+  original: string
+  translated: string
+  context: string
+  group: string
+  type: string
+  status: string
+  validationStatus: string
+  activeValidators: string[]
+  validationHistory: unknown[]
+  history: unknown[]
+  threads: unknown[]
+}> = []
+let occurrenceLoading = false
+vi.mock("@/hooks/useTerminologyViolations", () => ({
+  useTerminologyViolations: ({ enabled }: { enabled?: boolean }) => {
+    violationsEnabled = Boolean(enabled)
+    return { rows: [], isLoading: false, error: null, scanComplete: true, truncated: false }
+  },
+}))
+vi.mock("@/hooks/useTermOccurrences", () => ({
+  useTermOccurrences: () => ({
+    cells: occurrenceCells,
+    total: occurrenceCells.length,
+    enforced: 0,
+    infringed: 0,
+    scanComplete: true,
+    isLoading: occurrenceLoading,
+    error: null,
+    hasMore: false,
+    loadMore: () => {},
+    revalidate: () => {},
+    applyOptimisticTargetEdit: () => {},
+  }),
+}))
 
 const patchSettings = vi.fn().mockResolvedValue({ kind: "ok" })
 // Writes must become term.* events — never a settings-blob PATCH. The blob is
@@ -49,6 +87,20 @@ vi.mock("@/lib/sync/events-emit", () => ({
   emitTermDelete: (input: unknown) => emitTermDelete(input),
   emitTermApprove: (input: unknown) => emitTermApprove(input),
   emitTermReject: (input: unknown) => emitTermReject(input),
+}))
+// AQU-1693: the "Link to a Bible person, place or group" picker reads the
+// Bible Knowledge Pack directly.
+const loadManifest = vi.fn()
+const loadLayer = vi.fn()
+vi.mock("@/lib/bible-data/pack-client", () => ({
+  loadManifest: () => loadManifest(),
+  loadLayer: (layer: string, book: string) => loadLayer(layer, book),
+}))
+// Whether one of this tab's term writes is still waiting for the server.
+let unsentTermWrites = false
+vi.mock("@/lib/terminology/unsent-term-writes", () => ({
+  hasUnsentTermWrites: () => unsentTermWrites,
+  noteTermWriteQueued: vi.fn(),
 }))
 let mockProject: ProjectRecord
 let mockProjectLoading = false
@@ -80,10 +132,27 @@ vi.mock("@/components/TranslatedEditor", () => ({
   TranslatedEditor: () => <div data-testid="inline-cell-editor" />,
 }))
 
+// AQU-2654: counts how often the editor hands a term row to React, to hold
+// that typing in a dialog over the list does not redraw the list. The real row
+// renders underneath.
+const glossaryRowRendered = vi.hoisted(() => vi.fn())
+vi.mock("@/components/GlossaryRow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/GlossaryRow")>()
+  const { createElement } = await import("react")
+  return {
+    ...actual,
+    GlossaryRow: (props: import("@/components/GlossaryRow").GlossaryRowProps) => {
+      glossaryRowRendered()
+      return createElement(actual.GlossaryRow, props)
+    },
+  }
+})
+
 import { GlossaryEditor } from "./GlossaryEditor"
 import { useProject } from "@/hooks/useProject"
 import { minimalProjectRecord } from "@/lib/sync/cloud-projects"
-import { expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
+import { renderWithTooltips } from "@/test-utils/tooltip"
+import { JESUS, jhn4People } from "@/lib/bible-data/__fixtures__/jhn4"
 
 function concept(p: Partial<Concept>): Concept {
   return {
@@ -99,9 +168,15 @@ function concept(p: Partial<Concept>): Concept {
 beforeEach(() => {
   patchSettings.mockClear()
   for (const m of [emitTermCreate, emitTermUpdate, emitTermDelete, emitTermApprove, emitTermReject]) m.mockClear()
+  loadManifest.mockReset().mockResolvedValue({ ok: true, value: { books: { JHN: { layers: ["people"], bytes: {} } } } })
+  loadLayer.mockReset().mockResolvedValue({ ok: true, value: jhn4People() })
+  unsentTermWrites = false
   projectCellsEnabled = false
+  violationsEnabled = false
   projectCellsLoading = false
   projectCellFiles = []
+  occurrenceCells = []
+  occurrenceLoading = false
   mockProjectLoading = false
   mockProject = {
     id: "p1",
@@ -128,7 +203,7 @@ describe("GlossaryEditor", () => {
 
     const status = screen.getByRole("status", { name: "Loading terminology" })
     expect(status).toHaveAttribute("aria-busy", "true")
-    expect(status.querySelector("[data-slot='spinner']")).not.toBeNull()
+    expect(status.querySelector("[data-slot='loading-cursor']")).not.toBeNull()
     expect(screen.getByTestId("loading-panel-template")).toBeInTheDocument()
     expect(screen.queryByText("grace")).not.toBeInTheDocument()
   })
@@ -174,6 +249,50 @@ describe("GlossaryEditor", () => {
     })
   })
 
+  it("exports TBX for the active lane only", async () => {
+    // A person on the French lane must not download the Spanish renderings.
+    // The button passes the lane-filtered list plus the lane rows, so xml:lang
+    // is that lane's language and the lane id note survives.
+    const workspaceProject = {
+      id: "p1",
+      name: "P",
+      lanes: [
+        { id: "lane-empty", role: "target", language: "English", name: null, langCode: null, legacyTag: "", position: 0, archivedAt: null },
+        { id: "lane-fr", role: "target", language: "French", name: null, langCode: null, legacyTag: "fr", position: 1, archivedAt: null },
+        { id: "lane-es", role: "target", language: "Spanish", name: null, langCode: null, legacyTag: "es", position: 2, archivedAt: null },
+      ],
+      terminology: [
+        concept({
+          renderings: [
+            { rendering: "faveur", status: "preferred", laneId: "lane-fr" },
+            { rendering: "gracia", status: "preferred", laneId: "lane-es" },
+          ],
+        }),
+      ],
+    } as unknown as ProjectRecord
+    const blobs: Blob[] = []
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      blobs.push(blob as Blob)
+      return "blob:tbx"
+    })
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    try {
+      renderEditor({ project: workspaceProject, patchSettings, activeLane: "fr" })
+      fireEvent.click(screen.getByRole("button", { name: "Export TBX" }))
+      expect(blobs).toHaveLength(1)
+      const xml = await blobs[0].text()
+      expect(xml).toContain("faveur")
+      expect(xml).not.toContain("gracia")
+      expect(xml).toContain('xml:lang="French"')
+      expect(xml).toContain('<termNote type="aquillaLaneId">lane-fr</termNote>')
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+      click.mockRestore()
+    }
+  })
+
   it("renders the workspace-owned glossary immediately without a duplicate project resolve", () => {
     mockProjectLoading = true
     const workspaceProject = {
@@ -207,6 +326,36 @@ describe("GlossaryEditor", () => {
       expect.objectContaining({ projectId: "p1", conceptId: "c1", mode: "deprecate", author: "tester" }),
     )
     expect(patchSettings).not.toHaveBeenCalled()
+  })
+
+  // The list is re-read whenever an earlier write is acknowledged, so a read
+  // can arrive that does not hold the change just made. Taking it showed the
+  // change, took it away, and showed it again a few seconds later.
+  it("keeps a change on screen when a list read before it arrives", async () => {
+    const view = renderEditor()
+    const reread = (terminology: Concept[]) => {
+      mockProject = { ...mockProject, terminology }
+      view.rerender(
+        <MemoryRouter initialEntries={["/project/p1/terminology"]}>
+          <GlossaryEditor />
+        </MemoryRouter>,
+      )
+    }
+    unsentTermWrites = true
+    fireEvent.click(screen.getByRole("button", { name: /archive term/i }))
+    await waitFor(() => expect(emitTermReject).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByText("grace")).toBeNull())
+
+    // Read before the archive reached the server: the term is still active in it.
+    reread([concept({})])
+    expect(screen.queryByText("grace")).toBeNull()
+
+    // The write was taken; the list read after it is the one shown from now on.
+    unsentTermWrites = false
+    reread([concept({ status: "deprecated" })])
+    expect(screen.queryByText("grace")).toBeNull()
+    reread([concept({ sourceTerm: "mercy" })])
+    expect(screen.getByText("mercy")).toBeInTheDocument()
   })
 
   it("adding a term via the create dialog emits term.create for an active concept", async () => {
@@ -251,18 +400,20 @@ describe("GlossaryEditor", () => {
     expect(add).toBeEnabled()
   })
 
-  it("defers project cell loading until a cell-backed surface is requested", () => {
+  it("loads violations from the server scan instead of every project cell", () => {
     mockProject.files = [{ id: "f1", name: "sample.md", type: "md", createdAt: "", cellCount: 1 }]
     renderEditor()
+    expect(violationsEnabled).toBe(false)
     expect(projectCellsEnabled).toBe(false)
 
     fireEvent.click(screen.getByRole("button", { name: "Violations" }))
-    expect(projectCellsEnabled).toBe(true)
+    expect(violationsEnabled).toBe(true)
+    expect(projectCellsEnabled).toBe(false)
   })
 
   it("opens a concept immediately while examples still load", () => {
     mockProject.files = [{ id: "f1", name: "sample.md", type: "md", createdAt: "", cellCount: 1 }]
-    projectCellsLoading = true
+    occurrenceLoading = true
     renderEditor()
 
     fireEvent.click(screen.getByRole("button", { name: /open details for grace/i }))
@@ -271,6 +422,8 @@ describe("GlossaryEditor", () => {
     expect(screen.getAllByText("favor").length).toBeGreaterThan(0)
     expect(screen.queryByRole("status", { name: "Loading term details" })).not.toBeInTheDocument()
     expect(screen.getByText(/loading examples/i)).toBeInTheDocument()
+    // Opening a term must not download every file's cells.
+    expect(projectCellsEnabled).toBe(false)
   })
 
   it("derives rapid rendering mutations from the latest optimistic glossary", async () => {
@@ -300,7 +453,10 @@ describe("GlossaryEditor", () => {
 // the REAL `emitConceptDelta`, so the assertion is the event shape that reaches
 // the outbox — the contract a second user's projection depends on.
 describe("GlossaryEditor merge duplicates (AQU-1337)", () => {
-  const MERGE_BUTTON = "Merge duplicate concepts"
+  // AQU-2077: the accessible name IS the visible text — the button carried an
+  // aria-label of "Merge duplicate concepts", which left the visible label out
+  // of the accessible name (WCAG 2.5.3, Label in Name).
+  const MERGE_BUTTON = "Merge duplicates"
 
   function seedDuplicates() {
     mockProject.terminology = [
@@ -331,6 +487,16 @@ describe("GlossaryEditor merge duplicates (AQU-1337)", () => {
     seedDuplicates()
     renderEditor()
     expect(screen.getByRole("button", { name: MERGE_BUTTON })).toBeEnabled()
+  })
+
+  // AQU-2077: a voice-control user who says "Merge duplicates" must reach the
+  // button, so its visible text has to be part of its accessible name.
+  it("exposes an accessible name that contains the button's visible text", () => {
+    seedDuplicates()
+    renderEditor()
+    const merge = screen.getByTestId("merge-duplicates-btn")
+    expect(merge).toHaveAccessibleName(expect.stringContaining("Merge duplicates"))
+    expect(merge.textContent).toContain("Merge duplicates")
   })
 
   it("merges into the first-selected survivor as one term.update plus a term.delete per loser", async () => {
@@ -426,23 +592,20 @@ describe("GlossaryEditor role gating (AQU-208)", () => {
   /** One occurrence of "grace" whose target is still empty — the exact cell the
    *  QA walk opened an editor on as a viewer. */
   function seedOccurrence() {
-    projectCellFiles = [{
-      id: "f1",
-      cells: [{
-        id: "cell-1",
-        fileId: "f1",
-        original: "by grace alone",
-        translated: "",
-        context: "GEN 1:8",
-        group: "GEN 1",
-        type: "text",
-        status: "unvalidated",
-        validationStatus: "none",
-        activeValidators: [],
-        validationHistory: [],
-        history: [],
-        threads: [],
-      }],
+    occurrenceCells = [{
+      id: "cell-1",
+      fileId: "f1",
+      original: "by grace alone",
+      translated: "",
+      context: "GEN 1:8",
+      group: "GEN 1",
+      type: "text",
+      status: "unvalidated",
+      validationStatus: "none",
+      activeValidators: [],
+      validationHistory: [],
+      history: [],
+      threads: [],
     }]
   }
 
@@ -453,15 +616,17 @@ describe("GlossaryEditor role gating (AQU-208)", () => {
   })
 
   it.each([
-    [100, "viewer", /Viewers cannot perform this action — you need at least Project lead access/],
-    [400, "contributor", /Contributors cannot perform this action — you need at least Project lead access/],
-  ])("keeps the MANAGEMENT controls visible but disabled for level %i, with the role tooltip", async (level, name, tip) => {
+    [100, "viewer", /Viewers cannot perform this action — you need at least Project Lead access/],
+    [400, "contributor", /Contributors cannot perform this action — you need at least Project Lead access/],
+  ])("keeps the MANAGEMENT controls visible but disabled for level %i, with the reason once under the toolbar", async (level, name, tip) => {
     renderAs(hydrated(level, name))
 
     for (const control of MANAGEMENT_CONTROLS) {
       expect(screen.getByRole("button", { name: control })).toBeDisabled()
     }
-    await expectTooltip(screen.getByRole("button", { name: "Import" }), tip)
+    // AQU-2260: said once on the page, never on a hover.
+    expect(screen.getByTestId("terminology-locked")).toHaveTextContent(tip)
+    expect(screen.getAllByText(tip)).toHaveLength(1)
 
     // Disabled is not merely cosmetic: the import picker cannot be opened.
     fireEvent.click(screen.getByRole("button", { name: "Suggest terms" }))
@@ -479,8 +644,7 @@ describe("GlossaryEditor role gating (AQU-208)", () => {
 
     const add = screen.getByRole("button", { name: "Add term" })
     expect(add).toBeDisabled()
-    await expectTooltip(
-      add,
+    expect(screen.getByTestId("terminology-locked")).toHaveTextContent(
       /Viewers cannot perform this action — you need at least Contributor access/,
     )
     fireEvent.click(add)
@@ -512,6 +676,43 @@ describe("GlossaryEditor role gating (AQU-208)", () => {
     expect(emitTermApprove).not.toHaveBeenCalled()
   })
 
+  it("typing in the Add term form does not redraw the term list behind it (AQU-2654)", async () => {
+    renderAs({
+      ...hydrated(500, "project_lead"),
+      terminology: [concept({}), concept({ id: "c2", sourceTerm: "mercy" }), concept({ id: "c3", sourceTerm: "truth" })],
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add term" }))
+    const dialog = screen.getByRole("dialog")
+    const source = within(dialog).getByPlaceholderText(/new source term/i)
+    const rendering = within(dialog).getByPlaceholderText(/^rendering$/i)
+
+    glossaryRowRendered.mockClear()
+    for (const value of ["c", "co", "cov", "cove", "coven", "covena", "covenan", "covenant"]) {
+      fireEvent.change(source, { target: { value } })
+    }
+    fireEvent.change(rendering, { target: { value: "alianza" } })
+    expect(glossaryRowRendered).not.toHaveBeenCalled()
+
+    // The form still works: what was typed is what gets added.
+    fireEvent.click(within(dialog).getByRole("button", { name: /add term/i }))
+    await waitFor(() => expect(emitTermCreate).toHaveBeenCalled())
+    expect(emitTermCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: "p1", sourceTerm: "covenant", status: "active" }),
+    )
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  })
+
+  it("the Add term form opens empty again after a cancel (AQU-2654)", () => {
+    renderAs(hydrated(500, "project_lead"))
+    fireEvent.click(screen.getByRole("button", { name: "Add term" }))
+    fireEvent.change(within(screen.getByRole("dialog")).getByPlaceholderText(/new source term/i), {
+      target: { value: "half-typed" },
+    })
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }))
+    fireEvent.click(screen.getByRole("button", { name: "Add term" }))
+    expect(within(screen.getByRole("dialog")).getByPlaceholderText(/new source term/i)).toHaveValue("")
+  })
+
   it("enables the termbase controls for a project lead", () => {
     renderAs(hydrated(500, "project_lead"))
 
@@ -526,18 +727,17 @@ describe("GlossaryEditor role gating (AQU-208)", () => {
   it("gates Merge duplicates on the termbase floor like every other termbase write", async () => {
     const duplicates = [concept({}), concept({ id: "c2" })]
     const { unmount } = renderAs({ ...hydrated(400, "contributor"), terminology: duplicates })
-    const merge = screen.getByRole("button", { name: "Merge duplicate concepts" })
+    const merge = screen.getByRole("button", { name: "Merge duplicates" })
     expect(merge).toBeDisabled()
-    await expectTooltip(
-      merge,
-      /Contributors cannot perform this action — you need at least Project lead access/,
+    expect(screen.getByTestId("terminology-locked")).toHaveTextContent(
+      /Contributors cannot perform this action — you need at least Project Lead access/,
     )
     fireEvent.click(merge)
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     unmount()
 
     renderAs({ ...hydrated(500, "project_lead"), terminology: duplicates })
-    fireEvent.click(screen.getByRole("button", { name: "Merge duplicate concepts" }))
+    fireEvent.click(screen.getByRole("button", { name: "Merge duplicates" }))
     expect(screen.getByRole("dialog")).toBeInTheDocument()
   })
 
@@ -549,12 +749,21 @@ describe("GlossaryEditor role gating (AQU-208)", () => {
     }
   })
 
-  it("names the org's configured floor in the tooltip, not the default", async () => {
+  it("a long glossary ends up with every term in the document (AQU-2654)", async () => {
+    // Drawn in two steps (first screen, then the rest) so opening it does not
+    // freeze — but all of it must land: the list is searched with find-in-page.
+    const many = Array.from({ length: 200 }, (_, i) => concept({ id: `c${i}`, sourceTerm: `term-${i}` }))
+    renderAs({ ...hydrated(500, "project_lead"), terminology: many })
+    await waitFor(() => expect(screen.getAllByTestId("glossary-row")).toHaveLength(200))
+    expect(screen.getByRole("button", { name: "term-0" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "term-199" })).toBeInTheDocument()
+  })
+
+  it("names the org's configured floor in the lock line, not the default", async () => {
     renderAs(hydrated(500, "project_lead", 600))
 
-    await expectTooltip(
-      screen.getByRole("button", { name: "Import" }),
-      /Project leads cannot perform this action — you need at least Maintainer access/,
+    expect(screen.getByTestId("terminology-locked")).toHaveTextContent(
+      /Project Leads cannot perform this action — you need at least Maintainer access/,
     )
   })
 
@@ -636,5 +845,174 @@ describe("GlossaryEditor — term-base file import (AQU-684)", () => {
 
     expect(await screen.findByText("Import failed")).toBeInTheDocument()
     expect(emitTermCreate).not.toHaveBeenCalled()
+  })
+
+  // AQU-2487 (import sweep, Nov 2): the import appended every term in the
+  // file, so picking the same word list again doubled every term.
+  it("adds nothing when the same file is imported again, and says so", async () => {
+    const { container } = renderEditor()
+
+    pickFile(container, "Lexicon.lift", FLEX_EXPORT)
+    await waitFor(() => expect(emitTermCreate).toHaveBeenCalledTimes(1))
+
+    pickFile(container, "Lexicon.lift", FLEX_EXPORT)
+    expect(await screen.findByText(/Every term in this file is already in the list/)).toBeInTheDocument()
+    expect(emitTermCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("adds only the terms an updated file brings that the list doesn't have yet", async () => {
+    const { container } = renderEditor()
+    const created = (call: number) => {
+      const term = emitTermCreate.mock.calls[call][0] as { sourceTerm: string; renderings: { rendering: string }[] }
+      return [term.sourceTerm, term.renderings.map((r) => r.rendering)]
+    }
+    const entry = (gloss: string, word: string) =>
+      `<entry><lexical-unit><form lang="pmy"><text>${word}</text></form></lexical-unit>
+        <sense><gloss lang="en"><text>${gloss}</text></gloss></sense></entry>`
+
+    pickFile(container, "Lexicon.lift", FLEX_EXPORT)
+    await waitFor(() => expect(emitTermCreate).toHaveBeenCalledTimes(1))
+
+    // "light" is unchanged and "water" is new: only "water" is added.
+    pickFile(container, "Lexicon.lift", `<lift version="0.13">${entry("light", "trang")}${entry("water", "wai")}</lift>`)
+    await waitFor(() => expect(emitTermCreate).toHaveBeenCalledTimes(2))
+    expect(created(1)).toEqual(["water", ["wai"]])
+
+    // "light" with another word is a change someone has to look at, so it
+    // still comes in as its own term, as before.
+    pickFile(container, "Lexicon.lift", `<lift version="0.13">${entry("light", "cahaya")}${entry("water", "wai")}</lift>`)
+    await waitFor(() => expect(emitTermCreate).toHaveBeenCalledTimes(3))
+    expect(created(2)).toEqual(["light", ["cahaya"]])
+  })
+
+  // AQU-2487 (review, Nov 9): an updated word list left most of its terms
+  // out and added a few, and no line said how many of each.
+  it("says how many terms an import added and how many were already in the list", async () => {
+    const { container } = renderEditor()
+    const entry = (gloss: string, word: string) =>
+      `<entry><lexical-unit><form lang="pmy"><text>${word}</text></form></lexical-unit>
+        <sense><gloss lang="en"><text>${gloss}</text></gloss></sense></entry>`
+    const lift = (...entries: string[]) => `<lift version="0.13">${entries.join("")}</lift>`
+    const light = entry("light", "trang")
+    const water = entry("water", "wai")
+    const fire = entry("fire", "api")
+    const earth = entry("earth", "tanah")
+
+    // A first import: nothing was there before, so only the added count.
+    pickFile(container, "Lexicon.lift", lift(light))
+    const notice = await screen.findByTestId("term-import-notice")
+    expect(notice).toHaveTextContent(/^1 term added\.$/)
+
+    pickFile(container, "Lexicon.lift", lift(light, water, fire))
+    await waitFor(() =>
+      expect(screen.getByTestId("term-import-notice")).toHaveTextContent(
+        "2 terms added. 1 term in the file was already in the list.",
+      ),
+    )
+
+    pickFile(container, "Lexicon.lift", lift(light, water, fire, earth))
+    await waitFor(() =>
+      expect(screen.getByTestId("term-import-notice")).toHaveTextContent(
+        "1 term added. 3 terms in the file were already in the list.",
+      ),
+    )
+
+    // Nothing new: the line that says so replaces the counts.
+    pickFile(container, "Lexicon.lift", lift(light, water))
+    expect(await screen.findByText(/Every term in this file is already in the list/)).toBeInTheDocument()
+    expect(screen.queryByTestId("term-import-notice")).toBeNull()
+  })
+
+  // AQU-1693: a shared termbase keeps its Bible entity links, so nobody has
+  // to link Jesus again in the project that imports it.
+  it("keeps a TBX entry's Bible entity link through the import into term.create", async () => {
+    const { container } = renderEditor()
+
+    pickFile(
+      container,
+      "shared.tbx",
+      `<martif><text><body><termEntry id="c-jesus">
+        <xref type="externalCrossReference" target="acai:person:Jesus.2">ACAI person:Jesus.2</xref>
+        <langSet xml:lang="source"><tig><term>Jesus</term></tig></langSet>
+      </termEntry></body></text></martif>`,
+    )
+
+    await waitFor(() => expect(emitTermCreate).toHaveBeenCalled())
+    expect(emitTermCreate.mock.calls[0][0]).toMatchObject({ externalIds: { acai: "person:Jesus.2" } })
+  })
+})
+
+// AQU-1693: "Link to a Bible person, place or group" on the term detail page.
+// The control shows only with this device's Bible data experiment AND the
+// project's Bible data switch (the picker reads the pack directly). The link
+// itself is plain data: whatever the flags say, no other edit may touch it.
+describe("GlossaryEditor — link a concept to a Bible entity (AQU-1693)", () => {
+  const jesus = (p: Partial<Concept> = {}) => concept({ sourceTerm: "Jesus", renderings: [{ rendering: "Yesus", status: "preferred" }], ...p })
+  const bibleProject = (p: Partial<ProjectRecord> = {}) =>
+    ({
+      id: "p1",
+      name: "P",
+      files: [{ id: "f1", name: "JHN", type: "usfm" }],
+      experimentalFlags: { bibleData: true },
+      terminology: [jesus()],
+      ...p,
+    }) as unknown as ProjectRecord
+  const openDetail = () => renderEditor({}, "/project/p1/terminology?concept=c1")
+
+  it("links the concept to the person picked from the book it occurs in, as one term.update", async () => {
+    mockProject = bibleProject()
+    occurrenceCells = [{
+      id: "cell-1", fileId: "f1", original: "Jesus answered", translated: "", context: "JHN 4:10", group: "JHN 4",
+      type: "text", status: "empty", validationStatus: "none", activeValidators: [], validationHistory: [], history: [], threads: [],
+    }]
+    openDetail()
+
+    fireEvent.click(await screen.findByRole("button", { name: "Link to a Bible person, place or group" }))
+    // The headword's person is suggested first, from the book of the first occurrence.
+    const suggested = await screen.findByTestId("term-bible-link-suggested")
+    expect(loadLayer).toHaveBeenCalledWith("people", "JHN")
+    fireEvent.click(within(suggested).getByRole("button", { name: /Jesus/ }))
+
+    await waitFor(() => expect(emitTermUpdate).toHaveBeenCalled())
+    expect(emitTermUpdate.mock.calls[0][0]).toEqual({
+      projectId: "p1",
+      conceptId: "c1",
+      author: "tester",
+      externalIds: { acai: JESUS },
+    })
+  })
+
+  it("unlinks with `{}`, the value that clears the stored link", async () => {
+    mockProject = bibleProject({ terminology: [jesus({ externalIds: { acai: JESUS } })] })
+    openDetail()
+
+    expect(await screen.findByTestId("term-bible-link-current")).toHaveTextContent("Linked to")
+    fireEvent.click(screen.getByRole("button", { name: "Unlink" }))
+
+    await waitFor(() => expect(emitTermUpdate).toHaveBeenCalled())
+    expect(emitTermUpdate.mock.calls[0][0]).toMatchObject({ externalIds: {} })
+  })
+
+  it("offers nothing and reads no pack with the experiment off, and a rendering edit leaves the link alone", async () => {
+    mockProject = bibleProject({
+      experimentalFlags: {},
+      terminology: [jesus({ externalIds: { acai: JESUS }, renderings: [{ rendering: "Yesus", status: "preferred" }, { rendering: "Isa", status: "admitted" }] })],
+    })
+    openDetail()
+
+    fireEvent.click(await screen.findByRole("button", { name: /remove rendering Isa/i }))
+    await waitFor(() => expect(emitTermUpdate).toHaveBeenCalled())
+    expect(emitTermUpdate.mock.calls[0][0]).not.toHaveProperty("externalIds")
+    expect(screen.queryByTestId("term-bible-link")).toBeNull()
+    expect(loadManifest).not.toHaveBeenCalled()
+  })
+
+  it("offers nothing with the project's Bible data switch off, even with the experiment on", async () => {
+    mockProject = bibleProject({ bibleResourcesEnabled: false })
+    openDetail()
+
+    expect(await screen.findByRole("button", { name: /close detail/i })).toBeInTheDocument()
+    expect(screen.queryByTestId("term-bible-link")).toBeNull()
+    expect(loadManifest).not.toHaveBeenCalled()
   })
 })

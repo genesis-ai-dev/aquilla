@@ -19,7 +19,7 @@
 // a recording in it".
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 
 import { ExportDialog } from "./ExportDialog"
 import type { CellData } from "@/hooks/useCells"
@@ -99,7 +99,8 @@ describe("the audio export finds the takes wherever they live", () => {
     chooseAudioByCharacter()
     // The preview counts what will be exported, from the same array the export
     // reads — so it is the cheapest proof of which one was chosen.
-    expect(await screen.findByText(/2 lines/)).toBeInTheDocument()
+    expect(await within(await screen.findByTestId("export-character-preview")).findByText(/2 lines/))
+      .toBeInTheDocument()
   })
 
   it("uses the file's OWN cells when there is no cue sibling", async () => {
@@ -108,7 +109,8 @@ describe("the audio export finds the takes wherever they live", () => {
       <ExportDialog {...BASE_PROPS} cells={[recorded("s1", 5)]} audioCells={undefined} />,
     )
     chooseAudioByCharacter()
-    expect(await screen.findByText(/1 line/)).toBeInTheDocument()
+    expect(await within(await screen.findByTestId("export-character-preview")).findByText(/1 line/))
+      .toBeInTheDocument()
   })
 
   it("uses the file's own cells when the sibling is still loading", async () => {
@@ -116,7 +118,8 @@ describe("the audio export finds the takes wherever they live", () => {
     // the hook returns [] for a sibling whose cues have not arrived yet.
     render(<ExportDialog {...BASE_PROPS} cells={[recorded("s1", 5)]} audioCells={[]} />)
     chooseAudioByCharacter()
-    expect(await screen.findByText(/1 line/)).toBeInTheDocument()
+    expect(await within(await screen.findByTestId("export-character-preview")).findByText(/1 line/))
+      .toBeInTheDocument()
   })
 
   it("refuses honestly when nothing anywhere has a recording", async () => {
@@ -139,7 +142,8 @@ describe("the audio export finds the takes wherever they live", () => {
     )
     chooseAudioByCharacter()
     expect(screen.queryByText(/nothing to export/i)).not.toBeInTheDocument()
-    expect(await screen.findByText(/1 line/)).toBeInTheDocument()
+    expect(await within(await screen.findByTestId("export-character-preview")).findByText(/1 line/))
+      .toBeInTheDocument()
   })
 })
 
@@ -218,7 +222,8 @@ describe("the second audio shape", () => {
     )
     fireEvent.click(screen.getByText("Audio by line"))
     expect(await screen.findByText("JESUS")).toBeVisible()
-    expect(await screen.findByText(/1 line/)).toBeInTheDocument()
+    expect(await within(await screen.findByTestId("export-character-preview")).findByText(/1 line/))
+      .toBeInTheDocument()
   })
 
   it("refuses honestly when there is nothing recorded", async () => {
@@ -228,5 +233,39 @@ describe("the second audio shape", () => {
     const status = await screen.findByRole("status")
     await waitFor(() => expect(status).toHaveTextContent(/nothing to export/i))
     expect(vi.mocked(downloadBlob)).not.toHaveBeenCalled()
+  })
+})
+
+// ── A Bible book: recorded on every verse, timed on none (AQU-2578) ───────
+//
+// The preview counted only takes the by-character mix can place — a take on a
+// line with a start time. A verse has none, so a Luke with a recording on every
+// cell was told "Nothing is recorded yet, so there is nothing to export."
+
+describe("recordings on lines with no start time", () => {
+  /** A recorded verse: a take, and no second it belongs at. */
+  const verse = (id: string): CellData => ({
+    ...recorded(id, 0),
+    startTime: undefined,
+    endTime: undefined,
+  })
+
+  it("are counted by line, and by character says why it cannot place them", async () => {
+    render(
+      <ExportDialog
+        {...BASE_PROPS}
+        cells={[verse("v1"), verse("v2"), verse("v3")]}
+        audioCells={undefined}
+      />,
+    )
+    chooseAudioByCharacter()
+    const preview = within(await screen.findByTestId("export-character-preview"))
+    expect(preview.queryByText(/Nothing is recorded yet/)).toBeNull()
+    expect(preview.getByTestId("export-nothing-to-preview")).toHaveTextContent(/3 recordings have no start time/)
+
+    // By line writes an untimed take as it is, so there it is a line like any other.
+    fireEvent.click(screen.getByText("Audio by line"))
+    expect(await preview.findByText(/3 lines/)).toBeInTheDocument()
+    expect(preview.queryByTestId("export-nothing-to-preview")).toBeNull()
   })
 })

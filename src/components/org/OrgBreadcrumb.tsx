@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { useActiveOrg } from "@/context/OrgContext"
+import { useOrgLookup } from "@/hooks/useOrgLookup"
 import { ALL_ORGS_PARAM, orgHomePath, parseOrgPath } from "@/lib/navigation/org-paths"
 import {
   Breadcrumb,
@@ -12,6 +13,7 @@ import {
 } from "@/components/ui/breadcrumb"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { LoadingCursor } from "@/components/ui/loading-cursor"
 
 interface OrgBreadcrumbParent {
   label: string
@@ -51,6 +53,8 @@ interface Crumb {
   to?: string
   isCurrent?: boolean
   isRoot?: boolean
+  /** The crumb's name is not known yet: render a cursor in its place. */
+  pending?: boolean
 }
 
 function CrumbLink({ crumb }: { crumb: Crumb }) {
@@ -105,7 +109,7 @@ function CrumbSeparator() {
 function renderCrumbItem(crumb: Crumb, key: string) {
   return (
     <BreadcrumbItem key={key} className="shrink-0">
-      <CrumbLink crumb={crumb} />
+      {crumb.pending ? <LoadingCursor plain data-testid="org-breadcrumb-pending" /> : <CrumbLink crumb={crumb} />}
     </BreadcrumbItem>
   )
 }
@@ -118,7 +122,7 @@ export function OrgBreadcrumb({
   trail = [],
   isProjectsLanding = false,
 }: OrgBreadcrumbProps) {
-  const { activeOrgId, isAllOrgs, orgs, guestOrgs, setActiveOrg, setAllOrgs } = useActiveOrg()
+  const { activeOrgId, isAllOrgs, orgs, guestOrgs, setActiveOrg, setAllOrgs, isLoading: orgsLoading } = useActiveOrg()
   const location = useLocation()
   const t = useT()
   const scrollRef = useRef<HTMLOListElement | null>(null)
@@ -130,7 +134,13 @@ export function OrgBreadcrumb({
   // shows its own crumb "for free" under this model: it never opts in.
   const showSection = (!isProjectsLanding || parent != null)
   const resolvedOrgId = orgId ?? (!isAllOrgs ? activeOrgId : null)
-  const resolvedOrg = resolvedOrgId == null ? null : orgs.find((org) => org.id === resolvedOrgId) ?? null
+  const memberOrg = resolvedOrgId == null ? null : orgs.find((org) => org.id === resolvedOrgId) ?? null
+  // An org a platform admin opens without belonging to it is in neither list
+  // the org context loads at boot, so it is looked up by id. On a project
+  // route it is usually not the active org either, which is why the active
+  // org's own name is not enough here. It links and scopes like a membership.
+  const orgLookup = useOrgLookup(resolvedOrgId)
+  const resolvedOrg = memberOrg ?? orgLookup.org
   // AQU-790: a guest org (`/orgs/:guestId`) is not a membership, so it isn't in
   // `orgs`. Resolve it from `guestOrgs` and render it as its own top-level
   // crumb — never as a descendant of one of the caller's owned orgs.
@@ -173,6 +183,10 @@ export function OrgBreadcrumb({
       onClick: isOrgLanding ? undefined : () => setActiveOrg(resolvedOrg.id),
       isCurrent: isOrgLanding,
     })
+  } else if (resolvedOrgId != null && orgsLoading) {
+    // The org is addressed but its record has not arrived: hold its place
+    // with a cursor rather than skipping the level or guessing a name.
+    crumbs.push({ label: "", pending: true })
   } else if (resolvedGuestOrg) {
     // AQU-790: link only (no setActiveOrg onClick) — the path drives the guest
     // scope; navigation keeps it a sibling of "All organizations".
@@ -181,6 +195,9 @@ export function OrgBreadcrumb({
       to: isGuestOrgLanding ? undefined : orgHomePath(resolvedGuestOrg.id),
       isCurrent: isGuestOrgLanding,
     })
+  } else if (orgLookup.pending) {
+    // Neither a membership nor a guest org, and its lookup is still out.
+    crumbs.push({ label: "", pending: true })
   }
 
   if (parent) {
@@ -224,6 +241,7 @@ export function OrgBreadcrumb({
   return (
     <Breadcrumb className="min-w-0 px-3">
       <BreadcrumbList
+        data-reveal=""
         ref={scrollRef}
         className="min-w-0 scroll-fade-x scroll-fade-8 flex-nowrap overflow-x-auto overscroll-x-contain whitespace-nowrap scrollbar-none"
       >

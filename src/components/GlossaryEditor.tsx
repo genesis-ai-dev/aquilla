@@ -9,33 +9,29 @@
  * in lib/terminology/store and the delta against the last known termbase is
  * what goes on the wire.
  *
- * The Concept[] model is unchanged, so blots / prompt-injection / violation
- * compilation (which read active concepts) need no changes.
+ * The stored list holds every lane's renderings. This surface shows and
+ * edits only the active lane's slice, then merges that slice back so a
+ * save cannot wipe another lane.
  */
-import { useMemo, useState, useCallback, useRef, useEffect } from "react"
+import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
+import { useMemo, useState, useCallback, useRef, useEffect, type RefObject } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { BookOpen, Download, Upload, Sparkles, ChevronDown, ChevronRight, ShieldAlert, Plus, Merge } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Field, FieldLabel } from "@/components/ui/field"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { useProject } from "@/hooks/useProject"
 import type { UseProjectSettings } from "@/hooks/useProjectSettings"
-import { useProjectCells } from "@/hooks/useProjectCells"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useConcepts } from "@/hooks/useConcepts"
+import { useTermOccurrences } from "@/hooks/useTermOccurrences"
+import { useTerminologyViolations } from "@/hooks/useTerminologyViolations"
 
 /** Stable identity so the memo below holds when a workspace project has none. */
 const EMPTY_SERVER_CONCEPTS: Concept[] = []
-import type { Concept, TermMatchOptions, TermRendering } from "@/lib/terminology/types"
+import type { Concept, ConceptExternalIds, TermMatchOptions, TermRendering } from "@/lib/terminology/types"
+import type { TerminologyCandidatesPage } from "@/lib/terminology/project-scan"
+import { isBibleEntityLinkAvailable } from "@/lib/bible-data/experiment"
+import { cellVerses } from "@/lib/bible-data/voice-index"
 import {
   addConcept,
   updateConcept,
@@ -54,18 +50,30 @@ import {
 import { ROLE } from "@/lib/frontier/roles"
 import { denialMessage } from "@/lib/permissions/denial"
 import { DisabledFieldTooltip } from "@/components/ProjectSettings/DisabledFieldTooltip"
-import { extractCandidates } from "@/lib/terminology/candidates"
+import { LockedNote, LockedSection } from "@/components/ui/locked-note"
 import { emitConceptDelta } from "@/lib/terminology/events-delta"
+import { hasUnsentTermWrites } from "@/lib/terminology/unsent-term-writes"
+import type { PredictedEquivalent } from "@/lib/terminology/equivalents"
 import { exportConceptsCsv } from "@/lib/terminology/csv"
 import { exportConceptsTbx } from "@/lib/terminology/tbx"
-import { importTermbaseFile } from "@/lib/terminology/import-format"
+import {
+  conceptsForLaneTag,
+  laneIdForLegacyTag,
+  legacyEmptyLaneId,
+  renderingsForLane,
+  replaceLaneRenderings,
+} from "@/lib/terminology/rendering-lane"
+import { importTermbaseFile, termsNotAlreadyListed } from "@/lib/terminology/import-format"
+import { GlossaryAddTermDialog } from "@/components/GlossaryAddTermDialog"
 import { GlossaryRow } from "@/components/GlossaryRow"
+import { useProgressiveCount } from "@/hooks/useProgressiveCount"
 import { TerminologyTermDetail } from "@/components/TerminologyTermDetail"
 import { TerminologyMergeDialog } from "@/components/TerminologyMergeDialog"
 import { TerminologyViolationsInbox } from "@/components/TerminologyViolationsInbox"
 import { buildFileScopedTokenFetcher } from "@/lib/sync/cqrs-bridge"
+import { fetchConceptSuggestions, fetchTerminologyCandidates } from "@/lib/sync/terminology-scan-read"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { isAudioCueFile, type ProjectRecord } from "@/lib/parsers/types"
+import { isHiddenTimelineFile, type ProjectRecord } from "@/lib/parsers/types"
 
 interface GlossaryEditorProps {
   /** Workspace-authoritative files include optimistic imports before the
@@ -84,6 +92,12 @@ interface GlossaryEditorProps {
   conceptsError?: string | null
   conceptsLoading?: boolean
   refreshConcepts?: () => void | Promise<void>
+  /**
+   * Legacy tag of the lane this glossary is showing. `''` is the former
+   * default lane. The stored concept list stays complete; only the visible
+   * renderings, and the writes that replace them, are scoped to this lane.
+   */
+  activeLane?: string
 }
 
 function conceptsEqual(a: Concept[], b: Concept[]): boolean {
@@ -105,6 +119,95 @@ function downloadBlob(content: string, filename: string, mime: string) {
   URL.revokeObjectURL(url)
 }
 
+type TermImportPlan =
+  | { kind: "empty" }
+  | { kind: "nothing-new" }
+  | { kind: "add"; fresh: Concept[]; already: number }
+
+/**
+ * What importing a term-list file would add: its terms stamped with the active
+ * lane (when the project has a `''` lane row), minus those the list already
+ * has word for word (AQU-2487). Throws when the file cannot be parsed. Kept
+ * out of the component so its `try` holds a single call: the React Compiler
+ * cannot compile conditionals inside a `try` (AQU-2655).
+ */
+function planTermImport(
+  fileName: string,
+  text: string,
+  existing: Concept[],
+  lanes: NonNullable<ProjectRecord["lanes"]>,
+  activeLane: string,
+): TermImportPlan {
+  const imported = importTermbaseFile(fileName, text)
+  if (imported.length === 0) return { kind: "empty" }
+  const activeId = laneIdForLegacyTag(activeLane, lanes)
+  const stamp = legacyEmptyLaneId(lanes) && activeId
+  const stamped = stamp
+    ? imported.map((concept) => ({
+        ...concept,
+        renderings: concept.renderings.map((rendering) =>
+          rendering.laneId ? rendering : { ...rendering, laneId: activeId },
+        ),
+      }))
+    : imported
+  // AQU-2487 (import sweep, Nov 2): a term the list already has, word for
+  // word, is not added a second time.
+  const fresh = termsNotAlreadyListed(existing, stamped)
+  if (fresh.length === 0) return { kind: "nothing-new" }
+  return { kind: "add", fresh, already: stamped.length - fresh.length }
+}
+
+/** The project with each new candidate term added as a draft: not managed,
+ *  and not already listed (case-insensitive). */
+function withCandidateDrafts(
+  project: ProjectRecord,
+  listed: Concept[],
+  candidates: TerminologyCandidatesPage["candidates"],
+): ProjectRecord {
+  const existing = new Set(listed.map((c) => c.sourceTerm.trim().toLowerCase()))
+  let working = project
+  for (const cand of candidates) {
+    if (cand.isManaged || existing.has(cand.term.trim().toLowerCase())) continue
+    working = addConcept(working, { sourceTerm: cand.term, renderings: [], status: "draft" })
+    existing.add(cand.term.trim().toLowerCase())
+  }
+  return working
+}
+
+/** A project-scope sync token, or a throw with `failure` as the message. Kept
+ *  out of the component: the React Compiler cannot compile a `throw` inside a
+ *  `try` (AQU-2655). */
+async function requireToken(
+  getToken: (fileId: string) => Promise<string | null>,
+  failure: string,
+): Promise<string> {
+  const token = await getToken("any")
+  if (!token) throw new Error(failure)
+  return token
+}
+
+/**
+ * The file-scoped sync-token fetcher for this project. Its own hook because
+ * the fetcher reads the session JWT through a ref when it is called (from
+ * effects and handlers, never during render); written inline, that ref read
+ * stopped the React Compiler from compiling the whole editor (AQU-2655).
+ */
+function useProjectTokenFetcher(
+  jwtRef: RefObject<string | null>,
+  project: ProjectRecord | null,
+): (fileId: string) => Promise<string | null> {
+  const projectId = project?.id
+  const projectName = project?.name
+  const origin = project?.origin
+  return useMemo(() => {
+    if (!projectId) return async (_fileId: string) => null as string | null
+    return buildFileScopedTokenFetcher(() => jwtRef.current, projectId, {
+      projectName: projectName ?? undefined,
+      gitlabProjectId: origin?.kind === "git" ? origin.gitlabProjectId : undefined,
+    })
+  }, [jwtRef, projectId, projectName, origin])
+}
+
 export function GlossaryEditor({
   files: workspaceFiles,
   project: workspaceProject,
@@ -112,6 +215,7 @@ export function GlossaryEditor({
   conceptsError: workspaceConceptsError,
   conceptsLoading: workspaceConceptsLoading,
   refreshConcepts: workspaceRefreshConcepts,
+  activeLane = "",
 }: GlossaryEditorProps = {}) {
   const t = useT()
   const { id } = useParams<{ id: string }>()
@@ -125,10 +229,10 @@ export function GlossaryEditor({
   const project = workspaceProject ?? ownedProject.project
   const loading = workspaceProject == null && ownedProject.loading
   const { session: frontierSession } = useFrontierSession()
+  const localAuthorName = useLocalAuthorName()
   const importInputRef = useRef<HTMLInputElement>(null)
 
-  // Cells are needed only for candidate mining ("Suggest terms"). Wire a
-  // file-scoped token fetcher so useProjectCells can fetch.
+  // File-scoped sync token for the occurrence page and the project scans.
   const jwtRef = useRef<string | null>(null)
   useEffect(() => {
     jwtRef.current = frontierSession?.jwt ?? null
@@ -140,32 +244,11 @@ export function GlossaryEditor({
   // terms" would otherwise mine as if it were translatable text.
   const projectFiles = useMemo(
     () =>
-      (workspaceFiles ?? (project?.files ?? []).filter((f) => !isAudioCueFile(f)))
+      (workspaceFiles ?? (project?.files ?? []).filter((f) => !isHiddenTimelineFile(f)))
         .map((f) => ({ id: f.id, name: f.name, type: f.type })),
     [project?.files, workspaceFiles],
   )
-  const getToken = useMemo(() => {
-    if (!project?.id) return async (_fileId: string) => null as string | null
-    return buildFileScopedTokenFetcher(() => jwtRef.current, project.id, {
-      projectName: project.name ?? undefined,
-      gitlabProjectId:
-        project.origin?.kind === "git" ? project.origin.gitlabProjectId : undefined,
-    })
-  }, [project?.id, project?.name, project?.origin])
-
-  const [cellDataRequested, setCellDataRequested] = useState(false)
-  const [cellLoadObserved, setCellLoadObserved] = useState(false)
-  const {
-    files: cellFiles,
-    isLoading: cellsLoading,
-    revalidate: revalidateCells,
-    applyOptimisticTargetEdit,
-  } = useProjectCells({
-    projectId: id ?? null,
-    projectFiles,
-    getToken,
-    enabled: Boolean(project?.id && projectFiles.length > 0 && cellDataRequested),
-  })
+  const getToken = useProjectTokenFetcher(jwtRef, project)
 
   // AQU-1006 follow-up: concepts come from the sync-worker projection, not the
   // retired `project.terminology` settings key.
@@ -198,11 +281,21 @@ export function GlossaryEditor({
   const pendingWritesRef = useRef(0)
   const [optimisticConcepts, setOptimisticConcepts] = useState<Concept[] | null>(null)
   const concepts = optimisticConcepts ?? serverConcepts
+  const visibleConcepts = useMemo(
+    () => conceptsForLaneTag(concepts, activeLane, project?.lanes ?? []),
+    [concepts, activeLane, project?.lanes],
+  )
+  const conceptsProjectId = project?.id ?? null
   useEffect(() => {
     if (pendingWritesRef.current > 0 && !conceptsEqual(serverConcepts, conceptsRef.current)) return
+    // A list that arrives while one of this tab's term writes is still unsent
+    // was read before that write: it would take the change off the screen
+    // until the write's own re-read put it back. The acknowledgement re-reads
+    // the list, and that one is taken.
+    if (conceptsProjectId && hasUnsentTermWrites(conceptsProjectId)) return
     conceptsRef.current = serverConcepts
     setOptimisticConcepts(null)
-  }, [serverConcepts])
+  }, [serverConcepts, conceptsProjectId])
   // AQU-822: the floor is the org's configured termbaseEditMinRole (carried on
   // the project record), not a hardcoded project_lead level.
   const canManage = canEditTermbase(project?.syncRole, project?.termbaseEditMinRole)
@@ -254,10 +347,21 @@ export function GlossaryEditor({
   const addTermDenial =
     suggestDenial ??
     (termbaseUnknown ? t("terminology.editor.loadFailedDisabledTooltip") : null)
+  // AQU-2260: each distinct reason the toolbar's buttons are locked, said
+  // once in a line under the toolbar.
+  const toolbarLocks = [...new Set([termbaseWriteDenial, addTermDenial].filter((r): r is string => !!r))]
 
   const { active, suggested, archived } = useMemo(
-    () => partitionConcepts(concepts),
-    [concepts],
+    () => partitionConcepts(visibleConcepts),
+    [visibleConcepts],
+  )
+  // AQU-2654: a long glossary draws its first screen at once and the rest in a
+  // transition, so opening 664 terms no longer freezes the click. Every row
+  // still ends up in the DOM — find-in-page is how a glossary gets searched.
+  const activeRowCount = useProgressiveCount(active.length)
+  const drawnActive = useMemo(
+    () => (activeRowCount >= active.length ? active : active.slice(0, activeRowCount)),
+    [active, activeRowCount],
   )
 
   const [showArchived, setShowArchived] = useState(false)
@@ -266,29 +370,37 @@ export function GlossaryEditor({
   const [suggestRequested, setSuggestRequested] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
-  const [newSource, setNewSource] = useState("")
-  const [newRendering, setNewRendering] = useState("")
   const [error, setError] = useState<string | null>(null)
-  const allCells = useMemo(
-    () => cellFiles.flatMap((file) => file.cells),
-    [cellFiles],
-  )
-  useEffect(() => {
-    if (cellDataRequested && cellsLoading) setCellLoadObserved(true)
-  }, [cellDataRequested, cellsLoading])
-  useEffect(() => {
-    setCellLoadObserved(false)
-  }, [id, projectFiles])
-  const cellDataReady = projectFiles.length === 0 || allCells.length > 0 || (cellLoadObserved && !cellsLoading)
-  // AQU-206: the optimistic overlay now lives in useProjectCells, so it is keyed
-  // per (file, cell) and survives the outbox row being deleted on sync — the
-  // local Record<cellId, patch> this replaced reverted as soon as the write was
-  // accepted, snapping a just-fixed occurrence back to its old verdict.
-  const detailCells = allCells
+  // AQU-2487 (review, Nov 9): what the last term-list import did, in words:
+  // how many terms it added and how many the list already had. Cleared by the
+  // next change to the list, so it never describes an older state.
+  const [importNotice, setImportNotice] = useState<string | null>(null)
+  const [predictedSuggestions, setPredictedSuggestions] = useState<PredictedEquivalent[] | undefined>(undefined)
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false)
+  const violations = useTerminologyViolations({
+    projectId: id ?? null,
+    getToken,
+    enabled: view === "violations",
+    lane: activeLane,
+  })
   const selectedConcept = useMemo(
-    () => concepts.find((concept) => concept.id === selectedConceptId) ?? null,
-    [concepts, selectedConceptId],
+    () => visibleConcepts.find((concept) => concept.id === selectedConceptId) ?? null,
+    [visibleConcepts, selectedConceptId],
   )
+  // AQU-1192: the detail page, Violations, Suggest terms, and suggested
+  // renderings each ask the sync-worker for a result. None of them downloads
+  // every verse.
+  const occurrences = useTermOccurrences({
+    projectId: id ?? null,
+    conceptId: selectedConceptId,
+    getToken,
+    enabled: Boolean(selectedConceptId),
+    lane: activeLane,
+  })
+  useEffect(() => {
+    setPredictedSuggestions(undefined)
+    setSuggestionsLoading(false)
+  }, [selectedConceptId])
 
   // AQU-1006: every mutation is a term.* event through the outbox — never a
   // whole-array PATCH of the settings blob. Callers still hand us the full
@@ -303,26 +415,30 @@ export function GlossaryEditor({
       const next = updated.terminology ?? []
       conceptsRef.current = next
       setOptimisticConcepts(next)
+      setImportNotice(null)
       pendingWritesRef.current += 1
+      // No try/finally here: the React Compiler cannot compile a component
+      // that contains one (AQU-2655), and this one has to compile.
+      let ok: boolean
       try {
         await emitConceptDelta({ projectId, author, prev, next })
         setError(null)
-        return true
+        ok = true
       } catch (err) {
         conceptsRef.current = prev
         if (pendingWritesRef.current === 1) setOptimisticConcepts(null)
         setError(err instanceof Error ? err.message : t("terminology.editor.errorBlocked"))
-        return false
-      } finally {
-        pendingWritesRef.current -= 1
+        ok = false
       }
+      pendingWritesRef.current -= 1
+      return ok
     },
     [projectId, author, t],
   )
 
   // ── Row callbacks (all reuse store.ts helpers over the live project) ────────
   // AQU-1340: the mutation callbacks below are memoized on
-  // `[project, canManage, persist]`, so they hold the `guard` from an older
+  // `[guard, persist]`, so they hold the `guard` from an older
   // render. The live flag is read through a ref (written in an effect, never
   // during render) rather than from that stale closure.
   const termbaseUnknownRef = useRef(termbaseUnknown)
@@ -334,7 +450,7 @@ export function GlossaryEditor({
   // deny for different reasons — the management verbs name the termbase floor,
   // a refused suggestion names the contributor bar. The unknown-termbase stop
   // below applies to both: it is about the delta, not about the role.
-  const guardWith = (allowed: boolean, denial: string) => {
+  const guardWith = useCallback((allowed: boolean, denial: string) => {
     if (!project) return null
     if (!allowed) {
       setError(denial)
@@ -350,17 +466,47 @@ export function GlossaryEditor({
       return null
     }
     return { ...project, terminology: conceptsRef.current }
-  }
+  }, [project, t])
 
-  const guard = () => guardWith(canManage, t("terminology.editor.errorRequiresProjectLead"))
-  const suggestGuard = () => guardWith(canSuggest, t("terminology.editor.errorBlocked"))
+  const guard = useCallback(
+    () => guardWith(canManage, t("terminology.editor.errorRequiresProjectLead")),
+    [guardWith, canManage, t],
+  )
+  const suggestGuard = useCallback(
+    () => guardWith(canSuggest, t("terminology.editor.errorBlocked")),
+    [guardWith, canSuggest, t],
+  )
+
+  // Writes replace one lane's slice. With no `''` lane row yet, the list is
+  // still the whole termbase, which is today's behavior.
+  const mergeRenderings = useCallback(
+    (full: TermRendering[], nextSlice: TermRendering[]): TermRendering[] => {
+      const lanes = project?.lanes ?? []
+      const emptyId = legacyEmptyLaneId(lanes)
+      if (!emptyId) return nextSlice
+      const activeId = laneIdForLegacyTag(activeLane, lanes)
+      if (!activeId) return full
+      return replaceLaneRenderings(full, activeId, emptyId, nextSlice)
+    },
+    [project?.lanes, activeLane],
+  )
+  const laneSlice = useCallback(
+    (full: TermRendering[]): TermRendering[] => {
+      const lanes = project?.lanes ?? []
+      const emptyId = legacyEmptyLaneId(lanes)
+      const activeId = emptyId ? laneIdForLegacyTag(activeLane, lanes) : null
+      if (!emptyId || !activeId) return full
+      return renderingsForLane(full, activeId, emptyId)
+    },
+    [project?.lanes, activeLane],
+  )
 
   const onEditSource = useCallback(
     (cid: string, sourceTerm: string) => {
       const p = guard()
       if (p) void persist(updateConcept(p, cid, { sourceTerm }))
     },
-    [project, canManage, persist],
+    [guard, persist],
   )
   const onEditPrimary = useCallback(
     (cid: string, text: string) => {
@@ -368,10 +514,10 @@ export function GlossaryEditor({
       if (!p) return
       const concept = (p.terminology ?? []).find((c) => c.id === cid)
       if (!concept) return
-      const next = setPrimaryRendering(concept, text)
-      void persist(updateConcept(p, cid, { renderings: next.renderings }))
+      const next = setPrimaryRendering({ ...concept, renderings: laneSlice(concept.renderings) }, text)
+      void persist(updateConcept(p, cid, { renderings: mergeRenderings(concept.renderings, next.renderings) }))
     },
-    [project, canManage, persist],
+    [guard, persist, laneSlice, mergeRenderings],
   )
   const onEditRenderings = useCallback(
     (cid: string, update: (current: TermRendering[]) => TermRendering[]) => {
@@ -379,16 +525,17 @@ export function GlossaryEditor({
       if (!p) return
       const concept = (p.terminology ?? []).find((item) => item.id === cid)
       if (!concept) return
-      void persist(updateConcept(p, cid, { renderings: update(concept.renderings) }))
+      const nextSlice = update(laneSlice(concept.renderings))
+      void persist(updateConcept(p, cid, { renderings: mergeRenderings(concept.renderings, nextSlice) }))
     },
-    [project, canManage, persist],
+    [guard, persist, laneSlice, mergeRenderings],
   )
   const onEditNotes = useCallback(
     (cid: string, notes: string) => {
       const p = guard()
       if (p) void persist(updateConcept(p, cid, { notes: notes.trim() || undefined }))
     },
-    [project, canManage, persist],
+    [guard, persist],
   )
   // AQU-1271: the Forms section on the term detail. Both fields ride the same
   // concept-delta write path as every other row edit, so an exclusion lands as
@@ -398,28 +545,45 @@ export function GlossaryEditor({
       const p = guard()
       if (p) void persist(updateConcept(p, cid, { match }))
     },
-    [project, canManage, persist],
+    [guard, persist],
   )
   const onCaseSensitiveChange = useCallback(
     (cid: string, caseSensitive: boolean) => {
       const p = guard()
       if (p) void persist(updateConcept(p, cid, { caseSensitive }))
     },
-    [project, canManage, persist],
+    [guard, persist],
+  )
+  // AQU-1693: link the concept to a Bible person, place or group (or unlink
+  // it). The delta sends `externalIds` only when it changed, so no other edit
+  // on this page ever touches a link, whatever the flags say.
+  const onExternalIdsChange = useCallback(
+    (cid: string, externalIds: ConceptExternalIds | undefined) => {
+      const p = guard()
+      if (p) void persist(updateConcept(p, cid, { externalIds }))
+    },
+    [guard, persist],
+  )
+  // The picker is offered only with this device's Bible data experiment and
+  // the project's Bible data switch; it lists the book the term first occurs in.
+  const bibleLinkAvailable = isBibleEntityLinkAvailable(project)
+  const bibleLinkBook = useMemo(
+    () => occurrences.cells.map((cell) => cellVerses({ ref: cell.context })?.book).find(Boolean),
+    [occurrences.cells],
   )
   const onArchive = useCallback(
     (cid: string) => {
       const p = guard()
       if (p) void persist(updateConcept(p, cid, { status: "deprecated" }))
     },
-    [project, canManage, persist],
+    [guard, persist],
   )
   const onRestore = useCallback(
     (cid: string) => {
       const p = guard()
       if (p) void persist(approveConcept(p, cid))
     },
-    [project, canManage, persist],
+    [guard, persist],
   )
   const onAccept = onRestore // draft → active is the same status flip
   const onDismiss = useCallback(
@@ -427,19 +591,27 @@ export function GlossaryEditor({
       const p = guard()
       if (p) void persist(rejectConcept(p, cid, "delete"))
     },
-    [project, canManage, persist],
+    [guard, persist],
   )
 
-  const handleAddTerm = useCallback(() => {
+  // The form's fields are GlossaryAddTermDialog's own state (AQU-2654): this
+  // runs once per submit, not once per letter. True means the term was taken.
+  const handleAddTerm = useCallback((newSource: string, newRendering: string): boolean => {
     const p = suggestGuard()
-    if (!p) return
+    if (!p) return false
     const source = newSource.trim()
     const rendering = newRendering.trim()
     if (!source || !rendering) {
       setError(t("terminology.editor.errorSourceAndRenderingRequired"))
-      return
+      return false
     }
-    const renderings: TermRendering[] = [{ rendering, status: "preferred" }]
+    const lanes = project?.lanes ?? []
+    const activeId = laneIdForLegacyTag(activeLane, lanes)
+    const renderings: TermRendering[] = [{
+      rendering,
+      status: "preferred",
+      ...(legacyEmptyLaneId(lanes) && activeId ? { laneId: activeId } : {}),
+    }]
     // AQU-872: at or above the termbase floor the term goes in enforced; below
     // it the same form files a DRAFT, which lands in the Suggested group for a
     // manager to approve and compiles to no rules in the meantime. Adding it
@@ -448,44 +620,51 @@ export function GlossaryEditor({
     const status = canManage ? "active" : "draft"
     void persist(addConcept(p, { sourceTerm: source, renderings, status }))
     setError(null)
-    setNewSource("")
-    setNewRendering("")
     setAddOpen(false)
-  }, [project, canManage, canSuggest, persist, newSource, newRendering])
-
-  function handleAddOpenChange(open: boolean) {
-    setAddOpen(open)
-    if (!open) {
-      setNewSource("")
-      setNewRendering("")
-    }
-  }
+    return true
+  }, [suggestGuard, project?.lanes, canManage, persist, activeLane, t])
 
   const handleSuggest = useCallback(() => {
     if (!guard()) return
-    setCellDataRequested(true)
     setSuggestRequested(true)
-  }, [project, canManage])
+  }, [guard])
 
   useEffect(() => {
-    if (!suggestRequested || !cellDataReady || !project || !canManage) return
-    const corpus = cellFiles.flatMap((f) =>
-      (f.cells ?? []).map((c: { original?: string }) => c.original ?? ""),
-    )
-    const candidates = extractCandidates(corpus, { managed: serverConcepts, termMatching: project.termMatching })
-    const existing = new Set(serverConcepts.map((c) => c.sourceTerm.trim().toLowerCase()))
-    let working = project
-    for (const cand of candidates) {
-      if (cand.isManaged || existing.has(cand.term.trim().toLowerCase())) continue
-      working = addConcept(working, { sourceTerm: cand.term, renderings: [], status: "draft" })
-      existing.add(cand.term.trim().toLowerCase())
+    if (!suggestRequested || !project || !canManage) return
+    let cancel = false
+    void (async () => {
+      try {
+        const token = await requireToken(getToken, t("terminology.editor.suggestFailed"))
+        const page = await fetchTerminologyCandidates(project.id, token)
+        if (!cancel) await persist(withCandidateDrafts(project, serverConcepts, page.candidates))
+      } catch (err) {
+        if (!cancel) setError(err instanceof Error ? err.message : t("terminology.editor.suggestFailed"))
+      }
+      if (!cancel) setSuggestRequested(false)
+    })()
+    return () => {
+      cancel = true
     }
-    void persist(working)
-    setSuggestRequested(false)
-  }, [suggestRequested, cellDataReady, project, canManage, persist, cellFiles])
+  }, [suggestRequested, project, canManage, persist, getToken, serverConcepts, t])
+
+  const handleScanSuggestions = useCallback(() => {
+    if (!project || !selectedConcept) return
+    setSuggestionsLoading(true)
+    void (async () => {
+      try {
+        const token = await requireToken(getToken, t("terminology.editor.suggestFailed"))
+        const suggestions = await fetchConceptSuggestions(project.id, selectedConcept.id, token, {
+          lane: activeLane,
+        })
+        setPredictedSuggestions(suggestions)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("terminology.editor.suggestFailed"))
+      }
+      setSuggestionsLoading(false)
+    })()
+  }, [project, selectedConcept, getToken, t, activeLane])
 
   const handleOpenDetails = useCallback((conceptId: string) => {
-    setCellDataRequested(true)
     setSearchParams((current) => {
       const next = new URLSearchParams(current)
       next.set("concept", conceptId)
@@ -502,10 +681,6 @@ export function GlossaryEditor({
   }, [setSearchParams])
 
   useEffect(() => {
-    if (selectedConcept) setCellDataRequested(true)
-  }, [selectedConcept])
-
-  useEffect(() => {
     const fromUrl = searchParams.get("concept")
     if (fromUrl) handleOpenDetails(fromUrl)
   }, [searchParams, handleOpenDetails])
@@ -517,12 +692,16 @@ export function GlossaryEditor({
       const concept = (p.terminology ?? []).find((item) => item.id === conceptId)
       const normalized = target.trim().toLocaleLowerCase()
       if (!concept || !normalized) return
-      if (concept.renderings.some((item) => item.rendering.trim().toLocaleLowerCase() === normalized)) return
+      const slice = laneSlice(concept.renderings)
+      if (slice.some((item) => item.rendering.trim().toLocaleLowerCase() === normalized)) return
       void persist(updateConcept(p, conceptId, {
-        renderings: [...concept.renderings, { rendering: target.trim(), status: "admitted" }],
+        renderings: mergeRenderings(concept.renderings, [
+          ...slice,
+          { rendering: target.trim(), status: "admitted" },
+        ]),
       }))
     },
-    [project, canManage, persist],
+    [guard, persist, laneSlice, mergeRenderings],
   )
 
   // AQU-1337: a merge is the survivor's union-merged renderings/notes plus the
@@ -538,33 +717,51 @@ export function GlossaryEditor({
         throw new Error(t("terminology.mergeDialog.mergeFailed"))
       }
     },
-    [project, canManage, persist, t],
+    [guard, persist, t],
   )
 
   const handleImport = useCallback(
     (file: File) => {
       const p = guard()
       if (!p) return
+      setImportNotice(null)
       const reader = new FileReader()
       reader.onload = () => {
+        const text = String(reader.result ?? "")
+        const existing = p.terminology ?? []
+        const lanes = project?.lanes ?? []
+        let plan: TermImportPlan
         try {
-          const text = String(reader.result ?? "")
-          const imported = importTermbaseFile(file.name, text)
-          // AQU-684: a file that yields nothing used to persist an unchanged
-          // list and look like success — the exact way a FLEx export failed
-          // silently. Say so instead.
-          if (imported.length === 0) {
-            setError(t("terminology.editor.errorImportFailed"))
-            return
-          }
-          void persist({ terminology: [...(p.terminology ?? []), ...imported] })
+          plan = planTermImport(file.name, text, existing, lanes, activeLane)
         } catch (err) {
           setError(err instanceof Error ? err.message : t("terminology.editor.errorImportFailed"))
+          return
         }
+        // AQU-684: a file that yields nothing used to persist an unchanged
+        // list and look like success — the exact way a FLEx export failed
+        // silently. Say so instead.
+        if (plan.kind === "empty") {
+          setError(t("terminology.editor.errorImportFailed"))
+          return
+        }
+        if (plan.kind === "nothing-new") {
+          setError(t("terminology.editor.importNothingNew"))
+          return
+        }
+        // AQU-2487 (review, Nov 9): an updated list adds a few terms and
+        // leaves the rest out; say how many of each once they are saved.
+        const { fresh, already } = plan
+        void persist({ terminology: [...existing, ...fresh] }).then((saved) => {
+          if (!saved) return
+          const added = t("terminology.editor.importAdded", { count: fresh.length })
+          setImportNotice(
+            already > 0 ? `${added} ${t("terminology.editor.importAlreadyListed", { count: already })}` : added,
+          )
+        })
       }
       reader.readAsText(file)
     },
-    [project, canManage, persist],
+    [guard, persist, project, activeLane, t],
   )
 
   if (loading) {
@@ -575,14 +772,26 @@ export function GlossaryEditor({
     return (
       <TerminologyTermDetail
         concept={selectedConcept}
-        cells={detailCells}
-        examplesLoading={!cellDataReady}
+        cells={occurrences.cells}
+        examplesLoading={occurrences.isLoading && occurrences.cells.length === 0}
+        loadError={occurrences.error}
+        occurrenceTotal={occurrences.total}
+        enforcedTotal={occurrences.enforced}
+        infringedTotal={occurrences.infringed}
+        discoveredForms={occurrences.forms}
+        scanComplete={occurrences.scanComplete}
+        hasMore={occurrences.hasMore}
+        onLoadMore={occurrences.loadMore}
         canEdit={canEditCells}
         projectId={id!}
-        username={frontierSession?.username ?? project?.username ?? "local"}
+        activeLane={activeLane}
+        username={authorNameFor(frontierSession?.username, project?.username, localAuthorName)}
         onClose={handleCloseDetails}
-        onCellCommitted={revalidateCells}
-        onOptimisticEdit={applyOptimisticTargetEdit}
+        onCellCommitted={occurrences.revalidate}
+        onOptimisticEdit={occurrences.applyOptimisticTargetEdit}
+        onScanSuggestions={handleScanSuggestions}
+        suggestions={predictedSuggestions}
+        suggestionsLoading={suggestionsLoading}
         canManageTermbase={canManage}
         onPromoteRendering={handlePromoteRendering}
         // The detail view owns add/status/remove for renderings; it hands us
@@ -594,6 +803,9 @@ export function GlossaryEditor({
         onMatchChange={onMatchChange}
         onCaseSensitiveChange={onCaseSensitiveChange}
         onSetUpAffixes={() => navigate(`/project/${id}/settings/ai`)}
+        bibleLink={bibleLinkAvailable ? { defaultBook: bibleLinkBook } : undefined}
+        onExternalIdsChange={onExternalIdsChange}
+        files={projectFiles}
         onJumpToCell={({ cellId, fileId }) => {
           navigate(`/project/${id}/editor/file/${encodeURIComponent(fileId)}?cellId=${encodeURIComponent(cellId)}`)
         }}
@@ -604,6 +816,9 @@ export function GlossaryEditor({
   return (
     <div className="flex min-h-screen flex-col bg-background">
       {/* Header / toolbar */}
+      {/* AQU-2260: why the toolbar's buttons are locked, said once under it
+          rather than on a hover over each. */}
+      <LockedSection reason={[termbaseWriteDenial, addTermDenial, termbaseDenial]}>
       <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
         <BookOpen className="h-5 w-5 text-muted-foreground" />
         <h1 className="flex-1 text-base font-semibold">{t("nav.sidebarSection.terminology")}</h1>
@@ -645,8 +860,9 @@ export function GlossaryEditor({
         <DisabledFieldTooltip disabled={!canManage} tooltip={termbaseDenial}>
           <Button
             variant="outline"
+            size="sm"
             disabled={!canManage}
-            onClick={() => downloadBlob(exportConceptsCsv(concepts), "glossary.csv", "text/csv")}
+            onClick={() => downloadBlob(exportConceptsCsv(visibleConcepts), "glossary.csv", "text/csv")}
           >
             <Download data-icon="inline-start" /> {t("terminology.editor.exportCsv")}
           </Button>
@@ -654,8 +870,9 @@ export function GlossaryEditor({
         <DisabledFieldTooltip disabled={!canManage} tooltip={termbaseDenial}>
           <Button
             variant="outline"
+            size="sm"
             disabled={!canManage}
-            onClick={() => downloadBlob(exportConceptsTbx(concepts), "glossary.tbx", "application/xml")}
+            onClick={() => downloadBlob(exportConceptsTbx(visibleConcepts, project?.lanes), "glossary.tbx", "application/xml")}
           >
             <Download data-icon="inline-start" /> {t("terminology.editor.exportTbx")}
           </Button>
@@ -668,7 +885,6 @@ export function GlossaryEditor({
               size="sm"
               disabled={!canManage}
               onClick={() => setMergeOpen(true)}
-              aria-label={t("terminology.mergeDialog.title")}
               data-testid="merge-duplicates-btn"
             >
               <Merge data-icon="inline-start" /> {t("terminology.page.mergeDuplicatesButton")}
@@ -677,9 +893,9 @@ export function GlossaryEditor({
         )}
         <Button
           variant={view === "violations" ? "secondary" : "outline"}
+          size="sm"
           aria-pressed={view === "violations"}
           onClick={() => {
-            setCellDataRequested(true)
             setView((current) => current === "violations" ? "glossary" : "violations")
           }}
         >
@@ -703,61 +919,21 @@ export function GlossaryEditor({
           </DisabledFieldTooltip>
         )}
       </header>
+      </LockedSection>
+      {toolbarLocks.length > 0 && (
+        <div data-testid="terminology-locked" className="flex flex-col gap-1 border-b px-4 py-2">
+          {toolbarLocks.map((r) => (
+            <LockedNote key={r} placement="section">{r}</LockedNote>
+          ))}
+        </div>
+      )}
 
-      <Dialog open={addOpen} onOpenChange={handleAddOpenChange}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("terminology.editor.addTerm")}</DialogTitle>
-            {/* AQU-872: say which of the two things this form does before it is
-                submitted. Below the floor it files a suggestion, and a
-                translator who expected the term to start being checked would
-                otherwise read the silent draft row as the feature not working. */}
-            <DialogDescription>
-              {canManage
-                ? t("terminology.editor.addTermDescription")
-                : t("terminology.editor.addTermSuggestionDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            <Field>
-              <FieldLabel htmlFor="glossary-new-source">
-                {t("terminology.editor.sourceTermLabel")}
-              </FieldLabel>
-              <Input
-                id="glossary-new-source"
-                value={newSource}
-                placeholder={t("terminology.editor.sourceTermPlaceholder")}
-                onChange={(e) => setNewSource(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAddTerm()}
-                autoFocus
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="glossary-new-rendering">
-                {t("terminology.editor.renderingLabel")}
-              </FieldLabel>
-              <Input
-                id="glossary-new-rendering"
-                value={newRendering}
-                placeholder={t("terminology.editor.renderingLabel")}
-                onChange={(e) => setNewRendering(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAddTerm()}
-              />
-            </Field>
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => handleAddOpenChange(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              onClick={handleAddTerm}
-              disabled={!newSource.trim() || !newRendering.trim()}
-            >
-              {t("terminology.editor.addTerm")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <GlossaryAddTermDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        canManage={canManage}
+        onAdd={handleAddTerm}
+      />
 
       <TerminologyMergeDialog
         open={mergeOpen}
@@ -768,6 +944,11 @@ export function GlossaryEditor({
 
       {error && (
         <div className="border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">{error}</div>
+      )}
+      {importNotice && !error && (
+        <div role="status" data-testid="term-import-notice" className="border-b bg-muted/50 px-4 py-2 text-xs text-muted-foreground">
+          {importNotice}
+        </div>
       )}
 
       {/* AQU-1340: a refresh that failed OVER a termbase we already hold. The
@@ -788,17 +969,27 @@ export function GlossaryEditor({
 
       {view === "violations" ? (
         <main className="flex-1 overflow-y-auto p-4">
-          {!cellDataReady ? (
+          {violations.isLoading ? (
             <p className="py-10 text-center text-sm text-muted-foreground">
               {t("terminology.editor.checkingTerminology")}
             </p>
+          ) : violations.error ? (
+            <p className="py-10 text-center text-sm text-destructive">{violations.error}</p>
           ) : (
             <TerminologyViolationsInbox
-              concepts={concepts}
-              cells={detailCells}
+              concepts={visibleConcepts}
+              rows={violations.rows}
+              truncated={violations.truncated || !violations.scanComplete}
               termMatching={project?.termMatching}
+              // AQU-663: lets a row name the file the infringing cell is in.
+              files={projectFiles}
               onJumpToCell={({ cellId, fileId }) => {
-                navigate(`/project/${id}/editor/file/${encodeURIComponent(fileId)}?cellId=${encodeURIComponent(cellId)}`)
+                // `&flash=1` (AQU-1278) because the row named a specific cell
+                // by its ref — a scroll with nothing marking the landed row is
+                // indistinguishable from a link that did nothing. A named lane
+                // is part of the link so the editor opens on the lane the
+                // violation was found in. `''` is already the default.
+                navigate(`/project/${id}/editor/file/${encodeURIComponent(fileId)}?cellId=${encodeURIComponent(cellId)}&flash=1${activeLane ? `&lane=${encodeURIComponent(activeLane)}` : ""}`)
               }}
             />
           )}
@@ -833,7 +1024,7 @@ export function GlossaryEditor({
         ))}
 
         {/* Active rows */}
-        {active.map((c) => (
+        {drawnActive.map((c) => (
           <GlossaryRow
             key={c.id}
             concept={c}

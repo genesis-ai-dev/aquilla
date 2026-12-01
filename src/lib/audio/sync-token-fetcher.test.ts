@@ -22,6 +22,7 @@ vi.mock("@/lib/sync/sync-token", async () => {
 })
 
 import { fetchSyncToken } from "@/lib/sync/sync-token"
+import { notifyElevationGranted } from "@/lib/errors/elevation-required-signal"
 import { makeAudioSyncTokenFetcher, __resetAudioSyncTokenCacheForTests } from "./sync-token-fetcher"
 
 const mockedFetchSyncToken = vi.mocked(fetchSyncToken)
@@ -44,6 +45,16 @@ beforeEach(() => {
 })
 
 describe("makeAudioSyncTokenFetcher — shared module-level cache", () => {
+  it("does not reuse audio credentials after a same-name account replacement or renewal", async () => {
+    let current = makeSession({storageKey:"account:1:a"})
+    const fetcher = makeAudioSyncTokenFetcher(() => current)
+    expect(await fetcher("p","f")).toBe("minted-1")
+    current = makeSession({storageKey:"account:2:b",jwt:"replacement"})
+    expect(await fetcher("p","f")).toBe("minted-2")
+    current = {...current,jwt:"renewed"}
+    expect(await fetcher("p","f")).toBe("minted-3")
+  })
+
   it("shares a single mint across independent fetcher instances for the same session", async () => {
     // Simulates two useCellAudio instances on the same row (recorded +
     // generated voice), each building its own fetcher via useMemo, both
@@ -119,6 +130,43 @@ describe("makeAudioSyncTokenFetcher — shared module-level cache", () => {
     expect(mockedFetchSyncToken).not.toHaveBeenCalled()
   })
 
+  // AQU-2654: the file's token is one credential, whoever asks for it. The
+  // audio reads (attachments, milestones) minted it a second and third time
+  // on every file open, beside the editor's own mint.
+  it("uses the mint the editor already made for the file instead of minting again", async () => {
+    const { makeSyncTokenMinter } = await import("@/lib/sync/sync-token")
+    const originalFetch = global.fetch
+    // The editor's minter reaches the real fetchSyncToken, hence the network.
+    const network = vi.fn(async () => new Response(JSON.stringify({ token: "editor-token", expiresIn: 900, role: ROLE })))
+    global.fetch = network as unknown as typeof fetch
+    try {
+      const session = makeSession()
+      const editorMint = makeSyncTokenMinter(() => session.jwt, "proj-1", "file-1")
+      const audio = makeAudioSyncTokenFetcher(() => session)
+      // Asked together, as an open file does.
+      const [editor, forAudio] = await Promise.all([editorMint(), audio("proj-1", "file-1")])
+
+      expect(editor.token).toBe("editor-token")
+      expect(forAudio).toBe("editor-token")
+      expect(network).toHaveBeenCalledTimes(1)
+      expect(mockedFetchSyncToken).not.toHaveBeenCalled()
+      // Another file is another credential.
+      expect(await audio("proj-1", "file-2")).toBe("minted-1")
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
+
+  it("two audio reads asked together send one mint", async () => {
+    const session = makeSession()
+    const [a, b] = await Promise.all([
+      makeAudioSyncTokenFetcher(() => session)("proj-1", "file-1"),
+      makeAudioSyncTokenFetcher(() => session)("proj-1", "file-1"),
+    ])
+    expect(a).toBe(b)
+    expect(mockedFetchSyncToken).toHaveBeenCalledTimes(1)
+  })
+
   it("re-mints once the cached token enters the refresh safety window", async () => {
     vi.useFakeTimers()
     try {
@@ -146,5 +194,17 @@ describe("makeAudioSyncTokenFetcher — shared module-level cache", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe("makeAudioSyncTokenFetcher — admin step-up (AQU-2003)", () => {
+  it("drops cached tokens when elevation is granted, so audio writes stop using the Viewer token", async () => {
+    const fetcher = makeAudioSyncTokenFetcher(() => makeSession())
+    const before = await fetcher("proj-1", "file-1")
+    expect(await fetcher("proj-1", "file-1")).toBe(before)
+    notifyElevationGranted()
+    const after = await fetcher("proj-1", "file-1")
+    expect(after).not.toBe(before)
+    expect(mockedFetchSyncToken).toHaveBeenCalledTimes(2)
   })
 })

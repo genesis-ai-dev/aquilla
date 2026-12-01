@@ -10,12 +10,27 @@ function jwtSub(token: string): string {
   return payload.sub as string
 }
 
-async function seedProjectWithCreator(projectId: string, creatorId: number, creator: string) {
+async function seedProjectWithCreator(
+  projectId: string,
+  creatorId: number,
+  creator: string,
+  options?: { grantOwner?: boolean },
+) {
   await seedUser(creatorId, creator)
   await env.AQUILLA_PG.prepare(
     "INSERT INTO projects (id, name, org_id, created_by) VALUES (?, ?, NULL, ?)",
   )
     .bind(projectId, "Test", creatorId)
+    .run()
+  // AQU-2357: creation writes this Owner row. created_by is history and
+  // grants nothing, so a fixture that stops at the project row has no access.
+  // The footprint test opts out: created_by still marks an account that has
+  // created a project, and that mark is not a role.
+  if (options?.grantOwner === false) return
+  await env.AQUILLA_PG.prepare(
+    "INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES (?, ?, 700, ?)",
+  )
+    .bind(projectId, creatorId, creatorId)
     .run()
 }
 
@@ -135,6 +150,39 @@ describe("POST /api/v2/access-links (mint)", () => {
     expect(member).toBeNull()
   })
 
+  // [Pen test] 2026-11-16: power that leaves no membership row. Each of these
+  // accounts passed the footprint check as "fresh", so any user could mint a
+  // link for it from their own project and redeem a full sign-in as it.
+  it("rejects a platform admin target, who needs no membership row to hold power", async () => {
+    await seedProjectWithCreator("proj-1", 1, "alice")
+    await seedUser(2, "operator")
+    await env.AQUILLA_PG.prepare("INSERT INTO platform_admins (email) VALUES ('operator@example.com')").run()
+
+    const res = await mintLink("proj-1", "alice", { projectId: "proj-1", userId: 2, pin: "4821" })
+    expect(res.status).toBe(403)
+    const links = await env.AQUILLA_PG.prepare("SELECT 1 FROM project_access_links").all()
+    expect(links.results.length).toBe(0)
+  })
+
+  it("rejects a target who owns another project through the creator fallback alone", async () => {
+    await seedProjectWithCreator("proj-1", 1, "alice")
+    // No Owner row. created_by grants bob nothing, and it is still a
+    // footprint: this account created a project, so it is not a fresh translator.
+    await seedProjectWithCreator("proj-theirs", 2, "bob", { grantOwner: false })
+
+    const res = await mintLink("proj-1", "alice", { projectId: "proj-1", userId: 2, pin: "4821" })
+    expect(res.status).toBe(403)
+  })
+
+  it("rejects a target who sits in a team", async () => {
+    await seedProjectWithCreator("proj-1", 1, "alice")
+    await seedUser(2, "teammate")
+    await env.AQUILLA_PG.prepare("INSERT INTO group_members (group_id, user_id) VALUES (77, 2)").run()
+
+    const res = await mintLink("proj-1", "alice", { projectId: "proj-1", userId: 2, pin: "4821" })
+    expect(res.status).toBe(403)
+  })
+
   it("allows re-minting for a translator already a member of the SAME project", async () => {
     await seedProjectWithCreator("proj-1", 1, "alice")
     await seedUser(2, "translator")
@@ -172,6 +220,33 @@ describe("POST /api/v2/access-links/:token/redeem", () => {
     expect(body.project_id).toBe("proj-1")
     // The minted JWT authenticates the BOUND account, not the minter.
     expect(jwtSub(body.access_token)).toBe("translator")
+  })
+
+  it("kills the link once the bound account gains access outside the project (stale-link takeover)", async () => {
+    const token = await setup("4821")
+    // Account later joins an unrelated project of its own.
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO projects (id, name, org_id, created_by) VALUES ('own-proj', 'Own', NULL, 2)",
+    ).run()
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES ('own-proj', 2, 700, 2)",
+    ).run()
+    const res = await redeem(token, "4821")
+    expect(res.status).toBe(401)
+  })
+
+  it("kills the link once the bound account becomes a platform admin", async () => {
+    const token = await setup()
+    expect((await redeem(token, "4821")).status).toBe(200)
+    const bound = await env.AQUILLA_PG.prepare(
+      "SELECT u.email FROM project_access_links l JOIN users u ON u.id = l.user_id WHERE l.token = ?",
+    )
+      .bind(token)
+      .first<{ email: string }>()
+    await env.AQUILLA_PG.prepare("INSERT INTO platform_admins (email) VALUES (LOWER(?))").bind(bound!.email).run()
+
+    const res = await redeem(token, "4821")
+    expect(res.status).toBe(401)
   })
 
   it("treats a wrong PIN as a dead link and increments the attempt counter", async () => {
@@ -231,6 +306,26 @@ describe("POST /api/v2/access-links/:token/redeem", () => {
       .bind(token)
       .first<{ failed_attempts: number }>()
     expect(row?.failed_attempts).toBe(N)
+  })
+
+  it("revokes the link once lifetime failures hit the cap, even after lockouts expire", async () => {
+    // [Pen test] Auth & session mgmt (2026-10-26): failed_attempts never reset
+    // between lockouts, so a short PIN could be ground down ~96 guesses/day.
+    const token = await setup("4821")
+    await env.AQUILLA_PG.prepare(
+      "UPDATE project_access_links SET failed_attempts = 49, locked_until = NULL WHERE token = ?",
+    )
+      .bind(token)
+      .run()
+    expect((await redeem(token, "0000")).status).toBe(401)
+    const row = await env.AQUILLA_PG.prepare(
+      "SELECT revoked_at FROM project_access_links WHERE token = ?",
+    )
+      .bind(token)
+      .first<{ revoked_at: string | null }>()
+    expect(row?.revoked_at).not.toBeNull()
+    // The correct PIN no longer works.
+    expect((await redeem(token, "4821")).status).toBe(401)
   })
 
   it("resets the attempt counter on a successful redemption", async () => {

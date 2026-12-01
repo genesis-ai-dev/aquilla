@@ -1,5 +1,6 @@
+import { renderWithBrand as render } from "@/test-utils/render-with-brand"
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { ExpiredSessionGate } from "./ExpiredSessionGate"
 import { Login } from "@/pages/Login"
@@ -63,3 +64,10 @@ describe("expired-session redirect and re-login composition", () => {
     expect(screen.queryByLabelText(/username or email/i)).not.toBeInTheDocument()
   })
 })
+
+// Password-form contracts do not depend on the optional provider configuration.
+// GoogleLoginButton and the browser journey cover its separate capability/intent path.
+vi.mock("@/lib/frontier/google-login", () => ({
+  googleRequest: async () => ({ enabled: false }),
+  startGoogleLogin: vi.fn(),
+}))

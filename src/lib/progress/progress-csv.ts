@@ -3,6 +3,9 @@
 // logic (commas/quotes/newlines in file names) gets direct unit coverage
 // without rendering React.
 
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { PROGRESS_CSV_HEADER as CSV_HEADER } from "@/lib/export/exporters/csv-headers"
+
 /** One row of the exported progress table — mirrors the columns visible on screen. */
 export interface ProgressCsvRow {
   name: string
@@ -12,24 +15,42 @@ export interface ProgressCsvRow {
   wordCount: number
 }
 
-const CSV_HEADER = ["File", "Filled", "Approved", "Total cells", "Word count"] as const
-
 /**
  * RFC-4180 field escaping: a field is wrapped in double quotes (with any
  * embedded double quote doubled) whenever it contains a comma, double quote,
  * or newline (CR or LF) — the characters that would otherwise break the
  * column/row boundaries a spreadsheet parses on paste/import.
  */
-function escapeCsvField(value: string): string {
+export function escapeCsvField(value: string): string {
   if (/[",\r\n]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`
   }
   return value
 }
 
-function toCsvLine(fields: ReadonlyArray<string | number>): string {
-  return fields.map((f) => escapeCsvField(String(f))).join(",")
+/**
+ * Join one row's fields into an RFC-4180 line. Exported so every CSV surface
+ * in the app shares this escaping rather than re-deriving it — the AQU-1392
+ * analysis report is the second caller.
+ *
+ * AQU-1281 / AQU-2593: every string field goes through the shared
+ * spreadsheet formula guard first, so a file name or comment typed as
+ * `=HYPERLINK(...)` is read by the person who opens the export, not executed
+ * by their spreadsheet. RFC-4180 quoting protects the parser's column
+ * boundaries and does nothing about formulas (a quoted `"=1+1"` still
+ * evaluates), so both are needed, in this order. Numbers pass through
+ * untouched — a negative number is not an injection, and quoting it would
+ * turn a numeric column into text.
+ */
+export function toCsvLine(fields: ReadonlyArray<string | number>): string {
+  return fields
+    .map((f) => (typeof f === "string" ? neutralizeFormulaLeader(f) : String(f)))
+    .map(escapeCsvField)
+    .join(",")
 }
+
+/** RFC-4180 line ending, shared by every CSV surface. */
+export const CSV_EOL = "\r\n"
 
 /**
  * Serialize the visible per-file progress rows to a CSV string, header

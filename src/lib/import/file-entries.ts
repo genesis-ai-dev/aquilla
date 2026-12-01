@@ -2,9 +2,15 @@
 // Paratext detector. Kept separate from parsers/paratext-project.ts (which is
 // pure + node-testable) because this touches the File API + JSZip.
 
-import type { ProjectEntryCollection } from "../parsers/paratext-project"
+import { isRequiredProjectEntry, type ProjectEntryCollection } from "../parsers/paratext-project"
 import { MAX_SOURCE_ARTIFACT_BYTES } from "../../../shared/import-contract"
+import { detectFileType, isMediaFileType } from "../parsers/types"
 import { assertSafeZipArchive } from "../parsers/zip-safety"
+
+/** AQU-1406: a Paratext export from a PTXprint machine can carry a helper file
+ *  whose ZIP size metadata is unreadable. Support material is not worth failing
+ *  an import over — only a book file or the project metadata is. */
+const NOT_SCRIPTURE_CONTENT = "skipped (not scripture content)"
 
 type FileWithPath = File & { webkitRelativePath?: string }
 const ZIP_EPOCH = new Date("1980-01-01T00:00:00.000Z")
@@ -28,16 +34,23 @@ export async function filesToProjectEntries(files: File[]): Promise<ProjectEntry
     const JSZip = (await import("jszip")).default
     const originalBytes = await files[0].arrayBuffer()
     const zip = await JSZip.loadAsync(originalBytes)
-    assertSafeZipArchive(zip, "Paratext ZIP")
+    const { skipped } = assertSafeZipArchive(zip, "Paratext ZIP", {
+      isOptionalEntry: (name) => !isRequiredProjectEntry(name),
+    })
+    const skippedNames = new Set(skipped)
     const entries: ProjectEntryCollection = []
     zip.forEach((path, entry) => {
       if (entry.dir) return
+      if (skippedNames.has(path) || skippedNames.has(entry.name)) return
       entries.push({
         name: path,
         text: () => entry.async("string"),
         bytes: () => entry.async("arraybuffer"),
       })
     })
+    if (skipped.length > 0) {
+      entries.skippedEntries = skipped.map((name) => ({ name, reason: NOT_SCRIPTURE_CONTENT }))
+    }
     entries.sourceArtifact = {
       name: files[0].name,
       format: "paratext-project",
@@ -46,10 +59,17 @@ export async function filesToProjectEntries(files: File[]): Promise<ProjectEntry
     return entries
   }
   if (files.length > 10_000) throw new Error("The selected folder contains too many files.")
-  if (files.some((file) => file.size > 128 * 1024 * 1024)) {
+  // The caps guard what is read here as text (a project's files). A film or
+  // recording is never read here, and has its own 2 GB ceiling where it is
+  // uploaded, so it doesn't count (AQU-2344: a dropped episode was refused).
+  const textual = files.filter((file) => {
+    const type = detectFileType(file.name)
+    return !(type && isMediaFileType(type))
+  })
+  if (textual.some((file) => file.size > 128 * 1024 * 1024)) {
     throw new Error("The selected folder contains a file larger than 128 MB.")
   }
-  if (files.reduce((total, file) => total + file.size, 0) > 512 * 1024 * 1024) {
+  if (textual.reduce((total, file) => total + file.size, 0) > 512 * 1024 * 1024) {
     throw new Error("The selected folder expands beyond the 512 MB safety limit.")
   }
   const entries = files.map((f) => ({

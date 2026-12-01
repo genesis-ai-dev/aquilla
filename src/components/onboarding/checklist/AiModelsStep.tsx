@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
-import { prefetchAiModels, useModelStatus } from "@/lib/audio/prefetch"
+import { modelWeightsOnDevice, prefetchAiModels, useModelStatus } from "@/lib/audio/prefetch"
 import { storeAllFeaturesConsent } from "@/lib/audio/ai-consent"
 import { patchProject, updateProject } from "@/lib/store/project-index"
 import type { ProjectRecord, ProjectTtsSettings, TtsProvider } from "@/lib/parsers/types"
@@ -19,6 +19,9 @@ import { DEFAULT_MMS_LANGUAGE, DEFAULT_TTS_PROVIDER } from "@/lib/audio/tts-prov
 import { cn } from "@/lib/utils"
 import { isValidGeminiKey, describeModelDownload } from "./ai-setup-utils"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { KeyInUseLine } from "@/components/settings/KeyInUseLine"
+import { geminiKeyInUse } from "@/lib/settings/key-in-use"
+import { useUserApiKey } from "@/lib/store/user-api-keys"
 
 type VoiceChoice = "none" | TtsProvider
 
@@ -36,7 +39,7 @@ const TRANSCRIBE_MODEL: ModelMeta = {
   id: "whisper",
   labelKey: "onboarding.checklist.aiModels.whisper.label",
   sizeMb: 140,
-  blurbKey: "onboarding.checklist.aiModels.whisper.blurb",
+  blurbKey: "audio.consent.whisper.short",
 }
 
 const MMS_MODEL: ModelMeta = {
@@ -59,11 +62,11 @@ export function AiModelsStep({ project, onUpdated }: AiModelsStepProps) {
   // Selection lives locally — nothing is fetched until the user clicks the
   // explicit Download button. Pre-tick a model that's already downloaded so
   // the UI matches reality on revisit.
-  const [wantWhisper, setWantWhisper] = useState(whisper.kind === "ready")
+  const [wantWhisper, setWantWhisper] = useState(() => modelWeightsOnDevice(whisper))
   const [voiceChoice, setVoiceChoice] = useState<VoiceChoice>(() => {
     const provider = project.ttsSettings?.provider
     if (provider === "gemini") return "gemini"
-    if (provider === "mms" && mms.kind === "ready") return "mms"
+    if (provider === "mms" && modelWeightsOnDevice(mms)) return "mms"
     return "none"
   })
   const [geminiKey, setGeminiKey] = useState(project.ttsSettings?.apiKey ?? "")
@@ -82,11 +85,15 @@ export function AiModelsStep({ project, onUpdated }: AiModelsStepProps) {
   const savedGeminiKey = (project.ttsSettings?.apiKey ?? "").trim()
   const hasSavedGeminiKey =
     project.ttsSettings?.provider === "gemini" && isValidGeminiKey(savedGeminiKey)
+  // AQU-2263: which Gemini key voices use right now. The organization's is
+  // never passed to a voice, so it is left out (see key-in-use.ts).
+  const personalGeminiKey = useUserApiKey("gemini-tts")
+  const geminiInUse = geminiKeyInUse({ projectKey: savedGeminiKey, personalKey: personalGeminiKey, orgHasKey: false })
 
   const totalSizeMb = useMemo(() => {
     let mb = 0
-    if (wantWhisper && whisper.kind !== "ready") mb += TRANSCRIBE_MODEL.sizeMb
-    if (voiceChoice === "mms" && mms.kind !== "ready") mb += MMS_MODEL.sizeMb
+    if (wantWhisper && !modelWeightsOnDevice(whisper)) mb += TRANSCRIBE_MODEL.sizeMb
+    if (voiceChoice === "mms" && !modelWeightsOnDevice(mms)) mb += MMS_MODEL.sizeMb
     return mb
   }, [wantWhisper, voiceChoice, whisper.kind, mms.kind])
 
@@ -96,8 +103,8 @@ export function AiModelsStep({ project, onUpdated }: AiModelsStepProps) {
 
   const nothingSelected = !wantWhisper && voiceChoice === "none"
   const allReady =
-    (!wantWhisper || whisper.kind === "ready") &&
-    (voiceChoice !== "mms" || mms.kind === "ready") &&
+    (!wantWhisper || modelWeightsOnDevice(whisper)) &&
+    (voiceChoice !== "mms" || modelWeightsOnDevice(mms)) &&
     (voiceChoice !== "gemini" || isValidGeminiKey(geminiKey))
 
   async function saveTtsSettings(overrides: Partial<ProjectTtsSettings>) {
@@ -277,6 +284,9 @@ export function AiModelsStep({ project, onUpdated }: AiModelsStepProps) {
                     )}
                   </div>
                 )
+              )}
+              {voiceChoice === "gemini" && (
+                <KeyInUseLine purpose="gemini" kind={geminiInUse} testId="setup-gemini-key-in-use" className="ms-6" />
               )}
               <ModelRadioRow
                 value="mms"
@@ -459,6 +469,14 @@ function SizeOrStatus({
       </span>
     )
   }
+  if (status.kind === "loading") {
+    return (
+      <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+        <Spinner className="h-3 w-3" />
+        {t("common.loading")}
+      </span>
+    )
+  }
   if (status.kind === "downloading") {
     const { pct } = describeModelDownload(status, meta.sizeMb, t)
     return (
@@ -489,11 +507,8 @@ function DownloadBar({
     <div className="mt-1 space-y-0.5">
       <div className="h-1 overflow-hidden rounded-full bg-muted">
         <div
-          className={cn(
-            "h-full bg-primary transition-[width] duration-150",
-            pct === null && "animate-pulse",
-          )}
-          style={{ width: `${pct ?? 12}%` }}
+          className="h-full w-0 bg-primary transition-[width] duration-150"
+          style={{ width: `${pct ?? 0}%` }}
         />
       </div>
       <p className="text-[10px] text-muted-foreground tabular-nums">{label}</p>

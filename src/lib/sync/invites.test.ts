@@ -1,6 +1,16 @@
 // @vitest-environment node
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { createServerInvite, acceptServerInvite, previewServerInvite, previewMultiInvite, acceptMultiInvite } from "./invites"
+import {
+  createServerInvite,
+  acceptServerInvite,
+  previewServerInvite,
+  previewMultiInvite,
+  acceptMultiInvite,
+  listProjectInvites,
+  revokeProjectInvite,
+} from "./invites"
+import { UserError } from "@/lib/errors/user-error"
+import { clearElevationRequired, isElevationRequired } from "@/lib/errors/elevation-required-signal"
 
 const API = "https://api.example.test"
 const originalFetch = global.fetch
@@ -281,6 +291,44 @@ describe("acceptServerInvite", () => {
     expect(result).toEqual({ ok: false, reason: "wrong_email" })
   })
 
+  // AQU-2576: the 403 now names the address the invite was minted for, masked
+  // server-side. JoinPage cannot tell the recipient which account to use
+  // without it, so it has to survive the classification step.
+  it("carries the masked invited address off a 403 that names one", async () => {
+    global.fetch = mockFetch(403, {
+      error: "different email",
+      code: "email_mismatch",
+      invitedEmail: "n…a@proton.me",
+    }) as unknown as typeof fetch
+    const result = await acceptServerInvite("jwt", "token", API)
+    expect(result).toEqual({
+      ok: false,
+      reason: "wrong_email",
+      invitedEmail: "n…a@proton.me",
+    })
+  })
+
+  it("still classifies a 403 from a server that names no address", async () => {
+    global.fetch = mockFetch(403, { error: "different email" }) as unknown as typeof fetch
+    const result = await acceptServerInvite("jwt", "token", API)
+    expect(result).toEqual({ ok: false, reason: "wrong_email" })
+    expect((result as { invitedEmail?: string }).invitedEmail).toBeUndefined()
+  })
+
+  // AQU-2639: AQU-1579's unverified-address refusal shares the 403, but it is
+  // the opposite situation — the signed-in account IS the invited one, it just
+  // has not proven it owns the address. Collapsing it into "wrong_email" sent
+  // the join page's wrong-account screen, whose only exits (sign out, or have
+  // the owner add you) neither applied nor worked.
+  it("classifies a 403 code:'email_unverified' apart from a wrong-address 403", async () => {
+    global.fetch = mockFetch(403, {
+      error: "Verify your email address before accepting an invite sent to it.",
+      code: "email_unverified",
+    }) as unknown as typeof fetch
+    const result = await acceptServerInvite("jwt", "token", API)
+    expect(result).toEqual({ ok: false, reason: "email_unverified" })
+  })
+
   it("returns {ok:false, reason:'network'} on network error without throwing", async () => {
     global.fetch = vi.fn(async () => { throw new Error("offline") }) as unknown as typeof fetch
     const result = await acceptServerInvite("jwt", "t", API)
@@ -311,6 +359,34 @@ describe("acceptMultiInvite", () => {
     expect(result).toEqual({ ok: false, reason: "wrong_email" })
   })
 
+  // AQU-2639: likewise the unverified-address refusal — a single-project token
+  // is redeemed through this endpoint first, so this is usually the call that
+  // reports it.
+  it("classifies a 403 code:'email_unverified' apart from a wrong-address 403", async () => {
+    global.fetch = mockFetch(403, {
+      error: "Verify your email address before accepting an invite sent to it.",
+      code: "email_unverified",
+    }) as unknown as typeof fetch
+    const result = await acceptMultiInvite("jwt", "tok", API)
+    expect(result).toEqual({ ok: false, reason: "email_unverified" })
+  })
+
+  // AQU-2576: this is the endpoint JoinPage calls first, so the masked
+  // address has to come through here too.
+  it("carries the masked invited address off a 403 that names one", async () => {
+    global.fetch = mockFetch(403, {
+      error: "different email",
+      code: "email_mismatch",
+      invitedEmail: "m…l@biblica.com",
+    }) as unknown as typeof fetch
+    const result = await acceptMultiInvite("jwt", "tok", API)
+    expect(result).toEqual({
+      ok: false,
+      reason: "wrong_email",
+      invitedEmail: "m…l@biblica.com",
+    })
+  })
+
   it("returns {ok:false, reason:'used'} on 410 with code:'used'", async () => {
     global.fetch = mockFetch(410, { error: "used", code: "used" }) as unknown as typeof fetch
     const result = await acceptMultiInvite("jwt", "tok", API)
@@ -334,4 +410,41 @@ describe("acceptMultiInvite", () => {
     const result = await acceptMultiInvite("jwt", "tok", API)
     expect(result).toEqual({ ok: false, reason: "network" })
   })
+})
+
+// AQU-1541: the step-up 403 must reach the caller; every other failure is still swallowed.
+describe("project-invite helpers on an elevation-required 403", () => {
+  const ELEVATION_BODY = { error: "elevation required: verify with your admin code" }
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    clearElevationRequired()
+  })
+
+  const cases: Array<[string, () => Promise<unknown>, unknown]> = [
+    ["createServerInvite", () => createServerInvite("jwt", "proj-1", 400, API), null],
+    ["listProjectInvites", () => listProjectInvites("jwt", "proj-1", API), null],
+    ["revokeProjectInvite", () => revokeProjectInvite("jwt", "proj-1", "tok", API), false],
+  ]
+
+  for (const [name, call, swallowed] of cases) {
+    it(`${name} rethrows the UserError and raises the step-up signal`, async () => {
+      global.fetch = mockFetch(403, ELEVATION_BODY) as unknown as typeof fetch
+      const err = await call().catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(UserError)
+      expect((err as UserError).status).toBe(403)
+      expect(isElevationRequired()).toBe(true)
+    })
+
+    it(`${name} still swallows an ordinary 403`, async () => {
+      global.fetch = mockFetch(403, { error: "forbidden" }) as unknown as typeof fetch
+      await expect(call()).resolves.toBe(swallowed)
+      expect(isElevationRequired()).toBe(false)
+    })
+
+    it(`${name} still swallows a network error`, async () => {
+      global.fetch = vi.fn(async () => { throw new Error("offline") }) as unknown as typeof fetch
+      await expect(call()).resolves.toBe(swallowed)
+    })
+  }
 })

@@ -40,7 +40,24 @@ const retryMock = vi.fn<(_projectId: string, _fileId: string) => Promise<{ runId
   async () => ({ runId: "new-run" }),
 )
 
+/** The panel branches on `instanceof ContextualApiError`, so the mocked module
+ *  has to export a real class — a plain object would make the test agree with
+ *  itself and nothing else (AQU-1847). `vi.hoisted` because `vi.mock`'s
+ *  factory is lifted above every top-level binding in this file. */
+const { MockContextualApiError } = vi.hoisted(() => ({
+  MockContextualApiError: class MockContextualApiError extends Error {
+    status: number
+    code: string | null
+    constructor(message: string, status: number, code: string | null = null) {
+      super(message)
+      this.status = status
+      this.code = code
+    }
+  },
+}))
+
 vi.mock("@/lib/contextual/transport", () => ({
+  ContextualApiError: MockContextualApiError,
   fetchContextualOverview: (projectId: string) => fetchMock(projectId),
   startProjectContextualRun: (projectId: string, targetLang?: string) => startMock(projectId, targetLang),
   fetchContextualRuns: (projectId: string, options?: ContextualRunListOptions) => runsMock(projectId, options),
@@ -187,7 +204,7 @@ describe("ProjectAutopilotPanel", () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole("button", { name: "View 9 ready to review" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "View 9 drafts ready to review" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "View activity" }))
     expect((await screen.findAllByText("A.usfm")).length).toBeGreaterThan(0)
 
@@ -201,7 +218,7 @@ describe("ProjectAutopilotPanel", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Autopilot activity" })).not.toBeInTheDocument())
     expect(screen.queryAllByText("A.usfm")).toHaveLength(0)
-    expect(await screen.findByRole("button", { name: "View 1 ready to review" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "View 1 draft ready to review" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "View activity" }))
     expect((await screen.findAllByText("B.usfm")).length).toBeGreaterThan(0)
     expect(fetchMock).toHaveBeenCalledWith("project-b")
@@ -225,8 +242,8 @@ describe("ProjectAutopilotPanel", () => {
     }))
     renderPanel()
     const panel = await screen.findByTestId("project-autopilot-panel")
-    expect(screen.getByRole("button", { name: "View 12 ready to review" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "View 2 needs attention" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "View 12 drafts ready to review" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "View 2 issues needing attention" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "View 2 context suggestions" })).toBeInTheDocument()
     expect(panel.querySelector("table")).toBeNull()
     expect(panel.querySelector('[role="list"]')).toBeNull()
@@ -376,7 +393,7 @@ describe("ProjectAutopilotPanel", () => {
 
     expect(within(panel).getByText("Working")).toBeInTheDocument()
     expect(within(panel).getByTestId("autopilot-process-graph-mini")).toBeInTheDocument()
-    expect(within(panel).getByRole("button", { name: "View 1 needs attention" })).toBeInTheDocument()
+    expect(within(panel).getByRole("button", { name: "View 1 issue needing attention" })).toBeInTheDocument()
     expect(within(panel).queryByRole("button", { name: "Run Autopilot" })).not.toBeInTheDocument()
   })
 
@@ -401,7 +418,7 @@ describe("ProjectAutopilotPanel", () => {
 
     expect(within(panel).getByText("Working")).toBeInTheDocument()
     expect(within(panel).getByText(/Working across 1 file.*3 of 10 passages complete/)).toBeInTheDocument()
-    expect(within(panel).getByRole("button", { name: "View 1 needs attention" })).toBeInTheDocument()
+    expect(within(panel).getByRole("button", { name: "View 1 issue needing attention" })).toBeInTheDocument()
   })
 
   it("surfaces an exhausted run as a startable terminal failure", async () => {
@@ -413,7 +430,7 @@ describe("ProjectAutopilotPanel", () => {
     const panel = await screen.findByTestId("project-autopilot-panel")
 
     expect(within(panel).getAllByText("Needs attention").length).toBeGreaterThan(0)
-    expect(within(panel).getByRole("button", { name: "View 1 needs attention" })).toBeInTheDocument()
+    expect(within(panel).getByRole("button", { name: "View 1 issue needing attention" })).toBeInTheDocument()
     expect(within(panel).getByRole("button", { name: "Run Autopilot" })).toBeInTheDocument()
   })
 
@@ -421,7 +438,7 @@ describe("ProjectAutopilotPanel", () => {
   // before the click, and to point at the two surfaces that supply the context.
   it("disables the start button and names the missing context when the server reports start blockers", async () => {
     fetchMock.mockResolvedValue(overview({
-      readiness: { items: [], blockingGaps: 0, ready: false, startBlockers: ["languages", "brief"] },
+      readiness: { items: [], blockingGaps: 0, ready: false, startBlockers: ["languages", "instructions"] },
     }))
     renderPanel()
     const panel = await screen.findByTestId("project-autopilot-panel")
@@ -429,25 +446,25 @@ describe("ProjectAutopilotPanel", () => {
     expect(within(panel).getByRole("button", { name: "Run Autopilot" })).toBeDisabled()
     const gate = within(panel).getByTestId("autopilot-start-gate")
     expect(within(gate).getByText(/source and target languages/i)).toBeInTheDocument()
-    expect(within(gate).getByText(/at least one translation-brief question/i)).toBeInTheDocument()
+    expect(within(gate).getByText(/Write the project instructions/i)).toBeInTheDocument()
     expect(within(gate).getByRole("link", { name: "Open project settings" }))
       .toHaveAttribute("href", "/project/p1/settings")
-    expect(within(gate).getByRole("link", { name: "Open the translation brief" }))
-      .toHaveAttribute("href", "/project/p1/memory/brief")
+    expect(within(gate).getByRole("link", { name: "Open the instructions" }))
+      .toHaveAttribute("href", "/project/p1/memory/instructions")
 
     fireEvent.click(within(panel).getByRole("button", { name: "Run Autopilot" }))
     expect(startMock).not.toHaveBeenCalled()
   })
 
-  it("leaves the start button live when only the brief is missing, and clears the notice when nothing is", async () => {
+  it("leaves the start button live when only the instructions are missing, and clears the notice when nothing is", async () => {
     fetchMock.mockResolvedValue(overview({
-      readiness: { items: [], blockingGaps: 0, ready: false, startBlockers: ["brief"] },
+      readiness: { items: [], blockingGaps: 0, ready: false, startBlockers: ["instructions"] },
     }))
     renderPanel()
     let panel = await screen.findByTestId("project-autopilot-panel")
     const gate = within(panel).getByTestId("autopilot-start-gate")
     expect(within(gate).queryByText(/source and target languages/i)).not.toBeInTheDocument()
-    expect(within(gate).getByRole("link", { name: "Open the translation brief" })).toBeInTheDocument()
+    expect(within(gate).getByRole("link", { name: "Open the instructions" })).toBeInTheDocument()
 
     cleanup()
     fetchMock.mockResolvedValue(overview({
@@ -535,7 +552,7 @@ describe("ProjectAutopilotPanel", () => {
     renderPanel()
     const panel = await screen.findByTestId("project-autopilot-panel")
 
-    expect(within(panel).getByRole("button", { name: "View 2 needs attention" })).toBeInTheDocument()
+    expect(within(panel).getByRole("button", { name: "View 2 issues needing attention" })).toBeInTheDocument()
     expect(within(panel).getByText(/2 issues need attention/)).toBeInTheDocument()
   })
 
@@ -667,6 +684,32 @@ describe("ProjectAutopilotPanel", () => {
     expect(screen.getByText(/Working across 1 file.*4 of 10 passages complete/)).toBeInTheDocument()
   })
 
+  // AQU-1847. The per-user start throttle refuses with its own code, and the
+  // difference matters to the person reading the card: "could not start" sends
+  // them to check their AI setup, when all they have to do is wait. Both
+  // branches are asserted because the generic one is the fallback the panel
+  // keeps for every other failure.
+  it("distinguishes a throttled start from Autopilot failing to start", async () => {
+    fetchMock.mockResolvedValue(overview({ files: [] }))
+    startMock.mockRejectedValueOnce(
+      new MockContextualApiError("start project autopilot failed: HTTP 429", 429, "start_throttled"),
+    )
+    renderPanel()
+    await act(async () => { await Promise.resolve() })
+
+    fireEvent.click(await screen.findByRole("button", { name: "Run Autopilot" }))
+    expect(await screen.findByText("Too many Autopilot runs started. Wait a few minutes and try again."))
+      .toBeInTheDocument()
+    expect(screen.queryByText("Autopilot could not start.")).not.toBeInTheDocument()
+
+    // Any other failure keeps the generic wording — and a later throttle
+    // message must not persist over it.
+    startMock.mockRejectedValueOnce(new Error("offline"))
+    fireEvent.click(screen.getByRole("button", { name: "Run Autopilot" }))
+    expect(await screen.findByText("Autopilot could not start.")).toBeInTheDocument()
+    expect(screen.queryByText(/Too many Autopilot runs started/)).not.toBeInTheDocument()
+  })
+
   it("retains the last good snapshot and marks it stale when refresh fails", async () => {
     vi.useFakeTimers()
     fetchMock.mockResolvedValueOnce(overview({ activeRuns: 1, files: [fileRow()] })).mockRejectedValueOnce(new Error("offline"))
@@ -776,7 +819,7 @@ describe("ProjectAutopilotPanel", () => {
     expect(within(panel).getByText("Waiting on LUK 4:1–4:12 — 6 drafts to review."))
       .toBeInTheDocument()
     // The tile leads with the actionable 6, not the 212-deep pile.
-    expect(within(panel).getByRole("button", { name: "View 6 ready to review" }))
+    expect(within(panel).getByRole("button", { name: "View 6 drafts ready to review" }))
       .toBeInTheDocument()
     expect(within(panel).getByText("+206 in earlier passages")).toBeInTheDocument()
   })
@@ -798,7 +841,7 @@ describe("ProjectAutopilotPanel", () => {
     renderPanel()
 
     const panel = await screen.findByTestId("project-autopilot-panel")
-    expect(within(panel).getByRole("button", { name: "View 6 ready to review" }))
+    expect(within(panel).getByRole("button", { name: "View 6 drafts ready to review" }))
       .toBeInTheDocument()
     // AC: no "+0 more".
     expect(within(panel).queryByText(/in earlier passages/)).not.toBeInTheDocument()
@@ -815,7 +858,7 @@ describe("ProjectAutopilotPanel", () => {
 
     const panel = await screen.findByTestId("project-autopilot-panel")
     expect(within(panel).getByText("212 drafts are ready for review.")).toBeInTheDocument()
-    expect(within(panel).getByRole("button", { name: "View 212 ready to review" }))
+    expect(within(panel).getByRole("button", { name: "View 212 drafts ready to review" }))
       .toBeInTheDocument()
     expect(within(panel).queryByText(/in earlier passages/)).not.toBeInTheDocument()
   })
@@ -834,7 +877,7 @@ describe("ProjectAutopilotPanel", () => {
     const panel = await screen.findByTestId("project-autopilot-panel")
     // Naming one of two parked passages would be a guess; the count still splits.
     expect(within(panel).queryByText(/Waiting on/)).not.toBeInTheDocument()
-    expect(within(panel).getByRole("button", { name: "View 9 ready to review" }))
+    expect(within(panel).getByRole("button", { name: "View 9 drafts ready to review" }))
       .toBeInTheDocument()
     expect(within(panel).getByText("+203 in earlier passages")).toBeInTheDocument()
   })
@@ -852,7 +895,7 @@ describe("ProjectAutopilotPanel", () => {
 
     const panel = await screen.findByTestId("project-autopilot-panel")
     expect(within(panel).getByTestId("autopilot-lane-static")).toHaveTextContent("Burmese")
-    expect(within(panel).queryByRole("combobox", { name: "Target language Autopilot will draft" }))
+    expect(within(panel).queryByRole("combobox", { name: "Language lane Autopilot will draft" }))
       .not.toBeInTheDocument()
   })
 
@@ -870,7 +913,7 @@ describe("ProjectAutopilotPanel", () => {
 
     const panel = await screen.findByTestId("project-autopilot-panel")
     const user = userEvent.setup()
-    const select = within(panel).getByRole("combobox", { name: "Target language Autopilot will draft" })
+    const select = within(panel).getByRole("combobox", { name: "Language lane Autopilot will draft" })
     expect(select).toHaveTextContent("Burmese")
     expect(within(panel).getByTestId("autopilot-lane")).toBeInTheDocument()
 
@@ -901,7 +944,7 @@ describe("ProjectAutopilotPanel", () => {
 
     const panel = await screen.findByTestId("project-autopilot-panel")
     expect(within(panel).getByTestId("autopilot-lane-static")).toHaveTextContent("Burmese")
-    expect(within(panel).queryByRole("combobox", { name: "Target language Autopilot will draft" }))
+    expect(within(panel).queryByRole("combobox", { name: "Language lane Autopilot will draft" }))
       .not.toBeInTheDocument()
     expect(within(panel).queryByRole("button", { name: "Run Autopilot" })).not.toBeInTheDocument()
   })
@@ -919,7 +962,7 @@ describe("ProjectAutopilotPanel", () => {
     expect(within(panel).queryByRole("button", { name: "Run Autopilot" })).not.toBeInTheDocument()
 
     const user = userEvent.setup()
-    await user.click(within(panel).getByRole("combobox", { name: "Target language Autopilot will draft" }))
+    await user.click(within(panel).getByRole("combobox", { name: "Language lane Autopilot will draft" }))
     await user.click(await screen.findByRole("option", { name: "th" }))
 
     await waitFor(() =>
@@ -946,7 +989,7 @@ describe("ProjectAutopilotPanel", () => {
 
     const panel = await screen.findByTestId("project-autopilot-panel")
     const user = userEvent.setup()
-    const select = within(panel).getByRole("combobox", { name: "Target language Autopilot will draft" })
+    const select = within(panel).getByRole("combobox", { name: "Language lane Autopilot will draft" })
     await user.click(select)
     await user.click(await screen.findByRole("option", { name: "th" }))
     await waitFor(() => expect(select).toHaveTextContent("th"))

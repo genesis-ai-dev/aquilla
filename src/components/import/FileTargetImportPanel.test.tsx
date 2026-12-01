@@ -34,6 +34,11 @@ vi.mock("@/components/ui/scroll-area", () => ({
 
 import { FileTargetImportPanel, type FileTargetPanelBack } from "./FileTargetImportPanel"
 import { applyEBibleTargetImport } from "@/lib/import"
+import { CATALOGS } from "@/lib/i18n/messages/all"
+import { translate } from "@/lib/i18n/translate"
+import { formatCount } from "@/lib/i18n/format"
+import { filmFetch, framesAsHundredthsVtt, properlyTimedVtt } from "@/lib/parsers/frame-timecode.fixtures"
+import { expectClickNote } from "@/test-utils/tooltip"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -250,14 +255,60 @@ describe("FileTargetImportPanel — optimistic bulk import", () => {
     // Went straight to review — not the "unsupported file type" error path.
     expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
     expect(screen.getByText(/2 matched/i)).toBeInTheDocument()
-    // Positional matching triggers the order-match warning.
-    expect(screen.getByText(/Matched in order, not by reference or timing/)).toBeInTheDocument()
+    // Positional matching triggers the order-match warning — worded for cues
+    // on a file whose lines have no timings (AQU-1375).
+    expect(screen.getByText(
+      "The open file's lines have no timings, so cues were matched in order. Check each cue's source text.",
+    )).toBeInTheDocument()
     // Rows are labelled by the cue's timecode, never by an internal UUID.
     expect(screen.getByText(/00:00:01\.000\s*-->\s*00:00:04\.000/)).toBeInTheDocument()
     expect(screen.getByText(/00:00:05\.000\s*-->\s*00:00:08\.000/)).toBeInTheDocument()
     // &nbsp; must be decoded before it can reach a target cell.
     expect(screen.getByText("Second cue translated")).toBeInTheDocument()
     expect(screen.queryByText(/&nbsp;/)).not.toBeInTheDocument()
+  })
+
+  // AQU-2197: a target subtitle file whose times are frame numbers written as
+  // hundredths gets the same warning, choice and conversion as every other
+  // VTT import, before its cues are matched to the file's lines.
+  it("AQU-2197: warns about times written as frame numbers in hundredths, and lets the person keep them", async () => {
+    renderPanel()
+    await selectFile(makeFile(framesAsHundredthsVtt(), "episode.vtt"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByTestId("frames-as-hundredths")).toHaveTextContent(/frame numbers written as hundredths/)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("frames-as-hundredths-keep"))
+    })
+    expect(screen.getByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByTestId("frames-as-hundredths-keep")).toHaveAttribute("aria-checked", "true")
+  })
+
+  // The destination's film is read up front; when its rate is still on the
+  // way as the file is read, the review settles on it once it lands.
+  it("AQU-2197: converts at the destination's linked film's rate, even when it lands after the file", async () => {
+    let land!: () => void
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
+      land = () => resolve(filmFetch("23.976")())
+    })))
+    try {
+      renderPanel({ filmUrl: "https://cdn.example.test/videos/target-film/master.m3u8" })
+      await selectFile(makeFile(framesAsHundredthsVtt(), "episode.vtt"))
+      expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+      expect(screen.getByTestId("frames-as-hundredths-rate-source")).toHaveAttribute("data-from", "pending")
+      await act(async () => { land() })
+      await waitFor(() => expect(screen.getByTestId("frames-as-hundredths-rate-source"))
+        .toHaveTextContent("Converted at 23.976 frames a second, the film's rate."))
+      expect(screen.getByText(/review matches/i)).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("AQU-2197: says nothing about a properly timed target subtitle file", async () => {
+    renderPanel()
+    await selectFile(makeFile(properlyTimedVtt(), "episode.vtt"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.queryByTestId("frames-as-hundredths")).toBeNull()
   })
 
   // WHY: while a slow enqueue is in flight the Import button must be disabled so
@@ -295,6 +346,49 @@ describe("FileTargetImportPanel — optimistic bulk import", () => {
 // UUID would be the only alternative), and match positionally — which means the
 // order-match warning has to be visible before anything commits.
 
+// AQU-2508: a Paratext bridge (`\v 27-28`) over verses the open file keeps
+// apart used to be dropped as an unmatched row, so the bridged translation
+// never reached the project and both verses stayed empty.
+describe("FileTargetImportPanel — a bridged verse range (AQU-2508)", () => {
+  const luke = [26, 27, 28, 29].map((v) => ({
+    cellId: `cell-luk-5-${v}`,
+    fileId: "file-1",
+    canonicalRef: `LUK 5:${v}`,
+    sourceEventId: `se-${v}`,
+    targetEventId: undefined,
+    translated: "",
+    original: `SOURCE ${v}`,
+  }))
+  const BRIDGED_USFM =
+    "\\id LUK\n\\c 5\n\\v 26 Amazed.\n\\v 27-28 He saw a publican, and followed him.\n\\v 29 A feast.\n"
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(applyEBibleTargetImport).mockResolvedValue({ committedCount: 0, skippedCount: 0 })
+  })
+
+  it("pairs the bridge with the range's first verse, pills it, and leaves it for a person to tick", async () => {
+    renderPanel({ cells: luke })
+    await selectFile(makeFile(BRIDGED_USFM, "luke.usfm"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+
+    const row = screen
+      .getByText("He saw a publican, and followed him.")
+      .closest<HTMLElement>("[data-review-cell]")!
+    // Paired with verse 27 — the bridge's own spelling shown beside it.
+    expect(row.textContent).toContain("LUK 5:27")
+    expect(row.textContent).toContain("LUK 5:27-28")
+    expect(row.textContent).toContain("Bridged verses")
+    // Unticked: anchoring a range is a decision, not a plain pairing.
+    expect(row.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked).toBe(false)
+    // The plain verses either side are ticked as usual.
+    const plain = screen.getByText("Amazed.").closest<HTMLElement>("[data-review-cell]")!
+    expect(plain.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked).toBe(true)
+    // Nothing is unmatched any more — the translation is no longer stranded.
+    expect(screen.queryByText(/unmatched row/i)).not.toBeInTheDocument()
+  })
+})
+
 describe("FileTargetImportPanel — subtitle target import (AQU-1144)", () => {
   const SRT_FIXTURE = [
     "1",
@@ -331,7 +425,7 @@ describe("FileTargetImportPanel — subtitle target import (AQU-1144)", () => {
     expect(screen.getByText("00:00:05,500 --> 00:00:08,250")).toBeInTheDocument()
     // Positional matching is lossy if the cue count drifts, so the user must be
     // warned to eyeball alignment before importing.
-    expect(screen.getByText(/Matched in order, not by reference or timing/)).toBeInTheDocument()
+    expect(screen.getByText(/The open file's lines have no timings, so cues were matched in order/)).toBeInTheDocument()
   })
 
   it("reaches the review step for a .sbv file, labelled by cue timecode", async () => {
@@ -453,7 +547,8 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
       [100000, 100800, "TARGET far away"],
     ]), "episode.vtt"))
     expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
-    expect(screen.getByText("1 unmatched row")).toHaveClass("text-amber-600")
+    // A subtitle file's rows are cues, in the counts as in the list (AQU-1375).
+    expect(screen.getByText("1 unmatched cue")).toHaveClass("text-amber-600")
     expect(screen.getByText("1 broken timecode")).toHaveClass("text-amber-600")
     expect(screen.getByText("3 cells not covered")).toHaveClass("text-amber-600")
     // The lists, with a reason per cue and each uncovered line by name —
@@ -497,6 +592,12 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
     expect(within(rowOf("swap two")).getByRole("button", { name: /Contested/ })).toHaveAttribute("aria-expanded", "false")
     expect(screen.getAllByText("Same timing")).toHaveLength(2)
     expect(rowOf("PETER")).toHaveTextContent("Same timing")
+    // AQU-2260 (Sam, Oct 29): nothing explains itself on hover. The pill says
+    // what it means on a click; the text buttons have no hover at all.
+    expect(within(rowOf("PETER")).getByText("Same timing")).not.toHaveAttribute("title")
+    expect(within(rowOf("swap one")).getByRole("button", { name: /Contested/ })).not.toHaveAttribute("title")
+    expect(within(rowOf("PETER")).getByRole("button", { name: "Swap" })).not.toHaveAttribute("title")
+    await expectClickNote(within(rowOf("PETER")).getByText("Same timing"), "check which is which")
     expect(screen.getByText("Already there")).toBeInTheDocument()
     // No sentence explains them: the "To check" switch and the pills do.
     expect(screen.queryByText(/competed with another cue/)).toBeNull()
@@ -556,6 +657,7 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
       expect([cueOn(1), cueOn(2)]).toEqual(["swap one", "swap two"])
 
       fireEvent.click(toggle("swap one"))
+      expect(within(rowOf("swap one")).getByRole("button", { name: "Swap" })).not.toHaveAttribute("title")
       fireEvent.click(within(rowOf("swap one")).getByRole("button", { name: "Swap" }))
       expect([cueOn(1), cueOn(2)]).toEqual(["swap two", "swap one"])
       // Still one contest, still open on line 1, now offering the other cue.
@@ -755,6 +857,7 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
         const row = el.closest("label")
         return row !== null && new RegExp(`SOURCE ${el.textContent!.split(" ")[1]}(?!\\d)`).test(row.textContent!)
       }).length
+    const looseFitWarning = translate(CATALOGS.en, "importExport.review.looseFitWarning")
 
     it("applies the shift, ticked, and says how far and how much it helped", async () => {
       renderPanel({ cells: episodeLines })
@@ -763,7 +866,7 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
       const box = screen.getByLabelText(/^Shift timings 2 seconds earlier \(lines up \d+ more\)$/)
       expect(box).toBeChecked()
       expect(onOwnLine()).toBe(30)
-      expect(screen.queryByText(/partly overlap/)).not.toBeInTheDocument()
+      expect(screen.queryByText(looseFitWarning)).not.toBeInTheDocument()
     })
 
     it("unticked, pairs the file as delivered, and ticked again, shifts it back", async () => {
@@ -779,7 +882,7 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
       await waitFor(() => expect(box()).toBeEnabled())
       expect(box()).not.toBeChecked()
       expect(onOwnLine()).toBeLessThan(10)
-      expect(screen.getByText(/partly overlap/)).toBeInTheDocument()
+      expect(screen.getByText(looseFitWarning)).toBeInTheDocument()
       fireEvent.click(box())
       await waitFor(() => expect(box()).toBeEnabled())
       expect(box()).toBeChecked()
@@ -870,6 +973,258 @@ describe("FileTargetImportPanel — a review screen that says what happened (AQU
   })
 })
 
+describe("FileTargetImportPanel — untimed imports say why a row found no line (AQU-1375)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(applyEBibleTargetImport).mockResolvedValue({ committedCount: 0, skippedCount: 0 })
+  })
+
+  const openList = (title: RegExp) => {
+    const details = screen.getByText(title).closest("details")!
+    act(() => {
+      details.open = true
+      fireEvent(details, new Event("toggle"))
+    })
+  }
+  const entryOf = (text: string) => screen.getByText(text).closest("li")!
+
+  it("lists a USFM file's unmatched verses as verses, each with its reason", async () => {
+    renderPanel()
+    await selectFile(makeFile("\\id GEN\n\\c 1\n\\v 1 One\n\\v 1 One again\n\\v 7 Seven\n"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    // The count above names them as the list does.
+    expect(screen.getByText("2 unmatched verses")).toHaveClass("text-amber-600")
+    openList(/Verses that didn't find a line/)
+    expect(within(entryOf("One again")).getByText("This reference appears twice")).toBeInTheDocument()
+    expect(within(entryOf("Seven")).getByText("No line has this reference")).toBeInTheDocument()
+  })
+
+  // Since AQU-2508 such a bridge normally LANDS on the range's first verse
+  // (covered in the AQU-2508 block above), so what is left to explain is a
+  // bridge with no line to anchor on — here the file starts at verse 2.
+  it("names the verses of a bridge the file keeps apart and cannot anchor", async () => {
+    const fromTwo = [2, 3].map((v) => ({
+      cellId: `cell-gen-1-${v}`,
+      fileId: "file-1",
+      canonicalRef: `GEN 1:${v}`,
+      sourceEventId: `se-${v}`,
+      targetEventId: undefined,
+      translated: "",
+      original: `source ${v}`,
+    }))
+    renderPanel({ cells: fromTwo })
+    await selectFile(makeFile("\\id GEN\n\\c 1\n\\v 1-2 Both verses\n"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    openList(/Verses that didn't find a line/)
+    expect(
+      within(entryOf("Both verses")).getByText("Covers verses 1–2, which are separate lines here"),
+    ).toBeInTheDocument()
+  })
+
+  it("names both sides when the file is for another book", async () => {
+    renderPanel()
+    await selectFile(makeFile("\\id EXO\n\\c 1\n\\v 1 Uno\n\\v 2 Dos\n", "exodus.usfm"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByText("This file is for Exodus 1; the open file is Genesis 1.")).toHaveClass("text-amber-600")
+  })
+
+  // AQU-1365: the import stays on the file the person chose (it never moves
+  // by itself), so going to the right one is offered, not done.
+  it("offers the file that holds the other book, when exactly one does", async () => {
+    const onUseFile = vi.fn()
+    const fileForBook = vi.fn((book: string) => (book === "EXO" ? { id: "file-exo", name: "Exodus" } : undefined))
+    renderPanel({ fileForBook, onUseFile })
+    await selectFile(makeFile("\\id EXO\n\\c 1\n\\v 1 Uno\n\\v 2 Dos\n", "exodus.usfm"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(fileForBook).toHaveBeenCalledWith("EXO")
+    const note = screen.getByText(/This file is for Exodus 1/)
+    expect(note).toHaveTextContent("This file is for Exodus 1; the open file is Genesis 1. Import into Exodus instead")
+    fireEvent.click(within(note).getByRole("button", { name: "Import into Exodus instead" }))
+    expect(onUseFile).toHaveBeenCalledWith("file-exo")
+  })
+
+  it("offers no other file when none or several hold the book", async () => {
+    const fileForBook = vi.fn(() => undefined)
+    renderPanel({ fileForBook, onUseFile: vi.fn() })
+    await selectFile(makeFile("\\id EXO\n\\c 1\n\\v 1 Uno\n\\v 2 Dos\n", "exodus.usfm"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByText(/This file is for Exodus 1/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /instead/ })).not.toBeInTheDocument()
+  })
+
+  it("says nothing of the kind for the right file — a clean import reviews exactly as before", async () => {
+    renderPanel()
+    await selectFile(makeFile(USFM_FIXTURE))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    for (const note of [/This file is for/, /Matched in order/, /in this file:/, /Paired with lines/, /didn't find a line/]) {
+      expect(screen.queryByText(note)).not.toBeInTheDocument()
+    }
+    expect(screen.queryByText("Source differs")).not.toBeInTheDocument()
+  })
+
+  it("says a spreadsheet was matched in order, and when its row count differs from the file's", async () => {
+    renderPanel()
+    await selectFile(makeFile("target\nUno\nDos\nTres\n", "genesis.csv"))
+    fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByText("Matched in order, not by reference or timing. Check each row's source text.")).toBeInTheDocument()
+    expect(screen.getByText(
+      "Rows in this file: 3. Lines in the open file: 2. If a row was added or left out, every row after it is on the wrong line.",
+    )).toHaveClass("text-amber-600")
+  })
+
+  it("counts cues, not rows, for a subtitle file — and says nothing when the counts agree", async () => {
+    renderPanel()
+    await selectFile(makeFile("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nUno\n\n00:00:03.000 --> 00:00:04.000\nDos\n", "ep.vtt"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.queryByText(/in this file:/)).not.toBeInTheDocument()
+
+    cleanup()
+    renderPanel({ cells: BASE_CELLS.slice(0, 1) })
+    await selectFile(makeFile("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nUno\n\n00:00:03.000 --> 00:00:04.000\nDos\n", "ep.vtt"))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByText(/^Cues in this file: 2\. Lines in the open file: 1\./)).toBeInTheDocument()
+  })
+
+  describe("a spreadsheet with a source column pairs rows by it", () => {
+    const mapAndReview = async (csv: string) => {
+      renderPanel()
+      await selectFile(makeFile(csv, "genesis.csv"))
+      fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+      expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    }
+    const rowOf = (text: string) => screen.getByText(text).closest<HTMLElement>("[data-review-cell]")!
+    const checkboxIn = (row: HTMLElement) => row.querySelector("input[type=checkbox]") as HTMLInputElement
+
+    it("keeps every row on its own line past a stray title row, and lists the title as not in the file", async () => {
+      await mapAndReview("source,target\nGenesis draft,Génesis\nIn the beginning,Uno\nAnd the earth was formless,Dos\n")
+      expect(screen.getByText("Paired with lines by source text. Rows whose source doesn't match their line are left unticked.")).toBeInTheDocument()
+      expect(screen.getByText("2 matched")).toBeInTheDocument()
+      expect(screen.getByText("1 unmatched row")).toBeInTheDocument()
+      expect(screen.queryByText(/Matched in order/)).not.toBeInTheDocument()
+      expect(rowOf("Uno")).toHaveAttribute("data-review-cell", "cell-gen-1-1")
+      expect(rowOf("Dos")).toHaveAttribute("data-review-cell", "cell-gen-1-2")
+      expect(checkboxIn(rowOf("Uno")).checked).toBe(true)
+      openList(/Rows that didn't find a line/)
+      expect(within(entryOf("Génesis")).getByText("No line has this source text")).toBeInTheDocument()
+    })
+
+    it("flags, shows and unticks a row whose source doesn't match its line", async () => {
+      await mapAndReview("source,target\nIn the beginning,Uno\nSomething else entirely,Dos\n")
+      const row = rowOf("Dos")
+      expect(within(row).getByText("Source differs")).toBeInTheDocument()
+      // AQU-2260: what the pill means opens on a click, never a hover.
+      expect(within(row).getByText("Source differs")).not.toHaveAttribute("title")
+      await expectClickNote(within(row).getByText("Source differs"), "doesn't match the line it was paired with")
+      expect(within(row).getByText("Source in this row: Something else entirely")).toBeInTheDocument()
+      expect(checkboxIn(row).checked).toBe(false)
+      expect(screen.getByRole("tab", { name: /To check 1/ })).toBeInTheDocument()
+      // The counts agree with the Import button: the unticked row is to check,
+      // not matched.
+      expect(screen.getByText("1 matched")).toBeInTheDocument()
+      expect(screen.getByText("1 to check")).toHaveClass("text-amber-600")
+      expect(screen.getByRole("button", { name: "Import 1 cell" })).toBeInTheDocument()
+    })
+
+    it("assumes no source column unless one is headed as source", async () => {
+      await mapAndReview("text,translation\nIn the beginning,Uno\nAnd the earth was formless,Dos\n")
+      expect(screen.getByText(/Matched in order/)).toBeInTheDocument()
+    })
+  })
+
+  describe("a spreadsheet with start and end columns matches by timing", () => {
+    const timedLine = (n: number, startMs: number, endMs: number) => ({
+      cellId: `line-${n}`,
+      fileId: "file-1",
+      canonicalRef: null,
+      sourceEventId: `se-${n}`,
+      targetEventId: undefined,
+      translated: "",
+      original: `SOURCE ${n}`,
+      startMs,
+      endMs,
+    })
+    const lines = [timedLine(1, 1000, 2000), timedLine(2, 3000, 4000), timedLine(3, 5000, 6000)]
+
+    it("pairs by time — an extra row in the middle displaces nothing — labelled by timecode", async () => {
+      renderPanel({ cells: lines })
+      await selectFile(makeFile(
+        "id,start,end,translation\n1,00:00:01.000,00:00:02.000,Uno\n2,00:00:02.300,00:00:02.700,Extra\n" +
+          "3,00:00:03.000,00:00:04.000,Dos\n4,00:00:05.000,00:00:06.000,Tres\n",
+        "episode.csv",
+      ))
+      fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+      expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+      expect(screen.queryByText(/matched in order/i)).not.toBeInTheDocument()
+      expect(screen.getByText("Dos").closest("[data-review-cell]")).toHaveAttribute("data-review-cell", "line-2")
+      expect(screen.getByText("Tres").closest("[data-review-cell]")).toHaveAttribute("data-review-cell", "line-3")
+      // The "id" column was taken as the label, which the timing match shows.
+      expect(within(screen.getByText("Uno").closest<HTMLElement>("[data-review-cell]")!).getByText("1")).toBeInTheDocument()
+      expect(screen.getByText("1 unmatched row")).toBeInTheDocument()
+    })
+
+    it("on a file whose lines have no timings, says its rows were matched in order", async () => {
+      renderPanel({ cells: [{ ...lines[0], startMs: undefined, endMs: undefined }, { ...lines[1], startMs: undefined, endMs: undefined }] })
+      await selectFile(makeFile("start,end,translation\n00:00:01.000,00:00:02.000,Uno\n00:00:03.000,00:00:04.000,Dos\n", "ep.csv"))
+      fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+      expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+      expect(screen.getByText(
+        "The open file's lines have no timings, so rows were matched in order. Check each row's source text.",
+      )).toBeInTheDocument()
+    })
+
+    it("still matches a verse sheet's references on a file of untimed verses", async () => {
+      renderPanel()
+      await selectFile(makeFile("ref,start,end,target\nGEN 1:2,00:00:09.000,00:00:12.000,Dos\n", "audio-timing.csv"))
+      fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+      expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+      expect(screen.getByText("Dos").closest("[data-review-cell]")).toHaveAttribute("data-review-cell", "cell-gen-1-2")
+    })
+  })
+
+  it("names a matched row by its line's reference, with the file's spelling beside it, and an unmatched one as typed", async () => {
+    renderPanel()
+    await selectFile(makeFile("ref,target\ngen 1:1,Uno\nGEN 1:2,Dos\nGNE 1:3,Tres\n", "genesis.csv"))
+    fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    const rowOf = (text: string) => screen.getByText(text).closest<HTMLElement>("[data-review-cell]")!
+    expect(within(rowOf("Uno")).getByText("GEN 1:1")).toBeInTheDocument()
+    expect(within(rowOf("Uno")).getByText("as written: gen 1:1")).toBeInTheDocument()
+    expect(within(rowOf("Dos")).getByText("GEN 1:2")).toBeInTheDocument()
+    expect(within(rowOf("Dos")).queryByText(/as written/)).not.toBeInTheDocument()
+    openList(/Rows that didn't find a line/)
+    expect(within(entryOf("Tres")).getByText("GNE 1:3")).toBeInTheDocument()
+  })
+
+  it("lists a spreadsheet's unmatched rows as rows", async () => {
+    renderPanel()
+    await selectFile(makeFile("ref,target\nGEN 1:1,Uno\n,Sin referencia\n", "genesis.csv"))
+    fireEvent.click(await screen.findByRole("button", { name: "Map columns" }))
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    openList(/Rows that didn't find a line/)
+    expect(within(entryOf("Sin referencia")).getByText("No reference")).toBeInTheDocument()
+    expect(within(entryOf("Sin referencia")).getByText("Row 2")).toBeInTheDocument()
+  })
+})
+
+// AQU-1375: the review's figures take the catalogue's plural forms — French
+// read "1 correspondances" — and a row with no label of its own is named in
+// the reader's language, not a hard-coded English "Row N".
+describe("FileTargetImportPanel — review figures and labels in other languages", () => {
+  const fr = (key: Parameters<typeof translate>[1], vars: Record<string, string>) => translate(CATALOGS.fr, key, vars, "fr")
+
+  it("says one match in the singular in French", () => {
+    expect(fr("importExport.review.matchedCount", { count: formatCount(1, "fr") })).toBe("1 correspondance")
+    expect(fr("importExport.review.matchedCount", { count: formatCount(4, "fr") })).toBe("4 correspondances")
+    expect(fr("importExport.review.unmatchedVerseCount", { count: formatCount(2, "fr") })).toBe("2 versets non appariés")
+  })
+
+  it("names an unlabelled row or cue by its place", () => {
+    expect(fr("importExport.review.rowNumber", { number: "3" })).toBe("Ligne 3")
+    expect(fr("importExport.review.cueNumber", { number: "3" })).toBe("Réplique 3")
+  })
+})
+
 describe("FileTargetImportPanel — the back arrow", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -927,5 +1282,58 @@ describe("FileTargetImportPanel — the back arrow", () => {
       fireEvent.click(screen.getByRole("button", { name: /import 2 cells/i }))
     })
     expect(back.current()).toMatchObject({ disabled: true })
+  })
+})
+
+// AQU-1365: hosted by the Import dialog's "A translation" path, which has
+// already chosen the file. WHY: the person dropped it once; a second drop step
+// would read as the import having lost it, and Back must return to the
+// dialog's own file choice rather than to a drop zone they never saw.
+describe("FileTargetImportPanel — a file chosen by the host (AQU-1365)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(applyEBibleTargetImport).mockResolvedValue({ committedCount: 2, skippedCount: 0 })
+  })
+
+  it("reads the host's file once, without showing its own drop step", async () => {
+    const file = makeFile(USFM_FIXTURE)
+    const arrayBuffer = vi.spyOn(file, "arrayBuffer")
+    renderPanel({ initialFile: file })
+    expect(screen.queryByText(/drop a file here/i)).not.toBeInTheDocument()
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    expect(screen.getByText(/2 matched/i)).toBeInTheDocument()
+    expect(arrayBuffer).toHaveBeenCalledTimes(1)
+  })
+
+  it("goes back to the host's file choice from the review", async () => {
+    let back: FileTargetPanelBack | null = null
+    const onBackToFileChoice = vi.fn()
+    renderPanel({
+      initialFile: makeFile(USFM_FIXTURE),
+      onBackToFileChoice,
+      onBackChange: (b) => { back = b },
+    })
+    expect(await screen.findByText(/review matches/i)).toBeInTheDocument()
+    act(() => back!.onBack())
+    expect(onBackToFileChoice).toHaveBeenCalledTimes(1)
+  })
+
+  it("goes back from a spreadsheet's column mapping to the host's file choice", async () => {
+    let back: FileTargetPanelBack | null = null
+    const onBackToFileChoice = vi.fn()
+    renderPanel({
+      initialFile: makeFile("ref,target\nGEN 1:1,Uno\nGEN 1:2,Dos\n", "genesis.csv"),
+      onBackToFileChoice,
+      onBackChange: (b) => { back = b },
+    })
+    expect(await screen.findByRole("button", { name: "Map columns" })).toBeInTheDocument()
+    act(() => back!.onBack())
+    expect(onBackToFileChoice).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows its own drop step with the reason when the host's file can't be read", async () => {
+    renderPanel({ initialFile: makeFile("\\id GEN\n\\c 1\n", "empty.usfm") })
+    expect(await screen.findByText(/drop a file here/i)).toBeInTheDocument()
+    expect(screen.getByText(/no verses/i)).toBeInTheDocument()
   })
 })

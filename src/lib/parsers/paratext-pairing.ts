@@ -12,6 +12,7 @@
 
 import { v7 as uuidv7 } from "uuid"
 import { parseUsfmLossless } from "./usfm-lossless"
+import { projectUsfmCellText } from "./usfm-content-only"
 import { getBookName, getBookOrdinal } from "../file-labeling/bible-book-names"
 import { bookDisplayName, type ParatextBookName } from "./paratext"
 
@@ -31,6 +32,9 @@ export interface PairedRow {
   /** Target text (the consultant's translation). Empty when absent. */
   targetText: string
   paragraphStart?: boolean
+  /** AQU-2184: the paragraph's own USFM marker ("p", "q1", …) when one opened
+   *  the block. Carries poetry level through to the HTML export. */
+  paragraphMarker?: string
 }
 
 export interface PairedBook {
@@ -104,15 +108,23 @@ export function pairSourceTarget(
         order: verse.textStart,
         ref: verse.ref,
         type: "verse" as const,
-        targetText: verse.text.trim(),
+        // AQU-2743: the same content-only projection every other USFM import
+        // path applies. The target column is what a translator edits, and the
+        // editor hydrates it from the stored string — raw `\f`/`\wj` here
+        // spills markers into the editor the moment the cell is clicked
+        // (AQU-1363). A `PairedRow` carries text and nothing else, so a note
+        // leaves with the rest of the markup rather than riding inline.
+        targetText: projectUsfmCellText(verse.text).text,
         paragraphStart: verse.paragraphStart,
+        paragraphMarker: verse.paragraphMarker,
       })),
       ...doc.headings.map((heading) => ({
         order: heading.textStart,
         ref: heading.ref,
         type: heading.kind,
-        targetText: heading.text.trim(),
+        targetText: projectUsfmCellText(heading.text).text,
         paragraphStart: undefined,
+        paragraphMarker: undefined as string | undefined,
       })),
     ].sort((a, b) => a.order - b.order)
 
@@ -138,6 +150,7 @@ export function pairSourceTarget(
         sourceText,
         targetText: span.targetText,
         ...(span.paragraphStart ? { paragraphStart: true } : {}),
+        ...(span.paragraphMarker ? { paragraphMarker: span.paragraphMarker } : {}),
       }
     })
 
@@ -187,6 +200,8 @@ export interface BilingualCell {
   sourceText: string
   targetText: string
   paragraphStart?: boolean
+  /** AQU-2184: see `PairedRow.paragraphMarker`. */
+  paragraphMarker?: string
 }
 
 export interface BilingualBookPlan {
@@ -231,6 +246,7 @@ export function buildBilingualPlan(
       sourceText: r.sourceText,
       targetText: r.targetText,
       ...(r.paragraphStart ? { paragraphStart: true } : {}),
+      ...(r.paragraphMarker ? { paragraphMarker: r.paragraphMarker } : {}),
     })),
     bothCount: book.bothCount,
     sourceOnlyCount: book.sourceOnlyCount,

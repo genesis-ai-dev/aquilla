@@ -27,6 +27,11 @@ export interface FeatureFlagDefinition {
 }
 
 export const FLAGS: Record<string, FeatureFlagDefinition> = {
+  communityChecking: {
+    labelKey: "projectSettings.checking.flagLabel",
+    descriptionKey: "projectSettings.checking.flagDescription",
+    default: false,
+  },
   contextualTranslation: {
     labelKey: "autopilot.settings.controlsLabel",
     descriptionKey: "autopilot.settings.controlsDescription",
@@ -57,6 +62,41 @@ export const FLAGS: Record<string, FeatureFlagDefinition> = {
     // wins (isFlagEnabled prefers the stored value over the default).
     default: false,
     legacy: true,
+  },
+  agentModes: {
+    labelKey: "agent.mode.flagLabel",
+    descriptionKey: "agent.mode.flagDescription",
+    // Default ON for the same reason as contextualTranslation: this gates
+    // DISCOVERY of the autonomy control, not autonomy itself. The stored mode
+    // is all-off until a human moves a switch, so a visible control costs
+    // nothing — while a hidden one would leave the react loop and the
+    // next-passage button findable only by someone who already knew.
+    default: true,
+  },
+  harmonizer: {
+    labelKey: "harmonizer.flagLabel",
+    descriptionKey: "harmonizer.flagDescription",
+    // Off until checked against real passages: it asks Jev about every passage
+    // where a quotation is left open, and its suggestions sit beside smart
+    // edits in the editor (it rides the same passage request, so it also needs
+    // smart edits on for the project — see `isSmartEditsEnabled`).
+    default: false,
+  },
+  smartEditsLlm: {
+    labelKey: "smartEdits.llmFlagLabel",
+    descriptionKey: "smartEdits.llmFlagDescription",
+    // Opt-in by design: an LLM suggestion spends real credits, so it is only
+    // ever offered to someone who switched this on.
+    default: false,
+  },
+  bibleData: {
+    labelKey: "bibleData.experiment.label",
+    descriptionKey: "bibleData.experiment.description",
+    // AQU-1685: off until someone opts in on their device. Every Bible data
+    // surface (the enrichment rows in the Bible data card, Voices, Who's Who,
+    // the Context tab, Bible data checks) reads it through
+    // src/lib/bible-data/experiment.ts, and shows only while a Bible is open.
+    default: false,
   },
 }
 
@@ -90,6 +130,17 @@ export function isAutopilotVisible(
 ): boolean {
   if (project.autopilotEnabled === true) return true
   return isFlagEnabled(project, "contextualTranslation")
+}
+
+/**
+ * Smart edits are a PROJECT-WIDE setting, on unless a maintainer turned them
+ * off (`ProjectWideSettings.smartEditsEnabled`, stored with the project's other
+ * shared settings). They were a device-local flag in the registry above, which
+ * meant the suggestions a team had earned with its own corrections showed only
+ * to whoever found the switch, one browser at a time.
+ */
+export function isSmartEditsEnabled(project: Pick<ProjectRecord, "smartEditsEnabled">): boolean {
+  return project.smartEditsEnabled !== false
 }
 
 /**

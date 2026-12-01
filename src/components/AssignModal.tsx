@@ -26,6 +26,7 @@
 // in sync-worker/src/events/authorize.ts; the client gate is a UX affordance,
 // not the security boundary.
 
+import { fileDisplayName } from "@/lib/file-display-name"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { UserCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -55,11 +56,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { SearchSelect } from "@/components/ui/search-select"
 import { DatePicker, dateToDeadlineString } from "@/components/ui/date-picker"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
+import { AssignKindField } from "@/components/AssignKindField"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
-import { partitionMembers, type ProjectMember } from "@/lib/frontier/members"
+import { AddProjectMembersHint } from "@/components/AddProjectMembersHint"
+import { hasLanguageWorker, partitionMembers, type ProjectMember } from "@/lib/frontier/members"
 import { SCRIPTURE_FILE_TYPES } from "@/lib/parsers/types"
 import type { FileReference, FileType } from "@/lib/parsers/types"
 import {
@@ -68,6 +72,10 @@ import {
   getFileChapters,
   AssignmentEmitError,
 } from "@/lib/sync/assignments"
+import type { AssignmentKind, AssignmentScopeEntry, AssignmentScopeKind } from "@/lib/sync/assignments"
+import type { OverlapScope } from "@/lib/sync/assignment-overlap"
+import { useAssignmentOverlap } from "@/hooks/useAssignmentOverlap"
+import { AssignmentOverlapNotice } from "@/components/org/AssignmentOverlapNotice"
 import { ROLE } from "@/lib/frontier/roles"
 import {
   canOpenAssignUi,
@@ -77,10 +85,12 @@ import {
 } from "@/lib/sync/role-policy"
 import { groupByCorpus } from "@/lib/sidebar/group-by-corpus"
 import {
-  DEFAULT_LANE_SELECT_VALUE,
-  isDefaultLaneValue,
+  buildLaneItems,
+  lanesStaffedBy,
   laneTagForAssignment,
   selectValueForLane,
+  type AssignLaneOption,
+  type TeamLaneAttachment,
 } from "@/lib/sync/assignment-lane"
 
 type ScopeKind = "selection" | "verses" | "chapters" | "books"
@@ -101,6 +111,27 @@ interface AssignModalProps {
    * to the pre-lane flow).
    */
   targetLanes?: string[]
+  /**
+   * AQU-1977: the project's own target lanes, in order (`assignLaneOptions`).
+   * When given they are the lane select's options and nothing else, so no
+   * "Default language" is offered on a project that has no '' lane — and a
+   * `defaultLane` that names none of them opens on the first.
+   */
+  lanes?: readonly AssignLaneOption[]
+  /**
+   * AQU-1994: the project's lanes at least one of its people is on. `lanes` is
+   * narrowed to these, so this modal offers exactly what the Team card's
+   * Assign work panel offers. `null`/omitted means the server did not say and
+   * leaves the list as it was.
+   */
+  staffedLaneIds?: ReadonlySet<string> | readonly string[] | null
+  /**
+   * AQU-2047: each attached team's lane checks. The same input Assign work
+   * on the project overview passes, so this modal (lane row, plan, org,
+   * editor) offers the same lanes. `null`, omitted, or `[]` leaves the list
+   * as it was.
+   */
+  teamLanes?: readonly TeamLaneAttachment[] | null
   /** Display names keyed by lane tag, including '' for the default lane. */
   laneLabels?: Readonly<Record<string, string>>
   /**
@@ -196,6 +227,9 @@ export function AssignModal({
   activeFileId,
   projectFiles,
   targetLanes,
+  lanes,
+  staffedLaneIds,
+  teamLanes,
   laneLabels,
   defaultLane = "",
   defaultLaneLabel,
@@ -231,6 +265,8 @@ export function AssignModal({
     callerUserId ?? members.find((member) => member.username === author)?.userId ?? null
 
   const [scopeKind, setScopeKind] = useState<ScopeKind>("verses")
+  // AQU-1969: Translate (the assignment as it always was) unless chosen.
+  const [kind, setKind] = useState<AssignmentKind>("translate")
   const [selectedMemberId, setSelectedMemberId] = useState<string>("")
   // AQU-538 (§3.5): the target-language lane this assignment is pinned to. '' =
   // default lane. Only surfaced when the project has extra lanes.
@@ -282,6 +318,7 @@ export function AssignModal({
       setError(null)
       setNote("")
       setDeadlineDate(undefined)
+      setKind("translate")
     }
   }, [open, selectedCellIds.size, activeFileId, isSelfAssignMode, effectiveCallerUserId, defaultLane, effectiveDelegate])
 
@@ -323,7 +360,7 @@ export function AssignModal({
   // AQU-676: the assignee picker must list only the project's own members,
   // never everyone with org-baseline access. Org members inherit access to
   // every project via AD-12 max-wins, so without this filter a per-team mentor
-  // doing assignments sees (and could assign to) other language teams' people.
+  // doing assignments sees (and could assign to) people staffed on other lanes.
   // partitionMembers (AQU-454) keeps only members with a project-specific path
   // (override / group / creator); org-baseline-only members drop out.
   //
@@ -344,36 +381,51 @@ export function AssignModal({
   // in one click via the per-group "Select all".
   const fileGroups = useMemo(() => groupByCorpus(projectFiles), [projectFiles])
 
-  // AQU-538 (§3.5): lane options — the default lane ('') first, then each extra
-  // lane. Only rendered (length > 1) when the project actually has extra lanes,
-  // keeping N=1 projects byte-identical to the pre-lane flow.
-  const laneItems = useMemo(() => {
-    // A lane literally named "default" is not a lane this product can store.
-    const extra = (targetLanes ?? []).filter((lane) => !isDefaultLaneValue(lane))
-    if (extra.length === 0) return [] as { value: string; label: string }[]
-    // AQU-728 / AQU-729: the '' lane IS a real language — the project's own
-    // default target language. Label it with that language's name (e.g.
-    // "Portuguese"). The option value is a sentinel, not '': Base UI treats
-    // '' as "nothing selected", which is what made this control read as
-    // "default". The sentinel is mapped back to the default lane on submit
-    // and is never stored. AQU-1418: a lane row's name wins over the tag for
-    // every lane, the default included; the tag is the fallback.
-    const defaultLabel = laneLabels?.[""]?.trim() || defaultLaneLabel?.trim() || t("dialog.assign.defaultLaneFallback")
-    const all = [
-      { value: DEFAULT_LANE_SELECT_VALUE, label: defaultLabel },
-      ...extra.map((lane) => ({ value: lane, label: laneLabels?.[lane] || lane })),
-    ]
-    // AQU-581: a lane delegate may only assign inside the lanes the org
-    // scoped them to, so don't offer the rest — a lane in this picker that
-    // canSubmitAssignment would then refuse is a dead end, not a choice.
-    // Leads/maintainers pass no grant and keep the full list. Grant scopes
-    // are raw lane tags ('' = default), so compare against the item's raw
-    // tag, not its select value (AQU-729 sentinel).
-    const allowed = laneDelegateLanes(effectiveDelegate)
-    return allowed.length > 0
-      ? all.filter((item) => allowed.includes(laneTagForAssignment(item.value) ?? ""))
-      : all
-  }, [targetLanes, laneLabels, defaultLaneLabel, effectiveDelegate, t])
+  // AQU-538 (§3.5) / AQU-1601: the default lane first, then each extra lane.
+  // One lane still names itself — the field is how a person learns a lane
+  // exists. AQU-728 / AQU-729: the '' lane is a real language, and its option
+  // value is a sentinel because Base UI treats '' as "nothing selected".
+  // AQU-581: a lane delegate may only assign inside the lanes the org scoped
+  // them to. Leads pass no grant and keep the full list.
+  const laneItems = useMemo(
+    () =>
+      buildLaneItems({
+        lanes,
+        targetLanes,
+        laneLabels,
+        defaultLaneLabel,
+        defaultLaneFallback: t("dialog.assign.defaultLaneFallback"),
+        allowedTags: laneDelegateLanes(effectiveDelegate),
+        staffedLaneIds,
+        teamLanes,
+      }),
+    [lanes, targetLanes, laneLabels, defaultLaneLabel, effectiveDelegate, staffedLaneIds, teamLanes, t],
+  )
+  // AQU-1994: the project has lanes but nobody on it is on any of them. The
+  // modal names that instead of offering a language no one can work in, and
+  // refuses the submit — the same answer the Team card's panel gives. Asked of
+  // staffing alone: a lane delegate whose own lanes no longer exist also ends
+  // up with nothing to choose, and that is a different sentence.
+  const noStaffedLanes =
+    Boolean(lanes?.length) && lanesStaffedBy(lanes ?? [], staffedLaneIds).length === 0
+  // AQU-2194: with nobody on the project to give language work to, the picker
+  // holds only the caller (and perhaps the project's maintainers and owners)
+  // and nothing says why: people who only reach the project through the
+  // organisation are left out (AQU-676), and nobody has been staffed on the
+  // new language yet. Say so, and where people are added (the language's
+  // Staff… on the project Overview). Self-assign mode, a missing roster and
+  // the no-staffed-lanes line above already say their own piece.
+  const showStaffHint =
+    !isSelfAssignMode &&
+    !rosterUnavailable &&
+    !noStaffedLanes &&
+    !hasLanguageWorker(eligibleMembers, effectiveCallerUserId)
+  // AQU-1977: given the project's own lanes, a pick that names none of them —
+  // an empty default on a project that has no '' lane — reads as the first.
+  const laneValue =
+    lanes?.length && !laneItems.some((item) => item.value === selectedLane)
+      ? (laneItems[0]?.value ?? selectedLane)
+      : selectedLane
   // fileId -> named group label (excludes the synthetic "Ungrouped" bucket),
   // used to prefix each bulk-created assignment's scopeLabel so a PM can see
   // which season an individually-removable row came from.
@@ -436,15 +488,19 @@ export function AssignModal({
     (message: string, username: string): string | null => {
       if (!message.includes("cannot take work in")) return null
       const language =
-        laneItems.find((item) => item.value === selectedLane)?.label ??
+        laneItems.find((item) => item.value === laneValue)?.label ??
         (defaultLaneLabel?.trim() || t("dialog.assign.defaultLaneFallback"))
       return t("dialog.assign.error.assigneeNotEligible", { username, language })
     },
-    [laneItems, selectedLane, defaultLaneLabel, t],
+    [laneItems, laneValue, defaultLaneLabel, t],
   )
 
   const handleSubmit = useCallback(async () => {
     setError(null)
+    if (noStaffedLanes) {
+      setError(t("org.assignWork.noStaffedLanes"))
+      return
+    }
     const member = members.find((m) => String(m.userId) === selectedMemberId)
     if (!member) { setError(t("dialog.assign.error.selectMember")); return }
 
@@ -473,7 +529,7 @@ export function AssignModal({
       effectiveDelegate,
       // AQU-729: the policy takes the raw lane tag ('' = default), not the
       // picker's select value.
-      laneTagForAssignment(selectedLane) ?? "",
+      laneTagForAssignment(laneValue) ?? "",
     )) {
       // AQU-581: a delegate who picked a lane outside their scopes gets the
       // lane message; everyone else below the floor is still self-only.
@@ -489,7 +545,8 @@ export function AssignModal({
     if (scopeKind === "books") {
       if (selectedFileIds.size === 0) { setError(t("dialog.assign.error.selectFile")); return }
       const entries = Array.from(selectedFileIds).map((fid) => {
-        const name = projectFiles.find((f) => f.id === fid)?.name ?? fid
+        const file = projectFiles.find((f) => f.id === fid)
+        const name = file ? fileDisplayName(file) : fid
         const groupLabel = groupLabelByFileId.get(fid)
         return { fileId: fid, scopeLabel: groupLabel ? `${groupLabel} · ${name}` : name }
       })
@@ -501,9 +558,10 @@ export function AssignModal({
           author,
           assigneeUserId: member.userId,
           entries,
-          targetLang: laneTagForAssignment(selectedLane),
+          targetLang: laneTagForAssignment(laneValue),
           deadline,
           note: note.trim() || null,
+          kind,
         })
         const failed = results.filter((r) => r.error)
         const succeeded = results.length - failed.length
@@ -531,22 +589,28 @@ export function AssignModal({
     }
 
     // Build scope + scopeLabel for the single-event scopes.
-    let scope: { fileId: string; chapter?: string }[] = []
+    //
+    // File identity rides `fileId` (and the Assigned-to-me File column) — keep
+    // scopeLabel as the work description only, not "… in <fileName>".
+    // Persisted scope-label data (stored on the assignment record), not a
+    // rendered UI string — left in English; see AQU-511 dialog namespace notes.
+    let scope: AssignmentScopeEntry[] = []
     let scopeLabel = ""
-    let apiScopeKind: "books" | "chapters" = "books"
+    let apiScopeKind: AssignmentScopeKind = "books"
 
-    if (scopeKind === "selection" || scopeKind === "verses") {
+    if (scopeKind === "selection") {
+      if (!activeFileId) { setError(t("dialog.assign.error.noFileOpen")); return }
+      // AQU-1628: send the selected lines, not the file they live in. The file
+      // alone resolves to every source line in it server-side, so the assignee
+      // got the whole file while the label below still said "N segment(s)".
+      if (selectedCellIds.size === 0) { setError(t("dialog.assign.error.noSelection")); return }
+      scope = [{ fileId: activeFileId, cellIds: [...selectedCellIds] }]
+      scopeLabel = `${selectedCellIds.size} ${segmentNoun}(s)`
+      apiScopeKind = "cells"
+    } else if (scopeKind === "verses") {
       if (!activeFileId) { setError(t("dialog.assign.error.noFileOpen")); return }
       scope = [{ fileId: activeFileId }]
-      // File identity rides `fileId` (and the Assigned-to-me File column) —
-      // keep scopeLabel as the work description only, not "… in <fileName>".
-      // Persisted scope-label data (stored on the assignment record), not a
-      // rendered UI string — left in English; see AQU-511 dialog namespace notes.
-      scopeLabel = scopeKind === "selection"
-        ? `${selectedCellIds.size} ${segmentNoun}(s)`
-        : isScripture
-          ? "All verses"
-          : "Entire file"
+      scopeLabel = isScripture ? "All verses" : "Entire file"
       apiScopeKind = "books"
     } else if (scopeKind === "chapters") {
       if (!activeFileId) { setError(t("dialog.assign.error.noFileOpen")); return }
@@ -574,9 +638,10 @@ export function AssignModal({
         scope,
         scopeKind: apiScopeKind,
         scopeLabel,
-        targetLang: laneTagForAssignment(selectedLane),
+        targetLang: laneTagForAssignment(laneValue),
         deadline,
         note: note.trim() || null,
+        kind,
       })
       onAssigned()
       onOpenChange(false)
@@ -596,12 +661,46 @@ export function AssignModal({
     }
   }, [
     members, eligibleMembers, isSelfAssignMode, selectedMemberId, scopeKind, activeFileId, projectFiles,
-    selectedCellIds.size, selectedChapters, selectedFileIds,
+    // AQU-1628: the whole set, not just its size — submit now sends the ids,
+    // and swapping which cells are selected without changing how many must
+    // not leave this callback holding the previous selection.
+    selectedCellIds, selectedChapters, selectedFileIds,
     jwt, projectId, author, note, onAssigned, onOpenChange,
     roleLevel, allowSelfAssignment, assignmentMinRole, effectiveDelegate, isLaneDelegate,
     effectiveCallerUserId, deadlineDate, groupLabelByFileId,
-    selectedLane, isScripture, segmentNoun, selectUnitErrorKey, assigneeRefusal, t,
+    laneValue, noStaffedLanes, isScripture, segmentNoun, selectUnitErrorKey, assigneeRefusal, kind, t,
   ])
+
+  // AQU-1510: say so when this would assign someone lines they already hold.
+  // A selection has no chapters to compare, so it is not checked.
+  const overlapScope = useMemo<OverlapScope | null>(() => {
+    if (scopeKind === "verses" || scopeKind === "books") return { kind: "file" }
+    if (scopeKind === "chapters" && selectedChapters.size > 0) {
+      return { kind: "chapters", chapters: [...selectedChapters] }
+    }
+    return null
+  }, [scopeKind, selectedChapters])
+  const overlapFileIds = useMemo(
+    () => (scopeKind === "books" ? [...selectedFileIds] : activeFileId ? [activeFileId] : []),
+    [scopeKind, selectedFileIds, activeFileId],
+  )
+  const overlapMember = members.find((m) => String(m.userId) === selectedMemberId) ?? null
+  const overlaps = useAssignmentOverlap({
+    jwt,
+    projectId,
+    fileIds: overlapFileIds,
+    scope: overlapScope,
+    assigneeUserId: overlapMember?.userId ?? null,
+    lane: laneValue,
+    kind,
+  })
+  const overlapFileName = useCallback(
+    (fileId: string) => {
+      const file = projectFiles.find((f) => f.id === fileId)
+      return file ? fileDisplayName(file) : fileId
+    },
+    [projectFiles],
+  )
 
   // Role gate (AQU-496 / AQU-581): a caller at the org's assignment floor
   // always renders; below that, only when one of the org's two carve-outs
@@ -640,6 +739,9 @@ export function AssignModal({
             max-h-[85dvh] DialogContent. */}
         <DialogBody>
         <FieldGroup className="py-1">
+          {/* AQU-1969: what the work is comes before which lines and who. */}
+          <AssignKindField id="assign-modal-kind" value={kind} onChange={setKind} disabled={submitting} />
+
           <Field>
             <FieldLabel htmlFor="assign-modal-scope">{t("dialog.assign.scopeLabel")}</FieldLabel>
             <Select
@@ -679,15 +781,15 @@ export function AssignModal({
             </Select>
           </Field>
 
-          {/* AQU-538 (§3.5): lane select — only when the project has extra
-              lanes. Assigning routes WORK to a lane; it is not a permission
-              wall (that's a scope — see §3.5). */}
+          {/* AQU-538 (§3.5) / AQU-1601: the lane this work is for. Several lanes
+              are a choice; one lane is named rather than hidden. Assigning
+              routes WORK to a lane; it is not a permission wall. */}
           {laneItems.length > 1 && (
             <Field>
               <FieldLabel htmlFor="assign-modal-lane">{t("dialog.assign.laneLabel")}</FieldLabel>
               <Select
                 items={laneItems}
-                value={selectedLane}
+                value={laneValue}
                 onValueChange={(v) => setSelectedLane(selectValueForLane(v))}
               >
                 <SelectTrigger id="assign-modal-lane">
@@ -714,6 +816,16 @@ export function AssignModal({
                   values={{ can: <em>{t("workspace.assignModal.canModalVerb")}</em> }}
                 />
               </FieldDescription>
+            </Field>
+          )}
+          {/* AQU-1994: no one on the project is on any of its lanes. Say so
+              where the picker would have been; Assign is refused. */}
+          {noStaffedLanes && (
+            <Field>
+              <FieldLabel>{t("dialog.assign.laneLabel")}</FieldLabel>
+              <FieldError data-testid="assign-modal-no-staffed-lanes">
+                {t("org.assignWork.noStaffedLanes")}
+              </FieldError>
             </Field>
           )}
           {/* AQU-581: a lane delegate scoped to one language of a multi-language
@@ -761,7 +873,7 @@ export function AssignModal({
                             onCheckedChange={() => toggleFile(f.id)}
                             className="size-3"
                           />
-                          {f.name}
+                          {fileDisplayName(f)}
                         </label>
                       ))}
                     </div>
@@ -802,40 +914,34 @@ export function AssignModal({
 
           <Field>
             <FieldLabel htmlFor="assign-modal-assignee">{t("dialog.assign.assigneeLabel")}</FieldLabel>
-            <Select
-              items={assigneeItems}
+            {/* AQU-2260: a search box, since the people list grows with the team. */}
+            <SearchSelect
+              id="assign-modal-assignee"
+              options={assigneeItems}
               value={selectedMemberId}
-              onValueChange={(v) => setSelectedMemberId(v ?? "")}
+              onValueChange={setSelectedMemberId}
               disabled={isSelfAssignMode}
-            >
-              <SelectTrigger id="assign-modal-assignee">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {assigneeItems.map((item) => {
-                    const member = members.find((m) => String(m.userId) === item.value)
-                    return (
-                      <SelectItem key={item.value || "empty"} value={item.value}>
-                        {member ? (
-                          <UsernameWithAvatar
-                            username={member.username}
-                            label={item.label}
-                            size="xs"
-                            menuSafe
-                            nameClassName="text-sm font-normal"
-                          />
-                        ) : (
-                          item.label
-                        )}
-                      </SelectItem>
-                    )
-                  })}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+              renderOption={(item) => {
+                const member = members.find((m) => String(m.userId) === item.value)
+                return member ? (
+                  <UsernameWithAvatar
+                    userId={member.userId}
+                    username={member.username}
+                    label={item.label}
+                    size="xs"
+                    menuSafe
+                    nameClassName="text-sm font-normal"
+                  />
+                ) : (
+                  item.label
+                )
+              }}
+            />
             {isSelfAssignMode && (
               <FieldDescription>{t("dialog.assign.selfAssignDescription")}</FieldDescription>
+            )}
+            {showStaffHint && (
+              <AddProjectMembersHint projectId={projectId} testId="assign-modal-staff-hint" canAddPeople={roleLevel >= ROLE.MAINTAINER} />
             )}
             {/* AQU-1308: never leave an empty "Select member…" unexplained. */}
             {rosterUnavailable && (
@@ -872,6 +978,11 @@ export function AssignModal({
             />
           </Field>
 
+          <AssignmentOverlapNotice
+            overlaps={overlaps}
+            username={overlapMember?.username ?? ""}
+            fileName={overlapFileName}
+          />
           {error && <FieldError>{error}</FieldError>}
         </FieldGroup>
         </DialogBody>
@@ -880,7 +991,7 @@ export function AssignModal({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={handleSubmit} disabled={submitting}>
+          <Button onClick={handleSubmit} disabled={submitting || noStaffedLanes}>
             {submitting ? <Spinner className="me-1" /> : null}
             {t("dialog.assign.submit")}
           </Button>

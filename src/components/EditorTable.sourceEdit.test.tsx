@@ -24,13 +24,13 @@ import type { DcsCursor } from "@/lib/dcs/types"
 
 /**
  * AQU-1068 item 5: the pencil became an entry in the source cell's ONE menu
- * (Ryder's note, relayed 2026-09-05). Reaching it is two clicks now — open the
- * menu, then pick the entry — so these helpers say that once instead of at
+ * (Ryder's note, relayed 2026-09-05). Reaching it is a right-click on the
+ * source cell, then the entry — so these helpers say that once instead of at
  * every call site. What each test asserts about the affordance is unchanged.
  */
 const openCellMenu = async () => {
-  const trigger = (await screen.findAllByRole("button", { name: "Cell actions" }))[0]
-  fireEvent.click(trigger)
+  const trigger = (await screen.findAllByLabelText("Source text"))[0]
+  fireEvent.contextMenu(trigger)
   return screen.findByTestId("cell-menu-edit-source")
 }
 /**
@@ -42,9 +42,10 @@ const openCellMenu = async () => {
  * that is also "not offered".
  */
 const sourceEntry = async () => {
-  const triggers = screen.queryAllByRole("button", { name: "Cell actions" })
-  if (triggers.length === 0) return null
-  fireEvent.click(triggers[0])
+  await screen.findAllByLabelText("Source text")
+  const surface = document.querySelector("[data-slot=context-menu-trigger]")
+  if (!surface) return null
+  fireEvent.contextMenu(surface)
   return screen.queryByTestId("cell-menu-edit-source")
 }
 
@@ -123,6 +124,9 @@ function makeProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
 
 function withRole(level: number, overrides: Partial<ProjectRecord> = {}): ProjectRecord {
   return makeProject({
+    // These tests are about when the pencil is offered, at a floor that admits
+    // a project lead. The product default is Maintainer.
+    sourceTextFloor: "project_lead",
     syncRole: { level, name: "test", source: "server", fetchedAt: "2026-01-01T00:00:00Z" },
     ...overrides,
   })
@@ -262,6 +266,27 @@ describe("EditorTable — source-edit affordance", () => {
     const editor = await screen.findByRole("textbox", { name: "Edit source text" })
     expect(editor).toBeInTheDocument()
     expect(editor.className).toContain("ProseMirror")
+  })
+
+  it("asks before opening the source editor when two target languages share it", async () => {
+    renderTable(withRole(ROLE.PROJECT_LEAD, {
+      lanes: [
+        { id: "src", role: "source", language: "English", name: null, langCode: "en", legacyTag: null, position: 0, archivedAt: null },
+        { id: "es", role: "target", language: "Spanish", name: null, langCode: "es", legacyTag: "es", position: 1, archivedAt: null },
+        { id: "ar", role: "target", language: "Arabic", name: null, langCode: "ar", legacyTag: "ar", position: 2, archivedAt: null },
+        { id: "old", role: "target", language: "French", name: null, langCode: "fr", legacyTag: "fr", position: 3, archivedAt: "2026-01-01" },
+      ],
+    }))
+    fireEvent.click(await openCellMenu())
+    const warning = screen.getByTestId("source-edit-lane-warning")
+    expect(warning).toHaveTextContent(/all language lanes/i)
+    expect(warning).toHaveTextContent(/validation/i)
+    expect(warning.textContent ?? "").not.toMatch(/\d/)
+    expect(warning.textContent ?? "").not.toMatch(/done again/i)
+    expect(screen.queryByRole("textbox", { name: "Edit source text" })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId("source-edit-lane-warning-confirm"))
+    expect(await screen.findByRole("textbox", { name: "Edit source text" })).toBeInTheDocument()
+    expect(screen.queryByTestId("source-edit-lane-warning")).not.toBeInTheDocument()
   })
 })
 

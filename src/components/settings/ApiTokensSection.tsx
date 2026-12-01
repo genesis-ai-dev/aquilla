@@ -10,7 +10,7 @@ import { buildConnectionInstructions } from "@/lib/sync/agent-connect"
 // as a UX courtesy only — the server (auth-worker/src/routes/credentials.ts)
 // remains the authority and re-checks everything.
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { Copy, ShieldAlert } from "lucide-react"
 import { buildAgentInstructions } from "@/lib/sync/agent-instructions"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { SearchSelect } from "@/components/ui/search-select"
 import { Spinner } from "@/components/ui/spinner"
 import { SettingsGroup, SettingsRow } from "@/components/ui/page"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
@@ -75,6 +76,29 @@ const EXPIRY_PRESETS = [
   { id: "none", labelKey: "common.noExpiry", days: null },
 ] as const satisfies readonly { id: string; labelKey: TokenMessageKey; days: number | null }[]
 type ExpiryPresetId = (typeof EXPIRY_PRESETS)[number]["id"]
+
+/**
+ * A flag that turns itself off after `ms`. The timer is cleared on unmount
+ * and on a repeat trigger, so a dialog closed mid-countdown never sets state
+ * on an unmounted component (in vitest that surfaced as an unhandled
+ * "window is not defined" after the test file had torn down its DOM).
+ */
+function useTransientFlag(ms: number): [boolean, () => void] {
+  const [on, setOn] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current)
+  }, [])
+  const trigger = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current)
+    setOn(true)
+    timer.current = setTimeout(() => {
+      timer.current = null
+      setOn(false)
+    }, ms)
+  }, [ms])
+  return [on, trigger]
+}
 
 function expiryToIso(preset: ExpiryPresetId): string | undefined {
   const days = EXPIRY_PRESETS.find((p) => p.id === preset)?.days
@@ -127,7 +151,7 @@ function useOrgsAndProjects(jwt: string | null): {
         }
         setOrgs([])
         setProjects([])
-        setError(toUserFacingError(error, "token scopes").message)
+        setError(toUserFacingError(error).message)
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => {
@@ -386,13 +410,12 @@ function ShowOnceTokenDialog({
   onClose: () => void
 }) {
   const t = useT()
-  const [copied, setCopied] = useState(false)
-  const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const [copied, markCopied] = useTransientFlag(1500)
+  const [copiedPrompt, markCopiedPrompt] = useTransientFlag(1500)
 
   function copy() {
     void navigator.clipboard.writeText(result.token)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    markCopied()
   }
 
   // Copies the token *inside* a ready-to-paste prompt. This is the only moment
@@ -407,8 +430,7 @@ function ShowOnceTokenDialog({
         scopeLabel,
       }),
     )
-    setCopiedPrompt(true)
-    setTimeout(() => setCopiedPrompt(false), 1500)
+    markCopiedPrompt()
   }
 
   return (
@@ -477,7 +499,7 @@ function AgentInstructionsDialog({
   onClose: () => void
 }) {
   const t = useT()
-  const [copied, setCopied] = useState(false)
+  const [copied, markCopied] = useTransientFlag(1500)
   const text = useMemo(
     () => buildAgentInstructions({ syncOrigin: syncWorkerHttpOrigin(), token, mode, access, scopeLabel }),
     [token, mode, access, scopeLabel],
@@ -485,8 +507,7 @@ function AgentInstructionsDialog({
 
   function copy() {
     void navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    markCopied()
   }
 
   return (
@@ -572,6 +593,29 @@ function MintTokenDialog({
         (p) => p.role.level >= ROLE.CONTRIBUTOR && (!orgId || String(p.orgId ?? "") === orgId),
       ),
     [projects, orgId],
+  )
+  // AQU-2102: Base UI only renders a chosen option's label on the closed trigger
+  // when the Select is handed the value → label mapping; without it the trigger
+  // prints the raw stored value — an org id, a project uuid, `90d`. The labels
+  // here are the same ones the options render, so the two can't drift.
+  const orgItems = useMemo(
+    () =>
+      orgOptions.map((o) => ({
+        value: String(o.id),
+        label: o.name ?? t("onboarding.apiTokens.scope.orgFallback", { id: o.id }),
+      })),
+    [orgOptions, t],
+  )
+  const projectItems = useMemo(
+    () => [
+      { value: "", label: t("onboarding.apiTokens.projectPlaceholder") },
+      ...projectOptions.map((p) => ({ value: p.id, label: p.name })),
+    ],
+    [projectOptions, t],
+  )
+  const expiryItems = useMemo(
+    () => EXPIRY_PRESETS.map((p) => ({ value: p.id, label: t(p.labelKey) })),
+    [t],
   )
   const selectedProject = projectOptions.find((p) => p.id === projectId) ?? null
   // Act mode requires a project scope where the caller is >= MAINTAINER —
@@ -722,7 +766,11 @@ function MintTokenDialog({
 
             <Field>
               <FieldLabel htmlFor="token-org">{t("onboarding.apiTokens.orgLabel")}</FieldLabel>
-              <Select value={orgId} onValueChange={(value) => setOrgId(value ?? "")}>
+              <Select
+                items={orgItems}
+                value={orgId}
+                onValueChange={(value) => setOrgId(value ?? "")}
+              >
                 <SelectTrigger id="token-org" className="w-full">
                   <SelectValue placeholder={t("onboarding.apiTokens.orgPlaceholder")} />
                 </SelectTrigger>
@@ -743,25 +791,21 @@ function MintTokenDialog({
 
             <Field>
               <FieldLabel htmlFor="token-project">{t("common.project")}</FieldLabel>
-              <Select value={projectId} onValueChange={(value) => setProjectId(value ?? "")}>
-                <SelectTrigger id="token-project" className="w-full">
-                  <SelectValue placeholder={t("onboarding.apiTokens.projectPlaceholder")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {projectOptions.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+              {/* AQU-2232: a search box, for someone in many projects. The
+                  first row puts the token back to org-wide. */}
+              <SearchSelect
+                id="token-project"
+                options={projectItems}
+                value={projectId}
+                onValueChange={setProjectId}
+                placeholder={t("onboarding.apiTokens.projectPlaceholder")}
+              />
             </Field>
 
             <Field>
               <FieldLabel htmlFor="token-expiry">{t("onboarding.apiTokens.expiryLabel")}</FieldLabel>
               <Select
+                items={expiryItems}
                 value={expiry}
                 onValueChange={(value) => setExpiry((value ?? "90d") as ExpiryPresetId)}
               >

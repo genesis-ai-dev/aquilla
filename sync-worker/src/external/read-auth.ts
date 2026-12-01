@@ -15,7 +15,21 @@
 //      required) — never trusts a role baked into the credential itself.
 //
 // Nothing here is new behavior beyond that — it is read-routes.ts's gate, moved.
+//
+// AQU-2504 adds one fallback to step 3: when the live role resolves to nothing,
+// a credential carrying live SUPPORT ACCESS (a platform admin inside their
+// time-boxed window — see db/shared/api-credentials.ts) resolves to owner-level
+// on the `platform` path instead of being refused, and the access is written to
+// `admin_audit_log`. It is a FALLBACK, not an override: an operator who is a
+// genuine member of the project resolves on their genuine grant, keeps that
+// attribution, and is not audited, because reading your own org through the
+// connector is ordinary use. Steps 1 and 2 are untouched — support access never
+// widens the credential's own org/project scope.
+//
+// The rule, the ordering and the audit live in ./support-access.ts, shared with
+// the WRITE paths since the writes half landed.
 
+import { credentialAllowsOrganization } from '../../../db/shared/api-credentials'
 import { sign } from "hono/jwt"
 import type { SyncTokenClaims } from "../auth"
 import { ROLE } from "../events/role-policy"
@@ -23,15 +37,18 @@ import { loadLaneGrants } from "../../../db/shared/lane-visibility"
 import { READ_WALL_MAINTAINER, laneReadWallEnabled } from "../../../src/lib/lanes/read-wall"
 import { externalError } from "./errors"
 import { AUTH_HINT } from "./discovery-route"
-import { validateApiCredential, type ApiCredentialContext } from "../../../db/shared/api-credentials"
+import { validateApiCredentialRequest, type ApiCredentialContext } from "../../../db/shared/api-credentials"
+import { claimSupportAccess, PLATFORM_ROLE_LEVEL } from "./support-access"
 import { resolveProjectRoleShared } from "../../../db/shared/project-roles"
-import { countRecentRateLimitEvents, recordRateLimitEvent } from "../../../db/shared/rate-limit"
+import { enforceRateLimit, userRateLimitIdentifier } from "../../../db/shared/rate-limit"
 
 export interface ExternalReadsEnv {
   AQUILLA_PG?: AquillaDb
   SYNC_SECRET_KEY?: string
   /** AQU-730. Unset locally and in e2e. Deployed dev and prod set "1". */
   LANE_READ_WALL?: string
+  /** Base URL for the ask-mode approval deep link (changesets/pending). */
+  BASE_URL?: string
 }
 
 /** Credential-only gate (no project in play yet) — used by /me, /projects and
@@ -51,11 +68,7 @@ export async function authenticateCredential(
     }
   }
 
-  const credential = await validateApiCredential(
-    env.AQUILLA_PG as AquillaDb,
-    token,
-    request.headers.get("CF-Connecting-IP"),
-  )
+  const credential = await validateApiCredentialRequest(env.AQUILLA_PG as AquillaDb, request)
   if (!credential) {
     // Collapses invalid/revoked/expired into one generic message — the code
     // (permission_denied) is what callers branch on, not the message text.
@@ -71,17 +84,31 @@ export async function authenticateCredential(
   return { ok: true, credential }
 }
 
+// AQU-2504: `claimSupportAccess` and `PLATFORM_ROLE_LEVEL` moved to
+// ./support-access.ts when the writes half landed, so the read gate and the
+// write paths decide support access in one place. Re-exported because callers
+// that resolve the project role themselves import them from here (mcp-handlers'
+// `get_project`, and the AQU-2504 tests).
+export { claimSupportAccess, PLATFORM_ROLE_LEVEL } from "./support-access"
+
 export interface AuthedContext {
   credential: ApiCredentialContext
   /** Live-resolved role level (>= ROLE.VIEWER), NOT the credential's own
    *  (nonexistent) role field — the credential only carries autonomy/scope. */
   role: number
+  /** AQU-2504: true when the ONLY thing granting this project was support
+   *  access — i.e. the caller has no genuine grant here. Says the access was
+   *  cross-tenant, which is what the audit trail records, and (on the write
+   *  paths) what the event's provenance is stamped with. */
+  viaSupportAccess?: boolean
 }
 
 export async function authenticateAndScope(
   request: Request,
   env: ExternalReadsEnv,
   projectId: string,
+  /** AQU-2504: the tool or route asking, for the support-access audit row. */
+  tool?: string,
 ): Promise<{ ok: true; ctx: AuthedContext } | { ok: false; response: Response }> {
   if (!env.SYNC_SECRET_KEY) {
     return { ok: false, response: new Response("SYNC_SECRET_KEY not configured", { status: 500 }) }
@@ -93,7 +120,12 @@ export async function authenticateAndScope(
   const credentialed = await authenticateCredential(request, env)
   if (!credentialed.ok) return credentialed
 
-  return scopeCredentialToProject(env, credentialed.credential, projectId)
+  return scopeCredentialToProject(
+    env,
+    credentialed.credential,
+    projectId,
+    tool ?? `${request.method} ${new URL(request.url).pathname}`,
+  )
 }
 
 /**
@@ -107,6 +139,8 @@ export async function scopeCredentialToProject(
   env: ExternalReadsEnv,
   credential: ApiCredentialContext,
   projectId: string,
+  /** AQU-2504: the tool or route asking, for the support-access audit row. */
+  tool = "external read",
 ): Promise<{ ok: true; ctx: AuthedContext } | { ok: false; response: Response }> {
   if (!env.AQUILLA_PG) {
     return { ok: false, response: new Response("AQUILLA_PG binding not configured", { status: 500 }) }
@@ -126,7 +160,7 @@ export async function scopeCredentialToProject(
       response: externalError("scope_denied", "credential is not scoped to this project", 403),
     }
   }
-  if (credential.orgId !== null && credential.orgId !== projectOrgId) {
+  if (!credentialAllowsOrganization(credential, projectOrgId)) {
     return {
       ok: false,
       response: externalError("scope_denied", "credential is not scoped to this org", 403),
@@ -135,11 +169,15 @@ export async function scopeCredentialToProject(
 
   const resolved = await resolveProjectRoleShared(env.AQUILLA_PG, { id: credential.userId }, projectId)
   const role = resolved?.level ?? null
-  if (role === null || role < ROLE.VIEWER) {
-    return { ok: false, response: externalError("permission_denied", "no project membership", 403) }
+  if (role !== null && role >= ROLE.VIEWER) {
+    return { ok: true, ctx: { credential, role } }
   }
 
-  return { ok: true, ctx: { credential, role } }
+  if (await claimSupportAccess(env.AQUILLA_PG, credential, projectId, tool, projectOrgId)) {
+    return { ok: true, ctx: { credential, role: PLATFORM_ROLE_LEVEL, viaSupportAccess: true } }
+  }
+
+  return { ok: false, response: externalError("permission_denied", "no project membership", 403) }
 }
 
 /** Mint a short-lived (30s) internal sync-token JWT so we can call the
@@ -181,11 +219,12 @@ export async function mintInternalToken(
 
 // Search is the cheapest external call to spam (no write, no changeset) and
 // the most abuse-prone (FTS over the whole project on every request), so it's
-// the first external route throttled. Scoped per credential, not per IP — PAT
-// callers are already authenticated and IP-scoping a bot-run agent buys
-// nothing. Wide enough that a legitimate agent looping searches every few
-// seconds never trips it; tight enough to blunt a leaked-PAT query flood.
-export const SEARCH_MAX_PER_CREDENTIAL = 300
+// the first external route throttled. Scoped per USER, not per IP — PAT callers
+// are already authenticated and IP-scoping a bot-run agent buys nothing — and
+// not per credential either (AQU-1843: that let one person mint N tokens for N
+// times the budget). Wide enough that a legitimate agent looping searches every
+// few seconds never trips it; tight enough to blunt a leaked-PAT query flood.
+export const SEARCH_MAX_PER_USER = 300
 
 // [Pen test] API security & data exposure (2026-08-27): /me, /projects,
 // /files, /files/:fileId/cells, and /cells/:cellId/history had NO throttle —
@@ -193,20 +232,36 @@ export const SEARCH_MAX_PER_CREDENTIAL = 300
 // "enforced on /search, changeset prepare, changeset commit, and artifact
 // upload" only, i.e. every other external route was explicitly excluded. A
 // leaked or malicious PAT could scrape a project's entire file/cell/history
-// graph without limit. Same cap and per-credential scoping as search — these
-// are comparably cheap, paginated reads.
-export const READ_MAX_PER_CREDENTIAL = 300
+// graph without limit. Same cap and per-user scoping as search — these are
+// comparably cheap, paginated reads.
+export const READ_MAX_PER_USER = 300
 
-/** Shared throttle for the plain read routes. Returns a 429 Response if the
- *  credential is over budget (and records nothing further), else records this
- *  call and returns null. */
-export async function checkReadRateLimit(db: AquillaDb, credentialId: string): Promise<Response | null> {
-  const identifier = `credential:${credentialId}`
-  const recent = await countRecentRateLimitEvents(db, "external_read", identifier)
-  if (recent >= READ_MAX_PER_CREDENTIAL) {
+/**
+ * Shared throttle for the plain read routes. Returns a 429 Response if the
+ * caller is over budget, else consumes one unit and returns null.
+ *
+ * AQU-1843: keyed on the credential's OWNER, not the credential. These caps
+ * were per-credential, so minting a second PAT bought a second budget — the
+ * limit was effectively "300 per 15 minutes times however many tokens you care
+ * to create". The cap now follows the human, and extra tokens share it.
+ *
+ * Fails OPEN: these are free paginated reads, so blocking them when the
+ * limiter itself is unavailable would turn a cost control into an outage. The
+ * routes that spend money fail closed instead (see db/shared/rate-limit.ts).
+ */
+export async function checkReadRateLimit(
+  db: AquillaDb,
+  credential: Pick<ApiCredentialContext, "userId">,
+): Promise<Response | null> {
+  const decision = await enforceRateLimit(db, {
+    kind: "external_read",
+    identifier: userRateLimitIdentifier(credential.userId),
+    limit: READ_MAX_PER_USER,
+    failMode: "open",
+  })
+  if (!decision.allowed) {
     return externalError("rate_limited", "read rate limit exceeded, slow down", 429)
   }
-  await recordRateLimitEvent(db, "external_read", identifier)
   return null
 }
 
@@ -218,16 +273,21 @@ export async function checkReadRateLimit(db: AquillaDb, credentialId: string): P
  */
 export async function checkSearchRateLimit(
   db: AquillaDb,
-  credentialId: string,
+  credential: Pick<ApiCredentialContext, "userId">,
   cost = 1,
 ): Promise<Response | null> {
-  const identifier = `credential:${credentialId}`
-  const recent = await countRecentRateLimitEvents(db, "external_search", identifier)
-  if (recent >= SEARCH_MAX_PER_CREDENTIAL) {
+  // AQU-1843: one statement charges all `cost` units at once (it was a loop of
+  // one INSERT per unit), keyed on the owner rather than the credential, and
+  // fails open for the same reason the read cap does.
+  const decision = await enforceRateLimit(db, {
+    kind: "external_search",
+    identifier: userRateLimitIdentifier(credential.userId),
+    limit: SEARCH_MAX_PER_USER,
+    failMode: "open",
+    cost,
+  })
+  if (!decision.allowed) {
     return externalError("rate_limited", "search rate limit exceeded, slow down", 429)
-  }
-  for (let i = 0; i < cost; i++) {
-    await recordRateLimitEvent(db, "external_search", identifier)
   }
   return null
 }

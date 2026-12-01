@@ -1,20 +1,38 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
+import { createSameTurnCoalescer } from "@/lib/request-coalescer"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { ROLE } from "@/lib/frontier/roles"
-import { resolveLanguageEditFloor } from "@/lib/sync/role-policy"
+import { resolveImportFloor, resolveLanguageEditFloor } from "@/lib/sync/role-policy"
 import {
   fetchOrgSettings,
   patchOrgSettings,
   postPromotionRequest,
   resetCountStructuralOverrides,
+  resetProjectOverrides,
   type OrgSettingsResponse,
+  type ProjectOverrideSlug,
   type OrgWideSettings,
   type OrgPatchResult,
   type PromotionRequestResult,
 } from "@/lib/sync/org-settings"
 import type { TranslationRule, PromotionRequest } from "@/lib/parsers/types"
 import type { OrgProviderKeys } from "@/lib/sync/org-settings"
+import {
+  parseOverrideProjectList,
+  type InheritedOverrideKey,
+  type OverrideProjectList,
+} from "@/lib/sync/override-projects"
+import {
+  MEDIA_DEFAULT_KEYS,
+  MEDIA_DEFAULT_SLUGS,
+  mediaDefaultsFromOrgSettings,
+  type MediaDefaultKey,
+  type MediaDefaults,
+} from "../../db/shared/media-setting-defaults"
+
+/** AQU-1768: one stable empty value for an org that has no overrides yet. */
+const EMPTY_OVERRIDES: Partial<Record<MediaDefaultKey, number>> = Object.freeze({})
 
 // ─── Cross-instance sync ───────────────────────────────────────────────────
 // Several surfaces mount their own useOrgSettings for the SAME org at the same
@@ -116,14 +134,24 @@ const VALID_ROLE_LEVELS = new Set<number>(Object.values(ROLE))
 const TERMBASE_FLOOR_WRITE_MIN_ROLE = ROLE.OWNER
 const DEFAULT_TERMBASE_EDIT_MIN_ROLE = ROLE.PROJECT_LEAD
 
-// AQU-1086: languageEditMinRole is the second write-gating permission-policy
-// key (who may change a project's source/target language and its extra target
-// lanes). Same OWNER-only write gate; its default is MAINTAINER — today's
-// behaviour — so an org opts IN to project-lead language editing. See
-// DEFAULT_LANGUAGE_EDIT_MIN_ROLE in src/lib/sync/role-policy.ts (the client
+// AQU-1086 / AQU-984: languageEditMinRole is the second write-gating
+// permission-policy key (who may change a project's source/target language
+// and its extra target lanes). Same OWNER-only write gate. Absent, the floor
+// is PROJECT_LEAD; a stored value, including an explicit MAINTAINER, is kept.
+// See DEFAULT_LANGUAGE_EDIT_MIN_ROLE in src/lib/sync/role-policy.ts (the client
 // gate) and in auth-worker/src/services/org-permissions.ts (the server
 // default) — all three must agree.
 const LANGUAGE_FLOOR_WRITE_MIN_ROLE = ROLE.OWNER
+
+// AQU-2304: importMinRole is the third write-gating permission-policy key on
+// this plumbing (who may bring a NEW source file into a project). Same
+// OWNER-only write gate; absent, the floor is PROJECT_LEAD, which is what
+// every org does today. See DEFAULT_IMPORT_MIN_ROLE in
+// src/lib/sync/role-policy.ts (the client gate),
+// auth-worker/src/services/org-permissions.ts (the server default) and
+// sync-worker/src/events/import-authority.ts (the enforcement) — all four
+// must agree.
+const IMPORT_FLOOR_WRITE_MIN_ROLE = ROLE.OWNER
 const EMPTY_RULES: TranslationRule[] = []
 
 // AQU-1002: the two comment floors are the same OWNER-only permission-policy
@@ -255,8 +283,52 @@ export interface UseOrgSettings {
    * everything, which is why zero suppresses the prompt entirely.
    */
   countStructuralOverrides: number
+  /**
+   * AQU-1391: the org default for repetition auto-propagation. ON unless the
+   * org opts out; a project may still override it in either direction.
+   */
+  autoPropagateRepetitions: boolean
+  /** AQU-2263: how many projects set their own repetition answer and ignore it. */
+  autoPropagateRepetitionsOverrides: number
+  /** AQU-2263: put those projects back on the org's repetition default. */
+  resetAutoPropagateRepetitionsOverrides: () => Promise<{ ok: boolean; cleared: number; message?: string }>
   /** Put those projects back on the org default. Clears their own key. */
   resetCountStructuralOverrides: () => Promise<{ ok: boolean; cleared: number; message?: string }>
+  /**
+   * AQU-1771: the org defaults for how many validations a cell / a take need.
+   * Null when the org set none, which reads as 1. A project may override.
+   */
+  validationCountDefault: number | null
+  validationCountAudioDefault: number | null
+  /** How many projects set their own count and so ignore the default above. */
+  validationCountOverrides: number
+  validationCountAudioOverrides: number
+  /**
+   * AQU-1938: which projects the three counts above are — by name, only those
+   * the caller may see, at most 50. Null where the server did not say (an
+   * older server), and the line then shows its bare count.
+   */
+  overrideProjects: Record<InheritedOverrideKey, OverrideProjectList | null> & {
+    /** AQU-2263: and "Auto-propagate repetitions" (absent from older callers' stand-ins). */
+    autoPropagateRepetitions?: OverrideProjectList | null
+  }
+  /** AQU-1768: the same, for each media default's "N projects set their own". */
+  mediaOverrideProjects: Partial<Record<MediaDefaultKey, OverrideProjectList | null>>
+  /** Put the projects that set their own count back on the org default. */
+  resetValidationCountOverrides: (
+    key: "validationCount" | "validationCountAudio",
+  ) => Promise<{ ok: boolean; cleared: number; message?: string }>
+  /**
+   * AQU-1768: the org's media defaults (valid values only; a key it never set
+   * is absent, and each reader then keeps its built-in default).
+   */
+  mediaDefaults: MediaDefaults
+  /** Per media default, how many projects set their own value and ignore it. */
+  mediaDefaultOverrides: Partial<Record<MediaDefaultKey, number>>
+  /** Put the projects that set their own value back on the org default. */
+  resetMediaDefaultOverrides: (
+    key: MediaDefaultKey,
+  ) => Promise<{ ok: boolean; cleared: number; message?: string }>
   /**
    * AQU-1037: effective floor for assigning work to anyone, including
    * file/chapter/target-lane assignments and AI changeset routing.
@@ -278,6 +350,14 @@ export interface UseOrgSettings {
    * so this is here for the org Settings UI.
    */
   languageEditMinRole: number
+  /**
+   * AQU-2304: the org's effective `importMinRole` — the minimum role allowed
+   * to import a NEW source file into any project of this org. The per-project
+   * gate reads the same floor off the project's settings response
+   * (`orgPolicy.importMinRole`, via `resolveProjectPolicy`), so this is here
+   * for the org Settings UI.
+   */
+  importMinRole: number
   /**
    * AQU-907: True when the caller may use the org-wide Data egress surface.
    * Owners always may (700 meets every valid floor, so they never wait for
@@ -319,6 +399,56 @@ export interface UseOrgSettings {
  * @param projectRoleLevel  Caller's project-resolved role (AD-12 max-wins). Used for canExport.
  *   Falls back to orgRoleLevel when not provided (personal projects / no-org contexts).
  */
+/** How often returning to the tab may re-read org settings (see the effect). */
+/**
+ * The per-default "how many projects set their own" counts a settings
+ * response carries (GET, PATCH, 409). writeServer keeps the last known counts
+ * when a response arrives without them.
+ */
+const OVERRIDE_COUNT_KEYS = [
+  "countStructuralOverrides",
+  "validationCountOverrides",
+  "validationCountAudioOverrides",
+  "autoPropagateRepetitionsOverrides",
+  // AQU-1938: the projects behind those counts, kept for the same reason.
+  "overrideProjects",
+  "mediaDefaultOverrides",
+] as const satisfies ReadonlyArray<keyof OrgSettingsResponse>
+
+/** Keep `from`'s value for `key` when `to` arrived without one. */
+function carryOver<K extends keyof OrgSettingsResponse>(
+  to: OrgSettingsResponse,
+  from: OrgSettingsResponse,
+  key: K,
+): void {
+  if (to[key] === undefined && from[key] !== undefined) to[key] = from[key]
+}
+
+const REFETCH_ON_RETURN_MS = 10_000
+
+// AQU-2655: the shell's sidebar and the page under it each mount this hook for
+// the same org in the same commit, and each read the row on its own — two
+// identical GETs on every org route, four on the projects list. Instances that
+// read in the same synchronous turn share the request. A read in any later
+// turn (a reset's re-read, a return to the tab) still gets its own, so it is
+// never answered with a row fetched before the write it follows.
+const orgSettingsMountReads = createSameTurnCoalescer<OrgSettingsResponse | null>()
+
+function sameOrgSettingsResponse(a: OrgSettingsResponse, b: OrgSettingsResponse): boolean {
+  if (a === b) return true
+  try {
+    return JSON.stringify(a) === JSON.stringify(b)
+  } catch {
+    return false
+  }
+}
+
+interface PendingOrgWrite {
+  id: number
+  partial: OrgWideSettings
+}
+let pendingOrgWriteSeq = 0
+
 export function useOrgSettings(
   orgId: number | null | undefined,
   orgRoleLevel: number | null | undefined,
@@ -328,11 +458,44 @@ export function useOrgSettings(
   const jwt = session?.jwt ?? null
   const t = useT()
 
-  const [server, setServer] = useState<OrgSettingsResponse | null>(null)
-  const [hasFetched, setHasFetched] = useState(false)
+  const [confirmed, setServer] = useState<OrgSettingsResponse | null>(null)
+  // Writes that have been asked for and not yet answered, oldest first. They
+  // are laid over whatever was last read, so a change shows the moment it is
+  // made and keeps showing until its own answer arrives: a read that started
+  // before the write and lands during it cannot put the old value back.
+  const [pendingWrites, setPendingWrites] = useState<readonly PendingOrgWrite[]>([])
+  const server = useMemo(
+    () => confirmed && pendingWrites.length > 0
+      ? { ...confirmed, settings: Object.assign({}, confirmed.settings, ...pendingWrites.map((write) => write.partial)) as OrgWideSettings }
+      : confirmed,
+    [confirmed, pendingWrites],
+  )
+  const [hasFetched, setHasFetchedState] = useState(false)
+  // Set only when it differs: setting what React already holds can still cost
+  // a render of the host component, and every re-read sets it.
+  const hasFetchedRef = useRef(false)
+  const setHasFetched = useCallback((next: boolean) => {
+    if (hasFetchedRef.current === next) return
+    hasFetchedRef.current = next
+    setHasFetchedState(next)
+  }, [])
 
   const serverRef = useRef<OrgSettingsResponse | null>(null)
   const writeServer = useCallback((next: OrgSettingsResponse | null) => {
+    // The override counts come with the GET; an optimistic write, a sibling's
+    // broadcast or an older server's PATCH reply may not carry them. Keep the
+    // last known counts rather than reading their absence as "no project
+    // overrides", which silently stopped the reset prompt after one save.
+    const prev = serverRef.current
+    if (next && prev && prev.orgId === next.orgId) {
+      const filled = { ...next }
+      for (const key of OVERRIDE_COUNT_KEYS) carryOver(filled, prev, key)
+      next = filled
+    }
+    // AQU-2654: the row is re-read on every return to the tab. An answer that
+    // says what this hook already holds is not a change: keep the object, so
+    // nothing that reads the org's settings renders for it.
+    if (next && prev && sameOrgSettingsResponse(prev, next)) return
     serverRef.current = next
     setServer(next)
   }, [])
@@ -348,7 +511,7 @@ export function useOrgSettings(
     if (current && current.version >= next.version) return
     writeServer(next)
     setHasFetched(true)
-  }, [writeServer])
+  }, [writeServer, setHasFetched])
 
   useEffect(() => {
     if (!orgId) return
@@ -363,14 +526,25 @@ export function useOrgSettings(
     return next
   }, [])
 
+  const lastFetchAtRef = useRef(0)
   const refresh = useCallback(async (): Promise<OrgSettingsResponse | null> => {
     if (!orgId || !jwt) return null
-    const got = await fetchOrgSettings(jwt, orgId)
+    lastFetchAtRef.current = Date.now()
+    const got = await orgSettingsMountReads.run(`${orgId}\n${jwt}`, () => fetchOrgSettings(jwt, orgId))
     if (!aliveRef.current) return null
+    const held = serverRef.current
+    if (held && held.orgId === orgId) {
+      // A read that failed says nothing about the org's settings: keep what is
+      // held rather than show every setting at its default until the next read.
+      if (!got) return held
+      // An answer older than the row already held (a read that started before
+      // a write and landed after it) would put the old values back.
+      if (got.version < held.version) return held
+    }
     writeServer(got)
     setHasFetched(true)
     return got
-  }, [orgId, jwt, writeServer])
+  }, [orgId, jwt, writeServer, setHasFetched])
 
   /**
    * AQU-1083: put every project back on the org's structural-cell default.
@@ -387,6 +561,36 @@ export function useOrgSettings(
     return { ok: true, cleared: result.cleared }
   }, [orgId, jwt, refresh])
 
+  /** AQU-1771: the same reset for the two validation defaults. */
+  const resetValidationOverrides = useCallback(async (key: "validationCount" | "validationCountAudio") => {
+    if (!orgId || !jwt) return { ok: false, cleared: 0, message: "no session" }
+    const result = await resetProjectOverrides(
+      jwt, orgId, key === "validationCount" ? "validation-count" : "validation-count-audio",
+    )
+    if (result.kind === "error") return { ok: false, cleared: 0, message: result.message }
+    await refresh()
+    return { ok: true, cleared: result.cleared }
+  }, [orgId, jwt, refresh])
+
+  /** AQU-2263: the same reset for "Auto-propagate repetitions". */
+  const resetRepetitionOverrides = useCallback(async () => {
+    if (!orgId || !jwt) return { ok: false, cleared: 0, message: "no session" }
+    const result = await resetProjectOverrides(jwt, orgId, "auto-propagate-repetitions")
+    if (result.kind === "error") return { ok: false, cleared: 0, message: result.message }
+    await refresh()
+    return { ok: true, cleared: result.cleared }
+  }, [orgId, jwt, refresh])
+
+  /** AQU-1768: the same reset for one media default. */
+  const resetMediaOverrides = useCallback(async (key: MediaDefaultKey) => {
+    if (!orgId || !jwt) return { ok: false, cleared: 0, message: "no session" }
+    const slug = Object.entries(MEDIA_DEFAULT_SLUGS).find(([, k]) => k === key)?.[0] as ProjectOverrideSlug
+    const result = await resetProjectOverrides(jwt, orgId, slug)
+    if (result.kind === "error") return { ok: false, cleared: 0, message: result.message }
+    await refresh()
+    return { ok: true, cleared: result.cleared }
+  }, [orgId, jwt, refresh])
+
   useEffect(() => {
     if (!orgId) {
       writeServer(null)
@@ -397,7 +601,27 @@ export function useOrgSettings(
     aliveRef.current = true
     void refresh().then(() => { if (!alive) return }).catch(() => {})
     return () => { alive = false }
-  }, [orgId, refresh, writeServer])
+  }, [orgId, refresh, writeServer, setHasFetched])
+
+  // Re-read when the tab comes back into view. The sibling sync above only
+  // reaches instances in THIS tab, so a setting changed in another tab — or
+  // by another maintainer — reached an open editor only on reload. At most
+  // once per REFETCH_ON_RETURN_MS, so tabbing back and forth does not hammer
+  // the endpoint.
+  useEffect(() => {
+    if (!orgId || typeof document === "undefined") return
+    const onReturn = () => {
+      if (document.visibilityState !== "visible") return
+      if (Date.now() - lastFetchAtRef.current < REFETCH_ON_RETURN_MS) return
+      void refresh().catch(() => {})
+    }
+    document.addEventListener("visibilitychange", onReturn)
+    window.addEventListener("focus", onReturn)
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn)
+      window.removeEventListener("focus", onReturn)
+    }
+  }, [orgId, refresh])
 
   const canEdit =
     orgRoleLevel != null && orgRoleLevel >= ORG_SETTINGS_WRITE_MIN_ROLE
@@ -435,11 +659,19 @@ export function useOrgSettings(
     return DEFAULT_TERMBASE_EDIT_MIN_ROLE
   })()
 
-  // AQU-1086: effective language-edit floor — explicit org setting, or the
-  // MAINTAINER default when unset / out of the role ladder.
+  // AQU-1086 / AQU-984: effective language-edit floor — explicit org setting,
+  // or PROJECT_LEAD when unset / out of the role ladder.
   const languageEditMinRole = resolveLanguageEditFloor(
     typeof server?.settings?.languageEditMinRole === "number"
       ? (server.settings.languageEditMinRole as number)
+      : null,
+  )
+
+  // AQU-2304: effective import floor — explicit org setting, or PROJECT_LEAD
+  // when unset / out of the role ladder.
+  const importMinRole = resolveImportFloor(
+    typeof server?.settings?.importMinRole === "number"
+      ? (server.settings.importMinRole as number)
       : null,
   )
 
@@ -471,6 +703,35 @@ export function useOrgSettings(
   // counting headings is what every org does today.
   const countStructuralCells = server?.settings?.countStructuralCells !== false
   const countStructuralOverrides = server?.countStructuralOverrides ?? 0
+  // AQU-1771: null when unset (reads as 1); only a whole number 1..15 counts.
+  const thresholdOrNull = (raw: unknown): number | null =>
+    typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 15 ? raw : null
+  const validationCountDefault = thresholdOrNull(server?.settings?.validationCount)
+  const validationCountAudioDefault = thresholdOrNull(server?.settings?.validationCountAudio)
+  const validationCountOverrides = server?.validationCountOverrides ?? 0
+  const validationCountAudioOverrides = server?.validationCountAudioOverrides ?? 0
+  // AQU-1938: the projects behind each count, read defensively.
+  const overrideProjects: UseOrgSettings["overrideProjects"] = {
+    countStructuralCells: parseOverrideProjectList(server?.overrideProjects?.countStructuralCells),
+    validationCount: parseOverrideProjectList(server?.overrideProjects?.validationCount),
+    validationCountAudio: parseOverrideProjectList(server?.overrideProjects?.validationCountAudio),
+    autoPropagateRepetitions: parseOverrideProjectList(server?.overrideProjects?.autoPropagateRepetitions),
+  }
+  // AQU-1768: valid values only, the same filter the server applies.
+  const mediaDefaults = useMemo(() => mediaDefaultsFromOrgSettings(server?.settings), [server?.settings])
+  const mediaDefaultOverrides = server?.mediaDefaultOverrides ?? EMPTY_OVERRIDES
+  // AQU-1768: which projects those are, like the three counts above (AQU-1938).
+  const serverOverrideProjects = server?.overrideProjects
+  const mediaOverrideProjects = useMemo(
+    () => Object.fromEntries(
+      MEDIA_DEFAULT_KEYS.map((key) => [key, parseOverrideProjectList(serverOverrideProjects?.[key])]),
+    ) as Partial<Record<MediaDefaultKey, OverrideProjectList | null>>,
+    [serverOverrideProjects],
+  )
+  // AQU-1391: same `!== false` shape and for the same reason — unset is ON,
+  // and only an explicit opt-out turns repetition propagation off org-wide.
+  const autoPropagateRepetitions = server?.settings?.autoPropagateRepetitions !== false
+  const autoPropagateRepetitionsOverrides = server?.autoPropagateRepetitionsOverrides ?? 0
   const allowSelfAssignment = server?.settings?.allowSelfAssignment === true
     ? true
     : DEFAULT_ALLOW_SELF_ASSIGNMENT
@@ -522,6 +783,11 @@ export function useOrgSettings(
       if (!orgId || !jwt) return { kind: "error" as const, status: 0, message: t("org.orgSettings.noSessionError") }
       if (!canEdit) return { kind: "blocked" }
 
+      // Shown from this moment until the write is answered (see `pendingWrites`).
+      const pendingId = ++pendingOrgWriteSeq
+      setPendingWrites((prev) => [...prev, { id: pendingId, partial }])
+      const settlePending = () => setPendingWrites((prev) => prev.filter((write) => write.id !== pendingId))
+
       return runSerialized(async () => {
         const fresh = (await fetchOrgSettings(jwt, orgId)) ?? serverRef.current
         const baseVersion = fresh?.version ?? 0
@@ -553,7 +819,16 @@ export function useOrgSettings(
           void refresh()
         }
         return result
-      })
+      }).then(
+        (result) => {
+          settlePending()
+          return result
+        },
+        (err: unknown) => {
+          settlePending()
+          throw err
+        },
+      )
     },
     [orgId, jwt, canEdit, runSerialized, writeServer, refresh, adoptFromSibling, t],
   )
@@ -617,10 +892,24 @@ export function useOrgSettings(
     allowScopedLaneAssignment,
     countStructuralCells,
     countStructuralOverrides,
+    autoPropagateRepetitions,
+    autoPropagateRepetitionsOverrides,
+    resetAutoPropagateRepetitionsOverrides: resetRepetitionOverrides,
     resetCountStructuralOverrides: resetOverrides,
+    validationCountDefault,
+    validationCountAudioDefault,
+    validationCountOverrides,
+    validationCountAudioOverrides,
+    overrideProjects,
+    mediaOverrideProjects,
+    resetValidationCountOverrides: resetValidationOverrides,
+    mediaDefaults,
+    mediaDefaultOverrides,
+    resetMediaDefaultOverrides: resetMediaOverrides,
     assignmentMinRole,
     termbaseEditMinRole,
     languageEditMinRole,
+    importMinRole,
     canEgress,
     egressMinRole,
     commentCreateMinRole,
@@ -668,6 +957,16 @@ export function canEditTermbaseFloor(callerRoleLevel: number | null | undefined)
  */
 export function canEditLanguageFloor(callerRoleLevel: number | null | undefined): boolean {
   return (callerRoleLevel ?? 0) >= LANGUAGE_FLOOR_WRITE_MIN_ROLE
+}
+
+/**
+ * AQU-2304: True when `callerRoleLevel` is allowed to CHANGE the
+ * importMinRole floor (OWNER-only, same rationale as the helpers above — a
+ * maintainer must not be able to take file imports away from every project
+ * lead in the org, or hand them back, on their own authority).
+ */
+export function canEditImportFloor(callerRoleLevel: number | null | undefined): boolean {
+  return (callerRoleLevel ?? 0) >= IMPORT_FLOOR_WRITE_MIN_ROLE
 }
 
 /**

@@ -15,6 +15,8 @@ import jev_ultrafast.agent as agent_module
 import jev_ultrafast.browser as browser_module
 import jev_ultrafast.model as model_module
 
+from text_fallback import post_valid_text
+
 
 def exchange(message):
     print(json.dumps(message), flush=True)
@@ -67,8 +69,19 @@ def main():
         kind = "decision" if url == "https://api.typesafe.ai/v1/systemone" else "text"
         if url == "https://api.typesafe.ai/v1/systemone":
             url = os.environ.get("TYPESAFE_URL", url)
+        # Only the text helper has fallback models and a second ask (see text_fallback.py).
+        send = original_post if kind == "decision" else (lambda *request: post_valid_text(original_post, *request))
         started = time.monotonic()
-        result = original_post(url, key, body)
+        try:
+            result = send(url, key, body)
+        except RuntimeError as error:
+            # Upstream already retries 429/503 three times within ~1.5 s. A
+            # provider that is still rate-limiting after that usually clears
+            # within a few seconds; one longer wait beats losing the journey.
+            if not re.fullmatch(r"Model provider returned HTTP (429|503|529); no action executed\.", str(error)):
+                raise
+            time.sleep(3)
+            result = send(url, key, body)
         usage = result.get("usage", {})
         print(json.dumps({"type": "model_call", "call": {
             "kind": kind, "model": result.get("model", body.get("model")),

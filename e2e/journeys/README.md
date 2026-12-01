@@ -85,12 +85,16 @@ calibration record. `FINDINGS-*.md` hold the tables per pass.
 preview's URL is `https://<branch alias>-aquilla-web-preview.<account>.workers.dev`
 (the build log prints it as `app=`; the alias is the branch name lowered,
 non-alphanumerics to `-`, cut at 30). `AQUILLA_ORG_ID` is the org the
-stories work in (`9`, Dev Org, on the local seed).
+stories work in (`1`, Dev Org, the first organization a fresh local seed creates; `organizations.id` is a serial, so check it if the stack was seeded differently).
 
 On the local stack `login` opens `/__dev/login?as=<user>`. On a preview
 that route does not exist; set `AQUILLA_QA_USER` and `AQUILLA_QA_PASSWORD`
 and `login` signs in through the real form. Use a QA account on
 development storage, never a production account.
+
+The site-wide admin console is a second account, not a role: `login_admin`
+and `AQUILLA_QA_ADMIN_USER` / `AQUILLA_QA_ADMIN_PASSWORD` (see the admin
+fixture below).
 
 ## Fixtures on development storage
 
@@ -101,6 +105,23 @@ everyone. Name them in stories; never paste an id.
 - **Org:** QA Bot Workspace. **Accounts:** `qa-bot` (owner) and
   `qa-bot-2` (a plain member, for two-user and presence stories).
   Passwords live with the bot runner, not in this repo.
+- **Platform admin:** `qa-admin`, email **`qa-admin@local.test`** (AQU-1353).
+  The site-wide console (`/admin`) is gated on an allowlist of account
+  *emails* (`ADMIN_EMAILS`), which is a separate axis from the org role
+  ladder — no org permission reaches it, so `qa-bot` cannot, which is why
+  `/admin` claims used to come back `NOT CHECKED`. A branch preview's
+  allowlist holds that one address and nothing else
+  (`scripts/cloudflare-stack-preview.mjs`); `dev.aquilla.app` and production
+  keep the operator list in `auth-worker/wrangler.toml` and are not affected
+  by it. Set `AQUILLA_QA_ADMIN_USER` / `AQUILLA_QA_ADMIN_PASSWORD` for the
+  bot; on the local stack the seeded `dev` user is the admin instead and
+  `login_admin` uses it with no configuration. The allowlist admits nobody
+  on its own: the account also has to exist and its email has to be on the
+  Dev access list (the recipe is under "Rebuilding the standing fixtures").
+  Previews keep step-up elevation **on**, and because they have no mail
+  binding the code comes back in the request response and the gate prints
+  it — so the bot walks the real flow. The console's Platform tab writes **platform-wide** settings: walk it,
+  change nothing.
 - **Projects:** `english to burmese` (Bible in Basic English from eBible)
   for Scripture stories; `QA Scripture Verse Resources` for Verse
   Resources, Parallel Bibles, and every **cross-file** story — it carries
@@ -108,6 +129,30 @@ everyone. Name them in stories; never paste an id.
   (Genesis 1-2, four verse cells), so a chapter row under a file that is
   not open can be clicked; `QA Smoke Project` and `QA Org Search B`, both
   empty, for org, search, and import stories; `subtitle-test` for media.
+  `QA Long Project Name For Truncation And Ellipsis Acceptance Criteria`
+  (68 characters) is empty too, and exists only so a story about a
+  truncated project name has one long enough to truncate — the next
+  longest is 52 (AQU-1436, absorbing AQU-1437).
+  `qa-819 aqu-1272 pointed-hebrew 20260924230332` is for terminology
+  matching: pointed Hebrew, prefixes, and a substring negative case
+  (AQU-1412).
+- **AI drafting:** hosted drafting works on a preview with no key of
+  anyone's. `scripts/cloudflare-stack-preview.mjs` refuses to deploy an
+  auth preview without the platform `OPENROUTER_API_KEY` (AQU-1500), and
+  a project that has never customized its provider resolves to the hosted
+  one (`DEFAULT_COMPLETION_SETTINGS`). What is **not** fixture data is the
+  one-time **Set up AI** answer: `aiProviderChosen` is device-local — it
+  lives in this browser's IDB project row, overlaid onto the server's copy
+  by `overlayDeviceLocalSettings` (`src/hooks/useProject.ts`), and there is
+  no such column in Postgres — so nothing seeded on the project or in the
+  database can pre-answer it, and a fresh browser profile always starts
+  with the per-cell sparkle tooltip reading **"Set up AI to enable"**.
+  Answer it once per profile, on the project you are walking: click the
+  sparkle on a target cell (that is what opens the chooser), leave
+  **Aquilla AI** (Recommended) selected, and click **Continue**. The
+  tooltip then reads **"Translate with AI"** and drafts land. It survives
+  a preview rebuild and a dev-database reset, because it was never in
+  either; it is lost when the browser profile is (AQU-1436).
 - **Media:** in `subtitle-test`, files `001` to `012` are the repo's
   synthetic parity corpus (`parity/corpus/files/vtt/`). They have no
   film, no audio cues, and no takes; silence there is not a bug.
@@ -120,7 +165,7 @@ everyone. Name them in stories; never paste an id.
   timeline, either takes on Target audio or the source audio of a
   media-imported file. The timeline's Sources menu says which of the
   three a file has.
-- The seeded ids in the stories (`bestalu-bible`, org `9`) exist on the
+- The seeded ids in the stories (`bestalu-bible`, org `1`) exist on the
   local stack only.
 - Leave the workspace as you found it. Create throwaways under your own
   prefix and archive them when the walk ends. Never rename, archive, or
@@ -134,7 +179,61 @@ recipe is here. Rebuild them as `qa-bot` in `QA Bot Workspace`, and keep
 every project and file name exactly as spelled above — the stories quote
 them.
 
-- `QA Smoke Project` and `QA Org Search B` — create empty. No import.
+Dev is restored from production every night
+(`.github/workflows/dev-neon-refresh.yml`), and the restore replaces the
+whole database. An account, org membership or project made only on dev is
+gone the next morning; what also exists in production comes back. `qa-bot`,
+its org and the adversarial bots persist because they are production rows.
+The Dev access list is the exception: it is KV, outside the restore.
+
+- `qa-admin` — three steps, in this order:
+  1. **List the email.** On dev → Admin → Platform → Dev access, add
+     **`qa-admin@local.test`**. Sign-up and sign-in on dev and on every
+     preview check that list, and a preview's admin allowlist does not stand
+     in for it (`auth-worker/src/services/dev-access.ts`,
+     `docs/security/preview-access.md`). Done once: the list survives the
+     restore.
+  2. **Register on production, at `https://aquilla.app/signup`**, with the
+     username `qa-admin` and the email exactly as spelled (the preview
+     allowlist matches on the email, so a different address silently has no
+     admin rights). In production the address is on no admin list, so the
+     account is an ordinary one there. It reaches dev and every preview at
+     the next restore; to use it the same day, register it on
+     dev.aquilla.app as well, with the same password. Never on a preview: a
+     preview answers "User already exists" to a signup for any address on
+     its own admin allowlist, whether or not the account exists
+     (`auth-worker/src/routes/auth.ts`). Nothing delivers mail to
+     `local.test`, and sign-in does not wait for the address to be verified.
+     It needs no org and no project: a platform admin resolves owner-level
+     on every org server-side.
+  3. **Hand its password to every walk runner** as
+     `AQUILLA_QA_ADMIN_PASSWORD`, beside the `qa-bot` password the runner
+     already holds. No workflow, repository secret, or file in this repo
+     carries it; `docs/routines/WALK-PRS.md` lists it among the secrets the
+     scheduled walker needs. `AQUILLA_QA_ADMIN_USER` is needed only when the
+     username is not `qa-admin` (`replays/_lib.sh`).
+
+  To check it took, sign in on any branch preview and open `/admin`: a
+  non-admin is redirected to `/orgs/all`.
+
+  When an `/admin` walk cannot sign in, the refusal names the missing step.
+  "Incorrect username/email or password" is the account or the password
+  (step 2 or 3); it is checked first, so a missing account reads this way
+  whether or not the email is listed. "Access to CI previews is restricted"
+  is the list (step 1). A runner with no `AQUILLA_QA_ADMIN_PASSWORD` reaches
+  neither, so it can report the unset variable and nothing about whether the
+  account exists.
+- `qa-bot-2` — the same moves as any walker account. Register it on
+  production, add its email to the Dev access list, and add it to `qa-bot`'s
+  org as a plain member in production, so the membership comes back with
+  each restore. Its password goes to the walk runner as
+  `AQUILLA_QA_BOT_2_PASSWORD`. No replay reads it: the two-user replays sign
+  in as the local stack's `alice` and `bob`, so on a preview it is for the
+  claims a walker drives by hand.
+- `QA Smoke Project`, `QA Org Search B`, and
+  `QA Long Project Name For Truncation And Ellipsis Acceptance Criteria`
+  — create empty. No import. Spell the long one exactly: a shorter name
+  does not truncate, which is the only thing it is for.
 - `english to burmese` — import the Bible in Basic English (`eng-engBBE`)
   from the eBible catalogue in the import dialog.
 - `QA Scripture Verse Resources` — import the Berean Standard Bible
@@ -154,6 +253,29 @@ them.
   voices-roundtrip-film.mp4` — and import it as its own `video` file.
   Stories that must hear something only need it to have audio, not to be
   that exact clip.
+- `qa-819 aqu-1272 pointed-hebrew 20260924230332` (AQU-1412). Upload
+  `e2e/fixtures/pointed-hebrew-terms.usfm` as the source file. It holds
+  the three cells a terminology claim needs: GEN 1:2 has the prefixed
+  form `וְהָאָ֗רֶץ` as plain text, GEN 1:3 has the same word inside
+  `\bd …\bd*`, so it renders bold and terms are looked up one marked
+  segment at a time (`UsfmSourceText`), and GEN 1:4 has `graceful`, the
+  negative control. Rich-HTML source such as IDML takes a third path,
+  `decorateTermsInHtml`, which this file does not reach. Then:
+  1. In Terminology, add two concepts, both `active`: source term
+     `הָאָ֗רֶץ` rendered `earth`, and source term `grace` rendered
+     `gracia`.
+  2. In Project settings > Terminology > **Prefixes**, add `ו`, `ה`, and
+     `ב`. Saved prefixes show as chips beside the input; the input itself
+     is the add field and stays empty.
+
+  A walk should find the Hebrew term in GEN 1:2 and GEN 1:3 through the
+  prefix, and should not find `grace` inside `graceful`. Nothing here
+  needs an AI key.
+- **Set up AI is not on this list, and cannot be.** It is answered per
+  browser profile, not per project, so rebuilding the database neither
+  loses it nor restores it. See the AI-drafting fixture note above for the
+  one-off click, and `PR-BOT.md` for how to report an AI-control claim
+  when it is unanswered.
 
 ### The two gaps that are still open, and what to do about each
 
@@ -219,7 +341,9 @@ that is one more reason the bots should run against previews.
   elements (`wait "table"`) rather than placeholder text.
 - After clicking a cell's read view, wait for the editable element to
   mount and type into it by ref. Typing at "current focus" is lost.
-- Language pickers on the create dialog accept a typed code (`en`, `fr`).
+- The create dialog opens on "Where does this project come from?" (AQU-2105);
+  click **Start from scratch** (`find testid "project-source-scratch"`) before
+  filling its fields. Its language pickers accept a typed code (`en`, `fr`).
 - Give the upload command an absolute path; the daemon resolves relative
   paths from its own working directory.
 - Popovers and dialogs portal outside the row. Scope snapshots to `main` or

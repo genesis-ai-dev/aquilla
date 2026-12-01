@@ -11,6 +11,7 @@ import {
   makeSyncTokenMinter,
   type ProjectBootstrap,
   type SyncTokenCallbacks,
+  type SyncTokenMintOptions,
   type SyncTokenMintResult,
 } from "./sync-token"
 
@@ -25,6 +26,31 @@ export interface CqrsOutboxBridge {
    *  role gate) so a guaranteed-403 never enters the outbox. Null = unknown →
    *  fail open and let the server decide. */
   roleLevel?: number | null
+  /**
+   * AQU-2647: clearance for editing source text — the project role, or a
+   * higher grant on any language lane. Used only for `source.cell.commit`
+   * and `source.cell.visibility.set`. Absent falls back to `roleLevel`.
+   */
+  sourceTextAuthority?: number | null
+  /**
+   * AQU-2647: the source-text floor in force for this project (default
+   * Maintainer). Absent while the role is known reads as Maintainer, so a
+   * project lead does not queue an edit the server will refuse.
+   */
+  sourceTextFloor?: number | null
+  /** AQU-2304: the org's configurable `file.create` floor for THIS project, as
+   *  the project's settings response resolved it. The emit layer raises the
+   *  static mirror's PROJECT_LEAD bar with it so a `file.create` the org has
+   *  reserved for maintainers never enters the outbox. Null/absent = unknown
+   *  (an older server, or the response not landed yet) → the static bar alone,
+   *  and the server stays authoritative. */
+  importMinRole?: number | null
+  /** AQU-2682: the server's answer to "does this person's access cover every
+   *  language of the project?" (GET .../source-audio-access), which storing
+   *  source audio needs. Null = asked, not answered yet: refused, never an
+   *  optimistic try that leaves lines with no audio. Absent = a caller that
+   *  never asks; the role check alone applies and the server decides. */
+  sourceAudioCoversEveryLanguage?: boolean | null
 }
 
 let bridge: CqrsOutboxBridge | null = null
@@ -103,22 +129,36 @@ export function buildProjectAwareMinter(
   getJwt: () => string | null,
   apiUrl?: string,
   callbacks: SyncTokenCallbacks = {},
-): (projectId: string, fileId: string) => Promise<SyncTokenMintResult> {
-  const perProject = new Map<string, (fileId: string) => Promise<SyncTokenMintResult>>()
-  return (projectId: string, fileId: string) => {
+): (
+  projectId: string,
+  fileId: string,
+  opts?: SyncTokenMintOptions,
+) => Promise<SyncTokenMintResult> {
+  const perProject = new Map<
+    string,
+    (fileId: string, opts?: SyncTokenMintOptions) => Promise<SyncTokenMintResult>
+  >()
+  return (projectId: string, fileId: string, opts?: SyncTokenMintOptions) => {
     let forProject = perProject.get(projectId)
     if (!forProject) {
-      const cache = new Map<string, () => Promise<SyncTokenMintResult>>()
-      forProject = (fid: string) => {
+      const cache = new Map<
+        string,
+        (opts?: SyncTokenMintOptions) => Promise<SyncTokenMintResult>
+      >()
+      forProject = (fid: string, mintOpts?: SyncTokenMintOptions) => {
         let minter = cache.get(fid)
         if (!minter) {
           minter = makeSyncTokenMinter(getJwt, projectId, fid, {}, apiUrl, callbacks)
           cache.set(fid, minter)
         }
-        return minter()
+        // AQU-1788: the per-(project,file) minter owns the token cache, so a
+        // forced re-mint has to reach THIS closure — rebuilding the minter
+        // here instead would throw away nothing the caller can observe and
+        // leave the flusher unable to pick up a lowered role.
+        return minter(mintOpts)
       }
       perProject.set(projectId, forProject)
     }
-    return forProject(fileId)
+    return forProject(fileId, opts)
   }
 }

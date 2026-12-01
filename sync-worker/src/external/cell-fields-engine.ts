@@ -26,6 +26,7 @@ import {
   writeCommittedReceipt,
   type EventsWriteResponse,
 } from './commit-gates'
+import { locateEvents, locateRejections, rejectedWarnings } from './rejected-warnings'
 import { stageAndRespond } from './stage'
 import { mintInternalSyncToken } from './token-bridge'
 import { uuidv7 } from './uuid'
@@ -33,6 +34,7 @@ import { handleEventsWriteRequest } from '../events/route'
 import { ROLE, roleLabel } from '../events/role-policy'
 import { isUserInsertedCell, resolveTimingLocked } from '../events/timing-authority'
 import { isGatedTrackPatch, resolveAllowTrackEditing } from '../events/track-editing-authority'
+import { sourceTextPrepareRefusal } from '../events/source-text-authority'
 import type { RawEvent } from '../events/types'
 import type {
   ChangesetReceipt,
@@ -148,6 +150,17 @@ export async function prepareCellFields(
   callerRoleLevel: number,
 ): Promise<Response> {
   const plan = planCellFields(cmds)
+  // AQU-2647: SetSource and SetTranscription commit source.cell.commit. The
+  // static gate is Contributor; the project's floor decides.
+  if (plan.sourceCommits.length > 0) {
+    const sourceRefusal = await sourceTextPrepareRefusal(
+      db,
+      projectId,
+      { role: callerRoleLevel, userId: Number(cred.userId) },
+      ['source.cell.commit'],
+    )
+    if (sourceRefusal) return errorResponse('permission_denied', sourceRefusal)
+  }
   const refs = collectRefs(plan)
   const [states, files] = await Promise.all([
     resolveCellStates(db, projectId, refs.cellRefs),
@@ -250,6 +263,11 @@ export async function commitCellFields(
   channel: ProvenanceChannel,
   wasStaged: boolean,
   ctx: Pick<ExecutionContext, 'waitUntil'> | undefined,
+  /** AQU-2504: did this commit's project resolve ONLY on the caller's connector
+   *  support access? Carried from commit.ts's role gate into the provenance
+   *  envelope, so a platform admin's support write is visible as one to the
+   *  org's own members. */
+  viaSupportAccess: boolean,
 ): Promise<Response> {
   const projectId = cs.projectId
   // Re-derived from the STORED commands by the same pure normalizer prepare
@@ -389,23 +407,23 @@ export async function commitCellFields(
     }
   }
 
+  // AQU-1571: a refusal names the file and line it was about.
+  const where = locateEvents([...eventsByFile.values()].flat())
   if (acceptedIds.size === 0 && rejected.length > 0) {
     const anyForbidden = rejected.some((r) => r.status === 403)
     return errorResponse(
       anyForbidden ? 'permission_denied' : 'job_failed',
       'no events were applied',
-      { rejected },
+      { rejected: locateRejections(rejected, where) },
     )
   }
 
-  const provenance = buildProvenance(request, cs, confirmationId, channel)
+  const provenance = buildProvenance(request, cs, confirmationId, channel, viaSupportAccess)
   const appliedIds = allEventIds.filter((eid) => acceptedIds.has(eid))
   await stampProvenance(db, provenance, appliedIds)
 
   const warnings: ChangesetWarning[] = [...cs.summary.warnings]
-  for (const r of rejected) {
-    warnings.push({ code: 'rejected', fileId: '', cellId: '', message: `${r.id}: ${r.reason}` })
-  }
+  warnings.push(...rejectedWarnings(rejected, where))
   const receipt: ChangesetReceipt = {
     eventIds: appliedIds,
     appliedCount: appliedIds.length,

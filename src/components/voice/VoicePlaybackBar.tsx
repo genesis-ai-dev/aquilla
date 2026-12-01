@@ -4,9 +4,10 @@
 // volume. It mirrors ElevenLabs' bottom player — the per-line buttons stay for
 // voicing a single line, but listening to the take in sequence happens here.
 
+import { progressSpanFraction, progressSpanSec } from "@/lib/audio/transport"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
-  Pause, Play, SkipBack, SkipForward, Volume2, VolumeX,
+  ChevronDown, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX,
 } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { Spinner } from "@/components/ui/spinner"
@@ -17,16 +18,20 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  hasAnyPlayableAudio, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
-  setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells,
+  linesPlaybackStopsAt, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells, useProgrammeFilm,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
 import { useTransportForFile } from "@/hooks/useTransportForFile"
+import { usePlaybackSource } from "@/lib/audio/playback-source"
 import { useVideoController } from "@/lib/timeline/video-controller"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
 import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
+import { filmOverRun, layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
+import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
+import { fmtClock } from "@/components/timeline/format"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -57,20 +62,48 @@ interface Props {
   timelineDurationSec?: number
   /** The line the virtual playhead is on. Null on every other arrangement. */
   virtualSoundingCellId?: string | null
+  /** AQU-1704: the file is in Free timing, so the queue plays it (see `virtualOwnsFile`). */
+  freeTiming?: boolean
+  /** AQU-2252: the file's added tracks and which are layers
+   *  (`programmeTrackSlots`), so the length shown before anything plays is
+   *  the one the timeline lays out. Absent, every added track sets lengths. */
+  programmeTracks?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">
   /** Status chips / stats nested under "now playing" so transport stays vertically centered. */
   below?: ReactNode
+  /** AQU-1591: the active target-language lane. The bar plays this lane's takes
+   *  (plus the shared programme audio), so a line voiced only in another
+   *  language reads as unvoiced here, which is what it is. */
+  lane?: string
+  /**
+   * Media redesign, layout: "strip" is the same transport as a thin 32 px
+   * strip along the bottom of the media view (Sam, Oct 27: the controls back
+   * at the bottom, in a very narrow footprint) — the time at the left,
+   * previous · play · next in the centre, speed and volume at the right, and
+   * nothing else: the status lives in the top bar's ring.
+   */
+  variant?: "bar" | "strip"
 }
 
+/** A running clock: the whole seconds gone by. Past an hour, `h:mm:ss`. */
 function fmtTime(s: number): string {
+  return fmtClock(s)
+}
+
+/**
+ * AQU-1758: a LENGTH, to the nearest second — the rounding the Timing control
+ * states it with ("1 min 28 s long"). Floored like the clock, an 87.6 s
+ * chapter read "1:27" here beside "1 min 28 s" there. Past an hour the same
+ * clock the ruler uses, so `4646:34` reads `77:26:34`.
+ */
+function fmtLength(s: number): string {
   if (!Number.isFinite(s) || s <= 0) return "0:00"
-  const m = Math.floor(s / 60)
-  const sec = Math.floor(s % 60)
-  return `${m}:${sec.toString().padStart(2, "0")}`
+  return fmtClock(Math.round(s))
 }
 
 export function VoicePlaybackBar({
   cells: rawCells, projectId, session, settings, onActiveCell, startCellId, coreMediaUrl,
-  videoPaneOnScreen = false, timelineDurationSec = 0, virtualSoundingCellId = null, below,
+  videoPaneOnScreen = false, timelineDurationSec = 0, virtualSoundingCellId = null, freeTiming = false, below,
+  lane, variant = "bar", programmeTracks,
 }: Props) {
   const t = useT()
 
@@ -80,7 +113,7 @@ export function VoicePlaybackBar({
   // bus, so generating/recording a take flips "No voiced lines yet" at once
   // instead of staying stale until reload.
   const fileId = rawCells[0]?.fileId ?? null
-  const { byCellId: audioByCellId } = useFileAudioAttachments(projectId, fileId)
+  const { byCellId: audioByCellId, hasLoaded: audioLoaded } = useFileAudioAttachments(projectId, fileId, lane)
   const cells = useMemo(
     () => mergeCellsWithAudio(rawCells, audioByCellId),
     [rawCells, audioByCellId],
@@ -92,13 +125,19 @@ export function VoicePlaybackBar({
   // drove this bar).
   const cellIds = useMemo(() => new Set(cells.map((c) => c.id)), [cells])
   const anyCellClockIsFileTime = useMemo(() => cells.some((c) => queueClockIsFileTime(c)), [cells])
+  // AQU-1565 follow-up: a YouTube picture keeps its own sound unless the person
+  // picked the uploaded recording. The same hook the pane and the workspace
+  // read, so the bar never drives a different engine from the one sounding.
+  const playbackSource = usePlaybackSource(fileId, coreMediaUrl)
   const transport = useTransportForFile({
     cellIds,
     coreMediaUrl,
     anyCellClockIsFileTime,
+    playbackSource,
     paneOnScreen: videoPaneOnScreen,
     timelineDurationSec,
     virtualSoundingCellId,
+    freeTiming,
   })
   const videoController = useVideoController()
   // AQU-646 stage 3h: "not the queue", rather than "the video".
@@ -111,12 +150,68 @@ export function VoicePlaybackBar({
   const drivesVideo = transport.source !== "queue"
   const sourceAudible = useQueueAudibility().source
   const { currentTime, duration, rate, volume } = transport.progress
+  // AQU-1758: before anything plays, the queue has no length to report, and a
+  // book read "0:00 / 0:00". A file that follows its recordings shows how long
+  // its lines come out laid end to end — the layout the timeline draws and the
+  // Timing control states (`layOutProgramme`), which is also what the queue
+  // reports once it plays. So only until then: while the queue runs, a take
+  // landing would otherwise lay a long book out here a third time over, beside
+  // the timeline and the queue's own.
+  //
+  // Not the timeline's total, though it is the same number: this bar also
+  // stands where no timeline is drawn, its lines carry its own read of the
+  // audio (what the queue plays from it), and handing the timeline's total
+  // down to it would be a workspace state change on every take.
+  //
+  // AQU-2252: laid out as the queue PLAYS it (`playedProgramme`), with the
+  // hidden lines' takes taken out — a hidden last line's music running on
+  // past it read 0:20 here before play and 0:18 once it played. A book whose
+  // takes the queue cannot measure yet keeps the plain layout, as it does.
+  const showsLaidOut = freeTiming && transport.source === "queue" && !transport.active
+  const laidOutSec = useMemo(
+    () => (showsLaidOut
+      ? (playedProgramme(cells, programmeTracks)?.programme ?? layOutProgramme(cells, programmeTracks).programme).totalSec
+      : 0),
+    [showsLaidOut, cells, programmeTracks],
+  )
+  // AQU-2253 (Sam, Nov 9): following the recordings a LINKED film plays on its
+  // own clock, so Play runs to whichever ends later: the lines or the film.
+  // The workspace's word about the film, through the queue: where Play runs on
+  // past these lines to the film's end, the length shown before play reaches
+  // it, as the queue's own does once it plays.
+  const film = useProgrammeFilm()
+  const filmCounts = freeTiming && transport.source === "queue"
+  const filmRunsOnToSec = useMemo(
+    () => (filmCounts ? filmOverRun(film, cellIds).runsOnToSec : 0),
+    [filmCounts, film, cellIds],
+  )
+  const shownLengthSec = showsLaidOut ? Math.max(laidOutSec, filmRunsOnToSec) : duration
 
-  // A picture is always playable; the queue needs a clip to play.
-  const canPlay = useMemo(() => drivesVideo || hasAnyPlayableAudio(cells), [drivesVideo, cells])
+  // A picture is always playable; the queue needs a clip to play. Neither is
+  // knowable before the file's attachments are read: a source clip arriving
+  // makes the cells file-timed, which hands the file from the picture or the
+  // virtual clock to the queue. A press in that window went to the engine that
+  // was about to lose the file, so nothing sounded (AQU-1643).
+  // AQU-2253 (Sam, Nov 9): …or a linked film playing behind the lines, their
+  // source: with nothing recorded yet, Play was off here and the film could
+  // not be watched. Following the source the film is not the queue's to play
+  // here: the lines' own takes and originals alone. Nov 12 (the review of
+  // question 44): one call, the queue's own answer for these lines, with this
+  // bar's timing and tracks (`linesPlaybackStopsAt`). AQU-2495 (review, Nov 9):
+  // following the recordings a take on an added track is a stop there too, so
+  // a chapter recorded only on added tracks can be played.
+  // The check of the q44 fixes (Nov 12): with "Skip lines with nothing to
+  // play" read here and handed on, so a change to it moves Play at once.
+  const skipSilent = useSkipSilentLinesPref()
+  const canPlay = useMemo(
+    () => audioLoaded && (drivesVideo || linesPlaybackStopsAt(cells, {
+      freeTiming: filmCounts, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,
+    }).size > 0),
+    [audioLoaded, drivesVideo, filmCounts, film, cells, programmeTracks, skipSilent],
+  )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined
-  const activeVoice = activeCell ? resolveCastVoice(settings, activeCell.id) : undefined
+  const activeVoice = activeCell ? resolveCastVoice(settings, activeCell) : undefined
 
   // Keep the running queue's snapshot fresh so a mid-playback generate is heard
   // on the next advance.
@@ -125,7 +220,7 @@ export function VoicePlaybackBar({
   }, [cells, transport.source, transport.kind])
 
   const isPlaying = transport.playing
-  const isLoading = transport.kind === "loading"
+  const isLoading = transport.kind === "loading" || !audioLoaded
 
   const startAt = useCallback((from: number, explicit = false) => {
     if (!session?.jwt) return
@@ -211,6 +306,29 @@ export function VoicePlaybackBar({
   const stepLine = useCallback(
     (dir: -1 | 1) => {
       if (!drivesVideo) {
+        // AQU-2495 (review, Nov 9): with nothing playing, a run that has ended
+        // left the queue holding ITS lines, which may be a chapter the person
+        // has since left. Step from where they are now, as Play starts: from
+        // the selected line, else in the chapter showing. Next starts the line
+        // after it (the first line, with none selected); Previous the nearest
+        // before it with anything to play (the last such line, with none).
+        if (transport.kind === "idle") {
+          const at = startCellId ? cells.findIndex((c) => c.id === startCellId) : -1
+          if (dir > 0) {
+            if (at + 1 < cells.length) startAt(at >= 0 ? at + 1 : 0)
+            return
+          }
+          // The merge with the film bundle: "anything to play" is the queue's
+          // own answer (`linesPlaybackStopsAt`), the film behind the lines and
+          // "Skip lines with nothing to play" counted as Play counts them.
+          const stops = linesPlaybackStopsAt(cells, {
+            freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,
+          })
+          for (let i = (at >= 0 ? at : cells.length) - 1; i >= 0; i--) {
+            if (stops.has(cells[i].id)) { startAt(i); return }
+          }
+          return
+        }
         if (dir < 0) skipBack()
         else skipForward()
         return
@@ -225,10 +343,77 @@ export function VoicePlaybackBar({
         : lineStarts.find((t) => t > from)
       videoController.seek(Math.max(0, next ?? (dir < 0 ? 0 : duration)))
     },
-    [drivesVideo, videoController, currentTime, duration, lineStarts],
+    [drivesVideo, videoController, currentTime, duration, lineStarts, transport.kind, startCellId, cells, startAt, freeTiming, programmeTracks, film, skipSilent],
   )
 
-  const progressFraction = duration > 0 ? Math.min(1, currentTime / duration) : 0
+  // AQU-2711 x AQU-2253 (review, Nov 25): over the clock's span, which starts
+  // at a milestone's first heard line where the line-by-line clock does.
+  const progressFraction = progressSpanFraction(transport.progress)
+
+  if (variant === "strip") {
+    // The same controls as the bar below, wired identically (the comments on
+    // each are there). A container query drops the time first when the view
+    // is narrow; the buttons stay. No scrubber: the timeline is the scrubber.
+    return (
+      <div
+        data-testid="media-play-strip"
+        className="@container relative flex h-10 shrink-0 items-center border-t border-border bg-muted/30 px-2"
+      >
+        <span className="hidden shrink-0 text-[11.5px] tabular-nums text-muted-foreground @md:inline" data-testid="transport-time">
+          {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
+        </span>
+        <div className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1" data-testid="top-transport">
+          <IconButton small title={t("audio.playbackBar.previousLine")} disabled={!canPlay} onClick={() => stepLine(-1)}>
+            <SkipBack className="h-3.5 w-3.5" />
+          </IconButton>
+          <AppTooltip content={isPlaying ? t("common.pause") : t("audio.playbackBar.playAllSpace")}>
+            {/* AQU-2677 (ETEN 3.2): as big as the Station's Play
+                (StationTransport, station-play: 32 px, a 16 px filled icon),
+                so it is easy to spot; Previous and Next keep their size. */}
+            <Button
+              type="button"
+              size="icon"
+              variant="default"
+              onClick={onPlayPause}
+              disabled={!canPlay}
+              aria-label={isPlaying ? t("common.pause") : t("audio.playbackBar.playAll")}
+              data-testid="transport-play"
+              className="rounded-md bg-foreground text-background hover:bg-foreground/90"
+            >
+              {isLoading ? <Spinner /> : isPlaying ? <Pause className="size-4" fill="currentColor" /> : <Play className="size-4" fill="currentColor" />}
+            </Button>
+          </AppTooltip>
+          <IconButton small title={t("audio.playbackBar.nextLine")} disabled={!canPlay} onClick={() => stepLine(1)}>
+            <SkipForward className="h-3.5 w-3.5" />
+          </IconButton>
+        </div>
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          <SpeedButton
+            compact
+            rate={rate}
+            onChange={(r) => {
+              setQueueRate(r)
+              if (drivesVideo) videoController?.setRate(r)
+            }}
+          />
+          <VolumeControl
+            compact
+            volume={volume}
+            muted={drivesVideo ? !sourceAudible : volume === 0}
+            what={drivesVideo ? "the film's own sound" : "playback"}
+            onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
+            onToggleMute={() => {
+              if (drivesVideo && fileId) {
+                toggleAudibility(fileId, "source")
+                return
+              }
+              setQueueVolume(volume === 0 ? 1 : 0)
+            }}
+          />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="border-t">
@@ -238,8 +423,8 @@ export function VoicePlaybackBar({
           duration, and `activeIndex < 0` used to make the scrubber dead there. */}
       <BarScrubber
         fraction={progressFraction}
-        disabled={!transport.active || duration <= 0}
-        onSeek={(f) => (drivesVideo ? videoController?.seek(f * duration) : seekQueueToTime(f * duration))}
+        disabled={!audioLoaded || !transport.active || duration <= 0}
+        onSeek={(f) => (drivesVideo ? videoController?.seek(progressSpanSec(transport.progress, f)) : seekQueueToTime(progressSpanSec(transport.progress, f)))}
       />
 
       {/* Equal flex side columns keep the transport truly centered; stretch +
@@ -258,7 +443,9 @@ export function VoicePlaybackBar({
                   ? transport.errorMessage
                   : activeVoice
                     ? activeVoice.name
-                    : canPlay ? t("audio.playbackBar.pressPlayToListen") : t("audio.playbackBar.noVoicedLines")}
+                    : !audioLoaded
+                      ? null
+                      : canPlay ? t("audio.playbackBar.pressPlayToListen") : t("audio.playbackBar.noVoicedLines")}
               </div>
             </div>
           </div>
@@ -297,14 +484,14 @@ export function VoicePlaybackBar({
               aria-label={isPlaying ? t("common.pause") : t("audio.playbackBar.playAll")}
               className="bg-foreground text-background hover:bg-foreground/90"
             >
-              {isLoading ? <Spinner /> : isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 translate-x-px" />}
+              {isLoading ? <Spinner /> : isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </Button>
           </AppTooltip>
           <IconButton title={t("audio.playbackBar.nextLine")} disabled={!canPlay} onClick={() => stepLine(1)}>
             <SkipForward className="h-4 w-4" />
           </IconButton>
           <span className="ms-1.5 shrink-0 text-[11px] tabular-nums text-muted-foreground">
-            {fmtTime(currentTime)} / {fmtTime(duration)}
+            {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
           </span>
         </div>
 
@@ -338,18 +525,20 @@ export function VoicePlaybackBar({
 }
 
 function IconButton({
-  children, title, onClick, disabled,
+  children, title, onClick, disabled, small = false,
 }: {
   children: ReactNode
   title: string
   onClick: () => void
   disabled?: boolean
+  /** 24 px buttons for the media view's strip (40 px tall since AQU-2677; Play there is 32 px, as big as the Station's). */
+  small?: boolean
 }) {
   return (
     <AppTooltip content={title}>
       <Button
         type="button"
-        size="icon-sm"
+        size={small ? "icon-xs" : "icon-sm"}
         variant="ghost"
         aria-label={title}
         onClick={onClick}
@@ -395,7 +584,7 @@ function BarScrubber({ fraction, onSeek, disabled }: {
   )
 }
 
-function SpeedButton({ rate, onChange }: { rate: number; onChange: (r: number) => void }) {
+function SpeedButton({ rate, onChange, compact = false }: { rate: number; onChange: (r: number) => void; compact?: boolean }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   return (
@@ -403,13 +592,27 @@ function SpeedButton({ rate, onChange }: { rate: number; onChange: (r: number) =
       <AppTooltip content={t("audio.playbackBar.playbackSpeed")}>
         <PopoverTrigger
           render={
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-w-9 px-1.5 tabular-nums"
-            >
-              {rate}x
-            </Button>
+            compact ? (
+              // The strip's outlined "1× ⌄", 22 px tall.
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="h-[22px] gap-0.5 px-1.5 tabular-nums"
+                data-testid="transport-speed"
+              >
+                {rate}×
+                <ChevronDown className="size-3" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-w-9 px-1.5 tabular-nums"
+              >
+                {rate}x
+              </Button>
+            )
           }
         />
       </AppTooltip>
@@ -449,6 +652,7 @@ function VolumeControl({
   what,
   onChange,
   onToggleMute,
+  compact = false,
 }: {
   volume: number
   muted: boolean
@@ -459,23 +663,32 @@ function VolumeControl({
   what: string
   onChange: (v: number) => void
   onToggleMute: () => void
+  /** The media view's strip: the speaker alone, and it mutes where it sits. */
+  compact?: boolean
 }) {
   const t = useT()
   const label = `${muted ? t("audio.playbackBar.unmute") : t("audio.playbackBar.mute")} ${what}`
+  const speaker = (
+    <AppTooltip content={label}>
+      <Button
+        type="button"
+        size={compact ? "icon-xs" : "icon-sm"}
+        variant="ghost"
+        aria-label={label}
+        aria-pressed={muted}
+        data-testid={compact ? "transport-volume" : undefined}
+        onClick={onToggleMute}
+      >
+        {muted ? <VolumeX className={compact ? "size-4" : "h-4 w-4"} /> : <Volume2 className={compact ? "size-4" : "h-4 w-4"} />}
+      </Button>
+    </AppTooltip>
+  )
+  // The strip has no room for a slider, and opening one hid the mute behind a
+  // second click. The speaker itself is the mute.
+  if (compact) return speaker
   return (
     <div className="flex items-center gap-2">
-      <AppTooltip content={label}>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label={label}
-          aria-pressed={muted}
-          onClick={onToggleMute}
-        >
-          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-        </Button>
-      </AppTooltip>
+      {speaker}
       <Slider
         min={0}
         max={1}

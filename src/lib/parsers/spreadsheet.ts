@@ -15,7 +15,8 @@
  */
 
 import JSZip from "jszip"
-import { parseCsvRows } from "./csv-bilingual"
+import { namedTabSeparated, parseCsvRows } from "./csv-bilingual"
+import { restoreOurExportRows } from "../export/exporters/csv-safety"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import { assertSafeArchiveInputSize, assertSafeZipArchive } from "./zip-safety"
 export { parseCsvRows }
@@ -171,8 +172,18 @@ export interface SpreadsheetSheet {
  * Parse a CSV string into a single sheet.
  */
 export function parseCsvToSheet(text: string, fileName: string): SpreadsheetSheet {
-  const rows = parseCsvRows(text)
+  const rows = parseCsvRows(text, namedTabSeparated(fileName))
   return { name: fileName, rows }
+}
+
+/**
+ * AQU-1311 (review): a CSV of ours opened in Excel and saved as .xlsx keeps
+ * the export's guard apostrophe as cell text (Excel needs none in a cell it
+ * stores as text), so it is dropped here as on a CSV read: only from a sheet
+ * whose first row is one of our headers (q124).
+ */
+function restoreSheet(rows: string[][]): string[][] {
+  return restoreOurExportRows(rows)
 }
 
 /**
@@ -235,7 +246,7 @@ export async function parseXlsxToSheets(buffer: ArrayBuffer): Promise<Spreadshee
     if (!path) continue
     const sheetXml = await readEntry(path)
     if (!sheetXml) continue
-    const rows = parseSheetXml(sheetXml, sharedStrings)
+    const rows = restoreSheet(parseSheetXml(sheetXml, sharedStrings))
     sheets.push({ name: meta.name, rows })
   }
 
@@ -245,7 +256,7 @@ export async function parseXlsxToSheets(buffer: ArrayBuffer): Promise<Spreadshee
     while (true) {
       const sheetXml = await readEntry(`xl/worksheets/sheet${i}.xml`)
       if (!sheetXml) break
-      const rows = parseSheetXml(sheetXml, sharedStrings)
+      const rows = restoreSheet(parseSheetXml(sheetXml, sharedStrings))
       sheets.push({ name: `Sheet${i}`, rows })
       i++
     }
@@ -284,6 +295,7 @@ export interface ColumnMapping {
  */
 import type { TranslatableString } from "./types"
 import { v4 as uuid } from "uuid"
+import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 
 export interface MappedRow {
   id: string
@@ -301,9 +313,10 @@ export interface MappedRow {
 
 /**
  * Convert a timestamp string (HH:MM:SS, HH:MM:SS.mmm, or bare number of seconds)
- * to seconds. Returns undefined when unparseable.
+ * to seconds. Returns undefined when unparseable. Exported for the target
+ * import's Start/End columns (AQU-1375), so both read timestamps alike.
  */
-function parseTimestamp(s: string): number | undefined {
+export function parseTimestamp(s: string): number | undefined {
   const trimmed = s.trim()
   if (!trimmed) return undefined
   // Bare number
@@ -440,10 +453,17 @@ export function mappedRowsToStrings(rows: MappedRow[]): TranslatableString[] {
  * Come and See encodes camera angle inside the character-label string:
  *   "Mary Magdalene   (on)"   →  voice = "Mary Magdalene", angle = "on"
  *   "Peter  (mixed)"          →  voice = "Peter",          angle = "mixed"
+ *   "Anna   [on]"             →  voice = "Anna",           angle = "on"
  *   "Narrator"                →  voice = "Narrator",       angle = undefined
  *
- * The trailing `(…)` group is always separated from the name by one or more
- * spaces.
+ * The trailing bracket group is always separated from the name by one or more
+ * spaces, and is either `(…)` or `[…]`. AQU-1279: a partner's cast sheet wrote
+ * the angle in SQUARE brackets, which this only matched in round ones — so the
+ * angle stayed glued to the name (`"Anna [on]"`), no `cameraState` was stored,
+ * and the angle reached neither the editor nor the subtitle export. Both forms
+ * are the same claim about the same line; the brackets a sheet happens to use
+ * are not a reason to lose it. A group must open and close with the same kind,
+ * so `"Anna (on]"` is still a name and not an angle.
  *
  * Synonym mapping (normalises common variants to CameraState literals):
  *   on    → "on"
@@ -483,14 +503,15 @@ const CAMERA_STATE_SYNONYM_MAP: Record<string, CameraState> = {
  */
 export function splitCastName(raw: string): SplitCastName {
   const trimmed = raw.trim()
-  // Match trailing "(…)" optionally preceded by whitespace.
-  // The regex requires at least one non-paren character inside the parens.
-  const match = /^(.*?)\s+\(([^)]+)\)\s*$/.exec(trimmed)
+  // Match a trailing "(…)" or "[…]" preceded by whitespace. Each alternative
+  // requires at least one character inside that is not a bracket of either
+  // kind, so a group has to open and close with the same one.
+  const match = /^(.*?)\s+(?:\(([^()[\]]+)\)|\[([^()[\]]+)\])\s*$/.exec(trimmed)
   if (!match) {
     return { voice: trimmed, cameraState: undefined }
   }
   const voice = match[1].trim()
-  const angleRaw = match[2].trim().toLowerCase()
+  const angleRaw = (match[2] ?? match[3]).trim().toLowerCase()
   const cameraState = CAMERA_STATE_SYNONYM_MAP[angleRaw] ?? "mixed"
   return { voice, cameraState }
 }
@@ -552,9 +573,31 @@ export function matchPairedRowsToSourceCells(
       if (row.ref) orphans.push({ ref: row.ref, text: row.translated })
       continue
     }
+    // AQU-2473: a blank translation is no translation. Pairing it made an
+    // empty "incoming" text, which showed as a conflict on a line that already
+    // had one, and Select all + Import then replaced that translation with
+    // nothing (with Target translation left on "ignore", every row). The file
+    // review has always refused this: a blank spreadsheet cell must never
+    // clear an existing translation. The line is left unmatched, so it is
+    // counted with the lines this file has nothing for.
+    // AQU-2487 (review, Nov 9): the same check settles a reference that is on
+    // two rows with the first one blank: the first row WITH a translation
+    // takes the line.
+    if (row.translated.trim().length === 0) continue
+    // AQU-2487 (import sweep, Nov 2): a reference that appears twice gives its
+    // line the first row only. Both rows used to be listed, ticked together,
+    // and written onto the same line. The second is counted as unmatched, as
+    // the file review does ("This reference appears twice").
+    if (matchedRefs.has(row.ref)) {
+      orphans.push({ ref: row.ref, text: row.translated })
+      continue
+    }
     matchedRefs.add(row.ref)
     const currentText = cell.translated ?? ""
-    const parentId = cell.targetEventId ?? cell.sourceEventId ?? ""
+    const parentId = resolveTargetCommitParent({
+      targetEventId: cell.targetEventId,
+      sourceEventId: cell.sourceEventId,
+    }) ?? ""
     matched.push({
       cellId: cell.cellId,
       fileId: cell.fileId,

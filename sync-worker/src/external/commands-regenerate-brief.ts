@@ -3,8 +3,10 @@
 // `l1Summary` / `l1GeneratedAt` / `l1ModelId` fields of the `translationBrief`
 // settings key through the same version-guarded write.
 //
-// Why it exists: the copilot injects only the rendered L1
-// (prompt-preview's `parts.brief`), and until now only the in-app builder's
+// Why it exists: until a project writes `translationInstructions` (AQU-2342),
+// the brief reaches prompts through the instructions composed on read, and the
+// rendered L1 is what it contributes there (prompt-preview's
+// `parts.instructions`). Until now only the in-app builder's
 // "Regenerate summary" button produced it. SetBrief now auto-renders on
 // commit (best-effort), but a render can fail (backend down, credit cap) or a
 // human may edit sections in-app without regenerating — this command is the
@@ -24,6 +26,7 @@ import {
 import { stageAndRespond } from './stage'
 import { assertCredentialScope } from './token-bridge'
 import { renderBriefSummary } from './brief-summary-bridge'
+import { briefInertWarnings } from './brief-inert-warning'
 import type {
   ChangesetSummary,
   ExternalEnv,
@@ -139,7 +142,10 @@ export async function prepareRegenerateBriefSummary(
     settingsChanges: {
       [`${BRIEF_SETTINGS_KEY}.l1Summary`]: `(regenerated from ${briefFilledSectionCount(brief)} sections)`,
     },
-    warnings: [],
+    // AQU-2425: the summary this renders is exactly what the brief used to
+    // contribute to a prompt, so once Instructions are saved this is a model
+    // call for nothing as far as the AI is concerned — say so before approval.
+    warnings: briefInertWarnings(current.settings),
   }
 
   return stageAndRespond(db, env, {

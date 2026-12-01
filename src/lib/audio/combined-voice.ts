@@ -19,20 +19,22 @@
 
 import { synthesizeForCell, setTtsStatus, ttsStatusKey } from "./tts"
 import { resolveCastVoice } from "./voices"
-import { resolveTtsProvider, isServerTtsProvider } from "./tts-providers"
-import { buildAudioId, uploadCellAudio, fetchCellAudio } from "./upload"
+import { resolveTtsProvider, isServerTtsProvider, normalizeVoiceForProvider, effectiveTtsProvider } from "./tts-providers"
+import { buildAudioId, uploadCellAudio } from "./upload"
 import { uploadLosslessSiblingBestEffort } from "./lossless-sibling"
 import { canEncodeOpus, encodeMonoToWebmOpus } from "./opus-encode"
 import { decodeToMono48k, TARGET_RATE } from "./decode-mono"
 import { audioCachePutBlob } from "./bytes-cache"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
-import { convertToCloneVoice } from "./voice-clone"
 import { emitCellAudioAttach } from "@/lib/sync/events-emit"
+import { bornTakePlace, placeNewTake } from "./new-take-place"
 import { notifyAudioAttachmentsChanged } from "./audio-attachments-bus"
-import { synthesizeCellTts } from "@/lib/sync/tts"
-import { inworldSynthFieldsFromVoice } from "./inworld-voice-settings"
-import { inworldLanguageForRequest } from "./inworld-languages"
+import { completeStep, recordGroup, type StepRecord } from "@/lib/history/history"
+import { playingInSlot, TAKE_ADD_LABELS, type TakeAddData } from "@/lib/history/take-steps"
+import { GENERATED_VOICE_SLOT } from "@/lib/timeline/track-slots"
+import { synthesizeServerTts } from "./server-tts"
 import { effectiveSourceText } from "@/lib/cell-text"
+import { laneLanguageForTag, sourceLaneLanguage } from "@/lib/lanes/lane-language"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectRecord, ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -52,6 +54,10 @@ export interface CombinedVoiceArgs {
   settings?: ProjectTtsSettings
   session: FrontierSession | null
   username: string
+  /** AQU-1462/1591: the lane this generation performs. Stamped on every attach,
+   *  so the shared clip belongs to that lane rather than to the default one.
+   *  Omitted for the default lane, which is what an absent tag resolves to. */
+  targetLang?: string
   onProgress?: (msg: string) => void
 }
 
@@ -62,7 +68,6 @@ export interface CombinedVoiceResult {
   url: string
   /** Voice the clip was synthesized with (for trim re-attach metadata). */
   voiceId: string
-  referenceAudioId?: string
   /** The cells that were actually voiced, in document order (post-cap). */
   cells: CellData[]
   /** True if the selection was capped (too many cells / too much text). */
@@ -101,52 +106,84 @@ export async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<Co
   const statusKeys = chosen.map((c) => ttsStatusKey(c.id))
   const setAll = (s: Parameters<typeof setTtsStatus>[1]) => { for (const k of statusKeys) setTtsStatus(k, s) }
 
-  const voice = resolveCastVoice(settings, chosen[0].id)
+  const voice = resolveCastVoice(settings, chosen[0])
   const provider = voice.provider ?? resolveTtsProvider(settings)
   const joined = chosen.map((c) => c.translated.trim()).join(SEPARATOR)
   const getSyncToken = audioSyncTokenFetcherForSession(session)
+  // AQU-1978: the languages of the lanes this clip performs, not the retired
+  // project-level pair (AQU-1594/1595), which is empty on a new project.
+  const targetLanguage = laneLanguageForTag(args.targetLang ?? "", project.lanes) ?? undefined
+  const sourceLanguage = sourceLaneLanguage(project.lanes) ?? undefined
+
+  // AQU-2492 (review, Nov 9): voicing lines together left no Undo step, so
+  // ⌘Z after it undid something else. It is ONE step: on every line the
+  // clip is an added voice, and Undo takes it away again and gives the line
+  // back the voice that played before it, with the added-voice rules (a
+  // line whose voice someone has approved or worked on since keeps it).
+  // Finding 15 (same review): recorded as it STARTS, waiting on it, so ⌘Z
+  // pressed during the seconds it takes waits for it and undoes it, never an
+  // older step (whose Redo it would then have cleared). The clip's id is
+  // filled in when it lands; a failed run drops the step.
+  let landed: (ok: boolean) => void = () => {}
+  const stepId = recordGroup(
+    { labelKey: "editor.history.stepVoiceTogether", fileId },
+    chosen.map((c) => ({
+      kind: "take.add",
+      data: {
+        cellId: c.id,
+        audioId: "",
+        slot: GENERATED_VOICE_SLOT,
+        selectedBefore: playingInSlot(c, GENERATED_VOICE_SLOT),
+        // Finding 13: attached whole. Once the divider editor (or anyone)
+        // sets the line's slice, the Undo is skipped as "changed since" —
+        // never applied over the slices.
+        window: {},
+      } satisfies TakeAddData,
+      labelKey: TAKE_ADD_LABELS.generate,
+      fileId,
+    })),
+    { pending: new Promise<boolean>((resolve) => { landed = resolve }) },
+  )
 
   setAll({ kind: "synthesizing" })
   try {
     let audioId: string
     let ext: string
     let url: string
-    // Server-side branches (Inworld, clone) return WAV; the client-synth
+    // The server-side branch sets the stored clip's type; the client-synth
     // branch overrides when it compresses.
     let combinedMime = "audio/wav"
 
     if (isServerTtsProvider(provider)) {
-      // Server-side: one Inworld call for the whole joined clip; the worker
-      // stores it (native clone when a reference is set) and returns its id.
+      // Server-side (Inworld, or ElevenLabs with the user's key): one call for
+      // the whole joined clip; the worker stores it and returns its id.
       onProgress?.("Synthesizing combined clip…")
-      const language = inworldLanguageForRequest(voice, project.targetLanguage)
-      const result = await synthesizeCellTts(
-        {
-          projectId: project.id,
-          fileId,
-          cellId: chosen[0].id,
-          text: joined,
-          ...(language ? { language } : {}),
-          ...(voice.voiceName ? { voiceId: voice.voiceName } : {}),
-          ...(voice.referenceAudioId ? { referenceAudioId: voice.referenceAudioId } : {}),
-          ...inworldSynthFieldsFromVoice(voice),
-        },
+      const engine = effectiveTtsProvider(provider)
+      const server = await synthesizeServerTts({
+        provider: engine,
+        voice: engine === "elevenlabs" ? normalizeVoiceForProvider(voice, engine) : voice,
+        projectId: project.id,
+        fileId,
+        cellId: chosen[0].id,
+        text: joined,
+        targetLanguage,
         getSyncToken,
-      )
-      audioId = result.audioId
-      ext = "wav"
-      url = result.url
+      })
+      audioId = server.result.audioId
+      ext = server.ext
+      combinedMime = server.mimeType
+      url = server.result.url
     } else {
       onProgress?.("Synthesizing combined clip…")
       const ttsBlob = await synthesizeForCell(joined, {
         projectTtsSettings: settings,
         cellVoiceId: voice.id,
         geminiContext: {
-          sourceLanguage: project.sourceLanguage,
-          targetLanguage: project.targetLanguage,
+          sourceLanguage,
+          targetLanguage,
           original: effectiveSourceText(chosen[0]),
           context: chosen[0].context,
-          cellLabel: chosen[0].cellLabel,
+          // AQU-2408: no cellLabel — a typed label is not voice direction.
         },
         onProgress: (p) => setAll(
           p.status === "ready" || (p.total > 0 && p.loaded >= p.total)
@@ -155,56 +192,41 @@ export async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<Co
         ),
       })
 
-      if (voice.referenceAudioId) {
-        onProgress?.("Applying voice clone…")
-        const conv = await convertToCloneVoice({
+      // FORTIFY: combined "voice together" clips are the LARGEST client-
+      // synth generations in the app (up to 12 cells of prosody in one
+      // file) and were still uploading raw WAV after the compression round
+      // shipped — the exact block generate-voice.ts uses, same fallback.
+      const baseId = buildAudioId(chosen[0].id)
+      let uploadBlob = ttsBlob
+      ext = "wav"
+      combinedMime = "audio/wav"
+      if (canEncodeOpus()) {
+        try {
+          const samples = await decodeToMono48k(new Uint8Array(await ttsBlob.arrayBuffer()))
+          const encoded = await encodeMonoToWebmOpus(samples, TARGET_RATE)
+          uploadBlob = encoded.blob
+          combinedMime = encoded.mimeType
+          ext = encoded.ext
+        } catch (e) {
+          console.warn("[combined-voice] opus compress failed; uploading WAV", e)
+        }
+      }
+      const res = await uploadCellAudio({ projectId: project.id, fileId, audioId: baseId, ext, blob: uploadBlob, getSyncToken })
+      audioId = res.audioId
+      url = res.url
+      // Local-first: the exact playable bytes are in hand — stock the byte
+      // cache so first playback/peaks/transcription need no re-download.
+      void audioCachePutBlob(res.audioId, ext, uploadBlob)
+      // Meeting note (2026-08-05): keep the original WAV obtainable — same
+      // base id, ext "wav", unattached, best-effort (see lossless-sibling).
+      if (ext === "webm") {
+        void uploadLosslessSiblingBestEffort({
           projectId: project.id,
           fileId,
-          referenceAudioId: voice.referenceAudioId,
-          source: ttsBlob,
+          audioId: baseId,
+          wavBlob: ttsBlob,
           getSyncToken,
         })
-        audioId = conv.audioId
-        ext = conv.ext
-        url = conv.url
-        await fetchCellAudio({ projectId: project.id, fileId, audioId: conv.audioId, ext: conv.ext, getSyncToken })
-      } else {
-        // FORTIFY: combined "voice together" clips are the LARGEST client-
-        // synth generations in the app (up to 12 cells of prosody in one
-        // file) and were still uploading raw WAV after the compression round
-        // shipped — the exact block generate-voice.ts uses, same fallback.
-        const baseId = buildAudioId(chosen[0].id)
-        let uploadBlob = ttsBlob
-        ext = "wav"
-        combinedMime = "audio/wav"
-        if (canEncodeOpus()) {
-          try {
-            const samples = await decodeToMono48k(new Uint8Array(await ttsBlob.arrayBuffer()))
-            const encoded = await encodeMonoToWebmOpus(samples, TARGET_RATE)
-            uploadBlob = encoded.blob
-            combinedMime = encoded.mimeType
-            ext = encoded.ext
-          } catch (e) {
-            console.warn("[combined-voice] opus compress failed; uploading WAV", e)
-          }
-        }
-        const res = await uploadCellAudio({ projectId: project.id, fileId, audioId: baseId, ext, blob: uploadBlob, getSyncToken })
-        audioId = res.audioId
-        url = res.url
-        // Local-first: the exact playable bytes are in hand — stock the byte
-        // cache so first playback/peaks/transcription need no re-download.
-        void audioCachePutBlob(res.audioId, ext, uploadBlob)
-        // Meeting note (2026-08-05): keep the original WAV obtainable — same
-        // base id, ext "wav", unattached, best-effort (see lossless-sibling).
-        if (ext === "webm") {
-          void uploadLosslessSiblingBestEffort({
-            projectId: project.id,
-            fileId,
-            audioId: baseId,
-            wavBlob: ttsBlob,
-            getSyncToken,
-          })
-        }
       }
     }
     const objectName = `${audioId}.${ext}`
@@ -221,21 +243,42 @@ export async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<Co
         slot: "generatedVoice",
         mimeType: combinedMime,
         voiceId: voice.id,
-        ...(voice.referenceAudioId ? { referenceAudioId: voice.referenceAudioId } : {}),
+        // AQU-1591: a generated voice is a performance of ONE language, so it
+        // belongs to the lane it was generated in. Without the tag it landed in
+        // the default lane and was heard there instead.
+        ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+        // AQU-1572: one event per cell the clip was attached to, matching the
+        // per-cell shape of every other audio event.
+        audioOrigin: "generate",
+        surface: "voice-together",
+        author: username,
+      })
+      // AQU-2491 (review, Nov 9): its own place, the line's start, so it never
+      // reads one an older recording left on the line.
+      await placeNewTake({
+        projectId: project.id, fileId, cellId: c.id, audioId: objectName, place: bornTakePlace(c),
+        ...(args.targetLang ? { targetLang: args.targetLang } : {}),
         author: username,
       })
     }
     notifyAudioAttachmentsChanged(fileId)
+    // AQU-2492: the step names the clip now that it exists.
+    if (stepId) {
+      completeStep(stepId, (data) => ({
+        steps: (data as { steps: StepRecord<TakeAddData>[] }).steps.map((part) => ({ ...part, data: { ...part.data, audioId: objectName } })),
+      }))
+    }
+    landed(true)
     setAll({ kind: "idle" })
     return {
       audioId: objectName,
       url,
       voiceId: voice.id,
-      ...(voice.referenceAudioId ? { referenceAudioId: voice.referenceAudioId } : {}),
       cells: chosen,
       truncated,
     }
   } catch (e) {
+    landed(false)
     setAll({ kind: "error", message: e instanceof Error ? e.message : String(e) })
     throw e
   }

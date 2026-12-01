@@ -18,7 +18,7 @@ import type { CellAuditStats } from "./useCellsAuditStats"
 import { streamFileCells, fetchCellsByIds, fetchCellsDelta } from "@/lib/sync/cells-read"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { grantsVersionFromSyncToken, readCellsCache, writeCellsCache, mergeCellsDelta } from "@/lib/sync/cells-cache"
-import { peekOutboxBatch, subscribeToOutbox } from "@/lib/sync/outbox"
+import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
 import { formatVttTime } from "@/lib/video/vtt-generator"
 import { decodeHtmlEntities } from "@/lib/html-entities"
 import type { AiDraftProvenance } from "@/lib/sync/outbox-types"
@@ -96,6 +96,10 @@ export interface CellData {
   validationStatus: ValidationStatus
   endorsementCount?: number
   activeValidators: string[]
+  /** AQU-2296: username → when that validator signed off the current head
+   *  (server clock, ms). Feeds the date under each name in the
+   *  "Text validated by" popover; a name with no entry gets no date line. */
+  validatorDecidedTs?: Record<string, number>
   /** Empty in Phase 2a — useCellEditHistory will own this in Phase 2b. */
   validationHistory: EditValidationSummary[]
   /** Empty in Phase 2a — useCellHistory will own this in Phase 2b. */
@@ -119,6 +123,21 @@ export interface CellData {
    * it — notably the empty-target check.
    */
   hasOwnTake?: boolean
+  /**
+   * Media redesign slice 2: in a language that counts its recordings (Audio,
+   * or Text and audio), this line's recording has the project's required
+   * audio validators. Absent in a Text language and wherever audio is not
+   * loaded.
+   */
+  audioApproved?: boolean
+  /**
+   * Media redesign slice 2: the line's PROGRESS status by what its language
+   * delivers (src/lib/lanes/lane-delivers.ts `laneLineStatus`) — recorded and
+   * approved in an Audio language, both halves in Text and audio. Set only in
+   * a language that counts its recordings; in a Text language progress reads
+   * `status`, exactly as before. `status` itself always stays the text's.
+   */
+  laneStatus?: "empty" | "unvalidated" | "validated"
   selectedGeneratedVoiceAudioId?: string
   /**
    * AQU-646 stage 3: the active clip in EVERY slot, keyed by slot.
@@ -133,6 +152,14 @@ export interface CellData {
   ttsSettings?: CellTtsSettings
   startTime?: number
   endTime?: number
+  /**
+   * AQU-2432 (Sam, Nov 9): the ROOM this line is given, in ms, while it has no
+   * recording and its file follows its recordings — made smaller than its
+   * natural length by dragging the next take earlier against it. For the
+   * language being worked in; stamped by the cell store from the source row's
+   * metadata (lib/timeline/line-room). Absent: its natural length.
+   */
+  recordingsRoomMs?: number
   /** Timeline-segment-model (Scope A). Intrinsic order key; fractional ranks
    *  allow inserts between neighbors. Falls back to array index on read. */
   sequenceIndex?: number
@@ -154,6 +181,15 @@ export interface CellData {
    *  continuation cells — drives paragraph grouping (`deriveParagraphs`) and
    *  the paragraph-draft UI affordance. Never derived from the target row. */
   paragraphStart?: boolean
+  /** AQU-2184: the USFM marker that opened this cell's paragraph — "p", "m",
+   *  "q1", "pi2", … — from the SOURCE row's `metadata.paragraphMarker`.
+   *  Present only where `paragraphStart` is, and only on USFM/Paratext
+   *  imports made since AQU-2184; absent everywhere else, where a consumer
+   *  must fall back to plain prose. Source-only for the same reason
+   *  `paragraphStart` is: the book's structure is the source's, and a
+   *  translation that carries no markers still reads in the source's
+   *  paragraphs and poetry lines. */
+  paragraphMarker?: string
   /** AQU-1422: true while this cell is parked with "Hide cell". Read from the
    *  SOURCE row's `hidden` flag and NEVER from the target row — hiding is per
    *  cell, not per lane, and a target row created after the hide carries no flag
@@ -165,6 +201,17 @@ export interface CellData {
    *  recency without re-fetching. Undefined for source-only cells or cells
    *  that have never been edited. */
   lastEditAt?: number
+  /** Who wrote the current target text in THIS lane: the active lane's target
+   *  row's `cells.last_editor`, never the source row's.
+   *  - AQU-1630: the server's self-validation refusal compares this against
+   *    the caller, so a client that wants to answer "may I validate this
+   *    line?" before enqueuing a `cell.validate` needs the same value.
+   *  - AQU-1571: the live store stamps the viewer while an unsynced edit of
+   *    theirs is shown. Display and validation policy only (`isOwnTextEdit`);
+   *    never sent anywhere.
+   *  Null when unknown (no target row projected yet; imported rows carry
+   *  none); undefined on a cell read without one. */
+  lastEditor?: string | null
 }
 
 const EMPTY_STATS: ReadonlyMap<string, CellAuditStats> = new Map()
@@ -192,6 +239,10 @@ function waiversEqual(
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
     if (a[i].ruleId !== b[i].ruleId) return false
+    // AQU-1740: two waivers can now share a ruleId and differ only in the
+    // finding they name, so the hash has to be part of the comparison or a
+    // re-fetch that swapped one for the other would read as "unchanged".
+    if (a[i].matchHash !== b[i].matchHash) return false
     if (a[i].reason !== b[i].reason) return false
     if (a[i].waivedAt !== b[i].waivedAt) return false
     if (a[i].waivedBy !== b[i].waivedBy) return false
@@ -222,6 +273,7 @@ function cellsEqual(a: CellData, b: CellData): boolean {
     a.validationStatus === b.validationStatus &&
     a.endorsementCount === b.endorsementCount &&
     a.lastEditAt === b.lastEditAt &&
+    a.lastEditor === b.lastEditor &&
     a.startTime === b.startTime &&
     a.endTime === b.endTime &&
     a.sequenceIndex === b.sequenceIndex &&
@@ -230,9 +282,23 @@ function cellsEqual(a: CellData, b: CellData): boolean {
     a.cameraState === b.cameraState &&
     a.metadata === b.metadata &&
     stringArraysEqual(a.activeValidators, b.activeValidators) &&
+    sameStampRecord(a.validatorDecidedTs, b.validatorDecidedTs) &&
     stringArraysEqual(a.globalReferences, b.globalReferences) &&
     waiversEqual(a.waivers, b.waivers)
   )
+}
+
+/** AQU-2296: two `username -> timestamp` records, compared by value. */
+function sameStampRecord(
+  a: Record<string, number> | undefined,
+  b: Record<string, number> | undefined,
+): boolean {
+  if (a === b) return true
+  const left = a ?? {}
+  const right = b ?? {}
+  const keys = Object.keys(left)
+  if (keys.length !== Object.keys(right).length) return false
+  return keys.every((key) => left[key] === right[key])
 }
 
 function cellArraysEqual(a: readonly CellData[], b: readonly CellData[]): boolean {
@@ -304,24 +370,44 @@ export function buildCellData(
   const original = decodeHtmlEntities(source?.value ?? "")
 
   const activeValidators = stats?.activeValidators ?? []
+
+  // AQU-1364: when audit stats are loaded for a cell they are the
+  // authoritative validator list for its CURRENT head. They carry the
+  // optimistic outbox overlay (`lib/sync/audit-stats-overlay.ts`), and
+  // `cell.validate`/`cell.unvalidate` always refetch them
+  // (`isStatsDerivableKind` excludes the validation pair), so an unvalidate
+  // shows up there at once. The denormalized `cells.validated` /
+  // `cells.endorsement_count` columns on the target row only refresh when the
+  // ROW itself is refetched, which a validation event does not trigger.
+  // Preferring the row therefore left a just-unvalidated cell reading
+  // "validated" with a full endorsement count — pinning its health bar at
+  // 100% long after the validation was removed.
+  //
+  // Resolve the precedence exactly once here, mirroring
+  // `validationContribution` in useActiveCellStore.ts, which already resolves
+  // progress this way: audit stats win when present, the row's denormalized
+  // columns are the fallback (no stats loaded yet, local projects,
+  // mid-migration states). Postgres encodes the same
+  // "validators-meet-threshold" gate at the projection layer (AQU-279 made it
+  // threshold-aware; AQU-280 aligned the client progress surfaces onto it), so
+  // the two agree at rest and differ only while the row is stale.
+  const endorsementCount = stats
+    ? activeValidators.length
+    : Math.max(0, target?.endorsementCount ?? source?.endorsementCount ?? 0)
+  const validatedForStatus = stats
+    ? activeValidators.length >= requiredValidations
+    : (target?.validated ?? activeValidators.length >= requiredValidations)
+
   const validationStatus: ValidationStatus =
     !translated.trim()
       ? "empty"
       : activeValidators.length > 0
         ? classifyValidators(activeValidators, username, requiredValidations)
-        : target?.validated
-          ? "full-others"
-          : "none"
-
-  // Prefer the target row's `validated` flag as the source of truth for the
-  // simple "is it green?" UI. When no stats are present, this is the only
-  // available signal — Postgres encodes the "validators-meet-threshold" gate at the
-  // projection layer (AQU-279 made this threshold-aware; AQU-280 aligns all
-  // client progress surfaces to consume this flag). Falls back to the
-  // activeValidators count only when the server flag is absent (local projects
-  // or mid-migration states).
-  const validatedForStatus =
-    target?.validated ?? activeValidators.length >= requiredValidations
+        : stats
+          ? "none"
+          : target?.validated
+            ? "full-others"
+            : "none"
 
   const startMs = source?.startMs ?? target?.startMs ?? null
   const endMs = source?.endMs ?? target?.endMs ?? null
@@ -344,6 +430,16 @@ export function buildCellData(
   // D1 paragraph grouping flag: source-only, strict boolean (metadata is
   // Record<string, unknown> — non-boolean junk must not leak through as truthy).
   const paragraphStart = source?.metadata?.paragraphStart === true
+  // AQU-2184: same strict read — a non-string value in the JSONB bucket must
+  // not reach consumers as a marker name.
+  const rawParagraphMarker = source?.metadata?.paragraphMarker
+  const paragraphMarker = typeof rawParagraphMarker === "string" && rawParagraphMarker !== "" ? rawParagraphMarker : undefined
+  // AQU-2408: the cell's own label — typed through `cell.label.set`, or the
+  // one a legacy Codex notebook carried in this very key. Source row only,
+  // strict non-empty string; a blank or non-string value is no label at all.
+  const rawCellLabel = source?.metadata?.cellLabel
+  const trimmedCellLabel = typeof rawCellLabel === "string" ? rawCellLabel.trim() : ""
+  const cellLabel = trimmedCellLabel !== "" ? trimmedCellLabel : undefined
 
   return {
     id: cellId,
@@ -362,14 +458,18 @@ export function buildCellData(
     type: target?.type ?? source?.type ?? "text",
     status: deriveStatus(translated, validatedForStatus),
     validationStatus,
-    endorsementCount: target?.endorsementCount ?? source?.endorsementCount ?? 0,
+    endorsementCount,
     activeValidators,
+    validatorDecidedTs: stats?.validatorDecidedTs,
     validationHistory: EMPTY_VALIDATION_HISTORY,
     history: EMPTY_HISTORY,
     threads: EMPTY_THREADS,
     globalReferences: source?.canonicalRef ? [source.canonicalRef] : undefined,
     waivers: stats?.waivers ?? EMPTY_WAIVERS,
     lastEditAt: target?.lastEditAt ?? source?.lastEditAt,
+    // AQU-1571: the TARGET row only. The source row's editor wrote the source,
+    // and a line with no target yet has no text anyone could validate.
+    lastEditor: target?.lastEditor ?? null,
     startTime,
     endTime,
     sequenceIndex,
@@ -378,6 +478,8 @@ export function buildCellData(
     cameraState,
     metadata,
     paragraphStart: paragraphStart || undefined,
+    ...(cellLabel !== undefined ? { cellLabel } : {}),
+    paragraphMarker: paragraphStart ? paragraphMarker : undefined,
     // AQU-1422: source row only, deliberately — see the field's doc comment.
     hidden: source?.hidden === true ? true : undefined,
   }
@@ -1112,7 +1214,7 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
     }
     let cancelled = false
     async function refresh() {
-      const all = await peekOutboxBatch(2000)
+      const all = await peekOutboxShared(2000)
       if (cancelled) return
       const fid = fileRef.current
       const next = new Map<string, { value: string; valueHtml?: string; aiDrafted?: boolean }>()

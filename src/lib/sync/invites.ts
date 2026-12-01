@@ -2,13 +2,13 @@
 //
 // TWO INVITE FLOWS — intentionally separate UX surfaces:
 //
-//   Single-project invite (this file + auth-worker/routes/projects-invites.ts):
+//   Single-project invite (this file + auth-worker/src/routes/projects.ts):
 //     Used by the project Share panel (Dashboard → ProjectCard → ShareDialog).
 //     Creates one invite token scoped to a single projectId. Any role up to
 //     ROLE.CONTRIBUTOR (400) is allowed. This is the standard "share this
 //     project" flow for project owners/leads.
 //
-//   Multi-project invite (auth-worker/routes/invites.ts POST /multi):
+//   Multi-project invite (auth-worker/src/routes/invites.ts POST /multi):
 //     Used by MembersPage → MultiProjectInviteDialog (org-admin surface only).
 //     Creates one token that spans N projects in a single accept call. Intended
 //     for org admins onboarding a whole team to a workspace. Not wired to
@@ -16,7 +16,9 @@
 //
 // Graceful degradation: helpers return null on failure (no jwt, HTTP error,
 // network error). Callers surface null as "couldn't create / preview / accept"
-// and log — the UI shows a retry path.
+// and log — the UI shows a retry path. Exception (AQU-1541): the project-invite
+// helpers rethrow the "elevation required" UserError so the caller can show the
+// admin-code message.
 //
 // Preview functions (previewServerInvite, previewMultiInvite) return a
 // discriminated result so callers can distinguish:
@@ -28,6 +30,7 @@
 import { AUTH_API_URL } from "./sync-token"
 import { ROLE } from "@/lib/frontier/roles"
 import { UserError } from "@/lib/errors/user-error"
+import { isElevationRequiredError, throwIfElevationRequired } from "@/lib/frontier/elevation"
 
 /**
  * Invite tokens are bearer credentials — anyone holding one can join the
@@ -67,6 +70,11 @@ export type InvitePreviewResult<T> =
  *
  * - "used" / "time_expired" / "invalid" — the invite really is dead (410/404).
  * - "wrong_email"  — 403: this invite was sent to a different address.
+ * - "email_unverified" — 403 `code: "email_unverified"`: the address matches
+ *   this account, but the account has never proven it controls that address
+ *   (AQU-1579 refuses the redemption on a string compare alone). A DIFFERENT
+ *   refusal from "wrong_email" and a different way out — the account is the
+ *   right one, so the fix is to verify, not to switch accounts (AQU-2639).
  * - "unauthorized" — 401: the caller's session token was rejected. This is
  *   NOT evidence the invite is invalid — surfacing it as "invite dead" is
  *   the AQU-364 bug (a fresh signup's token intermittently 401ing read as a
@@ -79,28 +87,61 @@ export type AcceptFailReason =
   | "time_expired"
   | "invalid"
   | "wrong_email"
+  | "email_unverified"
   | "unauthorized"
   | "network"
   | "server"
 
 export type AcceptResult<T> =
   | { ok: true; data: T }
-  | { ok: false; reason: AcceptFailReason }
+  | {
+      ok: false
+      reason: AcceptFailReason
+      /**
+       * AQU-2576: on `wrong_email`, the address the invite was minted for,
+       * with its local part masked by the server (`n…a@proton.me`). Absent
+       * when the server predates the field or the refusal was something else.
+       * Display only — never compared against anything.
+       */
+      invitedEmail?: string
+    }
+
+interface AcceptFailure {
+  reason: AcceptFailReason
+  invitedEmail?: string
+}
 
 /** Classify a non-2xx accept response into an AcceptFailReason. */
-async function classifyAcceptFailure(res: Response): Promise<AcceptFailReason> {
-  if (res.status === 401) return "unauthorized"
-  if (res.status === 403) return "wrong_email"
-  if (res.status === 404) return "invalid"
+async function classifyAcceptFailure(res: Response): Promise<AcceptFailure> {
+  if (res.status === 401) return { reason: "unauthorized" }
+  if (res.status === 403) {
+    // AQU-2576: a mismatch now names the invited address (masked). Read it
+    // when it's there; an older server just 403s with a bare message, and the
+    // screen falls back to the generic sentence.
+    try {
+      const body = (await res.json()) as { invitedEmail?: unknown; code?: unknown }
+      // AQU-2639: two unrelated refusals share this status. `email_unverified`
+      // (AQU-1579) means the signed-in account IS the invited address but has
+      // never confirmed it — the join page offers a verification link for it,
+      // so it must not be collapsed into the wrong-account screen.
+      if (body.code === "email_unverified") return { reason: "email_unverified" }
+      return typeof body.invitedEmail === "string" && body.invitedEmail.length > 0
+        ? { reason: "wrong_email", invitedEmail: body.invitedEmail }
+        : { reason: "wrong_email" }
+    } catch {
+      return { reason: "wrong_email" }
+    }
+  }
+  if (res.status === 404) return { reason: "invalid" }
   if (res.status === 410) {
     try {
       const body = (await res.json()) as { code?: string }
-      return body.code === "time_expired" ? "time_expired" : "used"
+      return { reason: body.code === "time_expired" ? "time_expired" : "used" }
     } catch {
-      return "used"
+      return { reason: "used" }
     }
   }
-  return "server"
+  return { reason: "server" }
 }
 
 export interface ServerInviteCreated {
@@ -166,7 +207,9 @@ export async function createServerInvite(
   expiresInDays?: number | null,
   /** AQU-528: lane (target-language) scopes to auto-grant on join. Omit/empty
    * for an unscoped invite (grants access across every lane the role allows). */
-  scopeLanes?: string[]
+  scopeLanes?: string[],
+  /** AQU-1808: explicit every-current-lane choice. Omit to leave the choice unmade. */
+  allCurrentLanes?: boolean,
 ): Promise<ServerInviteCreated | null> {
   try {
     const body: Record<string, unknown> = { role }
@@ -174,6 +217,7 @@ export async function createServerInvite(
     // Pass expires_in_days to server (null = no expiry; omit = server default 30 days).
     if (expiresInDays !== undefined) body.expires_in_days = expiresInDays
     if (scopeLanes && scopeLanes.length > 0) body.scopeLanes = scopeLanes
+    if (allCurrentLanes) body.allCurrentLanes = true
     const res = await fetch(
       `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/invites`,
       {
@@ -185,6 +229,7 @@ export async function createServerInvite(
         body: JSON.stringify(body),
       }
     )
+    await throwIfElevationRequired(res)
     if (!res.ok) {
       console.warn(
         `[invites] createServerInvite ${projectId} → HTTP ${res.status}`
@@ -193,6 +238,7 @@ export async function createServerInvite(
     }
     return (await res.json()) as ServerInviteCreated
   } catch (err) {
+    if (isElevationRequiredError(err)) throw err
     console.warn("[invites] createServerInvite failed:", err)
     return null
   }
@@ -263,9 +309,9 @@ export async function acceptServerInvite(
       body: JSON.stringify({ token }),
     })
     if (!res.ok) {
-      const reason = await classifyAcceptFailure(res)
-      console.warn(`[invites] acceptServerInvite → HTTP ${res.status} (${reason})`)
-      return { ok: false, reason }
+      const failure = await classifyAcceptFailure(res)
+      console.warn(`[invites] acceptServerInvite → HTTP ${res.status} (${failure.reason})`)
+      return { ok: false, ...failure }
     }
     return { ok: true, data: (await res.json()) as ServerInviteAccepted }
   } catch (err) {
@@ -291,7 +337,8 @@ export interface ActiveProjectInvite {
 
 /**
  * GET /api/v2/projects/:projectId/invites — list active (unused + unexpired) invites.
- * Requires project_lead+ role on the project. Returns null on auth/permission error.
+ * Requires project_lead+ role on the project. Returns null on auth/permission error;
+ * throws the UserError when a platform admin needs the step-up code.
  */
 export async function listProjectInvites(
   jwt: string,
@@ -305,6 +352,7 @@ export async function listProjectInvites(
         headers: { Authorization: `Bearer ${jwt}` },
       }
     )
+    await throwIfElevationRequired(res)
     if (!res.ok) {
       console.warn(`[invites] listProjectInvites ${projectId} → HTTP ${res.status}`)
       return null
@@ -312,6 +360,7 @@ export async function listProjectInvites(
     const body = (await res.json()) as { invites: ActiveProjectInvite[] }
     return body.invites
   } catch (err) {
+    if (isElevationRequiredError(err)) throw err
     console.warn("[invites] listProjectInvites failed:", err)
     return null
   }
@@ -319,7 +368,8 @@ export async function listProjectInvites(
 
 /**
  * DELETE /api/v2/projects/:projectId/invites/:token — revoke an unused invite.
- * Returns true when the invite was deleted, false on 403/404 or network error.
+ * Returns true when the invite was deleted, false on 403/404 or network error;
+ * throws the UserError when a platform admin needs the step-up code.
  */
 export async function revokeProjectInvite(
   jwt: string,
@@ -335,6 +385,7 @@ export async function revokeProjectInvite(
         headers: { Authorization: `Bearer ${jwt}` },
       }
     )
+    await throwIfElevationRequired(res)
     if (!res.ok) {
       console.warn(`[invites] revokeProjectInvite ${tokenFingerprint(token)} → HTTP ${res.status}`)
       return false
@@ -342,6 +393,7 @@ export async function revokeProjectInvite(
     const body = (await res.json()) as { removed: boolean }
     return body.removed
   } catch (err) {
+    if (isElevationRequiredError(err)) throw err
     console.warn("[invites] revokeProjectInvite failed:", err)
     return false
   }
@@ -349,7 +401,7 @@ export async function revokeProjectInvite(
 
 // ── Multi-project invite (one token spanning N projects) ───────────────────
 // The org-admin MultiProjectInviteDialog mints these; the endpoints live in
-// auth-worker/routes/invites.ts. The preview/accept query project_invites by
+// auth-worker/src/routes/invites.ts. The preview/accept query project_invites by
 // token, so they return 1 row for a single-project token too — JoinPage tries
 // the multi endpoint first and falls back to the single-project flow.
 
@@ -451,9 +503,9 @@ export async function acceptMultiInvite(
       },
     })
     if (!res.ok) {
-      const reason = await classifyAcceptFailure(res)
-      console.warn(`[invites] acceptMultiInvite → HTTP ${res.status} (${reason})`)
-      return { ok: false, reason }
+      const failure = await classifyAcceptFailure(res)
+      console.warn(`[invites] acceptMultiInvite → HTTP ${res.status} (${failure.reason})`)
+      return { ok: false, ...failure }
     }
     return { ok: true, data: (await res.json()) as MultiInviteAccepted }
   } catch (err) {

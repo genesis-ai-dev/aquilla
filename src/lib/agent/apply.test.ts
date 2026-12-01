@@ -8,12 +8,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import type { StagedEvent } from "./protocol"
 
-vi.mock("@/lib/sync/events-emit", () => ({ enqueueEvent: vi.fn() }))
+vi.mock("@/lib/sync/events-emit", () => ({ enqueueEvent: vi.fn(), enqueueEvents: vi.fn() }))
+const { captureCellValidation } = vi.hoisted(() => ({ captureCellValidation: vi.fn() }))
+vi.mock("@/lib/cell-telemetry", () => ({ captureCellValidation }))
 
-import { enqueueEvent } from "@/lib/sync/events-emit"
+import { enqueueEvent, enqueueEvents } from "@/lib/sync/events-emit"
 import { applyStagedEvent, applyStagedEvents, UnsupportedAgentEventError } from "./apply"
 
 const mockEnqueue = vi.mocked(enqueueEvent)
+const mockEnqueueMany = vi.mocked(enqueueEvents)
+/** The inputs of the one batch write applyStagedEvents makes. */
+const batch = () => {
+  expect(mockEnqueueMany).toHaveBeenCalledTimes(1)
+  return mockEnqueueMany.mock.calls[0][0]
+}
 
 const CTX = { projectId: "proj-1", author: "anna" }
 
@@ -41,6 +49,9 @@ beforeEach(() => {
     n++
     return { event: { ...input, id: `evt-${n}` }, eventId: `evt-${n}` }
   }) as unknown as typeof enqueueEvent)
+  mockEnqueueMany.mockReset()
+  mockEnqueueMany.mockImplementation((async (inputs: { id: string }[]) =>
+    inputs.map((input) => ({ event: input, eventId: input.id }))) as unknown as typeof enqueueEvents)
 })
 
 describe("applyStagedEvent — target.cell.commit", () => {
@@ -270,17 +281,66 @@ describe("applyStagedEvent — cell creates (AQU-890)", () => {
   })
 })
 
+describe("applyStagedEvents — telemetry (AQU-1572)", () => {
+  // This path enqueues `cell.validate` itself, past the emit seam that counts
+  // every other validation, so it reports its own lines: one event per line,
+  // in the seam's shape, and nothing for the proposal's other events.
+  it("reports each applied validation once, as the agent's, in its own lane", async () => {
+    captureCellValidation.mockClear()
+    const validate = (cellId: string, targetLang?: string): StagedEvent => ({
+      kind: "cell.validate", fileId: "f-1", cellId,
+      payload: { editEventId: `evt-${cellId}`, ...(targetLang ? { targetLang } : {}) },
+      display: {},
+    })
+    await applyStagedEvents([commitEvent(), validate("c-1"), validate("c-2"), validate("c-3", "es")], CTX)
+    expect(captureCellValidation).toHaveBeenCalledTimes(3)
+    expect(captureCellValidation.mock.calls.map(([validated, t]) => [validated, t])).toEqual([
+      [true, expect.objectContaining({ medium: "text", source: "agent", surface: "proposal", projectId: "proj-1", fileId: "f-1", cellId: "c-1", lane: "" })],
+      [true, expect.objectContaining({ cellId: "c-2", lane: "" })],
+      [true, expect.objectContaining({ cellId: "c-3", lane: "es" })],
+    ])
+  })
+
+  it("reports a single applied row once (the validation queue's per-row Confirm)", async () => {
+    captureCellValidation.mockClear()
+    await applyStagedEvent({
+      kind: "cell.validate", fileId: "f-1", cellId: "c-9",
+      payload: { editEventId: "evt-c-9" }, display: {},
+    }, CTX)
+    expect(captureCellValidation).toHaveBeenCalledTimes(1)
+  })
+
+  it("reports nothing for a proposal with no validations", async () => {
+    captureCellValidation.mockClear()
+    await applyStagedEvents([commitEvent()], CTX)
+    expect(captureCellValidation).not.toHaveBeenCalled()
+  })
+
+  it("reports nothing when the enqueue throws", async () => {
+    captureCellValidation.mockClear()
+    vi.mocked(enqueueEvent).mockRejectedValueOnce(new Error("idb"))
+    await expect(applyStagedEvent({
+      kind: "cell.validate", fileId: "f-1", cellId: "c-9",
+      payload: { editEventId: "evt-c-9" }, display: {},
+    }, CTX)).rejects.toThrow("idb")
+    expect(captureCellValidation).not.toHaveBeenCalled()
+  })
+})
+
 describe("applyStagedEvents", () => {
   it("chains successive commits to the SAME cell within one proposal", async () => {
     const ids = await applyStagedEvents(
       [commitEvent(), commitEvent({ payload: { value: "second draft", ai_suggestion: true } })],
       CTX,
     )
-    expect(ids).toEqual(["evt-1", "evt-2"])
+    const inputs = batch()
+    expect(ids).toEqual(inputs.map((input) => input.id))
+    expect(new Set(ids).size).toBe(2)
     // Second commit's parent must be the FIRST commit's freshly-minted id,
     // not the (now stale) staged parentId — otherwise the server sees a
     // losing sibling and dead-letters it.
-    expect(mockEnqueue.mock.calls[1][0].parentId).toBe("evt-1")
+    expect(inputs[1].parentId).toBe(ids[0])
+    expect(mockEnqueue).not.toHaveBeenCalled()
   })
 
   it("chains a target commit onto a target create for the SAME new cell (AQU-890)", async () => {
@@ -297,11 +357,11 @@ describe("applyStagedEvents", () => {
       ],
       CTX,
     )
-    expect(ids).toEqual(["evt-1", "evt-2"])
-    expect(mockEnqueue.mock.calls[0][0].parentId).toBeNull()
+    const inputs = batch()
+    expect(inputs[0].parentId).toBeNull()
     // The commit must chain onto the create it just minted — otherwise the
     // server sees a genesis sibling on an occupied slot.
-    expect(mockEnqueue.mock.calls[1][0].parentId).toBe("evt-1")
+    expect(inputs[1].parentId).toBe(ids[0])
   })
 
   it("gives a target commit its AD-9 source fallback from a source create in the same proposal", async () => {
@@ -320,7 +380,16 @@ describe("applyStagedEvents", () => {
     )
     // No target head exists, so the commit falls through to the source genesis
     // the previous event minted rather than enqueuing with a null parent.
-    expect(mockEnqueue.mock.calls[1][0].parentId).toBe("evt-1")
+    const inputs = batch()
+    expect(inputs[1].parentId).toBe(inputs[0].id)
+  })
+
+  it("queues nothing when any event in the proposal can't be applied", async () => {
+    await expect(
+      applyStagedEvents([commitEvent(), commitEvent({ cellId: undefined })], CTX),
+    ).rejects.toThrow(/needs fileId and cellId/)
+    expect(mockEnqueueMany).not.toHaveBeenCalled()
+    expect(mockEnqueue).not.toHaveBeenCalled()
   })
 
   it("throws UnsupportedAgentEventError for kinds the card cannot apply", async () => {

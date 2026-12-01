@@ -7,6 +7,18 @@
 // old frontier-server still work. The plain `FRONTIER_API_URL` re-export is
 // kept around for chat/LLM/payments routes that haven't been ported.
 
+import { isElevationRequiredBody } from "@/lib/errors/user-error"
+import { notifyElevationRequiredIfCurrent } from "@/lib/frontier/elevation"
+import {
+  SYNC_TOKEN_REFRESH_SAFETY_MS,
+  hasSharedMint,
+  joinSharedMint,
+  sharedMintKey,
+  startSharedMint,
+} from "./shared-sync-token"
+import { ROLE } from "@/lib/frontier/roles"
+import { syncTokenDenialMessage } from "@/lib/sync/lost-project-access"
+
 // Phase D: default points at aquilla-identity (aquilla-identity).
 // VITE_FRONTIER_BASE is retained as a fallback for E2E test environments that
 // set it to a mock server URL.
@@ -36,6 +48,16 @@ export class SyncTokenError extends Error {
     this.body = body
     this.name = "SyncTokenError"
   }
+
+  /**
+   * OPS-44: the auth-worker refused because platform-admin power was the
+   * caller's only path to this project and the session is not stepped up.
+   * Unlike every other 403 here this is not a verdict on access: the same
+   * request succeeds once the admin enters the emailed code.
+   */
+  get elevationRequired(): boolean {
+    return this.status === 403 && isElevationRequiredBody(this.body)
+  }
 }
 
 /** Legacy bootstrap payload. AQU-299 / SEC-9: the server no longer
@@ -56,6 +78,34 @@ export async function fetchSyncToken(
   bootstrap: ProjectBootstrap = {},
   apiUrl: string = AUTH_API_URL
 ): Promise<SyncTokenResponse> {
+  // AQU-2240: Firefox can leave a mint pending across offline/online. Bound
+  // the entire exchange, including the body, so the outbox lock can retry.
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new DOMException("Sync token request timed out", "TimeoutError"))
+    }, 15_000)
+  })
+  try {
+    return await Promise.race([
+      deadline,
+      fetchSyncTokenRequest(jwt, projectId, fileId, bootstrap, apiUrl, controller.signal),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchSyncTokenRequest(
+  jwt: string,
+  projectId: string,
+  fileId: string,
+  bootstrap: ProjectBootstrap,
+  apiUrl: string,
+  signal: AbortSignal,
+): Promise<SyncTokenResponse> {
   const body: Record<string, unknown> = { projectId, fileId }
   if (bootstrap.projectName) body.projectName = bootstrap.projectName
   if (typeof bootstrap.gitlabProjectId === "number") {
@@ -68,10 +118,17 @@ export async function fetchSyncToken(
       Authorization: `Bearer ${jwt}`,
     },
     body: JSON.stringify(body),
+    signal,
   })
   if (!res.ok) {
     const errBody = await res.text().catch(() => "")
-    throw new SyncTokenError(res.status, errBody)
+    const err = new SyncTokenError(res.status, errBody)
+    // OPS-44: raise the step-up prompt here, at the one fetch every sync-token
+    // caller shares, rather than in each of them. Before this, an un-elevated
+    // admin opening a project they reach only through platform power saw
+    // nothing but console warnings.
+    if (err.elevationRequired) await notifyElevationRequiredIfCurrent(jwt, { kind: "sync-token", projectId })
+    throw err
   }
   return (await res.json()) as SyncTokenResponse
 }
@@ -93,9 +150,31 @@ interface CachedToken {
    * audio cache in src/lib/audio/sync-token-fetcher.ts.
    */
   jwt: string
+  /** AQU-2003: role the token was minted with, handed back on cache hits. */
+  role?: SyncTokenResponse["role"]
 }
 
-const REFRESH_SAFETY_MS = 30_000
+const REFRESH_SAFETY_MS = SYNC_TOKEN_REFRESH_SAFETY_MS
+
+/** The shared-mint key for this host; the default host is keyed as "default". */
+function mintKey(apiUrl: string | undefined, jwt: string, projectId: string, fileId: string): string {
+  return sharedMintKey(apiUrl === AUTH_API_URL ? undefined : apiUrl, jwt, projectId, fileId)
+}
+
+/**
+ * Start the file's sync-token mint now: a file route can do this while the
+ * workspace chunk is still loading, and the minter created later joins it.
+ */
+export function warmSyncToken(
+  jwt: string,
+  projectId: string,
+  fileId: string,
+  apiUrl: string = AUTH_API_URL,
+): void {
+  const key = mintKey(apiUrl, jwt, projectId, fileId)
+  if (hasSharedMint(key)) return
+  void startSharedMint(key, () => fetchSyncToken(jwt, projectId, fileId, {}, apiUrl))
+}
 
 /**
  * Build a getToken callback suitable for YProvider's `params` option. Caches
@@ -106,9 +185,11 @@ export interface SyncTokenCallbacks {
   /** Fires whenever a fresh token is successfully minted. Callers persist the
    * role to IDB so Dashboard rendering can decide owner-only actions without
    * a round-trip. */
-  onRole?: (role: SyncTokenResponse["role"]) => void
+  onRole?: (role: SyncTokenResponse["role"], token: string) => void
   /** Fires when the server rejects with 403, typically because the project was
-   * archived. Callers use this to drive local tombstone reconciliation. */
+   * archived. Callers use this to drive local tombstone reconciliation. Not
+   * fired for the OPS-44 "elevation required" 403, which says nothing about
+   * the project and clears once the admin steps up. */
   onForbidden?: () => void
   /**
    * Fires when the session JWT is rejected with 401, passing the JWT the
@@ -137,6 +218,43 @@ export interface SyncTokenMintResult {
   /** HTTP status of the failed mint; 200 on success; null when there was no
    *  JWT to even attempt, or a non-HTTP failure. */
   status: number | null
+  /** OPS-44: set on a 403 that only asks the platform admin to step up. The
+   *  flusher holds these events instead of quarantining them. */
+  elevationRequired?: boolean
+  /** AQU-2003: the role the minted token carries, on success. The outbox
+   *  flusher reads it to tell a read-only platform view from a writable token. */
+  role?: SyncTokenResponse["role"]
+  /**
+   * AQU-2455: the auth-worker's `error` string on a failed mint. The flusher
+   * keeps named denials ("No access to project", "Project is archived",
+   * "Project is frozen") instead of collapsing every 403 into one reason.
+   */
+  error?: string
+}
+
+/** AQU-2003: surface the role only for a read-only platform view (platform
+ *  source, below Contributor), the one case a caller needs it for. Every other
+ *  result keeps its original `{ token, status }` shape. */
+function platformRole(role: SyncTokenResponse["role"] | undefined): { role?: SyncTokenResponse["role"] } {
+  return role?.source === "platform" && role.level < ROLE.CONTRIBUTOR ? { role } : {}
+}
+
+/** AQU-1788: options for one mint call. */
+export interface SyncTokenMintOptions {
+  /**
+   * Discard the in-memory token and mint a new one even though the cached one
+   * has not expired.
+   *
+   * The sync-token bakes in the member's role at mint time and lives for up to
+   * 15 minutes, so a role the server lowered mid-session keeps being asserted
+   * by a perfectly unexpired token. The sync-worker's downgrade gate refuses
+   * such a write with `role downgraded since token was issued`; the only way
+   * for the client to learn the live role is to mint again. Normal callers
+   * never pass this — a forced mint bypasses the cache AND any mint already
+   * in flight for this JWT, since that one may itself have been served from
+   * the same stale role.
+   */
+  forceRefresh?: boolean
 }
 
 /**
@@ -150,11 +268,11 @@ export function makeSyncTokenMinter(
   bootstrap: ProjectBootstrap = {},
   apiUrl?: string,
   callbacks: SyncTokenCallbacks = {}
-): () => Promise<SyncTokenMintResult> {
+): (opts?: SyncTokenMintOptions) => Promise<SyncTokenMintResult> {
   let cached: CachedToken | null = null
-  const pending = new Map<string, Promise<SyncTokenMintResult>>()
-  return async () => {
+  return async (opts?: SyncTokenMintOptions) => {
     const now = Date.now()
+    const forceRefresh = opts?.forceRefresh === true
     // Resolve the active JWT BEFORE the cache check: the cached token is only
     // reusable for the identity that minted it. After an account switch
     // (owner→contributor) or logout+login without a page reload, getJwt()
@@ -165,48 +283,59 @@ export function makeSyncTokenMinter(
     // rather than handing back a token from the signed-out session. AQU-616.
     const jwt = getJwt()
     if (!jwt) return { token: null, status: null }
-    if (cached && cached.jwt === jwt && cached.expiresAtMs > now + REFRESH_SAFETY_MS) {
-      return { token: cached.value, status: 200 }
+    // AQU-1788: a forced mint evicts the cached token first, so a failed
+    // re-mint cannot leave the stale-role token available to the next caller.
+    if (forceRefresh) cached = null
+    if (!forceRefresh && cached && cached.jwt === jwt && cached.expiresAtMs > now + REFRESH_SAFETY_MS) {
+      return { token: cached.value, status: 200, ...platformRole(cached.role) }
     }
-    const existing = pending.get(jwt)
-    if (existing) return existing
-    const request = (async (): Promise<SyncTokenMintResult> => {
-      try {
-        const resp = await fetchSyncToken(jwt, projectId, fileId, bootstrap, apiUrl)
-        if (getJwt() === jwt) cached = {
-          value: resp.token,
-          expiresAtMs: now + resp.expiresIn * 1000,
-          jwt,
-        }
-        callbacks.onRole?.(resp.role)
-        return { token: resp.token, status: 200 }
-      } catch (err) {
-        let status: number | null = null
-        if (err instanceof SyncTokenError) {
-          status = err.status
-          if (err.status === 403) {
-            callbacks.onForbidden?.()
-          } else if (err.status === 401) {
-            // Session JWT was rejected. Evict the in-memory sync token cache so
-            // the next call re-fetches, and notify the caller with the JWT that
-            // failed so it can raise the session-expired signal (AQU-159) —
-            // without destroying the session on what may be a transient
-            // misreported 401 (AQU-994) or clearing unrelated accounts.
-            if (cached?.jwt === jwt) cached = null
-            callbacks.onUnauthorized?.(jwt)
-          }
-        }
-        // Most common paths: 401 (stale jwt), 403 (no project access), 5xx (transient).
-        console.warn("[sync-token] fetch failed:", err)
-        return { token: null, status }
+    // AQU-2654: the mint is the tab's one for this (identity, project, file),
+    // shared with every other closure and the audio fetcher
+    // (shared-sync-token.ts). AQU-1788: a forced mint joins nothing (a mint
+    // already in flight may carry the same stale role) and replaces the shared
+    // one, so no other closure is handed the stale-role token after it.
+    const key = mintKey(apiUrl, jwt, projectId, fileId)
+    const mint = () => fetchSyncToken(jwt, projectId, fileId, bootstrap, apiUrl)
+    const outcome = forceRefresh ? await startSharedMint(key, mint) : await joinSharedMint(key, mint)
+    if (outcome.ok) {
+      const resp = outcome.resp
+      if (getJwt() === jwt) cached = {
+        value: resp.token,
+        expiresAtMs: outcome.mintedAt + resp.expiresIn * 1000,
+        jwt,
+        role: resp.role,
       }
-    })()
-    pending.set(jwt, request)
-    try {
-      return await request
-    } finally {
-      if (pending.get(jwt) === request) pending.delete(jwt)
+      callbacks.onRole?.(resp.role, resp.token)
+      return { token: resp.token, status: 200, ...platformRole(resp.role) }
     }
+    const err = outcome.err
+    let status: number | null = null
+    let elevationRequired = false
+    let error: string | undefined
+    if (err instanceof SyncTokenError) {
+      status = err.status
+      if (err.elevationRequired) {
+        // fetchSyncToken already raised the step-up prompt.
+        elevationRequired = true
+      } else if (err.status === 403) {
+        callbacks.onForbidden?.()
+        const message = syncTokenDenialMessage(err.body)
+        if (message) error = message
+      } else if (err.status === 401) {
+        // Session JWT was rejected. Evict the in-memory sync token cache so
+        // the next call re-fetches, and notify the caller with the JWT that
+        // failed so it can raise the session-expired signal (AQU-159) —
+        // without destroying the session on what may be a transient
+        // misreported 401 (AQU-994) or clearing unrelated accounts.
+        if (cached?.jwt === jwt) cached = null
+        callbacks.onUnauthorized?.(jwt)
+      }
+    }
+    // Most common paths: 401 (stale jwt), 403 (no project access), 5xx (transient).
+    console.warn("[sync-token] fetch failed:", err)
+    return elevationRequired
+      ? { token: null, status, elevationRequired }
+      : { token: null, status, ...(error ? { error } : {}) }
   }
 }
 

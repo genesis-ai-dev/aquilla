@@ -33,13 +33,171 @@ const INVITE_COUNT_PLACEHOLDER =
 
 export const auth = defineNamespace({
   keys: {
+    "auth.security.protectionEnabled": "Authenticator protection is on. Changes to your login methods require a verification code.",
+    "auth.security.manageProtection": "Manage protection",
+    "auth.security.saveRecoveryCodes": "Save your recovery codes",
+    "auth.methods.previewDisabled": "Google login is disabled in CI previews. Use your Aquilla password here.",
+    "auth.security.linkFromSettings": "Log in with your Aquilla password, then connect Google in Login methods after verifying with your authenticator.",
+    "auth.security.turnOffWarning": "Turning off protection removes the extra verification for your login settings. Enter a new code to confirm.",
+    "auth.security.wrongPassword": "That password is incorrect. Try your current Aquilla password.",
+    "auth.security.resetVerification": "Enter a valid authenticator or recovery code to reset this password. If you have tried several times, wait five minutes.",
+    "auth.security.verify": "Verify",
+    "auth.security.notNow": "Not now",
+    "auth.security.enableProtection": "Set up an authenticator app",
+    "auth.security.authenticatorCode": "Authenticator code",
+    "auth.security.unableToLoadSecuritySettingsTryAgain": "Unable to load security settings. Try again.",
+    "auth.security.tooManyAttemptsWaitFiveMinutesAndTry": "Too many attempts. Wait five minutes and try again.",
+    "auth.security.verificationFailedOrExpiredCheckYourPasswordOr": "Verification failed or expired. Check your password or code and try again.",
+    "auth.security.protectYourLoginSettings": "Protect your login settings",
+    "auth.security.useAnAuthenticatorAppToApproveChangesTo": "Use an authenticator app to approve changes to your email and login methods. This extra check is not required for everyday login.",
+    "auth.security.reloadSecuritySettings": "Reload security settings",
+    "auth.security.verifyWithYourAuthenticatorAppToManageYour": "Verify with your authenticator app to manage your login methods.",
+    "auth.security.recoveryCode": "Recovery code",
+    "auth.security.useAnAuthenticatorCode": "Use an authenticator code",
+    "auth.security.useARecoveryCode": "Use a recovery code",
+    "auth.security.confirmAuthenticator": "Confirm authenticator",
+    "auth.security.turnOffProtection": "Turn off protection",
+    "auth.security.replaceRecoveryCodes": "Replace recovery codes",
+    "auth.security.currentAquillaPassword": "Current Aquilla password",
+    "auth.security.setUpWithYourPassword": "Set up with your password",
+    "auth.security.verifyWithGoogleInstead": "Verify with Google instead",
+    "auth.security.continueAfterGoogleVerification": "Continue after Google verification",
+    "auth.security.authenticatorSetupIsUnavailableInThisEnvironment": "Authenticator setup is unavailable in this environment.",
+    "auth.security.scanThisQRCodeInYourAuthenticatorApp": "Scan this QR code in your authenticator app, or copy the setup key. Then enter its six-digit code.",
+    "auth.security.authenticatorSetupQRCode": "Authenticator setup QR code",
+    "auth.security.copySetupKey": "Copy setup key",
+    "auth.security.saveTheseRecoveryCodesSomewhereSeparateFromYour": "Save these recovery codes somewhere separate from your authenticator. Each unlocks your login settings once; they cannot log you in. Replacing codes makes the previous codes unusable.",
+    "auth.security.copyRecoveryCodes": "Copy recovery codes",
+    "auth.security.iSavedMyRecoveryCodes": "I saved my recovery codes",
+    "auth.security.done": "Done",
+    "auth.security.verifyYourLoginSettingsAgainBeforeContinuing": "Verify your login settings again before continuing.",
+    "auth.security.verifyYourCurrentPasswordOrGoogleAccountThen": "Verify your current password or Google account, then try again.",
+    "auth.security.manageYourPassword": "Manage your password",
+    "auth.security.addABackupPassword": "Add a backup password",
+    "auth.security.setAnAquillaPasswordSoYouCanStill": "Set an Aquilla password so you can still log in if you lose access to Google. Google will stay connected.",
+    "auth.security.currentPassword": "Current password",
+    "auth.security.verifyWithGoogle": "Verify with Google",
+    "auth.security.newAquillaPassword": "New Aquilla password",
+    "auth.security.confirmNewPassword": "Confirm new password",
+    "auth.security.passwordsDoNotMatch": "Those passwords do not match.",
+    "auth.security.changePassword": "Change password",
+    "auth.security.setAPassword": "Set a password",
+    "auth.security.removingYourPasswordMeansYoullNeedGoogleTo": "Removing your password means you’ll need Google to log in. Other sessions will be signed out. Email password resets will no longer restore password access.",
+    "auth.security.iWantToRemoveMyAquillaPassword": "I want to remove my Aquilla password",
+    "auth.security.removePassword": "Remove password",
+    "auth.security.googleVerificationFailedReturnToLoginMethodsAnd": "Google verification failed. Return to login methods and try again.",
+    "auth.security.verifyingYourGoogleAccount": "Verifying your Google account…",
+    "auth.security.backToLoginMethods": "Back to login methods",
+    "auth.security.verifyWithYourAuthenticatorAppOrARecovery": "Verify with your authenticator app or a recovery code.",
+
+    "auth.emailChange.accountChanged": "Your account changed during verification. Start again.",
+    "auth.emailChange.admin_verification_required": "Verify your admin session under Admin → Platform → My admin security, then try again.",
+    "auth.emailChange.administrator_coordination_required": "This account uses a configured administrator address. Contact the Aquilla team before changing it.",
+    "auth.emailChange.destination_dev_access_required": "Ask an admin to add the new email to the dev access list before changing it.",
+    "auth.emailChange.email_unavailable": "That email cannot be used. Choose another address or contact support.",
+    "auth.emailChange.email_unchanged": "Enter a different email address.",
+    "auth.emailChange.incorrect_password": "That Aquilla password is incorrect. Try again.",
+    "auth.emailChange.ownership_proof_required": "Your account could not be verified. Check your Aquilla password or verify with your linked Google account again.",
+    "auth.emailChange.email_delivery_unavailable": "We could not send the verification email. Your account email has not changed. Try again later.",
+    "auth.emailChange.invalid_or_expired_code": "That code is invalid or expired. Request a new verification email.",
+    "auth.emailChange.rate_limited": "Too many attempts. Please wait before trying again.",
+    "auth.emailChange.restart": "Start again",
+    "auth.emailChange.failed": "Aquilla could not process this request. Please try again shortly.",
+    "auth.emailChange.networkError": "We could not reach Aquilla. Check your connection and try again.",
+    "auth.emailChange.serviceUnavailable": "Email changes are temporarily unavailable. Please try again later.",
+    "auth.emailChange.sessionRequired": "Please log in again before changing your email.",
+    "auth.emailChange.password_required": "Set an Aquilla password first. You’ll use it with your new email after Google is disconnected. Your email and Google login stay unchanged until you verify the new email.",
+    "auth.emailChange.unlinkWarningTitle": "Google login will be disconnected",
+    "auth.emailChange.unlinkWarning": "When you confirm your new email, Google login will be disconnected from this account. Log in with your new email and Aquilla password afterward. Your projects and permissions will stay the same.",
+    "auth.emailChange.success": "Your email has been changed. You have been logged out of this account. Log in with your new email and Aquilla password.",
+    "auth.emailChange.intro": "Verify your account, then enter the code sent to your new email. Your current email stays in place until you confirm. You will need to log in again afterward.",
+    "auth.emailChange.code": "Verification code",
+    "auth.emailChange.address": "New email",
+    "auth.emailChange.password": "Aquilla password",
+    "auth.emailChange.google": "Verify with Google",
+    "auth.emailChange.back": "Back to login methods",
+    "auth.emailChange.sent": "A verification code was sent to",
+    "auth.emailChange.expiry": "It expires in 15 minutes.",
+    "auth.emailChange.confirm": "Confirm email change",
+    "auth.emailChange.send": "Send verification email",
+    "auth.emailChange.googleFailed": "Could not start Google verification. Try again.",
+    "auth.emailChange.title": "Change account email",
+    "auth.emailChange.action": "Change email",
+    "auth.emailChange.accountEmail": "Account email",
+
+    "auth.methods.title": "Login methods",
+    "auth.methods.description": "Manage how you log in to your Aquilla account.",
+    "auth.methods.passwordSet": "Aquilla password: set",
+    "auth.methods.passwordMissing": "Aquilla password: not set",
+    "auth.methods.connected": "Google: connected",
+    "auth.methods.notConnected": "Google: not connected",
+    "auth.methods.connect": "Connect Google",
+    "auth.methods.disconnect": "Disconnect Google",
+    "auth.resetPassword.networkRetry": "We could not reach Aquilla. Check your connection and try again.",
+    "auth.methods.disconnectNote": "Enter your Aquilla password to disconnect Google. You will use your Aquilla password to log in afterwards. Existing Aquilla sessions stay signed in. This does not remove permissions in your Google account.",
+    "auth.methods.lastMethod": "Google is your only login method. Set an Aquilla password before disconnecting Google.",
+    "auth.methods.resetPassword": "Reset Aquilla password",
+    "auth.methods.setPassword": "Set an Aquilla password",
+    "auth.methods.refresh": "Refresh login methods",
+    "auth.methods.failed": "Unable to update login methods. Check your Aquilla password and connection, then try again.",
+    "auth.methods.unavailable": "Google login is not available on this server.",
+    "auth.methods.accountChanged": "Your selected Aquilla account has changed. Return to login methods and start again.",
+    "auth.methods.connectNote": "Confirm your Aquilla password to connect Google to this account. Use the Google account with the same email as your Aquilla account.",
+    "auth.methods.connectFailed": "Google could not be connected. Check your Aquilla password and use the matching Google email. No account was switched or created.",
+    "auth.methods.back": "Back to login methods",
+    "auth.google.continue": "Continue with Google",
+    "auth.google.or": "or",
+    "auth.google.redirecting": "Opening Google…",
+    "auth.google.privacy": "Google is contacted only when you continue. Analytics sharing is a separate choice.",
+    "auth.google.startFailed": "We couldn’t open Google login. Try again. If this keeps happening, contact the Aquilla team.",
+    "auth.google.desktopUnsupported": "Google login isn’t available in the desktop app yet. Use Aquilla in your web browser to log in with Google.",
+    "auth.google.privateSession": "Use a private Google sign-in session",
+    "auth.google.desktopWaitingTitle": "Signing in with Google",
+    "auth.google.desktopClosed": "The Google sign-in window was closed.",
+    "auth.google.desktopExpired": "This Google sign-in request has expired.",
+    "auth.google.desktopWaitingHint": "Finish signing in with Google to continue in Aquilla.",
+    "auth.google.cancelAndSwitch": "Cancel and use another method",
+    "auth.google.desktopWaiting": "Finish signing in with Google in your browser, then return to Aquilla. You can cancel and try again if the request expires.",
+    "auth.google.browserOpenFailed": "We couldn’t open your browser. Try Google login again.",
+    "auth.google.startOrigin": "Google login isn’t available from this app or address. Open Aquilla in your web browser and try again.",
+    "auth.google.startOffline": "You’re offline. Connect to the internet, then try Google login again.",
+    "auth.google.startStorage": "This browser couldn’t save the information needed for Google login. Try another browser or allow site storage for Aquilla.",
+    "auth.google.startTimeout": "Aquilla took too long to respond. Try Google login again in a moment.",
+    "auth.google.startNetwork": "We couldn’t reach Aquilla to start Google login. Check your connection and try again.",
+    "auth.google.startRateLimited": "There have been too many login attempts. Wait a few minutes, then try again.",
+    "auth.google.startService": "Aquilla couldn’t start Google login right now. Please try again in a moment.",
+    "auth.google.chooseUsername": "Create an Aquilla account",
+    "auth.google.linkTitle": "Connect Google to your account",
+    "auth.google.usernameNote": "Choose your permanent Aquilla username. Your Google account will be used to log in.",
+    "auth.google.legacyNote": "Enter your Codex password to bring your existing username and project access to Aquilla and connect Google.",
+    "auth.google.codexPassword": "Codex password",
+    "auth.google.linkNote": "An Aquilla account already uses this email. Enter your existing Aquilla password to connect Google.",
+    "auth.google.passwordLabel": "Aquilla password",
+    "auth.google.linkSubmit": "Connect Google and log in",
+    "auth.google.cancelled": "Google login was canceled. You can try again or use your password.",
+    "auth.google.invalidPassword": "That password did not match. Nothing has been linked.",
+    "auth.google.identityTaken": "That username or email is already reserved. Use your existing account or choose another username.",
+    "auth.settings.loginRequired": "Log in to manage your account",
+    "auth.settings.loginDescription": "Your account settings will appear here after you log in.",
+    "auth.google.checkingAvailability": "Checking Google login availability…",
+    "auth.google.previewDisabled": "Google login is disabled in CI previews. Use your Aquilla password, or use Google login on dev.",
+    "auth.google.notConfigured": "Google login isn’t set up for this environment yet. Contact the Aquilla team to enable it.",
+    "auth.google.unavailable": "Google login is temporarily unavailable. Check your connection and try again.",
+    "auth.google.retryAvailability": "Check Google login again",
+    "auth.google.rateLimited": "Too many attempts. Wait a few minutes before trying again.",
+    "auth.google.sessionFailed": "Your Google connection was saved, but login could not finish. Return to login and choose Google again.",
+    "auth.google.expired": "This login request has expired or was already used. Return to login and choose Google again.",
+    "auth.google.unavailableRestart": "We could not confirm whether login finished. Check your connection, return to login and choose Google again.",
+    "auth.google.failed": "Google login could not finish. Try again from the login screen.",
+    "auth.google.back": "Back to login",
+
     // --- Login (/login) ---------------------------------------------------
-    "auth.login.title": "Sign in",
+    "auth.login.title": "Log in",
     "auth.login.usernameLabel": "Username or email",
     "auth.login.passwordLabel": "Password",
     "auth.login.forgotPasswordLink": "Forgot password?",
-    "auth.login.submitDefault": "Sign in",
-    "auth.login.submitSigningIn": "Signing in…",
+    "auth.login.submitDefault": "Log in",
+    "auth.login.submitSigningIn": "Logging in…",
     "auth.login.submitMigrating": "Setting up your account and permissions…",
     "auth.login.migratingNote":
       "First-time sign-in may take a moment while we securely migrate your account.",
@@ -47,12 +205,15 @@ export const auth = defineNamespace({
     "auth.login.createAccountLink": "Create an account",
     "auth.login.invalidCredentials": "Invalid username or password",
     "auth.login.failed": "Couldn't sign you in. Please try again.",
+    "auth.login.previewAccessRestricted": "Access to CI previews is restricted. Ask the Aquilla team to add you to the dev access list.",
+    "auth.login.devAccessRestricted":
+      "Access to dev is restricted. Ask the Aquilla team to add you to the dev access list.",
     "auth.login.accountTransitionFailed":
       "We signed you in, but couldn't safely finish switching accounts. Your previous account's data is still isolated. Retry to finish the switch.",
     "auth.login.onboardingMigrationFailed":
       "We couldn't check this browser's existing local workspace. Retry to continue without risking your local projects.",
     "auth.login.aquillaUsernameLabel": "Aquilla username or email",
-    "auth.login.offlineNotice": "You're offline — connect to sign in",
+    "auth.login.offlineNotice": "You're offline — connect to log in",
     "auth.login.submitLoggingIn": "Logging in…",
     "auth.login.sessionLoadFailed":
       "We couldn't read this browser's saved session. Your accounts are still stored; try loading them again.",
@@ -68,6 +229,8 @@ export const auth = defineNamespace({
     "auth.signup.checklistNotContainsEmail": "Does not contain your email",
     "auth.signup.submitCreating": "Creating account…",
     "auth.signup.submitDefault": "Create account",
+    "auth.signup.identityTaken":
+      "An account with this username or email already exists. If you already use Codex, sign in with those credentials — your account and projects come across automatically.",
 
     // --- Reset password (/reset-password) ----------------------------------
     "auth.resetPassword.title": "Reset your password",
@@ -111,7 +274,7 @@ export const auth = defineNamespace({
 
     // --- Join / invite (/join/:token) ---------------------------------------
     "auth.join.invitedTitle": "You're invited",
-    "auth.join.joiningTitle": "Joining Project",
+    "auth.join.joiningTitle": "Joining project",
     "auth.join.couldntLoad": "Couldn't load invitation",
     "auth.join.checkConnection": "Check your connection and try again.",
     "auth.join.alreadyUsedTitle": "This link has already been used",
@@ -141,6 +304,22 @@ export const auth = defineNamespace({
     "auth.join.invalidInviteLink": "Invalid invite link",
     "auth.join.networkError": "Couldn't reach the server. Check your connection and try again.",
     "auth.join.wrongEmail": "This invite was sent to a different email address.",
+    "auth.join.wrongEmailInvited": "This invite is for {email}.",
+    "auth.join.wrongEmailSignedInWithEmail": "You're signed in as {username} ({email}).",
+    "auth.join.wrongEmailSignedIn": "You're signed in as {username}.",
+    "auth.join.wrongEmailAskOwner":
+      "Sign out and sign in with the invited address, or ask the project owner to add " +
+      "your account \u201C{username}\u201D directly.",
+    "auth.join.wrongEmailSignOut": "Sign out and use the invited address",
+    "auth.join.emailUnverified": "Verify your email address to accept this invite.",
+    "auth.join.emailUnverifiedInvited":
+      "This invite was sent to {email}, and this account hasn\u2019t confirmed that " +
+      "address yet.",
+    "auth.join.emailUnverifiedBody":
+      "This invite was sent to an email address this account hasn\u2019t confirmed yet.",
+    "auth.join.emailUnverifiedNext":
+      "Send yourself a verification link, open it, then come back to this invite and " +
+      "accept.",
     "auth.join.noLongerValidFresh":
       "This invite link is no longer valid. Ask the project owner for a fresh link.",
     "auth.join.loadingDetails": "Loading invitation details…",
@@ -173,13 +352,26 @@ export const auth = defineNamespace({
       "Invited by {inviter} — you'll join each as {role} — invitation sent to {email}.",
 
     // --- Verify email (/verify-email) ---------------------------------------
-    "auth.verifyEmail.missingToken": "This verification link is missing its token.",
+    "auth.verifyEmail.missingToken": "This verification link is incomplete.",
     "auth.verifyEmail.verificationFailed": "Verification failed.",
     "auth.verifyEmail.verifying": "Verifying your email…",
     "auth.verifyEmail.verified": "Email verified",
     "auth.verifyEmail.confirmedBody": "Thanks — your email address is confirmed.",
     "auth.verifyEmail.goToApp": "Go to Aquilla",
     "auth.verifyEmail.couldntVerify": "Couldn't verify",
+    "auth.verifyEmail.statusVerified": "Email verified",
+    "auth.verifyEmail.statusUnverified": "Email not verified",
+    "auth.verifyEmail.unverifiedWhy":
+      "Verify this address so teammates can add you to a project by email.",
+    "auth.verifyEmail.sendLink": "Send verification link",
+    "auth.verifyEmail.sending": "Sending…",
+    "auth.verifyEmail.linkSent": "Verification link sent to {email}. Open it to confirm this address.",
+    "auth.verifyEmail.already_verified": "This address is already verified.",
+    "auth.verifyEmail.rate_limited":
+      "Too many verification emails were sent. Try again later.",
+    "auth.verifyEmail.email_delivery_unavailable":
+      "We could not send the verification email. Try again later.",
+    "auth.verifyEmail.sendFailed": "We could not send the verification email. Try again.",
     "auth.verifyEmail.stillUsable":
       "You can still use Aquilla — verification isn't required to sign in.",
 
@@ -190,7 +382,7 @@ export const auth = defineNamespace({
 
     // --- Session-expired banner (global) ------------------------------------
     "auth.sessionExpired.message": "Your session expired.",
-    "auth.sessionExpired.signInAgain": "Sign in again",
+    "auth.sessionExpired.signInAgain": "Log in again",
     "auth.sessionExpired.continueSuffix": "to continue.",
   },
   context: {
@@ -204,6 +396,165 @@ export const auth = defineNamespace({
       screenshot: "auth",
     },
     keys: {
+      "auth.security.protectionEnabled": { description: "Login settings security status, dialog title, or environment availability explanation." },
+      "auth.security.manageProtection": { description: "Login settings security status, dialog title, or environment availability explanation." },
+      "auth.security.saveRecoveryCodes": { description: "Login settings security status, dialog title, or environment availability explanation." },
+      "auth.methods.previewDisabled": { description: "Login settings security status, dialog title, or environment availability explanation." },
+
+      "auth.security.linkFromSettings": { description: "Google linking for an existing account with extra settings verification enabled." },
+      "auth.security.turnOffWarning": { description: "Warning before removing the optional authenticator protection from account settings." },
+      "auth.security.wrongPassword": { description: "Incorrect current password during an authenticated login-method change." },
+      "auth.security.resetVerification": { description: "Password recovery requires the enabled account security factor." },
+      "auth.security.verify": { description: "Confirm the authenticator or recovery code." },
+      "auth.security.notNow": { description: "Dismiss the optional backup-password offer." },
+      "auth.security.enableProtection": { description: "Start optional authenticator protection for login settings." },
+      "auth.security.authenticatorCode": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.unableToLoadSecuritySettingsTryAgain": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.tooManyAttemptsWaitFiveMinutesAndTry": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verificationFailedOrExpiredCheckYourPasswordOr": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.protectYourLoginSettings": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.useAnAuthenticatorAppToApproveChangesTo": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.reloadSecuritySettings": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyWithYourAuthenticatorAppToManageYour": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.recoveryCode": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.useAnAuthenticatorCode": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.useARecoveryCode": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.confirmAuthenticator": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.turnOffProtection": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.replaceRecoveryCodes": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.currentAquillaPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.setUpWithYourPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyWithGoogleInstead": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.continueAfterGoogleVerification": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.authenticatorSetupIsUnavailableInThisEnvironment": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.scanThisQRCodeInYourAuthenticatorApp": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.authenticatorSetupQRCode": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.copySetupKey": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.saveTheseRecoveryCodesSomewhereSeparateFromYour": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.copyRecoveryCodes": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.iSavedMyRecoveryCodes": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.done": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyYourLoginSettingsAgainBeforeContinuing": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyYourCurrentPasswordOrGoogleAccountThen": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.manageYourPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.addABackupPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.setAnAquillaPasswordSoYouCanStill": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.currentPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyWithGoogle": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.newAquillaPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.confirmNewPassword": { description: "Second entry of the new Aquilla password on login methods. It must match before the password is saved. Aquilla is a product name." },
+      "auth.security.passwordsDoNotMatch": { description: "Shown on login methods when the new password and its confirmation differ. Nothing has been saved." },
+      "auth.security.changePassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.setAPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.removingYourPasswordMeansYoullNeedGoogleTo": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.iWantToRemoveMyAquillaPassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.removePassword": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.googleVerificationFailedReturnToLoginMethodsAnd": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyingYourGoogleAccount": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.backToLoginMethods": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+      "auth.security.verifyWithYourAuthenticatorAppOrARecovery": { description: "Account login-method security settings and recovery. Aquilla and Google are product names." },
+
+      "auth.emailChange.accountChanged": { description: "Email change proof was invalidated by a concurrent account update." },
+      "auth.emailChange.admin_verification_required": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.administrator_coordination_required": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.destination_dev_access_required": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.email_unavailable": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.email_unchanged": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.incorrect_password": { description: "Incorrect existing Aquilla password when changing account email." },
+      "auth.emailChange.ownership_proof_required": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.email_delivery_unavailable": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.invalid_or_expired_code": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.rate_limited": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.restart": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.networkError": { description: "Network failure or timeout during email change." },
+      "auth.emailChange.serviceUnavailable": { description: "Email change endpoint is unavailable on the server." },
+      "auth.emailChange.sessionRequired": { description: "Session rejected during email change." },
+      "auth.emailChange.failed": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.password_required": { description: "Password prerequisite for a verified email change." },
+      "auth.emailChange.unlinkWarning": { description: "Warn that confirming an email change removes Google login." },
+      "auth.emailChange.success": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.intro": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.code": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.address": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.password": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.google": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.back": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.sent": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.expiry": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.confirm": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.send": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.googleFailed": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.title": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.action": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+      "auth.emailChange.accountEmail": { description: "Verified account email change in login-method settings. Aquilla and Google are product names." },
+
+      "auth.methods.title": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.description": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.passwordSet": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.passwordMissing": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.connected": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.notConnected": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.connect": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.disconnect": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.resetPassword.networkRetry": { description: "Retryable connection failure during password recovery; does not imply the reset link is invalid." },
+      "auth.methods.disconnectNote": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.lastMethod": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.resetPassword": { description: "Action to send an email reset link for an existing Aquilla password from account settings." },
+      "auth.methods.setPassword": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.refresh": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.failed": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.unavailable": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.accountChanged": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.connectNote": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.connectFailed": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.methods.back": { description: "Account login-method management. Aquilla and Google are product names; do not translate them." },
+      "auth.google.continue": { description: "Google OAuth continue text. First-party login UI; no automatic provider contact." },
+      "auth.google.or": { description: "Divider between Google login and the username/password form. Indicates alternative login methods, not a sequence of required steps." },
+      "auth.google.redirecting": { description: "Google OAuth redirecting text. First-party login UI; no automatic provider contact." },
+      "auth.google.privacy": { description: "Google OAuth privacy text. First-party login UI; no automatic provider contact." },
+      "auth.google.startFailed": { description: "Google OAuth startFailed text. First-party login UI; no automatic provider contact." },
+      "auth.google.desktopUnsupported": { description: "Desktop cannot complete the web OAuth callback; web login does not sign the desktop app in." },
+      "auth.google.privateSession": { description: "Optional private browser session for Google login on compatible desktop builds." },
+      "auth.google.desktopWaitingTitle": { description: "Status while desktop Google authentication is pending." },
+      "auth.google.desktopClosed": { description: "The user dismissed the desktop Google sign-in window." },
+      "auth.google.desktopExpired": { description: "The desktop Google login attempt expired." },
+      "auth.google.desktopWaitingHint": { description: "Instructions while waiting for Google authentication." },
+      "auth.google.cancelAndSwitch": { description: "Cancel the pending Google login and show other login methods." },
+      "auth.google.desktopWaiting": { description: "Desktop waiting for system-browser Google sign-in; cancellation invalidates the local attempt." },
+      "auth.google.browserOpenFailed": { description: "Native system browser failed to open for Google login." },
+      "auth.google.startOrigin": { description: "OAuth start request rejected because the app origin is not allowed. Do not blame storage or network." },
+      "auth.google.startOffline": { description: "Actionable Google login start failure: startOffline. Do not imply the user has an Aquilla password." },
+      "auth.google.startStorage": { description: "Actionable Google login start failure: startStorage. Do not imply the user has an Aquilla password." },
+      "auth.google.startTimeout": { description: "Actionable Google login start failure: startTimeout. Do not imply the user has an Aquilla password." },
+      "auth.google.startNetwork": { description: "Actionable Google login start failure: startNetwork. Do not imply the user has an Aquilla password." },
+      "auth.google.startRateLimited": { description: "Actionable Google login start failure: startRateLimited. Do not imply the user has an Aquilla password." },
+      "auth.google.startService": { description: "Actionable Google login start failure: startService. Do not imply the user has an Aquilla password." },
+      "auth.google.chooseUsername": { description: "Google OAuth chooseUsername text. First-party login UI; no automatic provider contact." },
+      "auth.google.linkTitle": { description: "Google OAuth linkTitle text. First-party login UI; no automatic provider contact." },
+      "auth.google.usernameNote": { description: "Google OAuth usernameNote text. First-party login UI; no automatic provider contact." },
+      "auth.google.legacyNote": { description: "Explains the legacy Codex migration before linking Google." },
+      "auth.google.codexPassword": { description: "Password for an existing Codex account." },
+      "auth.google.linkNote": { description: "Google OAuth linkNote text. First-party login UI; no automatic provider contact." },
+      "auth.google.passwordLabel": { description: "Password of the existing Aquilla account, requested to link Google login. Aquilla is the product name; do not translate it." },
+      "auth.google.linkSubmit": { description: "Google OAuth linkSubmit text. First-party login UI; no automatic provider contact." },
+      "auth.google.cancelled": { description: "Google OAuth cancelled text. First-party login UI; no automatic provider contact." },
+      "auth.google.invalidPassword": { description: "Google OAuth invalidPassword text. First-party login UI; no automatic provider contact." },
+      "auth.google.identityTaken": { description: "Google OAuth identityTaken text. First-party login UI; no automatic provider contact." },
+      "auth.settings.loginRequired": { description: "Centered signed-out account settings heading." },
+      "auth.settings.loginDescription": { description: "Signed-out guidance shared by account preference pages." },
+      "auth.google.checkingAvailability": { description: "First-party availability check; button stays visible and disabled until ready." },
+      "auth.google.previewDisabled": { description: "Explains intentionally disabled Google button in CI previews; password login still requires dev access." },
+      "auth.google.notConfigured": { description: "Google explicitly disabled by this environment, not a network failure." },
+      "auth.google.unavailable": { description: "First-party Google login recovery message; retry never contacts Google automatically." },
+      "auth.google.retryAvailability": { description: "First-party Google login recovery message; retry never contacts Google automatically." },
+      "auth.google.rateLimited": { description: "First-party Google login recovery message; retry never contacts Google automatically." },
+      "auth.google.sessionFailed": { description: "First-party Google login recovery message; retry never contacts Google automatically." },
+      "auth.google.expired": { description: "First-party Google login recovery message; retry never contacts Google automatically." },
+      "auth.google.unavailableRestart": { description: "First-party Google login recovery message; retry never contacts Google automatically." },
+      "auth.google.failed": { description: "Google OAuth failed text. First-party login UI; no automatic provider contact." },
+      "auth.google.back": { description: "Google OAuth back text. First-party login UI; no automatic provider contact." },
+      "auth.login.previewAccessRestricted": { description: "CI preview access refusal; previews use the same dev access list." },
+      "auth.login.devAccessRestricted": { description: "Development site access refusal; ask the Aquilla team for dev access." },
       "auth.login.title": {
         description:
           "Heading of the sign-in form. Short imperative/label phrase naming the " +
@@ -343,6 +694,18 @@ export const auth = defineNamespace({
           "auth.login.createAccountLink, which is the link that merely opens this " +
           "form from the sign-in page; this one actually creates the account.",
       },
+      "auth.signup.identityTaken": {
+        description:
+          "Form-level message shown when account creation is refused because the " +
+          "username or email is already spoken for (AQU-1345). Deliberately says " +
+          "the SAME thing whether the identity already exists in this app or only " +
+          "in Codex, the companion product whose accounts are migrated on first " +
+          "sign-in — the sign-up form must not become a way to tell which system " +
+          "owns a name. Not an error to correct so much as a redirection: the way " +
+          "forward is to sign in instead, which is what the companion " +
+          "auth.login.submitDefault button beneath it does. 'Codex' is a product name " +
+          "— never translate it.",
+      },
       "auth.signup.failedWithDetail": {
         description:
           "Form-level error shown when account creation fails validation (e.g. " +
@@ -473,10 +836,7 @@ export const auth = defineNamespace({
         description:
           "Submit button label on the import flow's sign-in form while the " +
           "credentials are being checked. Present continuous, ends with an ellipsis " +
-          "glyph (…). This form says 'Log in' where the main sign-in page says " +
-          "'Sign in' (common.logIn vs auth.login.submitDefault), and this label is " +
-          "the progress form of the former — keep it consistent with whichever word " +
-          "you chose for common.logIn.",
+          "glyph (…). Keep it consistent with common.logIn and auth.login.submitDefault.",
       },
       "auth.login.sessionLoadFailed": {
         description:
@@ -667,7 +1027,74 @@ export const auth = defineNamespace({
       "auth.join.wrongEmail": {
         description:
           "Error shown when accepting fails because the invite is bound to a " +
-          "different email address than the signed-in account's.",
+          "different email address than the signed-in account's. Fallback for " +
+          "a server that does not name the invited address; otherwise " +
+          "auth.join.wrongEmailInvited is shown.",
+      },
+      "auth.join.wrongEmailInvited": {
+        description:
+          "Headline of the email-mismatch rejection, naming the address the " +
+          "invite was minted for. {email} is already masked by the server " +
+          "(for example 'n…a@proton.me') and is rendered in bold.",
+        placeholders: { email: "The masked invited address, rendered as bold markup." },
+      },
+      "auth.join.wrongEmailSignedInWithEmail": {
+        description:
+          "Second line of the email-mismatch rejection, naming the account " +
+          "the person is signed in as. {username} is shown in full and bold " +
+          "(it is what a project owner needs to add them directly); {email} " +
+          "is that account's own address, masked before display.",
+        placeholders: {
+          username: "The signed-in username, rendered as bold markup.",
+          email: "The signed-in account's masked email address.",
+        },
+      },
+      "auth.join.wrongEmailSignedIn": {
+        description:
+          "Same as auth.join.wrongEmailSignedInWithEmail, for a session that " +
+          "carries no email claim — the username alone.",
+        placeholders: { username: "The signed-in username, rendered as bold markup." },
+      },
+      "auth.join.wrongEmailAskOwner": {
+        description:
+          "The two ways out of an email-mismatch rejection: sign in with the " +
+          "invited address, or have the project owner add this account by its " +
+          "username. {username} is quoted by the template.",
+        placeholders: { username: "The signed-in username, quoted by the template." },
+      },
+      "auth.join.wrongEmailSignOut": {
+        description:
+          "Button on the email-mismatch rejection that signs the person out " +
+          "so they can sign back in with the address the invite was sent to.",
+      },
+      "auth.join.emailUnverified": {
+        description:
+          "Heading on the join page when accepting was refused because the signed-in " +
+          "account has never confirmed the email address the invite was sent to. The " +
+          "account is the right one \u2014 this is not the wrong-address rejection " +
+          "(auth.join.wrongEmail).",
+      },
+      "auth.join.emailUnverifiedInvited": {
+        description:
+          "Detail under auth.join.emailUnverified. {email} is the signed-in account's " +
+          "own address, masked (\u201Cn\u2026a@proton.me\u201D) and rendered inline " +
+          "\u2014 never translate, transliterate or reformat it.",
+        placeholders: {
+          email:
+            "The signed-in account's own email address, masked. It is also the address " +
+            "the invite was sent to, which is why the invite matched this account at all.",
+        },
+      },
+      "auth.join.emailUnverifiedBody": {
+        description:
+          "Stands in for auth.join.emailUnverifiedInvited when the session carries no " +
+          "email address to name.",
+      },
+      "auth.join.emailUnverifiedNext": {
+        description:
+          "One line under auth.join.emailUnverified saying what to do: use the send " +
+          "button below it, open the emailed link, then return here and accept. Makes " +
+          "clear that verifying alone does not join the project.",
       },
       "auth.join.noLongerValidFresh": {
         description:
@@ -826,6 +1253,59 @@ export const auth = defineNamespace({
       "auth.verifyEmail.couldntVerify": {
         description: "Error heading shown when the verification link could not be processed.",
       },
+      "auth.verifyEmail.statusVerified": {
+        description:
+          "Status line beside the account email in account settings, when the address " +
+          "has been confirmed. Read-only — there is no action next to it.",
+      },
+      "auth.verifyEmail.statusUnverified": {
+        description:
+          "Status line beside the account email in account settings, when the address " +
+          "has not been confirmed yet.",
+      },
+      "auth.verifyEmail.unverifiedWhy": {
+        description:
+          "One line under auth.verifyEmail.statusUnverified saying why confirming the " +
+          "address matters: an unconfirmed address cannot be found by a project owner " +
+          "adding members by email.",
+      },
+      "auth.verifyEmail.sendLink": {
+        description:
+          "Button in account settings that emails a fresh verification link to the " +
+          "account's own address.",
+      },
+      "auth.verifyEmail.sending": {
+        description: "Label on auth.verifyEmail.sendLink while the request is in flight.",
+      },
+      "auth.verifyEmail.linkSent": {
+        description:
+          "Confirmation after the link was emailed. {email} is the account's own email " +
+          "address, rendered inline — never translate, transliterate or reformat it.",
+        placeholders: {
+          email:
+            "The account's own email address, the only address the link is ever sent to.",
+        },
+      },
+      "auth.verifyEmail.already_verified": {
+        description:
+          "Shown instead of a confirmation when the address turned out to be verified " +
+          "already (for example it was confirmed in another tab).",
+      },
+      "auth.verifyEmail.rate_limited": {
+        description:
+          "Shown when the send button has been used too many times in a short period, " +
+          "so no further email was sent.",
+      },
+      "auth.verifyEmail.email_delivery_unavailable": {
+        description:
+          "Shown when Aquilla could not hand the verification email to its mail " +
+          "provider, so nothing was sent.",
+      },
+      "auth.verifyEmail.sendFailed": {
+        description:
+          "Generic failure for the send-verification-link button when no more specific " +
+          "reason is known (e.g. the network dropped).",
+      },
       "auth.verifyEmail.stillUsable": {
         description:
           "Reassurance shown under a verification failure, making clear the user can " +
@@ -869,7 +1349,7 @@ export const auth = defineNamespace({
   surfaces: [
     {
       id: "auth",
-      title: "Sign in",
+      title: "Log in",
       route: "/login",
       notes:
         "Pre-authentication sign-in screen — the first screen a new translator sees, " +

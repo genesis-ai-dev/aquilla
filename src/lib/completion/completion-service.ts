@@ -5,6 +5,7 @@ import { effectiveSourceText, type SourceTextCell } from "@/lib/cell-text"
 import { getUserProviderOverride, type UserProviderOverride } from "@/lib/store/user-provider-override"
 import { shouldUseLocalLlm, completeWithLocalLlm } from "@/lib/offline/local-llm-client"
 import { t } from "@/lib/i18n/standalone"
+import { aiRefusalError } from "@/lib/billing/ai-refusal"
 import { stripTrailingBareMarkers } from "./strip-trailing-usfm-markers"
 // AQU-1230: the pure prompt-assembly core lives in ./prompt-build so the Agent
 // API's effective-prompt preview (sync-worker) can call the SAME builders
@@ -12,29 +13,46 @@ import { stripTrailingBareMarkers } from "./strip-trailing-usfm-markers"
 // needs the browser (Vite env, storage-backed keys, i18n, fetch) and re-exports
 // the core so existing importers are unaffected.
 import {
-  buildBriefBlock,
+  buildChecksBlock,
   buildPrompt,
-  buildRulesBlock,
-  buildStyleRulesBlock,
+  buildTerminologyBlock,
+  copilotGuidanceBlocks,
   DEFAULT_APPROVED_EXAMPLE_COUNT,
+  DEFAULT_MAX_INJECTED_TERMS,
   DEFAULT_SYSTEM_PROMPT,
+  precedingContextLabel,
   retainTranslationPairs,
   selectApprovedExamples,
+  selectInjectedTerms,
   type ChatMessage,
+  type PrecedingContextEntry,
+  instructionsPromptBlock,
   type ValidatedPair,
 } from "./prompt-build"
 
 export {
-  buildBriefBlock,
+  buildChecksBlock,
   buildPrompt,
-  buildRulesBlock,
-  buildStyleRulesBlock,
+  buildTerminologyBlock,
+  copilotGuidanceBlocks,
   DEFAULT_APPROVED_EXAMPLE_COUNT,
+  DEFAULT_MAX_INJECTED_TERMS,
   DEFAULT_SYSTEM_PROMPT,
+  instructionsPromptBlock,
+  precedingContextLabel,
   retainTranslationPairs,
   selectApprovedExamples,
+  selectInjectedTerms,
 }
-export type { ChatMessage, PromptRule, ValidatedPair } from "./prompt-build"
+export type {
+  ChatMessage,
+  InjectedTerm,
+  PrecedingContextEntry,
+  PromptRule,
+  PromptTermInfo,
+  TermSelection,
+  ValidatedPair,
+} from "./prompt-build"
 
 // ---------------------------------------------------------------------------
 // Memory primitives
@@ -218,6 +236,91 @@ export function resolveEffectiveCompletionSettings(
 }
 
 /**
+ * Settings for a project that has never customized anything: the Frontier
+ * platform provider with the default system prompt and no custom endpoint.
+ *
+ * This is THE definition — `FALLBACK_COMPLETION_SETTINGS` in
+ * `@/hooks/useCompletion` is an alias of it. Every LLM call site applies the
+ * same precedence: the project's own `completionSettings` else this. A project
+ * record without `completionSettings` has therefore not opted out of AI, it has
+ * simply never been customized (AQU-1671).
+ */
+export const DEFAULT_COMPLETION_SETTINGS: CompletionSettings = {
+  provider: "frontier",
+  endpoint: "",
+  model: "",
+  maxTokens: DEFAULT_COMPLETION_MAX_TOKENS,
+  temperature: 0.3,
+  systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  top_k: DEFAULT_APPROVED_EXAMPLE_COUNT,
+  contextSize: "medium",
+  useOnlyValidatedExamples: true,
+  main_chat_language: "",
+  fewShotExampleFormat: "source-and-target",
+}
+
+/** Why no provider resolved, for a message that names where to fix it. */
+export type CompletionTargetGap = "endpoint" | "apiKey"
+
+export interface CompletionTarget {
+  /** The settings to hand an LLM call. Never undefined — uncustomized
+   *  projects resolve to {@link DEFAULT_COMPLETION_SETTINGS}. */
+  settings: CompletionSettings
+  /** False only when a provider genuinely does not resolve. */
+  configured: boolean
+  /** What the user must still supply when `configured` is false. */
+  gap: CompletionTargetGap | null
+  /** Which settings the resolved provider came from, so a "fix it here"
+   *  message points at the screen that actually owns it: the project's AI
+   *  settings, or the user's device-local personal override. */
+  source: "project" | "personal-override"
+}
+
+/**
+ * Resolve the provider for a call site whose project may never have touched AI
+ * settings, and say whether one genuinely resolves.
+ *
+ * AQU-1671: the brief pane gated generation on `completionSettings` being
+ * *present* and reported "no AI provider configured" whenever it was not. That
+ * reads the wrong config source twice over — the object records whether the
+ * project was customized, not whether a provider is reachable, and it arrives
+ * asynchronously with the project record. So a fresh project on the platform
+ * default failed permanently, and any project failed intermittently when the
+ * user acted before the record hydrated. The platform default always resolves;
+ * the only genuinely unconfigured case is a project that opted into a custom
+ * provider and left it incomplete.
+ *
+ * Unlike {@link isCompletionConfigured} this does not require a session JWT:
+ * the platform provider is configured by the platform, not the user, so a
+ * still-hydrating session must not present as "nothing is configured". A
+ * genuinely absent credential surfaces as a failed request, which is the
+ * honest error.
+ */
+export function resolveCompletionTarget(
+  settings: CompletionSettings | undefined,
+  override?: UserProviderOverride | null,
+): CompletionTarget {
+  const base = settings ?? DEFAULT_COMPLETION_SETTINGS
+  const resolved = resolveEffectiveCompletionSettings(base, override)
+  // The override only wins for a project without its own provider, so
+  // "resolved differs from base" is exactly "the override supplied it".
+  const source = resolved === base ? "project" : "personal-override"
+  const ok = (gap: CompletionTargetGap | null): CompletionTarget => ({
+    settings: resolved,
+    configured: gap === null,
+    gap,
+    source,
+  })
+  if (resolveProvider(resolved) === "frontier") return ok(null)
+  const endpoint = (resolved.endpoint ?? "").trim()
+  if (!endpoint) return ok("endpoint")
+  if (customProviderNeedsKey(endpoint) && !resolveApiKey("completion", resolved.apiKey)) {
+    return ok("apiKey")
+  }
+  return ok(null)
+}
+
+/**
  * Whether the sparkle / draft path may run. A personal override or a saved
  * Custom endpoint is enough — do not also require a model (connecting to
  * OpenRouter lists models; picking one is optional until the request fires)
@@ -265,8 +368,19 @@ export interface PassageExample {
   cells: { source: string; target: string }[]
 }
 
+/**
+ * The source text a multi-cell prompt is about to translate, as one string for
+ * terminology narrowing (AQU-2209). Newline-joined: the matcher's word
+ * boundaries must not run two cells' text together into a false match.
+ */
+function joinedSource(cells: { source: string }[]): string {
+  return cells.map((c) => c.source).join("\n")
+}
+
 export function buildBatchPrompt(options: {
-  sourceLanguage: string; targetLanguage: string; systemPrompt: string
+  sourceLanguage: string; targetLanguage: string
+  /** Fixed role text; defaults to DEFAULT_SYSTEM_PROMPT (AQU-2342). */
+  systemPrompt?: string
   cells: { source: string }[]
   examples: PassageExample[]
   /** Active project rules — injected as a "must follow" block in the system prompt. */
@@ -274,29 +388,29 @@ export function buildBatchPrompt(options: {
   /** Style-rule instructions in force across the batch (AQU-934) — the union
    *  of what applies to its cells, since the batch shares one system prompt. */
   styleInstructions?: string[]
+  /** The Language profile — its filled slots join the checks hint. */
+  languageProfile?: import("../../../db/shared/language-profile").LanguageProfile | null
   /** Pre-filtered validated pairs from the project — prepended as a passage example. */
   validatedPairs?: ValidatedPair[]
   /** How to render few-shot examples. Default "source-and-target". */
   exampleFormat?: "source-and-target" | "target-only"
-  /** The project brief's L1 summary — injected before the rules block. */
-  briefSummary?: string
+  /** The project instructions — injected right after the role text. */
+  instructions?: string
   /** Format-specific output contract appended after project rules. */
   systemAddendum?: string
-  /** Approved bilingual pairs immediately preceding the first live cell. */
-  precedingContext?: { source: string; target: string }[]
+  /** Bilingual pairs immediately preceding the first live cell. Approved
+   *  targets, plus (AQU-1386) this run's own earlier drafts marked `draft`. */
+  precedingContext?: PrecedingContextEntry[]
 }): ChatMessage[] {
   const targetOnly = options.exampleFormat === "target-only"
 
-  let baseSys = BATCH_FRAMING_INSTRUCTIONS + "\n\n" + options.systemPrompt
-  const batchBriefBlock = buildBriefBlock(options.briefSummary)
-  if (batchBriefBlock) baseSys = baseSys + "\n\n" + batchBriefBlock
-  // Inject rules block after the base system prompt.
-  if (options.rules?.length) {
-    const block = buildRulesBlock(options.rules)
-    if (block) baseSys = baseSys + "\n\n" + block
-  }
-  const batchStyleBlock = buildStyleRulesBlock(options.styleInstructions)
-  if (batchStyleBlock) baseSys = baseSys + "\n\n" + batchStyleBlock
+  let baseSys = BATCH_FRAMING_INSTRUCTIONS + "\n\n" + (options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT)
+  // One order (db/shared/prompt-blocks.ts): Instructions → Checks →
+  // Terminology. The batch's own source cells narrow terminology to the terms
+  // it contains (AQU-2209) — one system prompt serves the whole batch, so the
+  // union is the right scope.
+  const batchGuidance = copilotGuidanceBlocks({ ...options, sourceText: joinedSource(options.cells) })
+  if (batchGuidance) baseSys = baseSys + "\n\n" + batchGuidance
   if (options.systemAddendum) baseSys = baseSys + "\n\n" + options.systemAddendum
   if (targetOnly) {
     baseSys = baseSys + "\n\nThe examples provided are reference translations in the target language. Use them to imitate the style, terminology, and patterns of this project."
@@ -338,7 +452,7 @@ export function buildBatchPrompt(options: {
   // single-cell and paragraph recipes.
   for (const ctx of options.precedingContext ?? []) {
     if (ctx.source.trim() && ctx.target.trim()) {
-      user += `Source: ${stripTrailingBareMarkers(ctx.source)}\nTranslation: ${stripTrailingBareMarkers(ctx.target)}\n\n`
+      user += `Source: ${stripTrailingBareMarkers(ctx.source)}\n${precedingContextLabel(ctx)}: ${stripTrailingBareMarkers(ctx.target)}\n\n`
     }
   }
   const liveSource = options.cells.map((c, i) => `<v${i + 1}>${stripTrailingBareMarkers(c.source)}</v${i + 1}>`).join("\n")
@@ -381,7 +495,8 @@ export interface ParagraphPromptCell {
 export function buildParagraphPrompt(options: {
   sourceLanguage: string
   targetLanguage: string
-  systemPrompt: string
+  /** Fixed role text; defaults to DEFAULT_SYSTEM_PROMPT (AQU-2342). */
+  systemPrompt?: string
   /** The paragraph's source cells, in document order. */
   cells: ParagraphPromptCell[]
   /** Few-shot examples (whole passages). Same format as buildBatchPrompt. */
@@ -392,8 +507,10 @@ export function buildParagraphPrompt(options: {
   rules?: TranslationRule[]
   /** Style-rule instructions in force across the paragraph group (AQU-934). */
   styleInstructions?: string[]
-  /** Project brief L1 summary. */
-  briefSummary?: string
+  /** The Language profile — its filled slots join the checks hint. */
+  languageProfile?: import("../../../db/shared/language-profile").LanguageProfile | null
+  /** The project instructions — injected right after the role text. */
+  instructions?: string
   /** Format-specific output contract appended after project rules. */
   systemAddendum?: string
   /** How to render few-shot examples. */
@@ -402,29 +519,23 @@ export function buildParagraphPrompt(options: {
   // gives real discourse flow — connectives and participant reference that follow what was
   // actually said in the target language. Falls back to source before anything is committed. (D4)
   /** Preceding committed target context (discourse window left side). */
-  precedingContext?: { source: string; target: string }[]
+  precedingContext?: PrecedingContextEntry[]
   /** Following source context (discourse window right side) — source only, no committed target. */
   followingSource?: { source: string }[]
 }): ChatMessage[] {
   const targetOnly = options.exampleFormat === "target-only"
 
-  // Build system prompt: base + framing + brief + rules
+  // Build system prompt: base + framing + instructions + rules
   const framingSuffix = PARAGRAPH_SYSTEM_SUFFIX
     .replace(/\{targetLanguage\}/g, options.targetLanguage)
 
-  let sys = (options.systemPrompt + framingSuffix)
+  // One order (db/shared/prompt-blocks.ts): Instructions → Checks →
+  // Terminology, the paragraph's source cells narrowing terminology to it.
+  const paragraphGuidance = copilotGuidanceBlocks({ ...options, sourceText: joinedSource(options.cells) })
+  let sys = ((options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT) + framingSuffix + (paragraphGuidance ? "\n\n" + paragraphGuidance : ""))
     .replace(/\{sourceLanguage\}/g, options.sourceLanguage)
     .replace(/\{targetLanguage\}/g, options.targetLanguage)
 
-  const briefBlock = buildBriefBlock(options.briefSummary)
-  if (briefBlock) sys = sys + "\n\n" + briefBlock
-
-  if (options.rules?.length) {
-    const block = buildRulesBlock(options.rules)
-    if (block) sys = sys + "\n\n" + block
-  }
-  const paragraphStyleBlock = buildStyleRulesBlock(options.styleInstructions)
-  if (paragraphStyleBlock) sys = sys + "\n\n" + paragraphStyleBlock
   if (options.systemAddendum) sys = sys + "\n\n" + options.systemAddendum
 
   if (targetOnly) {
@@ -481,7 +592,7 @@ export function buildParagraphPrompt(options: {
   if (options.precedingContext?.length) {
     for (const ctx of options.precedingContext) {
       if (ctx.source.trim() && ctx.target.trim()) {
-        user += `Source: ${stripTrailingBareMarkers(ctx.source)}\nTranslation: ${stripTrailingBareMarkers(ctx.target)}\n\n`
+        user += `Source: ${stripTrailingBareMarkers(ctx.source)}\n${precedingContextLabel(ctx)}: ${stripTrailingBareMarkers(ctx.target)}\n\n`
       } else if (ctx.source.trim()) {
         // D4 source-fallback: no committed target yet — surface the preceding
         // source as discourse context WITHOUT a Source/Translation pair the model
@@ -573,6 +684,10 @@ export interface CompleteOptions {
   timeoutMs?: number
   /** Called when the response carries an X-AB-* model-experiment assignment. */
   onAbAssignment?: (ab: AbAssignment) => void
+  /** The project this spend belongs to (Frontier only). Pass it for work that
+   *  can outlive its route — a batch draft keeps running after the user
+   *  navigates away. Omitted → derived from the current URL. */
+  projectId?: string
 }
 
 export async function complete(options: CompleteOptions): Promise<string> {
@@ -602,11 +717,16 @@ export async function complete(options: CompleteOptions): Promise<string> {
   // old `provider !== "frontier"` guard outlived the bug it worked around.
   const useStream = options.stream === true
 
-  // Frontier only: attribute this spend to the project being edited (see
-  // activeProjectIdFromPath). Custom OpenAI-compatible endpoints may reject
-  // unknown body fields, so the hint is never sent to them.
+  // Frontier only: attribute this spend to the project the caller named, else
+  // the project being edited (see activeProjectIdFromPath). The server bills
+  // and, when the meter is on, admits the call by this project's org, so a
+  // long-running caller must not depend on where the user is now. Custom
+  // OpenAI-compatible endpoints may reject unknown body fields, so the hint
+  // is never sent to them.
   const projectId =
-    provider === "frontier" ? activeProjectIdFromPath(window.location.pathname) : null
+    provider === "frontier"
+      ? options.projectId || activeProjectIdFromPath(window.location.pathname)
+      : null
 
   const request = completionRequestSignal(options.signal, options.timeoutMs)
   try {
@@ -625,10 +745,9 @@ export async function complete(options: CompleteOptions): Promise<string> {
     })
     if (!res.ok) {
       const text = await res.text().catch(() => "")
-      // Frontier returns 402 when subscription/credits are exhausted; surface message.
-      if (provider === "frontier" && res.status === 402) {
-        throw new Error(t("rules.completion.frontierLimitReached", { detail: text || t("rules.completion.outOfCredits") }))
-      }
+      // AQU-2068: the workspace's weekly AI is used up (402 or a legacy code).
+      const refused = provider === "frontier" ? aiRefusalError(res.status, text) : null
+      if (refused) throw refused
       // AQU-1158: hosted drafting has no OPENROUTER_API_KEY (typical on
       // api.dev). If the user pasted their own completion key, talk to
       // OpenRouter from the browser — that request never hits our chat

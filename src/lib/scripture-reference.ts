@@ -1,4 +1,4 @@
-import { getBookName, isKnownBookCode } from "@/lib/file-labeling/bible-book-names"
+import { bookCodeFromName, getBookName, isKnownBookCode } from "@/lib/file-labeling/bible-book-names"
 
 export interface ScriptureReference {
   bookCode: string
@@ -21,6 +21,56 @@ export function parseScriptureReference(value: string | null | undefined): Scrip
     chapter: match[2],
     verse: match[3] ?? null,
   }
+}
+
+/** A verse, or a run of verses, as `parseVerseReference` reads it. */
+export interface VerseReference {
+  bookCode: string
+  chapter: number
+  /** The verse (`4`, or `4a`), or the first verse of a bridge. */
+  verse: string
+  /** The last verse of a bridge (`\v 1-2`); null for a single verse. */
+  toVerse: string | null
+}
+
+const LOOSE_VERSE_REF_RE = /^(.+?)\s*(\d+)\s*[:.]\s*(\d+[a-z]?)(?:\s*[-–]\s*(\d+[a-z]?))?$/i
+
+/** A verse number with its leading zeros dropped and its letter lower-cased. */
+const verseNumber = (value: string) => value.toLowerCase().replace(/^0+(?=\d)/, "")
+
+/**
+ * A verse reference written the way people and other tools write one —
+ * `GEN 1:4`, `gen 1:4`, `GEN 1.4`, `Genesis 1:4`, `1 Samuel 3:2`, `GEN 1:1-2` —
+ * or null when it names no known book or no verse. Looser than
+ * `parseScriptureReference` on purpose: that one reads the app's own refs and
+ * its callers depend on its strictness; this one reads refs from someone
+ * else's file (a target import's reference column, AQU-1375).
+ */
+export function parseVerseReference(value: string | null | undefined): VerseReference | null {
+  const match = value?.trim().match(LOOSE_VERSE_REF_RE)
+  if (!match) return null
+  const bookCode = bookCodeFromName(match[1])
+  if (!bookCode) return null
+  return {
+    bookCode,
+    chapter: Number(match[2]),
+    verse: verseNumber(match[3]),
+    toVerse: match[4] ? verseNumber(match[4]) : null,
+  }
+}
+
+/** The app's own spelling of a verse reference: `GEN 1:4`, `GEN 1:1-2`. */
+export function formatVerseReference(ref: VerseReference): string {
+  return `${ref.bookCode} ${ref.chapter}:${ref.verse}${ref.toVerse ? `-${ref.toVerse}` : ""}`
+}
+
+/** A heading's or paratext row's machine locator ("RUT 1:h:1", "RUT:mt:1"):
+ *  where structure sits in a book, not a reference anyone reads. The shape the
+ *  importers mint (normalized-manifest.ts, sandbox-parser.ts, spreadsheet.ts). */
+const SCRIPTURE_STRUCTURE_RE = /^[1-3]?[A-Z]{2,3}(?:\s+\d+)?:[a-z]+\d*:\d+$/i
+
+export function isScriptureStructureLocator(value: string | null | undefined): boolean {
+  return Boolean(value) && SCRIPTURE_STRUCTURE_RE.test(value!.trim())
 }
 
 /** Canonical verse label for the editor gutter. Non-verse cells return null. */
@@ -51,7 +101,9 @@ export interface CellNumberLabelInput {
   canonicalRef: string | null | undefined
   sourceCanonicalRef?: string | null
   scriptureNumbering: boolean
-  rowIndex: number
+  /** The row's place on the page; the last resort for a count. Without it (a
+   *  line named outside the table) an uncounted line shows no number. */
+  rowIndex?: number
   /**
    * 1-based ordinal among *numbered* (non-paratext) cells, used only by the
    * sequential (non-scripture) numbering path. Passing it makes numbering start
@@ -64,6 +116,9 @@ export interface CellNumberLabelInput {
   /** Normalized-import display label. `null` is an explicit structural row
    *  marker; `undefined` means legacy content with no normalized metadata. */
   displayLabel?: string | null
+  /** AQU-1759: "5a"/"5b" — this row is one part of a verse split at its
+   *  quotation marks (see `versePartsFor` in editor-structure-cache). */
+  versePart?: string
 }
 
 /** Read the normalized import display label without trusting arbitrary cell
@@ -93,6 +148,7 @@ export function cellNumberLabel({
   rowIndex,
   contentNumber,
   displayLabel,
+  versePart,
 }: CellNumberLabelInput): string | null {
   if (!lineNumbersEnabled) return null
 
@@ -103,6 +159,10 @@ export function cellNumberLabel({
     return null
   }
 
+  // A verse split at its quotes: every part says which verse, and which part.
+  // Ahead of the canonical ref, which only the first part carries.
+  if (versePart) return versePart
+
   const canonicalVerse = verseLabelFromCanonical(canonicalRef)
     ?? verseLabelFromCanonical(sourceCanonicalRef)
   if (canonicalVerse) return canonicalVerse
@@ -111,7 +171,8 @@ export function cellNumberLabel({
   // how headings/titles/introductions say "I am structural, not verse zero".
   if (displayLabel !== undefined) return displayLabel
 
-  return scriptureNumbering ? null : String(contentNumber ?? rowIndex + 1)
+  const count = contentNumber ?? (rowIndex === undefined ? undefined : rowIndex + 1)
+  return scriptureNumbering || count === undefined ? null : String(count)
 }
 
 /** Friendly chapter label for editor wayfinding (`MAT 1` → `Matthew 1`). */

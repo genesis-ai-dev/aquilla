@@ -37,9 +37,10 @@ vi.mock("@/lib/export/exporters/idml", () => ({
     blob: new Blob(["idml"]),
     report: { translated: 1 },
     diagnostics: {},
+    omitted: [],
   })),
 }))
-vi.mock("@/lib/posthog", () => ({ default: { capture: vi.fn() } }))
+vi.mock("@/lib/posthog", () => ({ default: { scope() { return { ...this, enabled: () => true } }, capture: vi.fn() } }))
 
 import { useProjectCells } from "@/hooks/useProjectCells"
 import { fetchRemovedCells } from "@/lib/sync/source-export"
@@ -208,5 +209,23 @@ describe("ExportDialog — the hidden-cell note (AQU-1423)", () => {
     render(<ExportDialog {...BASE} cells={[located("c1", "1"), located("c3", "3")]} />)
     expect(screen.queryByText(/Cells hidden here/i)).toBeNull()
     expect(screen.queryByText(/keep their original text/i)).toBeNull()
+  })
+})
+
+describe("ExportDialog — the Word export's target language (AQU-2539)", () => {
+  it("hands the lane's language code to the Word exporter", async () => {
+    render(<ExportDialog {...BASE} targetLanguageCode="fr-FR" />)
+    clickPrimaryDownload()
+    await waitFor(() => expect(mockDocx).toHaveBeenCalledTimes(1))
+    const [, , options] = mockDocx.mock.calls[0] as [unknown, unknown, { targetLanguage?: string | null }]
+    expect(options.targetLanguage).toBe("fr-FR")
+  })
+
+  it("hands no language when the lane names no code", async () => {
+    render(<ExportDialog {...BASE} />)
+    clickPrimaryDownload()
+    await waitFor(() => expect(mockDocx).toHaveBeenCalledTimes(1))
+    const [, , options] = mockDocx.mock.calls[0] as [unknown, unknown, { targetLanguage?: string | null }]
+    expect(options.targetLanguage ?? null).toBeNull()
   })
 })

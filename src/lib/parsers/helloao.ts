@@ -12,14 +12,26 @@ import type { TranslatableString } from "./types"
 // transparent no-op when VITE_RESOURCES_BASE is unset.
 const API_BASE = `${proxyOrigin("https://bible.helloao.org")}/api`
 
+/**
+ * One URL path segment. A translation id can come from a project's stored
+ * Parallel Bibles defaults, which a project lead sets for the whole team, so it
+ * is encoded rather than trusted: `../x?` stays the name of a translation that
+ * does not exist instead of becoming a different URL on the same origin.
+ */
+const seg = (part: string): string =>
+  // `.` and `..` survive percent-encoding as dot segments, so they get a name
+  // that cannot resolve to anything.
+  /^\.+$/.test(part) ? "_" : encodeURIComponent(part)
+
 export interface HelloaoTranslation {
   id: string // e.g. "BSB"
   name: string
   englishName: string
   shortName: string
   language: string // ISO 639-3
-  languageName: string
-  languageEnglishName: string
+  /** Absent on a couple of catalogue entries. */
+  languageName?: string
+  languageEnglishName?: string
   textDirection: string
   licenseUrl: string
   website: string
@@ -85,7 +97,7 @@ export async function fetchHelloaoBooks(
   translationId: string,
   signal?: AbortSignal
 ): Promise<HelloaoBook[]> {
-  const res = await fetch(`${API_BASE}/${translationId}/books.json`, { signal })
+  const res = await fetch(`${API_BASE}/${seg(translationId)}/books.json`, { signal })
   if (!res.ok) {
     throw new Error(`Failed to fetch book list for '${translationId}' (${res.status})`)
   }
@@ -101,7 +113,7 @@ export async function fetchHelloaoComplete(
   signal?: AbortSignal,
   onRawSource?: (raw: string) => void,
 ): Promise<HelloaoComplete> {
-  const res = await fetch(`${API_BASE}/${translationId}/complete.json`, { signal })
+  const res = await fetch(`${API_BASE}/${seg(translationId)}/complete.json`, { signal })
   if (!res.ok) {
     throw new Error(`Failed to download translation '${translationId}' (${res.status})`)
   }
@@ -139,6 +151,18 @@ export interface HelloaoChapterResponse {
 
 const chapterCache = new Map<string, Promise<HelloaoChapterResponse>>()
 
+/**
+ * The upstream has no such chapter in this translation — the version omits the
+ * book, or stops short of that chapter. AQU-849: this is an absence, not a
+ * failure, so callers render "no text available" rather than an error.
+ */
+export class HelloaoChapterNotFoundError extends Error {
+  constructor(key: string) {
+    super(`No chapter ${key} in this translation`)
+    this.name = "HelloaoChapterNotFoundError"
+  }
+}
+
 // Per-chapter fetch for the helps sidebar. Cached by promise so concurrent
 // callers for the same chapter share one request; failed fetches are evicted
 // so a transient error doesn't poison the cache.
@@ -153,7 +177,10 @@ export function fetchHelloaoChapter(
   if (cached) return cached
 
   const promise = (async () => {
-    const res = await fetch(`${API_BASE}/${translationId}/${book}/${chapter}.json`, { signal })
+    const res = await fetch(`${API_BASE}/${seg(translationId)}/${seg(book)}/${chapter}.json`, { signal })
+    if (res.status === 404) {
+      throw new HelloaoChapterNotFoundError(key)
+    }
     if (!res.ok) {
       throw new Error(`Failed to fetch ${key} (${res.status})`)
     }
@@ -162,6 +189,38 @@ export function fetchHelloaoChapter(
   chapterCache.set(key, promise)
   promise.catch(() => chapterCache.delete(key))
   return promise
+}
+
+/** Chapters worth warming around the one in view, clamped to the book (AQU-843).
+ *  Forward first — scrolling down is the common case. The caller reads
+ *  `numberOfChapters` off the chapter response it already has, so a preload
+ *  never gambles a request on a chapter that doesn't exist. */
+export function adjacentChapters(chapter: number, numberOfChapters: number): number[] {
+  const targets: number[] = []
+  if (chapter + 1 <= numberOfChapters) targets.push(chapter + 1)
+  if (chapter - 1 >= 1) targets.push(chapter - 1)
+  return targets
+}
+
+/**
+ * Warm one chapter into the cache so scrolling across a chapter boundary reads
+ * from memory instead of blocking on a cold fetch (AQU-843).
+ *
+ * Fire-and-forget: a warm miss is not a user-visible error, and the shared
+ * promise cache means the in-view fetch that follows joins this request rather
+ * than duplicating it.
+ */
+export function prefetchHelloaoChapter(
+  translationId: string,
+  book: string,
+  chapter: number,
+): void {
+  void fetchHelloaoChapter(translationId, book, chapter).catch(() => {})
+}
+
+/** Test seam — drops the chapter cache. */
+export function __resetHelloaoChapterCache(): void {
+  chapterCache.clear()
 }
 
 /** Flatten a verse/heading content array to plain text: strings pass through,

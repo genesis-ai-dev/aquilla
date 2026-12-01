@@ -1,12 +1,17 @@
-import { useMemo, type RefObject, type ReactNode } from "react"
+import { memo, useMemo, type RefObject, type ReactNode } from "react"
 import { Eye, EyeOff, ListChecks, LoaderCircle, WandSparkles } from "lucide-react"
-import { EditorModeToggle, type EditorLens } from "@/components/EditorModeToggle"
+import { EditorModeToggle as EditorModeToggleImpl, type EditorLens } from "@/components/EditorModeToggle"
 import { EDITOR_SURFACE_OVERFLOW_TRIGGER_CLASS } from "@/components/editor-surface-toolbar"
 import { OverflowMenu, type OverflowMenuItem } from "@/components/OverflowMenu"
-import { AppTooltip } from "@/components/ui/tooltip"
+import { InfoNote } from "@/components/ui/info-note"
 import { cn } from "@/lib/utils"
 import type { CheckRunResult } from "@/lib/check/deterministic-check"
 import { useT } from "@/lib/i18n/I18nProvider"
+
+// AQU-2654: this toolbar re-renders with the workspace (it is handed elements
+// the workspace builds per render); the lens switch under it need not, now
+// that its two handlers are stable.
+const EditorModeToggle = memo(EditorModeToggleImpl)
 
 /**
  * AQU-1422: the "N hidden" indicator and its reveal toggle, in one control.
@@ -29,12 +34,11 @@ export interface HiddenCellsIndicatorProps {
   onRevealedChange: (revealed: boolean) => void
 }
 
-interface FileChapterToolbarProps {
+export interface FileChapterToolbarProps {
   lens: EditorLens
   onLensChange: (lens: EditorLens) => void
   onAgentSelect?: () => void
   agentActive?: boolean
-  timeOrdered?: boolean
   checkOpen: boolean
   checkRunning: boolean
   checkResult: CheckRunResult | null
@@ -48,6 +52,16 @@ interface FileChapterToolbarProps {
   translateAsReadDisabled?: boolean
   translateAsReadActive?: boolean
   onTranslateAsReadChange?: (enabled: boolean) => void
+  /** Media redesign slice 2: an Audio language has no AI drafting, so the
+   *  menu does not offer Draft as you read there at all. */
+  audioLane?: boolean
+  /** AQU-1767 phase 2: the History panel's button, beside the lens switch. */
+  historyControl?: ReactNode
+  /** AQU-2559: the Table / Document switch, on a Bible book in the Text view. */
+  layoutSwitch?: ReactNode
+  /** The media view's top bar (canvas board 55): the Panels button, before
+   *  the ⋯. */
+  beforeMenu?: ReactNode
 }
 
 /** Chapter-row right-side controls: mode switch and file-options menu. */
@@ -56,7 +70,6 @@ export function FileChapterToolbar({
   onLensChange,
   onAgentSelect,
   agentActive = false,
-  timeOrdered = false,
   checkOpen,
   checkRunning,
   checkResult,
@@ -69,6 +82,10 @@ export function FileChapterToolbar({
   translateAsReadDisabled = false,
   translateAsReadActive = false,
   onTranslateAsReadChange,
+  audioLane = false,
+  historyControl,
+  layoutSwitch,
+  beforeMenu,
 }: FileChapterToolbarProps) {
   const t = useT()
 
@@ -86,7 +103,17 @@ export function FileChapterToolbar({
       </span>
     ) : undefined
     return [
-      ...(onTranslateAsReadChange ? [{
+      // AQU-358: the chapter row used to carry a labelled split button with its
+      // own chevron menu BESIDE this ⋯, and a reader could not tell which of
+      // the two held what. There is one menu now, so each run of items says
+      // what it is for — starting with the two editor-wide passes this toolbar
+      // owns, which belong to the open view rather than to the file.
+      {
+        id: "editor-tools-section",
+        type: "label" as const,
+        label: t("nav.fileMenu.section.editorTools"),
+      },
+      ...(onTranslateAsReadChange && !audioLane ? [{
         id: "translate-as-read",
         type: "checkbox" as const,
         label: t("agentWorkspace.translateAsRead"),
@@ -102,6 +129,7 @@ export function FileChapterToolbar({
         label: checkLabel,
         icon: ListChecks,
         checked: checkOpen,
+        closeOnClick: true,
         badge,
         disabled: checkRunning,
         onCheckedChange: onCheckToggle,
@@ -113,6 +141,7 @@ export function FileChapterToolbar({
       ...menuItems,
     ]
   }, [
+    audioLane,
     menuItems,
     checkOpen,
     checkRunning,
@@ -130,8 +159,10 @@ export function FileChapterToolbar({
     // sibling still consumes gap and pads the ⋯ button away from the edge.
     <div className="relative flex shrink-0 items-center">
       <div className="flex items-center gap-2">
+        {/* Its words name it, so no hover; what hiding does is behind the (i)
+            beside it, on a click (AQU-2260). */}
         {hiddenCells && (
-          <AppTooltip content={t("editor.hiddenCells.indicatorTooltip", { count: hiddenCells.count })}>
+          <span className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               data-testid="hidden-cells-indicator"
@@ -140,7 +171,6 @@ export function FileChapterToolbar({
               // colour class would pin the styling instead of the behaviour.
               data-revealed={hiddenCells.revealed ? "true" : "false"}
               aria-pressed={hiddenCells.revealed}
-              title={t("editor.hiddenCells.toggle")}
               onClick={() => hiddenCells.onRevealedChange(!hiddenCells.revealed)}
               className={cn(
                 "flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
@@ -154,22 +184,30 @@ export function FileChapterToolbar({
                 : <EyeOff className="h-3.5 w-3.5 shrink-0" />}
               <span>{t("editor.hiddenCells.indicator", { count: hiddenCells.count })}</span>
             </button>
-          </AppTooltip>
+            <InfoNote
+              label={t("common.aboutAria", { name: t("editor.hiddenCells.indicator", { count: hiddenCells.count }) })}
+              align="end"
+            >
+              {t("editor.hiddenCells.indicatorTooltip", { count: hiddenCells.count })}
+            </InfoNote>
+          </span>
         )}
+        {historyControl}
+        {layoutSwitch}
         <EditorModeToggle
           lens={lens}
           onChange={onLensChange}
           onAgentSelect={onAgentSelect}
           agentActive={agentActive}
-          timeOrdered={timeOrdered}
         />
+        {beforeMenu}
         <OverflowMenu
           items={overflowItems}
           triggerRef={fileOptionsAnchorRef}
           triggerVariant="outline"
           triggerSize="icon"
           triggerClassName={EDITOR_SURFACE_OVERFLOW_TRIGGER_CLASS}
-          ariaLabel="File options"
+          ariaLabel={t("editor.fileOptionsAria")}
           testId="file-options-menu"
         />
       </div>

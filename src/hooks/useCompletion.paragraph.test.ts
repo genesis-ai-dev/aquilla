@@ -29,7 +29,7 @@ vi.mock("@/lib/parsers/paragraphs", () => ({
 // The real parseParagraphResponse works fine; we stub complete() instead.
 
 // ---- Stub posthog ----
-vi.mock("@/lib/posthog", () => ({ default: { capture: vi.fn(), captureException: vi.fn() } }))
+vi.mock("@/lib/posthog", () => ({ default: { scope() { return { ...this, enabled: () => true } }, capture: vi.fn(), captureException: vi.fn() } }))
 
 // ---- Stub frontier-health ----
 vi.mock("@/lib/completion/frontier-health", () => ({
@@ -56,6 +56,14 @@ vi.mock("@/lib/completion/batch-completion", () => ({
   isBatchCompletionCancelled: vi.fn(() => false),
   getBatchCompletionSignal: vi.fn(() => new AbortController().signal),
   cancelBatchCompletion: vi.fn(),
+  // AQU-2654 additions to the store surface the hook now calls.
+  finishBatchCompletion: vi.fn(),
+  recordBatchCompletionDone: vi.fn(),
+  recordBatchCompletionFailed: vi.fn(),
+  noteBatchCompletionActivity: vi.fn(),
+  registerBatchCompletionResumer: vi.fn(() => () => {}),
+  getCurrentBatchRunId: vi.fn(() => "run-1"),
+  getCompletionBatchProgress: vi.fn(() => null),
 }))
 
 // ---- Stub compress-examples ----

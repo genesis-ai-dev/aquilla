@@ -15,8 +15,28 @@
 // Takes the bare `AquillaDb` handle (db/shim/postgres.ts) so it is callable from
 // either worker — the same handle both inject as `env.AQUILLA_PG`.
 
-import type { AquillaDb } from "../shim/postgres"
-import { ensureProjectLaneStmts, listProjectLanes, type ProjectLaneRecord } from "./lanes"
+import type { AquillaDb, AquillaStatement } from "../shim/postgres"
+import { markProjectSyncLinksDirty, syncMetricSettingsChanged } from "./progress-sync-dirty"
+import { isPrimaryRegistryLane } from "../../src/lib/lanes/registry-lanes"
+import {
+  askedLanesFromSpecs,
+  ensureProjectLaneStmts,
+  listProjectLanes,
+  retryingLaneIdCollision,
+  type AskedLane,
+  type ExternalLaneSpec,
+  type ProjectLaneRecord,
+} from "./lanes"
+import { clampThreshold, effectiveThreshold, loadOrgValidationDefaults } from "./validation-threshold"
+import {
+  LIVING_MEMORY_KEY,
+  LIVING_MEMORY_SELECT,
+  livingMemoryRowsExist,
+  livingMemoryWriteStmts,
+  mergeLivingMemoryEntries,
+  planLivingMemoryWrite,
+  rowsToLivingMemoryEntries,
+} from "./living-memory-entries"
 
 // ──────────────────────────────────────────────────────────────────────────
 // Create project
@@ -31,124 +51,120 @@ export interface CreateProjectInput {
   /** Creator's user id (numeric, or its string form). */
   createdBy: number | string
   /**
-   * When true, also INSERT a `project_members` row at owner level (700) for the
-   * creator.
+   * AQU-1594: the language pair becomes lane rows in the same batch as the
+   * project. It is NOT written into `project_settings` — new projects have no
+   * project-level language keys. Omit both and the project still gets its
+   * source lane (every project has one) and no target lane.
    *
-   * The auth-worker HTTP route leaves this false: a project's creator already
-   * resolves to 700 via the resolver's implicit "creator" path
-   * (created_by = user), so writing an explicit override row would flip that
-   * attribution from source "creator" to source "override" — a behavior change
-   * the internal route must not make. The sync-worker `CreateProject` command
-   * (spec §2), whose receipt-only apply step confers the creator role through
-   * this row rather than a live resolver, passes true.
-   */
-  writeCreatorMembership?: boolean
-  /**
-   * AQU-1223: seed `settings.sourceLanguage` / `settings.targetLanguage` at
-   * creation, atomically with the project row.
-   *
-   * This is the same end state the UI's create flow reaches by calling
-   * `patchProjectSettings(..., version 0)` immediately after the create — the
-   * seeded row lands at **version 1**, so a client that reads the version back
-   * and patches on top of it behaves identically either way. Omit both (the
-   * auth-worker route does) and no settings row is written at all, leaving the
-   * lazy first-write path in `updateProjectSettingsShared` exactly as it was.
-   *
-   * Only the language pair is seedable here. Every other settings key needs the
-   * version guard and per-key role floors that PatchSettings owns, which a
-   * create — writing before any project role exists to resolve — cannot honor.
+   * The first target lane's `legacy_tag` is the language string, not `''`.
    */
   settingsSeed?: { sourceLanguage?: string; targetLanguage?: string }
+  /**
+   * Target lanes beyond the single `settingsSeed.targetLanguage`, each with
+   * the language the user typed and an optional display name. Same batch.
+   */
+  targetLanes?: ReadonlyArray<{ language: string; name?: string | null }>
+  /**
+   * AQU-1615: explicit lanes from the external API (role, language, optional
+   * name, optional code). When set, these are the lanes — `settingsSeed` and
+   * `targetLanes` are not also applied, and no project-level language key is
+   * written. The app create path leaves this unset.
+   */
+  lanes?: readonly ExternalLaneSpec[]
 }
 
-/** Version a seeded settings row lands at, matching the UI's create-then-patch
- *  (`patchProjectSettings(..., 0)` → version 1). */
-const SEEDED_SETTINGS_VERSION = 1
-
 /**
- * Insert a project row (idempotent via `ON CONFLICT(id) DO NOTHING`) and,
- * optionally, the creator's owner-level membership row. Returns whether the
- * project row was newly inserted (false on an id collision — the caller decides
- * whether that is a conflict or a benign retry).
+ * Insert a project row and, only when THIS call inserted it, the creator's
+ * Owner grant (AQU-2357) and the project's lanes. `created_by` is history only.
+ * Returns whether the project row was newly inserted (false on an id collision
+ * — the caller decides whether that is a conflict or a benign retry).
+ *
+ * The project id is client-chosen and not secret, so on a collision nothing at
+ * all is written: an Owner grant or lane written into an existing project would
+ * hand that project to whoever guessed its id. A genuine retry by the creator
+ * needs nothing written either — the first attempt's grant and lanes committed
+ * with its project row, or none of them did and this call inserts afresh. The
+ * guard is "inserted by this call", not "created_by = caller": a creator an
+ * Owner later demoted must not get Owner back by re-posting the create.
  *
  * Throws on any DB error; the caller owns the error → HTTP-status mapping (the
  * auth-worker route wraps this in try/catch and returns 500 unchanged).
+ *
+ * AQU-1594: the same transaction writes the source lane and each requested
+ * target lane. No project-level language keys are written.
  */
 export async function createProjectShared(
   db: AquillaDb,
   input: CreateProjectInput,
 ): Promise<{ inserted: boolean }> {
-  const projectStmt = db
-    .prepare(
-      `INSERT INTO projects (id, name, org_id, created_by)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(id) DO NOTHING`,
-    )
-    .bind(input.projectId, input.name, input.orgId, input.createdBy)
-
-  // The project insert stays FIRST in the batch — `inserted` is read off index 0.
-  const stmts = [projectStmt]
-
-  if (input.writeCreatorMembership) {
-    // Atomic with the project insert so a caller relying on the membership row
-    // for its role never observes a project without its creator's grant.
-    stmts.push(
-      db
+  const transaction = db.transaction?.bind(db)
+  if (!transaction) throw new Error("createProjectShared needs a database handle with transactions")
+  // Lane ids are minted inside the attempt. A uq_lanes_id collision rolls the
+  // whole transaction back, so repeating it does not insert the project twice.
+  return retryingLaneIdCollision(() =>
+    transaction(async (tx) => {
+      const created = await tx
         .prepare(
-          `INSERT INTO project_members (project_id, user_id, role_level, granted_by)
-           VALUES (?, ?, 700, ?)
-           ON CONFLICT(project_id, user_id) DO NOTHING`,
-        )
-        .bind(input.projectId, input.createdBy, input.createdBy),
-    )
-  }
-
-  const seed = seededSettings(input.settingsSeed)
-  if (seed != null) {
-    // Same batch as the project insert: a create that reported the languages
-    // back to its caller must never leave a project without them (AQU-1223).
-    // DO NOTHING on conflict so an idempotent retry — or a settings row that
-    // somehow already exists for this id — never rolls a live blob backwards.
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO project_settings (project_id, settings, version, updated_by)
+          `INSERT INTO projects (id, name, org_id, created_by)
            VALUES (?, ?, ?, ?)
-           ON CONFLICT(project_id) DO NOTHING`,
+           ON CONFLICT(id) DO NOTHING
+           RETURNING id`,
         )
-        .bind(input.projectId, JSON.stringify(seed), SEEDED_SETTINGS_VERSION, input.createdBy),
-    )
-  }
+        .bind(input.projectId, input.name, input.orgId, input.createdBy)
+        .first<{ id: string }>()
+      if (!created) return { inserted: false }
 
-  // AQU-1240 slice 6: every new project gets a source lane + a default target
-  // lane in the same batch as the project row, so the first cell write can
-  // resolve lane_id. Languages from settingsSeed name the rows; otherwise they
-  // land as placeholders and a later settings PATCH promotes the names.
-  stmts.push(
-    ...ensureProjectLaneStmts(db, input.projectId, { settings: seed }),
+      const stmts: AquillaStatement[] = [
+        tx
+          .prepare(
+            `INSERT INTO project_members (project_id, user_id, role_level, granted_by)
+             VALUES (?, ?, 700, ?)
+             ON CONFLICT(project_id, user_id) DO UPDATE
+               SET role_level = 700
+               WHERE project_members.role_level < 700`,
+          )
+          .bind(input.projectId, input.createdBy, input.createdBy),
+        ...ensureProjectLaneStmts(tx, input.projectId, { lanes: lanesForNewProject(input) }),
+      ]
+      // Sequential: a batch inside db.transaction() cannot open its own.
+      for (const stmt of stmts) await stmt.run()
+      return { inserted: true }
+    }),
   )
-
-  if (stmts.length > 1) {
-    const [projectResult] = await db.batch(stmts)
-    return { inserted: (projectResult.meta?.changes ?? 0) > 0 }
-  }
-
-  const result = await projectStmt.run()
-  return { inserted: (result.meta?.changes ?? 0) > 0 }
 }
 
-/** Build the seeded settings blob, or null when there is nothing to seed.
- *  Absent keys stay absent — a caller that sends neither language gets no
- *  settings row at all, which is the pre-AQU-1223 behavior for every caller. */
-function seededSettings(
-  seed: CreateProjectInput["settingsSeed"],
-): Record<string, unknown> | null {
-  if (seed == null) return null
-  const settings: Record<string, unknown> = {}
-  if (seed.sourceLanguage !== undefined) settings.sourceLanguage = seed.sourceLanguage
-  if (seed.targetLanguage !== undefined) settings.targetLanguage = seed.targetLanguage
-  if (Object.keys(settings).length === 0) return null
-  return normalizeSettings(settings)
+/** Source lane plus each requested target. The first target's tag is its language. */
+function lanesForNewProject(input: CreateProjectInput): AskedLane[] {
+  if (input.lanes) {
+    const asked = askedLanesFromSpecs(input.lanes)
+    if (!asked.ok) throw new Error(asked.message)
+    // A project always has a source lane. An explicit list that names only
+    // targets still gets one, with no language, the same as an empty seed.
+    if (!asked.lanes.some((lane) => lane.role === "source")) {
+      return [{ role: "source", language: "" }, ...asked.lanes]
+    }
+    return asked.lanes
+  }
+  const source = typeof input.settingsSeed?.sourceLanguage === "string"
+    ? input.settingsSeed.sourceLanguage.trim()
+    : ""
+  const lanes: AskedLane[] = [{ role: "source", language: source }]
+  const addTarget = (language: string, name?: string | null) => {
+    const trimmed = language.trim()
+    if (!trimmed) return
+    if (lanes.some((lane) => lane.role === "target" && isPrimaryRegistryLane(trimmed, lane.language))) return
+    lanes.push({
+      role: "target",
+      language: trimmed,
+      name: name?.trim() ? name.trim() : null,
+      legacyTag: trimmed,
+    })
+  }
+  if (typeof input.settingsSeed?.targetLanguage === "string") {
+    addTarget(input.settingsSeed.targetLanguage)
+  }
+  for (const target of input.targetLanes ?? []) addTarget(target.language, target.name)
+  return lanes
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -163,6 +179,9 @@ interface ProjectSettingsRow {
   version: number
   updated_at: string | null
   updated_by: number | null
+  /** AQU-2719: the `LIVING_MEMORY_SELECT` aggregate. Absent (not null) on any
+   *  caller that does not select it, which reads as "fall back to the blob". */
+  living_memory_entries?: unknown
 }
 
 export interface ProjectSettingsResponse {
@@ -205,13 +224,37 @@ export function normalizeSettings(
   return next
 }
 
-function clampThreshold(raw: unknown): number {
-  const value = Math.floor(Number(raw))
-  return Number.isFinite(value) ? Math.min(15, Math.max(1, value)) : 1
-}
-
 function validationThreshold(settings: Record<string, unknown>): number {
   return clampThreshold(settings.validationCount)
+}
+
+/**
+ * "The settings row written earlier in this batch is still the stored one."
+ * Binds (projectId, newVersion, newSettingsJson). Every statement batched
+ * alongside a settings write carries it, so a write that lost its version
+ * race changes nothing but the row it failed to update. AQU-2719 gave it a
+ * name so the projection statements and the living-memory rows cannot drift
+ * into two different guards.
+ */
+const SETTINGS_ROW_GUARD = `EXISTS (
+    SELECT 1 FROM project_settings
+     WHERE project_id = ? AND version = ? AND settings = ?
+  )`
+
+/**
+ * The settings object to STORE, with the living-memory key set to what the
+ * plan says the blob should keep (or removed when the rows carry it all).
+ * Never mutates the caller's object: `normalizedSettings` stays the value the
+ * response and the inherit cascade see.
+ */
+function applyLivingMemoryBlobValue(
+  settings: Record<string, unknown>,
+  blobValue: unknown[] | undefined,
+): Record<string, unknown> {
+  const next = { ...settings }
+  if (blobValue === undefined) delete next[LIVING_MEMORY_KEY]
+  else next[LIVING_MEMORY_KEY] = blobValue
+  return next
 }
 
 function validationProjectionStmts(
@@ -224,10 +267,7 @@ function validationProjectionStmts(
   // Both statements are guarded by the settings row written earlier in the
   // same batch. If the optimistic UPDATE matched zero rows, these are no-ops;
   // the caller then returns 409 without any projection changes.
-  const guard = `EXISTS (
-    SELECT 1 FROM project_settings
-     WHERE project_id = ? AND version = ? AND settings = ?
-  )`
+  const guard = SETTINGS_ROW_GUARD
   return [
     db.prepare(
       // AQU-538: validations are per target-language lane, so each target
@@ -239,7 +279,7 @@ function validationProjectionStmts(
              WHERE v.project_id = c.project_id
                AND v.file_id = c.file_id
                AND v.cell_id = c.cell_id
-               AND v.target_lang = c.target_lang
+               AND v.lane_id = c.lane_id
                AND v.event_id = c.event_id
           ) >= ? THEN 1 ELSE 0 END
         WHERE c.project_id = ? AND c.side = 'target' AND ${guard}`,
@@ -270,6 +310,21 @@ function rowToResponse(row: ProjectSettingsRow): ProjectSettingsResponse {
     // read path. Clients can overwrite via PUT to repair.
     settings = {}
   }
+  // AQU-2719: livingMemoryEntries lives in `project_living_memory_entries`,
+  // not in the blob. Put it back so every reader sees the key it always saw —
+  // the rows first, then anything still in the blob that they do not carry.
+  // A caller that did not select the aggregate (and every test double) gets
+  // `undefined` here and falls back to the blob, which is the required
+  // behaviour for an un-migrated project rather than a special case.
+  const merged = mergeLivingMemoryEntries(
+    rowsToLivingMemoryEntries(row.living_memory_entries),
+    settings[LIVING_MEMORY_KEY],
+  )
+  if (merged === undefined) {
+    delete settings[LIVING_MEMORY_KEY]
+  } else {
+    settings = { ...settings, [LIVING_MEMORY_KEY]: merged }
+  }
   return {
     projectId: row.project_id,
     settings: normalizeSettings(settings),
@@ -277,6 +332,58 @@ function rowToResponse(row: ProjectSettingsRow): ProjectSettingsResponse {
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
   }
+}
+
+const SETTINGS_COLUMNS = `ps.project_id, ps.settings, ps.version, ps.updated_at, ps.updated_by`
+
+/**
+ * The settings row, with the living-memory entries (AQU-2719) alongside it.
+ *
+ * The aggregate rides along as a correlated subquery, so a project whose
+ * entries moved to rows costs no extra round-trip — this runs on the write
+ * path too, which loads settings up to three times per save.
+ *
+ * It falls back to the plain columns when the entries table is not there. No
+ * reader may assume the rows exist, and that has to hold in SQL too: the
+ * worker may be deployed before 0210 is applied (either order is allowed), and
+ * several test harnesses build only the tables they need. The fallback is NOT
+ * memoized and catches only "undefined table" — a transient error that got
+ * remembered as "no table" would silently read a migrated project's entries as
+ * absent, which is the one failure worse than an error.
+ */
+async function loadSettingsRow(
+  db: AquillaDb,
+  projectId: string,
+): Promise<ProjectSettingsRow | null> {
+  try {
+    return await db
+      .prepare(
+        `SELECT ${SETTINGS_COLUMNS}, ${LIVING_MEMORY_SELECT}
+           FROM project_settings ps
+          WHERE ps.project_id = ?`,
+      )
+      .bind(projectId)
+      .first<ProjectSettingsRow>()
+  } catch (err) {
+    if (!isUndefinedTableError(err)) throw err
+    console.warn("[living-memory] entries table absent; reading settings from the blob alone")
+    return await db
+      .prepare(
+        `SELECT ${SETTINGS_COLUMNS}
+           FROM project_settings ps
+          WHERE ps.project_id = ?`,
+      )
+      .bind(projectId)
+      .first<ProjectSettingsRow>()
+  }
+}
+
+/** Postgres 42P01, however the driver in use surfaces it. */
+function isUndefinedTableError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code
+  if (code === "42P01") return true
+  const message = err instanceof Error ? err.message : String(err)
+  return /relation .* does not exist/i.test(message)
 }
 
 /**
@@ -287,14 +394,7 @@ export async function loadProjectSettings(
   db: AquillaDb,
   projectId: string,
 ): Promise<ProjectSettingsResponse> {
-  const row = await db
-    .prepare(
-      `SELECT project_id, settings, version, updated_at, updated_by
-         FROM project_settings
-        WHERE project_id = ?`,
-    )
-    .bind(projectId)
-    .first<ProjectSettingsRow>()
+  const row = await loadSettingsRow(db, projectId)
 
   if (row) {
     const response = rowToResponse(row)
@@ -319,8 +419,33 @@ export interface UpdateProjectSettingsInput {
   settings: Record<string, unknown>
   /** Optimistic-concurrency guard — must equal the currently-stored version. */
   ifMatchVersion: number
-  /** Writer's user id (numeric, or its string form). */
-  updatedBy: number | string
+  /**
+   * Writer's user id (numeric, or its string form). OPS-59: `null` is
+   * accepted and stored — `project_settings.updated_by` is a nullable BIGINT,
+   * so a propagation with no resolvable writer records no attribution rather
+   * than failing the whole write with a bigint parse error.
+   */
+  updatedBy: number | string | null
+  /**
+   * AQU-1075: this write is the link copying a field into a downstream.
+   * Skip the inherit prepare (it would detach the field being copied) and
+   * skip a further cascade from this write — the caller walks the chain.
+   */
+  inheritPropagation?: boolean
+  /** Originals for knowledge documents copied with a newly enabled field. */
+  blobs?: {
+    get(key: string): Promise<{
+      arrayBuffer(): Promise<ArrayBuffer>
+      httpMetadata?: { contentType?: string }
+    } | null>
+    put(
+      key: string,
+      value: ArrayBuffer | Uint8Array,
+      options?: { httpMetadata?: { contentType?: string } },
+    ): Promise<unknown>
+    delete(key: string): Promise<unknown>
+  } | null
+  r2KeyPrefix?: string
 }
 
 /**
@@ -337,7 +462,12 @@ export interface UpdateProjectSettingsInput {
  * `error` to its own 500, matching the internal route's original behavior.
  */
 export type UpdateProjectSettingsResult =
-  | { status: "ok"; settings: ProjectSettingsResponse }
+  | {
+      status: "ok"
+      settings: ProjectSettingsResponse
+      /** Live downstreams this save copied into, with the version now stored. */
+      propagated?: { projectId: string; version: number }[]
+    }
   | { status: "conflict"; current: ProjectSettingsResponse }
   | { status: "error"; message: string }
 
@@ -349,8 +479,13 @@ export interface PatchProjectSettingsInput {
   ops: { key: string; value: unknown }[]
   /** Optimistic-concurrency guard — must equal the currently-stored version. */
   ifMatchVersion: number
-  /** Writer's user id (numeric, or its string form). */
-  updatedBy: number | string
+  /**
+   * Writer's user id (numeric, or its string form). OPS-59: `null` is
+   * accepted and stored — `project_settings.updated_by` is a nullable BIGINT,
+   * so a propagation with no resolvable writer records no attribution rather
+   * than failing the whole write with a bigint parse error.
+   */
+  updatedBy: number | string | null
 }
 
 /**
@@ -399,15 +534,76 @@ export async function updateProjectSettingsShared(
     return { status: "conflict", current }
   }
 
-  const normalizedSettings = normalizeSettings(input.settings)
-  const newSettingsJson = JSON.stringify(normalizedSettings)
+  // AQU-1075: a normal save keeps the link's choice, detaches a field the
+  // maintainer just edited, and pulls a field they just turned on. A copy
+  // the link itself is writing skips this — otherwise the copy would detach
+  // the field it is delivering. A failure here must not refuse the save.
+  let settingsToStore = input.settings
+  let pullKnowledge = false
+  if (!input.inheritPropagation) {
+    try {
+      const inherited = await import("./inherited-settings")
+      const prepared = await inherited.prepareInheritedSettingsWrite(
+        db,
+        input.projectId,
+        current.settings,
+        input.settings,
+      )
+      settingsToStore = prepared.settings
+      pullKnowledge = prepared.pullKnowledge
+    } catch (err) {
+      console.error("[inherited-settings] prepare failed:", err)
+    }
+  }
+
+  const normalizedSettings = normalizeSettings(settingsToStore)
+  // AQU-2719: livingMemoryEntries is stored as rows. This is also the move
+  // itself for a project that has not been backfilled yet — its next save
+  // carries the key out of the blob. `storedSettings` is what the blob gets;
+  // `normalizedSettings` stays the value callers and the inherit cascade see,
+  // so nothing downstream can tell the storage moved.
+  const livingMemory = planLivingMemoryWrite(
+    current.settings[LIVING_MEMORY_KEY],
+    normalizedSettings[LIVING_MEMORY_KEY],
+  )
+  const storedSettings = livingMemory.kind === "untouched"
+    ? normalizedSettings
+    : applyLivingMemoryBlobValue(normalizedSettings, livingMemory.blobValue)
+  // Whether the ROWS need rewriting is a separate question from what the blob
+  // stores. The SPA's save echoes every key it did not touch, so an edit to
+  // some other setting arrives carrying the same entries — and rewriting them
+  // would be one round-trip per entry (`batch()` runs sequentially) for no
+  // change. An unchanged collection only needs writing when the project has
+  // not moved yet, and this save is its move.
+  const livingMemoryChanged = JSON.stringify(current.settings[LIVING_MEMORY_KEY] ?? null)
+    !== JSON.stringify(normalizedSettings[LIVING_MEMORY_KEY] ?? null)
+  const rewriteLivingMemoryRows = livingMemory.kind === "project"
+    && (livingMemoryChanged || !(await livingMemoryRowsExist(db, input.projectId)))
+  const newSettingsJson = JSON.stringify(storedSettings)
   const newVersion = current.version + 1
-  const oldThreshold = validationThreshold(current.settings)
-  const newThreshold = validationThreshold(normalizedSettings)
+  // AQU-1771: compare EFFECTIVE thresholds. A project that clears its own
+  // value falls back to the org's default, which re-projects `cells.validated`
+  // exactly as typing that number in would.
+  const orgDefaults = await loadOrgValidationDefaults(db, input.projectId)
+  const oldThreshold = effectiveThreshold(current.settings.validationCount, orgDefaults.validationCount)
+  const newThreshold = effectiveThreshold(normalizedSettings.validationCount, orgDefaults.validationCount)
   const thresholdChanged = oldThreshold !== newThreshold
-  const laneStmts = ensureProjectLaneStmts(db, input.projectId, {
-    settings: normalizedSettings,
-  })
+  // AQU-2719: the entry rows ride in the SAME batch as the settings row and
+  // carry the same "the row I wrote is still stored" guard, so a lost version
+  // race leaves them untouched — the rows can never describe a blob that was
+  // never stored.
+  const livingMemoryStmts = !rewriteLivingMemoryRows || livingMemory.kind !== "project"
+    ? []
+    : livingMemoryWriteStmts(
+        db,
+        input.projectId,
+        livingMemory.entries,
+        SETTINGS_ROW_GUARD,
+        [input.projectId, newVersion, newSettingsJson],
+      )
+  // AQU-2223: a settings write never creates a lane. Lanes are made by the
+  // lane routes and by project create / import / migrate, from the languages
+  // those callers are given — not from keys left in the blob.
 
   // No existing row yet — INSERT. Otherwise UPDATE with a version guard so a
   // racing writer can't sneak past us.
@@ -425,7 +621,7 @@ export async function updateProjectSettingsShared(
           db, input.projectId, newThreshold, newVersion, newSettingsJson,
         ))
       }
-      stmts.push(...laneStmts)
+      stmts.push(...livingMemoryStmts)
       await db.batch(stmts)
     } catch (err) {
       // Race: another request inserted between our load and insert. Re-read and
@@ -456,7 +652,7 @@ export async function updateProjectSettingsShared(
         db, input.projectId, newThreshold, newVersion, newSettingsJson,
       ))
     }
-    stmts.push(...laneStmts)
+    stmts.push(...livingMemoryStmts)
     // H3: catch DB errors on the version-guarded UPDATE (e.g. a projection
     // statement failing) and return the discriminated `error` result rather than
     // letting the exception propagate uncaught. The caller (auth-worker route /
@@ -479,6 +675,37 @@ export async function updateProjectSettingsShared(
     }
   }
 
+  // AQU-1771: a linked Monday board must not keep the old percentages until
+  // the next edit. Downstream copies the link writes come back through here
+  // with their own before/after, so each marks itself.
+  if (syncMetricSettingsChanged(current.settings, normalizedSettings)) {
+    await markProjectSyncLinksDirty(db, [input.projectId])
+  }
+
   const fresh = await loadProjectSettings(db, input.projectId)
-  return { status: "ok", settings: fresh }
+  let propagated: { projectId: string; version: number }[] = []
+  if (!input.inheritPropagation) {
+    try {
+      const inherited = await import("./inherited-settings")
+      propagated = await inherited.afterInheritedSettingsWrite(db, {
+        projectId: input.projectId,
+        before: current.settings,
+        after: normalizedSettings,
+        updatedBy: input.updatedBy,
+        pullKnowledge,
+        blobs: input.blobs,
+        r2KeyPrefix: input.r2KeyPrefix,
+      })
+    } catch (err) {
+      console.error("[inherited-settings] propagate failed:", err)
+    }
+  }
+  const settings = propagated.length > 0 || pullKnowledge
+    ? await loadProjectSettings(db, input.projectId)
+    : fresh
+  return {
+    status: "ok",
+    settings,
+    ...(propagated.length > 0 ? { propagated } : {}),
+  }
 }

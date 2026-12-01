@@ -16,7 +16,9 @@
 // query, not a gate.
 
 import { loadProjectSettings } from '../../../db/shared/projects'
-import { filterSettingsBlobForMember } from '../../../db/shared/lane-visibility'
+import { filterSettingsBlobForMember, visibleTagsForMember } from '../../../db/shared/lane-visibility'
+import { loadEffectiveChecks, type EffectiveChecksView } from './effective-checks'
+import { laneContextFrom, lanesVisibleToCaller } from './external-lane'
 
 export interface ExternalProjectDetail {
   id: string
@@ -28,10 +30,18 @@ export interface ExternalProjectDetail {
   role: number
   /** Normalized project settings blob (empty object when never written). */
   settings: Record<string, unknown>
+  /** AQU-2192: the built-in checks in force (defaults + overrides), beside the
+   *  raw `settings` blob that holds only the overrides. */
+  builtinChecks: EffectiveChecksView['builtinChecks']
+  /** Lanes with their own overrides only, keyed by lane tag ("" = default lane). */
+  builtinChecksByLane: EffectiveChecksView['builtinChecksByLane']
   /** Live project_settings.version — pass this as PatchSettings.ifMatchVersion.
    *  0 when the project has no settings row yet (the first write creates it). */
   settingsVersion: number
   settingsUpdatedAt: string | null
+  /** Lanes this caller may see. A hidden lane is absent, same as one that
+   *  does not exist. `id` is what writes pass as laneId. */
+  lanes: { id: string; name: string; language: string; role: 'source' | 'target' }[]
 }
 
 interface ProjectDetailRow {
@@ -66,6 +76,25 @@ export async function loadProjectDetail(
   const visibleSettings = viewer
     ? await filterSettingsBlobForMember(db, viewer.flag, projectId, viewer.userId, role, settings.settings)
     : settings.settings
+  const { visible } = viewer
+    ? await visibleTagsForMember(db, viewer.flag, projectId, viewer.userId, role)
+    : { visible: null }
+  const lanes = lanesVisibleToCaller(
+    laneContextFrom(settings.lanes ?? [], visible),
+  ).map((lane) => ({
+    id: lane.id,
+    name: lane.name,
+    language: lane.language,
+    role: lane.role,
+  }))
+  const checks = await loadEffectiveChecks(
+    db,
+    viewer?.flag,
+    projectId,
+    viewer?.userId ?? 0,
+    role,
+    settings.settings,
+  )
   return {
     id: row.id,
     name: row.name,
@@ -73,7 +102,10 @@ export async function loadProjectDetail(
     archived: row.archived_at != null,
     role,
     settings: visibleSettings,
+    builtinChecks: checks.builtinChecks,
+    builtinChecksByLane: checks.builtinChecksByLane,
     settingsVersion: settings.version,
     settingsUpdatedAt: settings.updatedAt,
+    lanes,
   }
 }

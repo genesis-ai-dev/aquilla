@@ -24,6 +24,7 @@ import {
   updateExternalDubCells,
   getExternalDubsSnapshot,
   setQueueAudibility,
+  setQueueTimingMode,
   planTargetOverlay,
   type PlayContext,
 } from "./play-queue"
@@ -142,6 +143,25 @@ describe("dubs driven by a linked picture", () => {
     const cells = [line("a", 10, 12, 1500)]
     expect(planTargetOverlay(cells, 0, new Set(), "advance", 10.1).kind).toBe("keep")
     expect(planTargetOverlay(cells, 0, new Set(), "advance", 10.1, { masterIsExternal: true }).kind).toBe("fire")
+  })
+
+  // AQU-2253: a file with a film may switch timing now. Following the source
+  // the picture drives the dubs; the workspace starts that driver in the same
+  // commit that tells the queue the mode changed — and the queue's stop on a
+  // flip used to drop the context the driver had just been given, so the film
+  // played on with every take silent.
+  it("a timing switch made while the picture takes over leaves its dubs sounding", async () => {
+    setQueueTimingMode("audioFirst")
+    try {
+      startExternalDubs(ctxFor([line("a", 10, 12, 1500)]))
+      setQueueTimingMode("dubbing")
+      setExternalDubsPlaying(true)
+      tickExternalDubs(10.1)
+      await settle()
+      expect(poolIds()).toEqual(["a"])
+    } finally {
+      setQueueTimingMode("dubbing")
+    }
   })
 
   it("does not fire before the take is due", async () => {
@@ -335,5 +355,38 @@ describe("dubs driven by a linked picture", () => {
     tickExternalDubs(10.1)
     await settle()
     expect(poolIds()).toEqual([])
+  })
+})
+
+// AQU-1767 (Sam's walk, 2026-10-15): a cut falls mid-speech, and a dub left
+// running until the next ~250ms timeupdate spoke the next piece's first word in
+// the gap before that piece said it again. The dub stops AT its trim end.
+describe("a trimmed dub's end", () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it("stops at the trim end itself, not on the next timeupdate", async () => {
+    const take = "audio-a-1700000000-take.webm"
+    const cell = {
+      ...line("a", 10, 20, 4000),
+      attachments: { [take]: { type: "audio", url: "http://audio.test/a.webm", durationMs: 4000, trimEndMs: 1500 } },
+    } as unknown as CellData
+    startExternalDubs(ctxFor([cell]))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(10.1)
+    await settle()
+    const el = dubEl("a")!
+    expect(el.paused).toBe(false)
+
+    // The element's clock runs on its own from here: 1.0s into the clip.
+    vi.useFakeTimers()
+    const t0 = Date.now()
+    Object.defineProperty(el, "currentTime", { configurable: true, get: () => 1 + (Date.now() - t0) / 1000, set: () => {} })
+    // The last tick before the end, half a second out; no other tick comes.
+    el.ontimeupdate?.()
+    vi.advanceTimersByTime(495)
+    expect(poolIds()).toEqual(["a"])
+    vi.advanceTimersByTime(15)
+    expect(poolIds()).toEqual([])
+    expect(el.paused).toBe(true)
   })
 })

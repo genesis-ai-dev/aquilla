@@ -9,6 +9,74 @@ import { defineNamespace, plural } from "./types"
  */
 export const importExport = defineNamespace({
   keys: {
+    "importExport.mediaPreview.embedded": "Embedded captions {number}",
+    "importExport.mediaPreview.embeddedLanguage": "Embedded captions {number} ({language})",
+    "importExport.captionTrack.attach": "Attach captions",
+    "importExport.captionTrack.enableTracks": "Enable track editing in Project settings",
+    "importExport.captionTrack.title": "Attach captions to {name}",
+    "importExport.captionTrack.description": "Add captions as a new text track, or replace the content in an existing track.",
+    "importExport.captionTrack.file": "Caption file",
+    "importExport.captionTrack.destination": "Destination track",
+    "importExport.captionTrack.new": "New caption track",
+    "importExport.captionTrack.name": "Track name",
+    "importExport.captionTrack.overwrite": plural({
+      one: "{count} segment in this track will be overwritten.",
+      other: "{count} segments in this track will be overwritten.",
+    }),
+    "importExport.captionTrack.consent": "Overwrite the existing content in this track",
+    "importExport.captionTrack.add": "Add caption track",
+    "importExport.captionTrack.replace": "Overwrite caption track",
+    "importExport.captionTrack.invalidFile": "Choose a VTT, SRT, or SBV caption file.",
+    "importExport.captionTrack.saveFailed": "Couldn't save this caption track.",
+    // AQU-1566: on a linked video with no rows the same dialog adds the
+    // captions as the file's own rows, so it asks for no track.
+    "importExport.captionTrack.rowsDescription":
+      "These captions become this file's rows, ready to translate. Check their " +
+      "wording and timing first.",
+    "importExport.captionTrack.addAsRows": "Add captions as rows",
+    "importExport.captionTrack.rowsExist": "Someone already added rows to this file. They're showing now.",
+    "importExport.captionTrack.rowsFailed": "Couldn't add these captions as rows. Try again.",
+    "importExport.mediaPreview.title": "Import {name}",
+    "importExport.mediaPreview.description": "Review wording and timing before importing. Your original files are preserved.",
+    "importExport.mediaPreview.textSource": "Text source",
+    "importExport.mediaPreview.automatic": "Transcribe audio",
+    "importExport.mediaPreview.automaticHint": "Split the audio at pauses. You can choose automatic transcription after import.",
+    // Sam's D2 (2026-10-05): a compact list, one line per caption, edited in
+    // place. The times are typed the way the list shows them (`1:02.5`).
+    "importExport.mediaPreview.captionCount": plural({ one: "{count} caption", other: "{count} captions" }),
+    "importExport.mediaPreview.needsAttention": plural({ one: "{count} needs attention", other: "{count} need attention" }),
+    "importExport.mediaPreview.listLabel": "Captions to import",
+    "importExport.mediaPreview.noWording": "No wording",
+    "importExport.mediaPreview.edit": "Edit caption {number}",
+    "importExport.mediaPreview.wording": "Caption {number} wording",
+    "importExport.mediaPreview.start": "Caption {number} start",
+    "importExport.mediaPreview.end": "Caption {number} end",
+    "importExport.mediaPreview.remove": "Remove caption {number}",
+    "importExport.mediaPreview.confidence": "Alignment confidence: {percent}%",
+    "importExport.mediaPreview.empty": "Choose a text source with at least one segment.",
+    "importExport.mediaPreview.continue": "Continue import",
+    "importExport.scriptAlignment.title": "Align script to {name}",
+    "importExport.scriptAlignment.description": "Paragraph breaks define segments. Review wording and timings before saving.",
+    "importExport.scriptAlignment.script": "Script",
+    "importExport.scriptAlignment.file": "Script file",
+    "importExport.scriptAlignment.fileLimit": "Choose a UTF-8 script with at most 200,000 characters.",
+    "importExport.scriptAlignment.trackNameDefault": "Aligned script",
+    "importExport.scriptAlignment.trackName": "Track name",
+    "importExport.scriptAlignment.destination": "Destination track",
+    "importExport.scriptAlignment.newTrack": "New track",
+    "importExport.scriptAlignment.overwrite": plural({ one: "{count} segment in this track will be overwritten.", other: "{count} segments in this track will be overwritten." }),
+    "importExport.scriptAlignment.align": "Align script",
+    "importExport.scriptAlignment.aligning": "Aligning script…",
+    "importExport.scriptAlignment.use": "Use aligned segments",
+    "importExport.scriptAlignment.wording": "Segment {number} wording",
+    "importExport.scriptAlignment.start": "Segment {number} start (seconds)",
+    "importExport.scriptAlignment.end": "Segment {number} end (seconds)",
+    "importExport.scriptAlignment.coverage": "Initial word match: {percent}%",
+    "importExport.scriptAlignment.review": "I reviewed segment {number}",
+    "importExport.scriptAlignment.invalid": "Enter wording and valid timings within the media.",
+    "importExport.scriptAlignment.empty": "The alignment returned no segments.",
+    "importExport.scriptAlignment.retry": "Edit script",
+    "importExport.scriptAlignment.listen": "Listen to segment {number}",
     // — Import result panel (post-import report; also copied to the clipboard
     //   as plain text, so a couple of these keys render outside any markup) —
     "importExport.result.reportImportedCount": plural({
@@ -37,7 +105,7 @@ export const importExport = defineNamespace({
     "importExport.direction.targetLabel": "Target language",
     "importExport.direction.targetPlaceholder": "e.g. Spanish, fra, swh",
     "importExport.direction.changeLaterHint": "You can change these later in {path}.",
-    "importExport.direction.settingsBreadcrumb": "Project Settings → Project Info",
+    "importExport.direction.settingsBreadcrumb": "Project settings → Project info",
     "importExport.direction.setting": "Setting…",
     "importExport.direction.setDirection": "Set direction",
 
@@ -47,7 +115,7 @@ export const importExport = defineNamespace({
 
     // — Google Drive import panel (AQU-823) —
     "importExport.googleDrive.notConfigured":
-      "Google Drive import isn't configured for this deployment (missing VITE_GOOGLE_CLIENT_ID / VITE_GOOGLE_API_KEY).",
+      "Google Drive import isn't configured on this site. Ask an administrator to enable it.",
     "importExport.googleDrive.description":
       "Pick files or a whole folder from your Google Drive. Only the items you pick are shared with Aquilla. Google Docs import as DOCX.",
     "importExport.googleDrive.waiting": "Waiting for Google…",
@@ -97,7 +165,7 @@ export const importExport = defineNamespace({
     "importExport.obs.parsingFrames": "Parsing frames…",
     "importExport.obs.uploadingFrames": "Uploading frames: {enqueued} / {total}",
     "importExport.obs.uploadingToProject": "Uploading to project…",
-    "importExport.obs.downloadAndImport": "Download & Import",
+    "importExport.obs.downloadAndImport": "Download & import",
 
     // — SDBH Hebrew lexicon panel —
     "importExport.sdbh.description":
@@ -211,6 +279,58 @@ export const importExport = defineNamespace({
       other: "{count} scripture paragraphs skipped.",
     }),
 
+    // — Bible Swap (Biblica Study Bible / Treasure Hunt export) —
+    "importExport.bibleSwap.legend": "Bible Swap (optional)",
+    "importExport.bibleSwap.intro":
+      "Round-trip exports your translated notes into the original Biblica IDML. " +
+      "Optionally add a translated Bible file to also replace English verse text with matching " +
+      "scripture, so notes and Bible text ship in one file. Leave the mode on notes only to export notes only.",
+    "importExport.bibleSwap.modeLegend": "Replacement mode",
+    "importExport.bibleSwap.modeGroupAriaLabel": "Bible Swap replacement mode",
+    "importExport.bibleSwap.modeNone": "No swap (notes only)",
+    "importExport.bibleSwap.modeSurgical": "Surgical",
+    "importExport.bibleSwap.modeSurgicalDescription":
+      "Use when compatibility analysis is very high (nearly 100%). Replaces verse text only and keeps " +
+      "the Study Bible's paragraph styles, character styles, and layout.",
+    "importExport.bibleSwap.modeStructure": "Structure",
+    "importExport.bibleSwap.modeStructureDescription":
+      "Use when compatibility analysis is lower. Replaces chapter text blocks with the Bible file's " +
+      "paragraph XML so poetry tabs, indents, and line breaks follow the target language.",
+    "importExport.bibleSwap.languageLegend": "Bible language",
+    "importExport.bibleSwap.languageAriaLabel": "Bible Swap language",
+    "importExport.bibleSwap.fileLegend": "Translated Bible file",
+    "importExport.bibleSwap.chooseBible": "Select Bible IDML…",
+    "importExport.bibleSwap.fileHint":
+      "Select a Bible-only IDML file that matches the Biblica file you are exporting.",
+    "importExport.bibleSwap.removeBible": "Remove Bible file",
+    "importExport.bibleSwap.missingBible": "Choose a Bible IDML file, or set the mode to notes only.",
+    "importExport.bibleSwap.whatGetsSwapped": "What gets swapped?",
+    "importExport.bibleSwap.swappedItem": "Swapped: numbered Bible verse text inside each chapter.",
+    "importExport.bibleSwap.notSwappedItem":
+      "Not swapped: book introductions, study notes, footnotes, section headings, chapter labels, and the table of contents.",
+    "importExport.bibleSwap.psalmsItem":
+      "Psalms: English superscriptions are kept; verse text is swapped from verse 1. Surgical mode can " +
+      "insert extra verses when the Bible has a subheader offset (e.g. French).",
+    "importExport.bibleSwap.analyzing": "Analyzing Bible file compatibility…",
+    "importExport.bibleSwap.analyzingPercent": "{percent}%",
+    "importExport.bibleSwap.analyzeFailed": "Compatibility analysis failed: {reason}",
+    "importExport.bibleSwap.compatibilityLegend": "Compatibility",
+    "importExport.bibleSwap.booksMatched": "{found} of {expected} books",
+    "importExport.bibleSwap.chaptersMatched": "{found} of {expected} chapters",
+    "importExport.bibleSwap.versesMatched": "{found} of {expected} verses",
+    "importExport.bibleSwap.projectedMatch": "Projected verse match: {percent}%",
+    "importExport.bibleSwap.planSummary":
+      "Plan: {mapped} mapped, {removed} removed, {inserted} inserted.",
+    "importExport.bibleSwap.psalmsNote":
+      "This export includes Psalms — verse numbering may shift where the Bible sets the superscription as verse 1.",
+    "importExport.bibleSwap.worstBooks": "Largest mismatches",
+    "importExport.bibleSwap.bookMismatch": "{book}: {missing} missing, {extra} extra",
+    "importExport.bibleSwap.status.swapping": "Replacing Bible verse text…",
+    "importExport.bibleSwap.status.done":
+      "Downloaded {fileName} — replaced {count} verses across {stories} story file(s).",
+    "importExport.bibleSwap.status.failed":
+      "Bible Swap failed; exported notes-only IDML instead. Reason: {reason}",
+
     // — Door43 (DCS) panel —
     "importExport.dcs.importingResource": "Importing {resource}{ref}…",
     "importExport.dcs.genericResource": "resource",
@@ -230,14 +350,14 @@ export const importExport = defineNamespace({
     "importExport.landing.noMatches": "No importer matches “{filter}”.",
     "importExport.landing.badgeSoon": "Soon",
     "importExport.landing.badgeBeta": "Beta",
-    "importExport.landing.comingSoonTooltip": "Coming soon — {title} import is tracked for a later release",
+    "importExport.landing.comingSoonTooltip": "Coming soon — {title} import is planned for a future release",
 
     "importExport.landing.upload.title": "Upload files",
     "importExport.landing.upload.description":
       "USFM, DOCX, PPTX, IDML, TXT, subtitles, spreadsheets, audio/video, or a Paratext project.",
-    "importExport.landing.ebible.title": "eBible Corpus",
+    "importExport.landing.ebible.title": "eBible corpus",
     "importExport.landing.ebible.hint": "public library",
-    "importExport.landing.ebible.description": "Openly-licensed Bible translations, imported directly — no download.",
+    "importExport.landing.ebible.description": "Bible translations with open licenses. Import them with no download.",
     "importExport.landing.helloao.title": "Bible API",
     "importExport.landing.helloao.hint": "helloao.org",
     "importExport.landing.helloao.description":
@@ -245,6 +365,23 @@ export const importExport = defineNamespace({
     "importExport.landing.spreadsheet.title": "Spreadsheet",
     "importExport.landing.spreadsheet.hint": "CSV / XLSX",
     "importExport.landing.spreadsheet.description": "Map which columns are source, target, label, cast, or timestamp.",
+
+    // — JSON key picker (AQU-525) —
+    "importExport.jsonKeys.title": "Choose which keys to translate",
+    "importExport.jsonKeys.description":
+      "Tick the values in {fileName} that hold translatable text. Everything you leave " +
+      "unticked stays in the file and is written back unchanged when you export.",
+    "importExport.jsonKeys.selectAll": "Select all keys",
+    "importExport.jsonKeys.rootGroup": "Top level",
+    "importExport.jsonKeys.groupCount": "{selected} of {total}",
+    "importExport.jsonKeys.selectedCount": "{selected} of {total} strings selected",
+    "importExport.jsonKeys.moreInKey": plural({
+      one: "+{count} more string in this key",
+      other: "+{count} more strings in this key",
+    }),
+    "importExport.jsonKeys.confirm": "Import selected keys",
+    "importExport.jsonKeys.reading": "Reading the JSON file…",
+    "importExport.jsonKeys.noStrings": "{fileName} has no translatable text — every value is a number, boolean, null or empty string.",
     "importExport.landing.macula.title": "Macula Hebrew + Greek",
     "importExport.landing.macula.description":
       "Original-language OT/NT with per-word lemma, morphology, and Strong's.",
@@ -253,7 +390,7 @@ export const importExport = defineNamespace({
     "importExport.landing.tn.title": "Translation Notes",
     "importExport.landing.tn.hint": "TSV",
     "importExport.landing.tn.description": "unfoldingWord notes, shown beside the matching verse as you translate.",
-    "importExport.landing.biblica.title": "Biblica Study Bible Notes",
+    "importExport.landing.biblica.title": "Biblica Study Bible notes",
     "importExport.landing.biblica.hint": "IDML",
     "importExport.landing.biblica.description":
       "Notes from an InDesign study Bible, Treasure Hunt Bible or Reach 4 Life package — imports the notes only and leaves the scripture untouched.",
@@ -264,15 +401,55 @@ export const importExport = defineNamespace({
     "importExport.landing.dcs.hint": "upstream",
     "importExport.landing.dcs.description":
       "Import any released Door43 resource as source and pin it to a release — pull upstream changes later.",
+    "importExport.landing.youtube.title": "YouTube video",
+    "importExport.landing.youtube.description":
+      "Link a film, bring captions, or generate them from your original media.",
+    "importExport.youtube.description": "Link a YouTube film now, or add a text source for timed segments.",
+    "importExport.youtube.source": "Caption source",
+    "importExport.youtube.aboutCaptions": "About YouTube captions",
+    "importExport.youtube.pictureOnly": "Link the film only",
+    "importExport.youtube.captionExport": "Import a caption export",
+    "importExport.youtube.originalMedia": "Use original audio or video",
+    "importExport.youtube.name": "Film name",
+    "importExport.youtube.previewImport": "Preview import",
+    "importExport.youtube.linkVideo": "Link film",
+    // AQU-1566 (option b): a link-only file's first captions become its rows,
+    // attached by a maintainer from its Text view, with no track-editing switch.
+    "importExport.youtube.pictureHint": "A maintainer can attach captions later from this file's Text view. They become its rows, ready to translate.",
+    "importExport.youtube.media": "Your original audio or video",
+    "importExport.youtube.mediaHint": "Upload the original recording with the same timing as the YouTube video. Generate captions using your transcription settings, or review embedded caption tracks if present.",
+    "importExport.youtube.captionHint": "Export your captions from YouTube Studio as VTT, SRT, or SBV. YouTube’s player can display captions, but does not share caption text or audio with Aquilla. Text drawn into the video picture is not a subtitle track.",
+    "importExport.youtube.importMedia": "Import media and link the film",
+    "importExport.youtube.link": "YouTube video link",
+    "importExport.youtube.captions": "Your caption export",
+    "importExport.youtube.preview": "Preview captions",
+    "importExport.youtube.import": "Import captions",
+    "importExport.youtube.time": "Time (seconds)",
+    "importExport.youtube.text": "Caption text",
     "importExport.landing.gdrive.title": "Google Drive",
     "importExport.landing.gdrive.hint": "cloud",
-    "importExport.landing.sdbh.title": "SDBH Hebrew Lexicon",
+    "importExport.landing.sdbh.title": "SDBH Hebrew lexicon",
     "importExport.landing.sdbh.hint": "UBS MARBLE",
     "importExport.landing.sdbh.description":
       "Semantic Dictionary of Biblical Hebrew — localize definitions and glosses by semantic domain, with lossless export back to the MARBLE XML.",
-    "importExport.landing.tm.title": "Translation Memory",
+    "importExport.landing.tm.title": "Translation memory",
     "importExport.landing.tm.hint": "TMX",
     "importExport.landing.tm.description": "Import source/target pairs from a TMX memory file.",
+
+    // — AQU-1527: "From another project" — the established-project source link
+    //   (AQU-1525) offered from the Import dialog's landing screen, not only
+    //   from Project Settings → Source & sync. Both unusable cases say what
+    //   would make it usable rather than hiding the tile, because a hidden
+    //   capability is the problem this slice exists to fix.
+    "importExport.landing.linkProject.title": "From another project",
+    "importExport.landing.linkProject.hint": "live link",
+    "importExport.landing.linkProject.description":
+      "Read another Aquilla project's source files here. The link is live, so later upstream edits keep flowing through.",
+    "importExport.landing.linkProject.alreadyLinkedTooltip":
+      "This project already reads its source from another project, and it can only follow one. " +
+      "Manage or detach that link in Project settings → Source & sync.",
+    "importExport.landing.linkProject.roleTooltip":
+      "Project Lead or above required to link a source project.",
 
     // — Re-import collision panel —
     "importExport.collision.intro": plural({
@@ -283,6 +460,8 @@ export const importExport = defineNamespace({
       "Updating matches stable units and keeps translations, language lanes, comments, audio, and units missing from the new file.",
     "importExport.collision.ambiguousWarning":
       "Some files have multiple matches. Choose Skip or Import as duplicate for those files.",
+    "importExport.collision.mediaUpdateUnavailable":
+      "Audio and video files cannot be updated in place. Choose Skip or Import as duplicate for those files.",
     "importExport.collision.applyToAll": "Apply to all:",
     "importExport.collision.updateAll": "Update all",
     "importExport.collision.skipAll": "Skip all",
@@ -295,13 +474,12 @@ export const importExport = defineNamespace({
 
     // — Bible API (helloao.org) panel —
     "importExport.helloao.description":
-      "Import a Bible translation from the {link} — over 1,000 versions with section " +
-      "headings and formatting. You can import the whole bible, a single testament, or individual books.",
+      "Import a Bible translation from the {link} — over 1,000 versions with section headings and formatting. You can import the whole Bible, a single testament, or individual books.",
     "importExport.helloao.apiLinkText": "Free Use Bible API",
-    "importExport.helloao.searchPlaceholder": "Search by language, name, or id (e.g. 'eng', 'BSB')",
+    "importExport.helloao.searchPlaceholder": "Search by language, name, or ID (e.g. 'English', 'BSB')",
     "importExport.helloao.searchAriaLabel": "Search Bible translations",
     "importExport.helloao.failedToLoadList": "Failed to load list: {error}",
-    "importExport.helloao.loadingTranslations": "Loading translations...",
+    "importExport.helloao.loadingTranslations": "Loading translations…",
     "importExport.helloao.languageAndBookCount": plural(
       { one: "{language} · {count} book", other: "{language} · {count} books" },
       "count",
@@ -311,7 +489,7 @@ export const importExport = defineNamespace({
     "importExport.helloao.failedToLoadBooks": "Failed to load books: {error}",
     "importExport.helloao.loadingBooks": "Loading books…",
     "importExport.helloao.presetAriaLabel": "Book selection preset",
-    "importExport.helloao.presetWholeBible": "Whole bible",
+    "importExport.helloao.presetWholeBible": "Whole Bible",
     "importExport.helloao.presetOldTestament": "Old Testament",
     "importExport.helloao.presetNewTestament": "New Testament",
     "importExport.helloao.booksSelected": "{checked} of {total} books",
@@ -335,7 +513,7 @@ export const importExport = defineNamespace({
     "importExport.ebible.targetDescription":
       "Match eBible verses to existing source cells by canonical reference (e.g. GEN 1:1) and " +
       "fill the target column. A review step lets you keep or replace any existing target content.",
-    "importExport.ebible.searchPlaceholder": "Search by language, title, or id (e.g. 'eng', 'KJV')",
+    "importExport.ebible.searchPlaceholder": "Search by language, title, or ID (e.g. 'English', 'KJV')",
     "importExport.ebible.searchAriaLabel": "Search eBible translations",
     "importExport.ebible.otBooks": "{count} OT",
     "importExport.ebible.ntBooks": "{count} NT",
@@ -346,10 +524,10 @@ export const importExport = defineNamespace({
     "importExport.ebible.nextReviewMatches": "Next: Review matches",
     "importExport.ebible.preparationFailed": "Preparation failed",
     "importExport.ebible.applyFailed": "Apply failed",
-    "importExport.ebible.committingVerses": "Committing {enqueued} / {total} verses…",
-    "importExport.ebible.committingVersesIndeterminate": "Committing verses…",
-    "importExport.ebible.targetCommitted": "Target verses committed.",
-    "importExport.ebible.targetCommittedHint": "The target column will update as the server projection lands.",
+    "importExport.ebible.committingVerses": "Saving {enqueued} / {total} verses…",
+    "importExport.ebible.committingVersesIndeterminate": "Saving verses…",
+    "importExport.ebible.targetCommitted": "Target verses saved.",
+    "importExport.ebible.targetCommittedHint": "The target column will update shortly as the server finishes saving.",
 
     // — Paratext project preview/choice panel —
     "importExport.paratext.couldNotReadProject": "Couldn't read the project",
@@ -393,20 +571,21 @@ export const importExport = defineNamespace({
     "importExport.upload.idmlReading": "Reading",
     "importExport.upload.idmlCountSuffix": " ({completed}/{total})",
     "importExport.upload.idmlPhase": "{action} {fileName}{count}…",
-    "importExport.upload.oneSpreadsheetAtATime": "Import one spreadsheet at a time so its columns can be mapped safely.",
+    "importExport.upload.oneSpreadsheetAtATime": "Import one spreadsheet at a time so you can map its columns.",
     "importExport.upload.readingFile": "Reading {fileName}…",
     "importExport.upload.analyzingFile": "Analyzing {fileName}…",
     "importExport.upload.parseFailed": "Parse failed",
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
     "importExport.upload.uploadingFile": "Uploading {fileName}…",
+    "importExport.upload.aligningIdmlStyles": "Aligning styles in {fileName}… {count}/{total}",
     "importExport.upload.notAttempted": "not attempted after an earlier file failed",
     "importExport.upload.castAssignmentsLabel": "Cast assignments",
     "importExport.upload.importFinalizationLabel": "Import finalization",
     "importExport.upload.cellsProgress": "{count} / {total} cells",
     "importExport.upload.dragDropHint": "Drag & drop files here, or",
-    "importExport.upload.chooseFiles": "Choose Files",
-    "importExport.upload.chooseFolder": "Choose Folder",
+    "importExport.upload.chooseFiles": "Choose files",
+    "importExport.upload.chooseFolder": "Choose folder",
     "importExport.upload.categoryScripture": "Scripture",
     "importExport.upload.categoryTranslation": "Translation",
     "importExport.upload.formatsTranslation": "XLIFF/XLF, TMX, CSV/TSV",
@@ -420,6 +599,12 @@ export const importExport = defineNamespace({
     "importExport.upload.zipOrFolder": ".zip or folder",
     "importExport.upload.categoryOtherFormats": "Other formats",
     "importExport.upload.otherFormatsHint": "AI-assisted when configured, always reviewed before import",
+    // AQU-2682: the Upload files panel for a Project Lead the server will not
+    // take source audio from (his access does not cover every language), and
+    // the moment before the server has answered.
+    "importExport.upload.mediaNeedsEveryLanguage":
+      "Importing audio or video adds the recording every language shares, so it needs access to every language in this project. A maintainer can import it.",
+    "importExport.upload.mediaAccessChecking": "Checking whether you can import audio or video. Try again in a moment.",
 
     // — Main ImportDialog shell (title bar + top-level error frames) —
     "importExport.dialog.titleDirection": "Set translation direction",
@@ -431,8 +616,8 @@ export const importExport = defineNamespace({
     "importExport.dialog.titleHelloao": "Bible API (helloao.org)",
     "importExport.dialog.titleTn": "Translation Notes (TSV)",
     "importExport.dialog.titleSpreadsheet": "Spreadsheet (CSV / XLSX)",
-    "importExport.dialog.titlePaired": "Paired Translation Import",
-    "importExport.dialog.titleFileTarget": "Import target translations",
+    "importExport.dialog.titleJsonKeys": "JSON keys",
+    "importExport.dialog.titlePaired": "Paired translation import",
     "importExport.dialog.finishSaveFailed": "Couldn't finish saving your import — please try again. ({message})",
     "importExport.dialog.saveFailed": "Couldn't save your import — please try again. ({message})",
     "importExport.dialog.pairedNeedsSourceCells":
@@ -473,6 +658,13 @@ export const importExport = defineNamespace({
       "preserved; mixed per-run formatting inside a translated paragraph keeps the first run's " +
       "styling. Requires the original file to have been imported after round-trip export support " +
       "was added — re-import older files to enable.",
+    // AQU-525: JSON round-trip — only the keys the user picked at import are
+    // rewritten; the rest of the document is preserved.
+    "importExport.format.json.label": "JSON",
+    "importExport.format.json.description":
+      "Translations written back into the original JSON document at the keys you chose when " +
+      "importing. Every other key, value and nesting level is preserved. Requires the original " +
+      "file data on the server (re-import to enable for older files).",
     "importExport.format.sdbhXml.label": "SDBH XML (MARBLE)",
     "importExport.format.sdbhXml.description":
       "Localized lexicon reinjected into the original MARBLE XML edition — pick the original " +
@@ -483,8 +675,17 @@ export const importExport = defineNamespace({
       "(media lines use their transcription).",
     "importExport.format.md.label": "Markdown",
     "importExport.format.md.description":
-      "Round-trip markdown: headings, ordered/unordered lists and quotes reconstructed; untranslated " +
-      "blocks keep source (media lines use their transcription).",
+      "Round-trip Markdown: headings, ordered/unordered lists and quotes reconstructed; untranslated blocks keep source (media lines use their transcription).",
+    "importExport.format.html.label": "Web page",
+    // AQU-2224: AQU-2184 taught the page the book's layout, so the description no
+    // longer says it is dropped. Wording approved by Ryder on the ticket
+    // (2026-11-03). The format is offered for a Bible book only (ExportDialog's
+    // `offersHtmlPage`), so there is no sentence for non-scripture files.
+    "importExport.format.html.description":
+      "A readable page of the book in one self-contained file: chapter index, numbered verses and " +
+      "section headings, with paragraphs and poetry lines as the book lays them out and each " +
+      "chapter's footnotes listed at its end. For reviewers and printing. Untranslated lines show " +
+      "their source text, marked. Not for re-import.",
     "importExport.format.tsv.label": "Bilingual TSV",
     "importExport.format.tsv.description": "id/source/target tab-separated, one row per segment.",
     "importExport.format.csv.label": "Bilingual CSV",
@@ -526,6 +727,29 @@ export const importExport = defineNamespace({
     "importExport.format.audioChapter.description":
       "One continuous WAV per chapter, with the verse recordings joined end to end in verse " +
       "order. For community check — play the chapter straight through outside the editor.",
+    "importExport.format.audioEpisode.label": "Full episode audio",
+    "importExport.dialog.audioEpisodeModeLabel": "Full episode",
+    "importExport.dialog.audioEpisodeModeHint":
+      "One mono file, as long as the episode, with every character's lines at their own place on " +
+      "the timeline and silence in between. Starts at 0:00, so it lines up with the film.",
+    "importExport.status.preparingEpisodeExport": "Preparing the full-episode file…",
+    "importExport.status.buildingEpisodeFile": "Building the episode file…",
+    "importExport.status.exportedEpisodeAudio": "Exported the full episode as one audio file.",
+    "importExport.dialog.episodeEstimate": plural({
+      one: "One file, about {count} minute long ({size}). {time}",
+      other: "One file, about {count} minutes long ({size}). {time}",
+    }),
+    "importExport.dialog.episodeEstimateTime": plural({
+      one: "Preparing it usually takes about {count} minute.",
+      other: "Preparing it usually takes about {count} minutes.",
+    }),
+    "importExport.dialog.episodeConfirmTitle": "Export the full episode?",
+    "importExport.dialog.episodeConfirmCloseNote":
+      "You can close this window and keep working while it is prepared. A notice in the corner " +
+      "shows progress, lets you cancel, and tells you when the download starts.",
+    "importExport.dialog.episodeConfirmStart": "Start export",
+    "importExport.status.exportKeepsRunning": "You can close this window. The export keeps going.",
+    "importExport.status.exportCancelled": "Export canceled. Nothing was downloaded.",
     "importExport.dialog.audioChapterModeLabel": "By chapter",
     "importExport.dialog.audioChapterModeHint":
       "One file per chapter, verses joined end to end in order. For community check — play the " +
@@ -533,6 +757,21 @@ export const importExport = defineNamespace({
     "importExport.dialog.includeChapterHeadings": "Include chapter headings",
     "importExport.dialog.includeChapterHeadingsHint":
       "Adds each heading's recording to its chapter file, in reading order. Off keeps the file to verses only.",
+    // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
+    "importExport.dialog.lineAudioWav": "Convert every recording to WAV (16-bit, 48 kHz, mono)",
+    // Sam, question 93: an audio export's mono loudness.
+    "importExport.dialog.monoLoudness": "Mono loudness",
+    "importExport.dialog.monoLoudnessHeard": "As heard",
+    "importExport.dialog.monoLoudnessMeter": "As a single-channel meter reads it",
+    "importExport.dialog.monoLoudnessInfoLabel": "About mono loudness",
+    "importExport.dialog.monoLoudnessInfo":
+      "A mono file plays on both speakers, so it sounds about 3 dB louder than one channel measures. Pick the meter reading if a delivery checks mono files on a loudness meter. Every export is mono today, and only evened-out takes change.",
+    "importExport.dialog.monoLoudnessHeld": plural({
+      one: "{count} take can’t go all the way up to the meter reading; it’d distort or raise too much hiss.",
+      other: "{count} takes can’t go all the way up to the meter reading; they’d distort or raise too much hiss.",
+    }),
+    "importExport.dialog.lineAudioWavHint":
+      "For broadcast delivery. Off copies each recording as it was saved, which may be compressed or at a lower sample rate.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -542,8 +781,7 @@ export const importExport = defineNamespace({
     }),
     "importExport.format.characterSheets.label": "Character sheets (corrected)",
     "importExport.format.characterSheets.description":
-      "Both character spreadsheets back — subtitle and audio — in her own columns, with every " +
-      "resolved disagreement applied. Lines still in dispute go back exactly as they came.",
+      "Exports both character spreadsheets — subtitle and audio — in their original columns, with every resolved disagreement applied. Lines still in dispute stay unchanged.",
     "importExport.format.projectReport.label": "Project report",
     "importExport.format.projectReport.description":
       "One document for the whole project: open disagreements, what is recorded and what is not, " +
@@ -602,7 +840,7 @@ export const importExport = defineNamespace({
     "importExport.dialog.permissionsLinkText": "Roles & permissions — help.aquilla.app",
     "importExport.dialog.validationDoesNotBlockAriaLabel": "Validation flags do not block export",
     "importExport.dialog.outstandingFlagsNote": plural({
-      one: "This file has {count} outstanding validation flag (terminology, HTML/markup, punctuation, etc.). These {wontBlock} — download now and resolve them anytime.",
+      one: "This file has {count} outstanding validation flag (terminology, HTML/markup, punctuation, etc.). This {wontBlock} — download now and resolve it anytime.",
       other: "This file has {count} outstanding validation flags (terminology, HTML/markup, punctuation, etc.). These {wontBlock} — download now and resolve them anytime.",
     }),
     "importExport.dialog.wontBlockExport": "won't block your export",
@@ -631,9 +869,7 @@ export const importExport = defineNamespace({
     "importExport.dialog.contentModeCurrent": "Current translations",
     "importExport.dialog.contentModeValidatedOnly": "Validated translations only",
     "importExport.dialog.contentModeCurrentHint":
-      "Every cell's current text — validated, unvalidated draft and AI draft alike. " +
-      "Untranslated cells are filled with the source text, so the file will not show " +
-      "which parts are approved.",
+      "Every cell's current text — validated, unvalidated draft and AI draft alike. Untranslated cells are filled with the source text, so the file will not show which parts are validated.",
     "importExport.dialog.contentModeValidatedOnlyHint":
       "Only cells that meet this project's validation threshold. Everything else is left " +
       "out — no unreviewed drafts and no source-language filler.",
@@ -681,6 +917,13 @@ export const importExport = defineNamespace({
     "importExport.dialog.stillToRecordCount": "{count} still to record",
     "importExport.dialog.untimedClipCount": "{count} untimed",
     "importExport.dialog.nothingRecordedYet": "Nothing is recorded yet, so there is nothing to export.",
+    // A Bible book: a recording on every verse, and no verse with a start
+    // time. "Nothing is recorded yet" was false there — the by-character mix
+    // just has nowhere to put a take that sits at no second.
+    "importExport.dialog.nothingTimedToPlace": plural({
+      one: "{count} recording has no start time, so it cannot be placed on a character track. Export by line or as chapter audio to include it.",
+      other: "{count} recordings have no start time, so they cannot be placed on character tracks. Export by line or as chapter audio to include them.",
+    }),
     "importExport.dialog.nothingOnMainTrack": plural({
       one: "Nothing is recorded on the main Target audio track — {count} take is on an added track. Export by line to include it.",
       other: "Nothing is recorded on the main Target audio track — {count} takes are on added tracks. Export by line to include them.",
@@ -689,6 +932,19 @@ export const importExport = defineNamespace({
       one: "{count} character with nothing recorded yet",
       other: "{count} characters with nothing recorded yet",
     }),
+    // AQU-965: what the audio card says before the export runs about lines
+    // whose shipping take nobody has validated.
+    "importExport.dialog.audioUnvalidatedNote": plural({
+      one: "{count} line will export a recording nobody has validated.",
+      other: "{count} lines will export recordings nobody has validated.",
+    }),
+    "importExport.dialog.audioUnvalidatedOmittedNote": plural({
+      one: "{count} line has no validated recording and will be left silent.",
+      other: "{count} lines have no validated recording and will be left silent.",
+    }),
+    "importExport.dialog.audioUnvalidatedLinesAria": "Lines with an unvalidated recording",
+    "importExport.dialog.audioUnvalidatedShowLine": "Show line {line}",
+    "importExport.dialog.audioUnvalidatedMore": "+{count} more",
     "importExport.dialog.untimedRecordingsNote": plural({
       one: "{count} recording has no timing and cannot be placed.",
       other: "{count} recordings have no timing and cannot be placed.",
@@ -717,7 +973,67 @@ export const importExport = defineNamespace({
       "suitable for re-import.",
     "importExport.dialog.prefixWithRef": "Prefix each line with canonical ref (e.g. {example})",
     "importExport.dialog.downloadOriginalUnchanged": "Download original unchanged",
-    "importExport.dialog.repairByReimporting": "Repair by re-importing",
+    "importExport.dialog.repairByReimporting": "Repair a copy",
+    "importExport.dialog.repairingIdmlCopy": "Repairing a copy of {fileName}…",
+    "importExport.dialog.repairIdmlCopyDone": "Created {fileName}. The original file was left unchanged.",
+    "importExport.dialog.repairIdmlCopyDoneUnmatched": plural({
+      one: "Created {fileName}. {count} translation could not be paired and stayed on the original file.",
+      other: "Created {fileName}. {count} translations could not be paired and stayed on the original file.",
+    }),
+    "importExport.dialog.repairIdmlCopyNeedsOriginal": "This file has no original IDML package to repair from.",
+    // An InDesign export that stopped on translations typed as plain text (a
+    // linked file translated before it carried the IDML contract). The progress
+    // line while the placement runs is importExport.upload.aligningIdmlStyles.
+    "importExport.dialog.idmlTranslationsNotPlaced": plural({
+      one:
+        "{count} translation in this file is not in the InDesign style runs yet, so the " +
+        "translated file cannot be built. Placing it saves it as a draft: if it was validated, " +
+        "it will need validating again.",
+      other:
+        "{count} translations in this file are not in the InDesign style runs yet, so the " +
+        "translated file cannot be built. Placing them saves each one as a draft: validated " +
+        "lines will need validating again.",
+    }),
+    "importExport.dialog.idmlTranslationsNotPlacedKeep": plural({
+      one:
+        "{count} translation in this file is not in the InDesign style runs yet, so the " +
+        "translated file cannot be built. Placing it moves the same words into the runs: " +
+        "a validated line stays validated.",
+      other:
+        "{count} translations in this file are not in the InDesign style runs yet, so the " +
+        "translated file cannot be built. Placing them moves the same words into the runs: " +
+        "validated lines stay validated.",
+    }),
+    "importExport.dialog.placeIdmlTranslations": "Place translations",
+    "importExport.dialog.placingIdmlTranslations": "Checking the translations in {fileName}…",
+    "importExport.dialog.placedIdmlTranslations": plural({
+      one:
+        "{count} translation in {fileName} was placed into the style runs and is a draft to " +
+        "check again. Download the file again.",
+      other:
+        "{count} translations in {fileName} were placed into the style runs and are drafts to " +
+        "check again. Download the file again.",
+    }),
+    "importExport.dialog.placedIdmlTranslationsKept": plural({
+      one:
+        "{count} translation in {fileName} was placed into the style runs. Its validation is " +
+        "unchanged. Download the file again.",
+      other:
+        "{count} translations in {fileName} were placed into the style runs. Their validation " +
+        "is unchanged. Download the file again.",
+    }),
+    "importExport.dialog.placedIdmlTranslationsMixed":
+      "The translations in {fileName} were placed into the style runs: {kept} stay validated, " +
+      "and {drafts} were saved as drafts to check. Download the file again.",
+    "importExport.dialog.placedIdmlTranslationsManual": plural({
+      one:
+        "{count} translation in {fileName} could not be placed automatically and is marked " +
+        "for Align styles. Align it, then download again.",
+      other:
+        "{count} translations in {fileName} could not be placed automatically and are marked " +
+        "for Align styles. Align them, then download again.",
+    }),
+    "importExport.dialog.placeIdmlTranslationsFailed": "Could not place the translations in {fileName}: {message}",
     "importExport.dialog.lossyVerseCount": plural({
       one: "{count} verse contained footnotes, poetry, or character markers in the source USFM — its structure is replaced by plain translated text.",
       other: "{count} verses contained footnotes, poetry, or character markers in the source USFM — their structure is replaced by plain translated text.",
@@ -727,6 +1043,12 @@ export const importExport = defineNamespace({
       other: "{count} segments lost inline formatting in this export",
     }),
     "importExport.dialog.andMore": "…and {count} more",
+    // AQU-2539: a Word export lists the paragraphs where words with their own
+    // look (bold, italic, a highlight…) were changed by the translation.
+    "importExport.dialog.lookLostHeader": plural({
+      one: "In {count} paragraph, some words lost their bold, italic or other look because the translation changed them.",
+      other: "In {count} paragraphs, some words lost their bold, italic or other look because the translation changed them.",
+    }),
     "importExport.dialog.exportAgain": "Export again",
 
     // — Export dialog: handleExport status messages —
@@ -738,13 +1060,24 @@ export const importExport = defineNamespace({
     "importExport.status.fetchingOriginalDocument": "Fetching original document…",
     "importExport.status.fetchingOriginalPresentation": "Fetching original presentation…",
     "importExport.status.injectingTranslations": "Injecting translations…",
-    "importExport.status.downloadedNoTranslations": "Downloaded {fileName} (no translations to inject — download original structure)",
+    "importExport.status.downloadedNoTranslations": "Downloaded {fileName} (no translations to inject — downloaded original structure)",
     "importExport.status.downloadedParagraphsTranslated": plural({
       one: "Downloaded {fileName} ({count} paragraph translated)",
       other: "Downloaded {fileName} ({count} paragraphs translated)",
     }),
+    // AQU-525: JSON round-trip counts values, not paragraphs.
+    "importExport.status.downloadedJsonValuesTranslated": plural({
+      one: "Downloaded {fileName} ({count} value translated)",
+      other: "Downloaded {fileName} ({count} values translated)",
+    }),
     "importExport.status.validatingProtectedTranslations": "Validating protected translations…",
-    "importExport.status.downloadedIdmlUnchanged": "Downloaded {fileName} (no translations — original bytes returned unchanged)",
+    "importExport.status.downloadedIdmlUnchanged": "Downloaded {fileName} (no translations — original file returned unchanged)",
+    // A file whose source a link replaced keeps the lines only it had; their
+    // paragraphs are not in the linked package, so the export leaves them out.
+    "importExport.status.idmlLinesLeftOut": plural({
+      one: "{count} translated line is not part of this IDML package and was left out: {labels}",
+      other: "{count} translated lines are not part of this IDML package and were left out: {labels}",
+    }),
     "importExport.status.decodingAudio": "Decoding audio…",
     "importExport.status.decodingCount": "Decoding {done}/{total}…",
     "importExport.status.exportedAudioByCharacter": "Exported audio by character",
@@ -766,6 +1099,16 @@ export const importExport = defineNamespace({
       other: "Downloaded {fileName} ({count} rows)",
     }),
     "importExport.status.buildingZip": "Building zip for {count} files…",
+    // AQU-2183: the whole-project HTML zip reports two independent counts, so
+    // the skipped half is its own phrase, appended only when something was.
+    "importExport.status.exportedHtmlBooks": plural({
+      one: "Exported {count} book as HTML",
+      other: "Exported {count} books as HTML",
+    }),
+    "importExport.status.skippedNonBookFiles": plural({
+      one: ", skipped {count} file that isn't a USFM book",
+      other: ", skipped {count} files that aren't USFM books",
+    }),
     "importExport.status.downloadedFilesCount": plural({ one: "Downloaded {count} file", other: "Downloaded {count} files" }),
     "importExport.status.downloadedFile": "Downloaded {fileName}",
     "importExport.status.exportFailed": "Export failed.",
@@ -779,13 +1122,13 @@ export const importExport = defineNamespace({
     "importExport.errors.ebibleEmptyCorpus":
       "\"{title}\" is not available for download. The eBible corpus file exists but contains no " +
       "text — this translation may be restricted due to copyright.",
-    "importExport.errors.noImportableContent": "{fileName} did not contain any content the {fileType} adapter could import.",
-    "importExport.errors.sandboxFallbackFailed": "{primary}. Sandbox fallback also failed: {fallback}",
+    "importExport.errors.noImportableContent": "{fileName} did not contain any content the {fileType} importer could read.",
+    "importExport.errors.sandboxFallbackFailed": "{primary}. AI-assisted import also failed: {fallback}",
     "importExport.errors.importCouldNotPublish": "Import could not publish any files: {reason}",
     "importExport.errors.emptyFile": "{fileName} is empty.",
     "importExport.errors.unsupportedFileTypeSignIn": "Unsupported file type: {fileName}. Sign in to use AI-assisted format detection.",
     "importExport.errors.obsListFailed": "Failed to list Open Bible Stories content.",
-    "importExport.errors.importCancelled": "Import cancelled",
+    "importExport.errors.importCancelled": "Import canceled",
     "importExport.errors.obsDownloadIncomplete": "Open Bible Stories download was incomplete: {files}. Nothing was imported.",
     "importExport.errors.obsNoFilesDownloaded": "No OBS story files could be downloaded",
     "importExport.errors.obsNoFrames": "Open Bible Stories downloaded but produced no frames — check the source.",
@@ -801,15 +1144,18 @@ export const importExport = defineNamespace({
         "TN file parsed but no valid note rows were found — check that the first three columns are " +
         "book, chapter, and verse. ({count} rows skipped due to missing canonical reference)",
     }),
+    "importExport.errors.tnFileNameHoldsBooks":
+      "The file name holds more than one book ({books}), so the notes can't be filed under one. " +
+      "Rename the file so it names one book, such as {example}.",
+    "importExport.errors.tnFileNameNoBook":
+      "The file name doesn't give the book the way unfoldingWord names its files. Rename the file to name one book, such as tn_GEN.tsv.",
     "importExport.errors.biblicaExpectsIdml": "Biblica study notes import expects an InDesign .idml package.",
     "importExport.errors.biblicaNoStudyNotes":
-      "{fileName} parsed successfully but contained no study notes. Biblica notes live in `intro:*` " +
-      "paragraph styles — check that this is the notes document.",
+      "{fileName} parsed successfully but contained no study notes. Biblica notes live in \"intro:*\" paragraph styles — check that this is the notes document.",
     "importExport.errors.invalidIdmlPackage": "{fileName} is not a valid IDML package. IDML files are ZIP archives and start with \"PK\".",
-    "importExport.errors.mediaFileTooLarge": "{fileName} exceeds the 95 MB media import limit.",
+    "importExport.errors.mediaFileTooLarge": "{fileName} is larger than {limit}, so it can't be imported. Save a smaller copy and import that.",
     "importExport.errors.couldNotDecodeAudio":
-      "Couldn't decode {fileName} — the file may be corrupt or in an unsupported codec. Try " +
-      "re-exporting it as mp3 or wav.",
+      "Couldn't decode {fileName} — the file may be corrupt or in an unsupported codec. Try re-exporting it as MP3 or WAV.",
     "importExport.errors.notAParatextProject":
       "That doesn't look like a Paratext project — no Settings.xml (or .ssf) with USFM books was found.",
 
@@ -819,6 +1165,43 @@ export const importExport = defineNamespace({
     "importExport.notices.basicParserFallback":
       "Aquilla could not verify this structured layout with AI, so it used the basic parser. Check " +
       "the preview carefully before importing.",
+    "importExport.notices.subtitleShortFormTimestamps": plural({
+      one:
+        "{count} cue time left out the hours (01:03.209) and was read as minutes and seconds. " +
+        "Check that cue's wording in the preview.",
+      other:
+        "{count} cue times left out the hours (01:03.209) and were read as minutes and seconds. " +
+        "Check those cues' wording in the preview.",
+    }),
+    "importExport.notices.subtitleCuesUnreadable": plural({
+      one: "{count} cue time could not be read, so its wording is not in this import.",
+      other: "{count} cue times could not be read, so their wording is not in this import.",
+    }),
+
+    // — Frames written as hundredths (AQU-2197): src/components/import/
+    //   FramesAsHundredthsNotice.tsx, in the import preview. A subtitle file
+    //   whose every cue time is a video frame number written as hundredths of
+    //   a second, with the choice to fix it or keep it. The frame rate is
+    //   worked out (the linked film's, else the frame numbers'), never asked.
+    "importExport.framesAsHundredths.warning":
+      "This file's times look like video frame numbers written as hundredths of a second, " +
+      "so lines may start up to 0.7 s early.",
+    "importExport.framesAsHundredths.infoLabel": "Why these times look wrong",
+    "importExport.framesAsHundredths.explain":
+      "Film and video tools write times as timecode, where the last part is a frame number: " +
+      "00:01:06:15 is frame 15 of that second. A converter that forgets the frame rate writes " +
+      "that frame as hundredths of a second, 00:01:06.150, instead of the real time, 00:01:06.625 " +
+      "at 24 frames a second. Every time in this file looks like that: always in steps of ten, " +
+      "and never past .{max}0. Fixing reads each one back as the frame it is, at the linked " +
+      "film's frame rate when it fits, and otherwise at the rate the highest frame number points to.",
+    "importExport.framesAsHundredths.fix": "Fix the times",
+    "importExport.framesAsHundredths.fixFilm": "Converted at {rate} frames a second, the film's rate.",
+    "importExport.framesAsHundredths.fixFrames": "Converted at {rate} frames a second, from the frame numbers.",
+    "importExport.framesAsHundredths.fixChosen": "Converted at {rate} frames a second, the rate you picked.",
+    "importExport.framesAsHundredths.fixPending": "Checking the film's frame rate…",
+    "importExport.framesAsHundredths.otherRate": "Use a different frame rate",
+    "importExport.framesAsHundredths.rateLabel": "Frame rate",
+    "importExport.framesAsHundredths.keep": "Keep as is",
 
     // — Manifest normalization warnings: src/lib/import/normalized-manifest.ts —
     //   Per-unit diagnostics attached to NormalizedImportFile.warnings. Not
@@ -835,12 +1218,27 @@ export const importExport = defineNamespace({
 
     // — Thrown-error triage: src/lib/sync/source-upload.ts —
     "importExport.errors.sourceUploadEmpty": "Source upload failed: the original file is empty.",
+    // Import map X-D-film-refusal-text: the server's refusal of a film address.
+    "importExport.errors.filmRefused":
+      "This film couldn't be saved with the file. Only a YouTube video's link, or a film uploaded with this file, can be.",
     "importExport.errors.sourceUploadTooLarge": "Source upload failed: the original file exceeds the {maxSize} limit.",
     "importExport.errors.couldNotGetUploadToken": "Couldn't get an upload token — sign in and try again.",
     "importExport.errors.sourceUploadNetworkFailed": "Source upload failed: {detail}",
+    "importExport.errors.sourceUploadRefused": "Source upload failed: {reason}",
     "importExport.errors.sourceUploadFailed": "Source upload failed",
-    "importExport.errors.artifactBindingNetworkFailed": "Artifact binding failed: {detail}",
-    "importExport.errors.artifactBindingFailed": "Artifact binding failed",
+    "importExport.errors.artifactBindingNetworkFailed": "Couldn't attach original file: {detail}",
+    "importExport.errors.artifactBindingRefused": "Couldn't attach original file: {reason}",
+    "importExport.errors.artifactBindingFailed": "Couldn't attach original file",
+
+    // — Thrown-error triage: src/lib/import.ts target-import apply (AQU-1669) —
+    "importExport.errors.unchainableTargetCells": plural({
+      one:
+        "Import failed: {count} of the {total} selected lines is not ready to receive a translation yet, so nothing was saved. Close and reopen the file so its lines finish loading, then import again.",
+      other:
+        "Import failed: {count} of the {total} selected lines have no event to chain the " +
+        "translation onto, so nothing was saved. Close and reopen the file so its lines " +
+        "finish loading, then import again.",
+    }),
 
     // — Thrown-error triage: src/lib/import/cell-size.ts (AQU-990) —
     "importExport.errors.oversizedCells": plural({
@@ -874,7 +1272,7 @@ export const importExport = defineNamespace({
     }),
     "importExport.dcs.applyResyncConfirmTitle": "Apply re-sync?",
     "importExport.dcs.applyResyncEllipsis": "Apply re-sync…",
-    "importExport.dcs.badgeAriaLabel": "Door43 source link — open Project Settings",
+    "importExport.dcs.badgeAriaLabel": "Door43 source link — open Project settings",
     "importExport.dcs.catalogIntro": "Browse released resources on {link}. Importing pins the project to the " +
       "chosen release; you can pull later changes from the project's settings. " +
       "Bible (USFM) resources import today; more resource types are rolling " +
@@ -904,17 +1302,27 @@ export const importExport = defineNamespace({
       "cells.",
     "importExport.dcs.languageCodeAriaLabel": "Language code",
     "importExport.dcs.languageFilterLabel": "Language",
+    "importExport.dcs.languageNamePlaceholder": "English, Traditional Han…",
     "importExport.dcs.loadingCatalog": "Loading catalog…",
     "importExport.dcs.noResults": "No released resources match these filters.",
     "importExport.dcs.noResultsHint": "Try a broader language, owner, or subject.",
+    "importExport.dcs.notAppliedError": plural({
+      one: "{count} change could not be applied. The rest of the import did land, " +
+        "but this project is still pinned to its previous version — running it " +
+        "again retries just that change.",
+      other: "{count} changes could not be applied. The rest of the import did " +
+        "land, but this project is still pinned to its previous version — running " +
+        "it again retries just those.",
+    }),
     "importExport.dcs.notYetSupportedBadge": "Not yet supported",
     "importExport.dcs.ownerFilterLabel": "Owner",
-    "importExport.dcs.panelDescription": "This project mirrors a Door43 resource. Check for a newer published " +
-      "release and import upstream changes into the source lane.",
+    "importExport.dcs.panelDescription":
+      "This project mirrors a Door43 resource. Check for a newer published release and import " +
+      "upstream changes into the source.",
     "importExport.dcs.pinnedRefBadge": "pinned {ref}",
-    "importExport.dcs.pinTooltip": "Source synced from {repo} ({subject}) @ {ref} · imported {imported}. " +
-      "Source cells are managed by this link — update or detach in Project " +
-      "Settings.",
+    "importExport.dcs.pinTooltip":
+      "Source synced from {repo} ({subject}) @ {ref} · imported {imported}. Source cells are managed " +
+      "by this link — update or detach in Project settings.",
     "importExport.dcs.repairStaleCursorError": "the upstream link changed while confirming (detached or re-imported in " +
       "another tab). Nothing was applied — run the scan again.",
     "importExport.dcs.resyncButton": "Re-sync content",
@@ -922,8 +1330,22 @@ export const importExport = defineNamespace({
     "importExport.dcs.resyncHint": "Scans the source at the pinned version for cells that were imported " +
       "incorrectly. Nothing is changed until you confirm.",
     "importExport.dcs.resyncNoChanges": "Everything already matches the pinned source.",
+    // AQU-1896: a scan that resolved or read none of the project's files checked
+    // NOTHING — it must never render as the reassuring "everything matches".
+    "importExport.dcs.resyncNoFilesResolved": plural({
+      one: "Nothing was checked: this project's {count} source file was not found at the pinned version. It may " +
+        "have been renamed or removed upstream, or the source link needs re-importing.",
+      other: "Nothing was checked: none of this project's {count} source files were found at the pinned version. " +
+        "They may have been renamed or removed upstream, or the source link needs re-importing.",
+    }),
+    "importExport.dcs.resyncNoFilesRead": plural({
+      one: "Nothing was checked: the pinned version lists this project's {count} source file but no longer " +
+        "serves it.",
+      other: "Nothing was checked: the pinned version lists this project's {count} source files but no longer " +
+        "serves any of them.",
+    }),
     "importExport.dcs.resyncRemovalWarning": plural({
-      one: "{count} cell will be removed — translations attached to them will be hidden.",
+      one: "{count} cell will be removed — translations attached to it will be hidden.",
       other: "{count} cells will be removed — translations attached to them will be hidden.",
     }),
     "importExport.dcs.resyncRepaired": plural({
@@ -938,10 +1360,10 @@ export const importExport = defineNamespace({
     "importExport.dcs.stagePreprod": "Pre-release",
     "importExport.dcs.stageProd": "Released (prod)",
     "importExport.dcs.subjectFilterLabel": "Subject",
-    "importExport.dcs.syncTokenError": "Could not mint a sync token for this project.",
+    "importExport.dcs.syncTokenError": "Could not verify permission to sync this project.",
     "importExport.dcs.trackingHead": "tracking HEAD",
     "importExport.dcs.trackingRelease": "tracking release",
-    "importExport.dcs.unsupportedResourceTooltip": "Aquilla can't import this resource type yet (tracked in AQU-615)",
+    "importExport.dcs.unsupportedResourceTooltip": "Aquilla can't import this resource type yet.",
     "importExport.dcs.updateAvailable": plural({
       one: "{oldRef} → {newRef}, {count} file changed",
       other: "{oldRef} → {newRef}, {count} files changed",
@@ -957,10 +1379,10 @@ export const importExport = defineNamespace({
     "importExport.linked.removedUpstreamBadge": "removed upstream",
     "importExport.linked.repinRoleRequired": "Reviewer or above required to accept a change; project lead required to " +
       "accept in bulk.",
-    "importExport.linked.selectForBulkAriaLabel": "Select {cell} for bulk repin",
+    "importExport.linked.selectForBulkAriaLabel": "Select {cell} to accept in bulk",
     "importExport.linked.skippedRetranslatedBadge": "skipped — retranslated since",
     "importExport.linked.syncBatchHeading": "Sync batch — {date}",
-    "importExport.linked.syncTokenError": "could not obtain a sync token",
+    "importExport.linked.syncTokenError": "could not verify permission to sync this project",
     "importExport.linked.tombstonedLine": "This line was removed upstream.",
     "importExport.linked.tombstonedTranslationKept": "Its translation is kept: {translation}",
 
@@ -982,7 +1404,8 @@ export const importExport = defineNamespace({
     "importExport.columnMapping.startColumnLabel": "Start timestamp",
     "importExport.columnMapping.targetColumnLabel": "Target translation",
     "importExport.columnMapping.targetModeHint": "Pick the column with the translations. Map a ref column to match by " +
-      "reference; leave it unmapped to match rows to cells in order.",
+      "reference, start and end timestamps to match by timing, or the source text column to pair rows with lines " +
+      "by their source. With none of these, rows match lines in order.",
     "importExport.columnMapping.typeColumnLabel": "Content type",
     "importExport.errors.failedToParseFile": "Failed to parse file",
     "importExport.fileTarget.acceptedFormats": "USFM, CSV, TSV, XLSX, VTT, SRT, or SBV",
@@ -992,10 +1415,34 @@ export const importExport = defineNamespace({
       "subtitle file. Source text is never changed. You'll review every match " +
       "before anything is saved.",
     "importExport.fileTarget.dropZoneHint": "Drop a file here, or",
+    "importExport.fileTarget.laneLabel": "Fill which language lane",
+    "importExport.fileTarget.laneHint":
+      "The translations go into this language lane. Choosing another one opens it in the editor.",
+    "importExport.fileTarget.laneLoading":
+      "Opening this language lane… you can choose a file in a moment.",
     "importExport.fileTarget.noCuesInSubtitle": "No subtitle cues found in this file.",
     "importExport.fileTarget.noCuesInVtt": "No cues found in this VTT file.",
     "importExport.fileTarget.noVersesInUsfm": "No verses found in this USFM file.",
     "importExport.fileTarget.title": "Import target translations into \"{fileName}\"",
+    // AQU-1673 — "Import as proposals": the same mapping/review flow, but the
+    // values land as staged proposals behind the approval gate.
+    "importExport.proposals.explainer": "These translations will be staged as proposals for review — " +
+      "nothing is written to the file until someone approves them.",
+    "importExport.proposals.directExplainer": "These translations are written straight into the file as " +
+      "committed text.",
+    "importExport.proposals.notStaged": "The proposals could not be staged for review (status: {status}). Nothing was written.",
+    "importExport.proposals.tooMany": "This would propose {count} cells, more than the {max} a single review can " +
+      "show. Narrow the selection (or import in smaller files) so the reviewer can see every proposal.",
+    "importExport.proposals.nothingToStage": "Every selected row already matches the current translation, so " +
+      "there is nothing to propose.",
+    "importExport.proposals.staged": plural({
+      one: "{count} proposal staged for review.",
+      other: "{count} proposals staged for review.",
+    }),
+    "importExport.proposals.skippedUnchanged": plural({
+      one: "{count} row skipped — already matches the current translation.",
+      other: "{count} rows skipped — already match the current translation.",
+    }),
     "importExport.fileTarget.unsupportedFileType": "Unsupported file type. Use USFM (.usfm/.sfm), a spreadsheet " +
       "(.csv/.tsv/.xlsx), or a subtitle file (.vtt/.srt/.sbv).",
     "importExport.paired.applyingTargets": "Applying target translations to cells.",
@@ -1006,6 +1453,39 @@ export const importExport = defineNamespace({
     "importExport.preview.commitFailed": "Import failed: {error}",
     "importExport.preview.confidencePercent": "{percent}% confidence",
     "importExport.preview.confirmImport": "Confirm import",
+    "importExport.reimport.title": "Re-import {name}",
+    "importExport.reimport.oneFile": "Choose one file to re-import.",
+    "importExport.reimport.oneDocument": "Re-import takes one document, not a project or a set of books.",
+    "importExport.reimport.mediaCannotReplace": "{fileName} is a recording or film, so it can't replace what's in {name}. You can bring it in as a new file instead.",
+    "importExport.reimport.importMediaAsNew": "Import as a new file",
+    "importExport.reimport.update": "Update this file",
+    "importExport.reimport.updatedCopy": "Make updated copy",
+    "importExport.reimport.blankCopy": "Make a blank copy",
+    "importExport.reimport.nameUpdated": "updated",
+    "importExport.reimport.nameBlank": "blank",
+    "importExport.reimport.hint": "Translations already in the file are kept. A changed source line is marked for review until it is validated.",
+    "importExport.reimport.added": plural({
+      one: "{count} cell added",
+      other: "{count} cells added",
+    }),
+    "importExport.reimport.updated": plural({
+      one: "{count} cell updated",
+      other: "{count} cells updated",
+    }),
+    "importExport.reimport.missing": plural({
+      one: "{count} cell no longer in the file",
+      other: "{count} cells no longer in the file",
+    }),
+    "importExport.reimport.updateHidesMissing": plural({
+      one: "Update this file hides the {count} cell that is no longer in the file, along with its translation.",
+      other: "Update this file hides the {count} cells that are no longer in the file, along with their translations.",
+    }),
+    "importExport.reimport.analysis": "Analysis",
+    "importExport.reimport.noChanges": "Nothing in this file has changed.",
+    "importExport.reimport.more": plural({
+      one: "{count} more",
+      other: "{count} more",
+    }),
     "importExport.preview.epubChaptersTitle": "Chapters in this book",
     "importExport.preview.epubRoleChapter": "Chapter",
     "importExport.preview.epubRoleNavigation": "Table of contents",
@@ -1014,12 +1494,42 @@ export const importExport = defineNamespace({
     "importExport.preview.epubRoleEmpty": "No text",
     "importExport.preview.includeEpubMember": "Include {title}",
     "importExport.preview.headerSummary": "Preview — {cells} across {files}",
-    "importExport.preview.instructions": "Review what will be imported, then click Confirm to upload.",
+    "importExport.preview.instructions": "Review what will be imported, then click Confirm import to upload.",
     "importExport.preview.needsCarefulReview": "Needs careful review",
     "importExport.preview.recipeNote": "Recipe: {name}. The original is preserved; translated round-trip is not " +
       "yet verified.",
     "importExport.preview.reviewBeforeImporting": "Review before importing",
     "importExport.preview.structuralContentAriaLabel": "Structural content",
+    "importExport.review.stageProposalCount": plural({
+      one: "Propose {count} cell",
+      other: "Propose {count} cells",
+    }),
+    // ── USFM structure findings (AQU-1731) ──────────────────────────────
+    // Paratext parity for its "Chapter/Verse Numbers" and "Markers" checks.
+    // `{detail}` is raw file content — a marker token (`\\f`) or a number —
+    // interpolated as data and never translated. The ref the problem came from
+    // is rendered beside the message as monospace chrome, not inside it, so
+    // these sentences stay ref-free and reusable.
+    "importExport.usfmStructure.heading": "Structure problems found in this file",
+    "importExport.usfmStructure.more": plural({
+      one: "… {count} more problem",
+      other: "… {count} more problems",
+    }),
+    "importExport.usfmStructure.chapterDuplicate": "This chapter number appears more than once",
+    "importExport.usfmStructure.chapterMissing": "No chapter with this number in the file",
+    "importExport.usfmStructure.chapterOutOfOrder": "Chapter out of order ({detail})",
+    "importExport.usfmStructure.chapterInvalid": "Chapter marker has no usable number ({detail})",
+    "importExport.usfmStructure.verseDuplicate": "This verse number appears more than once ({detail})",
+    "importExport.usfmStructure.verseMissing": "No verse with this number in the chapter",
+    "importExport.usfmStructure.verseOutOfOrder": "Verse out of order ({detail})",
+    "importExport.usfmStructure.verseInvalid": "Verse marker has no usable number ({detail})",
+    "importExport.usfmStructure.verseOutsideChapter": "Verse marker before the first chapter ({detail})",
+    "importExport.usfmStructure.markerUnknown": "Unrecognized marker {detail}",
+    "importExport.usfmStructure.markerUnclosed": "Marker {detail} is never closed",
+    "importExport.usfmStructure.markerUnopened": "End marker {detail} has no opening marker",
+    "importExport.usfmStructure.markerLevelMixed": "Mixed marker levels in one file ({detail})",
+    "importExport.usfmStructure.markerAfterChapter":
+      "Marker {detail} belongs in the file header, before the first chapter",
     "importExport.review.alreadyThereCount": plural({
       one: "{count} already there",
       other: "{count} already there",
@@ -1032,7 +1542,6 @@ export const importExport = defineNamespace({
       one: "{count} conflict",
       other: "{count} conflicts",
     }),
-    "importExport.review.contestedToggleHint": "Compare with the other cue that fits this line",
     "importExport.review.deselectAll": "Deselect all",
     "importExport.review.frameRateAdjusted": plural({
       one: "Frame rate adjusted (lines up {count} more)",
@@ -1042,21 +1551,57 @@ export const importExport = defineNamespace({
       one: "Import {count} cell",
       other: "Import {count} cells",
     }),
-    "importExport.review.looseFitWarning": "Many cues only partly overlap their lines. Check the pairings.",
-    "importExport.review.matchedCount": "{count} matched",
+    "importExport.review.looseFitWarning": "Many cues cover only part of their lines. Check the pairings.",
+    "importExport.review.elsewhere": "This file is for {incoming}; the open file is {file}.",
+    "importExport.review.elsewhereNoReferences": "This file is for {incoming}; the open file's lines have no verse " +
+      "references.",
+    "importExport.review.matchedCount": plural({
+      one: "{count} matched",
+      other: "{count} matched",
+    }),
+    "importExport.review.toCheckCount": plural({
+      one: "{count} to check",
+      other: "{count} to check",
+    }),
+    "importExport.review.rowNumber": "Row {number}",
+    "importExport.review.cueNumber": "Cue {number}",
     "importExport.review.orderMatchWarning": "Matched in order, not by reference or timing. Check each row's source text.",
+    "importExport.review.orderMatchLinesUntimedCues": "The open file's lines have no timings, so cues were matched in " +
+      "order. Check each cue's source text.",
+    "importExport.review.orderMatchLinesUntimedRows": "The open file's lines have no timings, so rows were matched in " +
+      "order. Check each row's source text.",
+    "importExport.review.orderMatchRowsUntimed": "Some rows have no timing, so every row was matched in order. Check " +
+      "each row's source text.",
+    "importExport.review.countMismatchRows": "Rows in this file: {rows}. Lines in the open file: {lines}. If a row was " +
+      "added or left out, every row after it is on the wrong line.",
+    "importExport.review.countMismatchCues": "Cues in this file: {rows}. Lines in the open file: {lines}. If a cue was " +
+      "added or left out, every cue after it is on the wrong line.",
     "importExport.review.reasonBackwardsTimecode": "Timecode ends before it starts",
     "importExport.review.reasonLostItsLine": "Lost its line to another cue",
     "importExport.review.reasonNoLineInReach": "No line within reach",
+    "importExport.review.reasonNoReference": "No reference",
+    "importExport.review.reasonRefNotInFile": "No line has this reference",
+    "importExport.review.reasonRefRepeated": "This reference appears twice",
+    "importExport.review.reasonBridgeOverSeparateLines": "Covers verses {first}–{last}, which are separate lines here",
+    "importExport.review.reasonPartOfBridgedLine": "Verses {first}–{last} are one line here",
     "importExport.review.replacesExisting": "Replaces: {text}",
     "importExport.review.rowAlreadyThere": "Already there",
     "importExport.review.rivalHeading": "Also fits this line",
     "importExport.review.rivalNotPlaced": "Not placed",
     "importExport.review.rivalOnLine": "Now on: {source}",
     "importExport.review.rowContestedPill": "Contested",
-    "importExport.review.rowSharedTiming": "Same timing as another cue, check which is which",
+    "importExport.review.rowSharedTiming": "Same timing as another cue — check which is which",
     "importExport.review.rowSharedTimingPill": "Same timing",
     "importExport.review.rowTimingDiffers": "Timing differs",
+    "importExport.review.rowSourceDiffersPill": "Source differs",
+    "importExport.review.rowSourceDiffers": "This row's source text doesn't match the line it was paired with",
+    "importExport.review.rowBridgedPill": "Bridged verses",
+    "importExport.review.rowBridged": "The uploaded file joins verses {first}–{last} into one translation, but this file keeps them as separate lines. The whole text goes on verse {first}; the rest of the range gets no text of its own.",
+    "importExport.review.rowIncomingSource": "Source in this row: {text}",
+    "importExport.review.rowWrittenAs": "as written: {ref}",
+    "importExport.review.sourceAligned": "Paired with lines by source text. Rows whose source doesn't match their " +
+      "line are left unticked.",
+    "importExport.review.reasonSourceNotInFile": "No line has this source text",
     "importExport.review.showAll": "All {count}",
     "importExport.review.showFilterAriaLabel": "Which rows to show",
     "importExport.review.showToCheck": "To check {count}",
@@ -1065,8 +1610,6 @@ export const importExport = defineNamespace({
       other: "{count} cues skipped (empty or unreadable)",
     }),
     "importExport.review.swap": "Swap",
-    "importExport.review.swapHint": "Put this cue on this line instead",
-    "importExport.review.swapSameTimingHint": "Swap lines with the other cue that has the same timing",
     "importExport.review.matching": "Matching lines…",
     "importExport.review.offsetEarlier": plural({
       one: "Shift timings {amount} earlier (lines up {count} more)",
@@ -1095,9 +1638,19 @@ export const importExport = defineNamespace({
       other: "{count} source cells not covered",
     }),
     "importExport.review.unmatchedListTitle": "Cues that didn't find a line",
+    "importExport.review.unmatchedRowsListTitle": "Rows that didn't find a line",
+    "importExport.review.unmatchedVersesListTitle": "Verses that didn't find a line",
     "importExport.review.unmatchedRowCount": plural({
       one: "{count} unmatched row",
       other: "{count} unmatched rows",
+    }),
+    "importExport.review.unmatchedCueCount": plural({
+      one: "{count} unmatched cue",
+      other: "{count} unmatched cues",
+    }),
+    "importExport.review.unmatchedVerseCount": plural({
+      one: "{count} unmatched verse",
+      other: "{count} unmatched verses",
     }),
     "importExport.spreadsheet.acceptedFormats": "CSV, TSV, or XLSX",
     "importExport.spreadsheet.description": "Upload a CSV or XLSX file. You will map columns (source, target, ref, " +
@@ -1118,6 +1671,126 @@ export const importExport = defineNamespace({
     }),
     "importExport.spreadsheet.sourceUnavailable": "The selected spreadsheet is no longer available",
     "importExport.spreadsheet.title": "Spreadsheet import",
+    "importExport.declaredLanguage.laneMismatch":
+      "This file says {declared} — you imported into the {lane} language lane.",
+    // AQU-1365: the Import dialog's "What are you importing?" choice and its
+    // translation path.
+    "importExport.intent.groupLabel": "What are you importing?",
+    "importExport.intent.source.title": "New source text",
+    "importExport.intent.source.description": "Adds new files to translate from.",
+    "importExport.intent.translation.title": "A translation",
+    "importExport.intent.translation.description": "Target text for a file that's already in this project.",
+    "importExport.intent.translation.noFiles": "Add a source text first. A translation goes into a file that's already here.",
+    "importExport.translation.destinationLabel": "Which file does it translate?",
+    "importExport.translation.destinationPlaceholder": "Choose a file",
+    "importExport.translation.searchPlaceholder": "Search files",
+    "importExport.translation.noMatches": "No files match.",
+    "importExport.translation.fillsLanguage": "It fills the empty lines of the {language} translation. You check every match before anything is saved.",
+    "importExport.translation.fillsNoLanguage": "It fills the empty lines of the file's translation. You check every match before anything is saved.",
+    "importExport.translation.heldNeedsFile": "Choose the file that {fileName} translates.",
+    // AQU-1365 (PR 3 pass): a held upload names its book and offers that
+    // book's file; it never moves the import by itself.
+    "importExport.translation.heldForBook": "This file is for {book}.",
+    "importExport.translation.heldImportInto": "Import into {fileName}",
+    "importExport.translation.heldSeveralForBook": "This file is for {book}, and more than one file here is for {book}. Choose the one it translates.",
+    "importExport.translation.heldNoFileForBook": "This file is for {book}, but no file here is for {book}. Choose the file it translates.",
+    "importExport.translation.removeHeld": "Remove",
+    "importExport.translation.continue": "Continue",
+    "importExport.translation.oneFileAtATime": "Add one file at a time.",
+    "importExport.translation.titleInto": "Import a translation into {fileName}",
+    "importExport.translation.opening": "Opening {fileName}…",
+    "importExport.translation.openFailed": "Couldn't open {fileName}. Check your connection and try again.",
+    "importExport.translation.tryAgain": "Try again",
+    "importExport.translation.fileGone": "That file is no longer in this project.",
+    "importExport.translation.backToChooser": "Back to choosing a file",
+    "importExport.translation.otherWays": "Other ways to bring in a translation",
+    "importExport.translation.chooseFileFirst": "Choose the file first.",
+    "importExport.translation.fileHasNoLines": "{fileName} has no lines yet, so there is nothing for a translation to fill.",
+    // AQU-1673: "Stage as proposals for review" on the translation screen.
+    "importExport.translation.titleProposalsInto": "Import a translation into {fileName} as proposals",
+    "importExport.translation.proposeForReview": "Stage as proposals for review",
+    "importExport.translation.proposeForReviewHint":
+      "Each match becomes a proposal waiting for approval. Nothing is written to the file until someone approves it.",
+    "importExport.translation.otherWaysWriteDirectly":
+      "These write straight into the file. Untick \"Stage as proposals for review\" to use them.",
+    "importExport.translationCheck.sameBookTitle": "{book} is already in this project",
+    "importExport.translationCheck.languageToo": "It also says it's in {language}, the language you translate into.",
+    "importExport.translationCheck.severalSameBook": "{fileName} is for {book}, and this project already has more than one {book}. If it's a translation, choose which file it translates.",
+    "importExport.translationCheck.multiBookTitle": "Some of its books are already in this project",
+    "importExport.translationCheck.multiBookBody": "{fileName} holds more than one book, and this project already has {books}. A translation goes into one file at a time, so to bring it in as a translation, split it into one file per book first.",
+    "importExport.translationCheck.languageTitle": "This looks like a translation",
+    "importExport.translationCheck.languageBody": "{fileName} says it's in {language}, the language you translate into. A translation goes into a file that's already in this project.",
+    // AQU-1365 review: the check when the upload can't be handed to the
+    // translation review (format, another lane), and a Contributor's empty project.
+    "importExport.translationCheck.sameBookPlain": "{fileName} is for {book}, and {book} is already in this project.",
+    "importExport.translationCheck.severalSameBookPlain": "{fileName} is for {book}, and this project already has more than one {book}.",
+    "importExport.translationCheck.formatSourceOnly": "A translation can only be imported from USFM, a spreadsheet or subtitles, so this file can only come in as source text.",
+    "importExport.translationCheck.otherLane":
+      "It says it's in {language}, which this project translates into in another language lane. To " +
+      "import it as that translation, switch to that language lane in the editor, then start again " +
+      "from Import.",
+    "importExport.translationCheck.otherLaneBody":
+      "{fileName} says it's in {language}, which this project translates into in another language " +
+      "lane. To import it as that translation, switch to that language lane in the editor, then " +
+      "start again from Import.",
+    "importExport.intent.translation.noFilesLead": "A project lead needs to add a source text first. A translation goes into a file that's already here.",
+    // AQU-2304: the same sentence for an org that has reserved source imports
+    // for maintainers. "A project lead needs to…" would tell a project lead to
+    // do the thing their org has just stopped them doing.
+    "importExport.intent.translation.noFilesMaintainer": "A maintainer needs to add a source text first. A translation goes into a file that's already here.",
+    "importExport.intent.translation.laneArchived":
+      "{lane} has been archived and is read-only. Switch to another language lane to import a " +
+      "translation.",
+    "importExport.translationCheck.manyTitle": "Some of these look like translations",
+    "importExport.translationCheck.manyBody": plural({
+      one: "{count} of these files may be a translation of a file already in this project: {files}. To bring in a translation, choose \"A translation\" and add one file at a time.",
+      other: "{count} of these files may be translations of files already in this project: {files}. To bring in a translation, choose \"A translation\" and add one file at a time.",
+    }),
+    // AQU-1365 (PR 3 pass): the check's answers as option cards, each a short
+    // title and one line saying what choosing it does.
+    "importExport.translationCheck.whatIsIt": "What is it?",
+    "importExport.translationCheck.option.translation.title": "A translation of {book}",
+    "importExport.translationCheck.option.translation.description": "Fills {book}'s empty translation lines. You check every match before anything is saved.",
+    "importExport.translationCheck.option.update.title": "A new version of {book}'s source text",
+    "importExport.translationCheck.option.update.description": "Updates {book}'s source lines from this file. Translations, comments and audio are kept.",
+    "importExport.translationCheck.option.separate.title": "A separate source text",
+    "importExport.translationCheck.option.newSource.title": "New source text",
+    "importExport.translationCheck.option.addAsSource.description": "Adds it to the project as new source text. Nothing already here changes.",
+    "importExport.translationCheck.option.chooseFile.title": "A translation",
+    "importExport.translationCheck.option.chooseFile.description": "Choose the file it translates, then check every match before anything is saved.",
+    "importExport.translationCheck.option.leaveOut.title": plural({
+      one: "Leave it out",
+      other: "Leave those out",
+    }),
+    "importExport.translationCheck.option.leaveOut.description": plural({
+      one: "Imports only {count} other file, as new source text.",
+      other: "Imports only {count} other files, as new source text.",
+    }),
+    "importExport.translationCheck.option.importAll.title": "Import them all",
+    "importExport.translationCheck.option.importAll.description": "Adds every file to the project as new source text, those included.",
+    "importExport.review.useOtherFile": "Import into {fileName} instead",
+    // AQU-2426: importing and splitting recordings.
+    "importExport.recordingChoice.title": "Import {name}",
+    "importExport.recordingChoice.titleMany": plural({ one: "Import {count} recording", other: "Import {count} recordings" }),
+    "importExport.recordingChoice.description": "No subtitle file came with this recording. Bring it in whole, or transcribe it to find its lines.",
+    "importExport.recordingChoice.descriptionMany": plural({ one: "None of them came with a subtitle file. Choose once for all {count}.", other: "None of them came with a subtitle file. Choose once for all {count}." }),
+    "importExport.recordingChoice.wholeNote": "Whole, it comes in as one line, and you can split it into lines later from its ⋯ menu.",
+    "importExport.recordingChoice.wholeNoteMany": "Whole, each comes in as one line, and you can split them into lines later from their ⋯ menu.",
+    "importExport.recordingChoice.captionsNotRead": "{name} is over {maxSize}, so it was not checked for captions inside it. If it has any, import them as a subtitle file along with it.",
+    "importExport.recordingChoice.captionsNotReadMany": plural({
+      one: "{count} of these is over {maxSize}, so it was not checked for captions inside it. If it has any, import them as a subtitle file along with it.",
+      other: "{count} of these are over {maxSize}, so they were not checked for captions inside them. If they have any, import them as subtitle files along with them.",
+    }),
+    "importExport.recordingChoice.inAll": "In all",
+    "importExport.recordingChoice.list": "Recordings to import",
+    "importExport.recordingChoice.importWhole": plural({ one: "Import whole recording", other: "Import whole recordings" }),
+    "importExport.recordingChoice.importTranscribe": "Import and transcribe…",
+    "importExport.recordingChoice.whyNot": "Why you can't transcribe here",
+    "importExport.recordingChoice.costTitle": "Import and transcribe {name}",
+    "importExport.recordingChoice.costTitleMany": plural({ one: "Import and transcribe {count} recording", other: "Import and transcribe {count} recordings" }),
+    "importExport.recordingChoice.transcribeAndImport": "Transcribe and import",
+    "importExport.recordingChoice.findsLines": "It finds the lines from the words, at sentence ends and real pauses, and fills in each line's text.",
+    "importExport.recordingChoice.later": "You can import the recording whole now and transcribe it later.",
   },
   context: {
     _context: {
@@ -1125,6 +1798,250 @@ export const importExport = defineNamespace({
         'Importing a source document into a project and exporting a translation back out — the format pickers, per-format hints, upload progress, collision handling and failure messages. Importing is the very first action a translator takes in Aquilla, so these strings are read before any other working surface.',
     },
     keys: {
+      // Import preview notices for subtitle files (AQU-2119) — shown in the
+      // PreviewPanel's "Review before importing" list before anything is
+      // written, so a .vtt whose cue times leave out the hours is reported
+      // instead of quietly losing those cues.
+      "importExport.notices.subtitleShortFormTimestamps": {
+        description:
+          "Preview notice after importing a subtitle file whose cue times used WebVTT's short form (no hours). Aquilla read them as minutes and seconds and kept the cues; the notice exists because those cues used to disappear. Count-governed. '01:03.209' is a literal example of such a time — keep it as written.",
+        placeholders: {
+          count:
+            "Number of cue timestamps that were read as minutes and seconds; also governs the plural form.",
+        },
+      },
+      "importExport.notices.subtitleCuesUnreadable": {
+        description:
+          "Preview notice after importing a subtitle file in which some cue timestamp lines still could not be read, so those cues' words are not being imported. A loss the person needs to see before committing the import. Count-governed.",
+        placeholders: {
+          count:
+            "Number of cue timestamp lines that produced no cue; also governs the plural form.",
+        },
+      },
+
+      // Frames written as hundredths (AQU-2197) — the import preview's warning
+      // for a subtitle file converted from video timecode without its frame
+      // rate, and the choice to fix it or keep it. The rate the fix uses is
+      // worked out and stated, never asked for.
+      "importExport.framesAsHundredths.warning": {
+        description:
+          "Warning at the top of the import preview for a subtitle file whose every cue time looks like a video frame number written as hundredths of a second (00:01:06:15 written as 00:01:06.150). Says the consequence plainly: lines start early, by up to 0.7 seconds.",
+      },
+      "importExport.framesAsHundredths.infoLabel": {
+        description:
+          "Accessible name of the small (i) button beside that warning, which shows the longer explanation.",
+      },
+      "importExport.framesAsHundredths.explain": {
+        description:
+          "The longer explanation behind the (i): what timecode is, how a converter that forgets the frame rate turns a frame number into hundredths of a second, the pattern that gives this file away, and how the fix picks its frame rate (the linked film's when it fits, otherwise the one the highest frame number implies). The times (00:01:06:15, 00:01:06.150, 00:01:06.625) are literal examples; keep them as written.",
+        placeholders: {
+          max: "The highest frame number seen, as one or two digits; shown after a decimal point with a trailing 0 (for 23 the text reads '.230').",
+        },
+      },
+      "importExport.framesAsHundredths.fix": {
+        description:
+          "The first choice, selected to start with: convert the file's times back from frame numbers into real times.",
+      },
+      "importExport.framesAsHundredths.fixFilm": {
+        description:
+          "Line under 'Fix the times' when the rate comes from the video linked to the file, which states its own frame rate.",
+        placeholders: { rate: "A frame rate as written in film work: 23.976, 24, 25, 29.97 or 30." },
+      },
+      "importExport.framesAsHundredths.fixFrames": {
+        description:
+          "Line under 'Fix the times' when there is no linked video (or its rate does not fit), so the rate is the one the file's highest frame number implies: a file that never goes past frame 23 counts 24 frames a second.",
+        placeholders: { rate: "A frame rate as written in film work: 23.976, 24, 25, 29.97 or 30." },
+      },
+      "importExport.framesAsHundredths.fixChosen": {
+        description: "Line under 'Fix the times' once the person has picked a frame rate themselves.",
+        placeholders: { rate: "A frame rate as written in film work: 23.976, 24, 25, 29.97 or 30." },
+      },
+      "importExport.framesAsHundredths.fixPending": {
+        description:
+          "Line under 'Fix the times' for the moment the linked video's frame rate is being read over the network.",
+      },
+      "importExport.framesAsHundredths.otherRate": {
+        description:
+          "Quiet link after that line. Clicking it shows a frame-rate picker, for someone who knows the file's rate is different.",
+      },
+      "importExport.framesAsHundredths.rateLabel": {
+        description: "Accessible name of the frame-rate picker (23.976, 24, 25, 29.97 or 30).",
+      },
+      "importExport.framesAsHundredths.keep": {
+        description: "The second choice: import the file's times unchanged.",
+      },
+
+      // Timeline media import (AQU-1431) — the three dialogs that review segments
+      // against a media file before anything is saved: the shared media import
+      // preview, Attach captions, and Align script. In all of them {number} is a
+      // segment's 1-based position in the list on screen, not a stored id, so it
+      // renumbers as the reviewer removes rows.
+      "importExport.mediaPreview.embedded": {
+        description:
+          "Choice in the text-source picker of the media import preview, naming a subtitle track found inside the uploaded MP4/M4A when that track declares no language of its own.",
+        placeholders: {
+          number: "1-based position of this embedded caption track within the media file.",
+        },
+      },
+      "importExport.mediaPreview.embeddedLanguage": {
+        description:
+          "The same embedded-subtitle-track choice as mediaPreview.embedded, used when the track does declare a language. Keep the language in parentheses after the track name so the two variants line up in the picker.",
+        placeholders: {
+          number: "1-based position of this embedded caption track within the media file.",
+          language:
+            "Language tag the track declares ('en', 'spa') — literal data read from the file, not translated.",
+        },
+      },
+      "importExport.mediaPreview.title": {
+        description:
+          "Default heading of the media import preview dialog, naming the media file whose segments are being reviewed. A calling dialog may replace this heading with its own (Attach captions and Align script both do).",
+        placeholders: {
+          name: "Filename of the media being imported — literal data, not translated.",
+        },
+      },
+      "importExport.mediaPreview.captionCount": {
+        description:
+          "Start of the live summary line above the caption list in the media import preview: how many captions the selected text source holds. Count-governed. The time span the captions cover follows after ' · ' as plain numbers, and when some captions are invalid mediaPreview.needsAttention follows after another ' · '.",
+        placeholders: {
+          count:
+            "Number of captions in the selected text source; also governs the plural form.",
+        },
+      },
+      "importExport.mediaPreview.needsAttention": {
+        description:
+          "Last clause of that same summary line, appended after ' · ' when some captions have missing wording or timings outside the media. Count-governed, and a fragment rather than a sentence — it continues the line mediaPreview.captionCount starts, so the captions are understood.",
+        placeholders: {
+          count:
+            "Number of captions that currently fail validation; also governs the plural form.",
+        },
+      },
+      "importExport.mediaPreview.listLabel": {
+        description:
+          "Accessible name of the list of captions in the media import preview, announced by a screen reader when it enters the list. Not shown on screen.",
+      },
+      "importExport.mediaPreview.noWording": {
+        description:
+          "Shown in place of the wording on a caption line that has no text, in muted italics. A short state, not an instruction.",
+        maxLength: 24,
+      },
+      "importExport.mediaPreview.edit": {
+        description:
+          "Accessible name of the small pencil button on one caption line in the media import preview; it opens that line's wording and times for editing in place. Names the caption because one sits on every line.",
+        placeholders: { number: "1-based position of the caption in the list on screen." },
+      },
+      "importExport.mediaPreview.wording": {
+        description:
+          "Accessible name of the text box holding one caption's wording while that line is open for editing in the media import preview.",
+        placeholders: { number: "1-based position of the caption in the list on screen." },
+      },
+      "importExport.mediaPreview.start": {
+        description:
+          "Accessible name of the field for one caption's start time while that line is open for editing. The field takes a time as the list shows it (1:02.5) or plain seconds.",
+        placeholders: { number: "1-based position of the caption in the list on screen." },
+      },
+      "importExport.mediaPreview.end": {
+        description:
+          "Accessible name of the field for one caption's end time while that line is open for editing, as mediaPreview.start.",
+        placeholders: { number: "1-based position of the caption in the list on screen." },
+      },
+      "importExport.mediaPreview.remove": {
+        description:
+          "Accessible name of the small X button that drops one caption from the import in the media import preview. Names the caption because one sits on every line.",
+        placeholders: { number: "1-based position of the caption in the list on screen." },
+      },
+      "importExport.mediaPreview.confidence": {
+        description:
+          "Badge on a segment produced by automatic alignment, reporting how well its timings matched. The literal '%' sign follows the placeholder in the string; {percent} is the number alone.",
+        placeholders: {
+          percent: "Alignment confidence as a whole number 0–100, without the percent sign.",
+        },
+      },
+      "importExport.captionTrack.title": {
+        description:
+          "Heading of the Attach captions dialog, naming the media file the caption track will be attached to.",
+        placeholders: {
+          name: "Filename of the media the captions attach to — literal data, not translated.",
+        },
+      },
+      "importExport.captionTrack.rowsDescription": {
+        description:
+          "Subtitle of the Attach captions dialog when the file is a linked video " +
+          "with no rows yet: the chosen caption file's timed lines become the " +
+          "file's own rows instead of a timeline track. The review screen that " +
+          "follows lets the person correct wording and timing.",
+      },
+      "importExport.captionTrack.addAsRows": {
+        description:
+          "Confirm button of that dialog in the same case. Replaces " +
+          "importExport.captionTrack.add.",
+        maxLength: 32,
+      },
+      "importExport.captionTrack.rowsExist": {
+        description:
+          "Error in that dialog (and in the Use-as-rows confirmation) when someone " +
+          "else gave the file rows meanwhile, so these captions cannot become its " +
+          "rows. The editor has already loaded those rows behind the dialog.",
+      },
+      "importExport.captionTrack.rowsFailed": {
+        description:
+          "Error in the same dialog when adding the captions as rows failed for any " +
+          "other reason (the connection, or the file changed). Pressing the button " +
+          "again retries without adding anything twice.",
+      },
+      "importExport.captionTrack.overwrite": {
+        description:
+          "Warning above the overwrite-consent checkbox, shown once the chosen destination is an existing caption track, stating how much content replacing it would discard. Count-governed.",
+        placeholders: {
+          count:
+            "Number of segments already in the destination track; also governs the plural form.",
+        },
+      },
+      "importExport.scriptAlignment.title": {
+        description:
+          "Heading of the Align script dialog, naming the media file the pasted or uploaded script is being aligned to.",
+        placeholders: {
+          name: "Filename of the media the script aligns to — literal data, not translated.",
+        },
+      },
+      "importExport.scriptAlignment.overwrite": {
+        description:
+          "Label on the destination field of the Align script dialog, warning how much of the chosen track the aligned segments would replace.",
+        placeholders: {
+          count: "Number of segments already in the destination track.",
+        },
+      },
+      "importExport.scriptAlignment.wording": {
+        description:
+          "Label of the textarea holding one aligned segment's text in the Align script dialog. Short field label, not an instruction.",
+        placeholders: { number: "1-based position of the segment in the list on screen." },
+      },
+      "importExport.scriptAlignment.start": {
+        description:
+          "Label of the number input for one aligned segment's start time in the Align script dialog. The unit is decimal seconds, not a timecode.",
+        placeholders: { number: "1-based position of the segment in the list on screen." },
+      },
+      "importExport.scriptAlignment.end": {
+        description:
+          "Label of the number input for one aligned segment's end time in the Align script dialog. As with scriptAlignment.start, the unit is decimal seconds.",
+        placeholders: { number: "1-based position of the segment in the list on screen." },
+      },
+      "importExport.scriptAlignment.coverage": {
+        description:
+          "Badge on an aligned segment reporting how much of its wording the aligner matched to the audio on its first pass. The literal '%' sign follows the placeholder in the string; {percent} is the number alone.",
+        placeholders: {
+          percent: "Initial word-match score as a whole number 0–100, without the percent sign.",
+        },
+      },
+      "importExport.scriptAlignment.review": {
+        description:
+          "Label of the checkbox a reviewer ticks to confirm a low-confidence aligned segment, which is what releases the dialog's Use button. First person on purpose — the reviewer is attesting, not being instructed.",
+        placeholders: { number: "1-based position of the segment in the list on screen." },
+      },
+      "importExport.scriptAlignment.listen": {
+        description:
+          "Button that plays back just one segment's span of the media from the Align script dialog, so the reviewer can hear what the timings cover.",
+        placeholders: { number: "1-based position of the segment in the list on screen." },
+      },
       "importExport.result.reportImportedCount": {
         description:
           "Plain-text clipboard report: how many items imported successfully, interpolated into reportHeader.",
@@ -1277,6 +2194,83 @@ export const importExport = defineNamespace({
       "importExport.biblica.paragraphsSkipped": {
         description: "Notice on the Biblica panel: how many scripture (non-note) paragraphs were intentionally skipped.",
         placeholders: { count: "Number of scripture paragraphs skipped, already locale-formatted." },
+      },
+      "importExport.bibleSwap.modeGroupAriaLabel": {
+        description:
+          "Accessible name for the Bible Swap replacement-mode radio group on the Export dialog, offering notes-only, Surgical, or Structure replacement.",
+      },
+      "importExport.bibleSwap.languageAriaLabel": {
+        description:
+          "Accessible name for the select that chooses which language's versification mapping the Bible Swap uses.",
+      },
+      "importExport.bibleSwap.analyzingPercent": {
+        description:
+          "Percentage shown beside the spinner in the Bible Swap compatibility card while the chosen Bible file is being scored.",
+        placeholders: { percent: "Analysis progress from 0 to 100, already locale-formatted." },
+      },
+      "importExport.bibleSwap.analyzeFailed": {
+        description:
+          "Error line replacing the Bible Swap compatibility report when the chosen Bible IDML could not be analysed. The reason is an untranslated technical message from the analyser.",
+        placeholders: { reason: "Untranslated technical failure message from the analyser." },
+      },
+      "importExport.bibleSwap.booksMatched": {
+        description:
+          "Bible Swap compatibility report row: how many books of the Biblica file were found in the chosen Bible file.",
+        placeholders: {
+          found: "Number of books found in the Bible file, already locale-formatted.",
+          expected: "Number of books the Biblica file contains, already locale-formatted.",
+        },
+      },
+      "importExport.bibleSwap.chaptersMatched": {
+        description: "Bible Swap compatibility report row: chapter coverage of the chosen Bible file.",
+        placeholders: {
+          found: "Number of chapters found in the Bible file, already locale-formatted.",
+          expected: "Number of chapters the Biblica file contains, already locale-formatted.",
+        },
+      },
+      "importExport.bibleSwap.versesMatched": {
+        description: "Bible Swap compatibility report row: verse coverage of the chosen Bible file.",
+        placeholders: {
+          found: "Number of verses found in the Bible file, already locale-formatted.",
+          expected: "Number of verses the Biblica file contains, already locale-formatted.",
+        },
+      },
+      "importExport.bibleSwap.projectedMatch": {
+        description:
+          "Headline of the Bible Swap compatibility report: the share of verses the chosen Bible file is expected to replace. The literal % sign follows the placeholder in the English string.",
+        placeholders: { percent: "Projected match as a whole number, already locale-formatted." },
+      },
+      "importExport.bibleSwap.planSummary": {
+        description:
+          "Bible Swap compatibility report line describing the versification plan: verses mapped straight across, dropped because the Bible file lacks them, or inserted because the Bible file splits them.",
+        placeholders: {
+          mapped: "Count of verses mapped one-to-one, already locale-formatted.",
+          removed: "Count of verses with no counterpart in the Bible file, already locale-formatted.",
+          inserted: "Count of verses the Bible file adds, already locale-formatted.",
+        },
+      },
+      "importExport.bibleSwap.bookMismatch": {
+        description:
+          "One row of the Bible Swap 'Largest mismatches' list, naming a book and how far its verse count diverges.",
+        placeholders: {
+          book: "Book code as it appears in the IDML (e.g. 'GEN') — not translated.",
+          missing: "Verses the Biblica file has that the Bible file lacks, already locale-formatted.",
+          extra: "Verses the Bible file has that the Biblica file lacks, already locale-formatted.",
+        },
+      },
+      "importExport.bibleSwap.status.done": {
+        description:
+          "Success line after an export that included a Bible Swap, reporting the downloaded file and how much verse text was replaced.",
+        placeholders: {
+          fileName: "Name of the downloaded IDML file — not translated.",
+          count: "Number of verses whose text was replaced, already locale-formatted.",
+          stories: "Number of IDML story files touched, already locale-formatted.",
+        },
+      },
+      "importExport.bibleSwap.status.failed": {
+        description:
+          "Shown when the Bible Swap step failed but the notes-only export still succeeded and downloaded. The reason is an untranslated technical message.",
+        placeholders: { reason: "Untranslated technical failure message from the swap engine." },
       },
       "importExport.dcs.importingResource": {
         description:
@@ -1466,6 +2460,18 @@ export const importExport = defineNamespace({
           count: "Optional pre-rendered '(n/m)' progress suffix, or empty string.",
         },
       },
+      "importExport.upload.mediaNeedsEveryLanguage": {
+        description:
+          "Line on the Upload files panel, and its error when an audio or video file is dropped, for a " +
+          "Project Lead who may not import media: an imported recording is shared by every language, so it " +
+          "needs access to every language of the project, and his does not cover them all. 'Maintainer' is " +
+          "the project role name; match the members screen.",
+      },
+      "importExport.upload.mediaAccessChecking": {
+        description:
+          "Same place, shown briefly (or while offline) while the app asks the server whether this person " +
+          "may import audio or video.",
+      },
       "importExport.upload.readingFile": {
         description: "Parse-phase progress label on the Upload files panel for a file whose format is recognized.",
         placeholders: { fileName: "Name of the file being read — not translated." },
@@ -1478,16 +2484,100 @@ export const importExport = defineNamespace({
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
       },
+      "importExport.upload.aligningIdmlStyles": {
+        description:
+          "Progress label after an IDML file is updated in place, while existing translations are placed into the source's style runs.",
+        placeholders: {
+          fileName: "Name of the IDML file whose styles are being aligned — not translated.",
+          count: "Number of cells placed so far, already locale-formatted.",
+          total: "Number of cells that need placement, already locale-formatted.",
+        },
+      },
+      "importExport.dialog.repairingIdmlCopy": {
+        description: "Progress label in the Export dialog while a repaired copy of the current IDML file is being built.",
+        placeholders: { fileName: "Display name of the file being copied — not translated." },
+      },
+      "importExport.dialog.repairIdmlCopyDone": {
+        description: "Success message after a repaired IDML copy is created. The original file is not modified.",
+        placeholders: { fileName: "Display name of the new repaired copy — not translated." },
+      },
+      "importExport.dialog.repairIdmlCopyDoneUnmatched": {
+        description: "Success message when some translations could not be matched to the re-parsed IDML and remain only on the original file.",
+        placeholders: {
+          fileName: "Display name of the new repaired copy — not translated.",
+          count: "Number of translations that stayed on the original file, already locale-formatted.",
+        },
+      },
+      "importExport.dialog.repairIdmlCopyNeedsOriginal": {
+        description: "Error when the file being repaired has no stored IDML package to re-parse.",
+      },
+      "importExport.dialog.idmlTranslationsNotPlaced": {
+        description:
+          "Error in the Export dialog when an InDesign (IDML) download stops because translations " +
+          "were typed as plain text and are not inside the file's style runs. A 'Place translations' button follows; " +
+          "the second sentence says what pressing it costs (the lines lose their validated state).",
+        placeholders: { count: "Number of translations that are not in the style runs, already locale-formatted." },
+      },
+      "importExport.dialog.idmlTranslationsNotPlacedKeep": {
+        description:
+          "Same error as importExport.dialog.idmlTranslationsNotPlaced, shown to a project lead, " +
+          "for whom pressing 'Place translations' keeps each line's validated state.",
+        placeholders: { count: "Number of translations that are not in the style runs, already locale-formatted." },
+      },
+      "importExport.dialog.placedIdmlTranslationsKept": {
+        description: "Success message after 'Place translations' when every placed line kept its validated state.",
+        placeholders: {
+          fileName: "Display name of the IDML file — not translated.",
+          count: "Number of translations placed, already locale-formatted.",
+        },
+      },
+      "importExport.dialog.placedIdmlTranslationsMixed": {
+        description:
+          "Success message after 'Place translations' when validated lines kept their state and the rest " +
+          "(lines nobody had validated, or whose words the placement had to change) were saved as drafts.",
+        placeholders: {
+          fileName: "Display name of the IDML file — not translated.",
+          kept: "Number of lines that stay validated, already locale-formatted.",
+          drafts: "Number of lines saved as drafts, already locale-formatted.",
+        },
+      },
+      "importExport.dialog.placeIdmlTranslations": {
+        description:
+          "Button beside that error. Moves each translation's words into the InDesign style runs of its paragraph.",
+      },
+      "importExport.dialog.placingIdmlTranslations": {
+        description: "Progress label in the Export dialog when the 'Place translations' pass starts.",
+        placeholders: { fileName: "Display name of the IDML file — not translated." },
+      },
+      "importExport.dialog.placedIdmlTranslations": {
+        description:
+          "Success message after 'Place translations' when the placed lines were saved as drafts (none of them kept a validated state).",
+        placeholders: {
+          fileName: "Display name of the IDML file — not translated.",
+          count: "Number of translations placed, already locale-formatted.",
+        },
+      },
+      "importExport.dialog.placedIdmlTranslationsManual": {
+        description:
+          "Message after 'Place translations' when some lines need the editor's Align styles action before the file can be downloaded.",
+        placeholders: {
+          fileName: "Display name of the IDML file — not translated.",
+          count: "Number of translations left for a manual Align styles pass, already locale-formatted.",
+        },
+      },
+      "importExport.dialog.placeIdmlTranslationsFailed": {
+        description: "Error when the 'Place translations' pass could not run.",
+        placeholders: {
+          fileName: "Display name of the IDML file — not translated.",
+          message: "The technical reason, as reported by the app — not translated.",
+        },
+      },
       "importExport.upload.cellsProgress": {
         description: "Upload progress detail line on the main Upload files panel.",
         placeholders: {
           count: "Number of cells uploaded so far, already locale-formatted.",
           total: "Total cell count, already locale-formatted.",
         },
-      },
-      "importExport.dialog.titleFileTarget": {
-        description:
-          "Title of the dialog that fills in the translated column of the file the reader currently has open, from a document or spreadsheet they upload. A heading naming what the dialog does, not a button. 'Target' here means the translated side of the file, as opposed to the original text being translated from.",
       },
       "importExport.dialog.downloadFile": {
         description: "Label of the primary download button on the Export dialog, naming the exact file it will produce.",
@@ -1620,6 +2710,31 @@ export const importExport = defineNamespace({
           "Clickable summary line on the Export dialog that opens the folded-away list of characters nobody has recorded a single line for yet.",
         placeholders: { count: "Number of characters with no recordings at all." },
       },
+      "importExport.dialog.audioUnvalidatedNote": {
+        description:
+          "Amber warning in the Export dialog's Audio card, shown before the export runs: this many lines would ship a recording that nobody has validated. Does not block the export.",
+        placeholders: { count: "Number of lines whose exported recording is not validated." },
+      },
+      "importExport.dialog.audioUnvalidatedOmittedNote": {
+        description:
+          "The same amber warning in the Export dialog's Audio card when the Content setting is 'Validated only': these lines have no validated recording, so the audio export leaves them silent (and omits their file from the per-line zip).",
+        placeholders: { count: "Number of lines with no validated recording." },
+      },
+      "importExport.dialog.audioUnvalidatedLinesAria": {
+        description:
+          "Accessible name for the row of small line buttons under the Export dialog's unvalidated-recordings warning; each button names one line that would ship a recording nobody has validated.",
+      },
+      "importExport.dialog.audioUnvalidatedShowLine": {
+        description:
+          "Accessible name for one small line button under the Export dialog's unvalidated-recordings warning. Pressing it closes the dialog and takes the user to that line.",
+        placeholders: { line: "How the file names the line: its reference (e.g. 'JHN 6:5') or 'L' and its number (e.g. 'L3'). Not translated." },
+      },
+      "importExport.dialog.audioUnvalidatedMore": {
+        description:
+          "Button after the first eight line buttons under the Export dialog's unvalidated-recordings warning, when there are more lines; pressing it shows the rest in place. Keep it very short.",
+        placeholders: { count: "How many more lines are not shown yet." },
+        maxLength: 16,
+      },
       "importExport.dialog.untimedRecordingsNote": {
         description:
           "Warning under the Export dialog's list of who is recorded: recordings with no timing cannot be positioned in the exported audio and will be left out.",
@@ -1628,6 +2743,11 @@ export const importExport = defineNamespace({
       "importExport.dialog.audioShapeGroupAriaLabel": {
         description:
           "Accessible name for the radio group choosing the shape of an audio export — one track per character, one file per recorded line, or one continuous file per chapter.",
+      },
+      "importExport.dialog.nothingTimedToPlace": {
+        description:
+          "Shown in the Export dialog's by-character audio preview, and as the refusal if the export is run anyway, when the file has recordings but none of its lines has a start time (typically a Bible book, where verses are recorded but not timed). The by-character export lays each recording at its own second on a track, so it cannot place these; 'by line' and 'chapter audio' are the two other audio export shapes in the same dialog, which can.",
+        placeholders: { count: "Number of recordings that have no start time." },
       },
       "importExport.dialog.nothingOnMainTrack": {
         description:
@@ -1680,6 +2800,13 @@ export const importExport = defineNamespace({
         description: "Truncation notice at the end of the fidelity-warnings list.",
         placeholders: { count: "Number of additional warnings not shown." },
       },
+      "importExport.dialog.lookLostHeader": {
+        description:
+          "Heading of a note shown after a Word export. Below it, each paragraph is named by its first words, " +
+          "followed by the words that lost their look. Words that the translation kept unchanged keep their look, " +
+          "so only changed words are listed.",
+        placeholders: { count: "Number of paragraphs listed." },
+      },
       "importExport.status.downloadingCount": {
         description: "Busy-status message while downloading a project-scope USFM zip, file by file.",
         placeholders: { done: "Number of files downloaded so far.", total: "Total number of files to download." },
@@ -1687,6 +2814,14 @@ export const importExport = defineNamespace({
       "importExport.status.exportedFilesCount": {
         description: "Success-status message after a project-scope USFM export, or a single-file-scope USFM export whose count is 1.",
         placeholders: { count: "Number of files exported." },
+      },
+      "importExport.status.exportedHtmlBooks": {
+        description: "Success-status message after a whole-project HTML export, which downloads a zip of one page per Bible book.",
+        placeholders: { count: "Number of Bible books exported." },
+      },
+      "importExport.status.skippedNonBookFiles": {
+        description: "Second half of the whole-project HTML export success message, appended after exportedHtmlBooks when some files were left out. Starts with a comma because it continues that sentence.",
+        placeholders: { count: "Number of files skipped because they are not USFM Bible books." },
       },
       "importExport.status.skippedOlderImports": {
         description: "Second half of the USFM project-export success message, appended after exportedFilesCount when some files were skipped.",
@@ -1707,6 +2842,17 @@ export const importExport = defineNamespace({
       "importExport.status.downloadedIdmlUnchanged": {
         description: "Success-status message after an IDML export with no translations — the original bytes were returned unchanged.",
         placeholders: { fileName: "Name of the downloaded file — not translated." },
+      },
+      "importExport.status.idmlLinesLeftOut": {
+        description:
+          "Second sentence of the success status after an IDML export, shown only when some " +
+          "translated lines belong to paragraphs the InDesign package does not have (a file " +
+          "whose source a link replaced keeps the lines only it had) and so were left out of " +
+          "the download. Ends with the list of those lines' labels.",
+        placeholders: {
+          count: "How many translated lines were left out; governs the plural form.",
+          labels: "Comma-separated cell labels of the lines left out, as the editor shows them — not translated.",
+        },
       },
       "importExport.status.decodingPercent": {
         description:
@@ -1737,6 +2883,25 @@ export const importExport = defineNamespace({
           "Hint under the include-chapter-headings checkbox, saying headings play in reading order " +
           "when the box is on and that an unchecked box exports verses only.",
       },
+      "importExport.dialog.lineAudioWav": {
+        description:
+          "Checkbox on the Audio by line export. On re-encodes every recording as an uncompressed WAV " +
+          "file; off copies each recording in the format it was saved in. '16-bit, 48 kHz, mono' is " +
+          "the technical audio format a broadcast studio asks for — keep the numbers and units as they " +
+          "are. The choice is remembered with the rest of the export dialog.",
+      },
+      "importExport.dialog.monoLoudness": { description: "Label of an option in the Export dialog's audio settings: how loud evened-out mono takes are written. Two choices follow.", maxLength: 32 },
+      "importExport.dialog.monoLoudnessHeard": { description: "Choice for 'Mono loudness' (the default): mono takes at the loudness people hear them at (played on both speakers).", maxLength: 32 },
+      "importExport.dialog.monoLoudnessMeter": { description: "Choice for 'Mono loudness': mono takes written about 3 dB louder, so a loudness meter that counts the one channel once reads the target.", maxLength: 48 },
+      "importExport.dialog.monoLoudnessHeld": { description: "Shown in amber under 'Mono loudness' when the meter reading is picked: how many evened-out takes can't be raised the extra 3 dB (they would distort, or the raise would pass the 12 dB limit that keeps hiss down).", placeholders: { count: "How many takes." } },
+      "importExport.dialog.monoLoudnessInfoLabel": { description: "Screen-reader name of the (i) beside 'Mono loudness'; it opens the explanation." },
+      "importExport.dialog.monoLoudnessInfo": { description: "The explanation the (i) beside 'Mono loudness' opens: why a mono file measures 3 dB under how it sounds, and when to pick the meter reading." },
+      "importExport.dialog.lineAudioWavHint": {
+        description:
+          "Hint under the convert-to-WAV checkbox on the Audio by line export: the WAV files are for " +
+          "broadcast delivery, and leaving the box unchecked keeps each recording as it was saved, " +
+          "which can mean a compressed file or a lower sample rate.",
+      },
       "importExport.dialog.chapterStitchPreview": {
         description:
           "One-line preview under the chapter-audio export option, counting how many verse " +
@@ -1745,6 +2910,22 @@ export const importExport = defineNamespace({
           clips: "Number of verse recordings that will be included.",
           chapters: "Number of chapter files the export will produce.",
         },
+      },
+      "importExport.dialog.episodeEstimate": {
+        description:
+          "Shown under the full-episode audio export option and in its confirm step: what the " +
+          "one exported audio file will be, before the person starts it.",
+        placeholders: {
+          count: "Length of the audio file in whole minutes.",
+          size: "The file's size, already formatted with its unit (for example 300 MB).",
+          time: "A full sentence saying how long the export usually takes.",
+        },
+      },
+      "importExport.dialog.episodeEstimateTime": {
+        description:
+          "A sentence placed after the full-episode export's size estimate, saying how long " +
+          "building the file usually takes.",
+        placeholders: { count: "Estimated preparation time in whole minutes." },
       },
       "importExport.status.exportedAudioChapters": {
         description:
@@ -1823,6 +3004,18 @@ export const importExport = defineNamespace({
         description: "Thrown when a Translation Notes TSV parsed to zero valid rows, and some rows were skipped for a known reason (missing reference).",
         placeholders: { count: "Number of rows skipped for missing a canonical reference." },
       },
+      "importExport.errors.tnFileNameHoldsBooks": {
+        description:
+          "Thrown when a Translation Notes file gives its rows only chapter and verse (as unfoldingWord's files do) and its file name holds more than one book code, so the book can't be read from the name (for example tn_GEN_rev.tsv). Shown instead of the 'no valid note rows' message.",
+        placeholders: {
+          books: "The book codes found in the file name, comma-separated (e.g. 'GEN, REV') — not translated.",
+          example: "A file name naming one book the person could rename to (e.g. 'tn_GEN.tsv') — not translated.",
+        },
+      },
+      "importExport.errors.tnFileNameNoBook": {
+        description:
+          "Thrown when a Translation Notes file gives its rows only chapter and verse (as unfoldingWord's files do) and its file name doesn't give one book where unfoldingWord puts it: right after 'tn' (tn_GEN.tsv) or as 'NN-BOOK' at the start (01-GEN.tsv). The name may hold no book at all, or one in another place (GEN_tn.tsv), so the sentence says how it falls short, not that it has no book. Shown instead of the 'no valid note rows' message. 'tn_GEN.tsv' is an example file name: keep it as it is.",
+      },
       "importExport.errors.biblicaNoStudyNotes": {
         description: "Thrown when a Biblica IDML package parses successfully but contains no study-note paragraphs.",
         placeholders: { fileName: "Name of the file — not translated." },
@@ -1832,8 +3025,14 @@ export const importExport = defineNamespace({
         placeholders: { fileName: "Name of the file — not translated." },
       },
       "importExport.errors.mediaFileTooLarge": {
-        description: "Thrown when an audio/video file exceeds the media import size ceiling.",
-        placeholders: { fileName: "Name of the file — not translated." },
+        description:
+          "Thrown when an audio/video file exceeds the media import size ceiling. The ceiling " +
+          "is interpolated from MAX_AUDIO_OBJECT_BYTES so the number cannot drift out of the " +
+          "copy again when the cap moves (AQU-1975).",
+        placeholders: {
+          fileName: "Name of the file — not translated.",
+          limit: "The media import ceiling, already formatted (e.g. '2 GB') — not translated.",
+        },
       },
       "importExport.errors.couldNotDecodeAudio": {
         description: "Thrown when the browser's Web Audio API fails to decode an uploaded audio/video file.",
@@ -1842,6 +3041,20 @@ export const importExport = defineNamespace({
       "importExport.errors.sourceUploadTooLarge": {
         description: "Thrown when a source artifact upload exceeds the server-side size ceiling.",
         placeholders: { maxSize: "The size limit, already formatted (e.g. '95.0 MB') — not translated." },
+      },
+      "importExport.errors.unchainableTargetCells": {
+        description:
+          "Thrown when a target import is asked to fill lines that have no event to " +
+          "attach a translation to, so none of them can be saved. Aquilla chains every " +
+          "translation onto the line's latest event; a line whose events are not known " +
+          "to the app yet — usually because the chosen language's lines had not finished " +
+          "loading — cannot be chained, and the import is abandoned whole rather than " +
+          "saving part of it. The closing sentence is the remedy: reopen the file so the " +
+          "lines load, then import again.",
+        placeholders: {
+          count: "How many of the selected lines could not be chained.",
+          total: "How many lines the user selected for import in total.",
+        },
       },
       "importExport.errors.oversizedCells": {
         description:
@@ -1895,6 +3108,32 @@ export const importExport = defineNamespace({
         description:
           "Thrown when binding an already-uploaded artifact to another file fails at the network level. {detail} is the raw underlying error, interpolated as data.",
         placeholders: { detail: "Raw network-error message — not translated." },
+      },
+      "importExport.errors.sourceUploadRefused": {
+        description:
+          "Thrown when the server answers the source-upload request with an error " +
+          "status, shown in red in the import dialog. {reason} is a complete sentence " +
+          "that is already in the user's language — the app's own wording for that " +
+          "status, such as \"Your session expired — sign in again.\" or \"You are " +
+          "Contributor here. Project Lead is required.\" — or, for a validation " +
+          "refusal, the server's short raw reason.",
+        placeholders: {
+          reason:
+            "A sentence already translated elsewhere, or raw server text — not " +
+            "translated here.",
+        },
+      },
+      "importExport.errors.artifactBindingRefused": {
+        description:
+          "Thrown when the server answers the request to bind an already-uploaded " +
+          "artifact to another file with an error status. Same shape as " +
+          "importExport.errors.sourceUploadRefused: {reason} is a complete sentence " +
+          "already in the user's language, or a validation refusal's short raw reason.",
+        placeholders: {
+          reason:
+            "A sentence already translated elsewhere, or raw server text — not " +
+            "translated here.",
+        },
       },
       "importExport.manifestWarnings.duplicateCanonicalRef": {
         description:
@@ -2140,10 +3379,9 @@ export const importExport = defineNamespace({
       },
       "importExport.dcs.languageCodeAriaLabel": {
         description:
-          "Accessible name, read aloud by screen readers, for the same box the " +
-          "visible Language label sits above. It is more specific than the visible " +
-          "label because the box takes a short standard language code rather than a " +
-          "language name.",
+          "Accessible name of the editable language-code field under the Door43 " +
+          "language name. The code is derived from the name; the reader corrects " +
+          "it here when that derivation is wrong.",
       },
       "importExport.dcs.languageFilterLabel": {
         description:
@@ -2151,6 +3389,11 @@ export const importExport = defineNamespace({
           "the resources they want to find in the Door43 catalog. A noun naming " +
           "what the box filters on, not an instruction and not the language of the " +
           "interface.",
+      },
+      "importExport.dcs.languageNamePlaceholder": {
+        description:
+          "Placeholder in the Door43 language box. Examples are language names, " +
+          "never codes. The code is derived into the box beneath and can be edited.",
       },
       "importExport.dcs.loadingCatalog": {
         description:
@@ -2169,6 +3412,20 @@ export const importExport = defineNamespace({
           "Second, smaller line of the empty state in the Door43 catalog results " +
           "area, suggesting how to get results. An imperative sentence naming the " +
           "three filters above the list.",
+      },
+      "importExport.dcs.notAppliedError": {
+        description:
+          "Reason text appended after 'Import failed:' or 'Re-sync failed:' when " +
+          "the server refused some of the lines being brought in from the upstream " +
+          "resource. States how many, makes clear the remainder DID save, says the " +
+          "project still points at its old upstream version, and says what " +
+          "repeating the action would do. It deliberately does not promise that " +
+          "repeating it will succeed, and does not claim nothing was written. " +
+          "Begins with the substituted number.",
+        placeholders: {
+          count: "How many changes were not applied. Do not translate the " +
+            "substituted value.",
+        },
       },
       "importExport.dcs.notYetSupportedBadge": {
         description:
@@ -2256,6 +3513,27 @@ export const importExport = defineNamespace({
           "Small green line shown after a re-sync scan that found nothing to fix. A " +
           "complete sentence reporting that this project's source lines already " +
           "agree with the upstream version it is fixed to.",
+      },
+      "importExport.dcs.resyncNoFilesRead": {
+        description:
+          "Small amber line shown after a re-sync scan that found this project's " +
+          "source lines listed in the upstream version it is fixed to, but could " +
+          "no longer read them there. A complete sentence reporting that nothing " +
+          "was compared, and why. Must not read as reassurance.",
+        placeholders: {
+          count: "Number of this project's source files the scan tried to read.",
+        },
+      },
+      "importExport.dcs.resyncNoFilesResolved": {
+        description:
+          "Small amber line shown after a re-sync scan that could not find any of " +
+          "this project's source files in the upstream version it is fixed to, so " +
+          "nothing was compared. A complete sentence reporting that, the likely " +
+          "reasons, and the number of files it was looking for. Must not read as " +
+          "reassurance: the reader's source was never checked.",
+        placeholders: {
+          count: "Number of source files this project holds, none of which were found.",
+        },
       },
       "importExport.dcs.resyncRemovalWarning": {
         description:
@@ -2602,10 +3880,11 @@ export const importExport = defineNamespace({
         description:
           "Instruction under the column-mapping heading when the spreadsheet is " +
           "being used to fill in translations for lines that already exist. First " +
-          "sentence names the one required choice. The rest explains the " +
-          "consequence of the optional reference column: name one and rows are " +
-          "paired by that reference, leave it out and rows are paired top to bottom " +
-          "by position.",
+          "sentence names the one required choice. The rest explains the optional " +
+          "columns: a reference column pairs rows with lines by reference; start and " +
+          "end timestamp columns pair them by when they play; a source text column " +
+          "pairs them by the original text each row was translated from; with none " +
+          "of these, rows are paired top to bottom by position.",
       },
       "importExport.columnMapping.typeColumnLabel": {
         description:
@@ -2656,6 +3935,30 @@ export const importExport = defineNamespace({
           "in the open file's translations. Deliberately unfinished: the sentence " +
           "continues into the 'Choose file' button rendered directly beneath it, so " +
           "keep the trailing 'or' (or its equivalent) leading into that button.",
+      },
+      "importExport.fileTarget.laneLabel": {
+        description:
+          "Label above the language picker on the panel that fills in the open " +
+          "file's translations. The picker chooses which of the project's target " +
+          "languages the uploaded translations are written into, and it only " +
+          "appears when the project has more than one. Short noun phrase, no " +
+          "closing full stop.",
+        maxLength: 32,
+      },
+      "importExport.fileTarget.laneHint": {
+        description:
+          "Small grey note under that language picker, in two short sentences: the " +
+          "first states that the uploaded translations go into the chosen " +
+          "language, the second warns that choosing a different one also switches " +
+          "the language shown in the editor behind the dialog. Keep both " +
+          "sentences — the second is the only warning the user gets.",
+      },
+      "importExport.fileTarget.laneLoading": {
+        description:
+          "Replaces the note under the language picker while the newly chosen " +
+          "language is still loading, during which the file picker is disabled. " +
+          "Reassurance that the wait is short, not an error. Keep the trailing " +
+          "ellipsis on the first clause.",
       },
       "importExport.fileTarget.noCuesInSubtitle": {
         description:
@@ -2749,6 +4052,106 @@ export const importExport = defineNamespace({
           "previewed lines into the project and starts the upload. Imperative verb " +
           "plus noun; it is the point of no return, so it should read as decisive.",
       },
+      "importExport.reimport.title": {
+        description:
+          "Dialog title while re-importing one file chosen from the sidebar. Names the file being updated.",
+        placeholders: {
+          name: "The file's current name in the project. Do not translate.",
+        },
+      },
+      "importExport.reimport.oneFile": {
+        description:
+          "Error shown when the re-import dialog is given more than one file. One short sentence.",
+      },
+      "importExport.reimport.oneDocument": {
+        description:
+          "Error shown when the chosen upload is a multi-book project or otherwise not a single document.",
+      },
+      "importExport.reimport.mediaCannotReplace": {
+        description:
+          "Shown on a file's Re-import when the chosen upload is an audio or video file, which cannot update a document in place. A button to import it as a new file follows.",
+        placeholders: {
+          fileName: "The chosen audio or video file's name. Do not translate.",
+          name: "The name of the file being re-imported. Do not translate.",
+        },
+      },
+      "importExport.reimport.importMediaAsNew": {
+        description:
+          "Button under the message that a recording or film can't replace a file: imports the chosen audio or video as a new file, through the ordinary import.",
+      },
+      "importExport.reimport.update": {
+        description:
+          "Primary button after the preview. Writes the new source into the file that was chosen in the sidebar.",
+        maxLength: 28,
+      },
+      "importExport.reimport.updatedCopy": {
+        description:
+          "Button that leaves the current file alone and creates a copy with the new source and the kept translations.",
+        maxLength: 28,
+      },
+      "importExport.reimport.blankCopy": {
+        description:
+          "Button that imports the uploaded file as a new file with empty translations.",
+        maxLength: 28,
+      },
+      "importExport.reimport.nameUpdated": {
+        description:
+          "Word placed in parentheses after a copied file's name when that name is already in the project. Lowercase noun.",
+        maxLength: 16,
+      },
+      "importExport.reimport.nameBlank": {
+        description:
+          "Word placed in parentheses after a blank copy's name when that name is already in the project. Lowercase adjective.",
+        maxLength: 16,
+      },
+      "importExport.reimport.hint": {
+        description:
+          "One sentence under the three re-import buttons explaining that existing translations stay and changed lines need review.",
+      },
+      "importExport.reimport.added": {
+        description:
+          "Count shown above the re-import choices: how many cells in the uploaded document are not already in the file. Shown next to the updated count.",
+        placeholders: {
+          count: "Number of new cells; also selects the plural form.",
+        },
+      },
+      "importExport.reimport.updated": {
+        description:
+          "Heading inside the re-import Analysis window for cells whose source text changed. The list of those cells follows it.",
+        placeholders: {
+          count: "Number of cells whose source text changed; also selects the plural form.",
+        },
+      },
+      "importExport.reimport.missing": {
+        description:
+          "Heading inside the re-import Analysis window for cells that are in the file now and are not in the uploaded document. The list of those cells follows it. Shown only when there is at least one.",
+        placeholders: {
+          count: "Number of cells the uploaded document no longer has; also selects the plural form.",
+        },
+      },
+      "importExport.reimport.updateHidesMissing": {
+        description:
+          "One line under the three re-import buttons, shown only when the uploaded document no longer has some cells. Says what the primary button does with them; the two copy buttons do not hide anything. 'Update this file' must match the importExport.reimport.update button label.",
+        placeholders: {
+          count: "Number of cells the uploaded document no longer has; also selects the plural form.",
+        },
+      },
+      "importExport.reimport.analysis": {
+        description:
+          "Title of the box above the re-import buttons that lists cells the uploaded file would add or change.",
+        maxLength: 24,
+      },
+      "importExport.reimport.noChanges": {
+        description:
+          "Shown in the re-import Analysis window when the uploaded file matches the original cell for cell.",
+      },
+      "importExport.reimport.more": {
+        description:
+          "Line under a truncated list in the re-import Analysis window, saying how many further cells are not shown.",
+        placeholders: {
+          count: "Number of cells left off the list; also selects the plural form.",
+        },
+      },
       "importExport.preview.epubChaptersTitle": {
         description:
           "Heading above the selectable EPUB spine members in import preview. " +
@@ -2823,12 +4226,160 @@ export const importExport = defineNamespace({
           "Short imperative instruction telling the user to read the list before " +
           "committing.",
       },
+      // ── USFM structure findings (AQU-1731) ────────────────────────────
+      // One bullet per finding in the import preview, each preceded by the
+      // Scripture reference it came from (rendered as separate monospace
+      // chrome, so the sentence itself must not repeat the ref).
+      "importExport.usfmStructure.more": {
+        description:
+          "Last bullet of the import-preview structure list when more problems were found than the list shows, counting the ones left out.",
+        placeholders: { count: "How many findings are not listed." },
+      },
+      "importExport.usfmStructure.chapterDuplicate": {
+        description:
+          "Import-preview bullet: the file declares the same chapter number twice.",
+      },
+      "importExport.usfmStructure.chapterMissing": {
+        description:
+          "Import-preview bullet: the chapter numbering skips this chapter.",
+      },
+      "importExport.usfmStructure.chapterOutOfOrder": {
+        description:
+          "Import-preview bullet: a chapter marker goes backwards relative to the chapter before it.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.chapterInvalid": {
+        description:
+          "Import-preview bullet: a chapter marker is followed by something that is not a number.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.verseDuplicate": {
+        description:
+          "Import-preview bullet: the chapter declares the same verse number twice.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.verseMissing": {
+        description:
+          "Import-preview bullet: the verse numbering inside this chapter skips this verse.",
+      },
+      "importExport.usfmStructure.verseOutOfOrder": {
+        description:
+          "Import-preview bullet: a verse marker goes backwards relative to the verse before it.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.verseInvalid": {
+        description:
+          "Import-preview bullet: a verse marker is followed by something that is not a number.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.verseOutsideChapter": {
+        description:
+          "Import-preview bullet: a verse marker appears before any chapter marker, so it has no chapter.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.markerUnknown": {
+        description:
+          "Import-preview bullet: a backslash marker the USFM taxonomy does not model (custom z-namespace markers and milestones are tolerated and never reported here).",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.markerUnclosed": {
+        description:
+          "Import-preview bullet: a paired marker such as a footnote was opened and the block ended before its closing marker.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.markerUnopened": {
+        description:
+          "Import-preview bullet: a closing marker appears with no matching opening marker.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.markerLevelMixed": {
+        description:
+          "Import-preview bullet: the file uses both the plain and the numbered form of one marker family, which Paratext flags as inconsistent.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
+      "importExport.usfmStructure.markerAfterChapter": {
+        description:
+          "Import-preview bullet: an identification or introduction marker appears after the first chapter, where it is out of position.",
+        placeholders: { detail: "The offending marker token or number copied from the file (for example \\f, or 3 follows 5). Raw file content — interpolate it, never translate it." },
+      },
       "importExport.preview.structuralContentAriaLabel": {
         description:
           "Screen-reader name for the placeholder dash shown instead of a reference " +
           "on preview rows that hold structure rather than translatable prose, such " +
           "as a heading or a layout marker. Short noun phrase; sighted users see " +
           "only the dash.",
+      },
+      "importExport.proposals.explainer": {
+        description:
+          "AQU-1673: one-line statement under the import review list in PROPOSAL " +
+          "mode, saying the rows will be staged for approval and that nothing is " +
+          "written until someone approves. This is the only thing distinguishing " +
+          "the two modes at the point of no return, so it must stay explicit that " +
+          "the file does not change yet.",
+      },
+      "importExport.proposals.directExplainer": {
+        description:
+          "AQU-1673: the same line in the ordinary COMMITTING mode, saying the " +
+          "translations go straight into the file as committed text. Paired with " +
+          "importExport.proposals.explainer — keep the contrast between them clear.",
+      },
+      "importExport.proposals.notStaged": {
+        description:
+          "AQU-1673: error shown when the server answered the staging request but " +
+          "not with a reviewable plan, so the proposals are not in anyone's queue. " +
+          "Must state that nothing was written, because the user has just been " +
+          "through a full review screen and would otherwise assume it landed.",
+        placeholders: {
+          status: "Raw server status word for the plan (e.g. 'stale', 'expired') — not translated, shown verbatim.",
+        },
+      },
+      "importExport.proposals.tooMany": {
+        description:
+          "AQU-1673: refusal shown when an import would stage more proposals than " +
+          "the approval page can render, so the reviewer would be approving rows " +
+          "they were never shown. Must read as a limit on what is REVIEWABLE, not " +
+          "as a file-size or performance error, and should point at narrowing the " +
+          "selection.",
+        placeholders: {
+          count: "How many proposals the import would have staged.",
+          max: "The most proposals one review can show.",
+        },
+      },
+      "importExport.proposals.nothingToStage": {
+        description:
+          "AQU-1673: shown in place of a success when every row the user ticked " +
+          "already matches the cell's current translation, so there was nothing to " +
+          "propose and no changeset was created.",
+      },
+      "importExport.proposals.staged": {
+        description:
+          "AQU-1673: success notification after an import was staged as proposals. " +
+          "Says how many proposals are now waiting for review — deliberately NOT " +
+          "phrased as cells imported or written, because nothing has been applied " +
+          "to the file yet.",
+        placeholders: {
+          count: "Number of proposals staged for review; also selects the plural form.",
+        },
+      },
+      "importExport.proposals.skippedUnchanged": {
+        description:
+          "AQU-1673: supporting line under the staged-proposals notification, " +
+          "reporting how many rows were dropped because their text already matched " +
+          "the cell's current translation. Omitted entirely when none were.",
+        placeholders: {
+          count: "Number of rows skipped as no-ops; also selects the plural form.",
+        },
+      },
+      "importExport.review.stageProposalCount": {
+        description:
+          "AQU-1673: the confirm button on the import review screen in PROPOSAL " +
+          "mode, naming how many ticked cells will be staged for review. Sibling " +
+          "of importExport.review.importCellCount (the committing mode's button) — " +
+          "use a verb meaning 'propose' or 'suggest', never one meaning 'import' " +
+          "or 'save', since this button writes nothing.",
+        placeholders: {
+          count: "Number of ticked cells that will be staged as proposals; also selects the plural form.",
+        },
       },
       "importExport.review.alreadyThereCount": {
         description:
@@ -2860,12 +4411,6 @@ export const importExport = defineNamespace({
           count: "Number of pairings that would overwrite existing translated text.",
         },
       },
-      "importExport.review.contestedToggleHint": {
-        description:
-          "Tooltip on the \"Contested\" pill of a match-review row. Clicking the pill " +
-          "opens the row downward to show the other uploaded cue that also fits this " +
-          "line, so the two can be compared and swapped. Short imperative phrase.",
-      },
       "importExport.review.deselectAll": {
         description:
           "Small text button under the match-review list that clears every tick at " +
@@ -2893,6 +4438,29 @@ export const importExport = defineNamespace({
           count: "Number of ticked lines that will be written into the project.",
         },
       },
+      "importExport.review.elsewhere": {
+        description:
+          "Amber note above the match-review list when almost none of the uploaded " +
+          "file's verses belong to the open file — it is for another book or chapter. " +
+          "Names both sides so the user sees at once they picked the wrong file or " +
+          "opened the wrong one. One sentence.",
+        placeholders: {
+          incoming: "The books and chapters the uploaded file covers, already formatted, " +
+            "such as 'Exodus 1' or 'Genesis 1–50' (English book names).",
+          file: "The books and chapters the open file covers, formatted the same way, " +
+            "such as 'Genesis 1'.",
+        },
+      },
+      "importExport.review.elsewhereNoReferences": {
+        description:
+          "Amber note above the match-review list when the uploaded file's rows carry " +
+          "verse references but the open file's lines carry none, so nothing could be " +
+          "matched by reference. One sentence.",
+        placeholders: {
+          incoming: "The books and chapters the uploaded file covers, already formatted, " +
+            "such as 'Exodus 1' (English book names).",
+        },
+      },
       "importExport.review.looseFitWarning": {
         description:
           "Amber warning above the match-review list: many uploaded cues only partly " +
@@ -2902,11 +4470,41 @@ export const importExport = defineNamespace({
       "importExport.review.matchedCount": {
         description:
           "First figure in the summary strip under the 'Review matches' heading: " +
-          "how many incoming rows were successfully paired with an existing line. " +
-          "Terse count-plus-participle fragment sitting beside sibling fragments, " +
-          "so it must stay short.",
+          "how many incoming rows were paired with an existing line. On the review " +
+          "of a file's target import it counts only those needing no decision — rows " +
+          "to check and conflicts have their own figures beside it. Terse " +
+          "count-plus-participle fragment sitting beside sibling fragments, so it " +
+          "must stay short.",
         placeholders: {
           count: "Number of incoming rows that were paired with an existing line.",
+        },
+      },
+      "importExport.review.toCheckCount": {
+        description:
+          "Amber figure in the summary strip under the 'Review matches' heading, " +
+          "beside the matched count: how many paired rows were left unticked for the " +
+          "user to check before importing (for example, the row's source text differs " +
+          "from its line's). Terse count-plus-phrase fragment, must stay short.",
+        placeholders: {
+          count: "Number of paired rows waiting for the user to check them.",
+        },
+      },
+      "importExport.review.rowNumber": {
+        description:
+          "Label of one row in the match-review lists when the uploaded spreadsheet " +
+          "row has no reference of its own: the row's position in the uploaded file. " +
+          "Shown in small monospace type above the row's text.",
+        placeholders: {
+          number: "The row's position in the uploaded file, counting from 1.",
+        },
+      },
+      "importExport.review.cueNumber": {
+        description:
+          "Label of one subtitle cue in the match-review lists when the cue has no " +
+          "timecode of its own: its position in the uploaded subtitle file. Shown in " +
+          "small monospace type above the cue's text.",
+        placeholders: {
+          number: "The cue's position in the uploaded file, counting from 1.",
         },
       },
       "importExport.review.orderMatchWarning": {
@@ -2915,6 +4513,51 @@ export const importExport = defineNamespace({
           "by position (row 1 to line 1, row 2 to line 2) because neither side had a " +
           "reference or timings to go by. Asks the user to check each row's source " +
           "text, shown beside it. Two short sentences.",
+      },
+      "importExport.review.orderMatchLinesUntimedCues": {
+        description:
+          "Amber warning above the match-review list when a subtitle file was dropped " +
+          "on a file whose lines have no timings (a plain text source, say), so its " +
+          "cues were paired with lines by position (cue 1 to line 1, and so on) " +
+          "instead of by time. Asks the user to check the source text shown beside " +
+          "each cue. Two short sentences.",
+      },
+      "importExport.review.orderMatchLinesUntimedRows": {
+        description:
+          "Amber warning above the match-review list when a spreadsheet with start " +
+          "and end times was dropped on a file whose lines have no timings, so its " +
+          "rows were paired with lines by position (row 1 to line 1, and so on) " +
+          "instead of by time. Asks the user to check the source text shown beside " +
+          "each row. Two short sentences.",
+      },
+      "importExport.review.orderMatchRowsUntimed": {
+        description:
+          "Amber warning above the match-review list when the open file's lines have " +
+          "timings but some uploaded spreadsheet rows don't, so every row was paired " +
+          "with a line by position (row 1 to line 1, and so on) instead of by time. " +
+          "Asks the user to check each row's source text. Two short sentences.",
+      },
+      "importExport.review.countMismatchRows": {
+        description:
+          "Amber note above the match-review list when spreadsheet rows were paired " +
+          "with lines by position and the two counts differ: one row added or left " +
+          "out shifts every later row onto the wrong line. Figures are written as " +
+          "'label: number' so no plural agreement is needed.",
+        placeholders: {
+          rows: "Number of rows in the uploaded file.",
+          lines: "Number of lines in the open file.",
+        },
+      },
+      "importExport.review.countMismatchCues": {
+        description:
+          "Amber note above the match-review list when subtitle cues were paired with " +
+          "lines by position and the two counts differ: one cue added or left out " +
+          "shifts every later cue onto the wrong line. Figures are written as " +
+          "'label: number' so no plural agreement is needed.",
+        placeholders: {
+          rows: "Number of cues in the uploaded file.",
+          lines: "Number of lines in the open file.",
+        },
       },
       "importExport.review.reasonBackwardsTimecode": {
         description:
@@ -2934,6 +4577,47 @@ export const importExport = defineNamespace({
           "Reason shown next to one entry in the list of uploaded cues that were not " +
           "paired with any line: no line of the open file plays close enough in time " +
           "to this cue. Short sentence fragment.",
+      },
+      "importExport.review.reasonNoReference": {
+        description:
+          "Reason shown next to one entry in the list of uploaded spreadsheet rows that " +
+          "were not paired with any line: the row's reference cell (such as GEN 1:3) " +
+          "is blank, so there is nothing to match it by. Short fragment.",
+      },
+      "importExport.review.reasonRefNotInFile": {
+        description:
+          "Reason shown next to one entry in the list of uploaded rows or verses that " +
+          "were not paired with any line: no line of the open file carries this " +
+          "reference (such as GEN 1:3), for example because of a typo or a verse the " +
+          "file doesn't have. Short sentence.",
+      },
+      "importExport.review.reasonRefRepeated": {
+        description:
+          "Reason shown next to one entry in the list of uploaded rows or verses that " +
+          "were not paired with any line: the same reference appears earlier in the " +
+          "uploaded file, and that earlier row already took the line. Short sentence.",
+      },
+      "importExport.review.reasonBridgeOverSeparateLines": {
+        description:
+          "Reason shown next to one entry in the list of uploaded verses that were not " +
+          "paired with any line: the uploaded text is one combined passage for several " +
+          "verses (a 'verse bridge', such as verses 1-2), while the open file has a " +
+          "separate line for each of those verses. Short sentence.",
+        placeholders: {
+          first: "First verse number of the combined passage, such as 1.",
+          last: "Last verse number of the combined passage, such as 2.",
+        },
+      },
+      "importExport.review.reasonPartOfBridgedLine": {
+        description:
+          "Reason shown next to one entry in the list of uploaded verses that were not " +
+          "paired with any line: the open file holds this verse together with its " +
+          "neighbours in one combined line (a 'verse bridge', such as verses 1-2), so " +
+          "there is no line for this verse on its own. Short sentence.",
+        placeholders: {
+          first: "First verse number of the open file's combined line, such as 1.",
+          last: "Last verse number of the open file's combined line, such as 2.",
+        },
       },
       "importExport.review.replacesExisting": {
         description:
@@ -2977,6 +4661,76 @@ export const importExport = defineNamespace({
           "another cue for the same line. It is a toggle with a small arrow: clicking " +
           "it opens the row to compare the two cues. One word, the same word the " +
           "warning above the list uses.",
+      },
+      "importExport.review.rowSourceDiffersPill": {
+        description:
+          "Small amber pill in the top-right corner of one row of the match-review " +
+          "list, shown when the original (source) text the uploaded spreadsheet row " +
+          "carries doesn't match the source text of the line it was paired with, so " +
+          "the pairing may be wrong. The row is left unticked. Two or three words, no " +
+          "closing full stop.",
+      },
+      "importExport.review.rowSourceDiffers": {
+        description:
+          "Tooltip on the 'Source differs' pill of one row of the match-review list: " +
+          "the uploaded row's original (source) text doesn't match the source text of " +
+          "the line it was paired with. One sentence, no closing full stop.",
+      },
+      "importExport.review.rowBridgedPill": {
+        description:
+          "Small amber pill in the top-right corner of one row of the match-review " +
+          "list, shown when the uploaded Scripture file bridged two or more verses " +
+          "into one combined translation (Paratext writes that as '\\v 27-28') while " +
+          "the open file keeps those verses as separate lines. The row is left " +
+          "unticked. Two words, no closing full stop.",
+      },
+      "importExport.review.rowBridged": {
+        description:
+          "Tooltip on the 'Bridged verses' pill of one row of the match-review list: " +
+          "the uploaded file translated a range of verses as one piece of text, the " +
+          "open file keeps those verses apart, so the combined text is put on the " +
+          "first verse of the range and the later verses of the range are left " +
+          "without text of their own. Two or three sentences, no closing full stop.",
+        placeholders: {
+          first: "The first verse number of the bridged range, such as '27'.",
+          last: "The last verse number of the bridged range, such as '28'.",
+        },
+      },
+      "importExport.review.rowWrittenAs": {
+        description:
+          "Small grey note beside the reference of one row in the match-review list, " +
+          "shown when the uploaded file spelled the reference differently from the " +
+          "line it matched (for example 'gen 1:2' for GEN 1:2): the row is labelled " +
+          "with the line's own reference, and this says how the file wrote it. " +
+          "Lower-case fragment, label then colon then the reference as typed.",
+        placeholders: {
+          ref: "The reference exactly as the uploaded file wrote it, such as 'gen 1:2'.",
+        },
+      },
+      "importExport.review.rowIncomingSource": {
+        description:
+          "Small amber line inside one row of the match-review list, under the " +
+          "paired line's own source text, showing the source text the uploaded " +
+          "spreadsheet row carries — so the two can be compared when they don't " +
+          "match. 'This row' is the uploaded spreadsheet row, not the open file. " +
+          "Label, colon, then the text (truncated if long).",
+        placeholders: {
+          text: "The original (source) text from the uploaded row.",
+        },
+      },
+      "importExport.review.sourceAligned": {
+        description:
+          "Grey note above the match-review list when spreadsheet rows were paired " +
+          "with the open file's lines by comparing their original (source) text " +
+          "rather than by position. Rows whose source text doesn't match their line " +
+          "start unticked for the user to check. Two short sentences.",
+      },
+      "importExport.review.reasonSourceNotInFile": {
+        description:
+          "Reason shown next to one entry in the list of uploaded spreadsheet rows " +
+          "that were not paired with any line: the row's original (source) text isn't " +
+          "in the open file, as with a title row or a line deleted from the file. " +
+          "Short sentence.",
       },
       "importExport.review.rowTimingDiffers": {
         description:
@@ -3038,18 +4792,6 @@ export const importExport = defineNamespace({
           "Small button beside a competing cue inside an opened \"Contested\" row: puts " +
           "that cue on this row's line, and moves this row's cue to where the other one " +
           "was (another line, or the list of cues that found no line). One word.",
-      },
-      "importExport.review.swapHint": {
-        description:
-          "Tooltip on the Swap button inside an opened \"Contested\" row of the " +
-          "match-review list. Short imperative phrase.",
-      },
-      "importExport.review.swapSameTimingHint": {
-        description:
-          "Tooltip on the small Swap button beside a \"Same timing\" pill in the " +
-          "match-review list: two uploaded cues share exactly the same timing, so " +
-          "which line each went to was decided by file order; the button exchanges " +
-          "their lines. Short imperative phrase.",
       },
       "importExport.review.matching": {
         description:
@@ -3151,6 +4893,18 @@ export const importExport = defineNamespace({
           "the uploaded subtitle file that was not paired with any line, each with " +
           "the reason.",
       },
+      "importExport.review.unmatchedRowsListTitle": {
+        description:
+          "Title of a collapsible list under the summary strip naming every row of " +
+          "the uploaded spreadsheet that was not paired with any line of the open " +
+          "file, each with the reason.",
+      },
+      "importExport.review.unmatchedVersesListTitle": {
+        description:
+          "Title of a collapsible list under the summary strip naming every verse " +
+          "of the uploaded scripture (USFM) file that was not paired with any line " +
+          "of the open file, each with the reason.",
+      },
       "importExport.review.unmatchedRowCount": {
         description:
           "Figure in the summary strip under the 'Review matches' heading: how many " +
@@ -3158,6 +4912,24 @@ export const importExport = defineNamespace({
           "project and will therefore be ignored. Count plus noun phrase, no verb.",
         placeholders: {
           count: "Number of uploaded rows that were not paired with anything.",
+        },
+      },
+      "importExport.review.unmatchedCueCount": {
+        description:
+          "Figure in the summary strip under the 'Review matches' heading for an " +
+          "uploaded subtitle file: how many of its cues could not be paired with any " +
+          "line and will therefore be ignored. Count plus noun phrase, no verb.",
+        placeholders: {
+          count: "Number of uploaded subtitle cues that were not paired with anything.",
+        },
+      },
+      "importExport.review.unmatchedVerseCount": {
+        description:
+          "Figure in the summary strip under the 'Review matches' heading for an " +
+          "uploaded scripture (USFM) file: how many of its verses could not be paired " +
+          "with any line and will therefore be ignored. Count plus noun phrase, no verb.",
+        placeholders: {
+          count: "Number of uploaded verses that were not paired with anything.",
         },
       },
       "importExport.spreadsheet.acceptedFormats": {
@@ -3251,6 +5023,439 @@ export const importExport = defineNamespace({
           "has chosen to import a comma- or tab-separated file or an Excel " +
           "workbook. Short noun phrase naming the panel, not an instruction.",
       },
+      "importExport.declaredLanguage.laneMismatch": {
+        description:
+          "Warning toast after an import whose file declares a target language " +
+          "different from the lane the rows were imported into. The import has " +
+          "already succeeded; this only tells the user the two disagree. Not a " +
+          "question and not a block.",
+        placeholders: {
+          declared: "The target language the file itself declared, verbatim.",
+          lane: "The language of the lane the user imported into, verbatim.",
+        },
+      },
+      // AQU-1365: the Import dialog's "What are you importing?" choice and its
+      // translation path (choose the file a translation belongs to, open it, review).
+      "importExport.intent.groupLabel": {
+        description:
+          "Accessible name and visible question above the two cards at the top of the Import dialog's first screen, where the user says whether the file is new source text or a translation of a file already in the project. Short question addressed to the user.",
+      },
+      "importExport.intent.source.title": {
+        description:
+          "Title of the first card in the Import dialog's 'What are you importing?' choice, preselected: the upload becomes new files in the project that will be translated FROM. Short noun phrase.",
+      },
+      "importExport.intent.source.description": {
+        description:
+          "One-line hint under the 'New source text' card in the Import dialog, saying what choosing it does. Short sentence.",
+      },
+      "importExport.intent.translation.title": {
+        description:
+          "Title of the second card in the Import dialog's 'What are you importing?' choice: the upload is the translated (target) text of a file already in the project. Short noun phrase; keep the word for 'translation'.",
+      },
+      "importExport.intent.translation.description": {
+        description:
+          "One-line hint under the 'A translation' card in the Import dialog. 'Target text' is the translated text, as opposed to the source text being translated from; people look for the word 'target', so keep it recognisable.",
+      },
+      "importExport.intent.translation.noFiles": {
+        description:
+          "Shown in place of the file picker, and as the tooltip of the disabled 'A translation' card, when the project has no files yet, so there is nothing a translation could go into. Two short sentences.",
+      },
+      "importExport.translation.destinationLabel": {
+        description:
+          "Label of the searchable file picker on the Import dialog's translation screen: the user chooses which project file the uploaded translation belongs to. 'It' is the uploaded translation. Short question.",
+      },
+      "importExport.translation.destinationPlaceholder": {
+        description:
+          "Text on the file picker on the Import dialog's translation screen while no file is chosen yet. Short imperative.",
+      },
+      "importExport.translation.searchPlaceholder": {
+        description:
+          "Placeholder and accessible name of the search box inside the file picker on the Import dialog's translation screen. Short imperative.",
+      },
+      "importExport.translation.noMatches": {
+        description:
+          "Shown in the file picker on the Import dialog's translation screen when the search matches no project file. Short sentence.",
+      },
+      "importExport.translation.fillsLanguage": {
+        description:
+          "Sentence under the file picker on the Import dialog's translation screen, saying what the import will do. 'It' is the uploaded translation; it only fills lines that have no translation yet, and the user reviews every match first.",
+        placeholders: {
+          language: "Name of the language the project translates into (the active target lane), e.g. 'Siberian Tatar'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.fillsNoLanguage": {
+        description:
+          "Same sentence as the one naming the language, used when the project's target language is not known. 'It' is the uploaded translation.",
+      },
+      "importExport.translation.heldNeedsFile": {
+        description:
+          "Shown on the Import dialog's translation screen after the user dropped a file before choosing which project file it belongs to. The upload waits until a file is chosen.",
+        placeholders: {
+          fileName: "Name of the uploaded file, e.g. 'JON-tatar.csv'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.heldForBook": {
+        description:
+          "Shown on the Import dialog's translation screen under a dropped file that is waiting for its destination, when the file names a Bible book that exactly one project file holds. A button offering that file follows it. Short sentence.",
+        placeholders: {
+          book: "English name of the Bible book the uploaded file is for, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.heldImportInto": {
+        description:
+          "Button under a dropped file waiting on the Import dialog's translation screen: start importing it as the translation of the one project file that holds its book. Nothing happens until it is clicked. Imperative.",
+        placeholders: {
+          fileName: "Display name of the project file that holds the upload's book, e.g. 'Jonah' or 'JON-source.usfm'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.heldSeveralForBook": {
+        description:
+          "Shown under a dropped file waiting on the Import dialog's translation screen when two or more project files hold the Bible book the file is for, so none is offered and the user picks one in the file picker above. Two short sentences.",
+        placeholders: {
+          book: "English name of the Bible book the uploaded file is for, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.heldNoFileForBook": {
+        description:
+          "Shown under a dropped file waiting on the Import dialog's translation screen when no project file holds the Bible book the file is for, so none is offered and the user picks one in the file picker above. Two short sentences.",
+        placeholders: {
+          book: "English name of the Bible book the uploaded file is for, e.g. 'Genesis'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.removeHeld": {
+        description:
+          "Link beside the name of a dropped file waiting on the Import dialog's translation screen; removes that file so another can be dropped. Single verb.",
+      },
+      "importExport.translation.continue": {
+        description:
+          "Button on the Import dialog's translation screen that starts reviewing a dropped file once its destination file is chosen. Single verb.",
+      },
+      "importExport.translation.oneFileAtATime": {
+        description:
+          "Error on the Import dialog's translation screen when the user drops several files at once; a translation is imported one file at a time. Short imperative sentence.",
+      },
+      "importExport.translation.titleInto": {
+        description:
+          "Title of the Import dialog while a translation is opened and reviewed for a project file. Imperative phrase naming the destination.",
+        placeholders: {
+          fileName: "Display name of the project file the translation goes into, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.opening": {
+        description:
+          "Status line on the Import dialog while the destination file is opened in the editor and its lines load, before the review can start. Keep the trailing ellipsis.",
+        placeholders: {
+          fileName: "Display name of the project file being opened. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.openFailed": {
+        description:
+          "Error on the Import dialog when the destination file's lines failed to load, shown with a 'Try again' button. Two short sentences.",
+        placeholders: {
+          fileName: "Display name of the project file that failed to open. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.tryAgain": {
+        description:
+          "Button under the error shown when the destination file failed to open on the Import dialog; loads it again. Short imperative.",
+      },
+      "importExport.translation.fileGone": {
+        description:
+          "Shown on the Import dialog's translation screen when the file chosen as the destination was deleted while it was being opened. Short sentence.",
+      },
+      "importExport.translation.backToChooser": {
+        description:
+          "Accessible name of the back arrow in the Import dialog's title while a translation is being opened or reviewed; returns to choosing which file it translates. Never shown as text.",
+      },
+      "importExport.translation.otherWays": {
+        description:
+          "Small section heading on the Import dialog's translation screen, above two options besides dropping a file: eBible (published Bible translations) and a paired source + translation spreadsheet. Sentence case.",
+      },
+      "importExport.translation.chooseFileFirst": {
+        description:
+          "Hint under 'Other ways to bring in a translation' while no project file is chosen yet; both options stay disabled until one is. Short imperative sentence.",
+      },
+      "importExport.translation.fileHasNoLines": {
+        description:
+          "Shown on the Import dialog when the user chose eBible or a paired spreadsheet for a project file that has no lines, so nothing can be matched or filled. One sentence.",
+        placeholders: {
+          fileName: "Display name of the chosen project file, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.titleProposalsInto": {
+        description:
+          "AQU-1673: title of the Import dialog while a translation is opened and reviewed " +
+          "with 'Stage as proposals for review' ticked — the matches will be staged for " +
+          "approval rather than written. Sibling of importExport.translation.titleInto; " +
+          "the wording must make the difference obvious, since the review looks the same.",
+        placeholders: {
+          fileName: "Display name of the project file the proposals are for, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translation.proposeForReview": {
+        description:
+          "AQU-1673: label of a checkbox on the Import dialog's translation screen, above " +
+          "the drop zone. Ticked, the reviewed matches are staged as proposals behind the " +
+          "approval gate instead of written into the file. Short noun phrase; the same " +
+          "words are quoted in importExport.translation.otherWaysWriteDirectly, so keep " +
+          "them identical.",
+      },
+      "importExport.translation.proposeForReviewHint": {
+        description:
+          "AQU-1673: one-line explanation under the 'Stage as proposals for review' " +
+          "checkbox. Must say that nothing is written to the file until a proposal is " +
+          "approved. Two short sentences.",
+      },
+      "importExport.translation.otherWaysWriteDirectly": {
+        description:
+          "AQU-1673: hint under 'Other ways to bring in a translation' while 'Stage as " +
+          "proposals for review' is ticked; both options are disabled then, because eBible " +
+          "and a paired spreadsheet only ever write into the file. Quotes the checkbox " +
+          "label (importExport.translation.proposeForReview) verbatim.",
+      },
+      // AQU-1365: "Is this a translation?", asked on the New source text path
+      // before any cell is created, when an upload's book is already in the
+      // project or its header says it is in the target language.
+      "importExport.translationCheck.sameBookTitle": {
+        description:
+          "Title of the Import dialog when an uploaded file is for a book the project already has. Statement, not a question.",
+        placeholders: { book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.languageToo": {
+        description:
+          "Extra sentence on the same screen when the uploaded file's header also names the language the project translates into. 'It' is the uploaded file.",
+        placeholders: { language: "Name of the project's target language that the uploaded file's header names, e.g. 'Siberian Tatar'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.severalSameBook": {
+        description:
+          "Shown instead of the usual question when the project already has two or more files for the uploaded file's book, so it can't say which one it belongs to. Two sentences.",
+        placeholders: { fileName: "Name of the uploaded file, e.g. 'JON-tatar.usfm'. Do not translate the substituted value.", book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.multiBookTitle": {
+        description:
+          "Title of the Import dialog when one uploaded file holds several Bible books and some of them are already in the project. Statement.",
+      },
+      "importExport.translationCheck.multiBookBody": {
+        description:
+          "Explains that screen: a translation is imported into one project file at a time, so a file holding several books can only be imported as new source text here. Two sentences.",
+        placeholders: {
+          fileName: "Name of the uploaded file, e.g. 'JON-tatar.usfm'. Do not translate the substituted value.",
+          books: "The names of the project files that already hold some of its books, already joined into a list, e.g. 'Jonah and Ruth'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translationCheck.languageTitle": {
+        description:
+          "Title of the Import dialog when an uploaded file's header says it is in the language the project translates into, although it was uploaded as new source text. Short statement.",
+      },
+      "importExport.translationCheck.languageBody": {
+        description:
+          "Explains that screen: the upload says it is in the target language, and a translation belongs in a file already in the project. Two sentences.",
+        placeholders: { fileName: "Name of the uploaded file, e.g. 'JON-tatar.usfm'. Do not translate the substituted value.", language: "Name of the project's target language that the uploaded file's header names, e.g. 'Siberian Tatar'. Do not translate the substituted value." },
+      },
+      // AQU-1365 review: the check's answers when the upload can only come in as
+      // source text, and a Contributor's empty project.
+      "importExport.translationCheck.sameBookPlain": {
+        description:
+          "Opening sentence of the '{book} is already in this project' screen. When the upload could be a translation, the question 'What is it?' follows it; when it can't be imported as one (its format, or its language belongs to another lane), it stands alone. One sentence.",
+        placeholders: {
+          fileName: "Name of the uploaded file, e.g. 'JON-tatar.usfm'. Do not translate the substituted value.",
+          book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translationCheck.severalSameBookPlain": {
+        description:
+          "Shown when the project already has two or more files for the uploaded file's book and the upload can't be imported as a translation anyway (its format, or another lane's language). One sentence.",
+        placeholders: {
+          fileName: "Name of the uploaded file, e.g. 'JON-tatar.usfm'. Do not translate the substituted value.",
+          book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translationCheck.formatSourceOnly": {
+        description:
+          "Extra sentence on the 'Is this a translation?' screens when the uploaded file's format (for example USX) can't be imported as a translation, so only the source-text answers are offered. One sentence; USFM is a file format name, do not translate it.",
+      },
+      "importExport.translationCheck.otherLane": {
+        description:
+          "Extra sentences on the 'Is this a translation?' screens when the uploaded file's header names a language this project translates into, but not in the language lane open in the editor. A translation import only fills the open lane, so it isn't offered. 'It' is the uploaded file. Two sentences.",
+        placeholders: {
+          language: "Name of a language the project translates into in a lane other than the one open in the editor, e.g. 'Russian'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.translationCheck.otherLaneBody": {
+        description:
+          "Explains the 'This looks like a translation' screen when the language the upload names belongs to a language lane other than the one open in the editor. Two sentences.",
+        placeholders: {
+          fileName: "Name of the uploaded file, e.g. 'JON-tatar.usfm'. Do not translate the substituted value.",
+          language: "Name of a language the project translates into in a lane other than the one open in the editor, e.g. 'Russian'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.intent.translation.noFilesLead": {
+        description:
+          "Shown to a Contributor (who can import translations but not new source text) when the project has no files yet: as the tooltip of the disabled Import button and of the disabled 'A translation' card. Two short sentences.",
+      },
+      "importExport.intent.translation.noFilesMaintainer": {
+        description:
+          "The same message as noFilesLead, for an organization that has raised its import floor to Maintainer (AQU-2304), so the role named as the one who can add a source text is a maintainer rather than a project lead. Shown to anyone below that floor — a Contributor, and now a project lead too — when the project has no files yet. Two short sentences.",
+      },
+      "importExport.intent.translation.laneArchived": {
+        description:
+          "Tooltip of the disabled 'A translation' card when the language open in the editor has been archived (AQU-1463). A translation import fills the open language, so this one is not a destination any more. The second sentence is the way out, and is the reason this is not phrased as a refusal: the member switches language and the import works again.",
+        placeholders: {
+          lane: "The archived language's own label, e.g. 'Spanish'. Content — do not translate.",
+        },
+      },
+      "importExport.translationCheck.manyTitle": {
+        description:
+          "Title of the Import dialog when several files were uploaded together and some of them look like translations of files already in the project. Statement.",
+      },
+      "importExport.translationCheck.manyBody": {
+        description:
+          "Explains that screen and how to import a translation instead ('A translation' is the Import dialog's choice of that name; keep it quoted and matching its translation). Count-governed.",
+        placeholders: {
+          count: "How many of the uploaded files look like translations; also governs the plural form.",
+          files: "The names of those uploaded files, already joined into a list. Do not translate the substituted value.",
+        },
+      },
+      // AQU-1365 (PR 3 pass): the answers on the 'Is this a translation?'
+      // screens, drawn as cards: a title, and one line saying what it does.
+      "importExport.translationCheck.whatIsIt": {
+        description:
+          "Question closing the '{book} is already in this project' screen, after the sentence saying the uploaded file is for a book the project already has. 'It' is the uploaded file; the cards below answer it (a translation of that book, a new version of its source text, or a separate source text).",
+      },
+      "importExport.translationCheck.option.translation.title": {
+        description:
+          "Title of the first answer card on the '{book} is already in this project' screen: the uploaded file is the translation of that existing file. Answers 'What is it?'. Short noun phrase.",
+        placeholders: { book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.option.translation.description": {
+        description:
+          "Line under that card saying what choosing it does: the upload fills the existing file's translation lines that are still empty, after the user reviews each match. Two short sentences.",
+        placeholders: { book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.option.update.title": {
+        description:
+          "Title of an answer card on the '{book} is already in this project' screen: the uploaded file is a newer version of that file's source (original-language) text. Answers 'What is it?'. Short noun phrase.",
+        placeholders: { book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.option.update.description": {
+        description:
+          "Line under that card saying what choosing it does: the existing file's source lines are updated in place from the upload, and its translations, comments and audio recordings stay. Two short sentences.",
+        placeholders: { book: "Display name of the project file that already holds this book, e.g. 'Jonah'. Do not translate the substituted value." },
+      },
+      "importExport.translationCheck.option.separate.title": {
+        description:
+          "Title of an answer card on the 'Is this a translation?' screens when the upload's book is already in the project: it is a different source text, to be added as a file of its own next to the existing one. Short noun phrase.",
+      },
+      "importExport.translationCheck.option.newSource.title": {
+        description:
+          "Title of the answer card on the 'This looks like a translation' screen for importing the upload as new source text after all. Matches the 'New source text' choice on the Import dialog's first screen. Short noun phrase.",
+      },
+      "importExport.translationCheck.option.addAsSource.description": {
+        description:
+          "Line under the 'A separate source text' and 'New source text' cards saying what choosing them does: the upload is added as new source text, and the files already in the project are left untouched. Two short sentences.",
+      },
+      "importExport.translationCheck.option.chooseFile.title": {
+        description:
+          "Title of the answer card on the 'Is this a translation?' screens that says the upload is a translation, when the screen can't tell which existing file it translates. Short noun phrase.",
+      },
+      "importExport.translationCheck.option.chooseFile.description": {
+        description:
+          "Line under that card saying what choosing it does: the user picks which existing file the upload translates, then reviews each match before anything is saved. One sentence.",
+      },
+      "importExport.translationCheck.option.leaveOut.title": {
+        description:
+          "Title of the suggested answer card on the 'Some of these look like translations' screen: skip the uploaded files that look like translations. Count-governed by how many files are left out (not shown): 'it' for one, 'those' for several. Short imperative.",
+      },
+      "importExport.translationCheck.option.leaveOut.description": {
+        description:
+          "Line under that card saying what choosing it does: only the other uploaded files are imported, as new source text. Count-governed by how many OTHER files are imported.",
+        placeholders: { count: "How many of the uploaded files will be imported; also governs the plural form." },
+      },
+      "importExport.translationCheck.option.importAll.title": {
+        description:
+          "Title of the answer card on the 'Some of these look like translations' screen that ignores the warning. Short imperative.",
+      },
+      "importExport.translationCheck.option.importAll.description": {
+        description:
+          "Line under that card saying what choosing it does: every uploaded file is added as new source text, including the ones that look like translations. One sentence.",
+      },
+      "importExport.review.useOtherFile": {
+        description:
+          "Link-style button after the amber note on the translation import's match review that says the uploaded file is for another book. Runs the same upload against the project file that holds that book. Imperative.",
+        placeholders: {
+          fileName: "Display name of the project file the upload is for, e.g. 'Ruth'. Do not translate the substituted value.",
+        },
+      },
+
+      // JSON key picker (AQU-525) — the step between dropping a .json source
+      // file and importing it, where the user ticks which of the document's
+      // values hold translatable text. "Key" is the JSON sense throughout:
+      // the name a value sits under, shown as its path (`app.title`,
+      // `messages[2]`). Keys and paths are code, never translated.
+      "importExport.jsonKeys.description": {
+        description:
+          "Instruction under the key-picker's heading, naming the file being configured and promising that anything left unticked stays in the document and comes back unchanged on export.",
+        placeholders: {
+          fileName: "Name of the uploaded JSON file, e.g. 'en.json'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.jsonKeys.groupCount": {
+        description:
+          "Count beside one JSON key in the picker, saying how many of the values under that key are ticked. Sits next to the key's path, so it reads as '3 of 5'.",
+        placeholders: {
+          selected: "Number of values under this key that are ticked for translation.",
+          total: "Total number of translatable values under this key.",
+        },
+      },
+      "importExport.jsonKeys.selectedCount": {
+        description:
+          "Running total under the key picker, counting the ticked values across the whole document. Sits next to the import button, which is disabled while the count is zero.",
+        placeholders: {
+          selected: "Number of values ticked for translation across the document.",
+          total: "Total number of translatable values in the document.",
+        },
+      },
+      "importExport.jsonKeys.moreInKey": {
+        description:
+          "Shown under one JSON key in the picker when it holds more values than the picker lists individually. The unlisted values are still covered by the key's own checkbox, so this is a note about the list's length, not about anything being left out of the import.",
+        placeholders: {
+          count: "Number of this key's values not listed individually.",
+        },
+      },
+      "importExport.jsonKeys.noStrings": {
+        description:
+          "Failure message when an uploaded JSON file parses but holds no translatable text at all — every value is a number, boolean, null or an empty string. Nothing is imported.",
+        placeholders: {
+          fileName: "Name of the uploaded JSON file, e.g. 'numbers.json'. Do not translate the substituted value.",
+        },
+      },
+      "importExport.status.downloadedJsonValuesTranslated": {
+        description:
+          "Success-status message after a JSON round-trip export, counting the values that carried a translation into the downloaded document. Counts values rather than paragraphs because a JSON cell is one value under one key.",
+        placeholders: {
+          fileName: "Name of the downloaded file, e.g. 'en.json'. Do not translate the substituted value.",
+          count: "Number of values that carried a translation into the exported document.",
+        },
+      },
+      // AQU-2426: importing and splitting recordings.
+      "importExport.recordingChoice.title": { description: "Title of the last step of importing an audio or video file that came with no subtitle file: the person chooses to bring it in whole or transcribe it.", placeholders: { name: "The recording's file name, e.g. 'Session 4.mp3'." } },
+      "importExport.recordingChoice.titleMany": { description: "Title of the last step of importing several audio or video files that came with no subtitle file; one choice covers all of them.", placeholders: { count: "How many recordings (always 2 or more)." } },
+      "importExport.recordingChoice.description": { description: "Description under the title of the last import step for one recording with no subtitle file. Says why there is a choice. 'Lines' are the file's rows of text and audio." },
+      "importExport.recordingChoice.descriptionMany": { description: "Description under the title when several recordings with no subtitle file are imported together; one choice applies to all.", placeholders: { count: "How many recordings (always 2 or more)." } },
+      "importExport.recordingChoice.wholeNote": { description: "Note under the recording's name in the last import step: what 'Import whole recording' does. '⋯' is the More menu." },
+      "importExport.recordingChoice.wholeNoteMany": { description: "Same note as importExport.recordingChoice.wholeNote, for several recordings." },
+      "importExport.recordingChoice.captionsNotRead": { description: "Note in the last import step when ONE film (.mp4) or recording (.m4a) was too big to be read for captions stored inside it, so it is offered as if it had none. Says so and what to do.", placeholders: { name: "The file's name, e.g. 'Episode 101.mp4'.", maxSize: "The size limit, e.g. '95.0 MB'." } },
+      "importExport.recordingChoice.captionsNotReadMany": { description: "The same note when SEVERAL of the files being imported were too big to be read for captions stored inside them.", placeholders: { count: "How many files were not checked.", maxSize: "The size limit, e.g. '95.0 MB'." } },
+      "importExport.recordingChoice.inAll": { description: "Label of the total row under a list of recordings to import, before their total length.", maxLength: 20 },
+      "importExport.recordingChoice.list": { description: "Accessible name of the list of recordings in the last import step (screen readers only)." },
+      "importExport.recordingChoice.importWhole": { description: "Button in the last import step: bring the recording in as one line, without transcribing it. Singular or plural by how many recordings are being imported.", maxLength: 32 },
+      "importExport.recordingChoice.importTranscribe": { description: "Button in the last import step: transcribe the recording to find its lines; the next step shows what it will cost before anything runs. The ellipsis means a step follows.", maxLength: 32 },
+      "importExport.recordingChoice.whyNot": { description: "Accessible label of the (i) button beside a greyed 'Import and transcribe…' (screen readers only); a click opens the reason." },
+      "importExport.recordingChoice.costTitle": { description: "Title of the step that shows what transcribing one recording will cost, before it runs.", placeholders: { name: "The recording's file name." } },
+      "importExport.recordingChoice.costTitleMany": { description: "Title of the cost step when several recordings are transcribed together.", placeholders: { count: "How many recordings." } },
+      "importExport.recordingChoice.transcribeAndImport": { description: "Primary button of the cost step: import the recording(s) and transcribe them, finding their lines.", maxLength: 32 },
+      "importExport.recordingChoice.findsLines": { description: "Note in the cost step: what transcribing does to the recording." },
+      "importExport.recordingChoice.later": { description: "Added after the reason transcription isn't available, in the last import step." },
     },
   },
   surfaces: [],

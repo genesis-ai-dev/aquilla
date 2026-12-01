@@ -16,6 +16,7 @@ import {
   MenuSubContent,
   MenuSubTrigger,
 } from "@/components/ui/menu-parts"
+import { PlainUntilKeyboard } from "@/components/ui/plain-until-keyboard"
 
 type ContextMenuOpenChange = NonNullable<ContextMenuPrimitive.Root.Props["onOpenChange"]>
 type ContextMenuOpenChangeDetails = Parameters<ContextMenuOpenChange>[1]
@@ -52,7 +53,11 @@ function isRepositionDismissal(details: ContextMenuOpenChangeDetails) {
 
 const ContextMenuInstantContext = React.createContext<string | undefined>(undefined)
 
-function ContextMenu({ onOpenChange, ...props }: ContextMenuPrimitive.Root.Props) {
+function ContextMenu({
+  onOpenChange,
+  highlightItemOnHover = false,
+  ...props
+}: ContextMenuPrimitive.Root.Props) {
   const [instant, setInstant] = React.useState<string | undefined>(undefined)
 
   const handleOpenChange: ContextMenuOpenChange = (open, details) => {
@@ -79,6 +84,7 @@ function ContextMenu({ onOpenChange, ...props }: ContextMenuPrimitive.Root.Props
         data-slot="context-menu"
         onOpenChange={handleOpenChange}
         {...props}
+        highlightItemOnHover={highlightItemOnHover}
       />
     </ContextMenuInstantContext.Provider>
   )
@@ -103,17 +109,33 @@ function ContextMenuTrigger({
   )
 }
 
+/**
+ * Under the pointer, left edge on the click, opening downward. A context menu
+ * otherwise flips above the cursor, or slides up until the click sits on its
+ * bottom edge — a timeline chip at the bottom of the window always loses that.
+ * Neither axis is corrected, so the top stays under the click and the list
+ * scrolls in the space below it.
+ */
+const CONTEXT_MENU_COLLISION = {
+  side: "none",
+  align: "none",
+  fallbackAxisSide: "none",
+} as const
+
 function ContextMenuContent({
   className,
   align = "start",
-  alignOffset = 4,
-  side = "right",
-  sideOffset = 0,
+  alignOffset = 0,
+  side = "bottom",
+  sideOffset = 4,
+  anchor,
+  collisionAvoidance = CONTEXT_MENU_COLLISION,
+  children,
   ...props
 }: ContextMenuPrimitive.Popup.Props &
   Pick<
     ContextMenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    "align" | "alignOffset" | "side" | "sideOffset" | "anchor" | "collisionAvoidance"
   >) {
   const instant = React.useContext(ContextMenuInstantContext)
 
@@ -125,6 +147,8 @@ function ContextMenuContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        anchor={anchor}
+        collisionAvoidance={collisionAvoidance}
       >
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
@@ -134,15 +158,18 @@ function ContextMenuContent({
           // `data-instant="click"` for every mouse-driven context menu (a
           // `contextmenu` event has `detail === 0`, which its keyboard-press
           // heuristic reads as a keyboard press), so a bare `data-instant`
-          // selector would delete every entrance. `animate-none!` beats the
-          // enter/exit utilities regardless of the order Tailwind emits them in.
+          // selector would delete every entrance. `transition-none!` beats the
+          // open/close transition regardless of the order Tailwind emits them in.
           className={cn(
             POPUP_BASE,
-            "min-w-36 data-[instant=trigger-change]:animate-none!",
+            "min-w-36 data-[instant=trigger-change]:transition-none!",
             className,
           )}
           {...props}
-        />
+        >
+          {children}
+          <PlainUntilKeyboard />
+        </ContextMenuPrimitive.Popup>
       </ContextMenuPrimitive.Positioner>
     </ContextMenuPrimitive.Portal>
   )

@@ -2,13 +2,14 @@
 // CellActionRail aesthetic (rounded container, muted icons). Buttons:
 // Ask AI (push the selection into the agent chat as a chip) and Add to
 // terminology (popover that creates a concept without leaving the editor).
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import { BookOpen, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { SOURCE_SELECTION_RAIL_Z } from "@/lib/editor/source-cell-layers"
 import type { CellStore } from "@/hooks/useActiveCellStore"
 import type { Concept, ConceptDraft, TermMatchingSettings } from "@/lib/terminology/types"
+import { activeConceptsOf, hasSourceTermMatch } from "@/lib/terminology/source-lookup"
 import { TermLookupPopover } from "./TermLookupPopover"
 import { AddConceptPopover } from "./AddConceptDialog"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -34,6 +35,8 @@ export interface SourceSelectionToolbarProps {
   onToolbarMouseDown?: () => void
   /** AQU-260: called on mouseup/mouseleave so the parent resets the guard. */
   onToolbarMouseUp?: () => void
+  /** Smart Extensions apiRev 8: extension actions declaring `where: ["selection"]`. */
+  extensionActions?: ReactNode
 }
 
 export function SourceSelectionToolbar({
@@ -50,17 +53,17 @@ export function SourceSelectionToolbar({
   onViewConcept,
   onToolbarMouseDown,
   onToolbarMouseUp,
+  extensionActions,
 }: SourceSelectionToolbarProps) {
   const t = useT()
-  const activeConcepts = useMemo(() => concepts.filter((c) => c.status === "active"), [concepts])
+  // AQU-2654: the active list every source row shares, so the lookup cache is shared too.
+  const activeConcepts = activeConceptsOf(concepts)
+  // AQU-1272: the matcher's verdict, not a bidirectional substring test — the
+  // affordance has to appear on exactly the occurrences the project's fold /
+  // affix / forms settings recognise, and on no others.
   const hasMatch = useMemo(
-    () =>
-      activeConcepts.some(
-        (c) =>
-          c.sourceTerm.toLowerCase().includes(sourceSelection.toLowerCase()) ||
-          sourceSelection.toLowerCase().includes(c.sourceTerm.toLowerCase()),
-      ),
-    [activeConcepts, sourceSelection],
+    () => hasSourceTermMatch(sourceSelection, activeConcepts, termMatching),
+    [activeConcepts, sourceSelection, termMatching],
   )
 
   // AQU-260: preserve the browser selection + suppress the selectionchange guard.
@@ -90,6 +93,7 @@ export function SourceSelectionToolbar({
         <TermLookupPopover
           sourceTerm={sourceSelection}
           concepts={activeConcepts}
+          termMatching={termMatching}
           onViewConcept={onViewConcept}
           triggerIsNativeButton
         >
@@ -122,6 +126,7 @@ export function SourceSelectionToolbar({
           </Button>
         </AddConceptPopover>
       )}
+      {extensionActions}
     </div>
   )
 }

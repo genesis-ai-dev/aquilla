@@ -26,6 +26,7 @@ import {
   type OrgDeletedFile,
 } from "@/lib/sync/cloud-projects"
 import { unarchiveProjectRemote } from "@/lib/sync/archive"
+import { RestoreProjectDialog } from "@/components/RestoreProjectDialog"
 import { emitFileRestore, InsufficientRoleError } from "@/lib/sync/events-emit"
 import { archivedPath } from "@/lib/navigation/org-paths"
 import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
@@ -53,6 +54,7 @@ export function ArchivedProjects() {
   const [projectsLoadError, setProjectsLoadError] = useState<string | null>(null)
   const [filesLoadError, setFilesLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [restoreCandidateId, setRestoreCandidateId] = useState<string | null>(null)
   const [restoringId, setRestoringId] = useState<string | null>(null)
   const projectsRequestRef = useRef(0)
   const filesRequestRef = useRef(0)
@@ -308,12 +310,12 @@ export function ArchivedProjects() {
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb section="Archived" />}
+      header={<OrgBreadcrumb section={t("editor.navTitle.archivedProjects")} />}
       statusBar={null}
       main={
         <Page size="wide" data-testid="archived-projects-scroll">
           <PageHeader
-            title={t("org.orgSidebar.archived")}
+            title={t("editor.navTitle.archivedProjects")}
             description={
               tab === "files"
                 ? "Files deleted from projects in this organization. Restore one to put it back in its project."
@@ -352,7 +354,7 @@ export function ArchivedProjects() {
                     loadingLabel={t("org.archivedProjects.loadingLabel")}
                     getRowId={(p) => p.id}
                     initialSorting={[{ id: "archivedAt", desc: true }]}
-                    searchPlaceholder="Search archived projects…"
+                    searchPlaceholder={t("org.archivedProjects.searchPlaceholder")}
                     globalFilterFn={(row, _columnId, filterValue) => {
                       const q = String(filterValue).trim().toLowerCase()
                       if (!q) return true
@@ -361,7 +363,7 @@ export function ArchivedProjects() {
                     renderRowMenuItems={(p) => (
                       <MenuItem
                         disabled={restoringId != null}
-                        onClick={() => void handleRestoreProject(p.id)}
+                        onClick={() => setRestoreCandidateId(p.id)}
                       >
                         <ArchiveRestore className="size-4" />
                         {t("common.restore")}
@@ -405,7 +407,7 @@ export function ArchivedProjects() {
                     loadingLabel={t("org.archivedProjects.loadingDeletedFilesLabel")}
                     getRowId={(f) => f.fileId}
                     initialSorting={[{ id: "deletedAt", desc: true }]}
-                    searchPlaceholder="Search deleted files…"
+                    searchPlaceholder={t("org.archivedProjects.deletedFilesSearchPlaceholder")}
                     globalFilterFn={(row, _columnId, filterValue) => {
                       const q = String(filterValue).trim().toLowerCase()
                       if (!q) return true
@@ -455,6 +457,16 @@ export function ArchivedProjects() {
               </TabsContent>
             </Tabs>
           )}
+          <RestoreProjectDialog
+            open={restoreCandidateId != null}
+            onOpenChange={(open) => {
+              if (!open) setRestoreCandidateId(null)
+            }}
+            onConfirm={() => {
+              const id = restoreCandidateId
+              if (id) void handleRestoreProject(id)
+            }}
+          />
         </Page>
       }
     />

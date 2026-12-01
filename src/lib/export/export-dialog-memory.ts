@@ -31,7 +31,7 @@ export type SubtitleTarget = "subtitle" | "audio"
 
 export interface ExportDialogMemory {
   section: ExportSection | null
-  audioMode: "audio-by-character" | "audio-by-line" | "audio-chapter"
+  audioMode: "audio-by-character" | "audio-episode" | "audio-by-line" | "audio-chapter"
   subtitleTarget: SubtitleTarget
   /** The chosen format inside the third section. */
   foldFormat: string | null
@@ -40,6 +40,12 @@ export interface ExportDialogMemory {
   includeSource: boolean
   /** Chapter-audio stitch: play heading takes inside each chapter file. */
   includeChapterHeadings: boolean
+  /** AQU-1575: Audio by line copies the stored files, or writes every take
+   *  as 16-bit / 48 kHz / mono WAV. */
+  lineAudioFormat: "original" | "wav"
+  /** Sam, question 93: an audio export's mono loudness — as heard, or as a
+   *  single-channel meter reads it (export/mono-loudness.ts). */
+  monoLoudness: "heard" | "meter"
 }
 
 export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
@@ -51,6 +57,8 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   excludeLabels: false,
   includeSource: false,
   includeChapterHeadings: false,
+  lineAudioFormat: "original",
+  monoLoudness: "heard",
 }
 
 interface Entry {
@@ -62,10 +70,13 @@ interface Entry {
 const SECTIONS: readonly ExportSection[] = ["audio", "subtitle", "fold"]
 const AUDIO_MODES: readonly ExportDialogMemory["audioMode"][] = [
   "audio-by-character",
+  "audio-episode",
   "audio-by-line",
   "audio-chapter",
 ]
 const TARGETS: readonly SubtitleTarget[] = ["subtitle", "audio"]
+const LINE_AUDIO_FORMATS: readonly ExportDialogMemory["lineAudioFormat"][] = ["original", "wav"]
+const MONO_LOUDNESS: readonly ExportDialogMemory["monoLoudness"][] = ["heard", "meter"]
 
 const bool = (v: unknown, fallback: boolean): boolean =>
   typeof v === "boolean" ? v : fallback
@@ -101,6 +112,8 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     excludeLabels: bool(v.excludeLabels, false),
     includeSource: bool(v.includeSource, false),
     includeChapterHeadings: bool(v.includeChapterHeadings, false),
+    lineAudioFormat: oneOf(v.lineAudioFormat, LINE_AUDIO_FORMATS, DEFAULT_EXPORT_MEMORY.lineAudioFormat),
+    monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
   }
 }
 

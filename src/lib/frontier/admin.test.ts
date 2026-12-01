@@ -3,10 +3,14 @@ import {
   getAdminMe,
   getAdminOverview,
   getAdminOrgs,
+  getAdminOrgsPage,
   getAdminUsers,
   getAdminProjects,
+  getAdminProjectsPage,
   getAdminActivity,
+  verifyAdminElevation,
 } from "./admin"
+import { onElevationGranted } from "@/lib/errors/elevation-required-signal"
 
 const ORIG = global.fetch
 
@@ -67,6 +71,35 @@ describe("admin list endpoints unwrap their envelope", () => {
     expect((await getAdminProjects("jwt"))[0].id).toBe("p")
   })
 
+  it("pages projects with search, lens, and sort on the query string", async () => {
+    let url = ""
+    global.fetch = vi.fn(async (i: unknown) => {
+      url = typeof i === "string" ? i : (i as Request).url
+      return new Response(JSON.stringify({ projects: [{ id: "p" }], total: 4, limit: 50, offset: 50 }), {
+        status: 200,
+      })
+    }) as unknown as typeof fetch
+    const page = await getAdminProjectsPage("jwt", {
+      q: "john",
+      limit: 50,
+      offset: 50,
+      sort: "name",
+      dir: "asc",
+      lens: "active",
+      orgId: 3,
+    })
+    expect(page).toMatchObject({ total: 4, offset: 50, rows: [{ id: "p" }] })
+    const params = new URL(url).searchParams
+    expect(params.get("q")).toBe("john")
+    expect(params.get("limit")).toBe("50")
+    expect(params.get("offset")).toBe("50")
+    expect(params.get("sort")).toBe("name")
+    expect(params.get("lens")).toBe("active")
+    expect(params.get("orgId")).toBe("3")
+    mockJson({ orgs: [{ id: 1 }], total: 2, limit: 1, offset: 0 })
+    expect(await getAdminOrgsPage("jwt", { limit: 1, offset: 0 })).toMatchObject({ total: 2 })
+  })
+
   it("getAdminActivity passes the limit and unwraps { activity }", async () => {
     let url = ""
     global.fetch = vi.fn(async (i: unknown) => {
@@ -84,5 +117,27 @@ describe("admin list endpoints unwrap their envelope", () => {
     expect(err).toBeInstanceOf(Error)
     expect((err as Error).message).not.toMatch(/HTTP\s*403/)
     expect((err as Error).name).toBe("UserError")
+  })
+})
+
+describe("verifyAdminElevation (OPS-44)", () => {
+  it("announces the step-up once the code verifies, so held outbox work can retry", async () => {
+    const granted = vi.fn()
+    const unsubscribe = onElevationGranted(granted)
+    mockJson({ elevatedUntil: "2026-10-14T19:00:00.000Z" })
+    await expect(verifyAdminElevation("jwt", "123456")).resolves.toEqual({
+      elevatedUntil: "2026-10-14T19:00:00.000Z",
+    })
+    expect(granted).toHaveBeenCalledTimes(1)
+    unsubscribe()
+  })
+
+  it("stays quiet when the code is refused", async () => {
+    const granted = vi.fn()
+    const unsubscribe = onElevationGranted(granted)
+    mockJson({ error: "invalid code" }, 400)
+    await expect(verifyAdminElevation("jwt", "000000")).rejects.toMatchObject({ name: "UserError" })
+    expect(granted).not.toHaveBeenCalled()
+    unsubscribe()
   })
 })

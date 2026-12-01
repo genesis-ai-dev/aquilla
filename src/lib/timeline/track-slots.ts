@@ -140,9 +140,57 @@ export function slotsForTrack(trackId: string): string[] {
  * switched it off.
  */
 export function slotAudible(
-  state: { target: boolean; bySlot?: Record<string, boolean> },
+  state: { target: boolean; bySlot?: Record<string, boolean>; solo?: readonly string[]; drawn?: readonly string[] },
   slot: string,
 ): boolean {
+  // AQU-2664 (board 74): while any track is soloed, only the soloed ones are
+  // heard; a track's own mute still wins. The default row is soloed as
+  // `"target"`, under either of its two slots.
+  const key = isDefaultTrackSlot(slot) ? "target" : slot
+  const solo = activeSolo(state)
+  if (solo.length > 0 && !solo.includes(key)) return false
   if (isDefaultTrackSlot(slot)) return state.target
   return state.bySlot?.[slot] !== false
+}
+
+/** AQU-2664: is the source (the master element, the film) heard — on, and
+ *  not quiet because another track is soloed? Structural, like slotAudible. */
+export function sourceHeard(state: { source: boolean; solo?: readonly string[]; drawn?: readonly string[] }): boolean {
+  if (!state.source) return false
+  const solo = activeSolo(state)
+  return solo.length === 0 || solo.includes("source")
+}
+
+/**
+ * Review M4: the solo entries that count — those of rows still drawn. A
+ * soloed track that is deleted or hidden would otherwise silence every other
+ * row and the film, with no S lit anywhere to undo it. The entry is kept (not
+ * deleted), so the solo comes back with its row. With no `drawn` list yet
+ * (nothing has said which rows are drawn), every entry counts.
+ */
+export function activeSolo(state: { solo?: readonly string[]; drawn?: readonly string[] }): readonly string[] {
+  const solo = state.solo ?? []
+  if (solo.length === 0 || !state.drawn) return solo
+  const drawn = state.drawn
+  return solo.filter((k) => drawn.includes(k))
+}
+
+/**
+ * AQU-2252 (Sam, Oct 29): what laying a file out FOLLOWING ITS RECORDINGS
+ * needs to know about its tracks — every added audio track's slot (its takes
+ * are laid in beside the main track's), and which of those tracks were made
+ * layers (their takes set no line's length; every other track's do).
+ *
+ * The ONE answer the timeline, the transport and the play strip all pass to
+ * the programme, so none of them can count a line at a different length.
+ * Structural, so this leaf stays free of the track module.
+ */
+export function programmeTrackSlots(
+  tracks: readonly { id: string; kind: string; setsLineLengths?: boolean }[],
+): { layerSlots: string[]; layerTrackSlots: string[] } {
+  const added = tracks.filter((tr) => tr.kind === "audio")
+  return {
+    layerSlots: added.map((tr) => slotForTrack(tr.id)),
+    layerTrackSlots: added.filter((tr) => tr.setsLineLengths === false).map((tr) => slotForTrack(tr.id)),
+  }
 }

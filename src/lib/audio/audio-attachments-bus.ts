@@ -88,6 +88,15 @@ interface ShadowCore {
   /** Anchor for the phase's deadline: inject time while `binding`, and reset
    *  to "now" at the moment a fetch first observes the event left the outbox. */
   graceStartedAt: number
+  /**
+   * AQU-1978: the lane this overlay was made in, learned from the event it is
+   * bound to (`learnShadowLanes`): that event's tag, `''` being the former
+   * default lane; `null` for a shared write (an import's programme audio);
+   * `undefined` until the event is known. A read paints only its own lane's
+   * overlays (`shadowInLane`) — before this, a take still waiting to sync in
+   * Spanish showed in every lane the editor was switched to.
+   */
+  lane?: string | null
 }
 
 export type OptimisticShadow = ShadowCore &
@@ -101,7 +110,40 @@ export type OptimisticShadow = ShadowCore &
         claimsSelection: boolean
       }
     | { kind: "remove"; audioId: string; slot: AudioSlot }
+    /** The slot is left with nothing selected (2026-09-28). The takes stay;
+     *  only the slot's selection empties. */
+    | { kind: "deselect"; slot: AudioSlot }
+    /** AQU-2654: the WORDS on a take changed (speech recognition answered, a
+     *  transcript was corrected, cleaned up or cleared). A patch over the
+     *  clip the read already holds: it adds no clip and chooses none, the way
+     *  the `wordsOnly` re-attach it stands for does. */
+    | { kind: "words"; audioId: string; words: AudioWordsPatch }
   )
+
+/**
+ * What a words-only re-attach changes on a take. A field left out is a field
+ * the write leaves alone (the server keeps `asr_text` through an attach with no
+ * `asr`); `timings` and `transcriptAi` are always written by such an attach, so
+ * every caller states them.
+ */
+export interface AudioWordsPatch {
+  /** The transcript's word timings, as sent. `[]` clears the transcript. */
+  timings: readonly AudioWordTiming[]
+  /** What ASR heard. `""` is a clear. */
+  asrText?: string
+  asrModel?: string
+  /** The AI-cleanup mark; `null` when this write removes it. */
+  transcriptAi: { model: string; at: number; changes: number } | null
+}
+
+/** A word timing as the read hands it back (`CellAudioEntry.audioTimings`). */
+export interface AudioWordTiming {
+  word: string
+  start: number
+  end: number
+  t0: number
+  t1: number
+}
 
 /** How long an overlay outlives its event's departure from the outbox. */
 export const SETTLED_GRACE_MS = 12_000
@@ -238,20 +280,25 @@ function withoutViewFlags(att: AudioAttachmentOut): AudioAttachmentOut {
  *     keeps its claim and its own values.
  * A claiming inject keeps the original supersede-outright semantics: it
  * represents a NEW user intent, which really should win.
+ *
+ * AQU-2492 (review, Nov 9), finding 1: `opts.revive` is a non-claiming paint
+ * of a clip THIS write brings back — the Redo of a cut names the piece its
+ * Undo removed. It is a user intent like a claiming one: it supersedes the
+ * pending delete of that clip and any older paint of it, and claims nothing.
  */
 export function injectOptimisticAudioAttachment(
   fileId: string,
   cellId: string,
   incoming: AudioAttachmentOut,
   eventId?: string | Promise<string>,
-  opts?: { claimSelection?: boolean },
+  opts?: { claimSelection?: boolean; revive?: boolean },
 ): void {
   const claimSelection = opts?.claimSelection ?? true
   const attachment = withoutViewFlags(incoming)
   const byCell = cellMap(fileId)
   const list = byCell.get(cellId) ?? []
 
-  if (!claimSelection) {
+  if (!claimSelection && !opts?.revive) {
     // The user's delete outranks a metadata write — drop this paint entirely.
     if (list.some((s) => s.kind === "remove" && s.audioId === attachment.audioId)) return
     const live = list.find(
@@ -280,6 +327,10 @@ export function injectOptimisticAudioAttachment(
       if (s.kind === "attach" && s.att.slot === attachment.slot) s.claimsSelection = false
     }
   }
+  // A new selection in a slot outranks an earlier "nothing selected" there.
+  const unblocked = claimSelection
+    ? kept.filter((s) => !(s.kind === "deselect" && s.slot === attachment.slot))
+    : kept
   const shadow: OptimisticShadow = {
     key: nextShadowKey++,
     eventId: null,
@@ -289,7 +340,7 @@ export function injectOptimisticAudioAttachment(
     att: attachment,
     claimsSelection: claimSelection,
   }
-  byCell.set(cellId, [...kept, shadow])
+  byCell.set(cellId, [...unblocked, shadow])
   attachEventBinding(fileId, shadow, eventId)
   broadcast(fileId, cellId, shadow)
 }
@@ -328,6 +379,17 @@ export function injectOptimisticAudioTrim(
       ...live.att,
       trimStartMs: attachment.trimStartMs,
       trimEndMs: attachment.trimEndMs,
+      // AQU-2664: and a reading measured just after the take was made, so it
+      // plays evened out at once (only when this overlay carries one).
+      ...(attachment.evenTargetLufs !== undefined ? { evenTargetLufs: attachment.evenTargetLufs } : {}),
+      ...(attachment.loudnessLufs != null
+        ? {
+            loudnessLufs: attachment.loudnessLufs,
+            truePeakDb: attachment.truePeakDb,
+            loudnessFromMs: attachment.loudnessFromMs,
+            loudnessToMs: attachment.loudnessToMs,
+          }
+        : {}),
     }
     attachEventBinding(fileId, live, eventId)
     broadcast(fileId, cellId, live)
@@ -374,7 +436,12 @@ export function injectOptimisticAudioPlace(
 
   const live = list.find((s) => s.kind === "attach" && s.att.audioId === attachment.audioId)
   if (live && live.kind === "attach") {
-    live.att = { ...live.att, targetOffsetMs: attachment.targetOffsetMs }
+    // AQU-2267: both places — a move states the take's place in each timing.
+    live.att = {
+      ...live.att,
+      targetOffsetMs: attachment.targetOffsetMs,
+      recordingsOffsetMs: attachment.recordingsOffsetMs,
+    }
     attachEventBinding(fileId, live, eventId)
     broadcast(fileId, cellId, live)
     return
@@ -428,6 +495,75 @@ export function injectOptimisticAudioRemove(
   broadcast(fileId, cellId, shadow)
 }
 
+/**
+ * Optimistically empty a slot's selection (2026-09-28) — the takes stay listed,
+ * nothing in the slot is selected. Supersedes an earlier deselect of the same
+ * slot, and an older attach in the slot surrenders its selection claim, exactly
+ * as it would to a newer select.
+ */
+export function injectOptimisticAudioDeselect(
+  fileId: string,
+  cellId: string,
+  slot: AudioSlot,
+  eventId?: string | Promise<string>,
+): void {
+  const byCell = cellMap(fileId)
+  const list = byCell.get(cellId) ?? []
+  const kept = list.filter((s) => !(s.kind === "deselect" && s.slot === slot))
+  for (const s of kept) {
+    if (s.kind === "attach" && s.att.slot === slot) s.claimsSelection = false
+  }
+  const shadow: OptimisticShadow = {
+    key: nextShadowKey++,
+    eventId: null,
+    phase: "binding",
+    graceStartedAt: Date.now(),
+    kind: "deselect",
+    slot,
+  }
+  byCell.set(cellId, [...kept, shadow])
+  attachEventBinding(fileId, shadow, eventId)
+  broadcast(fileId, cellId, shadow)
+}
+
+/**
+ * AQU-2654: optimistically put a take's new words on screen — what the
+ * words-only `cell.audio.attach` just queued will make true. Readers patch the
+ * one cell they already hold, so a transcript save does not wait on the flush
+ * and a re-read of the whole file to be seen.
+ *
+ * It claims no selection and paints no "saving" badge on the take: the take
+ * itself is saved, only words about it are in flight. A newer write to the
+ * same take supersedes an older one but keeps what the older one stated and
+ * the newer one leaves alone (a cleanup queued behind the transcription it
+ * cleans up must not un-hear the take while both are still queued).
+ */
+export function injectOptimisticAudioWords(
+  fileId: string,
+  cellId: string,
+  audioId: string,
+  words: AudioWordsPatch,
+  eventId?: string | Promise<string>,
+): void {
+  const byCell = cellMap(fileId)
+  const list = byCell.get(cellId) ?? []
+  // A take this device is deleting gets no words painted back onto it.
+  if (list.some((s) => s.kind === "remove" && s.audioId === audioId)) return
+  const older = list.find((s) => s.kind === "words" && s.audioId === audioId)
+  const shadow: OptimisticShadow = {
+    key: nextShadowKey++,
+    eventId: null,
+    phase: "binding",
+    graceStartedAt: Date.now(),
+    kind: "words",
+    audioId,
+    words: older?.kind === "words" ? { ...older.words, ...words } : words,
+  }
+  byCell.set(cellId, [...list.filter((s) => s !== older), shadow])
+  attachEventBinding(fileId, shadow, eventId)
+  broadcast(fileId, cellId, shadow)
+}
+
 /** The live overlay map for a file (cellId → shadows). Readers may prune it. */
 export function getOptimisticShadows(fileId: string): Map<string, OptimisticShadow[]> {
   return shadowsByFile.get(fileId) ?? new Map()
@@ -471,6 +607,68 @@ export function markShadowsSettled(
 /** Drop every overlay for a file (used by tests). */
 export function clearOptimisticShadows(fileId: string): void {
   shadowsByFile.delete(fileId)
+}
+
+/**
+ * AQU-1978: the lane a `cell.audio.*` event writes in, as its payload says:
+ * the tag (`''` when it names none — the former default lane, which every
+ * audio emitter spells by omission), or `null` for the shared programme audio
+ * an import declares (`role: "source"`), which belongs to every lane. An event
+ * naming its lane only by id cannot be mapped to a tag here: `undefined`.
+ */
+export function audioEventLane(payload: unknown): string | null | undefined {
+  const p = (payload ?? {}) as { targetLang?: unknown; laneId?: unknown; role?: unknown }
+  if (p.role === "source") return null
+  if (typeof p.targetLang === "string") return p.targetLang
+  if (typeof p.laneId === "string" && p.laneId !== "") return undefined
+  return ""
+}
+
+/**
+ * AQU-1978: stamp each overlay with the lane of the event it is bound to, read
+ * off that event's outbox record. Write-once: the event is fixed once bound,
+ * and a record that has left the outbox can no longer be read, so the lane is
+ * kept from the first sighting. Records without an event (or for no overlay
+ * here) are ignored.
+ */
+export function learnShadowLanes(
+  fileId: string,
+  records: readonly { id: string; event?: { payload?: unknown } | null }[],
+): void {
+  const byCell = shadowsByFile.get(fileId)
+  if (!byCell || records.length === 0) return
+  const laneByEvent = new Map<string, string | null>()
+  for (const record of records) {
+    if (!record.event) continue
+    const lane = audioEventLane(record.event.payload)
+    if (lane !== undefined) laneByEvent.set(record.id, lane)
+  }
+  if (laneByEvent.size === 0) return
+  for (const list of byCell.values()) {
+    for (const s of list) {
+      if (s.lane !== undefined || !s.eventId || !laneByEvent.has(s.eventId)) continue
+      s.lane = laneByEvent.get(s.eventId)!
+    }
+  }
+}
+
+/**
+ * AQU-1978: does this overlay belong on a read of `lane`?
+ *
+ *   - a read of every lane (`undefined`) shows every overlay, as before;
+ *   - the shared programme audio's own clip data (a trim, a placement) is the
+ *     same row in every lane, so it shows everywhere — but choosing it as a
+ *     lane's take (an overlay that claims the slot) is that lane's choice;
+ *   - an overlay whose lane is not known yet shows, as before: it was made in
+ *     the lane on screen moments ago;
+ *   - otherwise only on its own lane's read. `''` matches `''`, so an old
+ *     project's default lane is unchanged.
+ */
+export function shadowInLane(shadow: OptimisticShadow, lane: string | undefined): boolean {
+  if (lane === undefined) return true
+  if (shadow.kind === "attach" && shadow.att.role === "source" && !shadow.claimsSelection) return true
+  if (shadow.lane === undefined || shadow.lane === null) return true
+  return shadow.lane === lane
 }
 
 // ── Rehydration from the durable outbox (fortify round) ─────────────────────
@@ -544,6 +742,9 @@ export async function rehydrateShadowsFromOutbox(projectId: string, fileId: stri
       const url = payload.url
       const slot = payload.slot
       if (typeof audioId !== "string" || typeof url !== "string") continue
+      // AQU-2426 (review, Nov 9): a words-only re-attach adds no clip and
+      // chooses none, so it has nothing to show while it is queued.
+      if (payload.wordsOnly === true) continue
       // ANY non-empty slot. (AQU-646 stage 3)
       //
       // This used to accept only the two well-known names, which meant a
@@ -583,6 +784,22 @@ export async function rehydrateShadowsFromOutbox(projectId: string, fileId: stri
       // only matters for which selection the remove shadow clears, and the
       // read-side prune keys removes by audioId — recording covers both.
       injectOptimisticAudioRemove(fileId, cellId, audioId, "recording", record.id)
+    } else if (event.kind === "cell.audio.uncut") {
+      // AQU-2492: an undo of a cut removes the piece the cut made, as the
+      // remove it replaces did (pending only, for the same reason).
+      const pieceAudioId = payload.pieceAudioId
+      if (typeof pieceAudioId !== "string" || record.status !== "pending") continue
+      injectOptimisticAudioRemove(fileId, cellId, pieceAudioId, "recording", record.id)
+    } else if (event.kind === "cell.audio.select" && payload.audioId === null) {
+      // A queued "nothing selected" (2026-09-28) — pending only, like removes:
+      // a stuck one asserts nothing the server holds.
+      const slot = payload.slot
+      if (record.status !== "pending" || typeof slot !== "string" || slot === "") continue
+      injectOptimisticAudioDeselect(fileId, cellId, slot, record.id)
     }
   }
+  // AQU-1978: each rebuilt overlay keeps to the lane its queued event names.
+  // Without this a take queued in one lane came back after a reload painted
+  // into every lane until the flusher delivered it.
+  learnShadowLanes(fileId, records)
 }

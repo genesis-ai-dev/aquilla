@@ -4,6 +4,7 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { describe, expect, it } from "vitest"
 import { isReleaseBranch } from "./release-plan.mjs"
+import { hostedPosthog } from "./hosted-posthog.mjs"
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..")
 const deploymentManifest = JSON.parse(
@@ -15,9 +16,13 @@ const deploymentManifest = JSON.parse(
     requiredBindings: Record<string, string>
     environments: Record<string, {
       worker: string
+      apiHost?: string
       routes: string[]
       requiredSecrets?: string[]
+      /** Bindings only this environment must have (AQU-2469). */
+      requiredBindings?: Record<string, string>
       plainText: Record<string, string>
+      deploymentOnlyPlainText?: Record<string, string>
       hyperdrives: Record<string, string>
       r2Buckets: Record<string, string>
     }>
@@ -26,6 +31,42 @@ const deploymentManifest = JSON.parse(
 
 function readRepoFile(...segments: string[]): string {
   return readFileSync(path.join(REPO_ROOT, ...segments), "utf8")
+}
+
+// AQU-1539: the deploy-credential contract below must hold for EVERY job that
+// runs a `deploy:aquilla*` command, not a hand-maintained list of job names, so
+// a newly added deploy surface cannot reintroduce the gap unnoticed.
+function workflowJobs(workflow: string): { name: string; body: string }[] {
+  const jobsIndex = workflow.indexOf("\njobs:\n")
+  expect(jobsIndex).toBeGreaterThan(-1)
+  const jobsBlock = workflow.slice(jobsIndex + "\njobs:\n".length)
+  const headings = [...jobsBlock.matchAll(/^ {2}([A-Za-z0-9_-]+):$/gm)]
+  expect(headings.length).toBeGreaterThan(0)
+  return headings.map((heading, index) => ({
+    name: heading[1],
+    body: jobsBlock.slice(
+      heading.index!,
+      index + 1 < headings.length ? headings[index + 1].index! : undefined,
+    ),
+  }))
+}
+
+// The step, not the job: a `deploy:aquilla*` command only sees the `env:` of the
+// step that runs it, so credentials parked on a sibling step do not count.
+// Whole-line comments are dropped first — the workflow documents these very
+// commands and secret names in prose, and a comment is not a credential.
+function workflowSteps(job: string): string[] {
+  const indices = [...job.matchAll(/^ {6}- /gm)].map((match) => match.index!)
+  return indices
+    .map((start, index) =>
+      job.slice(start, index + 1 < indices.length ? indices[index + 1] : undefined),
+    )
+    .map((step) =>
+      step
+        .split("\n")
+        .filter((line) => !/^\s*#/.test(line))
+        .join("\n"),
+    )
 }
 
 function tomlBlock(config: string, marker: string): string {
@@ -155,7 +196,57 @@ describe("worker deployment environment contract", () => {
     },
   )
 
-  // The release bot cuts release/YYYY/MM/DD-NN for the Nth slice cut on a given
+  // release-deploy.yml runs on a schedule, so GitHub reports the default branch
+  // (`dev`) while its deploy job checks out the release branch the check job
+  // chose. The job names that branch in DEPLOY_REF_NAME, and the guard checks
+  // it against the checkout exactly as it checks GITHUB_REF_NAME, so a checkout
+  // that drifted from the chosen ref still aborts.
+  describe("DEPLOY_REF_NAME names the ref a scheduled workflow chose at run time", () => {
+    const guard = path.join(REPO_ROOT, "scripts", "verify-deploy-branch.sh")
+    const release = "release/2026/11/02-02"
+
+    function runGuard(gitBranch: string, env: Record<string, string>) {
+      const tempRepo = mkdtempSync(path.join(tmpdir(), "aquilla-deploy-guard-"))
+      try {
+        expect(spawnSync("git", ["init", "-b", gitBranch], { cwd: tempRepo }).status).toBe(0)
+        return spawnSync("bash", [guard, "release"], {
+          cwd: tempRepo,
+          encoding: "utf8",
+          env: { GITHUB_ACTIONS: "true", ...env },
+        })
+      } finally {
+        rmSync(tempRepo, { recursive: true, force: true })
+      }
+    }
+
+    it("accepts the release checkout when GitHub reports dev", () => {
+      const result = runGuard(release, { GITHUB_REF_NAME: "dev", DEPLOY_REF_NAME: release })
+      expect(result.stderr).toBe("")
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain(`OK: branch '${release}'`)
+    })
+
+    it("still aborts when the checkout is not the named ref", () => {
+      const result = runGuard("release/2026/11/02-01", { GITHUB_REF_NAME: "dev", DEPLOY_REF_NAME: release })
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain(`CI reports branch '${release}'`)
+    })
+
+    it("without it, a scheduled run's dev ref aborts against a release checkout", () => {
+      const result = runGuard(release, { GITHUB_REF_NAME: "dev" })
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain("CI reports branch 'dev'")
+    })
+
+    it("is set by release-deploy.yml's deploy job from the branch the check job chose", () => {
+      const workflow = readRepoFile(".github", "workflows", "release-deploy.yml")
+      const deploy = workflowJobs(workflow).find((job) => job.name === "deploy")
+      expect(deploy?.body).toContain("DEPLOY_REF_NAME: ${{ needs.check.outputs.branch }}")
+      expect(deploy?.body).toContain("ref: ${{ needs.check.outputs.branch }}")
+    })
+  })
+
+  // The Release cut workflow cuts release/YYYY/MM/DD-NN for the Nth slice cut on a given
   // day. Four checkers each decide whether a branch name counts as a release
   // branch: the three shell scripts here, plus isReleaseBranch in
   // release-plan.mjs. One shared table is what keeps their four regexes in
@@ -228,6 +319,7 @@ describe("worker deployment environment contract", () => {
     ["sync-worker/wrangler.toml", "aquilla-sync-worker-local", "aquilla-sync-worker", "bash ../scripts/verify-deploy-branch.sh release"],
     ["auth-worker/wrangler.toml", "aquilla-identity-local", "aquilla-identity", "bash ../scripts/verify-deploy-branch.sh release"],
     ["agent-worker/wrangler.toml", "aquilla-agent-sandbox-local", "aquilla-agent-sandbox", "bash ../scripts/verify-deploy-branch.sh release"],
+    ["monitor-worker/wrangler.toml", "aquilla-monitor-local", "aquilla-monitor", "bash ../scripts/verify-deploy-branch.sh release"],
     ["resource-worker/wrangler.toml", "aquilla-resources-local", "aquilla-resources", "bash ../scripts/verify-deploy-branch.sh release"],
   ])(
     "keeps the unnamed profile in %s away from production",
@@ -241,6 +333,32 @@ describe("worker deployment environment contract", () => {
       expect(topLevel).not.toContain(`name = "${productionName}"`)
       expect(production).toContain(`name = "${productionName}"`)
       expect(productionBuild).toContain(`command = "${guardCommand}"`)
+    },
+  )
+
+  // Wrangler would inherit the top-level [observability] block, but each deployed
+  // env declares its own so a top-level edit can't switch Workers Logs off.
+  it.each(
+    ["sync-worker/wrangler.toml", "auth-worker/wrangler.toml", "agent-worker/wrangler.toml", "monitor-worker/wrangler.toml"]
+      .flatMap((file) => ["production", "development"].map((profile) => [file, profile])),
+  )("keeps Workers Logs enabled in %s [env.%s]", (file, profile) => {
+    const config = readRepoFile(...file.split("/"))
+    const observability = tomlBlock(config, `[env.${profile}.observability]`)
+
+    expect(observability).toContain("enabled = true")
+  })
+
+  // AQU-1166: the two DB-heavy Workers run near Hyperdrive→Neon rather than at the
+  // requester's edge PoP. [placement] is not inherited by env blocks either, so a
+  // deployed profile that omits its own copy silently loses co-location.
+  it.each(["sync-worker/wrangler.toml", "auth-worker/wrangler.toml"])(
+    "co-locates %s with Postgres via Smart Placement in every deployed profile",
+    (file) => {
+      const config = readRepoFile(...file.split("/"))
+
+      for (const marker of ["[placement]", "[env.production.placement]", "[env.development.placement]"]) {
+        expect(tomlBlock(config, marker)).toContain('mode = "smart"')
+      }
     },
   )
 
@@ -259,27 +377,27 @@ describe("worker deployment environment contract", () => {
     [
       "production",
       "aquilla-sync-worker",
-      "api.aquilla.app/sync/*",
+      "api.aquilla.app",
       "aquilla-snapshots",
       "69bcc10e67464f2eaf4fe91a9141e7cd",
     ],
     [
       "development",
       "aquilla-sync-worker-dev",
-      "api.dev.aquilla.app/sync/*",
+      "api.dev.aquilla.app",
       "aquilla-snapshots-dev",
       "53581197ff7a4202a5ed0ef08537d4a6",
     ],
   ])(
     "keeps %s sync routing and storage isolated",
-    (profile, workerName, route, bucket, hyperdriveId) => {
+    (profile, workerName, apiHost, bucket, hyperdriveId) => {
       const config = readRepoFile("sync-worker", "wrangler.toml")
       const environment = tomlBlock(config, `[env.${profile}]`)
       const snapshots = tomlBlock(config, `[[env.${profile}.r2_buckets]]`)
       const hyperdrive = tomlBlock(config, `[[env.${profile}.hyperdrive]]`)
 
       expect(environment).toContain(`name = "${workerName}"`)
-      expect(environment).toContain(`routes = ["${route}"]`)
+      expect(environment).toContain(`routes = ["${apiHost}/sync/*", "${apiHost}/robots.txt"]`)
       expect(snapshots).toContain(`bucket_name = "${bucket}"`)
       expect(hyperdrive).toContain(`id = "${hyperdriveId}"`)
     },
@@ -407,6 +525,21 @@ describe("worker deployment environment contract", () => {
     expect(agentPackage.scripts?.["deploy:development"]).toContain("--env=development")
   })
 
+  // Agent fetch tools check robots.txt on the API host before calling the
+  // Agent API. With no Worker on `<apiHost>/robots.txt` the host answered 522,
+  // which RFC 9309 says to read as "disallow everything", so agents refused to
+  // connect. Every API host must route robots.txt to sync-worker.
+  it.each(Object.entries(deploymentManifest.surfaces.sync.environments))(
+    "routes %s API-host robots.txt to sync-worker so agents are not blocked",
+    (environment, expected) => {
+      expect(expected.apiHost).toBeTruthy()
+      const robotsRoute = `${expected.apiHost}/robots.txt`
+      expect(expected.routes).toContain(robotsRoute)
+      const config = readRepoFile("sync-worker", "wrangler.toml")
+      expect(environmentSection(config, environment)).toContain(`"${robotsRoute}"`)
+    },
+  )
+
   it("keeps every Wrangler environment synchronized with the canonical manifest", () => {
     const configFiles = {
       web: "wrangler.toml",
@@ -420,7 +553,7 @@ describe("worker deployment environment contract", () => {
         const section = environmentSection(config, environment)
         expect(section).toContain(`name = "${expected.worker}"`)
         for (const route of expected.routes) expect(section).toContain(`"${route}"`)
-        for (const [name, value] of Object.entries(expected.plainText)) {
+        for (const [name, value] of Object.entries({ ...expected.plainText, ...expected.deploymentOnlyPlainText })) {
           expect(section).toContain(`${name} = "${value}"`)
         }
         for (const [name, id] of Object.entries(expected.hyperdrives)) {
@@ -431,7 +564,11 @@ describe("worker deployment environment contract", () => {
           expect(section).toContain(`binding = "${name}"`)
           expect(section).toContain(`bucket_name = "${bucket}"`)
         }
-        for (const [name, type] of Object.entries(surfaceConfig.requiredBindings)) {
+        const requiredBindings: Record<string, string> = {
+          ...surfaceConfig.requiredBindings,
+          ...(expected.requiredBindings ?? {}),
+        }
+        for (const [name, type] of Object.entries(requiredBindings)) {
           const declaration = type === "send_email" || type === "durable_object_namespace"
             ? `name = "${name}"`
             : `binding = "${name}"`
@@ -439,6 +576,16 @@ describe("worker deployment environment contract", () => {
         }
       }
     }
+  })
+
+  it("binds the dev access list on the development identity Worker only (AQU-2469)", () => {
+    const config = readRepoFile("auth-worker", "wrangler.toml")
+    expect(environmentSection(config, "development")).toContain('binding = "DEV_ACCESS_LIST"')
+    expect(environmentSection(config, "production")).not.toContain("DEV_ACCESS_LIST")
+    const identity = deploymentManifest.surfaces.identity
+    expect(identity.requiredBindings).not.toHaveProperty("DEV_ACCESS_LIST")
+    expect(identity.environments.production).not.toHaveProperty("requiredBindings")
+    expect(identity.environments.development.requiredBindings).toEqual({ DEV_ACCESS_LIST: "kv_namespace" })
   })
 
   it("keeps retired staging outside the executable deployment contract", () => {
@@ -563,6 +710,19 @@ describe("worker deployment environment contract", () => {
     expect(scripts["deploy:aquilla:sync"]).toContain("cloudflare-version-deploy.mjs sync production")
     expect(scripts["deploy:aquilla:auth"]).toContain("cloudflare-version-deploy.mjs identity production")
 
+    // AQU-1405: every SPA deploy carries the previous build's hashed chunks
+    // forward (and republishes asset-manifest.json) BEFORE upload — otherwise a
+    // tab open across the deploy 404s the chunks its index.html names.
+    for (const [script, origin] of [
+      ["deploy:aquilla:spa", "https://aquilla.app"],
+      ["deploy:aquilla:dev:spa", "https://dev.aquilla.app"],
+    ] as const) {
+      const command = scripts[script]
+      expect(command).toContain(`node scripts/retain-previous-assets.mjs dist ${origin}`)
+      expect(command.indexOf("retain-previous-assets.mjs"))
+        .toBeLessThan(command.indexOf("cloudflare-version-deploy.mjs"))
+    }
+
     for (const brand of ["codex", "honeycomb", "context"]) {
       const command = scripts[`deploy:${brand}`]
       expect(command).toContain("pnpm run prepare:pages-deployment-artifacts")
@@ -607,7 +767,7 @@ describe("worker deployment environment contract", () => {
     expect(workersBuild).toContain("normalizedBranch === \"main\" ? \"production\" : \"development\"")
     expect(workersBuild).toContain("promote: false")
     expect(workersBuildScript).not.toContain("api.aquilla.app")
-    expect(workersBuildScript).toContain("pnpm exec tsc -b")
+    expect(workersBuildScript).toContain("pnpm run typecheck")
     expect(readRepoFile("scripts", "cloudflare-stack-preview.mjs")).toContain('verify(join(cwd, "dist"))')
   })
 
@@ -618,14 +778,53 @@ describe("worker deployment environment contract", () => {
     const build = readRepoFile("scripts", "ci-build.sh")
     expect(rootPackage.scripts["build:workers-build"])
       .toBe("bash scripts/ci-build.sh")
-    expect(rootPackage.scripts["build:compile"]).toBe("tsc -b && vite build")
-    expect(build).toContain("pnpm exec tsc -b")
+    expect(rootPackage.scripts["build:compile"]).toBe("pnpm run typecheck && vite build")
+    expect(build).toContain("pnpm run typecheck")
+    // esbuild bundles the Workers without type-checking them.
+    expect(build).toContain("pnpm --dir auth-worker run type-check")
+    expect(build).toContain("pnpm --dir sync-worker run type-check")
     expect(build).not.toMatch(/pnpm (?:test|lint|run build\n)/)
     expect(build).not.toMatch(/scan:secrets|idml:gate|neon:check/)
     const hook = readRepoFile(".husky", "pre-push")
     expect(hook).toContain("pnpm run scan:secrets")
     expect(hook).toContain("pnpm run test:e2e:affected")
     expect(hook).not.toMatch(/pnpm (?:test$|run check:push|run test:e2e:smoke)/m)
+  })
+
+  it("type-checks every build with an explicit heap the build machines can back", () => {
+    // The app project needs about 4.8 GB of heap when GC is not squeezed, and
+    // Node's default ceiling is about 4 GB at best, so a bare `tsc -b` passes
+    // only while the collector keeps up: on 2026-11-26 one 175 MB JSON import
+    // ended it with "JavaScript heap out of memory". A red type-check fails the
+    // Cloudflare preview of every PR, the dev deploy and release-verify alike,
+    // so all of them go through the one script that sets the ceiling.
+    const { scripts } = JSON.parse(readRepoFile("package.json")) as {
+      scripts: Record<string, string>
+    }
+    const heap = /^node --max-old-space-size=(\d+) node_modules\/typescript\/bin\/tsc -b$/
+      .exec(scripts.typecheck)
+    expect(heap, "typecheck must run tsc -b under an explicit heap").not.toBeNull()
+    const heapMb = Number(heap![1])
+    // Above the 4.8 GB the app project uses today, and at least 1 GiB under the
+    // smallest machines that run it: the 7 GB macOS runners (tauri-*.yml) and
+    // the 8 GB Workers Builds container.
+    expect(heapMb).toBeGreaterThanOrEqual(5120)
+    expect(heapMb).toBeLessThanOrEqual(6144)
+    const bare = Object.entries(scripts)
+      .filter(([name, command]) => name !== "typecheck" && /\btsc -b\b/.test(command))
+      .map(([name]) => name)
+    expect(bare, "use `pnpm run typecheck` instead of a bare `tsc -b`").toEqual([])
+    for (const name of ["build", "build:compile", "build:codex", "build:honeycomb", "build:context"]) {
+      expect(scripts[name], name).toContain("pnpm run typecheck && ")
+    }
+    const ci = readRepoFile(".github", "workflows", "ci.yml")
+    expect(ci, "ci.yml").toContain("run: pnpm run typecheck --noEmit")
+    expect(ci, "ci.yml").not.toMatch(/run: npx tsc -b/)
+    // release-verify is the build since 2026-11-27, and the `build` script
+    // (checked above) type-checks through `pnpm run typecheck`.
+    const verify = readRepoFile(".github", "workflows", "release-verify.yml")
+    expect(verify, "release-verify.yml").toContain("run: pnpm run build")
+    expect(verify, "release-verify.yml").not.toMatch(/run: npx tsc -b/)
   })
 
   it("keeps all live deployments off automatic push triggers", () => {
@@ -642,21 +841,25 @@ describe("worker deployment environment contract", () => {
 
     expect(ciWorkflow).not.toContain("cloudflare-version-deploy.mjs")
     expect(ciTriggers).not.toContain("push:")
-    expect(ciTriggers).not.toContain("pull_request:")
+    expect(ciTriggers).toContain("pull_request:")
     expect(ciTriggers).toContain("workflow_dispatch:")
     expect(workerTriggers).not.toContain("push:")
     expect(workerTriggers).toContain("workflow_dispatch:")
   })
 
-  it("keeps GitHub CI available only by explicit dispatch", () => {
+  it("runs the test gate on pull requests into dev and keeps dispatch", () => {
     const workflow = readRepoFile(".github", "workflows", "ci.yml")
     const triggers = workflow.slice(workflow.indexOf("\non:"), workflow.indexOf("\nconcurrency:"))
 
+    expect(triggers).toContain("pull_request:")
+    expect(triggers).toContain("branches: [dev]")
     expect(triggers).not.toContain("paths-ignore")
     expect(triggers).not.toContain("paths:")
-    expect(triggers).not.toContain("pull_request:")
     expect(triggers).not.toContain("push:")
     expect(triggers).toContain("workflow_dispatch:")
+    expect(workflow).toContain("Reporting success so a path-filter skip cannot block branch protection.")
+    expect(workflow).toContain("if: github.event_name == 'workflow_dispatch'")
+    expect(workflow).toContain("pnpm test:idml")
   })
 
   it("fails worker-suite change detection open for shared deployment inputs", () => {
@@ -666,6 +869,104 @@ describe("worker deployment environment contract", () => {
     expect(changesJob).toContain("No usable diff base; running every worker suite")
     expect(changesJob).toContain("node scripts/resolve-worker-test-scope.mjs --all")
     expect(changesJob).toContain("node scripts/resolve-worker-test-scope.mjs")
+  })
+
+  // AQU-682 / AQU-1157: the Neon migration guard covered the Workers only, so a
+  // dev deploy whose schema-guard failed still published the SPA —
+  // dev.aquilla.app served new front-end code against old Workers and an
+  // un-migrated database (2026-09-03, 14:26-14:32). A deployment is one unit:
+  // if the target schema is behind, NOTHING publishes, web included.
+  it("blocks every deploy surface — web included — on the target Neon schema guard", () => {
+    const scripts = (JSON.parse(readRepoFile("package.json")) as {
+      scripts?: Record<string, string>
+    }).scripts ?? {}
+
+    for (const [script, guard] of [
+      ["deploy:aquilla:spa", "npm run neon:status:prod"],
+      ["deploy:aquilla:sync", "npm run neon:status:prod"],
+      ["deploy:aquilla:auth", "npm run neon:status:prod"],
+      ["deploy:aquilla:dev:spa", "npm run neon:status:dev"],
+      ["deploy:aquilla:dev:sync", "npm run neon:status:dev"],
+      ["deploy:aquilla:dev:auth", "npm run neon:status:dev"],
+    ] as const) {
+      const command = scripts[script]
+      expect(command).toContain(guard)
+      // The guard is read-only and runs before anything is built or uploaded.
+      expect(command.indexOf(guard)).toBeLessThan(command.indexOf("cloudflare-version-deploy.mjs"))
+      expect(command).not.toContain("neon:apply")
+    }
+
+    for (const command of Object.values(scripts).filter((value) => value.includes("deploy:aquilla"))) {
+      expect(command).not.toContain("neon:apply")
+    }
+
+    const workflow = readRepoFile(".github", "workflows", "deploy-workers.yml")
+    const jobStart = (name: string) => {
+      const index = workflow.indexOf(`\n  ${name}:\n`)
+      expect(index).toBeGreaterThan(-1)
+      return index
+    }
+    const job = (name: string, next: string) =>
+      workflow.slice(jobStart(name), jobStart(next))
+
+    // schema-guard runs for every selectable surface, not just the Workers.
+    const guardJob = job("schema-guard", "web")
+    for (const surface of ["web", "sync", "auth"]) {
+      expect(guardJob).toContain(`needs.detect.outputs.${surface} == 'true'`)
+    }
+    expect(guardJob).not.toContain("neon:apply")
+
+    // ...and every deploy job waits on it and skips when it did not pass.
+    for (const [name, next] of [
+      ["web", "sync-worker"],
+      ["sync-worker", "auth-worker"],
+    ] as const) {
+      const deployJob = job(name, next)
+      expect(deployJob).toContain("needs: [target, detect, schema-guard]")
+      expect(deployJob).toContain("!failure() && !cancelled()")
+    }
+    const authJob = workflow.slice(jobStart("auth-worker"))
+    expect(authJob).toContain("needs: [target, detect, schema-guard]")
+    expect(authJob).toContain("!failure() && !cancelled()")
+
+    // AQU-1539: EVERY deploy step must carry the credentials its own in-script
+    // guard reads, or the guard fails closed in CI for the wrong reason — a
+    // missing-credential error instead of a pending-migration report. The two
+    // Worker steps carried only the Cloudflare secrets, so `web` published the
+    // SPA while `sync-worker`/`auth-worker` died before uploading anything:
+    // the same partial deployment AQU-682/AQU-1157 closed, from the other side.
+    // The job list is derived from the workflow, so a new deploy surface is
+    // covered the moment it is added.
+    const deploySteps = workflowJobs(workflow).flatMap((deployJob) =>
+      workflowSteps(deployJob.body)
+        .filter((step) => /run:[\s\S]*deploy:aquilla/.test(step))
+        .map((step) => ({ job: deployJob.name, step })),
+    )
+    expect(deploySteps.map((entry) => entry.job)).toEqual(["web", "sync-worker", "auth-worker"])
+    for (const { job: jobName, step } of deploySteps) {
+      for (const secret of [
+        "NEON_PG_HOST",
+        "NEON_PG_DB",
+        "NEON_PG_ROLE",
+        "NEON_PG_PASSWORD",
+        "NEON_API_KEY",
+        "NEON_DEV_PG_HOST",
+        "NEON_DEV_PG_DB",
+        "NEON_DEV_PG_ROLE",
+        "NEON_DEV_PG_PASSWORD",
+      ]) {
+        expect(step, `${jobName} deploy step is missing ${secret}`).toContain(`${secret}:`)
+      }
+      // Both targets are reachable from one step, so both credential sets are
+      // required regardless of which branch the operator dispatched from.
+      expect(step).toContain("deploy:aquilla")
+      expect(step).not.toContain("neon:apply")
+    }
+
+    // The operator-facing order is written down where deploys are run from.
+    const matrix = readRepoFile("docs", "DEPLOYMENT-ENVIRONMENTS.md")
+    expect(matrix).toContain("**Migrate first, then deploy.**")
+    expect(matrix).toContain("Every surface — web, identity and sync alike — runs the target")
   })
 
   it("installs root and worker dependencies before deployable worker checks", () => {
@@ -685,11 +986,17 @@ describe("worker deployment environment contract", () => {
 
   it("installs Chromium before running IDML browser conformance in CI", () => {
     const workflow = readRepoFile(".github", "workflows", "ci.yml")
-    const installBrowser = workflow.indexOf("pnpm exec playwright install --with-deps chromium")
+    const installBrowser = workflow.indexOf("uses: ./.github/actions/playwright-chromium")
     const runIdmlTests = workflow.indexOf("pnpm test:idml")
 
     expect(installBrowser).toBeGreaterThan(-1)
     expect(runIdmlTests).toBeGreaterThan(installBrowser)
+
+    // The shared action caches the browser and installs Chromium's system
+    // libraries only when it cannot start without them (apt is the slow step).
+    const action = readRepoFile(".github", "actions", "playwright-chromium", "action.yml")
+    expect(action).toContain("pnpm exec playwright install chromium")
+    expect(action).toContain("pnpm exec playwright install-deps chromium")
   })
 })
 
@@ -719,6 +1026,8 @@ describe("PostHog EU region contract (AQU-854)", () => {
     ["sync-worker", "wrangler.toml"],
     ["agent-worker", "wrangler.toml"],
     ["config", "cloudflare-deployments.json"],
+    ["config", "posthog.json"],
+    ["scripts", "hosted-posthog.mjs"],
     [".env.example"],
     ["auth-worker", ".dev.vars.example"],
     ["sync-worker", ".dev.vars.example"],
@@ -781,11 +1090,11 @@ describe("PostHog EU region contract (AQU-854)", () => {
     }
   })
 
-  it("retires the US project token in the deployment manifest without pinning the host", () => {
-    // Blank until the EU project token exists (account-side dependency); a
-    // blank key makes `shipLog` a no-op instead of posting a retired token.
-    // The plainText check above asserts this against the real wrangler section.
-    expect(deploymentManifest.surfaces.sync.environments.production.plainText.POSTHOG_KEY).toBe("")
+  it("pins the verified EU token in the deployment manifest without pinning the host", () => {
+    // The manifest must not restore the old blank key on the next deploy.
+    // The plainText check above also compares it with the real wrangler section.
+    expect(deploymentManifest.surfaces.sync.environments.production.plainText.POSTHOG_KEY)
+      .toBe(hostedPosthog.projectToken)
 
     // POSTHOG_HOST is deliberately NOT manifest-pinned. auth-worker's
     // environment-guard turns every identity plainText key into a hard runtime

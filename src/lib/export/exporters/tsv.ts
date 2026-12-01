@@ -8,6 +8,7 @@
 import type { CellData } from "@/hooks/useCells"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { neutralizeFormulaLeader } from "./csv-safety"
+import { BILINGUAL_CSV_HEADER } from "./csv-headers"
 
 /**
  * Quote a TSV field per RFC-4180 if it contains any character that would
@@ -23,7 +24,7 @@ function tsvField(value: string): string {
 }
 
 export function exportTsv(cells: CellData[]): Blob {
-  const header = "id\tsource\ttarget"
+  const header = BILINGUAL_CSV_HEADER.join("\t")
   const rows = cells.map((c) => {
     const id = tsvField(c.group || c.id)
     const src = tsvField(effectiveSourceText(c))

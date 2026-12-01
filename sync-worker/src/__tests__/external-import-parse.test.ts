@@ -11,7 +11,7 @@
 // multi-book USFM staging discipline; the MCP tool adapters; and a drift guard
 // keeping the (literal) discovery-map format list equal to the parser core's.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 // commit.ts → events/route.ts → broadcast.ts → partyserver (cloudflare:*).
 vi.mock('partyserver', () => ({
@@ -28,7 +28,10 @@ import {
   SERVER_PARSEABLE_FILE_TYPES,
   BINARY_PARSE_FILE_TYPES,
   PREVIEW_SAMPLE_CELLS,
+  stringsToPlanImportCells,
 } from '../external/import-parse'
+import { parseTextFormat } from '../../../src/lib/parsers/parse-text-formats'
+import { USFM_MARKER_SHAPES_CRLF } from '../../../src/lib/parsers/__fixtures__/usfm-marker-shapes'
 import {
   DOCX_PARITY_EXPECTED_CELLS,
   DOCX_PARITY_FILE_NAME,
@@ -247,6 +250,8 @@ interface ErrorBody {
   error: { code: string; message: string; details?: Record<string, unknown> }
 }
 
+afterEach(async () => { await tdb?.close() })
+
 let tdb: TestDb
 let bucket: ReturnType<typeof makeStubBucket>
 let env: ReturnType<typeof makeEnv>
@@ -257,6 +262,11 @@ beforeEach(async () => {
   bucket = makeStubBucket()
   env = makeEnv(tdb.db, bucket)
   leadToken = await credToken(tdb, { credentialId: CRED_LEAD, userId: 1, username: 'lead' })
+  await tdb.pg.query(
+    `INSERT INTO lanes (id, project_id, role, legacy_tag, position)
+     VALUES ('deflane1', $1, 'target', '', 1)`,
+    [PROJECT],
+  )
 })
 
 // ── REST: preview ────────────────────────────────────────────────────────────
@@ -288,16 +298,47 @@ describe('artifact parse — preview (REST)', () => {
 
   it('parses a bilingual CSV into cells with default-lane variants', async () => {
     const artifactId = await upload(env, leadToken, 'pairs.csv', CSV_BILINGUAL, 'text/csv')
-    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId), env))!
+    const res = (await handleExternalArtifactsRequest(
+      parseReq(leadToken, artifactId, { laneId: 'deflane1' }),
+      env,
+    ))!
     expect(res.status).toBe(200)
     const body = (await res.json()) as PreviewBody
 
     expect(body.fileType).toBe('csv')
     expect(body.totalCells).toBe(3)
     expect(body.sampleCells[0].content).toBe('Hello')
-    expect(body.sampleCells[0].variants).toEqual([{ laneId: '', content: 'Bonjour' }])
+    expect(body.sampleCells[0].variants).toEqual([{ laneId: 'deflane1', content: 'Bonjour' }])
     // RFC-4180 quoting survives the round trip.
     expect(body.sampleCells[2].content).toBe('One, two')
+  })
+
+  it('AQU-1311: a CSV whose first row has a stray tab is not split on tabs', async () => {
+    const csv = 'Hello\tthere,Bonjour\nGood night,Bonne nuit\nOne more,Encore un\n'
+    const artifactId = await upload(env, leadToken, 'pairs.csv', csv, 'text/csv')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Hello\tthere', 'Good night', 'One more'])
+  })
+
+  it('AQU-1311: a tab-separated .txt keeps the detected kind "tsv", as on dev', async () => {
+    const tsv = 'Hello\tBonjour\nGood night\tBonne nuit\n'
+    const artifactId = await upload(env, leadToken, 'pairs.txt', tsv, 'text/plain')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('tsv')
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Hello', 'Good night'])
+  })
+
+  it('AQU-1311: a .tsv of prose is split on tabs', async () => {
+    const tsv = 'In the beginning, God created, and all.\tAu commencement, Dieu créa, et tout.\nThe earth was formless, empty, and dark.\tLa terre était informe, vide, et sombre.\n'
+    const artifactId = await upload(env, leadToken, 'prose.tsv', tsv, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['In the beginning, God created, and all.', 'The earth was formless, empty, and dark.'])
   })
 
   it('honors an explicit fileType override where sniffing would misclassify', async () => {
@@ -518,7 +559,8 @@ describe('artifact parse — stage (REST)', () => {
     // as contentHtml — the two things a lossy text-only extractor would drop.
     expect(commands[0].cells.filter((c) => c.type === 'heading')).toHaveLength(2)
     expect(commands[0].cells[2].contentHtml).toBe(
-      'Plain sentence with an <b>emphasised</b> word & an entity.',
+      // AQU-2539: the importer escapes the text inside its HTML.
+      'Plain sentence with an <b>emphasised</b> word &amp; an entity.',
     )
 
     const commit = (await handleExternalChangesetsRequest(commitReq(leadToken, body.changeset.id), env))!
@@ -532,10 +574,10 @@ describe('artifact parse — stage (REST)', () => {
     ).toEqual(DOCX_PARITY_EXPECTED_CELLS.map((c) => c.original))
   })
 
-  it('stages a bilingual CSV whose PlanImport cells carry default-lane variants', async () => {
+  it('stages a bilingual CSV whose PlanImport cells carry the caller lane id', async () => {
     const artifactId = await upload(env, leadToken, 'pairs.csv', CSV_BILINGUAL, 'text/csv')
     const res = (await handleExternalArtifactsRequest(
-      parseReq(leadToken, artifactId, { stage: true }),
+      parseReq(leadToken, artifactId, { stage: true, laneId: 'deflane1' }),
       env,
     ))!
     expect(res.status).toBe(200)
@@ -550,8 +592,42 @@ describe('artifact parse — stage (REST)', () => {
     expect(commands[0].artifactId).toBe(artifactId)
     expect(commands[0].cells[1]).toMatchObject({
       content: 'Goodbye',
-      variants: [{ laneId: '', content: 'Au revoir' }],
+      variants: [{ laneId: 'deflane1', content: 'Au revoir' }],
     })
+  })
+
+  it('AQU-1311: a .tsv whose first line looks comma-separated is split on tabs AND stored as "tsv"', async () => {
+    // The first line has more commas than tabs, so the one-line sniff says
+    // "csv"; the .tsv name makes the reader split on tabs. The stored kind
+    // (which picks the export's default format) must say the same.
+    const tsv = 'In the beginning, God created, and all.\tAu commencement, Dieu créa, et tout.\nThe earth was formless, empty, and dark.\tLa terre était informe, vide, et sombre.\n'
+    const artifactId = await upload(env, leadToken, 'prose.tsv', tsv, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(
+      parseReq(leadToken, artifactId, { stage: true, laneId: 'deflane1' }),
+      env,
+    ))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as StageBody
+    expect(body.parse.fileType).toBe('tsv')
+
+    const stored = await tdb.rows<{ commands: unknown }>('changesets')
+    const commands = (
+      typeof stored[0].commands === 'string' ? JSON.parse(stored[0].commands) : stored[0].commands
+    ) as PlanImportCommand[]
+    expect(commands[0].fileType).toBe('tsv')
+    expect(commands[0].cells.map((c) => c.content)).toEqual([
+      'In the beginning, God created, and all.',
+      'The earth was formless, empty, and dark.',
+    ])
+  })
+
+  it('AQU-1311: a comma file misnamed .tsv is read on commas and stored as "csv"', async () => {
+    const artifactId = await upload(env, leadToken, 'pairs.tsv', CSV_BILINGUAL, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('csv')
+    expect(body.sampleCells[0].content).toBe('Hello')
   })
 
   it('rejects staging past the PlanImport cell cap with validation_failed', async () => {
@@ -693,7 +769,7 @@ interface UsfmCell {
   content: string
   type?: string
   canonicalRef?: string
-  metadata?: { usfmNotes?: { kind: string; caller: string; ref: string; text: string }[] }
+  metadata?: { usfmNotes?: { kind: string; caller: string; ref: string; text: string; raw?: string }[] }
 }
 
 async function setImportExcludeFrontMatter(value: boolean) {
@@ -729,8 +805,17 @@ describe('artifact parse — USFM content-only fidelity (AQU-1283)', () => {
 
     const v4 = cells.find((c) => c.canonicalRef === 'ACT 1:4')!
     expect(v4.content).toBe(ACT_1_4_TEXT)
+    // AQU-1295: `raw` rides along so export can put the note back exactly as
+    // it arrived. This note is why it has to: `\fqa` is flattened out of
+    // `text`, so a rebuild from the parsed fields would lose the sub-marker.
     expect(v4.metadata?.usfmNotes).toEqual([
-      { kind: 'footnote', caller: '+', ref: '1:4', text: 'Или: « Однажды, собрав их… »' },
+      {
+        kind: 'footnote',
+        caller: '+',
+        ref: '1:4',
+        text: 'Или: « Однажды, собрав их… »',
+        raw: '\\f + \\fr 1:4 \\ft Или: «\\fqa Однажды, собрав их…\\ft »\\f*',
+      },
     ])
     const v5 = cells.find((c) => c.canonicalRef === 'ACT 1:5')!
     expect(v5.content).toBe('Иоанн крестил водой.')
@@ -849,6 +934,74 @@ async function callMcpTool(
 }
 
 describe('MCP preview_import / prepare_import', () => {
+  it('bounds and validates uploads while retaining write and project restrictions', async () => {
+    await tdb.pg.query('UPDATE api_credentials SET oauth_resource = $1 WHERE id = $2', ['https://w/api/v1/external/mcp', CRED_LEAD])
+    const base = { projectId: PROJECT, name: 'fixture.txt', kind: 'source', contentType: 'text/plain', encoding: 'base64', data: 'TQ==' }
+    for (const change of [
+      { data: 'data:text/plain;base64,TQ==' }, { data: 'TR==' },
+      { data: 'TQ===' }, { data: '!!!!' },
+      { data: 'a'.repeat(4 * Math.ceil(524288 / 3) + 4) },
+      { encoding: 'utf8', data: '語'.repeat(200000) },
+      { kind: 'audio', contentType: 'text/html' },
+    ]) {
+      const response = await callMcpTool(leadToken, 'upload_artifact', { ...base, ...change })
+      expect(response.isError).toBe(true)
+      expect(response.payload.error).toMatchObject({ code: 'validation_failed' })
+    }
+    const outside = await callMcpTool(leadToken, 'upload_artifact', { ...base, projectId: 'outside' })
+    expect(outside.isError).toBe(true)
+    expect(outside.payload.error).toMatchObject({ code: 'scope_denied' })
+    await tdb.pg.query("UPDATE api_credentials SET access = 'read' WHERE id = $1", [CRED_LEAD])
+    const readonly = await callMcpTool(leadToken, 'upload_artifact', base)
+    expect(readonly.isError).toBe(true)
+    expect(readonly.payload.error).toMatchObject({ code: 'scope_denied' })
+    expect(await tdb.rows('artifacts')).toHaveLength(0)
+  })
+
+  it('uploads through resource-bound OAuth and commits text, binary and multi-book originals', async () => {
+    await tdb.pg.query('UPDATE api_credentials SET oauth_resource = $1 WHERE id = $2', ['https://w/api/v1/external/mcp', CRED_LEAD])
+    const docx = buildDocxParityFixture()
+    const multi = `${USFM_GENESIS}\n\\id EXO Test Bible\n\\c 1\n\\v 1 Now these are the names.`
+    const cases = [
+      { name: 'Genesis.usfm', contentType: 'text/plain', encoding: 'utf8', data: USFM_GENESIS, bytes: new TextEncoder().encode(USFM_GENESIS), count: 1 },
+      { name: DOCX_PARITY_FILE_NAME, contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', encoding: 'base64', data: Buffer.from(docx).toString('base64'), bytes: docx, count: 1 },
+      { name: 'books.usfm', contentType: 'text/plain', encoding: 'utf8', data: multi, bytes: new TextEncoder().encode(multi), count: 2 },
+    ]
+    let files = 0
+    for (const fixture of cases) {
+      const uploaded = await callMcpTool(leadToken, 'upload_artifact', {
+        projectId: PROJECT, name: fixture.name, kind: 'source',
+        contentType: fixture.contentType, encoding: fixture.encoding, data: fixture.data,
+      })
+      expect(uploaded.isError).toBe(false)
+      const artifactId = uploaded.payload.artifactId
+      const preview = await callMcpTool(leadToken, 'preview_import', { projectId: PROJECT, artifactId })
+      expect(preview.isError).toBe(false)
+      expect(preview.payload.results).toHaveLength(fixture.count)
+      for (let resultIndex = 0; resultIndex < fixture.count; resultIndex++) {
+        const staged = await callMcpTool(leadToken, 'prepare_import', { projectId: PROJECT, artifactId, resultIndex })
+        expect(staged.isError).toBe(false)
+        const committed = await callMcpTool(leadToken, 'confirm_changeset', {
+          projectId: PROJECT, changesetId: staged.payload.changesetId, digest: staged.payload.digest,
+        })
+        expect(committed.isError).toBe(false)
+        files++
+      }
+      expect(await tdb.rows('files')).toHaveLength(files)
+      const artifacts = await tdb.rows<{ id: string; r2_key: string }>('artifacts')
+      const artifact = artifacts.find(row => row.id === artifactId)!
+      const original = await bucket.get(artifact.r2_key)
+      expect(new Uint8Array(await original!.arrayBuffer())).toEqual(fixture.bytes)
+      const sources = await tdb.rows<{ r2_key: string }>('file_source_blobs')
+      expect(sources.filter(row => row.r2_key === artifact.r2_key)).toHaveLength(fixture.count)
+    }
+    const replay = await handleExternalArtifactsRequest(new Request(`https://w/api/v1/external/projects/${PROJECT}/artifacts`, {
+      method: 'POST', headers: { Authorization: `Bearer ${leadToken}`, 'x-artifact-name': 'replay.txt' }, body: 'no',
+    }), env)
+    expect(replay?.status).toBe(403)
+    expect(await replay!.json()).toMatchObject({ error: { code: 'permission_denied' } })
+  })
+
   it('preview_import returns the parse without staging; prepare_import stages and points at confirm_changeset', async () => {
     const artifactId = await upload(env, leadToken, 'Genesis.usfm', USFM_GENESIS)
 
@@ -915,5 +1068,41 @@ describe('discovery importing section', () => {
     expect(
       Object.keys(map.endpoints).some((k) => k.includes('/artifacts/:artifactId/parse')),
     ).toBe(true)
+  })
+})
+
+
+// AQU-2743: the in-app "Upload files" importer and this route must put the
+// SAME text in a cell. They did not: the server ran usfmContentOnly over the
+// parsed strings (AQU-1283) and the browser committed them raw, so one NIV
+// file imported two ways gave clean verses through the API and verses full of
+// \f, \wj, \b and \r in the app. The projection now lives in the one parse
+// core both entry points call, which is what this guard holds: the server's
+// content-only mapping must find nothing left to clean.
+describe('USFM import parity between the browser and this route (AQU-2743)', () => {
+  const strings = parseTextFormat({
+    fileType: 'usfm',
+    text: USFM_MARKER_SHAPES_CRLF,
+    name: '41MAT.SFM',
+  })[0].strings
+
+  it('maps every parsed string to a cell byte-for-byte, notes included', () => {
+    const { cells, warnings } = stringsToPlanImportCells(strings, { contentOnly: true })
+    expect(cells).toHaveLength(strings.length)
+    for (const [i, cell] of cells.entries()) {
+      expect(cell.content).toBe(strings[i].original)
+      expect(cell.metadata?.usfmNotes).toEqual(strings[i].metadata?.usfmNotes)
+    }
+    // `residual-markup` counts cells that still carry a backslash after the
+    // content-only pass. One parse step, so there is nothing left to warn about.
+    expect(warnings.map((w) => w.code)).not.toContain('residual-markup')
+  })
+
+  it('is the same mapping with the content-only pass switched off', () => {
+    const projected = stringsToPlanImportCells(strings, { contentOnly: true }).cells
+    const asParsed = stringsToPlanImportCells(strings).cells
+    expect(projected.map((c) => [c.content, c.metadata])).toEqual(
+      asParsed.map((c) => [c.content, c.metadata]),
+    )
   })
 })

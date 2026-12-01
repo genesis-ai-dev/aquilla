@@ -94,10 +94,17 @@ export function folderIdsOf(tracks: readonly TimelineTrack[]): ReadonlySet<strin
  *
  * `collapsed` is the set of folder ids the viewer has closed — personal state,
  * so it never reaches the merge or an event.
+ *
+ * AQU-1684: `hidden` is the set of track ids the viewer has hidden — the same
+ * kind of state. A hidden track is not drawn and is no member of its folder's
+ * rows or band; it keeps its content, its sound and its place in the order.
+ * A folder is never hidden: it is a heading, and closing it is how its tracks
+ * are put away.
  */
 export function buildTrackRows(
   tracks: readonly TimelineTrack[],
   collapsed?: ReadonlySet<string> | null,
+  hidden?: ReadonlySet<string> | null,
 ): TrackRow[] {
   const folderIds = folderIdsOf(tracks)
 
@@ -105,6 +112,7 @@ export function buildTrackRows(
   const members = new Map<string, TimelineTrack[]>()
   const topLevel: TimelineTrack[] = []
   for (const track of tracks) {
+    if (track.kind !== "folder" && hidden?.has(track.id)) continue
     const scope = trackScope(track, folderIds)
     if (scope === null) {
       topLevel.push(track)
@@ -131,6 +139,33 @@ export function buildTrackRows(
     }
   }
   return rows
+}
+
+/**
+ * AQU-1684: the tracks this person has hidden that still exist on the file, in
+ * the order they are drawn — what "Hidden tracks" lists to show again. An id
+ * left behind by a track deleted since is not one; folders are never hidden.
+ */
+export function hiddenTracksOf(
+  tracks: readonly TimelineTrack[],
+  hidden: ReadonlySet<string> | null | undefined,
+): TimelineTrack[] {
+  if (!hidden || hidden.size === 0) return []
+  return tracks.filter((track) => track.kind !== "folder" && hidden.has(track.id))
+}
+
+/** Content files of tracks this person has not hidden. A hidden track is not
+ *  drawn, so nothing should fetch or lay out the file it points at. */
+export function contentFileIdsOfShownTracks(
+  tracks: readonly { id: string; contentFileId?: string | null }[],
+  hidden: ReadonlySet<string> | null | undefined,
+): string[] {
+  const out: string[] = []
+  for (const track of tracks) {
+    if (!track.contentFileId || hidden?.has(track.id)) continue
+    out.push(track.contentFileId)
+  }
+  return out
 }
 
 /**
@@ -195,11 +230,8 @@ export function scopeSiblings(
 }
 
 /**
- * How far a MEMBER ROW is drawn in from the wall — `pl-3.5`, and the width the
- * drop line inherits so the line lands where the row it promises will.
- *
- * THIS IS A DRAWING MEASUREMENT, NOT A GESTURE ONE. It used to be both, and
- * that was the bug: see `folderReachInPx`.
+ * Floor for the old horizontal reach gesture. A member row is drawn with
+ * `pl-6`, and that indent is not this number. See `folderReachInPx`.
  */
 export const FOLDER_DROP_INDENT_PX = 16
 

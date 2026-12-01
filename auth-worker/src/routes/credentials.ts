@@ -33,6 +33,10 @@ import type { AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
 import { resolveProjectRole } from "../services/project-permissions"
 import { getEffectiveOrgRole } from "../services/org-permissions"
+import {
+  orgLevelWithoutUnelevatedAdmin,
+  roleWithoutUnelevatedAdmin,
+} from "../services/elevation-gate"
 import { isPlatformAdmin } from "../middleware/platform-admin"
 import { mintApiToken } from "../../../db/shared/api-credentials"
 import { countRecentEvents, recordAuthEvent, userIdentifier, CREDENTIAL_MINT_MAX_PER_USER } from "../utils/rate-limit"
@@ -63,6 +67,7 @@ interface CredentialRow {
   mode: "ask" | "act"
   access: "read" | "write"
   org_id: string | null
+  org_ids?: string[] | null
   project_id: string | null
   token_prefix: string
   created_at: string
@@ -70,6 +75,8 @@ interface CredentialRow {
   last_used_at: string | null
   revoked_at: string | null
   pii: boolean | null
+  /** Set for OAuth grants (ChatGPT, Zapier); only the list query reads it. */
+  oauth_resource?: string | null
 }
 
 /** Public JSON shape — never includes token_hash. */
@@ -82,6 +89,7 @@ function toDto(r: CredentialRow) {
     // anything — the same reason `pii` is surfaced below.
     access: r.access,
     orgId: r.org_id,
+    ...(r.org_ids != null ? { orgIds: r.org_ids } : {}),
     projectId: r.project_id,
     tokenPrefix: r.token_prefix,
     createdAt: r.created_at,
@@ -91,6 +99,9 @@ function toDto(r: CredentialRow) {
     // AQU-1180: surfaced so the token list can mark which tokens see real
     // names — a human auditing their tokens has to be able to tell.
     pii: r.pii === true,
+    // A connected app (OAuth), not a token the user pasted somewhere: the list
+    // labels it and offers no agent-setup instructions for it.
+    oauth: r.oauth_resource != null,
   }
 }
 
@@ -130,9 +141,20 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   // Resolve the caller's live authority on the requested scope. A credential
   // can only be scoped where the user holds >= CONTRIBUTOR; 'act' needs
   // >= MAINTAINER. scopeLevel === null means "unscoped" (user-global).
+  //
+  // OPS-44: the scope level is taken from the caller's authority with
+  // UN-ELEVATED platform-admin power stripped out. A PAT outlives the session
+  // that minted it, so an admin who could mint one on bare admin authority
+  // would hold a permanent cross-tenant credential that no later elevation
+  // check can reach — routing around the step-up gate rather than passing it.
+  // An elevated admin keeps the cross-tenant path; a genuine member of the
+  // scope is unaffected, because for them the two answers are identical.
   let scopeLevel: number | null = null
   if (projectId) {
-    const role = await resolveProjectRole(c.env, user, projectId)
+    const resolved = await resolveProjectRole(c.env, user, projectId)
+    const role = resolved
+      ? await roleWithoutUnelevatedAdmin(c, user, projectId, resolved)
+      : null
     if (!role || role.level < ROLE.CONTRIBUTOR) {
       return c.json({ error: "scope_denied", message: "You need contributor access on this project to scope a credential to it." }, 403)
     }
@@ -140,7 +162,12 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   } else if (orgId) {
     const numericOrgId = Number(orgId)
     const level = Number.isInteger(numericOrgId)
-      ? await getEffectiveOrgRole(c.env, numericOrgId, user)
+      ? await orgLevelWithoutUnelevatedAdmin(
+          c,
+          numericOrgId,
+          user,
+          await getEffectiveOrgRole(c.env, numericOrgId, user),
+        )
       : null
     if (level == null || level < ROLE.CONTRIBUTOR) {
       return c.json({ error: "scope_denied", message: "You need contributor access on this org to scope a credential to it." }, 403)
@@ -232,8 +259,8 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
 credentials.get("/", authMiddleware, async (c) => {
   const user = c.get("user")
   const result = await c.env.AQUILLA_PG.prepare(
-    `SELECT id, name, mode, access, org_id, project_id, token_prefix,
-            created_at, expires_at, last_used_at, revoked_at, pii
+    `SELECT id, name, mode, access, org_id, org_ids, project_id, token_prefix,
+            created_at, expires_at, last_used_at, revoked_at, pii, oauth_resource
        FROM api_credentials
       WHERE user_id = ?
       ORDER BY created_at DESC`,
@@ -258,7 +285,7 @@ credentials.delete("/:id", authMiddleware, async (c) => {
   // credential gets the same 404 whether the id exists or not, rather than a
   // distinguishing 403 — collapsing an existence oracle on an otherwise-opaque
   // resource id. Only the real owner (or a platform admin) sees past this.
-  if (!row || (row.user_id !== String(user.id) && !isPlatformAdmin(c))) {
+  if (!row || (row.user_id !== String(user.id) && !(await isPlatformAdmin(c)))) {
     return c.json({ error: "not_found", message: "Credential not found." }, 404)
   }
 

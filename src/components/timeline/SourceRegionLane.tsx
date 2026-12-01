@@ -20,7 +20,8 @@
 // stretch of source audio"; this row should look exactly like an mp3 import's,
 // not invent its own.
 
-import { memo } from "react"
+import { memo, useContext } from "react"
+import { TimelineScrollBusContext } from "./timeline-scroll-bus"
 import { TRACK_DASH_CLASS, trackHueVarsFor } from "@/lib/timeline/track-colors"
 import { secToPx, isVisible, chipRadiusPx } from "@/lib/timeline/scale"
 import { MIN_ADDABLE_SPAN_SEC } from "@/lib/timeline/lane-timing"
@@ -35,6 +36,7 @@ import { CueLinkOverlay, type LaneLinkOverlay } from "./CueLinkOverlay"
 import { MIN_CARD_TEXT_PX, TimelineCard } from "./TimelineCard"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useTimelineOriginPx } from "./timeline-origin"
 import type { SourceRegionMap } from "@/lib/timeline/source-regions"
 
 // Silences shorter than MIN_ADDABLE_SPAN_SEC draw no chip. A real VTT carries
@@ -85,6 +87,16 @@ export interface SourceRegionLaneProps {
   onRetime?(cellId: string, startSec: number, endSec: number): void
   /** Edge snapping while dragging, from the timeline's global toggle. */
   snapEnabled?: boolean
+  /**
+   * Sam's D3 (2026-10-05): what the dashed placeholder says instead of its
+   * raw time range. On a linked video with no rows the whole row is one such
+   * chip, and "0:00.0–10:35.0" told nobody anything; it is the video's own
+   * sound. Absent — every other file — keeps the time range.
+   */
+  gapLabel?: string
+  /** The timeline's horizontal scroll, so `gapLabel` can stay at the visible
+   *  left edge of a chip that runs the whole length of the film. */
+  scrollLeftPx?: number
 }
 
 function SourceRegionLaneImpl({
@@ -102,8 +114,15 @@ function SourceRegionLaneImpl({
   retimable = false,
   onRetime,
   snapEnabled = false,
+  gapLabel,
+  scrollLeftPx = 0,
 }: SourceRegionLaneProps) {
   const t = useT()
+  const originPx = useTimelineOriginPx()
+  // The editor publishes horizontal scroll as `--tl-scroll-left` on the
+  // scrollport. Subscribing here re-rendered every cue on the wheel tick.
+  // Outside the editor (this lane's own tests) `scrollLeftPx` stands.
+  const scrollBus = useContext(TimelineScrollBusContext)
   const spanOf = (c: CellData): { start: number; end: number } => {
     const start = c.startTime ?? 0
     return { start, end: c.endTime ?? start }
@@ -169,7 +188,7 @@ function SourceRegionLaneImpl({
           // "No speech", not "no subtitle": these gaps come from a transcript of
           // the soundtrack, so a gap says nobody was talking — a subtitle may
           // well exist over it, and often does.
-          title={t("editor.timeline.noSpeechHere", { seconds: (g.endSec - g.startSec).toFixed(1) })}
+          title={gapLabel ?? t("editor.timeline.noSpeechHere", { seconds: (g.endSec - g.startSec).toFixed(1) })}
           onClick={() => onSeekSec(g.startSec)}
           // TimelineCard's geometry and radius, dashed and unfilled — the
           // established "slot with nothing in it yet" treatment (the untimed
@@ -180,12 +199,12 @@ function SourceRegionLaneImpl({
           // it (the old `bg-sky-50/30` was nearly nothing for the same reason).
           // No `dark:` pair anywhere: an alpha over the page is already right
           // in both themes.
-          className={`absolute ${TL_CHIP_BOX_CLASS} cursor-pointer overflow-hidden border ${TRACK_DASH_CLASS} transition-colors`}
+          className={`absolute ${TL_CHIP_BOX_CLASS} overflow-hidden border ${TRACK_DASH_CLASS}`}
           // The radius shrinks with the chip. A narrow silence flush against a
           // solid-walled cue is exactly where the two used to read as one
           // interlocked shape.
           style={{
-            left: `${secToPx(g.startSec, pxPerSec)}px`,
+            left: `${secToPx(g.startSec, pxPerSec) - originPx}px`,
             width: `${widthPx}px`,
             borderRadius: `${chipRadiusPx(widthPx)}px`,
           }}
@@ -203,9 +222,26 @@ function SourceRegionLaneImpl({
               overflow-hidden slicing it — so it goes at the same height a
               card's own timecode does. */}
           {widthPx >= MIN_CARD_TEXT_PX && chipH >= MIN_CHIP_META_H_PX && (
-            <span className="absolute bottom-1 left-2.5 font-mono text-[9px] tabular-nums whitespace-nowrap text-muted-foreground">
-              {fmtClock(g.startSec, true)}–{fmtClock(g.endSec, true)}
-            </span>
+            gapLabel ? (
+              // Held at the visible left edge, so it stays readable on a chip
+              // that runs the whole length of the film. (Not `sticky`: the
+              // chip's overflow-hidden makes the chip its scroll container.)
+              // The scroll variable is inherited from the scrollport, so a
+              // wheel tick moves the label without rendering this lane.
+              <span data-testid="tl-source-gap-label"
+                className="absolute inset-y-0 flex items-center whitespace-nowrap text-xs text-muted-foreground"
+                style={{
+                  left: scrollBus
+                    ? `calc(10px + clamp(0px, var(--tl-scroll-left, 0px) - ${secToPx(g.startSec, pxPerSec)}px, ${Math.max(0, widthPx - 160)}px))`
+                    : `${10 + Math.max(0, Math.min(scrollLeftPx - secToPx(g.startSec, pxPerSec), widthPx - 160))}px`,
+                }}>
+                {gapLabel}
+              </span>
+            ) : (
+              <span className="absolute bottom-1 left-2.5 font-mono text-[9px] tabular-nums whitespace-nowrap text-muted-foreground">
+                {fmtClock(g.startSec, true)}–{fmtClock(g.endSec, true)}
+              </span>
+            )
           )}
         </div>
         )

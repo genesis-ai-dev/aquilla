@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from "react"
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { usePanelRef } from "react-resizable-panels"
 import { PanelLeft } from "lucide-react"
@@ -26,6 +26,8 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { useIsLgUp } from "@/hooks/useIsLgUp"
+import { useAppFrame } from "@/hooks/useAppFrame"
+import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
 
 export { useIsLgUp } from "@/hooks/useIsLgUp"
 
@@ -36,8 +38,8 @@ export { useIsLgUp } from "@/hooks/useIsLgUp"
 //            cause portal'd menus/tooltips to paint BEHIND the chrome.
 //   z-10 — content stickies (table headers, sticky cells)
 //   z-20 — in-content floats (action rails, expansion glyphs)
-//   z-30 — fixed bottom action chips/bars (SelectionBar, AiModelDownloadChip,
-//          AudioBulkProgressBanner) that float over the editor
+//   z-30 — fixed bottom action chips/bars (SelectionBar, AudioBulkProgressBanner)
+//          that float over the editor. AI model download/load uses a toast.
 //   z-40 — fixed overlay banners (PrivateMode, SyncFreeze), popovers, menus,
 //          dropdowns, tooltips, autocomplete
 //   z-50 — modals, sheets, dialogs (+ their backdrops)
@@ -54,8 +56,8 @@ const VIDEO_STORAGE_KEY = "aquilla:video-height"
 const VIDEO_DEFAULT_HEIGHT = 320
 const VIDEO_MIN_HEIGHT = 120
 
-function readStoredDockWidth(storageKey: string | undefined): number {
-  if (!storageKey) return DOCK_DEFAULT_WIDTH
+function readStoredDockWidth(storageKey: string | undefined, fallback = DOCK_DEFAULT_WIDTH): number {
+  if (!storageKey) return fallback
   try {
     const saved = localStorage.getItem(`left-dock-width:${storageKey}`)
     if (saved) {
@@ -65,7 +67,7 @@ function readStoredDockWidth(storageKey: string | undefined): number {
   } catch {
     // ignore
   }
-  return DOCK_DEFAULT_WIDTH
+  return fallback
 }
 
 function writeStoredDockWidth(storageKey: string | undefined, width: number) {
@@ -105,6 +107,10 @@ interface Props {
   leftDock?: ReactNode
   /** Persist dock width per project (`left-dock-width:${key}`). */
   dockStorageKey?: string
+  /** Width the dock opens at until one is stored under `dockStorageKey`
+   *  (default 256). A tab whose panel needs more room passes its own key and
+   *  width, so widening it leaves the other tabs alone (AQU-2577). */
+  dockDefaultWidth?: number
   /** @deprecated Use `leftDock` for ProjectWorkspace. Other pages still use
    * this for OrgSidebar until they migrate. */
   sidebar?: ReactNode
@@ -140,11 +146,16 @@ interface Props {
    * (logo, nav history, beta badge) vertically so the rail can stay narrow
    * instead of being stretched by the horizontal logo row. */
   railCollapsed?: boolean
+  /** Bump to open the dock from code (e.g. "open this extension in the side
+   *  panel"): below lg the dock lives in a sheet, so a tab change alone shows
+   *  nothing. */
+  dockOpenRequest?: number
 }
 
 export function AppShell({
   leftDock,
   dockStorageKey,
+  dockDefaultWidth,
   sidebar,
   logoSlot,
   logoAccessory,
@@ -157,6 +168,7 @@ export function AppShell({
   aside,
   asideEdge,
   railCollapsed,
+  dockOpenRequest = 0,
 }: Props) {
   const dockContent = leftDock ?? sidebar
   const useDockResize = Boolean(leftDock)
@@ -165,7 +177,7 @@ export function AppShell({
   // boundary, clearing its error state. Chrome (sidebar, header, status bar)
   // stays outside the boundary so navigation itself is never blocked by a
   // crash in the main content.
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   // Optional read (not useBrand) — the shell is rendered by page tests that
   // don't mount BrandProvider; the logo link is chrome, not a hard dependency.
   const brand = useContext(BrandContext)
@@ -173,7 +185,7 @@ export function AppShell({
   // ~20 page-level tests that don't wrap I18nProvider, so this reads null
   // there instead of throwing — the switcher just doesn't render.
   const i18n = useI18nOptional()
-  const resolvedLogo = logoSlot ?? (brand ? (
+  const brandLogo = logoSlot ?? (brand ? (
     <Link
       to="/"
       aria-label={`${brand.app.name} — home`}
@@ -184,7 +196,9 @@ export function AppShell({
   ) : null)
 
   const dockPanelRef = usePanelRef()
-  const [dockWidth] = useState(() => readStoredDockWidth(dockStorageKey))
+  const [dockWidth] = useState(() => readStoredDockWidth(dockStorageKey, dockDefaultWidth))
+  /** The dock's last reported width, to tell a reopening clamp from a drag. */
+  const dockSizeRef = useRef<number | null>(null)
   const [videoHeight] = useState(() => readStoredVideoHeight())
   const lgUp = useIsLgUp()
   // Below lg (1024px), both org chrome and the editor dock hide in-flow and
@@ -192,32 +206,32 @@ export function AppShell({
   const mobileNav = Boolean(dockContent) && !lgUp
   const chromeCollapsed = Boolean(railCollapsed) && !mobileNav
   const [navOpen, setNavOpen] = useState(false)
+  useEffect(() => {
+    if (dockOpenRequest > 0 && mobileNav) setNavOpen(true)
+  }, [dockOpenRequest, mobileNav])
   const openSidebarLabel = i18n?.t("nav.shell.openSidebar") ?? "Open sidebar"
   const navigationLabel = i18n?.t("nav.shell.navigation") ?? "Navigation"
+  // macOS desktop: the top strip doubles as the window's title bar.
+  const { insetSidebarRow, sidebarChromeProps, headerProps } = useAppShellTitlebar({
+    mobileNav,
+    rtl: i18n?.dir === "rtl",
+    chromeCollapsed,
+    railIsNarrow: chromeCollapsed && useDockResize,
+    collapsedRailWidth: DOCK_COLLAPSED_WIDTH,
+  })
+  const resolvedLogo = insetSidebarRow ? null : brandLogo
 
+  // A pick inside the sheet can navigate by query alone — choosing an Agent
+  // conversation while already on /agent only changes ?conversation=. The
+  // sheet is modal, so a URL change while it is open comes from a pick in it;
+  // close on the query too. (Push vs replace can't be told apart here: App's
+  // `<Routes location=…>` reports every navigation below it as POP.)
   useEffect(() => {
     setNavOpen(false)
-  }, [pathname])
+  }, [pathname, search])
 
-  /**
-   * Mark the document while this frame is on screen, so the base stylesheet
-   * can refuse a viewport scroll ONLY here.
-   *
-   * Scoped rather than global, and a page that is not in this frame is why:
-   * /privacy-policy renders a 3,400px document straight into the body. A
-   * blanket `overflow: hidden` on html made two thirds of it unreachable —
-   * no wheel, no scrollbar, no End key — including the page's own analytics
-   * opt-out and every contact address on it. Login, the invite and verify
-   * routes, the approval page and the 404 are all in the same position, and
-   * three of them carry a comment saying they scroll the document by design.
-   *
-   * Inside the frame the opposite holds: every pane scrolls on its own, so a
-   * document scroll can only slide the whole application off the top.
-   */
-  useEffect(() => {
-    document.documentElement.dataset.appFrame = "true"
-    return () => { delete document.documentElement.dataset.appFrame }
-  }, [])
+  // `html[data-app-frame]` while on screen: no document scroll, no title-bar band.
+  useAppFrame()
 
   useEffect(() => {
     if (lgUp) setNavOpen(false)
@@ -230,10 +244,14 @@ export function AppShell({
     if (!panel) return
     if (railCollapsed) {
       panel.resize(DOCK_COLLAPSED_WIDTH)
-    } else {
-      panel.resize(readStoredDockWidth(dockStorageKey))
+      return
     }
-  }, [railCollapsed, useDockResize, dockStorageKey, dockPanelRef, mobileNav])
+    // A frame later: the panel's open limits (200–520 px) land after this
+    // effect, and until they do a resize is held to the rail's 48 px.
+    const width = readStoredDockWidth(dockStorageKey, dockDefaultWidth)
+    const frame = requestAnimationFrame(() => dockPanelRef.current?.resize(width))
+    return () => cancelAnimationFrame(frame)
+  }, [railCollapsed, useDockResize, dockStorageKey, dockDefaultWidth, dockPanelRef, mobileNav])
 
   // Status / playback sit at the bottom of the MAIN column (not under `aside`)
   // so the transport/volume share the editor's right edge when drawers/sidebars
@@ -301,9 +319,10 @@ export function AppShell({
         chromeCollapsed && "ps-2",
       )}
     >
-      {(resolvedLogo || logoAccessory) && (
+      {(brandLogo || logoAccessory) && (
         <div
           data-slot="app-shell-sidebar-chrome"
+          {...sidebarChromeProps}
           className={cn(
             // Align every chrome child on the same vertical midline — no fixed
             // height; natural content size with items-center.
@@ -322,12 +341,13 @@ export function AppShell({
           {/* History cluster, then sidebar collapse on the far right. */}
           <div
             className={cn(
-              "flex items-center gap-1.5",
+              "flex min-w-0 items-center gap-1.5",
               chromeCollapsed && "flex-col gap-1",
             )}
           >
-            {/* Text chip — hide in the 40px icon rail so it can't clip. */}
-            {!chromeCollapsed && <BetaBadge />}
+            {/* Text chip — hide in the 40px icon rail so it can't clip, and
+                beside the traffic lights so the row fits a 200px dock. */}
+            {!chromeCollapsed && !insetSidebarRow && <BetaBadge />}
             <NavHistoryControls orientation={chromeCollapsed ? "vertical" : "horizontal"} />
             {logoAccessory && !mobileNav ? (
               <div className="flex shrink-0 items-center">{logoAccessory}</div>
@@ -336,26 +356,67 @@ export function AppShell({
         </div>
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{dockContent}</div>
-      {/* Keep build and shared utilities in one footer row in both sidebar
-          layouts. Help stays compact beside localization; the org-only Tour
-          remains hidden in the project editor. */}
+      {/* AQU-1548: two footer rows — build label (AQU-1023), then connectivity
+          + Help + localization — under the account row. The labelled Feedback
+          button (AQU-1028) that used to lead the footer is gone; feedback is
+          the last item in the Help menu again.
+          AQU-1523's width rule survives that removal and still binds: the
+          build label keeps a line to itself, because at the footer's 10px
+          monospace it needs ~190px of the sidebar's 224px and anything sharing
+          the row fits it down to "v0" (see the release row below). Help stays
+          compact beside localization; the org-only Tour remains hidden in the
+          project editor. Both sidebar layouts (org chrome and the project
+          dock) render this same footer. */}
       <div
         data-slot="app-shell-sidebar-footer"
-        className="flex shrink-0 items-center justify-between gap-2 px-2 pb-2"
+        className={cn(
+          "flex shrink-0 flex-col gap-1 px-2 pb-2",
+          // Collapsed rail is 40px after the aside's ps-2 — pin to the same
+          // icon column the chrome header above uses so nothing spills.
+          chromeCollapsed && "w-10 items-center",
+        )}
       >
-        <div className="flex min-w-0 items-center gap-1.5">
+        {/* The build label gets a line to itself. Nothing else can share it:
+            at the footer's 10px monospace the label needs ~190px, and the
+            sidebar's 224px leaves ~208px once the footer's own padding is
+            taken — so a 68px Help+localization pair beside it starves the
+            label however the row is justified. A preview walk measured
+            exactly that, with the label fitted to 13px ("v0"). */}
+        <div
+          data-slot="app-shell-sidebar-release-row"
+          className={cn("flex min-w-0 max-w-full items-center", chromeCollapsed && "w-full")}
+        >
           <VersionTag />
-          {/* Same overflow reasoning as BetaBadge above: no room for a text
-              chip in the 40px collapsed icon rail. */}
-          {!chromeCollapsed && <ConnectivityStatusChip />}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <HelpMenu compact showTour={!useDockResize} />
-          {i18n && (
-            <LanguageSwitcher
-              ariaLabel={i18n.t("language.switcher.chrome")}
-            />
+        <div
+          data-slot="app-shell-sidebar-utility-row"
+          className={cn(
+            "flex items-center gap-2",
+            chromeCollapsed ? "w-full flex-col gap-1" : "justify-between",
           )}
+        >
+          {/* Always-present left child: the chip renders null off the Tauri
+              runtime (i.e. in every browser), and without a placeholder
+              `justify-between` would drop Help and localization to the start
+              edge instead of holding them at the end. Hidden in the 40px rail
+              for the same reason as BetaBadge above — no room for a text chip. */}
+          <div className="flex min-w-0 items-center">
+            {!chromeCollapsed && <ConnectivityStatusChip />}
+          </div>
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-1",
+              // Two 32px controls do not fit side by side in the 40px rail.
+              chromeCollapsed && "flex-col",
+            )}
+          >
+            <HelpMenu compact showTour={!useDockResize} />
+            {i18n && (
+              <LanguageSwitcher
+                ariaLabel={i18n.t("language.switcher.chrome")}
+              />
+            )}
+          </div>
         </div>
       </div>
     </aside>
@@ -365,7 +426,11 @@ export function AppShell({
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       {/* Every route gets the same fixed header band. File tabs are a
           separate row below it and must not move the breadcrumb baseline. */}
-      <div data-slot="app-shell-header" className="flex h-[52px] min-h-[52px] shrink-0 items-center">
+      <div
+        data-slot="app-shell-header"
+        {...headerProps}
+        className="flex h-[52px] min-h-[52px] shrink-0 items-center"
+      >
         {mobileNav ? (
           <div className="flex shrink-0 items-center pl-2" data-slot="app-shell-sidebar-trigger">
             <AppTooltip content={openSidebarLabel} side="bottom">
@@ -430,7 +495,13 @@ export function AppShell({
             maxSize={railCollapsed ? DOCK_COLLAPSED_WIDTH : DOCK_MAX_WIDTH}
             groupResizeBehavior="preserve-pixel-size"
             onResize={(size) => {
-              if (!railCollapsed && size.inPixels >= DOCK_MIN_WIDTH) {
+              // Reopening from the rail, the panel is first clamped up to its
+              // minimum before the effect above restores the stored width.
+              // That clamp is not a choice: storing it would reopen the panel
+              // at 200 px every time.
+              const fromRail = (dockSizeRef.current ?? 0) <= DOCK_COLLAPSED_WIDTH
+              dockSizeRef.current = size.inPixels
+              if (!railCollapsed && !fromRail && size.inPixels >= DOCK_MIN_WIDTH) {
                 writeStoredDockWidth(dockStorageKey, size.inPixels)
               }
             }}

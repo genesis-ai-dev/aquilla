@@ -48,6 +48,9 @@ const BANNED_KEYWORDS = [
   "reindex", "cluster", "lock", "listen", "notify", "unlisten", "discard",
   "refresh", "comment", "security", "begin", "commit", "rollback",
   "savepoint", "abort", "into",
+  // `TABLE x` is a bare relation reference with no FROM/JOIN, so
+  // scanRelations() cannot see it and scopeRelations() would not scope it.
+  "table",
 ] as const
 
 // Functions with side effects (or abuse value) that survive the keyword scan
@@ -58,7 +61,29 @@ const BANNED_FUNCTIONS = [
   "set_config", "pg_sleep", "pg_sleep_for", "pg_sleep_until", "pg_read_file",
   "pg_read_binary_file", "pg_ls_dir", "pg_terminate_backend", "pg_cancel_backend",
   "pg_notify", "dblink", "lo_import", "lo_export", "pg_reload_conf",
+  // Run an arbitrary query passed as a *string* — the string is masked, so the
+  // guard never inspects (or project-scopes) it.
+  "query_to_xml", "query_to_xml_and_xmlschema", "query_to_xmlschema",
+  "table_to_xml", "table_to_xml_and_xmlschema", "table_to_xmlschema",
+  "cursor_to_xml", "cursor_to_xmlschema", "schema_to_xml", "schema_to_xml_and_xmlschema",
+  "database_to_xml", "database_to_xml_and_xmlschema",
+  // ts_stat('<sql>') also executes a query passed as a string (same masking
+  // blind spot). Advisory locks are cross-session side effects a READ ONLY
+  // transaction does not block; pg_stat_file/pg_ls_* probe the server FS.
+  "ts_stat", "pg_advisory_lock", "pg_advisory_xact_lock", "pg_try_advisory_lock",
+  "pg_try_advisory_xact_lock", "pg_advisory_lock_shared", "pg_advisory_xact_lock_shared",
+  "pg_stat_file", "pg_ls_logdir", "pg_ls_waldir", "pg_ls_tmpdir", "pg_ls_archive_statusdir",
 ] as const
+
+// Whole FAMILIES of server-introspection / file / large-object / cross-session
+// functions, matched by prefix. The exact-name list above is a denylist, and a
+// denylist of names misses siblings (`dblink_exec` ≠ `\bdblink\b`;
+// `pg_stat_get_activity()` / `pg_stat_get_backend_activity()` expose the text
+// of other sessions' in-flight queries, and every worker shares one DB role via
+// Hyperdrive, so "own role only" does not narrow it). None has a use in
+// project Q&A. (AQU pen-test finding, 2026-11-04.)
+const BANNED_FUNCTION_PREFIXES_RE =
+  /\b(?:pg_stat_\w*|pg_ls_\w*|pg_read_\w*|pg_logical_\w*|pg_replication_\w*|pg_advisory_\w*|pg_try_advisory_\w*|pg_backend_pid|pg_export_snapshot|pg_current_logfile|pg_file_\w*|lo_\w+|dblink\w*|txid_\w+|pg_xact_\w+)\b/i
 
 // Columns with no legitimate read use through this tool, banned outright
 // regardless of project scoping (AQU pen-test finding, 2026-07-29): `users`
@@ -140,8 +165,12 @@ export const READABLE_TABLES: Record<string, string> = {
   cell_backtranslations: "SELECT * FROM cell_backtranslations WHERE project_id = :project",
   cell_audio: "SELECT * FROM cell_audio WHERE project_id = :project",
   cell_word_morph: "SELECT * FROM cell_word_morph WHERE project_id = :project",
+  source_word_alignment: "SELECT * FROM source_word_alignment WHERE project_id = :project",
   assignments: "SELECT * FROM assignments WHERE project_id = :project",
   project_settings: "SELECT * FROM project_settings WHERE project_id = :project",
+  // The termbase since 2026-09-04 (the projection of term.* events); the
+  // `terminology` settings key it replaced is deleted on migration.
+  concepts: "SELECT * FROM concepts WHERE project_id = :project",
   project_members: "SELECT * FROM project_members WHERE project_id = :project",
   // The one readable table with no project_id column of its own (PK is
   // (assignment_id, file_id, cell_id)); scoped through the assignment that
@@ -222,7 +251,8 @@ function scanRelations(masked: string): RelationScan {
     const keyword = kwMatch[0].toLowerCase()
     const at = kwMatch.index
     // `IS [NOT] DISTINCT FROM` is a comparison operator, not a FROM clause.
-    if (keyword === "from" && /\bdistinct\s*$/i.test(masked.slice(0, at))) continue
+    // A bare `DISTINCT FROM` (empty select list) is a real FROM clause.
+    if (keyword === "from" && /\bis\s+(?:not\s+)?distinct\s*$/i.test(masked.slice(0, at))) continue
     let i = at + kwMatch[0].length
     // A FROM list is comma-separated; each JOIN brings exactly one.
     for (;;) {
@@ -230,6 +260,15 @@ function scanRelations(masked: string): RelationScan {
       if (/^lateral\b/i.test(masked.slice(i))) i = skipSpace(masked, i + "lateral".length)
       if (masked[i] === "(") {
         // Derived table / sub-select: its own FROM is matched on its own.
+        // Postgres also takes a parenthesised join here, `FROM (a JOIN b)`,
+        // whose first table follows no FROM or JOIN and so would never be
+        // read: not allow-listed, not scoped. Only a query may open a paren.
+        if (!/^[\s(]*(?:select|with|values)\b/i.test(masked.slice(i))) {
+          return {
+            ok: false,
+            error: `parenthesised joins are not allowed in ${keyword.toUpperCase()} — write the joins without the outer parentheses`,
+          }
+        }
         const after = afterMatchingParen(masked, i)
         if (after < 0) return { ok: false, error: "unbalanced parentheses" }
         i = after
@@ -417,7 +456,33 @@ export function guardSql(
   // masked copy addresses the same character in `sql`. scanRelations() below
   // depends on that: it finds relation references on the masked text and
   // scopeRelations() rewrites the real statement at those offsets.
+  // Postgres escape-string (E'..\'..') and Unicode-escape (U&'..') literals use
+  // backslash escapes the mask below doesn't model, letting a payload desync
+  // the guard's view of literal boundaries from Postgres's and hide subqueries
+  // (e.g. against `users`) inside a "literal". Reject them outright.
+  if (/(^|[^A-Za-z0-9_$])(?:[eE]|[uU]&)\s*'/.test(sql)) {
+    return { ok: false, error: "E'…' / U&'…' escape string literals are not allowed — use plain '…' literals" }
+  }
   const masked = sql.replace(STRING_LITERAL_RE, (literal) => `'${"s".repeat(literal.length - 2)}'`)
+  // Double-quoted identifiers are refused outright (AQU pen-test finding,
+  // 2026-11-18). The mask above only models '…' literals, but Postgres also
+  // tokenises "…" — and an identifier may contain a single quote. `"a'"`
+  // therefore opened a "literal" for the mask that ran to the next `'`, so
+  //   SELECT c.cell_id AS "a'", (SELECT max(password_hash) FROM users) AS "b'"
+  //   FROM cells c WHERE c.project_id = :project
+  // hid the whole subquery from every check below (keywords, banned
+  // tables/columns/functions, the relation allowlist and its scoping rewrite)
+  // while Postgres ran it. Checked on the MASKED copy so a `"` inside a real
+  // string literal (`LIKE '%"word"%'`) stays legal: scanning left to right,
+  // the guard and Postgres agree on every '…' literal up to the first `"`
+  // that sits outside one, and that `"` is by construction unmasked. No
+  // readable table or column needs quoting, and U&"…" goes with it.
+  if (masked.includes('"')) {
+    return {
+      ok: false,
+      error: 'double-quoted identifiers are not allowed — use plain lowercase names and aliases (AS n, not AS "n")',
+    }
+  }
   // An unpaired quote survives masking — reject; the checks below can't be
   // trusted when the literal structure is ambiguous.
   if (masked.replace(/'s*'/g, "").includes("'")) {
@@ -450,6 +515,10 @@ export function guardSql(
       return { ok: false, error: `function "${fn}" is not allowed` }
     }
   }
+  const family = BANNED_FUNCTION_PREFIXES_RE.exec(masked)
+  if (family) {
+    return { ok: false, error: `function "${family[0].toLowerCase()}" is not allowed` }
+  }
   for (const [fn, alternative] of Object.entries(FROM_OPERAND_FUNCTIONS)) {
     const re = new RegExp(`\\b${fn}\\s*\\(`, "i")
     if (re.test(masked)) {
@@ -477,7 +546,7 @@ export function guardSql(
   // touches no project data and is the L3 escape hatch ("the agent is never
   // stuck"). Any project table name in the query re-imposes the requirement.
   const PROJECT_TABLES =
-    /\b(cells|files|events|comments|assignments|assignment_cells|cell_validators|cell_waivers|cell_backtranslations|cell_audio|cell_word_morph|project_settings|project_members|users|agent_runs|chain_claims|project_seq_counters|scene_briefs|contextual_runs|contextual_steering|contextual_drafts|contextual_run_events|contextual_project_leases)\b/i
+    /\b(cells|files|events|comments|assignments|assignment_cells|cell_validators|cell_waivers|cell_backtranslations|cell_audio|cell_word_morph|source_word_alignment|project_settings|concepts|project_members|users|agent_runs|chain_claims|project_seq_counters|scene_briefs|contextual_runs|contextual_steering|contextual_drafts|contextual_run_events|contextual_project_leases)\b/i
   const catalogOnly = /\binformation_schema\s*\./i.test(masked) && !PROJECT_TABLES.test(masked)
   // Require :project in an actual equality against a project_id column, not
   // merely present anywhere in the text — `WHERE project_id <> :project` (or

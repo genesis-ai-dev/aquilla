@@ -18,6 +18,7 @@ import {
   virtualClockPause,
   virtualClockPlay,
   virtualClockSeek,
+  virtualClockSeekFromTimeline,
 } from "./virtual-clock"
 
 let now = 0
@@ -235,5 +236,147 @@ describe("the snapshot React reads", () => {
     const a = getVirtualClockSec()
     now += 5000
     expect(getVirtualClockSec()).toBe(a)
+  })
+})
+
+// 2026-09-30: the clock is the transport of a subtitle file with neither film
+// nor source audio, and pressing play there left a take sounding under the
+// timeline. It takes the floor like the play queue does.
+describe("one sound at a time", () => {
+  const other = () => {
+    let playing = true
+    const c = { isPlaying: () => playing, play: async () => { playing = true }, pause: vi.fn(() => { playing = false }) }
+    return c
+  }
+
+  it("stops whatever else is sounding when it starts", async () => {
+    const { claimActiveAudio, getActiveAudio, clearActiveAudioIf } = await import("@/lib/audio/audio-coordinator")
+    const take = other()
+    claimActiveAudio(take)
+    startVirtualClock(10)
+    virtualClockPlay()
+    expect(take.pause).toHaveBeenCalledTimes(1)
+    expect(getActiveAudio()?.isPlaying()).toBe(true)
+    virtualClockPause()
+    expect(getActiveAudio()).toBeNull()
+    clearActiveAudioIf(take)
+  })
+
+  it("is stopped by the next thing that starts", async () => {
+    const { claimActiveAudio, clearActiveAudioIf } = await import("@/lib/audio/audio-coordinator")
+    startVirtualClock(10)
+    virtualClockPlay()
+    const take = other()
+    claimActiveAudio(take)
+    expect(getVirtualClockPlaying()).toBe(false)
+    clearActiveAudioIf(take)
+  })
+
+  it("lets go of the floor at the end and when it stops driving", async () => {
+    const { getActiveAudio } = await import("@/lib/audio/audio-coordinator")
+    startVirtualClock(1)
+    virtualClockPlay()
+    advance(1500)
+    expect(getVirtualClockPlaying()).toBe(false)
+    expect(getActiveAudio()).toBeNull()
+    virtualClockPlay()
+    stopVirtualClock()
+    expect(getActiveAudio()).toBeNull()
+  })
+})
+
+// AQU-1118: "Play from this cue" on a file the clock owns.
+describe("a timeline seek", () => {
+  it("only moves the head when it is a plain seek (chip or row click)", () => {
+    startVirtualClock(30)
+    virtualClockSeekFromTimeline(9, { recorderOpen: false })
+    expect(getVirtualClockSec()).toBe(9)
+    expect(getVirtualClockPlaying()).toBe(false)
+  })
+
+  it("moves the head and starts the clock when the press asked to play", () => {
+    startVirtualClock(30)
+    virtualClockSeekFromTimeline(9, { play: true, recorderOpen: false })
+    expect(getVirtualClockPlaying()).toBe(true)
+    advance(1000)
+    expect(getVirtualClockSec()).toBeCloseTo(10, 5)
+  })
+
+  it("jumps and keeps playing when pressed on another line while playing", () => {
+    startVirtualClock(30)
+    virtualClockSeekFromTimeline(9, { play: true, recorderOpen: false })
+    advance(500)
+    virtualClockSeekFromTimeline(20, { play: true, recorderOpen: false })
+    expect(getVirtualClockPlaying()).toBe(true)
+    advance(1000)
+    expect(getVirtualClockSec()).toBeCloseTo(21, 5)
+  })
+
+  it("never starts while the recorder is open, and nothing resumes later", () => {
+    startVirtualClock(30)
+    virtualClockSeekFromTimeline(9, { play: true, recorderOpen: true })
+    expect(getVirtualClockSec()).toBe(9)
+    expect(getVirtualClockPlaying()).toBe(false)
+    advance(2000)
+    expect(getVirtualClockPlaying()).toBe(false)
+    expect(getVirtualClockSec()).toBe(9)
+  })
+})
+
+// AQU-2711 x AQU-2253 (review, Nov 25): a subtitle file paired with an audio
+// cue file, split into milestones. The clock runs on the file's own time, so a
+// milestone that starts at 10:00 would play ten minutes of silence from 0:00.
+// Play from the milestone's start starts at its first heard line instead.
+describe("a clock that starts later than 0:00 (one milestone of the file)", () => {
+  it("starts at its start, and Play from before it starts there", () => {
+    startVirtualClock(660, 600)
+    expect(getVirtualClockSec()).toBe(600)
+    virtualClockSeek(0)
+    virtualClockPlay()
+    advance(1000)
+    expect(getVirtualClockSec()).toBeCloseTo(601, 3)
+  })
+
+  it("Play from a chosen line inside the milestone starts at that line", () => {
+    startVirtualClock(660, 600)
+    virtualClockSeekFromTimeline(630, { play: true, recorderOpen: false })
+    advance(1000)
+    expect(getVirtualClockSec()).toBeCloseTo(631, 3)
+  })
+
+  it("after the end, Play goes back to the start, not to 0:00", () => {
+    startVirtualClock(660, 600)
+    virtualClockSeek(660)
+    virtualClockPlay()
+    expect(getVirtualClockSec()).toBe(600)
+  })
+
+  // The workspace hands the clock back and takes it again when the milestone
+  // changes (its effect's cleanup), so a new start always meets a clock that
+  // has just started.
+  it("taken again for another milestone, it sits at that milestone's start", () => {
+    startVirtualClock(660, 600)
+    virtualClockPlay()
+    advance(1000)
+    stopVirtualClock()
+    startVirtualClock(900, 700)
+    expect(getVirtualClockSec()).toBe(700)
+    expect(getVirtualClockPlaying()).toBe(false)
+  })
+
+  it("a seek while playing never goes before the start", () => {
+    startVirtualClock(660, 600)
+    virtualClockPlay()
+    virtualClockSeek(0)
+    expect(getVirtualClockSec()).toBe(600)
+    virtualClockSeek(640)
+    expect(getVirtualClockSec()).toBeCloseTo(640, 3)
+  })
+
+  it("no start given: 0:00, as before", () => {
+    startVirtualClock(30)
+    virtualClockSeek(30)
+    virtualClockPlay()
+    expect(getVirtualClockSec()).toBe(0)
   })
 })

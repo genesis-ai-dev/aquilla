@@ -3,7 +3,6 @@ import {
   ALL_ORGS_PARAM,
   editorReturnFromLocation,
   isProjectEditorPath,
-  membersPath,
   archivedPath,
   orgHomePath,
   orgKeyFromParam,
@@ -11,6 +10,7 @@ import {
   orgSettingsPath,
   parseOrgPath,
   projectEditorPath,
+  projectOverviewPath,
   projectSettingsPath,
   resumeOrgPath,
   safeReturnPath,
@@ -18,6 +18,7 @@ import {
   withEditorReturn,
   withSettingsReturn,
   ORG_STORAGE_KEY,
+  fileIdFromEditorPath,
 } from "./org-paths"
 
 describe("orgKeyFromParam", () => {
@@ -67,9 +68,7 @@ describe("orgPath / swapOrgInPath", () => {
 })
 
 describe("convenience paths", () => {
-  it("builds members / settings / project settings URLs", () => {
-    expect(membersPath(3)).toBe("/orgs/3/members")
-    expect(membersPath(3, "matrix")).toBe("/orgs/3/members/matrix")
+  it("builds archived / settings / project settings URLs", () => {
     expect(archivedPath(3)).toBe("/orgs/3/archived")
     expect(archivedPath(3, "files")).toBe("/orgs/3/archived/files")
     expect(orgSettingsPath(3, "identity")).toBe("/orgs/3/settings/identity")
@@ -83,6 +82,7 @@ describe("editor settings handoff", () => {
     expect(safeReturnPath("/project/p1/editor/file/f1")).toBe("/project/p1/editor/file/f1")
     expect(safeReturnPath("//evil.example/phish")).toBeNull()
     expect(safeReturnPath("https://evil.example")).toBeNull()
+    expect(safeReturnPath("/\\evil.example")).toBeNull()
     expect(safeReturnPath(null)).toBeNull()
   })
 
@@ -145,5 +145,40 @@ describe("projectEditorPath", () => {
   it("treats null/undefined fileId as the editor root", () => {
     expect(projectEditorPath("abc", null)).toBe("/project/abc/editor")
     expect(projectEditorPath("abc", undefined)).toBe("/project/abc/editor")
+  })
+})
+
+describe("projectOverviewPath", () => {
+  // AQU-1535: the overview lives at `/projects/:id` (plural). A bare
+  // `/project/:id` is a redirect, never a destination to build by hand.
+  it("builds the plural overview URL", () => {
+    expect(projectOverviewPath("abc")).toBe("/projects/abc")
+  })
+})
+
+describe("fileIdFromEditorPath", () => {
+  it("reads the fileId out of an editor file path", () => {
+    expect(fileIdFromEditorPath("/project/abc/editor/file/GEN.sfm", "abc")).toBe("GEN.sfm")
+  })
+
+  it("decodes a percent-encoded fileId", () => {
+    expect(fileIdFromEditorPath("/project/abc/editor/file/Acts%201.txt", "abc")).toBe("Acts 1.txt")
+  })
+
+  it("ignores a query string or hash on the path", () => {
+    expect(fileIdFromEditorPath("/project/abc/editor/file/f1?cellId=c2", "abc")).toBe("f1")
+    expect(fileIdFromEditorPath("/project/abc/editor/file/f1#top", "abc")).toBe("f1")
+  })
+
+  it("returns null for the bare editor path", () => {
+    expect(fileIdFromEditorPath("/project/abc/editor", "abc")).toBeNull()
+    expect(fileIdFromEditorPath("/project/abc/editor/file/", "abc")).toBeNull()
+  })
+
+  it("returns null for another project, another surface, or nothing", () => {
+    expect(fileIdFromEditorPath("/project/xyz/editor/file/f1", "abc")).toBeNull()
+    expect(fileIdFromEditorPath("/project/abc/agent", "abc")).toBeNull()
+    expect(fileIdFromEditorPath(null, "abc")).toBeNull()
+    expect(fileIdFromEditorPath(undefined, "abc")).toBeNull()
   })
 })

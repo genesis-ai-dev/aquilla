@@ -17,7 +17,7 @@
 // the user's anchor) and the frames that make it legible while it runs.
 
 import { env } from "cloudflare:test"
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import { describe, it, expect, afterAll, beforeAll, beforeEach, afterEach, vi } from "vitest"
 import {
   createRun,
   getRun,
@@ -42,6 +42,15 @@ import {
 } from "../lib/contextual/tick"
 import type { CellPair } from "../lib/agent/tools/select-cells"
 import { scriptMockResponse } from "../../../scripts/mock-openrouter"
+import { setPoolGuardEnabled } from "../../../db/shared/test-pool-guard"
+
+// AQU-2613: a wave runs its spans concurrently — these drive ten at once —
+// and in production the tick loop holds a pool of its own
+// (routes/contextual.ts selfTickLoop → makePostgres on PG_CONNECTION_STRING),
+// where the harness gives every caller the one handle. The pool guard counts
+// one request's statements, so it is off for this suite and on elsewhere.
+beforeAll(() => setPoolGuardEnabled(false))
+afterAll(() => setPoolGuardEnabled(true))
 
 const db = env.AQUILLA_PG
 const PROJECT = "proj-wave"
@@ -103,8 +112,7 @@ async function seedCell(
   if (opts?.target !== undefined) {
     await db
       .prepare(
-        `INSERT INTO cells (project_id, file_id, cell_id, side, value, canonical_ref, event_id, source_event_id, last_edit_at, validated, target_lang)
-         VALUES (?, ?, ?, 'target', ?, ?, ?, ?, 0, 0, ?)`,
+        `INSERT INTO cells (project_id, file_id, cell_id, side, value, canonical_ref, event_id, source_event_id, last_edit_at, validated, lane_id) VALUES (?, ?, ?, 'target', ?, ?, ?, ?, 0, 0, (SELECT aquilla_test_resolve_target_lane(?, ?)))`,
       )
       .bind(
         PROJECT,
@@ -114,6 +122,7 @@ async function seedCell(
         ref,
         `ev-tgt-${fileId}-${cellId}-${opts.targetLang ?? "default"}`,
         `ev-src-${fileId}-${cellId}`,
+        PROJECT,
         opts.targetLang ?? "",
       )
       .run()
@@ -516,9 +525,7 @@ describe("listAutopilotCandidateFiles", () => {
       await seedCell(`retry-cell-${suffix}`, `GEN ${index}:1`, "retry", { fileId })
       initialRuns.push(
         db.prepare(
-          `INSERT INTO contextual_runs
-              (id, project_id, file_id, target_lang, status, created_at, updated_at)
-           VALUES (?, ?, ?, '', 'failed', ?::timestamptz, ?::timestamptz)`,
+          `INSERT INTO contextual_runs (id, project_id, file_id, status, created_at, updated_at) VALUES (?, ?, ?, 'failed', ?::timestamptz, ?::timestamptz)`,
         ).bind(
           `initial-retry-${suffix}`,
           PROJECT,
@@ -540,9 +547,7 @@ describe("listAutopilotCandidateFiles", () => {
     // moves forward, so the two files deferred last time become oldest-first.
     await db.batch(firstBatch.map((candidate, index) =>
       db.prepare(
-        `INSERT INTO contextual_runs
-            (id, project_id, file_id, target_lang, status, created_at, updated_at)
-         VALUES (?, ?, ?, '', 'failed', ?::timestamptz, ?::timestamptz)`,
+        `INSERT INTO contextual_runs (id, project_id, file_id, status, created_at, updated_at) VALUES (?, ?, ?, 'failed', ?::timestamptz, ?::timestamptz)`,
       ).bind(
         `second-retry-${String(index + 1).padStart(2, "0")}`,
         PROJECT,

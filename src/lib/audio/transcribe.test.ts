@@ -10,11 +10,15 @@ import { createOpfsFs } from "@/lib/fs/opfs-fs"
 import { MemoryDirectoryHandle } from "@/lib/fs/__test__/mem-fs-handles"
 import { __setRootForTests, __flushAudioCacheForTests, audioCachePut, audioCacheGet } from "./bytes-cache"
 import { __resetOpfsAvailabilityForTests } from "@/lib/storage/opfs-availability"
-import { transcribeCell, slicePcmToTrim, __setTranscribeAudioForTests } from "./transcribe"
+import { transcribeCell, transcribeCellOutcome, slicePcmToTrim, __setTranscribeAudioForTests } from "./transcribe"
+import { releaseSharedClipPcm, sharedClipWindow } from "./shared-clip-pcm"
+import { clearOptimisticShadows, getOptimisticShadows, subscribeAudioAttachments } from "./audio-attachments-bus"
 import { getTranscribeStatus, clearTranscribeStatus } from "./transcribe-status"
 import { buildFrontierAudioUrl } from "./upload"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { InsufficientRoleError } from "@/lib/sync/events-emit"
+import { ROLE } from "@/lib/frontier/roles"
 
 // fetchCellAudio is the network path; mock it, keep the real URL parse/build.
 const fetchCellAudio = vi.fn()
@@ -24,7 +28,8 @@ vi.mock("./upload", async (importOriginal) => {
 })
 // The timings emit hits the outbox — irrelevant here; stub it.
 const emitCellAudioAttach = vi.fn(async (_input: unknown) => "evt-1")
-vi.mock("@/lib/sync/events-emit", () => ({
+vi.mock("@/lib/sync/events-emit", async (importOriginal) => ({
+  InsufficientRoleError: (await importOriginal<typeof import("@/lib/sync/events-emit")>()).InsufficientRoleError,
   emitCellAudioAttach: (input: unknown) => emitCellAudioAttach(input),
 }))
 
@@ -119,6 +124,138 @@ describe("transcribeCell — local-first bytes (FRO-355)", () => {
   })
 })
 
+// ── AQU-2375: a batch must tell a failed row from an empty one ─────────────
+//
+// `transcribeCell` answers 0 for both, so a batch counting rows could only
+// guess. `transcribeCellOutcome` says which.
+
+describe("transcribeCellOutcome", () => {
+  it("says done, with the word count, when the transcript landed", async () => {
+    fetchCellAudio.mockResolvedValue(new Uint8Array([9, 9, 9]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola", "mundo"]))
+    expect(await transcribeCellOutcome({ cell: makeCell(), session, projectId: "proj-1" }))
+      .toEqual({ kind: "done", words: 2 })
+  })
+
+  it("says failed, with why, when the recording could not be read", async () => {
+    fetchCellAudio.mockRejectedValue(new Error("boom: R2 unreachable"))
+    __setTranscribeAudioForTests(fakeTranscribe(["x"]))
+    const outcome = await transcribeCellOutcome({ cell: makeCell(), session, projectId: "proj-1" })
+    expect(outcome.kind).toBe("failed")
+    expect(outcome.kind === "failed" && outcome.message).toMatch(/boom/)
+  })
+
+  it("says failed for a row it cannot even start (signed out, nothing cached)", async () => {
+    __setTranscribeAudioForTests(fakeTranscribe(["x"]))
+    const outcome = await transcribeCellOutcome({ cell: makeCell(), session: null, projectId: "proj-1" })
+    expect(outcome.kind).toBe("failed")
+  })
+
+  // Sam, Nov 12 (question 44): a row transcribed but whose save was then
+  // refused counted as done, so the one closing message said it landed. It is
+  // a failed row now, with the refusal as its reason, so the run's message
+  // counts it as not transcribed and its Retry offers it again.
+  it("says failed, with why, when the transcript could not be saved", async () => {
+    fetchCellAudio.mockResolvedValue(new Uint8Array([9, 9, 9]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola", "mundo"]))
+    emitCellAudioAttach.mockRejectedValueOnce(new Error("Reviewers cannot perform this action"))
+    expect(await transcribeCellOutcome({ cell: makeCell(), session, projectId: "proj-1" }))
+      .toEqual({ kind: "failed", message: "Reviewers cannot perform this action" })
+    const status = getTranscribeStatus(FULL_ID)
+    expect(status.kind === "error" && status.message).toBe("Reviewers cannot perform this action")
+  })
+
+  // The review (Nov 12), SHOULD 3: a save the role gate refused says so in
+  // the app's plain role sentence, as Change voice does (AQU-2522), never the
+  // gate's own "role 300 below required 400 for cell.audio.attach".
+  it("a save the role gate refused says why in plain words", async () => {
+    fetchCellAudio.mockResolvedValue(new Uint8Array([9, 9, 9]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola"]))
+    emitCellAudioAttach.mockRejectedValueOnce(new InsufficientRoleError("cell.audio.attach", ROLE.REVIEWER, ROLE.CONTRIBUTOR))
+    const outcome = await transcribeCellOutcome({ cell: makeCell(), session, projectId: "proj-1" })
+    expect(outcome).toEqual({ kind: "failed", message: "Reviewers cannot perform this action — you need at least Contributor access." })
+    const status = getTranscribeStatus(FULL_ID)
+    expect(status.kind === "error" && status.message).toBe("Reviewers cannot perform this action — you need at least Contributor access.")
+  })
+
+  it("says skipped for a row with no recording", async () => {
+    expect(await transcribeCellOutcome({ cell: { ...makeCell(), selectedAudioId: undefined }, session, projectId: "proj-1" }))
+      .toEqual({ kind: "skipped" })
+  })
+})
+
+// ── AQU-2491 (review, Nov 9): a transcript landing never chooses a take ────
+//
+// The word timings come back as a re-attach of the take that was chosen when
+// the run STARTED. By the time they land the person may have recorded a newer
+// take, or deleted this one; an ordinary re-attach made this take the chosen,
+// live one again. The write says `wordsOnly`, which the server reads as "add
+// the words, choose nothing" (audio-late-transcript-projection.test.ts).
+describe("transcribeCell — the timings write chooses nothing (AQU-2491)", () => {
+  it("a take's timings ride a words-only re-attach", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola", "mundo"]))
+
+    await transcribeCell({ cell: makeCell(), session, projectId: "proj-1", slot: "track-9", targetLang: "fr" })
+
+    expect(emitCellAudioAttach).toHaveBeenCalledOnce()
+    expect(emitCellAudioAttach).toHaveBeenCalledWith(expect.objectContaining({
+      audioId: FULL_ID, slot: "track-9", targetLang: "fr", wordsOnly: true,
+    }))
+  })
+
+  it("so does an imported line's transcript", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(fakeTranscribe(["bonjour"]))
+
+    await transcribeCell({ cell: makeMediaCell(), session, projectId: "proj-1", language: "fra" })
+
+    expect(emitCellAudioAttach).toHaveBeenCalledWith(expect.objectContaining({
+      transcription: "bonjour", wordsOnly: true,
+    }))
+  })
+})
+
+// AQU-2654: the words a run just stored used to be seen only after the outbox
+// was flushed and the whole file's audio read back. The write itself now
+// tells the file's audio read what changed on the take.
+describe("transcribeCell — the take's words are shown from the write itself (AQU-2654)", () => {
+  beforeEach(() => { clearOptimisticShadows("file-1") })
+
+  it("hands what was heard and its timings to the file's audio read, bound to the queued event", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(vi.fn(async () => ({
+      text: "hola mundo", model: "omni-fast",
+      chunks: [{ text: "hola", start: 0, end: 1 }, { text: "mundo", start: 1, end: 2 }],
+    })))
+    const reads = vi.fn()
+    const stop = subscribeAudioAttachments("file-1", reads)
+
+    await transcribeCell({ cell: makeCell(), session, projectId: "proj-1" })
+    stop()
+
+    const sent = emitCellAudioAttach.mock.calls[0][0] as { timings: unknown }
+    expect(getOptimisticShadows("file-1").get("cell-1")).toMatchObject([{
+      kind: "words", audioId: FULL_ID, eventId: "evt-1", phase: "queued",
+      words: { timings: sent.timings, asrText: "hola mundo", asrModel: "omni-fast", transcriptAi: null },
+    }])
+    // Nothing asked for the whole file to be read again.
+    expect(reads).not.toHaveBeenCalled()
+  })
+
+  it("shows nothing when the words could not be queued", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola"]))
+    emitCellAudioAttach.mockRejectedValueOnce(new Error("outbox closed"))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    await transcribeCell({ cell: makeCell(), session, projectId: "proj-1" })
+    warn.mockRestore()
+
+    expect(getOptimisticShadows("file-1").get("cell-1")).toBeUndefined()
+  })
+})
+
 // ── AQU-646: trim-window slicing (imported segments share ONE clip) ────────
 
 describe("slicePcmToTrim", () => {
@@ -188,6 +325,46 @@ describe("transcribeCell — imported media segments (AQU-646)", () => {
     expect(opts.language).toBe("fr")
   })
 
+  // AQU-1681: the rows of one shared clip decode it once (shared-clip-pcm.ts),
+  // so a row after the first must not read the clip's bytes again either —
+  // for a feature-length recording that is tens of megabytes per row.
+  it("names the shared clip, and skips reading its bytes once a row has decoded it", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    const impl = fakeTranscribe(["hola"])
+    __setTranscribeAudioForTests(impl)
+
+    await transcribeCell({ cell: makeMediaCell(), session, projectId: "proj-1", language: "es" })
+    const first = impl.mock.calls[0] as unknown as [Uint8Array, import("./transcribe").TranscriptionOptions]
+    expect(first[0]).toEqual(new Uint8Array([1, 2, 3]))
+    expect(first[1].sharedClipKey).toBe(FULL_ID)
+
+    // An earlier row of the batch decoded the clip.
+    await sharedClipWindow(FULL_ID, { trimStartMs: 0, trimEndMs: 1 }, () => new Uint8Array(), async () => new Float32Array(16))
+    await transcribeCell({ cell: makeMediaCell(), session, projectId: "proj-1", language: "es" })
+    const second = impl.mock.calls[1] as unknown as [Uint8Array, import("./transcribe").TranscriptionOptions]
+    expect(second[0].byteLength).toBe(0)
+    expect(fetchCellAudio).not.toHaveBeenCalled()
+    // Should the clip have been let go meanwhile, the bytes are still to hand.
+    expect(await second[1].loadClipBytes?.()).toEqual(new Uint8Array([1, 2, 3]))
+    releaseSharedClipPcm()
+  })
+
+  // AQU-1681: a minute of the shared recording was recognised in one request
+  // (transcribe-chunked.ts); each row then only stores its share — its audio
+  // is not read, and nothing more is sent anywhere.
+  it("stores a row's share of a minute without reading or sending its audio", async () => {
+    const impl = fakeTranscribe(["never"])
+    __setTranscribeAudioForTests(impl)
+    const words = await transcribeCell({
+      cell: makeMediaCell(), session, projectId: "proj-1", language: "es",
+      prerecognised: { text: "Hola, mundo.", chunks: [{ text: "Hola,", start: 0.1, end: 0.4 }, { text: "mundo.", start: 0.5, end: 0.9 }] },
+    })
+    expect(words).toBe(2)
+    expect(impl).not.toHaveBeenCalled()
+    expect(fetchCellAudio).not.toHaveBeenCalled()
+    expect(emitCellAudioAttach).toHaveBeenCalledWith(expect.objectContaining({ transcription: "Hola, mundo." }))
+  })
+
   it("leaves language undefined (auto-detect) for unmapped tags", async () => {
     await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
     const impl = fakeTranscribe(["x"])
@@ -230,6 +407,23 @@ describe("transcribeCell — imported media segments (AQU-646)", () => {
     expect(emitCellAudioAttach).toHaveBeenCalledOnce()
     const input = emitCellAudioAttach.mock.calls[0][0] as Record<string, unknown>
     expect(input).not.toHaveProperty("transcription")
+  })
+
+  it("transcribes a trimmed take's kept part only, word times still on the clip's clock (AQU-1210)", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    const impl = fakeTranscribe(["hola", "mundo"])
+    __setTranscribeAudioForTests(impl)
+    const cell = makeCell()
+    cell.attachments![FULL_ID] = { ...cell.attachments![FULL_ID], trimStartMs: 700, trimEndMs: 2900 } as never
+
+    await transcribeCell({ cell, session, projectId: "proj-1" })
+
+    const opts = (impl.mock.calls[0] as unknown[])[1] as import("./transcribe").TranscriptionOptions
+    expect(opts.trim).toEqual({ trimStartMs: 700, trimEndMs: 2900 })
+    const input = emitCellAudioAttach.mock.calls[0][0] as { timings: Array<{ t0: number; t1: number }> }
+    // The fake heard "hola" at 0–1s INTO the window, i.e. 0.7–1.7s into the take.
+    expect(input.timings[0].t0).toBeCloseTo(0.7)
+    expect(input.timings[0].t1).toBeCloseTo(1.7)
   })
 
   it("does not pass a trim for recorded takes (whole clip)", async () => {
@@ -354,5 +548,79 @@ describe("transcribeCell — the slot is stated, not guessed", () => {
 
     const input = emitCellAudioAttach.mock.calls[0][0] as Record<string, unknown>
     expect(input.slot).toBe("recording")
+  })
+})
+
+// ── AQU-1767 (Sam, 2026-10-14): a split take is transcribed whole ──
+
+describe("transcribeCell — a split take, whole (AQU-1767)", () => {
+  it("hears every piece and nothing between them, and lands the words on the recording's clock", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    // Stands in for transcribeAudio, whose word times are on the window's clock.
+    const impl = fakeTranscribe(["hola", "mundo"])
+    __setTranscribeAudioForTests(impl)
+
+    // Piece 1 keeps 1.0-2.0s of the recording, piece 2 keeps 3.0-4.0s.
+    await transcribeCell({
+      cell: makeCell(), session, projectId: "proj-1", language: "spa",
+      pieces: [{ trimStartMs: 1000, trimEndMs: 2000 }, { trimStartMs: 3000, trimEndMs: 4000 }],
+    })
+
+    const opts = (impl.mock.calls[0] as unknown[])[1] as import("./transcribe").TranscriptionOptions
+    expect(opts.trim).toEqual({ trimStartMs: 1000, trimEndMs: 4000 })
+    expect(opts.keep).toEqual([{ startSec: 0, endSec: 1 }, { startSec: 2, endSec: 3 }])
+    const input = emitCellAudioAttach.mock.calls[0][0] as { audioId: string; timings: Array<{ word: string; t0: number }> }
+    expect(input.audioId).toBe(FULL_ID)
+    // + the window's 1s head = the recording's clock.
+    expect(input.timings.map((w) => [w.word, w.t0])).toEqual([["hola", 1], ["mundo", 2]])
+  })
+
+  it("a take of one piece is transcribed as before", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    const impl = fakeTranscribe(["hola"])
+    __setTranscribeAudioForTests(impl)
+    await transcribeCell({ cell: makeCell(), session, projectId: "proj-1", language: "spa", pieces: [{ trimStartMs: 500, trimEndMs: 900 }] })
+    const opts = (impl.mock.calls[0] as unknown[])[1] as import("./transcribe").TranscriptionOptions
+    expect(opts.keep).toBeUndefined()
+    expect(opts.trim).toBeUndefined()
+  })
+})
+
+// AQU-1978: the timings re-attach is a write in the TAKE's lane. The server
+// scopes its sibling-deselect to the lane the event names, and with no tag that
+// was the `''` lane — so saving a Spanish take's word timings on an old
+// multi-language project deselected the `''` lane's chosen take on that line.
+describe("transcribeCell — the timings re-attach names the take's lane (AQU-1978)", () => {
+  it("carries the caller's lane on a take's re-attach", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola"]))
+
+    await transcribeCell({ cell: makeCell(), session, projectId: "proj-1", targetLang: "Spanish" })
+
+    const input = emitCellAudioAttach.mock.calls[0][0] as Record<string, unknown>
+    expect(input.targetLang).toBe("Spanish")
+  })
+
+  it("names no lane on the default lane, exactly as before", async () => {
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(fakeTranscribe(["hola"]))
+
+    await transcribeCell({ cell: makeCell(), session, projectId: "proj-1" })
+
+    const input = emitCellAudioAttach.mock.calls[0][0] as Record<string, unknown>
+    expect(input).not.toHaveProperty("targetLang")
+  })
+
+  it("keeps a SOURCE segment's transcription a shared write, whatever lane is open", async () => {
+    // The programme clip is no lane's take. A tag would let an archived lane
+    // refuse the source text, and file the shared clip under one language.
+    await audioCachePut(AUDIO_ID, EXT, new Uint8Array([1, 2, 3]))
+    __setTranscribeAudioForTests(fakeTranscribe(["bonjour"]))
+
+    await transcribeCell({ cell: makeMediaCell(), session, projectId: "proj-1", targetLang: "Spanish" })
+
+    const input = emitCellAudioAttach.mock.calls[0][0] as Record<string, unknown>
+    expect(input.transcription).toBe("bonjour")
+    expect(input).not.toHaveProperty("targetLang")
   })
 })

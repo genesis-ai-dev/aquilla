@@ -1,9 +1,12 @@
+import { analyticsAccount } from "@/lib/analytics-account"
 import {
   createContext,
   createElement,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -11,7 +14,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query"
 import {
   addSession, activateSession, clearSession, removeSession,
-  loadAccountsSnapshot, publishDataOwner, subscribeSession, sessionKey,
+  loadAccountsSnapshot, publishDataOwner, rememberSessionJwt, subscribeSession, sessionKey,
   type SessionSummary,
 } from "@/lib/frontier/session-store"
 import {
@@ -39,6 +42,19 @@ async function loadSnapshotWithTimeout() {
   }
 }
 
+/** Flat records of strings (sessions, their summaries): equal field by field. */
+function sameFlatRecord<T extends object>(a: T | null, b: T | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const left = Object.entries(a)
+  const right = b as Record<string, unknown>
+  return left.length === Object.keys(b).length && left.every(([key, value]) => Object.is(value, right[key]))
+}
+
+function sameSummaries(a: SessionSummary[], b: SessionSummary[]): boolean {
+  return a.length === b.length && a.every((summary, i) => sameFlatRecord(summary, b[i]))
+}
+
 class AccountTransitionFailure extends Error {
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause))
@@ -52,6 +68,7 @@ function useAccountsState(enabled = true) {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [hydrated, setHydrated] = useState(false)
+  const [analyticsRevision, setAnalyticsRevision] = useState(0)
   const [loadError, setLoadError] = useState<Error | null>(null)
   const [transitionError, setTransitionError] = useState<Error | null>(null)
   const refreshRequestRef = useRef(0)
@@ -95,20 +112,35 @@ function useAccountsState(enabled = true) {
     // Until this point consumers either see the prior account or the global
     // neutral loading boundary; they can never pair the new JWT with old data.
     try {
-      await activateClientDataScope(key, { claimLegacy: snapshot.dataOwner === undefined })
+      await activateClientDataScope(key, { claimLegacy: snapshot.dataOwner === undefined && (!nextActive?.accountId || key === nextActive.username) })
     } catch (error) {
       throw new AccountTransitionFailure(error)
     }
     const published = await publishDataOwner(key)
     if (!published || refreshRequestRef.current !== requestId) return
     prevKeyRef.current = key
-    setActive(nextActive)
-    setSessions(nextSessions)
+    // AQU-2654: every read builds new objects, and the store is re-read on
+    // every return to the tab (session-store's focus/visibility reconcile). A
+    // new object with the same account in it is a new context value: every
+    // consumer of the session re-rendered, and every effect keyed on the
+    // session object re-ran, for a read that found nothing changed. Keep the
+    // objects React already has unless a field moved.
+    setActive(previous => sameFlatRecord(previous, nextActive) ? previous : nextActive)
+    setSessions(previous => sameSummaries(previous, nextSessions) ? previous : nextSessions)
     setHydrated(true)
+    setAnalyticsRevision(value => value + 1)
     setLoadError(null)
     setTransitionError(null)
     setLoading(false)
   }, [qc])
+
+  // Collection may start only after React commits the matching identity/DOM.
+  // Storage transitions invalidate synchronously before any async work.
+  useLayoutEffect(() => {
+    if (!enabled || !hydrated || loading || loadError || transitionError) return
+    void analyticsAccount.activate(active)
+    return analyticsAccount.invalidate
+  }, [active, enabled, hydrated, loading, loadError, transitionError, analyticsRevision])
 
   // `loading` means "the first read hasn't landed yet", NOT "a refresh is in
   // flight". Re-entering it on every notification blanked whole pages behind
@@ -118,6 +150,7 @@ function useAccountsState(enabled = true) {
   // swaps atomically when the read resolves.
   const refresh = useCallback(async () => {
     if (!enabled) return
+    analyticsAccount.invalidate()
     const requestId = ++refreshRequestRef.current
     setTransitionError(null)
     try {
@@ -144,12 +177,14 @@ function useAccountsState(enabled = true) {
       cancelled = true
       // Invalidate an in-flight IDB read so it cannot publish into an
       // unmounted provider after its timeout or storage request resolves.
+      analyticsAccount.invalidate()
       refreshRequestRef.current += 1
       un()
     }
   }, [enabled, refresh])
 
   const adopt = useCallback(async (session: FrontierSession) => {
+    analyticsAccount.invalidate()
     const requestId = ++refreshRequestRef.current
     const key = sessionKey(session)
     const previousKey = prevKeyRef.current
@@ -165,12 +200,13 @@ function useAccountsState(enabled = true) {
           if (refreshRequestRef.current !== requestId) return
         }
       }
-      await activateClientDataScope(key, { claimLegacy: previousKey === undefined })
+      await activateClientDataScope(key, { claimLegacy: previousKey === undefined && (!session.accountId || key === session.username) })
       const published = await publishDataOwner(key)
       if (!published || refreshRequestRef.current !== requestId) return
       prevKeyRef.current = key
       setActive(session)
       setHydrated(true)
+      setAnalyticsRevision(value => value + 1)
       setSessions((current) => {
         const next: SessionSummary = {
           key,
@@ -219,7 +255,9 @@ function useAccountsState(enabled = true) {
     await refresh()
   }, [refresh])
 
-  return {
+  // One value object while nothing in it changed: this is the context value,
+  // and `analyticsRevision` (not part of it) moves on every reconcile.
+  return useMemo(() => ({
     active,
     sessions,
     loading,
@@ -233,7 +271,7 @@ function useAccountsState(enabled = true) {
     activate,
     remove,
     removeAll,
-  }
+  }), [active, sessions, loading, hydrated, loadError, transitionError, refresh, adopt, add, activate, remove, removeAll])
 }
 
 type AccountsContextValue = ReturnType<typeof useAccountsState>
@@ -248,6 +286,7 @@ const AccountsContext = createContext<AccountsContextValue | null>(null)
  */
 export function AccountsProvider({ children }: { children: ReactNode }) {
   const value = useAccountsState()
+  rememberSessionJwt(value.active?.jwt ?? null)
   return createElement(AccountsContext.Provider, { value }, children)
 }
 

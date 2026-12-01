@@ -31,14 +31,18 @@ import { Hono } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
+import { projectElevationDenial } from "../services/elevation-gate"
+import { auditMembershipChange } from "../services/admin-audit"
 import { JWTService } from "../auth/jwt"
 import {
   INVITE_MIN_ROLE,
   LINK_ROLE_CAP,
   ROLE,
+  type Env,
   type ProjectAccessLinkRow,
 } from "../types"
 import { resolveProjectRole, isLinkRoleLevel } from "../services/project-permissions"
+import { isPlatformAdminEmail } from "../middleware/platform-admin"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../utils/password"
 import {
   ACCESS_LINK_REDEEM_MAX_PER_IP,
@@ -48,6 +52,26 @@ import {
 } from "../utils/rate-limit"
 
 const accessLinks = new Hono<AuthHonoEnv>()
+
+// AQU-2686: the whole feature sits behind ACCESS_LINKS_ENABLED, off in every
+// deployed environment until we know whether it is still needed (AQU-2363) and
+// AQU-2592's fix has landed. Registered before the routes, so it runs ahead of
+// auth, validation and every DB read: a switched-off feature answers the same
+// 404 to everyone and touches nothing. The redeem page shows its usual
+// "invalid or expired" copy for any non-2xx, so no client change is needed.
+export const ACCESS_LINKS_DISABLED = { error: "PIN access links are switched off." } as const
+
+export function accessLinksEnabled(env: { ACCESS_LINKS_ENABLED?: string }): boolean {
+  return env.ACCESS_LINKS_ENABLED === "true"
+}
+
+accessLinks.use("*", async (c, next) => {
+  if (!accessLinksEnabled(c.env)) {
+    c.header("Cache-Control", "no-store")
+    return c.json(ACCESS_LINKS_DISABLED, 404)
+  }
+  await next()
+})
 
 // 90-day default lifetime. Longer than the 30-day invite TTL because a diode
 // deployment is a standing arrangement, not a one-off join; still bounded so a
@@ -59,6 +83,13 @@ const DEFAULT_LINK_TTL_MS = 90 * 24 * 60 * 60 * 1000
 // resets the counter.
 const MAX_FAILED_ATTEMPTS = 5
 const LOCKOUT_MS = 15 * 60 * 1000
+// [Pen test] Auth & session mgmt (2026-10-26): failed_attempts is only reset on
+// success, so once past MAX_FAILED_ATTEMPTS every post-lockout wrong guess
+// re-locked immediately -- an endless ~96 guesses/day, enough to exhaust a
+// 4-digit PIN inside the 90-day TTL. At this lifetime failure count the link
+// is revoked outright; the project lead re-mints (a legitimate holder with the
+// right PIN never gets near this).
+const MAX_LIFETIME_FAILED_ATTEMPTS = 50
 
 // One error for every failure path so a wrong PIN is indistinguishable from a
 // dead link (no token/PIN oracle).
@@ -70,6 +101,96 @@ function clampLinkRole(level: number): number {
   if (n < ROLE.VIEWER) n = ROLE.VIEWER
   if (!isLinkRoleLevel(n)) n = LINK_ROLE_CAP
   return n
+}
+
+/**
+ * True when the bound account has gained access outside the link's own
+ * project/org since mint. Looser than the mint check on purpose: a translator
+ * added to a sibling project in the SAME org keeps a working link (no UX
+ * regression); membership in another org, or in a project of another org /
+ * no org, kills it.
+ */
+async function hasDivergedFootprint(
+  db: Env["AQUILLA_PG"],
+  userId: number,
+  projectId: string,
+): Promise<boolean> {
+  const proj = await db
+    .prepare("SELECT org_id FROM projects WHERE id = ?")
+    .bind(projectId)
+    .first<{ org_id: number | null }>()
+  const orgId = proj?.org_id ?? null
+  const row =
+    orgId === null
+      ? await db
+          .prepare(
+            `SELECT 1 FROM project_members WHERE user_id = ? AND project_id != ?
+             UNION ALL
+             SELECT 1 FROM org_members WHERE user_id = ?`,
+          )
+          .bind(userId, projectId, userId)
+          .first()
+      : await db
+          .prepare(
+            `SELECT 1 FROM project_members pm
+               JOIN projects p ON p.id = pm.project_id
+              WHERE pm.user_id = ? AND pm.project_id != ?
+                AND p.org_id IS DISTINCT FROM ?
+             UNION ALL
+             SELECT 1 FROM org_members WHERE user_id = ? AND org_id != ?`,
+          )
+          .bind(userId, projectId, orgId, userId, orgId)
+          .first()
+  return !!row
+}
+
+/**
+ * [Pen test] Auth & session (2026-11-16): standing the membership tables do
+ * not show. Redeeming a link is a full sign-in as the bound account, and the
+ * footprint checks only read `project_members` and `org_members` — so an
+ * account with power but no membership row passed as "fresh", and any user
+ * could mint a link for it from their own project and sign in as it.
+ *
+ * A platform admin is the sharpest case (identity is by email; no membership
+ * row is needed or usual), and it kills a link at redeem too. The rest apply
+ * at mint: an account that has created another project, sits in a team, holds a live API
+ * credential, or signs in with Google is somebody's working account, not a
+ * translator provisioned for this link.
+ */
+async function isPlatformAdminAccount(env: Env, userId: number): Promise<boolean> {
+  const row = await env.AQUILLA_PG.prepare("SELECT email FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ email: string | null }>()
+  return !!row?.email && (await isPlatformAdminEmail(env, row.email))
+}
+
+async function hasStandingOutsideMemberships(
+  env: Env,
+  userId: number,
+  projectId: string,
+): Promise<boolean> {
+  if (await isPlatformAdminAccount(env, userId)) return true
+  const row = await env.AQUILLA_PG.prepare(
+    `SELECT 1 FROM projects WHERE created_by = ? AND id != ?
+     UNION ALL
+     SELECT 1 FROM group_members WHERE user_id = ?
+     UNION ALL
+     SELECT 1 FROM api_credentials WHERE user_id = ? AND revoked_at IS NULL`,
+  )
+    .bind(userId, projectId, userId, String(userId))
+    .first()
+  if (row) return true
+  try {
+    return !!(await env.AQUILLA_PG.prepare(
+      "SELECT 1 FROM provider_identities WHERE user_id = ?",
+    )
+      .bind(userId)
+      .first())
+  } catch {
+    // The Google-login migration has not reached this database (see
+    // lib/google-login-schema.ts), so no account here signs in with Google.
+    return false
+  }
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -103,6 +224,8 @@ accessLinks.post("/", authMiddleware, zValidator("json", createSchema), async (c
   if (resolved.level < INVITE_MIN_ROLE) {
     return c.json({ error: "role >= project_lead required to mint an access link" }, 403)
   }
+  const unelevated = await projectElevationDenial(c, resolved)
+  if (unelevated) return unelevated
 
   // Target account must exist — this flow never creates users.
   const targetUser = await c.env.AQUILLA_PG.prepare(
@@ -145,7 +268,7 @@ accessLinks.post("/", authMiddleware, zValidator("json", createSchema), async (c
         )
           .bind(userId, projectId, userId, orgId)
           .first()
-  if (foreignFootprint) {
+  if (foreignFootprint || (await hasStandingOutsideMemberships(c.env, userId, projectId))) {
     return c.json(
       { error: "target user already has access elsewhere on the platform" },
       403,
@@ -196,6 +319,13 @@ accessLinks.post("/", authMiddleware, zValidator("json", createSchema), async (c
     console.error("[access-links] mint failed:", err)
     return c.json({ error: "Failed to create access link" }, 500)
   }
+  await auditMembershipChange(c.env, caller, {
+    action: "project.access_link.create",
+    where: { scope: "project", projectId },
+    target: { id: targetUser.id, username: targetUser.username },
+    roleBefore: null,
+    roleAfter: grantedRole,
+  })
 
   return c.json({
     token,
@@ -296,10 +426,14 @@ accessLinks.post("/:token/redeem", zValidator("json", redeemSchema), async (c) =
                 locked_until = CASE
                   WHEN failed_attempts + 1 >= ? THEN ?
                   ELSE locked_until
+                END,
+                revoked_at = CASE
+                  WHEN failed_attempts + 1 >= ? THEN CURRENT_TIMESTAMP
+                  ELSE revoked_at
                 END
           WHERE token = ?`,
       )
-        .bind(MAX_FAILED_ATTEMPTS, lockIfTripped, token)
+        .bind(MAX_FAILED_ATTEMPTS, lockIfTripped, MAX_LIFETIME_FAILED_ATTEMPTS, token)
         .run()
     } catch (err) {
       console.error("[access-links] attempt bump failed:", err)
@@ -321,6 +455,22 @@ accessLinks.post("/:token/redeem", zValidator("json", redeemSchema), async (c) =
     await recordAuthEvent(c.env.AQUILLA_PG, "access_link_redeem", ipIdent, false)
     return c.json(DEAD_LINK, 401)
   }
+
+  // [Pen test] Authorization & access control (2026-10-20): the mint-time
+  // footprint check only holds while the account stays a pure translator
+  // account. Redemption mints a FULL login session, so a link outliving the
+  // account's "fresh" status (up to 90 days) let whoever holds the PIN —
+  // typically the minting project lead — sign in as a user who has since
+  // joined other orgs/projects. Re-check at redeem; a diverged account's link
+  // is dead (indistinguishable from any other dead link).
+  // Becoming a platform admin diverges too, and writes no membership row.
+  if (
+    (await hasDivergedFootprint(c.env.AQUILLA_PG, link.user_id, link.project_id)) ||
+    (await isPlatformAdminAccount(c.env, link.user_id))
+  ) {
+    await recordAuthEvent(c.env.AQUILLA_PG, "access_link_redeem", ipIdent, false)
+    return c.json(DEAD_LINK, 401)
+  }
   await recordAuthEvent(c.env.AQUILLA_PG, "access_link_redeem", ipIdent, true)
 
   try {
@@ -336,7 +486,7 @@ accessLinks.post("/:token/redeem", zValidator("json", redeemSchema), async (c) =
   }
 
   const jwtService = new JWTService(c.env)
-  const accessToken = await jwtService.createAccessToken(boundUser.username)
+  const accessToken = await jwtService.createAccessToken(boundUser.username, undefined, link.user_id)
   return c.json({
     access_token: accessToken,
     token_type: "bearer",
@@ -355,10 +505,10 @@ accessLinks.post("/:token/revoke", authMiddleware, async (c) => {
   const token = c.req.param("token")
 
   const link = await c.env.AQUILLA_PG.prepare(
-    "SELECT project_id, revoked_at FROM project_access_links WHERE token = ?",
+    "SELECT project_id, user_id, role_level, revoked_at FROM project_access_links WHERE token = ?",
   )
     .bind(token)
-    .first<{ project_id: string; revoked_at: string | null }>()
+    .first<{ project_id: string; user_id: number; role_level: number; revoked_at: string | null }>()
   if (!link) {
     return c.json({ error: "Access link not found" }, 404)
   }
@@ -367,6 +517,8 @@ accessLinks.post("/:token/revoke", authMiddleware, async (c) => {
   if (!resolved || resolved.level < INVITE_MIN_ROLE) {
     return c.json({ error: "role >= project_lead required to revoke an access link" }, 403)
   }
+  const unelevated = await projectElevationDenial(c, resolved)
+  if (unelevated) return unelevated
 
   if (!link.revoked_at) {
     await c.env.AQUILLA_PG.prepare(
@@ -374,6 +526,13 @@ accessLinks.post("/:token/revoke", authMiddleware, async (c) => {
     )
       .bind(token)
       .run()
+    await auditMembershipChange(c.env, caller, {
+      action: "project.access_link.revoke",
+      where: { scope: "project", projectId: link.project_id },
+      target: { id: Number(link.user_id) },
+      roleBefore: Number(link.role_level),
+      roleAfter: null,
+    })
   }
 
   return c.json({ token, revoked: true })

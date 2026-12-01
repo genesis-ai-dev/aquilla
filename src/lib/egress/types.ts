@@ -1,3 +1,4 @@
+import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 /**
  * Org data egress — shared types for the engine (src/lib/egress), the audio
  * assembly module (src/lib/export/audio-assembly.ts), and the UI
@@ -41,6 +42,14 @@ export type EgressAudioMode =
   | "voice-clips"
   | "voice-timeline"
 
+/**
+ * AQU-1575: what "separate-clips" writes for each clip. "original" copies the
+ * stored file where it can (today's behaviour); "wav" decodes every clip and
+ * writes 16-bit / 48 kHz / mono WAV, the broadcast deliverable. The other modes
+ * always write that WAV already, so this changes nothing for them.
+ */
+export type EgressAudioFormat = "original" | "wav"
+
 export interface EgressOptions {
   textMode: EgressTextMode
   /** Used when textMode === "convert", and as the fallback for file types
@@ -51,6 +60,8 @@ export interface EgressOptions {
   /** Also export the raw original import documents (sidecar bytes). */
   includeSourceDocs: boolean
   audioMode: EgressAudioMode
+  /** AQU-1575. Absent on options saved before it existed ⇒ "original". */
+  audioFormat?: EgressAudioFormat
   /** Reuse cached per-project exports when the project hasn't changed. */
   useCache: boolean
 }
@@ -59,6 +70,9 @@ export interface EgressFileRef {
   id: string
   name: string
   type: string
+  /** AQU-2664 re-check S5: the file's track deltas (files.meta), so the zip
+   *  applies each track's volume as every editor export does. Absent: 0 dB. */
+  trackOverrides?: PersistedTrackOverrides | null
 }
 
 /** One project's slice of the user's selection. */

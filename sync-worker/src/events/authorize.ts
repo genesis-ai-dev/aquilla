@@ -4,17 +4,101 @@
 // module boundary so the type system AND lint together form a two-layer guard.
 
 import type { EventKind, EventClaims, RawEvent } from './types'
-import { requiredRoleFor, ROLE } from './role-policy'
+import { requiredRoleFor, ROLE, roleLabel } from './role-policy'
 import { verifyTokenForDoc, verifyTokenForProject, type SyncTokenClaims } from '../auth'
 import { resolveAssignmentAuthority } from './assignment-authority'
 import { isLockedTimingEvent, isUserInsertedCell, resolveTimingLocked } from './timing-authority'
+import { effectiveCellEditingFloorLevel } from './cell-removal-authority'
+import {
+  effectiveSourceTextFloorLevel,
+  isSourceTextEditKind,
+  sourceTextAuthorityForClaims,
+  sourceTextEditRefusal,
+} from './source-text-authority'
+import { isOwnUntouchedRecordingLine } from './recording-line-authority'
+import { lineRoomRefusal } from './line-room-authority'
 import { isBindingTermWrite, resolveTermbaseFloor } from './termbase-authority'
-import { isGatedTrackPatch, resolveAllowTrackEditing } from './track-editing-authority'
+import { resolveImportFloor } from './import-authority'
+import { isGatedTrackPatch, resolveAllowTrackEditing, trackPatchRoleFloor } from './track-editing-authority'
 import { laneOfEvent } from './event-projection'
 import { makeRequestCache, type RequestCache } from './request-cache'
 import { loadTargetLanes } from './lane-read-wall'
 import { decideLaneWrite, laneReadWallEnabled } from '../../../src/lib/lanes/write-wall'
+import { audioEventRefusal } from './audio-event-rules'
+import { visibleLaneTags, type LaneIdentity } from '../../../src/lib/lanes/read-wall'
+import { laneScopeAdmitsTag } from '../../../src/lib/lanes/scope-ids'
+import {
+  laneTagForArchiveCheck,
+  missingLaneReason,
+  writesLaneRow,
+} from '../../../src/lib/lanes/archived-lane'
+import { loadLaneGrants } from '../../../db/shared/lane-visibility'
+import { refusalForArchivedLane, targetLaneRowExists, targetLaneRowsFor } from './archived-lane'
+import { eventLaneIdOf, resolveEventLane } from '../../../src/lib/lanes/event-lane'
 import { isEligibleLaneAssignee, isOwnLaneAssignment } from './lane-delegate-authority'
+import { toolClaimVerified } from './tool-provenance'
+import { EXTENSION_DATA_ROLE } from '../../../shared/tools/file-extension'
+import { findRestorableRemoval } from './removed-cell-archive'
+
+/** Smart Extensions apiRev 7: file-content writes an extension's identity must be verified for. */
+const EXTENSION_GATED_KINDS = new Set<string>([
+  'source.cell.create',
+  'source.cell.commit',
+  'source.cell.delete',
+  'source.cell.reorder',
+  'source.cell.metadata.patch',
+  'file.extension.set',
+])
+/** The cell writes an extension makes in its own data file (floor CONTRIBUTOR there). */
+const DATA_FILE_CELL_KINDS = new Set<string>(['source.cell.create', 'source.cell.commit', 'source.cell.delete'])
+
+type ExtensionGate = { ok: true; dataFile: boolean } | { ok: false; reason: string }
+
+/**
+ * apiRev 7: (1) a write that CLAIMS an extension (`payload.tool_origin`) must
+ * carry a valid tool session for that tool, version, hash, project and author,
+ * or it is refused — provenance cannot be borrowed; (2) a write into an
+ * extension DATA file must come from a verified extension, or be the user's own
+ * "revert since T" compensation (`revert_of_tool`), which an extension they
+ * run could have made anyway.
+ */
+async function extensionWriteGate(
+  db: AquillaDb,
+  raw: RawEvent<EventKind>,
+  author: string,
+  secret: string | undefined,
+  cache: RequestCache | undefined,
+): Promise<ExtensionGate> {
+  const claim = await toolClaimVerified(raw.payload, { projectId: raw.projectId, author }, secret)
+  if (claim && !claim.ok) {
+    return { ok: false, reason: `the extension identity on ${raw.kind} could not be verified (missing or invalid tool session)` }
+  }
+  if (!raw.fileId) return { ok: true, dataFile: false }
+  // Memoized per request (one read per file however many events). A read
+  // failure means "not a data file": the write then meets its normal floor
+  // (the batch is not 500ed, like the other settings-gated carve-outs).
+  let role: string | null = null
+  try {
+    role = cache?.fileRole
+      ? await cache.fileRole(raw.projectId, raw.fileId)
+      : (await db.prepare(`SELECT role FROM files WHERE id = ? AND project_id = ?`).bind(raw.fileId, raw.projectId).first<{ role: string | null }>())?.role ?? null
+  } catch {
+    role = null
+  }
+  const dataFile = role === EXTENSION_DATA_ROLE
+  if (!dataFile) return { ok: true, dataFile: false }
+  const revert = (raw.payload as { revert_of_tool?: unknown } | null)?.revert_of_tool
+  if (!claim && !(revert && typeof revert === 'object')) {
+    return { ok: false, reason: 'extension data files can only be written by an extension' }
+  }
+  return { ok: true, dataFile: true }
+}
+
+/** The static role floor for one event: its kind's, except a `file.track.set`
+ *  that sets only a track's volume (AQU-2664, trackPatchRoleFloor). */
+function roleFloorFor(raw: { kind: EventKind; payload?: unknown }): number {
+  return raw.kind === 'file.track.set' ? trackPatchRoleFloor(raw.payload) : requiredRoleFor(raw.kind)
+}
 
 /** Sentinel fileId used by project-scoped comment.* events in the outbox. */
 export const PROJECT_SENTINEL_FILE_ID = '__project__'
@@ -99,13 +183,20 @@ function assignmentLaneTag(kind: string, payload: unknown): string | null {
 function enforceScopes(
   scopes: ReadonlyArray<{ kind: 'lane' | 'file'; value: string }>,
   raw: RawEvent<EventKind>,
+  /**
+   * AQU-1607: the project's target lanes, so a scope naming a lane id admits
+   * that lane alone — two lanes of one language are no longer the same scope.
+   * Empty (no database to hand) falls back to comparing the stored value to
+   * the event's tag, which is what a scope meant before lane ids.
+   */
+  lanes: readonly LaneIdentity[],
 ): { ok: false; status: 403; reason: string } | null {
   if (!SCOPE_GATED_KINDS.has(raw.kind)) return null
 
   const laneScopes = scopes.filter((s) => s.kind === 'lane').map((s) => s.value)
   if (laneScopes.length > 0) {
     const lane = scopeLaneOf(raw.kind, raw.payload)
-    if (!laneScopes.includes(lane)) {
+    if (!laneScopeAdmitsTag(laneScopes, lanes, lane)) {
       return { ok: false, status: 403, reason: `lane '${lane}' not in scope for ${raw.kind}` }
     }
   }
@@ -144,6 +235,8 @@ function isSelfAssignCreate(raw: RawEvent<EventKind>, callerUserId: number): boo
 function isInScopeLaneAssignCreate(
   scopes: ReadonlyArray<{ kind: 'lane' | 'file'; value: string }> | undefined,
   raw: RawEvent<EventKind>,
+  /** AQU-1607: the project's target lanes — see `enforceScopes`. */
+  lanes: readonly LaneIdentity[],
 ): boolean {
   if (raw.kind !== 'assignment.create') return false
   if (!Array.isArray(scopes) || scopes.length === 0) return false
@@ -153,7 +246,7 @@ function isInScopeLaneAssignCreate(
 
   const payload = raw.payload as { targetLang?: unknown; scope?: unknown } | undefined
   const lane = typeof payload?.targetLang === 'string' ? payload.targetLang : ''
-  if (!laneScopes.includes(lane)) return false
+  if (!laneScopeAdmitsTag(laneScopes, lanes, lane)) return false
 
   const fileScopes = scopes.filter((s) => s.kind === 'file').map((s) => s.value)
   if (fileScopes.length > 0) {
@@ -191,7 +284,7 @@ export class AuthorizedEvent<K extends EventKind = EventKind> {
 
 export type AuthorizeResult<K extends EventKind> =
   | { ok: true; event: AuthorizedEvent<K> }
-  | { ok: false; status: 400 | 401 | 403 | 500; reason: string }
+  | { ok: false; status: 400 | 401 | 403 | 422 | 500; reason: string }
 
 /**
  * Type guard that handlers MUST use to validate input. Checking
@@ -203,6 +296,80 @@ export function isAuthorizedEvent<K extends EventKind = EventKind>(
   x: unknown,
 ): x is AuthorizedEvent<K> {
   return x instanceof AuthorizedEvent && (x as { [AUTHORIZED]?: true })[AUTHORIZED] === true
+}
+
+const targetLanesByCache = new WeakMap<RequestCache, Map<string, Promise<LaneIdentity[]>>>()
+
+/**
+ * AQU-2632: does the project's effective cell-editing tier admit this role to
+ * remove an imported cell? False for "No one", unset, or an unreadable setting.
+ */
+async function tierAdmitsRemoval(
+  db: AquillaDb,
+  projectId: string,
+  role: number,
+  cache: RequestCache | undefined,
+): Promise<boolean> {
+  const floor = await effectiveCellEditingFloorLevel(db, projectId, cache)
+  return floor != null && role >= floor
+}
+
+/**
+ * The project's target lanes, memoized on the request cache. A flush batch
+ * asks for them once per project instead of once per event — the write wall,
+ * the scope check and the lane-delegate carve-out all want the same rows.
+ */
+function targetLanesFor(
+  db: AquillaDb,
+  projectId: string,
+  cache: RequestCache | undefined,
+): Promise<LaneIdentity[]> {
+  if (!cache) return loadTargetLanes(db, projectId)
+  let byProject = targetLanesByCache.get(cache)
+  if (!byProject) {
+    byProject = new Map()
+    targetLanesByCache.set(cache, byProject)
+  }
+  let pending = byProject.get(projectId)
+  if (!pending) {
+    pending = loadTargetLanes(db, projectId)
+    byProject.set(projectId, pending)
+  }
+  return pending
+}
+
+const externalGrantsByCache = new WeakMap<RequestCache, Map<string, Promise<Array<{ lane: string; level: number }>>>>()
+
+/**
+ * Lane grants for an external commit token, which does not carry `laneGrants`.
+ * Memoized on the request cache so a batch pays for the lookup once.
+ */
+async function laneGrantsForExternalToken(
+  db: AquillaDb,
+  projectId: string,
+  userId: number,
+  cache: RequestCache,
+): Promise<Array<{ lane: string; level: number }>> {
+  let byCaller = externalGrantsByCache.get(cache)
+  if (!byCaller) {
+    byCaller = new Map()
+    externalGrantsByCache.set(cache, byCaller)
+  }
+  const key = `${projectId}\0${userId}`
+  let pending = byCaller.get(key)
+  if (!pending) {
+    pending = loadLaneGrants(db, projectId, userId)
+    byCaller.set(key, pending)
+  }
+  return pending
+}
+
+/** AQU-2003: refusal for the read-only platform view token (see call sites). */
+function refusePlatformView(claims: SyncTokenClaims): { ok: false; status: 403; reason: string } | null {
+  if (claims.src === 'platform' && claims.role < ROLE.CONTRIBUTOR) {
+    return { ok: false, status: 403, reason: 'platform view is read-only; enter the admin code to edit' }
+  }
+  return null
 }
 
 /**
@@ -282,7 +449,16 @@ export async function authorize<K extends EventKind>(
         ? tokenClaims.username
         : `user:${tokenClaims.userId}`
 
-    if (tokenClaims.role < requiredRoleFor(raw.kind)) {
+    // AQU-2003: the read-only platform view. An un-elevated platform admin is
+    // minted a Viewer (100) token that keeps `src: "platform"`. That token must
+    // write nothing, whatever an org's floors say: `assignmentMinRole` can be
+    // set to Viewer and replaces the static floor, and the lane checks below
+    // skip `src === 'platform'`. One explicit rule here closes both, ahead of
+    // every floor.
+    const platformViewRefusal = refusePlatformView(tokenClaims)
+    if (platformViewRefusal) return platformViewRefusal
+
+    if (tokenClaims.role < roleFloorFor(raw)) {
       return { ok: false, status: 403, reason: `role too low for ${raw.kind}` }
     }
 
@@ -313,6 +489,8 @@ export async function authorize<K extends EventKind>(
       fileId: PROJECT_SENTINEL_FILE_ID,
       roleLevel: tokenClaims.role,
       ...(tokenClaims.src ? { src: tokenClaims.src } : {}),
+      // AQU-2504: see the non-sentinel construction below.
+      ...(tokenClaims.support === true ? { support: true } : {}),
     }
     return { ok: true, event: new AuthorizedEvent(claims, raw) }
   }
@@ -341,6 +519,97 @@ export async function authorize<K extends EventKind>(
       ? tokenClaims.username
       : `user:${tokenClaims.userId}`
 
+  // AQU-2003: the read-only platform view. An un-elevated platform admin is
+  // minted a Viewer (100) token that keeps `src: "platform"`. That token must
+  // write nothing, whatever an org's floors say: `assignmentMinRole` can be
+  // set to Viewer and replaces the static floor, and the lane checks below
+  // skip `src === 'platform'`. One explicit rule here closes both, ahead of
+  // every floor.
+  const platformViewRefusal = refusePlatformView(tokenClaims)
+  if (platformViewRefusal) return platformViewRefusal
+
+  // AQU-1462: an archived lane refuses writes that name it. Every role,
+  // including Maintainer and platform, and whether or not the write wall is
+  // on. AQU-1600: that now includes the former default lane (tag ''), which
+  // archives like any other lane — an ALWAYS_LANE_KIND with no targetLang
+  // names it, so it is checked rather than waved through. Kinds that are not
+  // stored per lane (audio, waivers, back-translations, lane retimes) are
+  // frozen only when the event carries that lane's tag; an absent tag there is
+  // still a shared write (an import, a source transcription) and is not
+  // attributed to the former default lane.
+  //
+  // Someone who is not allowed to know the lane exists does not hear its
+  // name or that it is archived. The read wall decides that: wall off,
+  // platform, and Maintainer+ may know every lane; below that, only a grant
+  // at Viewer or above reveals the lane. An external commit token omits
+  // laneGrants (the SPA token carries them), so those grants are read here
+  // and are not handed to the write wall below.
+  // AQU-1612: an event may name its lane by `laneId` as well as by the frozen
+  // `targetLang` tag. Resolve the two forms into ONE lane here, before
+  // anything downstream keys off the tag — the archive check below, the write
+  // wall, the chain slot, the `cells` row key and replay all read the tag, so
+  // an id that resolved to a different lane than the tag it travelled with
+  // would arbitrate as two chains and let two commits on one cell both win.
+  //
+  // Nothing is loaded for an event that sent no id, so the pre-1612 path pays
+  // nothing. When an id IS present the tag is filled in from the lane row, so
+  // the stored event carries both forms and every tag-shaped key keeps working.
+  if (eventLaneIdOf(raw.payload) !== null) {
+    if (db == null || !settings) {
+      return { ok: false, status: 422, reason: 'resolving a lane id requires a database' }
+    }
+    const resolved = resolveEventLane(
+      raw.payload,
+      await targetLaneRowsFor(db, raw.projectId, settings),
+    )
+    if (!resolved.ok) return { ok: false, status: 422, reason: resolved.reason }
+    if (resolved.tag !== '') {
+      raw = { ...raw, payload: { ...raw.payload, targetLang: resolved.tag } }
+    }
+  }
+
+  const archiveTag = laneTagForArchiveCheck(raw.kind, raw.payload)
+  const wallOn = laneReadWallEnabled(laneReadWall)
+  // AQU-1600: `''` is a REAL lane tag (the former default lane), and it is
+  // falsy — so this gate tests for null, which is what
+  // laneTagForArchiveCheck returns when the event is not a lane write at all.
+  if (db != null && settings && archiveTag !== null) {
+    let laneGrants = tokenClaims.laneGrants
+    if (
+      wallOn &&
+      tokenClaims.src === 'external' &&
+      tokenClaims.role < ROLE.MAINTAINER &&
+      laneGrants == null
+    ) {
+      laneGrants = await laneGrantsForExternalToken(db, raw.projectId, tokenClaims.userId, settings)
+    }
+    const visible = visibleLaneTags({
+      enabled: wallOn,
+      role: tokenClaims.role,
+      src: tokenClaims.src,
+      laneGrants,
+    })
+    const archived = await refusalForArchivedLane(db, raw.projectId, archiveTag, settings, visible)
+    if (archived) return { ok: false, status: 403, reason: archived }
+    // AQU-1532: a cell or validator write whose lane tag has no lane row
+    // would project a NULL lane_id and fail the whole batch as a 500. Refuse
+    // it here with a reason the caller can act on.
+    //
+    // AQU-1884 / AQU-1900: that includes a validation or a target.cell.* write
+    // with NO lane at all. It asks for the default lane, and a project created
+    // today has none — every lane carries a real tag — so it is this 4xx
+    // rather than the per-event 500 it used to project as. Only a project with
+    // no target lane at all may name `''` before the row exists: there the
+    // write mints the '' bridge itself (or a sibling in this batch does), and
+    // since AQU-1615 that is the only project the bridge is ever minted on.
+    if (
+      writesLaneRow(raw.kind) &&
+      !(await targetLaneRowExists(db, raw.projectId, archiveTag, settings))
+    ) {
+      return { ok: false, status: 422, reason: missingLaneReason(archiveTag) }
+    }
+  }
+
   // AQU-1037: assignment events replace their historical static
   // PROJECT_LEAD floor with the project's org-configured floor. The resolver
   // defaults to PROJECT_LEAD for org-less/unconfigured projects.
@@ -348,8 +617,20 @@ export async function authorize<K extends EventKind>(
     db != null && isAssignmentKind(raw.kind)
       ? await resolveAssignmentAuthority(db, raw.projectId, settings)
       : null
-  const requiredRole = assignmentAuthority?.minRole ?? requiredRoleFor(raw.kind)
-  const wallOn = laneReadWallEnabled(laneReadWall)
+  // Smart Extensions apiRev 7: a claimed extension identity on a file write
+  // must be vouched for by a server-minted tool session, and an extension data
+  // file is written only by a verified extension (floor CONTRIBUTOR, so the
+  // translators who use an alignment editor can save their alignments).
+  const extensionGate = db != null && EXTENSION_GATED_KINDS.has(raw.kind)
+    ? await extensionWriteGate(db, raw as RawEvent<EventKind>, tokenUsername, secret, settings)
+    : null
+  if (extensionGate && !extensionGate.ok) {
+    return { ok: false, status: 403, reason: extensionGate.reason }
+  }
+  const baseRequiredRole = assignmentAuthority?.minRole ?? roleFloorFor(raw)
+  const requiredRole = extensionGate?.ok && extensionGate.dataFile && DATA_FILE_CELL_KINDS.has(raw.kind)
+    ? ROLE.CONTRIBUTOR
+    : baseRequiredRole
 
   // AQU-1415: when the write wall is on, a grant can elevate the caller
   // inside one lane, and the absence of a grant denies the write even when
@@ -365,7 +646,7 @@ export async function authorize<K extends EventKind>(
     if (db == null) {
       return { ok: false, status: 403, reason: 'lane write wall requires a database' }
     }
-    const lanes = await loadTargetLanes(db, raw.projectId)
+    const lanes = await targetLanesFor(db, raw.projectId, settings)
     const decision = decideLaneWrite({
       enabled: true,
       role: tokenClaims.role,
@@ -379,6 +660,16 @@ export async function authorize<K extends EventKind>(
       return { ok: false, status: 403, reason: decision.reason }
     }
     if (decision.action === 'allow') roleForGate = decision.effectiveRole
+  }
+
+  // AQU-2647: a Project Lead or Contributor on any language lane meets that
+  // rung even when their project role is lower. The static floor below is
+  // Contributor, the lowest the setting can admit; comparing it to the project
+  // role alone would refuse a lane lead whose project role is Viewer.
+  let sourceAuthority: number | null = null
+  if (isSourceTextEditKind(raw.kind)) {
+    sourceAuthority = await sourceTextAuthorityForClaims(db ?? null, raw.projectId, tokenClaims)
+    if (sourceAuthority > roleForGate) roleForGate = sourceAuthority
   }
 
   // Role gate: check that the token's role is sufficient for this event kind.
@@ -418,7 +709,14 @@ export async function authorize<K extends EventKind>(
       Array.isArray(tokenClaims.scopes) &&
       tokenClaims.scopes.some((s) => s.kind === 'lane')
     let laneDelegateOk = false
-    if (delegateCandidate && isInScopeLaneAssignCreate(tokenClaims.scopes, raw as RawEvent<EventKind>)) {
+    // AQU-1607: a lane scope is a lane id, so the caller's own scopes — and
+    // the assignee's, checked below — are read against the project's lanes.
+    const delegateLanes =
+      delegateCandidate && db != null ? await targetLanesFor(db, raw.projectId, settings) : []
+    if (
+      delegateCandidate &&
+      isInScopeLaneAssignCreate(tokenClaims.scopes, raw as RawEvent<EventKind>, delegateLanes)
+    ) {
       const payload = raw.payload as RawEvent<'assignment.create'>['payload']
       const lane = typeof payload.targetLang === 'string' ? payload.targetLang : ''
       const eligible = await isEligibleLaneAssignee(
@@ -427,11 +725,15 @@ export async function authorize<K extends EventKind>(
         payload.assigneeUserId,
         lane,
         payload.scope.map((entry) => entry.fileId),
+        delegateLanes,
       )
       // The assign dialog recognises "cannot take work in" and shows its own
       // translated message; anything else showing this sees plain words.
       if (!eligible) {
-        const language = lane === '' ? 'the main language' : lane
+        // AQU-1600: no lane is "the main language" any more — the former
+        // default lane is ordinary. Name it as the default lane when the
+        // event carries the legacy empty tag instead of the lane's name.
+        const language = lane === '' ? 'the default lane' : lane
         return {
           ok: false,
           status: 403,
@@ -443,11 +745,54 @@ export async function authorize<K extends EventKind>(
       const payload = raw.payload as RawEvent<'assignment.unassign'>['payload']
       laneDelegateOk =
         typeof payload?.assignmentId === 'string' &&
-        (await isOwnLaneAssignment(db, raw.projectId, payload.assignmentId, tokenClaims.userId, tokenClaims.scopes ?? []))
+        (await isOwnLaneAssignment(
+          db,
+          raw.projectId,
+          payload.assignmentId,
+          tokenClaims.userId,
+          tokenClaims.scopes ?? [],
+          delegateLanes,
+        ))
     }
 
     if (!selfAssignOk && !laneDelegateOk) {
       return { ok: false, status: 403, reason: `role too low for ${raw.kind}` }
+    }
+  }
+
+  // AQU-2647: the project's source-text floor, on top of the static
+  // Contributor floor. Default Maintainer. An extension's own data file is
+  // exempt — that commit is the extension's alignment, not the source text
+  // translators work from (see extensionWriteGate).
+  if (
+    sourceAuthority != null &&
+    !(extensionGate?.ok && extensionGate.dataFile && raw.kind === 'source.cell.commit')
+  ) {
+    const floor = await effectiveSourceTextFloorLevel(db ?? null, raw.projectId, settings)
+    const reason = sourceTextEditRefusal(sourceAuthority, floor, raw.kind)
+    if (reason) return { ok: false, status: 403, reason }
+  }
+
+  // AQU-2304: the org's configurable import floor raises `file.create` from
+  // its static PROJECT_LEAD floor. Like the timing lock below it this is a
+  // conditional RAISE evaluated AFTER the static gate, so a below-lead caller
+  // still gets the generic "role too low" refusal (the static floor is what
+  // stops them) and only a lead the org has locked out sees this one — which
+  // names the role the org asked for, so the client can say why.
+  //
+  // Ordered so the common path is free: an owner can never be below any
+  // in-ladder floor, so they never read org settings at all. Everyone else
+  // reads through the per-request cache, one lookup per batch.
+  if (db != null && raw.kind === 'file.create' && tokenClaims.role < ROLE.OWNER) {
+    const importFloor = await resolveImportFloor(db, raw.projectId, settings)
+    if (tokenClaims.role < importFloor) {
+      return {
+        ok: false,
+        status: 403,
+        reason:
+          `importing a new source file needs ${roleLabel(importFloor)} ` +
+          `in this organization (required role ${importFloor})`,
+      }
     }
   }
 
@@ -481,11 +826,37 @@ export async function authorize<K extends EventKind>(
     }
   }
 
-  // AQU-1068: removing an IMPORTED cell needs MAINTAINER. This is the one rule
-  // about cell structure that this perimeter still enforces.
+  // AQU-2432 (review, Nov 9): an unrecorded line's ROOM is written to the
+  // line's row in the file the event names; one aimed at another file than
+  // the line's own changed no row and was silently lost, so it is refused
+  // (line-room-authority.ts). An absent `db` skips the check, like the
+  // carve-outs above.
+  if (db != null) {
+    const roomRefusal = await lineRoomRefusal(db, raw)
+    if (roomRefusal) return { ok: false, status: 422, reason: roomRefusal }
+  }
+
+  // AQU-1565 / AQU-2682 / AQU-2685: the audio rules (source audio needs
+  // Project Lead and, below Maintainer, may not be changed; no take named as a
+  // sidecar; the caller's file and language limits). One module, also applied
+  // by POST /import's finish to every media attachment (audio-event-rules.ts).
+  const audioRefused = await audioEventRefusal({
+    db,
+    claims: tokenClaims,
+    raw: raw as RawEvent<EventKind>,
+    wallOn,
+    laneReadWall,
+    requiredRole,
+    loadLanes: () => (db != null ? targetLanesFor(db, raw.projectId, settings) : Promise.resolve([])),
+  })
+  if (audioRefused) return { ok: false, ...audioRefused }
+
+  // AQU-1068: removing an IMPORTED cell needs MAINTAINER, unless the project's
+  // own cell-editing tier admits the caller (AQU-2632, below). This is the one
+  // rule about cell structure that this perimeter still enforces.
   //
-  // THE PROJECT'S `cellEditingFloor` TIER IS DELIBERATELY NOT CHECKED HERE, and
-  // its absence is a decision rather than an oversight (Sam, 2026-09-09). The
+  // THE TIER DOES NOT GATE INSERTS OR USER-ADDED DELETES HERE, and its absence
+  // is a decision rather than an oversight (Sam, 2026-09-09). The
   // tier is a PRODUCT rule, enforced where the buttons are drawn — the row's
   // menu, the timeline's add and remove, the gap inserts, and the agent's
   // proposal staging in auth-worker all read it from the same shared module. It
@@ -502,9 +873,13 @@ export async function authorize<K extends EventKind>(
   //
   // What actually protects the client's work is the rule below. An IMPORTED
   // cell is content from their own file, so taking one back needs MAINTAINER
-  // whatever the tier says; below that rank a person only ever removes a line
-  // somebody added by hand here. `isUserInsertedCell` fails closed, so a cell
-  // row that cannot be read keeps the requirement rather than waiving it.
+  // unless the project has deliberately opened removal to a lower rank through
+  // its "who can add and remove cells" setting (AQU-2632: Biblica ETT set it to
+  // Project lead and their leads were still refused, because this clause
+  // ignored the setting). Below the tier a person only ever removes a line
+  // somebody added by hand here. `isUserInsertedCell` fails closed, and so does
+  // the tier read, so a row or setting that cannot be read keeps the
+  // maintainer requirement rather than waiving it.
   //
   // Contrast the timing lock (timing-authority.ts) and `allowTrackEditing`
   // just below, which stay server-enforced and should. Those answer "may this
@@ -527,11 +902,68 @@ export async function authorize<K extends EventKind>(
       raw.fileId != null &&
       raw.cellId != null &&
       (await isUserInsertedCell(db, raw.projectId, raw.fileId, raw.cellId))
-    if (!userInserted) {
+    // Slice 13 (Sam, Oct 28): the undo of "make rows from an audio or video
+    // file" may take back lines its author just made, while nobody else has
+    // touched them — never anyone else's, never other imported lines
+    // (recording-line-authority.ts).
+    const undoOf = (raw.payload as { undoOfEventId?: unknown } | null)?.undoOfEventId
+    const ownRecordingLine =
+      !userInserted &&
+      raw.fileId != null &&
+      raw.cellId != null &&
+      typeof undoOf === 'string' &&
+      (await isOwnUntouchedRecordingLine(db, {
+        projectId: raw.projectId,
+        fileId: raw.fileId,
+        cellId: raw.cellId,
+        createEventId: undoOf,
+        author: tokenUsername,
+      }))
+    const admittedByTier =
+      !userInserted &&
+      !ownRecordingLine &&
+      (await tierAdmitsRemoval(db, raw.projectId, tokenClaims.role, settings))
+    if (!userInserted && !ownRecordingLine && !admittedByTier) {
       return {
         ok: false,
         status: 403,
-        reason: 'removing an imported cell requires maintainer',
+        reason: 'removing an imported cell requires maintainer, or a project setting that allows your role to remove cells',
+      }
+    }
+  }
+
+  // AQU-1767 phase 2: UNDOING A REMOVAL is the remover's own act. Only the
+  // person who removed the cell may put it back — or a maintainer, who could
+  // have removed it themselves. Never through the external API: the agent
+  // surface has its own undo (compensating commits) and no archive to read.
+  // A restore with nothing to restore (no archive, or the cell is live again)
+  // is refused here rather than accepted as a silent no-op, so the undo that
+  // sent it can say so.
+  if (raw.kind === 'source.cell.restore') {
+    if (tokenClaims.src === 'external') {
+      return { ok: false, status: 403, reason: 'restoring a removed cell is not available through the API' }
+    }
+    if (db != null) {
+      if (raw.cellId == null || raw.fileId == null) {
+        return { ok: false, status: 400, reason: 'source.cell.restore needs a fileId and a cellId' }
+      }
+      const named = (raw.payload as { deleteEventId?: unknown } | null)?.deleteEventId
+      const removal = await findRestorableRemoval(
+        db,
+        raw.projectId,
+        raw.fileId,
+        raw.cellId,
+        typeof named === 'string' && named !== '' ? named : null,
+      )
+      if (!removal) {
+        return { ok: false, status: 422, reason: 'there is no removal of this cell to undo' }
+      }
+      if (removal.deletedBy !== tokenUsername && tokenClaims.role < ROLE.MAINTAINER) {
+        return {
+          ok: false,
+          status: 403,
+          reason: 'only the person who removed this cell, or a maintainer, can put it back',
+        }
       }
     }
   }
@@ -559,6 +991,23 @@ export async function authorize<K extends EventKind>(
     }
   }
 
+  // A content reference grants no access to arbitrary project files. The cue
+  // file must be live, hidden timeline content, and owned by this timeline.
+  if (raw.kind === 'file.track.set') {
+    const patch = (raw.payload as RawEvent<'file.track.set'>['payload'])?.patch
+    const contentFileId = patch?.contentFileId
+    // Malformed values still reach the handler's strict shape validation.
+    if (typeof contentFileId === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(contentFileId)) {
+      if (!db) return { ok: false, status: 500, reason: 'track content ownership is unavailable' }
+      const content = await db.prepare(
+        `SELECT id FROM files
+          WHERE id = ? AND project_id = ? AND anchor_file_id = ?
+            AND role = 'timeline-content' AND deleted_at IS NULL`,
+      ).bind(contentFileId, raw.projectId, raw.fileId).first<{ id: string }>()
+      if (!content) return { ok: false, status: 403, reason: 'track content does not belong to this timeline' }
+    }
+  }
+
   // AQU-553 / AQU-1415. Wall off: additive lane/file scopes. An absent
   // `scopes` claim is unscoped (skip). Wall on: lane access comes from
   // `laneGrants` (checked above for scope-gated kinds). File scopes stay
@@ -578,7 +1027,7 @@ export async function authorize<K extends EventKind>(
       if (db == null) {
         return { ok: false, status: 403, reason: 'lane write wall requires a database' }
       }
-      const lanes = await loadTargetLanes(db, raw.projectId)
+      const lanes = await targetLanesFor(db, raw.projectId, settings)
       const decision = decideLaneWrite({
         enabled: true,
         role: tokenClaims.role,
@@ -593,9 +1042,18 @@ export async function authorize<K extends EventKind>(
       }
     }
   } else if (Array.isArray(tokenClaims.scopes) && tokenClaims.scopes.length > 0) {
+    // AQU-1607: lane scopes are lane ids, so the project's lanes say which
+    // lane each one is. Only loaded when a lane scope is actually in play —
+    // a file-only scoped caller still pays nothing.
+    const hasLaneScope = tokenClaims.scopes.some((s) => s.kind === 'lane')
+    const lanes =
+      db != null && hasLaneScope && SCOPE_GATED_KINDS.has(raw.kind)
+        ? await targetLanesFor(db, raw.projectId, settings)
+        : []
     const scopeRejection = enforceScopes(
       tokenClaims.scopes,
       raw as RawEvent<EventKind>,
+      lanes,
     )
     if (scopeRejection) return scopeRejection
   }
@@ -607,6 +1065,9 @@ export async function authorize<K extends EventKind>(
     fileId: tokenClaims.fileId,
     roleLevel: tokenClaims.role,
     ...(tokenClaims.src ? { src: tokenClaims.src } : {}),
+    // AQU-2504: carried through so the write perimeter's membership gate can
+    // see it. Only token-bridge.ts ever sets it.
+    ...(tokenClaims.support === true ? { support: true } : {}),
   }
 
   return { ok: true, event: new AuthorizedEvent(claims, raw) }

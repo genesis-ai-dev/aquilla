@@ -5,9 +5,12 @@ import {
   detectFileType,
   fileHasSections,
   isAudioCueFile,
+  isHiddenTimelineFile,
   isSubtitleImportFile,
   projectHasScriptureFiles,
   resolveBibleResourcesEnabled,
+  isFilmTimedFile,
+  linkSwitchesTimingToSource,
   resolveFileTimingMode,
   type FileType,
 } from "./types"
@@ -104,13 +107,18 @@ describe("fileHasSections — native codex Scripture files (AQU-997)", () => {
 })
 
 // AQU-646: Free timing was withdrawn for subtitle imports at the RESOLVER, not
-// at the picker. These tests are the guard on that choice — each one below
-// stands for a way the mode reaches a VTT file with the control already hidden
-// (its own stored value, the legacy project-level fallback, a write from an
-// older client that still offers it), and every one of them must read as
-// Original timing. Non-subtitle files are untouched: the mode still exists for
-// audio/video imports, and the cases proving that are here too so nobody
-// "simplifies" the guard into an unconditional return.
+// at the picker — so that the legacy project-level fallback could not sneak it
+// back in behind a hidden control.
+//
+// AQU-1704 rescoped that withdrawal to the subtitle imports it was reasoned
+// about: the ones whose video is actually LINKED (`coreMediaUrl`). The grounds
+// were always "their cues are already timed to a video", which is false for an
+// audio-only dubbing project whose source is an SRT and which has no video at
+// all — and for that project the blanket rule made Free timing unreachable by
+// every route at once. So the tests below come in pairs: with footage the mode
+// is still fixed, without footage the file is ordinary. Non-subtitle files are
+// untouched either way, and those cases are here too so nobody "simplifies"
+// the guard into an unconditional return.
 
 describe("isSubtitleImportFile", () => {
   it.each([
@@ -140,16 +148,71 @@ describe("isAudioCueFile", () => {
   })
 })
 
+describe("hidden timeline content", () => {
+  it("hides independent text tracks without mistaking them for the audio cue track", () => {
+    const textTrack = { role: "timeline-content" }
+    expect(isHiddenTimelineFile(textTrack)).toBe(true)
+    expect(isAudioCueFile(textTrack)).toBe(false)
+    expect(isHiddenTimelineFile({ role: AUDIO_CUES_ROLE })).toBe(true)
+    expect(isHiddenTimelineFile({ role: "source" })).toBe(false)
+    expect(isHiddenTimelineFile(null)).toBe(false)
+  })
+})
+
 describe("resolveFileTimingMode", () => {
   it.each(["vtt", "srt", "sbv"] as const)(
-    "%s ignores its own stored audioFirst — whoever wrote it, including an older client",
+    "%s with footage linked still ignores the legacy project-level audioFirst",
     (type) => {
-      expect(resolveFileTimingMode({ type, timingMode: "audioFirst" }, null)).toBe("dubbing")
+      expect(
+        resolveFileTimingMode(
+          { type, coreMediaUrl: "https://example.test/ep1.mp4" },
+          { audioTimingMode: "audioFirst" },
+        ),
+      ).toBe("dubbing")
     },
   )
 
-  it("a vtt with no mode of its own ignores the legacy project-level audioFirst", () => {
-    expect(resolveFileTimingMode({ type: "vtt" }, { audioTimingMode: "audioFirst" })).toBe("dubbing")
+  // AQU-2253 lifts the AQU-646 guard: the film runs on its own clock in both
+  // timings, so the picker is offered on these files and their own stored
+  // choice is the one they follow.
+  it.each(["vtt", "srt", "sbv"] as const)(
+    "%s with footage linked keeps its own stored choice — nothing locks (Sam, Oct 28)",
+    (type) => {
+      expect(
+        resolveFileTimingMode({ type, coreMediaUrl: "https://example.test/ep1.mp4", timingMode: "audioFirst" }, null),
+      ).toBe("audioFirst")
+      expect(resolveFileTimingMode({ type, coreMediaUrl: "https://example.test/ep1.mp4" }, null)).toBe("dubbing")
+    },
+  )
+
+  // AQU-1704 regression guard. The audio-only dubbing case: an SRT source, no
+  // video, project set to audioFirst through the API. Before the rescope this
+  // read "dubbing", which is why playback kept fitting clips into the imported
+  // English cue slots — silence after a short clip, overlap after a long one —
+  // however the maintainer set the key.
+  it.each(["vtt", "srt", "sbv"] as const)(
+    "%s with NO footage honours the project-level audioFirst",
+    (type) => {
+      expect(resolveFileTimingMode({ type }, { audioTimingMode: "audioFirst" })).toBe("audioFirst")
+      expect(resolveFileTimingMode({ type, coreMediaUrl: null }, { audioTimingMode: "audioFirst" })).toBe(
+        "audioFirst",
+      )
+    },
+  )
+
+  it.each(["vtt", "srt", "sbv"] as const)(
+    "%s with NO footage honours its own stored mode, so the picker is not inert",
+    (type) => {
+      expect(resolveFileTimingMode({ type, timingMode: "audioFirst" }, null)).toBe("audioFirst")
+      expect(resolveFileTimingMode({ type, timingMode: "dubbing" }, { audioTimingMode: "audioFirst" })).toBe(
+        "dubbing",
+      )
+    },
+  )
+
+  it("a subtitle file with no footage and no setting anywhere is still Original timing", () => {
+    expect(resolveFileTimingMode({ type: "srt" }, null)).toBe("dubbing")
+    expect(resolveFileTimingMode({ type: "srt" }, {})).toBe("dubbing")
   })
 
   it("audio files keep Free timing, from their own value or the project's", () => {
@@ -167,5 +230,121 @@ describe("resolveFileTimingMode", () => {
     expect(resolveFileTimingMode(null, null)).toBe("dubbing")
     expect(resolveFileTimingMode(undefined, undefined)).toBe("dubbing")
     expect(resolveFileTimingMode({ type: "audio" }, {})).toBe("dubbing")
+  })
+  // AQU-1565 follow-up: a file timed to a linked YouTube video defaults to
+  // Original timing, so the legacy project-level Free timing no longer hides
+  // the video on a file nobody set. A Free timing chosen ON the file still
+  // stands: an existing YouTube file with an uploaded recording does not
+  // silently re-flow. (AQU-2227: a linked film of any kind does this now.)
+  it("a file timed to a linked YouTube video ignores the project's audioFirst", () => {
+    const youTube = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    expect(resolveFileTimingMode({ type: "video", coreMediaUrl: youTube }, { audioTimingMode: "audioFirst" })).toBe("dubbing")
+    expect(resolveFileTimingMode({ type: "audio", coreMediaUrl: youTube }, { audioTimingMode: "audioFirst" })).toBe("dubbing")
+  })
+
+  // AQU-2204 (Sam, Oct 26), corrected by AQU-2227: a file timed to a film
+  // STARTS on Follows source, and a choice of its own still stands.
+  it("a file with any footage linked STARTS on Follows source, and keeps a choice of its own (AQU-2204, corrected Oct 27)", () => {
+    const youTube = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    const film = "https://cdn.test/ep1/master.m3u8"
+    // No choice of its own: Follows source, even under a project that chose Free timing.
+    expect(resolveFileTimingMode({ type: "audio", coreMediaUrl: film }, { audioTimingMode: "audioFirst" })).toBe("dubbing")
+    // A lead switched it: the switch stands.
+    expect(
+      resolveFileTimingMode({ type: "video", coreMediaUrl: youTube, timingMode: "audioFirst" }, null),
+    ).toBe("audioFirst")
+    expect(resolveFileTimingMode({ type: "audio", coreMediaUrl: film, timingMode: "audioFirst" }, null)).toBe("audioFirst")
+  })
+
+  it("a file carrying an audio cue file starts on Follows source, and keeps a choice of its own (AQU-2204, corrected Oct 27)", () => {
+    expect(resolveFileTimingMode({ type: "vtt" }, { audioTimingMode: "audioFirst" }, { hasAudioCues: true })).toBe("dubbing")
+    expect(resolveFileTimingMode({ type: "vtt", timingMode: "audioFirst" }, null, { hasAudioCues: true })).toBe("audioFirst")
+  })
+
+  it("linking a film to a file with nothing to follow leaves it following its recordings (Oct 27, Ruth)", () => {
+    expect(
+      resolveFileTimingMode({ type: "usfm", coreMediaUrl: "https://cdn.test/ep1/master.m3u8" } as never, null, { nothingToFollow: true }),
+    ).toBe("audioFirst")
+  })
+
+  it("a video file with no footage linked keeps the project's Free timing exactly as before", () => {
+    expect(resolveFileTimingMode({ type: "video" }, { audioTimingMode: "audioFirst" })).toBe("audioFirst")
+    expect(resolveFileTimingMode({ type: "video", coreMediaUrl: null }, { audioTimingMode: "audioFirst" })).toBe("audioFirst")
+  })
+})
+
+describe("isFilmTimedFile (AQU-2204)", () => {
+  it("is any file with footage linked, or with an audio cue file", () => {
+    expect(isFilmTimedFile({ coreMediaUrl: "https://cdn.test/ep1/master.m3u8" })).toBe(true)
+    expect(isFilmTimedFile({ coreMediaUrl: null }, { hasAudioCues: true })).toBe(true)
+  })
+
+  it("is not a file with neither (a LOTE sermon, a Bible book)", () => {
+    expect(isFilmTimedFile({ coreMediaUrl: null })).toBe(false)
+    expect(isFilmTimedFile(null)).toBe(false)
+  })
+})
+
+describe("resolveFileTimingMode — nothing to follow (AQU-2204, board 24)", () => {
+  it("a file with no times and no source recording follows its recordings, whatever it stored", () => {
+    expect(resolveFileTimingMode({ type: "usfm", timingMode: "dubbing" } as never, null, { nothingToFollow: true })).toBe("audioFirst")
+    expect(resolveFileTimingMode({ type: "usfm" } as never, null, { nothingToFollow: true })).toBe("audioFirst")
+  })
+
+  it("a film does not override it: lines with no times can't follow it (Oct 27, Ruth)", () => {
+    expect(
+      resolveFileTimingMode({ type: "vtt", coreMediaUrl: "https://x.test/f.mp4" } as never, null, { nothingToFollow: true }),
+    ).toBe("audioFirst")
+  })
+})
+
+// AQU-2204 (Sam, Oct 27): board 23's LOTE row — "go with your recommendation".
+describe("resolveFileTimingMode — where each file starts (AQU-2204, board 23)", () => {
+  it("a new subtitle file with no film starts on Follows source", () => {
+    expect(resolveFileTimingMode({ type: "vtt" } as never, null)).toBe("dubbing")
+    expect(resolveFileTimingMode({ type: "srt", coreMediaUrl: null } as never, { audioTimingMode: "dubbing" } as never)).toBe("dubbing")
+  })
+
+  it("a new file with an audio cue file and no film starts on Follows source", () => {
+    expect(resolveFileTimingMode({ type: "vtt" } as never, null, { hasAudioCues: true })).toBe("dubbing")
+  })
+
+  it("a file on Free timing today keeps its choice and reads Follows recordings", () => {
+    expect(resolveFileTimingMode({ type: "vtt", timingMode: "audioFirst" } as never, null)).toBe("audioFirst")
+  })
+
+  it("a subtitle import with its film starts on Follows source like any file with a film, and keeps a choice of its own (Oct 28: nothing locks)", () => {
+    expect(resolveFileTimingMode({ type: "vtt", coreMediaUrl: "https://x.test/f.mp4" } as never, { audioTimingMode: "audioFirst" })).toBe("dubbing")
+    expect(
+      resolveFileTimingMode({ type: "vtt", timingMode: "audioFirst", coreMediaUrl: "https://x.test/f.mp4" } as never, null),
+    ).toBe("audioFirst")
+    expect(resolveFileTimingMode({ type: "mp4", coreMediaUrl: "https://youtu.be/x" } as never, null)).toBe("dubbing")
+    expect(
+      resolveFileTimingMode({ type: "mp4", timingMode: "audioFirst", coreMediaUrl: "https://youtu.be/x" } as never, null),
+    ).toBe("audioFirst")
+  })
+})
+
+// AQU-2227: the link-film dialog says linking "makes this file follow its
+// source". Now that a file's own choice and a file with nothing to follow both
+// outrank the film, that is only true of a file with no choice of its own.
+describe("linkSwitchesTimingToSource (AQU-2227)", () => {
+  const film = "https://cdn.test/ep1/master.m3u8"
+
+  it("is true for a file with no choice of its own under a project that follows its recordings", () => {
+    expect(linkSwitchesTimingToSource({ type: "audio" }, { audioTimingMode: "audioFirst" }, film)).toBe(true)
+  })
+
+  it("is false for a file whose own choice is Follows recordings: that choice stands", () => {
+    expect(linkSwitchesTimingToSource({ type: "vtt", timingMode: "audioFirst" }, null, film)).toBe(false)
+  })
+
+  it("is false for a file with nothing to follow: it keeps following its recordings", () => {
+    expect(linkSwitchesTimingToSource({ type: "usfm" } as never, null, film, { nothingToFollow: true })).toBe(false)
+  })
+
+  it("is false for a file already following its source, and when the film is cleared", () => {
+    expect(linkSwitchesTimingToSource({ type: "audio" }, null, film)).toBe(false)
+    expect(linkSwitchesTimingToSource({ type: "audio" }, { audioTimingMode: "audioFirst" }, null)).toBe(false)
   })
 })

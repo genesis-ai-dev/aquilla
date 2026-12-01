@@ -1,21 +1,24 @@
 // DCS genesis import (spec §3, §7). Fetch a Door43 resource at a pinned ref,
-// parse it through the routed parser, map every unit to a deterministic cell id
-// (spec §5), and emit it into an adapter project's SOURCE lane via the existing
-// bulk import front door (`bulkUploadSource`) — never raw inserts.
+// parse it through the routed parser, and write each file into an adapter
+// project's SOURCE lane as ONE file revision (AQU-2459, `./revision.ts`) through
+// the bulk import front door (`bulkUploadSource`) — never raw inserts.
 //
-// The BulkImportCell.id is the DETERMINISTIC EVENT id `uuidv5(repo|sha|cellId)`,
-// so re-running the same import dedupes through the server's idempotent /import.
+// The file id is deterministic and project-scoped (AQU-1891); the server
+// derives each cell id from the file id and the unit key. Re-running the same
+// import finds the head already naming the same artifact and stamp, which is a
+// no-op. Importing over a file from before revisions adopts it with its cell
+// ids intact (the revision carries `cellKeys`).
 
 import type { FileReference } from "@/lib/parsers/types"
-import type { SourceArtifactFormat } from "../../../shared/import-contract"
+
 import type { DcsCatalogEntry, DcsCursor, DcsTrackMode, DcsFile } from "./types"
-import type { DcsClient, RefKind } from "./catalog"
+import type { DcsClient } from "./catalog"
 import type { BulkUploadArgs, BulkImportCell, BulkImportFileMeta } from "@/lib/sync/bulk-import"
 import { bulkUploadSource } from "@/lib/sync/bulk-import"
-import { parseManifest } from "./manifest"
-import { routeFor } from "./resource-map"
+import { fetchDcsSources, planDcsFiles } from "./import-plan"
 import { dcsEventId } from "./cell-id"
 import { buildCursor } from "./cursor"
+import { dcsRevision } from "./revision"
 
 /** Emit surface — defaults to the real bulk uploader, injectable for tests. */
 export type EmitFn = (args: BulkUploadArgs) => Promise<void>
@@ -46,33 +49,9 @@ export interface ImportDcsSummary {
   cursor: DcsCursor
 }
 
-/** Standard RC manifest filename at the repo root. */
-const MANIFEST_PATH = "manifest.yaml"
-const MAX_DCS_SOURCE_FILES = 2_000
-const MAX_DCS_SOURCE_CHARS = 20 * 1024 * 1024
-
-function routeOwnsPath(routeId: string, path: string): boolean {
-  const lower = path.toLowerCase()
-  if (routeId === "usfm") return lower.endsWith(".usfm")
-  if (routeId === "obs") return /(?:^|\/)\d+\.md$/.test(lower)
-  if (routeId === "tsv-notes" || routeId === "tsv-questions") return lower.endsWith(".tsv")
-  return false
-}
-
-/** Map a route id to the FileType the server projection groups by. */
-type DcsFileType = Extract<SourceArtifactFormat, "usfm" | "obs" | "tsv">
-
-function fileTypeForRoute(routeId: string): DcsFileType {
-  if (routeId === "usfm") return "usfm"
-  if (routeId === "obs") return "obs"
-  if (routeId === "tsv-notes" || routeId === "tsv-questions") return "tsv"
-  throw new Error(`Door43 route ${routeId} has no Aquilla file type mapping.`)
-}
-
-/** Turn a parsed DcsFile's cells into anchor-chained BulkImportCells whose ids
- *  are the deterministic per-revision, per-PROJECT EVENT ids (mirrors
- *  buildBulkCells). projectId scopes the event id so importing the same resource
- *  into two projects does not collide on the events-table PK. */
+/** The file's cells in the bulk uploader's shape. With a revision the uploader
+ *  sends none of them (the units travel once); they are what it counts for
+ *  progress and what the summary reports. */
 function toBulkCells(
   file: DcsFile,
   projectId: string,
@@ -102,78 +81,38 @@ function toBulkCells(
  * Import a Door43 resource into an adapter project as source cells.
  *
  * Pipeline: fetch manifest → parse → route → getTree → fetchRaw routed files →
- * route.parse() → build anchor-chained BulkImportCells (deterministic ids) →
- * one bulkUploadSource per file. Returns a summary + the cursor to persist.
+ * route.parse() → one bulkUploadSource per file, carrying one revision. Returns a summary + the cursor to persist.
  */
 export async function importDcsResource(args: ImportDcsArgs): Promise<ImportDcsSummary> {
   const emit = args.emit ?? bulkUploadSource
   const { entry, client } = args
-  const owner = entry.owner
-  const repoName = entry.name
   const repo = entry.fullName
-  const ref = entry.ref
-  const refKind: RefKind = entry.refType === "branch" ? "branch" : "tag"
 
-  // 1. Manifest → route.
-  const manifestYaml = await client.fetchRaw(owner, repoName, ref, MANIFEST_PATH, refKind, args.signal)
-  const manifest = parseManifest(manifestYaml)
-  const route = routeFor(entry, manifest)
-  if (!route) {
-    throw new Error(
-      `No import route for "${entry.subject}" (${entry.contentFormat}); resource type not supported in v1.`,
-    )
-  }
-
-  // 2. Fetch the repo tree, pull the raw bytes of every blob (the route filters
-  //    which paths it actually parses). We skip the manifest itself.
-  const tree = await client.getTree(owner, repoName, ref)
-  const sourcePaths = tree.filter((path) => path !== MANIFEST_PATH && routeOwnsPath(route.id, path))
-  if (sourcePaths.length > MAX_DCS_SOURCE_FILES) {
-    throw new Error(`Door43 resource contains too many importable files (maximum ${MAX_DCS_SOURCE_FILES.toLocaleString()}).`)
-  }
-  const files = new Map<string, string>()
-  for (const path of sourcePaths) {
-    if (args.signal?.aborted) throw new Error("Import cancelled")
-    const text = await client.fetchRaw(owner, repoName, ref, path, refKind, args.signal)
-    if (text.length > MAX_DCS_SOURCE_CHARS) {
-      throw new Error(`Door43 source member ${path} exceeds the 20 MB safety limit.`)
-    }
-    files.set(path, text)
-  }
-
-  // 3. Parse → deterministic-id cells.
-  const parsedFiles = route.parse({
+  // 1–3. Manifest → route → tree → routed members → parse (import-plan.ts,
+  // shared with the first-party Door43 importer extension: AQU-1937 parity).
+  const fetched = await fetchDcsSources(client, entry, { signal: args.signal })
+  const { planned, skipped } = planDcsFiles({
     entry,
-    manifest,
-    files,
-    options: { excludeFrontMatter: args.excludeFrontMatter },
+    fetched,
+    projectId: args.projectId,
+    excludeFrontMatter: args.excludeFrontMatter,
   })
 
   // 4. Emit one bulk upload per parsed file.
   let totalCells = 0
   const refs: FileReference[] = []
-  const skipped: { book: string; reason: string }[] = []
-  for (const file of parsedFiles) {
+  for (const { file, fileType, routeId, rawSource } of planned) {
     try {
       const cells = toBulkCells(file, args.projectId, repo, entry.commitSha)
-      if (cells.length === 0) throw new Error(`${file.name} did not contain any importable content.`)
-      const fileType = fileTypeForRoute(route.id)
+      const revision = dcsRevision(file, routeId, { excludeFrontMatter: args.excludeFrontMatter })
       const meta: BulkImportFileMeta = {
         id: file.fileId,
         name: file.name,
         fileType,
-        importFormat: route.id,
-        parserVersion: `builtin:dcs-${route.id}@1`,
+        importFormat: routeId,
+        parserVersion: revision.stamp,
         ...(file.bookCode !== undefined ? { bookCode: file.bookCode } : {}),
       }
-      // The exact source member is mandatory: reconstructed parser output is
-      // not a safe substitute for round-trip/export provenance.
-      const sourcePath = file.sourcePath ?? rawPathForFile(file, tree)
-      const rawSource = files.get(sourcePath)
-      if (rawSource === undefined) {
-        throw new Error(`Import route ${route.id} did not retain the source member for ${file.name}.`)
-      }
-
       await emit({
         projectId: args.projectId,
         fileId: file.fileId,
@@ -181,6 +120,7 @@ export async function importDcsResource(args: ImportDcsArgs): Promise<ImportDcsS
         cells,
         rawSource,
         rawSourceFormat: fileType,
+        revision,
         getToken: args.getToken,
         ...(args.onProgress !== undefined ? { onProgress: args.onProgress } : {}),
         ...(args.signal !== undefined ? { signal: args.signal } : {}),
@@ -209,14 +149,4 @@ export async function importDcsResource(args: ImportDcsArgs): Promise<ImportDcsS
     skipped,
     cursor: buildCursor(entry, args.trackMode ?? "release"),
   }
-}
-
-/** Recover the repo path a parsed DcsFile came from so we can attach its raw
- *  bytes. The USFM route names files `BOOK (path)`; fall back to matching the
- *  path suffix in the file name, else the fileId-derived name. */
-function rawPathForFile(file: DcsFile, tree: string[]): string {
-  const m = file.name.match(/\(([^)]+)\)\s*$/)
-  if (m && tree.includes(m[1])) return m[1]
-  // Fall back: a tree path that the file name ends with (or equals).
-  return tree.find((p) => file.name === p || file.name.endsWith(p)) ?? file.name
 }

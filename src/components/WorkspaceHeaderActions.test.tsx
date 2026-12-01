@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
+import { expectDisabledNote } from "@/test-utils/tooltip"
 import { WorkspaceHeaderActions } from "./WorkspaceHeaderActions"
 
 describe("WorkspaceHeaderActions", () => {
@@ -18,7 +19,7 @@ describe("WorkspaceHeaderActions", () => {
     const settingsBtn = screen.getByRole("button", { name: /^Settings$/i })
     expect(importBtn.compareDocumentPosition(settingsBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(settingsBtn.closest("[data-slot=button-group]")).toBeNull()
-    expect(importBtn.closest("[data-slot=button-group]")).not.toBeNull()
+    expect(importBtn.closest("[data-slot=button-group]")).toBeNull()
 
     fireEvent.click(settingsBtn)
     expect(onSettings).toHaveBeenCalledTimes(1)
@@ -40,7 +41,7 @@ describe("WorkspaceHeaderActions", () => {
         <WorkspaceHeaderActions
           onImport={onImport}
           menuItems={[]}
-          importDisabledReason="Viewers cannot perform this action — you need at least Project lead access."
+          importDisabledReason="Viewers cannot perform this action — you need at least Project Lead access."
         />,
       )
 
@@ -48,6 +49,19 @@ describe("WorkspaceHeaderActions", () => {
       expect(importBtn).toBeDisabled()
       fireEvent.click(importBtn)
       expect(onImport).not.toHaveBeenCalled()
+    })
+
+    // AQU-2260 (Sam, Oct 29): the reason opens on click of the greyed button,
+    // never on hover.
+    it("says why Import is greyed out, on click", async () => {
+      render(
+        <WorkspaceHeaderActions
+          onImport={vi.fn()}
+          menuItems={[]}
+          importDisabledReason="Viewers cannot perform this action — you need at least Project Lead access."
+        />,
+      )
+      await expectDisabledNote(screen.getByRole("button", { name: /^Import$/i }), /you need at least Project Lead access/)
     })
 
     it("leaves Import enabled when no denial reason is given", () => {

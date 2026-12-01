@@ -124,8 +124,16 @@ beforeEach(async () => {
   })
   // Unlocked timing by default; track editing OFF by default (its own gate is
   // switched on per-test, matching the product default).
-  await setSettings(tdb, { timingLocked: false })
+  await setSettings(tdb, { timingLocked: false, sourceTextFloor: 'project_lead' })
+  const minted = await tdb.pg.query<{ id: string }>(
+    `SELECT id FROM lanes WHERE project_id = $1 AND role = 'target' AND legacy_tag = ''`,
+    [PROJECT],
+  )
+  bridgeLane = minted.rows[0]?.id ?? ''
 })
+
+/** The target lane the cell seed already minted (legacy_tag ''). */
+let bridgeLane = ''
 
 // ── validation ───────────────────────────────────────────────────────────────
 
@@ -174,6 +182,23 @@ describe('cell-field commands — validation', () => {
     expect(badId.ok).toBe(false)
   })
 
+  it('AQU-2252: setsLineLengths makes an added track a layer, as the handler allows; only a boolean or null', () => {
+    const layer = validateCommands([
+      { kind: 'SetTrackOverride', fileId: FILE, trackId: 't1', patch: { setsLineLengths: false } },
+    ])
+    expect(layer.ok).toBe(true)
+    if (!layer.ok) throw new Error('unreachable')
+    expect(layer.commands[0]).toMatchObject({ patch: { setsLineLengths: false } })
+    const cleared = validateCommands([
+      { kind: 'SetTrackOverride', fileId: FILE, trackId: 't1', patch: { setsLineLengths: null } },
+    ])
+    expect(cleared.ok).toBe(true)
+    const junk = validateCommands([
+      { kind: 'SetTrackOverride', fileId: FILE, trackId: 't1', patch: { setsLineLengths: 'no' } },
+    ])
+    expect(junk.ok).toBe(false)
+  })
+
   it('normalizes SetSource + SetTranscription on one cell into ONE source event', () => {
     const cmds: CellFieldCommand[] = [
       { kind: 'SetSource', fileId: FILE, cellId: 'cell-1', value: 'fixed' },
@@ -204,46 +229,50 @@ describe('cell-field commands — validation', () => {
 describe('cell-field commands — role floors', () => {
   it('SetSource sits ABOVE SetTranslation, and each floor matches its compiled event', () => {
     const setTranslation = requiredRoleForCommand({
-      kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', value: 'x',
+      kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', laneId: '', value: 'x',
     })
     const setSource = requiredRoleForCommand({
       kind: 'SetSource', fileId: FILE, cellId: 'cell-1', value: 'x',
     })
     expect(setTranslation).toBe(ROLE.CONTRIBUTOR)
-    expect(setSource).toBe(ROLE.PROJECT_LEAD)
-    expect(setSource).toBeGreaterThan(setTranslation)
+    // AQU-2647: the static floor is the lowest sourceTextFloor can admit.
+    // The project's tier (default Maintainer) is enforced when the event is written.
+    expect(setSource).toBe(ROLE.CONTRIBUTOR)
+    expect(setSource).toBe(setTranslation)
 
     expect(
       requiredRoleForCommand({ kind: 'SetTranscription', fileId: FILE, cellId: 'c', transcription: 't' }),
-    ).toBe(ROLE.PROJECT_LEAD)
+    ).toBe(ROLE.CONTRIBUTOR)
     expect(
       requiredRoleForCommand({ kind: 'SetTiming', fileId: FILE, cellId: 'c', startMs: 0, endMs: 1 }),
     ).toBe(ROLE.CONTRIBUTOR)
-    // timingMode is a FILE-level structural change — it pulls the floor up.
+    // timingMode is a FILE-level change — it pulls the floor up to project
+    // lead (AQU-2204: leads and above choose a file's timing).
     expect(requiredRoleForCommand({ kind: 'SetTiming', fileId: FILE, timingMode: 'dubbing' })).toBe(
-      ROLE.MAINTAINER,
+      ROLE.PROJECT_LEAD,
     )
     expect(
       requiredRoleForCommand({ kind: 'SetTrackOverride', fileId: FILE, trackId: 't', patch: null }),
     ).toBe(ROLE.MAINTAINER)
   })
 
-  it('a CONTRIBUTOR — enough for SetTranslation — cannot stage a SetSource', async () => {
+  it('refuses a contributor SetSource at prepare when the floor is Project Lead', async () => {
     const env = makeEnv(tdb.db)
     const contributor = await memberToken(tdb, ROLE.CONTRIBUTOR)
 
-    // The same credential CAN stage the target-side write, so the refusal below
-    // is about the source floor and not about membership or scope.
     const ok = await prepare(env, contributor, [
-      { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', value: 'una traducción' },
+      { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', laneId: bridgeLane, value: 'una traducción' },
     ])
     expect(ok.res.status).toBe(200)
 
-    const denied = await prepare(env, contributor, [
+    // The fixture floor is Project Lead. Prepare refuses, so a plan the
+    // caller could never commit is not staged.
+    const staged = await prepare(env, contributor, [
       { kind: 'SetSource', fileId: FILE, cellId: 'cell-1', value: 'corrected source' },
     ])
-    expect(denied.res.status).toBe(403)
-    expect(denied.body.error.code).toBe('permission_denied')
+    expect(staged.res.status).toBe(403)
+    expect(staged.body.error.code).toBe('permission_denied')
+    expect(staged.body.error.message).toContain('source.cell.commit')
   })
 
   it('a PROJECT_LEAD can stage a SetSource', async () => {
@@ -419,6 +448,8 @@ describe('SetTrackOverride — apply', () => {
   it('a RESTRUCTURING patch is refused while allowTrackEditing is off — even for an OWNER', async () => {
     const env = makeEnv(tdb.db)
     const owner = await memberToken(tdb, ROLE.OWNER)
+    // AQU-2214: the project has to say no out loud — unset is the ON default.
+    await setSettings(tdb, { timingLocked: false, allowTrackEditing: false })
     const denied = await prepare(env, owner, [
       { kind: 'SetTrackOverride', fileId: FILE, trackId: 'target-audio', patch: null },
     ])
@@ -443,7 +474,7 @@ describe('cell-field commands — changeset hygiene', () => {
     const lead = await memberToken(tdb, ROLE.PROJECT_LEAD)
     const { res, body } = await prepare(env, lead, [
       { kind: 'SetSource', fileId: FILE, cellId: 'cell-1', value: 'a' },
-      { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', value: 'b' },
+      { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', laneId: bridgeLane, value: 'b' },
     ])
     expect(res.status).toBe(400)
     expect(body.error.code).toBe('validation_failed')
@@ -475,8 +506,8 @@ describe('cell-field commands — changeset hygiene', () => {
 describe('cell-field commands — describe_command catalog', () => {
   it('documents all four, with floors matching what the engine enforces', () => {
     const expected: [string, number][] = [
-      ['SetSource', ROLE.PROJECT_LEAD],
-      ['SetTranscription', ROLE.PROJECT_LEAD],
+      ['SetSource', ROLE.CONTRIBUTOR],
+      ['SetTranscription', ROLE.CONTRIBUTOR],
       ['SetTiming', ROLE.CONTRIBUTOR],
       ['SetTrackOverride', ROLE.MAINTAINER],
     ]

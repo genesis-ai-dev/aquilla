@@ -35,6 +35,7 @@ vi.mock("@/lib/sync/stale-source-read", () => ({
 }))
 
 import { useStaleSourceCells } from "./useStaleSourceCells"
+import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
 
 const getToken = async () => "jwt"
 
@@ -124,6 +125,27 @@ describe("useStaleSourceCells", () => {
     expect((triggerCall![1] as RequestInit).method).toBe("POST")
   })
 
+  it("says when the lazy-pull sync gave linked cells their import envelope", async () => {
+    // The open file was read before that sync finished: its cells have to be
+    // read again before an IDML export of them can find a locator.
+    fetchMock.mockResolvedValue(makeResponse([]))
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ranSync: true, envelopesRepaired: 1032 }), { status: 200 }),
+    )
+    const onEnvelopesRepaired = vi.fn()
+    renderHook(() => useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken, onEnvelopesRepaired }))
+    await waitFor(() => expect(onEnvelopesRepaired).toHaveBeenCalledTimes(1))
+  })
+
+  it("stays quiet after a sync that repaired nothing", async () => {
+    fetchMock.mockResolvedValue(makeResponse([]))
+    const onEnvelopesRepaired = vi.fn()
+    renderHook(() => useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken, onEnvelopesRepaired }))
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onEnvelopesRepaired).not.toHaveBeenCalled()
+  })
+
   it("retries on null token without surfacing isError, then falls back quietly", async () => {
     const { result } = renderHook(() =>
       useStaleSourceCells({
@@ -142,7 +164,7 @@ describe("useStaleSourceCells", () => {
       { timeout: 10_000 },
     )
     expect(result.current.isError).toBe(false)
-  }, 12_000)
+  })
 
   // QA-BUG-3: the lazy-pull sync and the stale-source read race — the read
   // can land before the mirror's writes are visible, showing a transient
@@ -155,7 +177,7 @@ describe("useStaleSourceCells", () => {
       const { result } = renderHook(() =>
         useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken }),
       )
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
       expect(result.current.ancestorBehind).toBe(true)
 
       // The sync's mirror commit is now "done" server-side; the next read
@@ -166,7 +188,7 @@ describe("useStaleSourceCells", () => {
       // fetch mock resolves on the next microtask, so flush that first.
       await vi.advanceTimersByTimeAsync(2600)
 
-      await vi.waitFor(() => expect(result.current.ancestorBehind).toBe(false))
+      await vi.waitFor(() => expect(result.current.ancestorBehind).toBe(false), { timeout: STALL_WATCHDOG_MS })
       expect(fetchMock).toHaveBeenCalledTimes(2)
 
       // No further re-fetches beyond the one scheduled follow-up.
@@ -184,7 +206,7 @@ describe("useStaleSourceCells", () => {
       const { unmount } = renderHook(() =>
         useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken }),
       )
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
 
       unmount()
       await vi.advanceTimersByTimeAsync(5000)
@@ -194,6 +216,98 @@ describe("useStaleSourceCells", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  // AQU-2654: the settle read exists for a read that raced the sync's writes.
+  // A sync that says it wrote nothing (no link, or caught up) raced nothing.
+  it("sends no settle read after a sync that did nothing", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({
+        ranSync: false, cellsMirrored: 0, filesMirrored: 0, fromSeq: 0, toSeq: 0, skippedHashEqual: 0, windows: 0, more: false,
+      }), { status: 200 }))
+      fetchMock.mockResolvedValue(makeResponse(["c1"]))
+      renderHook(() => useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken }))
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the settle read after a sync that ran, or that has more to do", async () => {
+    vi.useFakeTimers()
+    try {
+      const answers = [
+        { ranSync: true, cellsMirrored: 0, filesMirrored: 0, more: false },
+        { ranSync: false, cellsMirrored: 0, filesMirrored: 0, more: true },
+      ]
+      for (const [i, answer] of answers.entries()) {
+        fetchMock.mockReset()
+        vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(answer), { status: 200 }))
+        fetchMock.mockResolvedValue(makeResponse(["c1"]))
+        const { unmount } = renderHook(() => useStaleSourceCells({ projectId: "p1", fileId: `f${i}`, getToken }))
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+        await vi.advanceTimersByTimeAsync(2600)
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2), { timeout: STALL_WATCHDOG_MS })
+        unmount()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // AQU-2654: "a background refresh must not flip visible state".
+  it("a revalidation that finds the same staleness shows no loading state and keeps every identity", async () => {
+    fetchMock.mockImplementation(async () => makeResponse(["c1", "c2"], {
+      tombstonedCellIds: ["t1"],
+      behindSeq: { upstream: 9, cursor: 4 },
+    }))
+    const seenLoading: boolean[] = []
+    let renders = 0
+    const { result } = renderHook(() => {
+      const state = useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken })
+      renders += 1
+      seenLoading.push(state.isLoading)
+      return state
+    })
+    await waitFor(() => expect(result.current.lastSuccessfulFetchKey).toBe("p1\u0000f1"))
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    const before = result.current
+    const rendersBefore = renders
+    seenLoading.length = 0
+
+    act(() => result.current.refetch())
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await act(async () => { await Promise.resolve() })
+
+    expect(result.current.staleCellIds).toBe(before.staleCellIds)
+    expect(result.current.tombstonedCellIds).toBe(before.tombstonedCellIds)
+    expect(result.current.upstreamStaleCellIds).toBe(before.upstreamStaleCellIds)
+    expect(result.current.behindSeq).toBe(before.behindSeq)
+    expect(seenLoading).not.toContain(true)
+    expect(renders).toBe(rendersBefore)
+  })
+
+  it("a revalidation that finds a change applies it, still without a loading state", async () => {
+    fetchMock.mockResolvedValueOnce(makeResponse(["c1"]))
+    const seenLoading: boolean[] = []
+    const { result } = renderHook(() => {
+      const state = useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken })
+      seenLoading.push(state.isLoading)
+      return state
+    })
+    await waitFor(() => expect(result.current.staleCellIds.has("c1")).toBe(true))
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    const tombstonedBefore = result.current.tombstonedCellIds
+    seenLoading.length = 0
+
+    fetchMock.mockResolvedValueOnce(makeResponse(["c1", "c9"]))
+    act(() => result.current.refetch())
+    await waitFor(() => expect(result.current.staleCellIds.has("c9")).toBe(true))
+    expect(result.current.tombstonedCellIds).toBe(tombstonedBefore)
+    expect(seenLoading).not.toContain(true)
   })
 
   // QA-BUG-2 (AQU-479 push accelerator): syncNow is the awaitable path the
@@ -223,6 +337,64 @@ describe("useStaleSourceCells", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(result.current.staleCellIds.has("c9")).toBe(true))
+    fetchSpy.mockRestore()
+  })
+
+  // AQU-1545: the push handler re-reads progress and the file list only after
+  // a sync that went through.
+  it("syncNow() sends one sync and resolves true when it succeeds", async () => {
+    // A fresh Response per call: the mount's own lazy-pull sync reads one too.
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ projectId: "p1", ranSync: true }), { status: 200 }),
+    )
+    fetchMock.mockResolvedValue(makeResponse([]))
+    const { result } = renderHook(() =>
+      useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken }),
+    )
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const syncPosts = () => fetchSpy.mock.calls.filter((c) => String(c[0]).includes("/link/sync")).length
+    const before = syncPosts()
+
+    await expect(result.current.syncNow()).resolves.toBe(true)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    // The staleness re-read that follows must not trigger a second sync: the
+    // server answers a sync requested mid-sync with another fold.
+    expect(syncPosts() - before).toBe(1)
+    fetchSpy.mockRestore()
+  })
+
+  it("syncNow() resolves false when the sync request fails", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response("link sync failed", { status: 502 }),
+    )
+    fetchMock.mockResolvedValue(makeResponse([]))
+    const { result } = renderHook(() =>
+      useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken }),
+    )
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    await expect(result.current.syncNow()).resolves.toBe(false)
+    fetchSpy.mockRestore()
+  })
+
+  it("refetch() re-reads staleness without triggering a sync", async () => {
+    // The push handler's frame-time read. A sync fired here raced the
+    // handler's own and made it the empty second fold.
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ ranSync: false }), { status: 200 }),
+    )
+    fetchMock.mockResolvedValue(makeResponse([]))
+    const { result } = renderHook(() =>
+      useStaleSourceCells({ projectId: "p1", fileId: "f1", getToken }),
+    )
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const syncPosts = () => fetchSpy.mock.calls.filter((c) => String(c[0]).includes("/link/sync")).length
+    const before = syncPosts()
+
+    act(() => result.current.refetch())
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(syncPosts()).toBe(before)
     fetchSpy.mockRestore()
   })
 })

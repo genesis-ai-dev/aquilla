@@ -5,9 +5,11 @@ import {
   parseIdml,
   renderIdmlUnitHtml,
   validateExport,
+  validateIdmlTranslation,
   type IdmlTranslationUnit,
 } from "@aquilla/idml-roundtrip"
 import type { CellData } from "@/hooks/useCells"
+import { scopeRoundTripCells } from "../validation-scope"
 import {
   exportIdml,
   IdmlWebExportError,
@@ -72,6 +74,34 @@ describe("strict web IDML export adapter", () => {
     )
   })
 
+  it("downloads a file whose over-long NoBreak run can wrap, after structural validation", async () => {
+    const sentence =
+      ". Davi era senhor e rei. Mas o senhor e rei aqui não era Davi."
+    const raw = await buildFixture(
+      `<ParagraphStyleRange Self="pnote" AppliedParagraphStyle="ParagraphStyle/intro%3aipi">` +
+        `<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/k_xt" NoBreak="true"><Content>Melchizedek</Content></CharacterStyleRange>` +
+        `<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain" NoBreak="true"><Content>.</Content></CharacterStyleRange>` +
+        `</ParagraphStyleRange>` +
+        `<ParagraphStyleRange Self="plock" AppliedParagraphStyle="ParagraphStyle/Body">` +
+        `<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain" NoBreak="true"><Content>os d</Content></CharacterStyleRange>` +
+        `</ParagraphStyleRange>`,
+    )
+    const parsed = await parseIdml(raw)
+    const note = unitById(parsed.units, "pnote")
+    const cells = parsed.units.map((unit) => cellFor(unit))
+    replaceCell(cells, note, ["Melquisedeque", sentence])
+
+    const result = await exportIdml(raw.slice(0), cells, directExecutor)
+    const outputZip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const outputStory = await outputZip.file(STORY)!.async("string")
+
+    expect(result.diagnostics).toEqual([])
+    expect(outputStory).toContain(`NoBreak="true"><Content>Melquisedeque</Content>`)
+    expect(outputStory).toContain(`NoBreak="true"><Content>os d</Content>`)
+    expect(outputStory).toContain(`<Content>${sentence}</Content>`)
+    expect(outputStory).not.toContain(`NoBreak="true"><Content>${sentence}</Content>`)
+  })
+
   it("returns the exact original bytes when every protected target is empty", async () => {
     const raw = await buildFixture()
     const parsed = await parseIdml(raw)
@@ -88,10 +118,15 @@ describe("strict web IDML export adapter", () => {
     const unit = unitById(parsed.units, "heading")
     const missingLocator = cellFor(unit)
     missingLocator.metadata = { idml: unit.metadata }
+    // A translation whose protected HTML is gone, and one whose anchors moved:
+    // words the package cannot place block the download. (An EMPTY target in
+    // either state is an untranslated cell — see the next test.)
     const missingTarget = cellFor(unit)
+    missingTarget.translated = "Chapitre un"
     missingTarget.translatedHtml = undefined
     const changedAnchor = cellFor(unit)
-    changedAnchor.translatedHtml = changedAnchor.translatedHtml?.replace(
+    changedAnchor.translated = "Chapitre un"
+    changedAnchor.translatedHtml = targetHtml(unit, ["Chapitre un"]).replace(
       'data-idml-slot="0"',
       'data-idml-slot="9"',
     )
@@ -108,6 +143,90 @@ describe("strict web IDML export adapter", () => {
         exportIdml(raw.slice(0), [cell], directExecutor),
       ).rejects.toBeInstanceOf(IdmlWebExportError)
     }
+  })
+
+  // WHY: a file a source link brought in has no target rows until someone
+  // types, and a file whose source the link replaced (or a re-import changed)
+  // still carries the empty shell of the OLD source — a slot it marks editable
+  // is locked now, so the shell fails the anchor proof ("IDML slot N
+  // editability was changed"). Neither cell holds a translation, so neither may
+  // stop the download: the paragraph keeps the publisher's text, as any
+  // untouched cell does, while a translated cell beside them still exports.
+  it("leaves an untranslated cell alone when its target is missing or is the shell of an older source", async () => {
+    const raw = await buildFixture()
+    const parsed = await parseIdml(raw)
+    const cells = parsed.units.map((unit) => cellFor(unit))
+    const heading = unitById(parsed.units, "heading")
+    const mixed = unitById(parsed.units, "mixed")
+    const noTargetRow = cells.find((cell) => cell.id === heading.id)!
+    noTargetRow.translatedHtml = undefined
+    const staleShell = cells.find((cell) => cell.id === mixed.id)!
+    // The shell an earlier import wrote, back when the bold run was locked.
+    staleShell.translatedHtml = emptyTargetHtml(mixed).replace(
+      'data-idml-slot="1" data-idml-character-style="CharacterStyle/Bold" data-idml-protected="slot">',
+      'data-idml-slot="1" data-idml-character-style="CharacterStyle/Bold" data-idml-protected="slot" contenteditable="false">LORD',
+    )
+    expect(validateIdmlTranslation(mixed.sourceHtml, staleShell.translatedHtml, mixed.metadata).valid).toBe(false)
+    replaceCell(cells, unitById(parsed.units, "footnote"), ["note traduite"])
+
+    const result = await exportIdml(raw.slice(0), cells, directExecutor)
+
+    expect(result.report.translated).toBe(1)
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    const outputStory = await zip.file(STORY)!.async("string")
+    expect(outputStory).toContain("<Content>note traduite</Content>")
+    expect(outputStory).toContain("<Content>Chapter One</Content>")
+    expect(outputStory).toContain("<Content>LORD</Content>")
+
+    // Words typed into a stale shell are a translation the package cannot
+    // place: that cell still blocks, with the repair offer.
+    const typedIntoStaleShell = cellFor(mixed)
+    typedIntoStaleShell.translatedHtml = staleShell.translatedHtml.replace(
+      'data-idml-protected="slot">',
+      'data-idml-protected="slot">le ',
+    )
+    await expect(
+      exportIdml(raw.slice(0), [typedIntoStaleShell], directExecutor),
+    ).rejects.toBeInstanceOf(IdmlWebExportError)
+  })
+
+  // WHY: a file whose source a link replaced keeps the lines only it had, and
+  // their locators still name paragraphs of the package it was imported from.
+  // The linked package has nowhere to put them, so the download leaves them
+  // out and names them — one blocked line must not hold back 500 placed ones.
+  // Most translations having no paragraph is the other way round: the package
+  // is not the one the cells describe, and that still blocks.
+  it("leaves out a translated line whose paragraph this package does not have, and blocks when most are like that", async () => {
+    const raw = await buildFixture()
+    const parsed = await parseIdml(raw)
+    const cells = parsed.units.map((unit) => cellFor(unit))
+    replaceCell(cells, unitById(parsed.units, "heading"), ["Chapitre un"])
+    const kept = cellFor(unitById(parsed.units, "footnote"))
+    kept.id = "Stories/Story_u999.xml#/idPkg:Story[1]/Story[1]/ParagraphStyleRange[7]:part-0"
+    kept.cellLabel = "27:34"
+    kept.translated = "27.34"
+    kept.translatedHtml = targetHtml(unitById(parsed.units, "footnote"), ["27.34"])
+    kept.metadata = {
+      ...kept.metadata,
+      aquillaImport: {
+        sourceLocator: {
+          ...unitById(parsed.units, "footnote").locator,
+          memberPath: "Stories/Story_u999.xml",
+          elementId: "old-footnote",
+        },
+      },
+    }
+
+    const result = await exportIdml(raw.slice(0), [...cells, kept], directExecutor)
+
+    expect(result.report.translated).toBe(1)
+    expect(result.omitted).toEqual([{ cellId: kept.id, cellLabel: "27:34", text: "27.34" }])
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer())
+    expect(await zip.file(STORY)!.async("string")).toContain("<Content>Chapitre un</Content>")
+
+    await expect(
+      exportIdml(raw.slice(0), [kept], directExecutor),
+    ).rejects.toThrow(/not part of this IDML package/)
   })
 })
 
@@ -177,10 +296,11 @@ function replaceCell(
   cell.translatedHtml = targetHtml(unit, values)
 }
 
-async function buildFixture(): Promise<ArrayBuffer> {
+async function buildFixture(extraParagraphs = ""): Promise<ArrayBuffer> {
   const story = [
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`,
     `<idPkg:Story ${IDPKG}><Story Self="u100">`,
+    extraParagraphs,
     '<ParagraphStyleRange Self="heading" AppliedParagraphStyle="ParagraphStyle/Heading">',
     '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain"><Content>Chapter One</Content></CharacterStyleRange>',
     "</ParagraphStyleRange>",
@@ -214,3 +334,42 @@ async function buildFixture(): Promise<ArrayBuffer> {
     compression: "DEFLATE",
   })
 }
+
+// AQU-2545: what a "validated only" export, and a hidden line in any export,
+// must not bring into the file. An IDML cell always carries its translation as
+// protected HTML, so clearing only the plain translation clears nothing.
+describe("strict web IDML export adapter — validated only and hidden lines (AQU-2545)", () => {
+  async function storyOf(raw: ArrayBuffer, cells: CellData[]): Promise<string> {
+    const result = await exportIdml(raw.slice(0), cells, directExecutor)
+    return (await JSZip.loadAsync(await result.blob.arrayBuffer())).file(STORY)!.async("string")
+  }
+
+  it("leaves an unvalidated translation out of a validated-only export and writes a validated one", async () => {
+    const raw = await buildFixture()
+    const parsed = await parseIdml(raw)
+    const cells = parsed.units.map((unit) => cellFor(unit))
+    replaceCell(cells, unitById(parsed.units, "heading"), ["Brouillon non validé"])
+    replaceCell(cells, unitById(parsed.units, "footnote"), ["note validée"])
+    for (const cell of cells) {
+      cell.status = cell.translated === "note validée" ? "validated" : cell.translated ? "unvalidated" : "empty"
+    }
+    const story = await storyOf(raw, scopeRoundTripCells(cells, "validated-only"))
+    expect(story).toContain("<Content>note validée</Content>")
+    expect(story).not.toContain("Brouillon")
+    expect(story).toContain("<Content>Chapter One</Content>")
+  })
+
+  it("leaves a hidden line's translation out of an ordinary export", async () => {
+    const raw = await buildFixture()
+    const parsed = await parseIdml(raw)
+    const cells = parsed.units.map((unit) => cellFor(unit))
+    replaceCell(cells, unitById(parsed.units, "heading"), ["Ligne masquée"])
+    replaceCell(cells, unitById(parsed.units, "footnote"), ["note traduite"])
+    for (const cell of cells) cell.status = cell.translated ? "validated" : "empty"
+    Object.assign(cells.find((cell) => cell.translated === "Ligne masquée")!, { hidden: true })
+    const story = await storyOf(raw, scopeRoundTripCells(cells, "current"))
+    expect(story).toContain("<Content>note traduite</Content>")
+    expect(story).not.toContain("Ligne masquée")
+    expect(story).toContain("<Content>Chapter One</Content>")
+  })
+})

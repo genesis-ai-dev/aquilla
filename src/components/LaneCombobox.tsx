@@ -116,6 +116,7 @@ export function LaneCombobox({
       inputValue={query}
       onInputValueChange={(next: string) => setQuery(next)}
       autoHighlight
+      highlightItemOnHover={false}
       onValueChange={(row: Row | null, eventDetails: { cancel: () => void }) => {
         if (!row) return
         if (isReveal(row)) {
@@ -153,7 +154,10 @@ export function LaneCombobox({
           placeholder={searchPlaceholder}
           aria-label={searchAriaLabel}
         />
-        <ComboboxSeparator className="mx-0 my-0" />
+        {/* No separator here: the search box already carries its own border
+            and background, so a line under it is redundant chrome, and the
+            list's own padding keeps the first lane off the box (AQU-1530).
+            The footer separator below is a real section break and stays. */}
         <ComboboxEmpty>{emptyText}</ComboboxEmpty>
         <ComboboxList>
           {(row: Row) =>

@@ -32,7 +32,7 @@ import {
   listSessions, addSession, activateSession, removeSession,
   loadActiveSession, sessionKey, subscribeSession, patchSessionEmails,
   loadAccountsSnapshot, publishDataOwner, listStoredSessions,
-  isStoredSessionCurrent,
+  isStoredSessionCurrent, replaceActiveSessionJwt, removeSessionByJwt,
 } from "./session-store"
 
 function mkSession(overrides: Partial<FrontierSession> = {}): FrontierSession {
@@ -417,4 +417,72 @@ describe("cross-tab reconciliation (FRO-367)", () => {
       })
     }
   })
+})
+
+describe("atomic renewal replacement", () => {
+  beforeEach(async () => { await clearSession() })
+  it.each(["logout", "switch", "new credential", "unchanged"])("preserves the winning session mutation: %s", async (change) => {
+    const alice = mkSession({ username: "alice", jwt: "alice-old", email: "alice@example.test" })
+    const bob = mkSession({ username: "bob", jwt: "bob-current" })
+    await saveSession(alice)
+    await addSession(bob)
+    // Queue the competing mutation immediately before renewal; the atomic
+    // comparison must observe its committed state, not an earlier snapshot.
+    const competing = change === "logout" ? clearSession()
+      : change === "switch" ? activateSession(sessionKey(bob))
+      : change === "new credential" ? saveSession({ ...alice, jwt: "alice-newer" })
+      : Promise.resolve()
+    const renewal = replaceActiveSessionJwt("alice-old", "alice-renewed")
+    await competing
+    expect(await renewal).toBe(change === "unchanged")
+    const active = await loadActiveSession()
+    if (change === "logout") {
+      expect(active).toBeNull()
+      expect(await listSessions()).toHaveLength(0)
+    } else if (change === "switch") {
+      expect(active).toEqual(bob)
+    } else {
+      expect(active).toEqual({ ...alice, jwt: change === "unchanged" ? "alice-renewed" : "alice-newer" })
+    }
+  })
+})
+
+// A replacement account must neither inherit ownership nor drain the old outbox.
+it("isolates reused usernames, preserves verified legacy ownership and keeps renewal in the same namespace", async () => {
+  const { _resetDbForTesting } = await import("./session-store")
+  await _resetDbForTesting()
+  const old = mkSession({ username: "reuse", jwt: "legacy" })
+  await saveSession(old)
+  await publishDataOwner("reuse")
+  const upgraded = mkSession({ username: "reuse", jwt: "first-id", accountId: "701" })
+  await saveSession(upgraded, {key:"reuse",jwt:"legacy"})
+  expect(sessionKey(upgraded)).toBe("reuse")
+  const nextToken = `e30.${btoa(JSON.stringify({sub:"reuse",uid:"701"}))}.signature`
+  expect(await replaceActiveSessionJwt("first-id", nextToken)).toBe(true)
+  expect((await loadActiveSession())?.storageKey).toBe("reuse")
+  const replacement = mkSession({username:"reuse",jwt:"replacement",accountId:"702"})
+  await saveSession(replacement)
+  const replacementKey = sessionKey(replacement)
+  expect(replacementKey).toMatch(/^account:702:/)
+  expect((await loadAccountsSnapshot()).dataOwner).toBe("reuse")
+  expect(await isStoredSessionCurrent("reuse",nextToken)).toBe(false)
+  expect(await isStoredSessionCurrent(replacementKey,"replacement")).toBe(true)
+  // Logout removes credentials, not the immutable namespace binding.
+  await clearSession()
+  await saveSession(mkSession({username:"reuse",jwt:"again",accountId:"702"}))
+  expect((await loadActiveSession())?.storageKey).toBe(replacementKey)
+})
+
+it("email-change cleanup removes only its revoked credential and preserves a newer login", async () => {
+  await clearSession()
+  await addSession(mkSession({ username: "alice", jwt: "old-alice" }))
+  await addSession(mkSession({ username: "bob", jwt: "bob-token" }))
+  await activateSession("alice")
+  await removeSessionByJwt("old-alice")
+  expect((await loadActiveSession())?.username).toBe("bob")
+  expect((await listStoredSessions()).map(x => x.session.jwt)).toEqual(["bob-token"])
+  await addSession(mkSession({ username: "alice", jwt: "new-alice" }))
+  await removeSessionByJwt("old-alice")
+  expect((await listStoredSessions()).map(x => x.session.jwt).sort()).toEqual(["bob-token", "new-alice"])
+  await clearSession()
 })

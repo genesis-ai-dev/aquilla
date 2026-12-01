@@ -1,5 +1,6 @@
+import { renderWithBrand as render } from "@/test-utils/render-with-brand"
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, waitFor, fireEvent } from "@testing-library/react"
+import { screen, waitFor, fireEvent } from "@testing-library/react"
 import { MemoryRouter, Routes, Route } from "react-router-dom"
 import { ResetPassword } from "./ResetPassword"
 
@@ -89,12 +90,20 @@ describe("ResetPassword — token verification", () => {
 })
 
 describe("ResetPassword — success path", () => {
-  it("calls resetPassword + login on submit and navigates to /", async () => {
+  it.each([
+    [undefined, "/"],
+    ["/join-org/invite-token", "/join-org/invite-token"],
+    ["https://example.com/join-org/invite-token", "/"],
+    ["//example.com/join-org/invite-token", "/"],
+    ["/join-org/../settings", "/"],
+    ["/join-org/invite-token?next=https://example.com", "/"],
+    ["/preferences/login-methods", "/preferences/login-methods"],
+  ])("resets and signs in before navigating safely from %s to %s", async (returnTo, destination) => {
     mockVerifyResetToken.mockResolvedValue(undefined)
     mockResetPassword.mockResolvedValue(undefined)
     mockLogin.mockResolvedValue({ username: "alice", jwt: "jwt123" })
 
-    renderReset()
+    renderReset(`?token=tok123&username=alice${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`)
 
     await waitFor(() => {
       expect(screen.getByLabelText("New password")).toBeInTheDocument()
@@ -109,7 +118,7 @@ describe("ResetPassword — success path", () => {
       expect(mockResetPassword).toHaveBeenCalledWith("tok123", "alice", "NewSecret99!")
     })
     expect(mockLogin).toHaveBeenCalledWith("alice", "NewSecret99!")
-    expect(navigate).toHaveBeenCalledWith("/", { replace: true })
+    expect(navigate).toHaveBeenCalledWith(destination, { replace: true })
   })
 
   it("shows error message when resetPassword fails", async () => {
@@ -155,12 +164,12 @@ describe("ResetPassword — success path", () => {
 })
 
 describe("ResetPassword — recovery (TokenExpiredView) form", () => {
-  it("sends reset request with entered email", async () => {
+  it.each([undefined, "/join-org/invite-token", "/preferences/login-methods"])("preserves %s when reissuing an expired reset link", async (returnTo) => {
     const { FrontierAuthError } = await import("@/lib/frontier/auth")
     mockVerifyResetToken.mockRejectedValue(new FrontierAuthError("Invalid token", 400))
     mockRequestPasswordReset.mockResolvedValue(undefined)
 
-    renderReset()
+    renderReset(`?token=tok123&username=alice${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`)
 
     await waitFor(() => {
       expect(screen.getByLabelText("Email")).toBeInTheDocument()
@@ -172,8 +181,42 @@ describe("ResetPassword — recovery (TokenExpiredView) form", () => {
     fireEvent.submit(document.getElementById("token-expired-form")!)
 
     await waitFor(() => {
-      expect(mockRequestPasswordReset).toHaveBeenCalledWith("alice@example.com")
+      expect(mockRequestPasswordReset).toHaveBeenCalledWith("alice@example.com", returnTo)
     })
     expect(screen.getByText(/new reset link has been sent/i)).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /back to app/i })).toHaveAttribute("href", returnTo ?? "/")
   })
+})
+
+// Recovery imports the shared signup validators, not the optional Google flow.
+vi.mock("@/lib/frontier/google-login", () => ({
+  googleRequest: async () => ({ enabled: false }),
+  startGoogleLogin: vi.fn(),
+}))
+
+it("retries an unavailable verification without claiming the link expired", async () => {
+  mockVerifyResetToken.mockRejectedValueOnce(new Error("network unavailable")).mockResolvedValueOnce(undefined)
+  renderReset()
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check your connection")
+  fireEvent.click(screen.getByRole("button",{name:"Retry"}))
+  await waitFor(()=>expect(mockVerifyResetToken).toHaveBeenCalledTimes(2))
+  expect(await screen.findByLabelText(/New password/i)).toBeVisible()
+})
+
+it("requests an authenticator or recovery code only when the reset requires it",async()=>{
+ const {FrontierAuthError}=await import("@/lib/frontier/auth")
+ mockVerifyResetToken.mockResolvedValue(undefined)
+ mockResetPassword.mockRejectedValueOnce(new FrontierAuthError("Verification required",403)).mockResolvedValueOnce(undefined)
+ mockLogin.mockResolvedValue({username:"alice",jwt:"jwt123"})
+ renderReset()
+ await screen.findByLabelText("New password")
+ fireEvent.change(document.getElementById("rp-new-password")!,{target:{value:"ValidPass123!"}})
+ fireEvent.submit(document.getElementById("reset-password-form")!)
+ await screen.findByLabelText("Authenticator code")
+ expect(mockLogin).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole("button",{name:"Use a recovery code"}))
+ fireEvent.change(screen.getByLabelText("Recovery code"),{target:{value:"saved-recovery-code"}})
+ fireEvent.submit(document.getElementById("reset-password-form")!)
+ await waitFor(()=>expect(mockResetPassword).toHaveBeenLastCalledWith("tok123","alice","ValidPass123!","saved-recovery-code",true))
+ await waitFor(()=>expect(mockLogin).toHaveBeenCalled())
 })

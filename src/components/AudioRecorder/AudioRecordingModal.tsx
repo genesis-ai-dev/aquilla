@@ -1,21 +1,29 @@
 // Full-screen recording dialog. States: idle → counting → recording →
 // preview → uploading → saved. Next/Prev cell navigation lives in the footer
-// and in arrow-key shortcuts. Space toggles start/stop; Esc smartly
-// cancels/closes based on current phase.
+// and in arrow-key shortcuts. Space toggles start/stop, and in the preview
+// plays the take back; Enter saves it; Esc smartly cancels/closes based on
+// current phase.
 //
 // This deliberately owns its own recorder + upload — the per-cell inline
 // "capture-and-save" hook is not reused here because the modal adds a
 // preview/retake step between stop and upload.
 
-import { type ChangeEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { AlertCircle, Check, ChevronLeft, ChevronRight, ChevronsRight, ChevronUp, Lock, Maximize2, Mic, Minimize2, RefreshCw, Settings2, Sparkles, Square, Timer, TimerOff, Upload, Volume2, VolumeX, X } from "lucide-react"
+import { waitingTake } from "@/lib/audio/waiting-take"
+import { type ChangeEvent, cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Check, ChevronLeft, ChevronRight, ChevronsRight, ChevronUp, Lock, Maximize2, Mic, Minimize2, PanelBottom, Pencil, RefreshCw, RotateCcw, Settings2, Square, Timer, TimerOff, Upload, Volume2, VolumeX, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
+import { InfoNote, NoteOnClick } from "@/components/ui/info-note"
+import { Switch } from "@/components/ui/switch"
+import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
-import { MIN_USEFUL_REGION_SEC, targetOffsetMsFor } from "@/lib/timeline/lane-timing"
+import { MIN_USEFUL_REGION_SEC, targetChipGeom, type ChipAtt } from "@/lib/timeline/lane-timing"
+import { formatTakeSeconds, takePlayedMs } from "@/lib/audio/take-length"
+import { setRecordingTakesDrawerOpen, useRecordingTakesDrawerOpen } from "@/lib/store/recording-takes-drawer-pref"
+import { takeTrackVars } from "@/lib/timeline/take-colors"
 import {
   isDefaultTrackSlot,
   RECORDING_SLOT,
@@ -23,10 +31,14 @@ import {
   trackIdForSlot,
 } from "@/lib/timeline/track-slots"
 import type { TimelineTrack } from "@/lib/timeline/tracks"
-import { DEFAULT_TARGET_TRACK_ID, slotForTrack } from "@/lib/timeline/track-slots"
+import { DEFAULT_TARGET_TRACK_ID } from "@/lib/timeline/track-slots"
 import { slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import { groupSelection, groupTakesByTrack, listedTakeCount as countListedTakes, piecesOf, splitTakeName } from "@/lib/audio/take-groups"
 import type { FrontierSession } from "@/lib/frontier/types"
-import { takeTrims } from "@/lib/audio/take-margins"
+import { composeTakeWindow, defaultTakeWindow } from "@/lib/audio/take-margins"
+import { keptLengthSec } from "@/lib/audio/trim-edit"
+import { isGeneratedTake } from "@/lib/audio/track-audio"
+import { usePreviewTake } from "./usePreviewTake"
 import { cameraLabel } from "@/lib/timeline/cue-character"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import { isLinkableVideoUrl } from "@/components/timeline/LinkVideoUrlDialog"
@@ -35,12 +47,16 @@ import type { ProjectRecord } from "@/lib/parsers/types"
 import { useAudioRecorder } from "@/hooks/useAudioRecorder"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
+import { useMediaPictureUrl } from "@/hooks/useMediaPictureUrl"
 import { useOnline } from "@/hooks/useOnline"
-import { pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
+import { getActiveAudio, pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
+import { useCellAudio } from "@/hooks/useCellAudio"
+import { keptWindowSec, piecesWindowSec, type KeptWindow } from "@/lib/audio/kept-window"
+import { takeBadgeState } from "@/components/cell/audio-validation-state"
+import { readValidationCountAudio } from "@/lib/progress/read-validation-count"
+import { TakeWaveform } from "@/components/audio/TakeWaveform"
+import type { CodexCell, CodexCellAttachment } from "@/lib/codex-editor/types"
 import { probeDurationMsSafe } from "@/lib/import"
-import { generateCellVoice } from "@/lib/audio/voice-generate-helpers"
-import { ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
-import { categorizeAiError } from "@/lib/audio/ai-error"
 import { COUNTDOWN_FROM, useCountdown } from "./useCountdown"
 import { AudioWaveform } from "./AudioWaveform"
 import { DurationBar } from "./DurationBar"
@@ -51,14 +67,25 @@ import {
 } from "@/lib/store/recording-video-collapsed-pref"
 import { TakesStrip, nextTakeLabel } from "./TakesStrip"
 import { useRecordingAutoAdvance, setRecordingAutoAdvance } from "@/lib/store/recording-auto-advance-pref"
-import { useRecordingCountdown, setRecordingCountdown } from "@/lib/store/recording-countdown-pref"
+import {
+  COUNTDOWN_SPEEDS,
+  countdownStepMs,
+  setRecordingCountdownBeep,
+  setRecordingCountdownSpeed,
+  useRecordingCountdownBeep,
+  useRecordingCountdownSpeed,
+  type CountdownSpeed,
+} from "@/lib/store/recording-countdown-pref"
+import { SegmentTabs } from "@/components/ui/tabs"
 import { setRecordingFormatPref, useRecordingFormatPref } from "@/lib/store/recording-format-pref"
 import { useFileAudioAttachments } from "@/hooks/useFileAudioAttachments"
 import { ACCEPT, OFFLINE_MESSAGE, attachAudioFileToCell, validateAudioFile } from "@/lib/audio/attach-file"
+import { bornTakePlace, recordedTakePlaceMs } from "@/lib/audio/new-take-place"
+import { playingInSlot, recordTakeAdded } from "@/lib/history/take-steps"
 import { recordingLimitsFor } from "@/lib/audio/recording-limits"
 import { MAX_AUDIO_UPLOAD_BYTES, audioIdSeededWith, buildAudioId, uploadCellAudio, deleteCellAudio, fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
-import { emitCellAudioAttach, emitCellAudioSelect, emitCellAudioValidate, emitCellLaneRetime } from "@/lib/sync/events-emit"
+import { emitCellAudioAttach, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioValidate } from "@/lib/sync/events-emit"
 import { audioValidationScope } from "@/lib/audio/audio-validation-permissions"
 import { shouldAutoValidateFreshRecording } from "@/lib/review/auto-validation"
 import { notifyAudioAttachmentsChanged, injectOptimisticAudioAttachment } from "@/lib/audio/audio-attachments-bus"
@@ -66,7 +93,9 @@ import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { markProjectHasAudioDataSoon } from "@/lib/audio/project-audio-state"
 import { setTranscribeStatus } from "@/lib/audio/transcribe-status"
 import { transcribeCell } from "@/lib/audio/transcribe"
+import { laneLanguageForTag } from "@/lib/lanes/lane-language"
 import { probeMicPermission } from "./probeMicPermission"
+import { isHiddenCell } from "@/lib/cells/hidden"
 
 interface Props {
   open: boolean
@@ -81,6 +110,16 @@ interface Props {
    * and the take is attached, injected, transcribed and listed under that.
    */
   targetSlot?: string
+  /**
+   * AQU-1462: the lane the member is recording in. A non-empty tag is stamped
+   * on the take's events so an archived lane can refuse them. Omitted for the
+   * former default lane — an audio event with no tag is a SHARED write (source
+   * audio, an import), which the archive check deliberately does not freeze.
+   * So since AQU-1600 made that lane archivable, a take recorded into it is
+   * not frozen; closing that needs the event to carry a lane id (AQU-1591 /
+   * AQU-1615), not a tag.
+   */
+  laneTag?: string
   /** The file's tracks, so the takes list can be grouped under a heading per
    *  track. Absent = one ungrouped list, exactly as it has always been. */
   timelineTracks?: readonly TimelineTrack[]
@@ -121,26 +160,6 @@ interface Props {
     reference?: string | null
     castName?: string | null
     cameraState?: CameraState | null
-    /**
-     * AQU-646 stage 3f: how many subtitles are behind this line. ZERO is not
-     * the same as "no text" — an unlinked cue has nothing to say and needs
-     * pairing, while a linked one just needs translating, and the TTS button
-     * used to report both with the same string.
-     */
-    linkedCount?: number
-    /** Whose cast assignment picks the voice — the first linked subtitle, since
-     *  assignments are keyed by cell id and a cue has none of its own. */
-    voiceCellId?: string | null
-    /**
-     * AQU-646 stage 3g: how many heard lines share the busiest subtitle this
-     * cue performs. 1 for ~92% of lines.
-     *
-     * Above 1 the generated voice will speak the WHOLE subtitle onto this one
-     * cue — more than this line covers — and the others stay silent. The user
-     * is told before pressing, not after: once the clip exists the warning is
-     * late.
-     */
-    sharedWith?: number
   } | null
   /**
    * AQU-646 stage 4: the file whose linked picture this recording is against.
@@ -156,6 +175,20 @@ interface Props {
    * audio cues.
    */
   filmFileId?: string | null
+  /**
+   * Media redesign slice 2: the line's language delivers audio and no text.
+   * The performer reads the SOURCE (gap 8) — the cue's own words on a dubbing
+   * file — so the recorder never says "not translated".
+   */
+  deliversAudioOnly?: boolean
+  /**
+   * The pencil beside "Read aloud": leave the recorder for the line's TARGET
+   * text, caret in it, so a typo spotted mid-session is one click from fixed.
+   * Called with the active cell's id — on a cue, the workspace resolves the
+   * subtitle row it performs. Absent ⇒ no pencil (a read-only member, a
+   * frozen lane).
+   */
+  onEditText?: (cellId: string) => void
   onClose: () => void
 }
 
@@ -164,14 +197,24 @@ interface Props {
 // same line — so a take that lands returns the panel to `idle` with every entry
 // point live, and the confirmation rides alongside as a note (`savedNote`)
 // instead of becoming a mode. The state it replaced disabled Record, hid
-// Generate and Upload, ignored Space, and had no transition out of itself: with
+// Upload, ignored Space, and had no transition out of itself: with
 // auto-advance switched off it was a genuine dead end, escapable only by
 // navigating to another line or closing the dialog.
+/** A stable identity per recorded blob, so the preview's trim state (and a
+ *  drag in progress) can never carry over from one take to the next. */
+const previewTakeIds = new WeakMap<Blob, string>()
+let previewTakeSeq = 0
+function previewTakeId(blob: Blob): string {
+  let id = previewTakeIds.get(blob)
+  if (!id) { id = `preview-take-${++previewTakeSeq}`; previewTakeIds.set(blob, id) }
+  return id
+}
+
 type Phase = "idle" | "counting" | "recording" | "preview" | "uploading" | "error"
 
 /** A way out of the recorder that a take sitting unsaved has to be asked about
  *  first — closing it, or stepping to another line. */
-type PendingExit = { kind: "close" } | { kind: "goto"; index: number }
+type PendingExit = { kind: "close" } | { kind: "goto"; index: number } | { kind: "edit"; cellId: string }
 
 // The read-aloud block's geometry, in one place and independent of whether the
 // film is showing. The line the operator performs from should look the same
@@ -185,6 +228,105 @@ const READ_ALOUD_LINES = 5
  *  the line stops being something you can perform from, so more shrinking would
  *  be trading readability for a scrollbar we would rather just have. */
 const READ_ALOUD_MIN_PX = Math.round(READ_ALOUD_BASE_PX * 0.5)
+/** Without the film, the takes drawer keeps at least this much: its list's
+ *  padding and one whole take row (Sam, 2026-09-28). A long line gives up
+ *  type size for it rather than the drawer vanishing — on a five-line verse
+ *  the ready screen's take strip had squeezed the drawer to nothing. */
+const TAKES_DRAWER_FLOOR_PX = 56
+/** The countdown's name and its (i) (AQU-2260): what the four speeds do opens
+ *  under it on click, and starts shut each time the settings open. */
+function CountdownTitle({ on }: { on: boolean }) {
+  const t = useT()
+  const [open, toggle] = useInfoOpen()
+  const title = t("audio.recordingModal.countdownTitle")
+  return (
+    <>
+      <span className="flex items-center gap-2.5">
+        {on
+          ? <Timer className="h-4 w-4 shrink-0 text-muted-foreground" />
+          : <TimerOff className="h-4 w-4 shrink-0 text-muted-foreground" />}
+        <span className="min-w-0 flex-1 text-xs font-medium">{title}</span>
+        <InfoToggle
+          open={open}
+          onToggle={toggle}
+          label={t("common.aboutAria", { name: title })}
+          controls="rec-countdown-info"
+          testId="rec-countdown-info-toggle"
+        />
+      </span>
+      <InfoReveal open={open} id="rec-countdown-info" className="text-[11px] leading-snug text-muted-foreground">
+        {t("audio.recordingModal.countdownInfo")}
+      </InfoReveal>
+    </>
+  )
+}
+
+/**
+ * One recorder setting: its icon, its name, an (i), and a real switch — the
+ * whole row toggles it (Sam, 2026-09-28). AQU-2260 (Sam, Oct 29): what the row
+ * does opens under it from the (i), on click; it used to be a hover tip, and
+ * hovers open nothing now.
+ */
+function SettingSwitch({
+  testId, icon, title, info, checked, disabled = false, onCheckedChange,
+}: {
+  testId: string
+  icon: React.ReactElement<{ className?: string }>
+  title: string
+  info: string
+  checked: boolean
+  disabled?: boolean
+  onCheckedChange: (next: boolean) => void
+}) {
+  const t = useT()
+  const [open, toggle] = useInfoOpen()
+  const infoId = `${testId}-info`
+  return (
+    <div className="w-full">
+      {/* Not a <label>: the switch keeps a hidden checkbox, and a label passes
+          a click on the switch to it as well — two toggles, no change. The
+          row toggles itself for a click anywhere but the switch or the (i)
+          (the (i) stops its own click). */}
+      <div
+        onClick={(e) => {
+          if (disabled || (e.target as HTMLElement).closest("[role=switch]")) return
+          onCheckedChange(!checked)
+        }}
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted",
+          disabled && "cursor-default hover:bg-transparent",
+        )}
+      >
+        {cloneElement(icon, { className: cn("h-4 w-4 shrink-0 text-muted-foreground", disabled && "opacity-50") })}
+        <span className={cn("min-w-0 flex-1 text-xs font-medium", disabled && "opacity-50")}>{title}</span>
+        <InfoToggle
+          open={open}
+          onToggle={toggle}
+          label={t("common.aboutAria", { name: title })}
+          controls={infoId}
+          testId={`${testId}-info-toggle`}
+        />
+        <Switch
+          data-testid={testId}
+          size="sm"
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={(next) => onCheckedChange(next)}
+          aria-label={title}
+          aria-describedby={infoId}
+        />
+      </div>
+      <InfoReveal open={open} id={infoId} className="px-2 text-[11px] leading-snug text-muted-foreground">
+        <span className="block pb-1.5">{info}</span>
+      </InfoReveal>
+    </div>
+  )
+}
+
+/** The drawer's floor never shrinks the line below this: in a window too short
+ *  for both, the drawer gives way instead. A line to be read aloud comes
+ *  first. (The fit's own floor, above, is for lines too long for any size.) */
+const READ_ALOUD_READABLE_PX = 18
 
 /**
  * The takes list, grouped by track. (AQU-646 stage 3, Sam's choice)
@@ -206,6 +348,8 @@ function GroupedTakes({
   username,
   session,
   onLastTakeRemoved,
+  laneTag,
+  trackFileId,
 }: {
   groups: Array<{ trackId: string; name: string; takes: AudioAttachmentOut[] }>
   project: ProjectRecord
@@ -215,6 +359,10 @@ function GroupedTakes({
   username: string
   session: FrontierSession | null
   onLastTakeRemoved?: (cellId: string) => void
+  /** AQU-1462: lane the member is working in. Omitted for the default lane. */
+  laneTag?: string
+  /** The timeline's file, for the takes' track colours. */
+  trackFileId?: string
 }) {
   const showHeadings = groups.length > 1
   return (
@@ -224,11 +372,7 @@ function GroupedTakes({
         // recording pointer (falling through to the generated one, exactly as
         // it always has); for an added track it is that track's single slot.
         const isDefault = group.trackId === DEFAULT_TARGET_TRACK_ID
-        const selected = isDefault
-          ? (entry?.selectedAudioId ?? null)
-          : (slotSelections(entry ?? { selectedAudioId: null, selectedGeneratedVoiceAudioId: null })[
-              slotForTrack(group.trackId)
-            ] ?? null)
+        const selected = groupSelection(entry, group.trackId)
         return (
           <div key={group.trackId}>
             {showHeadings && (
@@ -244,6 +388,7 @@ function GroupedTakes({
               projectId={project.id}
               project={project}
               fileId={cell.fileId}
+              trackFileId={trackFileId}
               cellId={cell.id}
               takes={group.takes}
               onLastTakeRemoved={onLastTakeRemoved}
@@ -254,6 +399,7 @@ function GroupedTakes({
               sourceClip={isDefault ? sourceClip : null}
               author={username}
               session={session}
+              targetLang={laneTag}
             />
           </div>
         )
@@ -262,12 +408,21 @@ function GroupedTakes({
   )
 }
 
+export type AudioRecordingModalProps = Props
 
 export function AudioRecordingModal({
-  open, project, cells, activeCellId, targetSlot = RECORDING_SLOT, timelineTracks, username,
-  onActiveCellChange, onTakeSaved, onLastTakeRemoved, readAloudFor, filmFileId, onClose,
+  open, project, cells: allCells, activeCellId, targetSlot = RECORDING_SLOT, laneTag, timelineTracks, username,
+  onActiveCellChange, onTakeSaved, onLastTakeRemoved, readAloudFor, filmFileId, onEditText, onClose,
+  deliversAudioOnly = false,
 }: Props) {
   const t = useT()
+  // Sam's decision (hidden lines on the timeline): Next, Previous, the
+  // line count and the step on after a take all walk past a hidden line. The
+  // line the recorder is open on stays, hidden or not, so it can still show.
+  const cells = useMemo(
+    () => allCells.filter((c) => !isHiddenCell(c) || c.id === activeCellId),
+    [allCells, activeCellId],
+  )
   // ONE mic stream and ONE capture graph for as long as this dialog is open
   // (round 4 of the take-head hunt). Opening and closing them around takes is
   // what made the OS reconfigure the input device — measured as the first
@@ -281,15 +436,22 @@ export function AudioRecordingModal({
   // can't be saved without a connection), instead of failing mid-flow with a
   // raw fetch error. One copy of the message, used by every gate.
   const offlineMessage = t("audio.recordingModal.offlineMessage")
-  const [beepEnabled, setBeepEnabled] = useState(true)
+  // AQU-2264: remembered, and follows the person. It was held by this modal
+  // alone, so it came back on with every reload and in every other project.
+  const beepEnabled = useRecordingCountdownBeep()
+  const setBeepEnabled = setRecordingCountdownBeep
   // AQU-1209: the count itself is optional. OFF means idle → recording with no
   // counting phase at all — no numbers, no GO, no tones, no film lead-in — for
   // the operator grinding through short lines who has stopped needing the cue.
   // Persisted per device; ON is the default, so nothing changes uninvited.
-  const countdownEnabled = useRecordingCountdown()
+  // AQU-1210: one four-way choice — Off, or a count of 0.5s / 1s / 1.5s.
+  const countdownSpeed = useRecordingCountdownSpeed()
+  const countdownStep = countdownStepMs(countdownSpeed)
+  const countdownEnabled = countdownStep != null
   // SUB-50: saving jumps to the next cell — great on a pass down the file,
   // wrong when working one line over and over. Persisted per device.
   const autoAdvance = useRecordingAutoAdvance()
+  // AQU-1210: playing a take back plays the film along with it (a setting).
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // SUB-52 + the button-focus rule below need each other: Space on a focused
   // button activates THAT button, so the dialog must not OPEN with a button
@@ -298,8 +460,11 @@ export function AudioRecordingModal({
   const dialogSurfaceRef = useRef<HTMLDivElement | null>(null)
   const [phase, setPhase] = useState<Phase>("idle")
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const previewAudioRef = useRef<HTMLAudioElement | null>(null)
+  // AQU-1210: the operator's trim of the take in preview, keyed by the take's
+  // blob so a Retake or a new line can never inherit it. Seconds on the take's
+  // own clock; null on a side = the clip's edge. Absent = never touched, and
+  // Save then sends exactly what it always has.
+  const [previewTrim, setPreviewTrim] = useState<{ blob: Blob; start: number | null; end: number | null } | null>(null)
   const consumedBlobRef = useRef<Blob | null>(null)
   // The acknowledgement that replaced the "saved" screen: the take's own name,
   // shown under the duration bar for a couple of seconds and then gone. The
@@ -357,10 +522,14 @@ export function AudioRecordingModal({
   // Stage 4: the picture belongs to the file being TRANSLATED, which is no
   // longer the file the take is written to — see `filmFileId`.
   const filmOwnerId = filmFileId ?? activeCell?.fileId
-  const filmUrl = useMemo(() => {
+  const storedFilmUrl = useMemo(() => {
     const raw = project.files?.find((f) => f.id === filmOwnerId)?.coreMediaUrl
-    return raw && isLinkableVideoUrl(raw) ? raw : null
+    return raw && (isLinkableVideoUrl(raw) || parseFrontierAudioUrl(raw)) ? raw : null
   }, [project.files, filmOwnerId])
+  const filmUrl = useMediaPictureUrl({
+    src: storedFilmUrl ?? "", projectId: project.id,
+    fileId: filmOwnerId ?? "", session, retryKey: 0,
+  }) || null
 
   // Two layouts, one control (Sam's design exploration, 2026-08-13). Expanded
   // is a 16:9 room with the picture down the left; collapsed is a tall portrait
@@ -369,11 +538,14 @@ export function AudioRecordingModal({
   // collapse, so a control for it would be a lie.
   const videoCollapsed = useRecordingVideoCollapsed()
   const showFilm = filmUrl != null && !videoCollapsed
-  // Expanded, the takes list is a disclosure over the column rather than a
-  // permanent shelf: the 16:9 column is short, and the instruments are what you
-  // are looking at while recording. Collapsed, the drawer is always open
-  // because the portrait column has the room and nothing else wants it.
+  // THE TAKES DRAWER works the same in both layouts (Sam, 2026-09-28), and
+  // where it rests is a setting: OPEN, the takes that fit show under the
+  // recorder; CLOSED, only the "Takes" bar shows. Either way its chevron raises
+  // the whole list over the line and the instruments — `takesOpen` — as far as
+  // the takes need and no further than the header.
+  const takesDrawerOpen = useRecordingTakesDrawerOpen()
   const [takesOpen, setTakesOpen] = useState(false)
+  const takesSheet = takesOpen
 
   // THE READ-ALOUD BLOCK NEVER SCROLLS AND NEVER CLIPS (Sam, 2026-08-13). It
   // owns the height of five line boxes; a line too long for that gets a smaller
@@ -400,36 +572,26 @@ export function AudioRecordingModal({
   // scales together — shrinking the type while leaving 33px leading would open
   // gaps that waste the very space we are trying to buy.
   const readAloudRatio = READ_ALOUD_LINE_RATIO
-  const readAloudBudget = READ_ALOUD_LINES * READ_ALOUD_LINE_PX
+  // Five line boxes — or, without the film, whatever the column has left once
+  // the takes drawer has its floor (measured below, on the ready screen).
+  const [fitBudget, setFitBudget] = useState<number | null>(null)
+  const readAloudBudget = !takesDrawerOpen || fitBudget == null
+    ? READ_ALOUD_LINES * READ_ALOUD_LINE_PX
+    : Math.min(READ_ALOUD_LINES * READ_ALOUD_LINE_PX, fitBudget)
   const [readAloudPx, setReadAloudPx] = useState(readAloudBase)
   // Stage 4: the line to perform may live on a DIFFERENT cell from the one
   // being recorded — see `readAloudFor`. Falls back to the cell's own
   // translation, which is what every arrangement without audio cues does.
   const readAloud = activeCell && readAloudFor ? readAloudFor(activeCell.id) : null
-  const readAloudText = readAloud?.text ?? activeCell?.translated ?? ""
-  const readAloudReference = readAloud?.reference ?? null
+  // Media redesign slice 2 (gap 8): an Audio language has no translation to
+  // read, so the performer reads the source where the translation shows today
+  // — the heard line's own words on a dubbing file.
+  const readAloudText = deliversAudioOnly
+    ? (readAloud?.reference?.trim() || readAloud?.text?.trim() || activeCell?.original || "")
+    : readAloud?.text ?? activeCell?.translated ?? ""
+  const readAloudReference = deliversAudioOnly ? null : readAloud?.reference ?? null
   const readAloudCast = readAloud?.castName ?? null
   const readAloudCamera = cameraLabel(readAloud?.cameraState ?? undefined)
-  /**
-   * AQU-646 stage 3f: TTS SPEAKS WHAT THE PERFORMER READS.
-   *
-   * It used to read `activeCell.translated` — the cue's own translation, which
-   * on a file with an audio-cue sibling is empty forever, because the words
-   * live on the subtitle cells the cue is linked to. So the button sat disabled
-   * over lines that were translated, saying "translate this line first"
-   * (Sam, 2026-08-25). Read-aloud had resolved this correctly all along, ten
-   * lines above; TTS simply never asked it.
-   *
-   * `readAloudText` already falls back to the cell's own translation when there
-   * is no cue arrangement, so every other file type is untouched.
-   */
-  const ttsText = readAloudText.trim()
-  /** A cue with no subtitle behind it — about ten an episode. There is nothing
-   *  to say, and it is a different problem from "not translated yet". */
-  const ttsUnlinked = readAloud?.linkedCount === 0
-  /** …and a subtitle performed by several heard lines: whatever is generated
-   *  here says the whole line, and the other heard lines get nothing from it. */
-  const ttsSharedWith = readAloud?.sharedWith ?? 1
   // Re-fit when the column's WIDTH changes (window resize) — a narrower box
   // rewraps and can need a smaller size. Width only: the box's height is what
   // the fit itself moves, and observing that would chase its own tail.
@@ -440,6 +602,9 @@ export function AudioRecordingModal({
     if (!box || typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 0
+      // Hidden under the takes sheet the column measures 0 — not a width to
+      // fit the line to.
+      if (w <= 0) return
       setReadAloudWidth((prev) => (Math.abs(prev - w) > 0.5 ? w : prev))
     })
     ro.observe(box)
@@ -483,7 +648,16 @@ export function AudioRecordingModal({
 
   // Recording-slot takes for the active cell — drives the takes strip. The bus
   // refetch (poked on save below) keeps this fresh as new takes land.
-  const { byCellId } = useFileAudioAttachments(open ? project.id : null, open ? (activeCell?.fileId ?? null) : null)
+  // AQU-1591: in THIS lane. `laneTag` is omitted for the default lane, and the
+  // read's own "omitted" means every lane — so it is spelled `?? ""`, the
+  // default lane's tag, rather than passed through. Without that, the takes
+  // strip on the default lane listed every language's takes and "Take N"
+  // numbered them as one series.
+  const { byCellId } = useFileAudioAttachments(
+    open ? project.id : null,
+    open ? (activeCell?.fileId ?? null) : null,
+    laneTag ?? "",
+  )
   const audioEntry = activeCell ? byCellId.get(activeCell.id) : undefined
   /**
    * The takes on THIS track. (AQU-646 stage 3)
@@ -519,29 +693,10 @@ export function AudioRecordingModal({
    * A single group renders exactly as the ungrouped list always did — the
    * heading only appears once there is more than one thing to tell apart.
    */
-  const takeGroups = useMemo(() => {
-    const all = Object.values(audioEntry?.attachments ?? {})
-      // The imported SOURCE clip rides the recording slot but is not a take.
-      .filter((a) => !audioIdSeededWith(a.audioId, activeCell?.fileId ?? ""))
-    const byTrack = new Map<string, AudioAttachmentOut[]>()
-    for (const att of all) {
-      const trackId = trackIdForSlot(att.slot)
-      const list = byTrack.get(trackId)
-      if (list) list.push(att)
-      else byTrack.set(trackId, [att])
-    }
-    // In the file's own track order, so the headings read down the tab the way
-    // the lanes read down the timeline. Tracks this build cannot name (a
-    // collaborator's newer one) still list their takes rather than hiding them.
-    const ordered = (timelineTracks ?? []).filter((tr) => byTrack.has(tr.id))
-    const named = new Set(ordered.map((tr) => tr.id))
-    return [
-      ...ordered.map((tr) => ({ trackId: tr.id, name: tr.name, takes: byTrack.get(tr.id)! })),
-      ...[...byTrack.entries()]
-        .filter(([id]) => !named.has(id))
-        .map(([id, takes]) => ({ trackId: id, name: "", takes })),
-    ].map((g) => ({ ...g, takes: g.takes.sort((a, b) => a.audioId.localeCompare(b.audioId)) }))
-  }, [audioEntry, activeCell?.fileId, timelineTracks])
+  const takeGroups = useMemo(
+    () => groupTakesByTrack(audioEntry?.attachments, activeCell?.fileId ?? "", timelineTracks),
+    [audioEntry, activeCell?.fileId, timelineTracks],
+  )
 
   /**
    * How many takes the strip will actually LIST — every track's, not this one's.
@@ -559,10 +714,7 @@ export function AudioRecordingModal({
    * heal, which slot a new take is written to — because those are all
    * per-track. Only "is there anything to show" is about the whole list.
    */
-  const listedTakeCount = useMemo(
-    () => takeGroups.reduce((n, g) => n + g.takes.length, 0),
-    [takeGroups],
-  )
+  const listedTakeCount = useMemo(() => countListedTakes(takeGroups), [takeGroups])
 
   // The source clip itself — the recording slot's "no take" state. Activating
   // a TTS take hands the slot back to it so the generated audio can sound.
@@ -572,12 +724,181 @@ export function AudioRecordingModal({
     [audioEntry, activeCell?.fileId],
   )
 
+  /**
+   * THE SELECTED TAKE, shown before you record over it. (AQU-1217)
+   *
+   * Which one, until Sam's brainstorm on multi-track lines settles it: the take
+   * selected on the track this recorder is recording ONTO. On the default track
+   * that is the recorded (or uploaded) take in the recording slot, falling back
+   * to the generated voice — the ticket's rule, i.e. whichever sounds for the
+   * line today. The imported source clip is never a take.
+   */
+  const readyTakeId = useMemo(() => {
+    if (!audioEntry || !activeCell) return null
+    const take = (id: string | null | undefined): string | null =>
+      id && audioEntry.attachments[id] && !audioIdSeededWith(id, activeCell.fileId) ? id : null
+    if (isDefaultTrackSlot(targetSlot)) {
+      return take(audioEntry.selectedAudioId) ?? take(audioEntry.selectedGeneratedVoiceAudioId)
+    }
+    return take(slotSelections(audioEntry)[targetSlot])
+  }, [audioEntry, activeCell, targetSlot])
+  const readyAtt = readyTakeId ? audioEntry?.attachments[readyTakeId] : undefined
+  // AQU-1767 (Sam, 2026-10-15): a split take is shown WHOLE, as the Recording
+  // tab shows it — every piece lit, each cut a dashed line, its name and its
+  // full length — never as its selected piece with the rest faded out, which
+  // read as the other pieces being dropped.
+  const readySplit = useMemo(() => {
+    const pieces = piecesOf(recordingTakes, readyTakeId)
+    return pieces.length > 1 ? pieces : null
+  }, [recordingTakes, readyTakeId])
+  const readyPieces = useMemo(() => (readySplit ? piecesWindowSec(readySplit) : null), [readySplit])
+  const readyCell = useMemo(() => ({
+    metadata: { attachments: audioEntry?.attachments ?? {}, selectedAudioId: readyTakeId ?? undefined },
+  }) as unknown as CodexCell, [audioEntry?.attachments, readyTakeId])
+  const readyAudio = useCellAudio(project, readyCell, activeCell?.fileId ?? "")
+  const readyKept: KeptWindow | null = activeCell && readyTakeId
+    ? readyPieces
+      ? { start: readyPieces.start, end: readyPieces.end, kind: "trim" }
+      : keptWindowSec(
+        { id: activeCell.id, medium: activeCell.medium, selectedAudioId: audioEntry?.selectedAudioId ?? undefined, startTime: activeCell.startTime, endTime: activeCell.endTime },
+        readyTakeId,
+        readyAtt as unknown as Pick<CodexCellAttachment, "trimStartMs" | "trimEndMs">,
+      )
+    : null
+  // What the target bar is fed at rest: the part of the selected take that
+  // plays, so an over-long take reads as over before anyone records (trim-aware:
+  // a take trimmed on the timeline shows its trimmed length).
+  const readyKeptMs = takePlayedMs(readySplit ?? (readyAtt ? [readyAtt] : []))
+  const readyBadge = readyAtt
+    ? takeBadgeState(readyAtt, username, readValidationCountAudio(project))
+    : null
+
+  // ── The read-aloud block's room, without the film ──────────────────────
+  // Measured on the READY screen and held for the line through the count,
+  // the take and the preview: the type must never change size under the
+  // operator as they start to read. The room is the line-and-instruments
+  // column plus the drawer, less the drawer's floor, less everything in the
+  // column that is not the read-aloud block — so it is the same answer
+  // whatever size the block currently is.
+  // Held as state, not refs: the dialog's content mounts a commit after
+  // `open` turns true, so an effect keyed on `open` alone ran before either
+  // element existed and never measured at all.
+  const [upperEl, setUpperEl] = useState<HTMLDivElement | null>(null)
+  const [drawerEl, setDrawerEl] = useState<HTMLDivElement | null>(null)
+  // Re-measured whenever anything in the column or the drawer changes size,
+  // not on a list of causes: the take strip, its waveform and the takes
+  // themselves arrive a moment after the dialog opens, and a measurement taken
+  // before them left the line sized for a column that no longer existed.
+  useLayoutEffect(() => {
+    if (!open || !takesDrawerOpen || takesSheet) return
+    if (phase !== "idle" && phase !== "error") return
+    const upper = upperEl
+    const drawer = drawerEl
+    const box = readAloudBoxRef.current
+    const el = readAloudRef.current
+    if (!upper || !drawer || !box) return
+    const measure = () => {
+      const others = upper.scrollHeight - box.offsetHeight
+      const room = upper.clientHeight + drawer.clientHeight - TAKES_DRAWER_FLOOR_PX
+      // What the line needs at the readable size — measured, then the fit's
+      // own sizing put back exactly as it was.
+      let readable = 0
+      if (el) {
+        const { fontSize, lineHeight } = el.style
+        el.style.fontSize = `${READ_ALOUD_READABLE_PX}px`
+        el.style.lineHeight = `${Math.round(READ_ALOUD_READABLE_PX * READ_ALOUD_LINE_RATIO)}px`
+        readable = el.scrollHeight
+        el.style.fontSize = fontSize
+        el.style.lineHeight = lineHeight
+      }
+      const next = Math.max(readable, Math.floor(room - others))
+      setFitBudget((prev) => (prev != null && Math.abs(prev - next) < 1 ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(() => measure())
+    for (const child of Array.from(upper.children)) ro.observe(child)
+    ro.observe(upper)
+    ro.observe(drawer)
+    return () => ro.disconnect()
+  }, [open, showFilm, takesDrawerOpen, takesSheet, phase, activeCell?.id, readAloudText, upperEl, drawerEl])
+
+  // Whether every take already shows in the drawer. If so there is nothing to
+  // pull up, and the handle's chevron goes (Sam, 2026-09-28).
+  const [takesFit, setTakesFit] = useState(true)
+  useLayoutEffect(() => {
+    if (!open || !takesDrawerOpen || takesSheet || !drawerEl) return
+    const drawer = drawerEl
+    const check = () => setTakesFit(drawer.scrollHeight <= drawer.clientHeight + 1)
+    check()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(check)
+    ro.observe(drawer)
+    if (drawer.firstElementChild) ro.observe(drawer.firstElementChild)
+    return () => ro.disconnect()
+  }, [open, takesDrawerOpen, takesSheet, drawerEl, listedTakeCount])
+  // One sound at a time: playing the waveform silences a Takes-row audition
+  // (which in turn silences the waveform — see TakesStrip).
+  // Countdown, recording, preview and upload own the instrument area: the
+  // selected take stops sounding the moment one of them begins.
+  const readyPause = readyAudio.pause
+  useEffect(() => {
+    if (phase !== "idle" && phase !== "error") readyPause()
+  }, [phase, readyPause])
+  const readyController = {
+    ...readyAudio,
+    play: async () => {
+      const active = getActiveAudio()
+      if (active && active.isPlaying()) active.pause()
+      await readyAudio.play()
+    },
+  }
+
+  // ── AQU-1210: the take in preview, and its trim ──────────────────────────
+  // After Stop the take is drawn with two trim lines, opening where it would
+  // be born-trimmed anyway (the cue's start to just after Stop). Moving them
+  // changes what plays, what the target bar judges, and what Save keeps.
+  const stoppedTake = recorder.state.kind === "stopped" ? recorder.state : null
+  const previewBlob = stoppedTake?.blob ?? null
+  const preview = usePreviewTake(previewBlob)
+  const { isPlaying: previewPlaying, play: playPreview, pause: pausePreview } = preview
+  const previewDurationMs = stoppedTake ? Math.round(stoppedTake.durationSec * 1000) : 0
+  const previewDefaults = useMemo(
+    () => stoppedTake
+      ? defaultTakeWindow({
+          cue: { startTime: activeCell?.startTime },
+          preRollMs: stoppedTake.preRollMs,
+          tailGraceMs: stoppedTake.tailGraceMs,
+          durationMs: Math.round(stoppedTake.durationSec * 1000),
+        })
+      : null,
+    [stoppedTake, activeCell?.startTime],
+  )
+  const operatorTrim = previewTrim && previewTrim.blob === previewBlob ? previewTrim : null
+  const previewKept: KeptWindow = operatorTrim
+    ? { start: operatorTrim.start, end: operatorTrim.end, kind: "trim" }
+    : {
+        start: previewDefaults?.trimStartMs != null ? previewDefaults.trimStartMs / 1000 : null,
+        end: previewDefaults?.trimEndMs != null ? previewDefaults.trimEndMs / 1000 : null,
+        kind: "trim",
+      }
+  const previewLenSec = preview.duration > 0
+    ? keptLengthSec({ start: previewKept.start, end: previewKept.end }, preview.duration)
+    : previewDurationMs / 1000
+  const commitPreviewTrim = useCallback((start: number | null, end: number | null) => {
+    if (previewBlob) setPreviewTrim({ blob: previewBlob, start, end })
+  }, [previewBlob])
+
   // Round 8c: takes recorded before the webm-duration fix attached without a
   // durationMs (Chrome writes no duration header into MediaRecorder blobs), so
   // their chips still fall back to section width. Heal the SELECTED take once
-  // per modal visit: fetch its bytes, decode the real length, re-attach with
-  // it (re-attach re-selects, which is a no-op here — and COALESCE keeps the
-  // name, while passing the trims keeps them).
+  // per modal visit: fetch its bytes, decode the real length, and fill it in.
+  //
+  // AQU-2491 (review, Nov 9): with `cell.audio.measure`, which fills an
+  // unknown length and nothing else, never a re-attach. An attach chooses the
+  // take and brings it back if deleted, and on a slow network this lands late:
+  // after a new take was recorded, or this one deleted, the old one played
+  // again. Its name, trims, place and choice are left as they are.
   const healTriedRef = useRef<Set<string>>(new Set())
   useEffect(() => {
     if (!open || !session?.jwt || !activeCell) return
@@ -600,32 +921,27 @@ export function AudioRecordingModal({
           new Blob([bytes as BlobPart], { type: take.mimeType ?? "audio/webm" }),
         )
         if (durationMs == null) return
-        const healEventId = await emitCellAudioAttach({
+        const healEventId = await emitCellAudioMeasure({
           projectId: project.id, fileId: cell.fileId, cellId: cell.id,
-          // AQU-646: the take's own slot. Provably "recording" today (the find
-          // above filters on it), but this re-attach assigns slot outright, so
-          // it must not be the one place still naming it by hand once
-          // `recordingTakes` is scoped to a target track.
-          audioId: take.audioId, url: take.url, slot: take.slot,
-          mimeType: take.mimeType ?? undefined,
+          audioId: take.audioId,
           durationMs: Math.round(durationMs),
-          label: take.label ?? undefined,
-          trimStartMs: take.trimStartMs ?? undefined,
-          trimEndMs: take.trimEndMs ?? undefined,
+          ...(laneTag ? { targetLang: laneTag } : {}),
           author: username,
         })
+        // Painted at its length at once, without claiming the slot.
         injectOptimisticAudioAttachment(
           cell.fileId,
           cell.id,
           { ...take, durationMs: Math.round(durationMs) },
           healEventId,
+          { claimSelection: false },
         )
         notifyAudioAttachmentsChanged(cell.fileId)
       } catch {
         /* best-effort — the take simply keeps its fallback-width chip */
       }
     })()
-  }, [open, session, activeCell, audioEntry?.selectedAudioId, recordingTakes, project.id, username])
+  }, [open, session, activeCell, audioEntry?.selectedAudioId, recordingTakes, project.id, username, laneTag])
 
   // Whenever the user switches cells, reset the capture state so the new cell
   // opens fresh.
@@ -635,7 +951,6 @@ export function AudioRecordingModal({
     setLeadIn(null)
     setPhase("idle")
     setErrorMessage(null)
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); setPreviewUrl(null) }
     consumedBlobRef.current = null
     // The note names a take on the line you just left; carrying it over would
     // credit this line with a take it does not have.
@@ -656,13 +971,14 @@ export function AudioRecordingModal({
   // and again when a take lands in PREVIEW, where `leadIn` is null and
   // `running` is false, so the surface simply rewinds and stays paused.
   //
-  // Running the film under the preview player is a NON-GOAL, not an oversight:
-  // unmuted it talks over the take, and muted it drifts the moment the user
-  // scrubs the audio, because scrubbing an <audio> publishes nothing for a
-  // picture to follow. Mirroring one element's clock onto another is a real sync
-  // engine, and this codebase has deliberately centralised that behind the two
-  // video singletons the surface is forbidden to touch. Review-against-picture
-  // is a legitimate want and a separate piece of work.
+  // Playing the take back then plays the picture along with it (AQU-1210 —
+  // Sam asked for it, as a setting). That USED to be a non-goal, because a
+  // bare <audio controls> published nothing for a picture to follow and a
+  // scrub left the film behind. The preview is now the take's own player, so
+  // the surface is handed the take's position every frame (`follow`) and
+  // re-seeks on drift — no clock is mirrored through the video singletons,
+  // which the surface still may not touch. The film's sound keeps its own
+  // mute setting.
   useEffect(() => {
     if (phase === "counting" || phase === "preview") setArmNonce((n) => n + 1)
   }, [phase])
@@ -703,7 +1019,6 @@ export function AudioRecordingModal({
     recorder.releaseMic?.()
     countdown.cancel()
     setLeadIn(null)
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); setPreviewUrl(null) }
     consumedBlobRef.current = null
     setPhase("idle")
     setErrorMessage(null)
@@ -721,8 +1036,6 @@ export function AudioRecordingModal({
       const blob = recorder.state.blob
       if (consumedBlobRef.current === blob) return
       consumedBlobRef.current = blob
-      const url = URL.createObjectURL(blob)
-      setPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url })
       setPhase("preview")
     }
     if (recorder.state.kind === "error") {
@@ -745,6 +1058,9 @@ export function AudioRecordingModal({
 
   const startFlow = useCallback(() => {
     stayOnThisLine()
+    // The takes sheet covers the line and the instruments: a take never
+    // starts under it.
+    setTakesOpen(false)
     // Offline gates FIRST — when both fail it is the truer cause ("sign in"
     // is unactionable without a connection anyway).
     if (!online) {
@@ -780,7 +1096,7 @@ export function AudioRecordingModal({
       // start() falls through to its own un-armed path and the take begins when
       // the mic does. No artificial wait is inserted to cover that: the whole
       // point of the preference is not waiting.
-      if (!countdownEnabled) {
+      if (countdownStep == null) {
         void recorder.start()
         return
       }
@@ -795,11 +1111,13 @@ export function AudioRecordingModal({
       // always had.
       void recorder.prewarm()
       // The film rolls the run-up to the line and lands on it at zero. Fixed
-      // from the countdown's own length so the two cues cannot drift apart.
-      setLeadIn({ zeroAtMs: Date.now() + COUNTDOWN_FROM * 1000 })
+      // from the countdown's own length so the two cues cannot drift apart —
+      // at whatever speed the count runs.
+      setLeadIn({ zeroAtMs: Date.now() + COUNTDOWN_FROM * countdownStep })
       countdown.start({
         beep: beepEnabled,
         from: COUNTDOWN_FROM,
+        stepMs: countdownStep,
         onDone: () => {
           // ZERO. The countdown says "now", the film is on the line's first
           // frame, and the take begins — one instant, not three. `leadIn` is
@@ -812,7 +1130,7 @@ export function AudioRecordingModal({
         },
       })
     })
-  }, [beepEnabled, countdownEnabled, countdown, recorder, session?.jwt, online, stayOnThisLine])
+  }, [beepEnabled, countdownStep, countdown, recorder, session?.jwt, online, stayOnThisLine])
 
   const stopRecording = useCallback(() => {
     recorder.stop()
@@ -820,21 +1138,19 @@ export function AudioRecordingModal({
 
   const retake = useCallback(() => {
     recorder.reset()
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); setPreviewUrl(null) }
     consumedBlobRef.current = null
     setPhase("idle")
     // Immediately start the next take — user already signalled intent.
     setTimeout(startFlow, 0)
-  }, [recorder, previewUrl, startFlow])
+  }, [recorder, startFlow])
 
   // Hand the line back exactly as it was before the take that just landed:
-  // Record armed, Generate and Upload beside it, the window bar showing the
+  // Record armed, Upload beside it, the window bar showing the
   // target again. The stopped blob has to go with it — leaving it in the
   // recorder would let the preview effect re-adopt it and drop the user back
   // into a review of a take they have already kept.
   const returnToReady = useCallback((note: string) => {
     recorder.reset()
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); setPreviewUrl(null) }
     consumedBlobRef.current = null
     setErrorMessage(null)
     setPhase("idle")
@@ -844,131 +1160,7 @@ export function AudioRecordingModal({
       savedNoteTimerRef.current = null
       setSavedNote(null)
     }, 2500)
-  }, [recorder, previewUrl])
-
-  // Round 8: durable TTS from the recording surface — the clear "regenerate"
-  // counterpart to re-recording. Uses the project engine + this cell's
-  // assigned voice; the result attaches to the generated-voice slot.
-  const [ttsBusy, setTtsBusy] = useState(false)
-  const [ttsDone, setTtsDone] = useState(false)
-  useEffect(() => {
-    setTtsDone(false)
-  }, [activeCellId])
-  /**
-   * AQU-646 stage 4c: the failure this surface has always caused and never
-   * shown (Sam, 2026-08-26).
-   *
-   * `generateCellVoice` already writes every failure into the shared per-cell
-   * status store — the same store, under the same key, that the table row's
-   * voice button reads. This modal simply never read it back: it checked the
-   * helper's boolean, and on `false` let the button fall silently to idle. So
-   * a generation that failed looked exactly like one that had never been
-   * pressed.
-   *
-   * THE STORE, NOT THE BOOLEAN, and that distinction is the whole correctness
-   * of this. `false` also means "you declined the model download", which sets
-   * an IDLE status on purpose — reddening the button for a choice the user
-   * just made would be a worse lie than saying nothing.
-   *
-   * ONE KEY FOR BOTH SURFACES. `activeCellId` is `primaryAudioHome(...)` and
-   * the row button is handed `resolveAudioHomes(...)[0]` — the same cell, so
-   * on a cue file a failure paints the recorder and the table row together
-   * rather than each keeping its own half of the story.
-   *
-   * A failure left over from before this modal opened still shows, and that is
-   * deliberate: the store is only ever overwritten by the next attempt, so an
-   * error sitting in it means the last thing that happened to this line's
-   * voice was a failure and nothing has fixed it since. Pressing the button
-   * clears it — the retry writes `loading` first.
-   */
-  const ttsStatus = useTtsStatus(activeCellId ? ttsStatusKey(activeCellId) : undefined)
-  const ttsFailure = ttsStatus.kind === "error" ? categorizeAiError(ttsStatus.message) : null
-  /**
-   * The heading and the advice, read as one sentence.
-   *
-   * SOME BODIES ALREADY OPEN WITH THEIR OWN HEADING — the daily-quota one is
-   * literally "Daily AI limit reached — resets at midnight UTC…" under the
-   * title "Daily AI limit reached" — so joining them unconditionally produces
-   * "Daily AI limit reached — Daily AI limit reached — resets at midnight".
-   * An equality guard does not catch that; the body merely STARTS with the
-   * title. Where it does, the body is already the whole sentence.
-   */
-  const ttsFailureLine = !ttsFailure
-    ? null
-    : ttsFailure.body.toLowerCase().startsWith(ttsFailure.title.toLowerCase())
-      ? ttsFailure.body
-      : `${ttsFailure.title} — ${ttsFailure.body}`
-  // Another surface generating for THIS cell counts as busy: two synths for one
-  // cell would fight over one status slot, and the row button takes the same
-  // position. Our own press is `ttsBusy`, which leads so that a retry reads as
-  // in-flight even while the previous failure is still in the store.
-  const ttsWorking = ttsBusy || ttsStatus.kind === "loading" || ttsStatus.kind === "synthesizing"
-  // Only the local engines report bytes — Inworld (the default) sends no
-  // progress at all and Gemini sends one event — so this appears exactly where
-  // the wait is long enough to look like a hang.
-  const ttsProgressPct =
-    ttsStatus.kind === "loading" && ttsStatus.total > 0
-      ? Math.round((ttsStatus.loaded / ttsStatus.total) * 100)
-      : null
-  /**
-   * Whether the button WEARS the failure — one flag, read by the glyph, the
-   * tone, the label and the line beneath, so those four can never disagree.
-   *
-   * They did: with each reading `ttsFailure` for itself, pressing retry over a
-   * stale error span a spinner underneath the word "failed", announcing the
-   * outcome of an attempt that was still running. An in-flight run always
-   * outranks the error it is trying to replace.
-   */
-  const ttsShowFailure = ttsFailure != null && !ttsWorking
-  const generateTts = useCallback(async () => {
-    if (!online) return // the disabled button + tooltip carry the message
-    if (!activeCell || !session || ttsBusy) return
-    setTtsBusy(true)
-    setTtsDone(false)
-    try {
-      // Round 8c: the TTS take is born with its permanent name like any take.
-      const ok = await generateCellVoice({
-        project, cell: activeCell, session, username,
-        label: nextTakeLabel(recordingTakes),
-        // The WORDS come from the subtitle this line performs, and the VOICE
-        // from that subtitle's cast assignment — neither of which the cue
-        // carries itself. Both undefined off a cue file, which is the cell's
-        // own text and its own assignment, exactly as before.
-        text: ttsText,
-        voiceCellId: readAloud?.voiceCellId ?? undefined,
-        // The voice lands on the track the recorder is pointed at, not always
-        // on the default row's generated-voice slot.
-        slot: isDefaultTrackSlot(targetSlot) ? undefined : targetSlot,
-      })
-      if (ok) {
-        setTtsDone(true)
-        // You asked for this voice — make it the one that sounds. A recorded
-        // take holding the recording slot would shadow it, so hand the slot
-        // back to the source clip (the "no take" state).
-        //
-        // THE DEFAULT TRACK ONLY, and this is why added tracks were given ONE
-        // slot rather than a pair. The juggle exists because the default row's
-        // resolution prefers whatever holds `"recording"`, and it works only
-        // because there is a shared source clip to park that slot on. An added
-        // track has no such clip — and needs no juggle, because its recorded
-        // and generated takes are siblings in one slot, so picking either
-        // deselects the other through the per-(cell, slot) rule the server
-        // already enforces.
-        const recSel = isDefaultTrackSlot(targetSlot) ? audioEntry?.selectedAudioId : null
-        if (recSel && audioIdSeededWith(recSel, activeCell.id) && sourceClip) {
-          const displaceP = emitCellAudioSelect({
-            projectId: project.id, fileId: activeCell.fileId, cellId: activeCell.id,
-            audioId: sourceClip.audioId, slot: "recording", author: username,
-          })
-          injectOptimisticAudioAttachment(activeCell.fileId, activeCell.id, sourceClip, displaceP)
-          await displaceP
-          notifyAudioAttachmentsChanged(activeCell.fileId)
-        }
-      }
-    } finally {
-      setTtsBusy(false)
-    }
-  }, [online, activeCell, session, ttsBusy, project, username, recordingTakes, audioEntry?.selectedAudioId, sourceClip, targetSlot])
+  }, [recorder])
 
   // Settle on the next line after a brief success indication. The RECORDED path
   // only: this used to be shared with the uploaded one so that keeping a take
@@ -1047,15 +1239,37 @@ export function AudioRecordingModal({
       // file-zero clamp. Deriving it from `preRollMs` instead would drift,
       // because the pre-roll ring keeps whole buffers and so hands back rather
       // more than the 200ms it was asked for. See take-margins.ts.
-      const laneOffsetMs =
-        preRollMs > 0 && activeCell.startTime != null
-          ? targetOffsetMsFor(activeCell, activeCell.startTime - preRollMs / 1000)
-          : null
-      const takeTrimWindow = takeTrims({
-        targetOffsetMs: laneOffsetMs ?? undefined,
+      //
+      // AQU-1210: if the operator moved the preview's trim lines, their window
+      // is kept instead, and a moved head re-places the take so its first kept
+      // sample still lands on the cue (take-margins.composeTakeWindow). With
+      // the lines untouched this is exactly the born-trim window, as before.
+      const cue = { startTime: activeCell.startTime }
+      const defaults = defaultTakeWindow({
+        cue,
+        preRollMs,
         tailGraceMs: recorder.state.tailGraceMs,
         durationMs: takeDurationMs,
       })
+      const operator = previewTrim && previewTrim.blob === blob
+        ? {
+            startMs: previewTrim.start == null ? null : Math.round(previewTrim.start * 1000),
+            endMs: previewTrim.end == null ? null : Math.round(previewTrim.end * 1000),
+          }
+        : null
+      const { laneOffsetMs, ...takeTrimWindow } = composeTakeWindow({
+        cue,
+        defaults,
+        operator,
+        durationMs: takeDurationMs,
+      })
+      // AQU-2491 (review, Nov 9): the place is THIS TAKE'S, never the line's.
+      // Written on the line it moved every take there with no place of its
+      // own (other tracks, other languages), and Undo left them moved. On a
+      // timed line with no pre-roll to undo, the take's first sample is the
+      // line's start, said outright so a place an older save left on the line
+      // can't pull it early. A line with no times gets no place, as before.
+      const takePlaceMs = recordedTakePlaceMs(laneOffsetMs, activeCell)
       const audioId = buildAudioId(activeCell.id)
       // Warm the OPFS byte cache BEFORE upload (FRO-355), keyed exactly as
       // transcribeCell/useCellAudio look bytes up (audioId+ext of the
@@ -1095,6 +1309,11 @@ export function AudioRecordingModal({
           durationMs: takeDurationMs,
           ...takeTrimWindow,
           label: takeLabel,
+          ...(laneTag ? { targetLang: laneTag } : {}),
+          // AQU-1572: the recorder's own save path — the duration heal above
+          // sends no attach at all, so a take counts exactly once.
+          audioOrigin: "record",
+          surface: "recorder",
           author: username,
         })
       } catch (emitErr) {
@@ -1144,6 +1363,8 @@ export function AudioRecordingModal({
         // trip) until the server projection lands and silently corrected it.
         trimStartMs: takeTrimWindow.trimStartMs ?? null,
         trimEndMs: takeTrimWindow.trimEndMs ?? null,
+        // AQU-2491 (review, Nov 9): and its own place, written just below.
+        ...(takePlaceMs != null ? { targetOffsetMs: takePlaceMs } : {}),
         // The take's provenance, so the strip's control reads right before
         // the projection comes back: a dub, recorded by me, and — when the
         // rule says so — already carrying my vote.
@@ -1153,13 +1374,33 @@ export function AudioRecordingModal({
         validatorCount: autoValidate ? 1 : 0,
       }, attachEventId)
       notifyAudioAttachmentsChanged(activeCell.fileId)
+      // Decision 11: recording a take is one Undo step. Undo takes the take
+      // away and plays what this track played before; Redo brings it back.
+      recordTakeAdded(
+        "record",
+        {
+          cellId: activeCell.id,
+          audioId: savedTakeId,
+          slot: targetSlot,
+          selectedBefore: playingInSlot(audioEntry, targetSlot),
+          window: {
+            trimStartMs: takeTrimWindow.trimStartMs ?? undefined,
+            trimEndMs: takeTrimWindow.trimEndMs ?? undefined,
+          },
+        },
+        { fileId: activeCell.fileId },
+      )
       if (autoValidate) {
         void emitCellAudioValidate({
           projectId: project.id,
           fileId: activeCell.fileId,
           cellId: activeCell.id,
           audioId: savedTakeId,
+          ...(laneTag ? { targetLang: laneTag } : {}),
           author: username,
+          // AQU-1572: the recorder's own vote for its fresh take, not a review.
+          auto: true,
+          surface: "recorder",
         }).catch((err) => {
           // Non-blocking, as for text: the take itself already landed.
           console.warn("[audio auto-validate] emit failed:", err)
@@ -1185,13 +1426,20 @@ export function AudioRecordingModal({
       // attached, and it merely sits `preRollMs` late until someone drags it.
       // (targetOffsetMsFor clamps at file zero, so a line in the first 200ms of
       // the film keeps what runway it has — and the trim inherits the clamp.)
-      if (laneOffsetMs != null) {
+      //
+      // AQU-2491 (review, Nov 9): stored on the TAKE (`cell.audio.place`), the
+      // write a drag on the timeline makes. No place of its own following the
+      // recordings: that timing reads this one, as it read the line's before.
+      if (takePlaceMs != null) {
         try {
-          await emitCellLaneRetime({
+          await emitCellAudioPlace({
             projectId: project.id,
             fileId: activeCell.fileId,
             cellId: activeCell.id,
-            targetOffsetMs: laneOffsetMs,
+            audioId: savedTakeId,
+            targetOffsetMs: takePlaceMs,
+            recordingsOffsetMs: null,
+            ...(laneTag ? { targetLang: laneTag } : {}),
             author: username,
           })
         } catch {
@@ -1205,7 +1453,28 @@ export function AudioRecordingModal({
       // Fire Whisper transcription in the background — user gets karaoke as
       // soon as the model is ready; doesn't block the auto-advance.
       const fullAudioId = `${result.audioId}.${result.ext}`
-      void transcribeCell({
+      // AQU-2426 (review, Nov 9): while the take waits at the hourly limit it
+      // is kept as a one-row transcription run, so a reload during the wait
+      // (up to 15 minutes) no longer leaves it untranscribed for good: the
+      // page that opens this file next carries it on. Kept under the file
+      // that is open (a cue's own file is hidden), and only for the recording
+      // slot, which is the take a carried-on run reads.
+      const openFileId = filmOwnerId ?? activeCell.fileId
+      const waiting = waitingTake({
+        audioId: fullAudioId,
+        keep: session && targetSlot === RECORDING_SLOT
+          ? {
+              projectId: project.id,
+              fileId: openFileId,
+              fileName: project.files?.find((f) => f.id === openFileId)?.name ?? "",
+              cellId: activeCell.id,
+              username: session.username,
+              lane: laneTag ?? "",
+              ...(laneLanguageForTag(laneTag ?? "", project.lanes) ? { targetLanguage: laneLanguageForTag(laneTag ?? "", project.lanes)! } : {}),
+            }
+          : null,
+      })
+      void Promise.resolve(transcribeCell({
         cell: {
           ...activeCell,
           selectedAudioId: fullAudioId,
@@ -1217,12 +1486,17 @@ export function AudioRecordingModal({
             // wiped the take's length a minute after saving. Mirrors the seed
             // built by auto-transcribe.ts. (The mime type isn't carried on
             // this shape; the projection's COALESCE protects it instead.)
-            [fullAudioId]: { url: result.url, type: "audio", durationMs: takeDurationMs },
+            // AQU-1210: and the kept window, so the transcript is of the part
+            // that plays. (The re-attach never forwards a trim — see there.)
+            [fullAudioId]: { url: result.url, type: "audio", durationMs: takeDurationMs, ...takeTrimWindow },
           },
         },
         session,
         projectId: project.id,
-        language: project.targetLanguage,
+        // AQU-1978: Whisper hears the LANE's language. The project-level one is
+        // retired and empty on a new project, so every fresh take was
+        // transcribed with no language at all (auto-detect).
+        language: laneLanguageForTag(laneTag ?? "", project.lanes) ?? undefined,
         // AQU-646: state the slot rather than letting transcription infer it
         // from the stub above. The stub carries `selectedAudioId` and no slot,
         // so the inference would read every take as "recording" — which was
@@ -1231,7 +1505,13 @@ export function AudioRecordingModal({
         // sibling-deselect would drop that track's real take. This is the
         // caller that knows, so it says.
         slot: targetSlot,
-      })
+        // AQU-2426: past the hourly limit the take waits and transcribes by
+        // itself once the limit allows, rather than staying untranscribed.
+        onRateLimited: waiting.onRateLimited,
+        // AQU-1978: …and the lane, for the same reason: the timings re-attach
+        // deselects within the lane it names, and naming none meant `''`.
+        ...(laneTag ? { targetLang: laneTag } : {}),
+      })).finally(waiting.settled)
       scheduleAutoAdvance()
     } catch (e) {
       // A network failure that raced the online flag reads as the same
@@ -1245,7 +1525,7 @@ export function AudioRecordingModal({
       // that struck mid-upload retries with the SAME take after reconnect.
       setPhase(recorder.state.kind === "stopped" ? "preview" : "error")
     }
-  }, [recorder.state, online, session, activeCell, project.id, username, recordingTakes, scheduleAutoAdvance, returnToReady])
+  }, [recorder.state, online, session, activeCell, project.id, project.lanes, project.files, filmOwnerId, username, recordingTakes, scheduleAutoAdvance, returnToReady, laneTag, previewTrim, audioEntry, targetSlot])
 
   // Attach an existing FILE as a take, through this dialog's phase machine.
   //
@@ -1281,9 +1561,16 @@ export function AudioRecordingModal({
         file,
         username,
         label,
+        ...(laneTag ? { targetLang: laneTag } : {}),
         // Sam, 2026-08-24: uploading is the other way audio gets onto an added
         // track, so it follows the recorder's target the same way a take does.
         slot: targetSlot,
+        surface: "recorder",
+        // Decision 11: uploading is an Undo step too.
+        history: { selectedBefore: playingInSlot(audioEntry, targetSlot) },
+        // AQU-2491 (review, Nov 9): its own place, the line's start, as a
+        // recorded take with no pre-roll has.
+        place: bornTakePlace(activeCell),
       })
       onTakeSaved?.(activeCell.id)
       returnToReady(`${label} added`)
@@ -1295,8 +1582,9 @@ export function AudioRecordingModal({
       // successfully, but it only showed up in the Takes dropdown"). So: stay,
       // and OPEN the takes list, which is where the new take is circled as the
       // keeper and can be auditioned. In the plain layout that drawer is always
-      // rendered, so this is a no-op there and the flag costs nothing.
-      setTakesOpen(true)
+      // rendered, so the sheet stays down: pulling it up would hide Record.
+      // Resting closed there is nothing showing it, so the list rises.
+      if (!takesDrawerOpen) setTakesOpen(true)
     } catch (e) {
       setErrorMessage(e instanceof Error ? e.message : String(e))
       setPhase("error")
@@ -1308,7 +1596,7 @@ export function AudioRecordingModal({
     // transitively and the callback was rebuilt whenever it changed. Named
     // explicitly anyway, because that chain is two hops of coincidence away
     // from someone decoupling the takes list from the track.
-  }, [activeCell, session, project.id, username, recordingTakes, targetSlot, onTakeSaved, returnToReady])
+  }, [activeCell, session, project.id, username, recordingTakes, targetSlot, onTakeSaved, returnToReady, laneTag, takesDrawerOpen, audioEntry])
 
   const uploadInputRef = useRef<HTMLInputElement | null>(null)
   const onUploadInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
@@ -1376,6 +1664,13 @@ export function AudioRecordingModal({
     if (hasUnsavedTake) { setPendingExit({ kind: "goto", index: idx }); return }
     onActiveCellChange(cells[idx].id)
   }, [canNav, cells, onActiveCellChange, hasUnsavedTake])
+  // Leaving to edit the text is an exit like the others, so an unsaved take
+  // asks first — the same question, the same answers.
+  const requestEditText = useCallback(() => {
+    if (!onEditText || !activeCell || !canNav) return
+    if (hasUnsavedTake) { setPendingExit({ kind: "edit", cellId: activeCell.id }); return }
+    onEditText(activeCell.id)
+  }, [onEditText, activeCell, canNav, hasUnsavedTake])
 
   // While the modal is open, claim the audio keyboard shortcuts so the global
   // Space handler doesn't toggle whatever clip the user was just playing.
@@ -1385,8 +1680,12 @@ export function AudioRecordingModal({
     return release
   }, [open])
 
-  // Keyboard shortcuts.
-  useEffect(() => {
+  // Keyboard shortcuts. A LAYOUT effect, so the listener always matches the
+  // phase on screen: registered in a passive effect it could lag a commit, and
+  // a key pressed in that gap acted on the phase before — a retry pressed the
+  // instant a failed save's message appeared still read "uploading" and did
+  // nothing (AQU-1210 added a render to that path and made the gap visible).
+  useLayoutEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
       // Typing into an input? let it through.
@@ -1400,6 +1699,8 @@ export function AudioRecordingModal({
 
       if (e.key === "Escape") {
         e.preventDefault()
+        // The takes sheet goes down before anything closes.
+        if (takesSheet) { setTakesOpen(false); return }
         if (phase === "recording") { stopRecording(); return }
         if (phase === "counting") { countdown.cancel(); setLeadIn(null); setPhase("idle"); return }
         // Escape used to RETAKE here, which threw the take away and left the
@@ -1423,7 +1724,14 @@ export function AudioRecordingModal({
         e.preventDefault()
         if (phase === "idle" || phase === "error") { startFlow(); return }
         if (phase === "recording") { stopRecording(); return }
-        if (phase === "preview") { void save(); return }
+        // In the preview Space LISTENS to the take and Enter keeps it (Sam,
+        // 2026-09-28). Space used to save, with nothing on screen saying so —
+        // a take went off to the server when he meant to hear it back.
+        if (phase === "preview") {
+          if (previewPlaying) pausePreview()
+          else void playPreview()
+          return
+        }
       }
       // ⌥/Alt + arrow, not bare arrow. The preview phase puts an <audio
       // controls> in this dialog, and a focused media control treats bare
@@ -1432,16 +1740,74 @@ export function AudioRecordingModal({
       // what the header's ‹ › buttons announce in their tooltips.
       if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); gotoIndex(activeIndex + 1); return }
       if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); gotoIndex(activeIndex - 1); return }
-      if (e.key === "Enter" && phase === "preview") { e.preventDefault(); void save(); return }
+      if (e.key === "Enter" && phase === "preview") {
+        // As with Space: a focused button acts for itself — tab to Retake and
+        // Enter retakes, rather than saving the take being thrown away.
+        if (target?.tagName === "BUTTON" || target?.getAttribute?.("role") === "button") return
+        e.preventDefault()
+        void save()
+        return
+      }
     }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [open, phase, startFlow, stopRecording, countdown, retake, save, requestClose, gotoIndex, activeIndex])
+    // CAPTURE, not bubble: the dialog's popup (Base UI 1.7, AQU-1202) stops
+    // every arrow key from leaving it — so composite widgets behind it don't
+    // react — and a bubbling listener here never heard ⌥← / ⌥→ again; the
+    // line shortcuts were dead from 2026-09-09 (Sam found it, 2026-09-28).
+    // Everything the handler does is already keyed on the event's target, so
+    // hearing it first changes nothing else.
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [open, phase, startFlow, stopRecording, countdown, retake, save, requestClose, gotoIndex, activeIndex, previewPlaying, playPreview, pausePreview, takesSheet])
 
   if (!open || !activeCell) return null
 
   const displayPhase: Phase = phase
   const elapsedMs = recorder.elapsedMs
+  // In the colour of the track being recorded onto (Sam, 2026-09-26): the
+  // growing take and the preview say which track the take lands on, and the
+  // take on the ready screen wears its own track's colour.
+  // The TIMELINE's file names the tracks: on a heard line the take is
+  // written to the hidden cue sibling, whose file knows no added track.
+  const recordingTrackVars = takeTrackVars({ files: project.files, fileId: filmOwnerId, slot: targetSlot })
+  const readyTrackVars = takeTrackVars({ files: project.files, fileId: filmOwnerId, slot: readyAtt?.slot ?? targetSlot })
+
+  // ── AQU-1210: FILM PLAY-ALONG ─────────────────────────────────────────────
+  // Always on (Sam, 2026-09-28: the switch for it is gone — the film is muted
+  // unless someone chose otherwise, so playing along costs nothing).
+  // Where the take being played back belongs in the film: where its sample
+  // zero will sit on the timeline, plus how far into it the player is. For the
+  // preview that is where Save WILL put it (the same composed window Save
+  // sends, so a moved head plays against the picture it will land on); for the
+  // ready screen's take it is where the timeline puts it now.
+  const previewAnchorSec = (() => {
+    if (!stoppedTake || !previewDefaults || activeCell.startTime == null) return null
+    const { laneOffsetMs } = composeTakeWindow({
+      cue: { startTime: activeCell.startTime },
+      defaults: previewDefaults,
+      operator: operatorTrim
+        ? {
+            startMs: operatorTrim.start == null ? null : Math.round(operatorTrim.start * 1000),
+            endMs: operatorTrim.end == null ? null : Math.round(operatorTrim.end * 1000),
+          }
+        : null,
+      durationMs: previewDurationMs,
+    })
+    // AQU-2491 (review, Nov 9): Save's own rule, so a take with no pre-roll
+    // plays against its line's start, where Save puts it, and never against a
+    // place an older recording left on the line.
+    return activeCell.startTime + (recordedTakePlaceMs(laneOffsetMs, activeCell) ?? 0) / 1000
+  })()
+  // A split take plays from its first piece, so the film follows that piece.
+  const readyAnchorAtt = readySplit?.[0] ?? readyAtt
+  const readyAnchorSec = readyAnchorAtt
+    ? targetChipGeom(activeCell, readyAnchorAtt as unknown as ChipAtt)?.anchor ?? null
+    : null
+  const filmFollowTarget =
+    displayPhase === "preview" && previewAnchorSec != null
+      ? { filmSec: previewAnchorSec + preview.currentTime, playing: preview.isPlaying }
+      : (displayPhase === "idle" || displayPhase === "error") && readyAnchorSec != null
+        ? { filmSec: readyAnchorSec + readyAudio.currentTime, playing: readyAudio.isPlaying }
+        : null
   const targetOverrun = targetSec != null && elapsedMs / 1000 > targetSec
   const isNearLimit = recorder.isNearLimit
   // From the countdown onwards there is a take being made or already made, and
@@ -1450,7 +1816,19 @@ export function AudioRecordingModal({
 
   return (
     <>
-    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        if (next) return
+        // Escape belongs to the recorder's own key handler, which hears it
+        // first (capture) and knows what it means right now: stop the take,
+        // cancel the count, put the takes sheet down, or ask to close. The
+        // dialog closing on it as well would close the recorder over a sheet
+        // that had just gone down.
+        if (details?.reason === "escape-key") return
+        requestClose()
+      }}
+    >
       {/* AQU-230: max-h constrains the dialog to the viewport (with 4vh margin)
           so it never clips at 100% zoom on 1280×800 or smaller viewports.
           The dialog is split into a fixed header, a scrollable stage+takes
@@ -1508,20 +1886,20 @@ export function AudioRecordingModal({
               running={displayPhase === "recording"}
               armNonce={armNonce}
               leadIn={leadIn}
+              follow={filmFollowTarget}
             />
-            <AppTooltip content={t("audio.recordingModal.collapseFilmTooltip")}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="rec-collapse-video"
-                onClick={() => setRecordingVideoCollapsed(true)}
-                aria-label={t("audio.recordingModal.collapseFilmAriaLabel")}
-                className="absolute top-3 right-3 z-10 h-7 gap-1.5 rounded-md bg-black/65 px-2.5 text-[11px] text-white/80 backdrop-blur-sm hover:bg-black/80 hover:text-white"
-              >
-                <Minimize2 className="h-3.5 w-3.5" /> {t("audio.recordingModal.collapseFilmButton")}
-              </Button>
-            </AppTooltip>
+            {/* Its own words name it: no hover (AQU-2260). */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="rec-collapse-video"
+              onClick={() => setRecordingVideoCollapsed(true)}
+              aria-label={t("audio.recordingModal.collapseFilmAriaLabel")}
+              className="absolute top-3 right-3 z-10 h-7 gap-1.5 rounded-md bg-black/65 px-2.5 text-[11px] text-white/80 backdrop-blur-sm hover:bg-black/80 hover:text-white"
+            >
+              <Minimize2 className="h-3.5 w-3.5" /> {t("audio.recordingModal.collapseFilmButton")}
+            </Button>
           </div>
         )}
 
@@ -1540,19 +1918,17 @@ export function AudioRecordingModal({
               {/* Only when a film EXISTS but is collapsed — a line without one
                   never offers to show a picture it does not have. */}
               {filmUrl && videoCollapsed && (
-                <AppTooltip content={t("audio.recordingModal.expandFilmTooltip")}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    data-testid="rec-expand-video"
-                    onClick={() => setRecordingVideoCollapsed(false)}
-                    aria-label={t("audio.recordingModal.expandFilmAriaLabel")}
-                    className="h-7 shrink-0 gap-1.5 px-2 text-[11px] text-muted-foreground/70"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" /> {t("editor.timeline.videoPaneTitle")}
-                  </Button>
-                </AppTooltip>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="rec-expand-video"
+                  onClick={() => setRecordingVideoCollapsed(false)}
+                  aria-label={t("audio.recordingModal.expandFilmAriaLabel")}
+                  className="h-7 shrink-0 gap-1.5 px-2 text-[11px] text-muted-foreground/70"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" /> {t("editor.dock.filmShow")}
+                </Button>
               )}
               <AppTooltip content={t("audio.recordingModal.closeTooltip")}>
                 <Button
@@ -1585,6 +1961,15 @@ export function AudioRecordingModal({
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </Button>
               </AppTooltip>
+              {/* A very short window says why on a click (AQU-2260); the
+                  counter is plain text otherwise. */}
+              <NoteOnClick
+                note={
+                  targetSec != null && targetSec < MIN_USEFUL_REGION_SEC
+                    ? t("audio.recordingModal.veryShortWindowTitle")
+                    : null
+                }
+              >
               <span
                 data-testid="recorder-window"
                 className={cn(
@@ -1596,11 +1981,6 @@ export function AudioRecordingModal({
                     ? "text-amber-600 dark:text-amber-400"
                     : "text-muted-foreground",
                 )}
-                title={
-                  targetSec != null && targetSec < MIN_USEFUL_REGION_SEC
-                    ? t("audio.recordingModal.veryShortWindowTitle")
-                    : undefined
-                }
               >
                 {targetSec == null
                   ? t("audio.recordingModal.lineCounter", {
@@ -1619,6 +1999,7 @@ export function AudioRecordingModal({
                         seconds: targetSec.toFixed(2),
                       })}
               </span>
+              </NoteOnClick>
               <AppTooltip content={t("audio.recordingModal.nextLineTooltip")}>
                 <Button
                   type="button"
@@ -1636,6 +2017,9 @@ export function AudioRecordingModal({
             </div>
           </div>
 
+          {/* Everything under the header, positioned so the takes sheet can
+              rise within it — never over the header. */}
+          <div className="relative flex min-h-0 flex-1 flex-col">
           {/* THE LINE — source above, the line to speak below.
               The read-aloud block owns the space of FIVE line boxes (26/33
               expanded, 23/30 collapsed) and a longer line shrinks to fit it
@@ -1650,20 +2034,61 @@ export function AudioRecordingModal({
               the thing that vanished. Shrinkable, it scrolls instead, and the
               read-aloud block inside keeps its own five-line cap regardless. */}
           <div
+            ref={setUpperEl}
+            // Under the takes sheet nothing here can be reached — not even by Tab.
+            inert={takesSheet || undefined}
             className={cn(
               "flex min-h-0 flex-col overflow-y-auto",
-              // Expanded it also GROWS, so the spacer below can push the
-              // instruments to the bottom of the column.
-              showFilm && "flex-1",
+              // With the drawer resting closed it also GROWS, so the spacer
+              // below can push the instruments to the bottom of the column.
+              !takesDrawerOpen && "flex-1",
             )}
           >
-          <div className="shrink-0 px-4 pt-3">
+          {/* THE ANCHORED SOURCE (AQU-1407) — the thing being translated, and
+              the one line in this panel a translator cannot afford to lose.
+              Josseline (Biblica ETT, Pattani Malay, 2026-09-24): "if we could
+              find a way to prevent the source from hiding".
+
+              Two things kept it from being readable, and both are fixed here:
+
+              STICKY, because this block used to be an ordinary first child of
+              the scrollable region below. On any viewport short enough to make
+              that region scroll — which is every laptop once the takes drawer
+              is open — reaching the record button scrolled the source off the
+              top, and it was gone for the countdown and the whole take. Pinned
+              to the top of its own scroller it survives every scroll position,
+              every phase, and every line change (the text is read straight off
+              `activeCell`, so navigating re-renders it in place).
+
+              SCROLLABLE, NOT CLAMPED, because it was `line-clamp-2`: a verse
+              longer than two lines was silently cut with no way to see the
+              rest. A capped, scrollable strip shows as much as the panel can
+              spare and keeps the remainder reachable — the ticket's "may
+              collapse to a scrollable strip, but it must never disappear".
+              The cap is deliberate: the performer's own line below owns a
+              measured five-line budget (`readAloudBudget`) that an unbounded
+              source would push out of the panel. */}
+          <div
+            data-testid="rec-source"
+            // `bg-popover`, not `bg-background`: the dialog surface is
+            // `bg-popover` (see `components/ui/dialog.tsx`), and a sticky strip
+            // in the wrong token is a visible seam in dark mode and lets the
+            // performer's line scroll THROUGH the source in light mode.
+            className="sticky top-0 z-10 shrink-0 bg-popover px-4 pt-3 pb-3"
+          >
             <div className="text-[10px] font-medium tracking-wide text-muted-foreground/60 uppercase">
               {t("editor.column.source")}
             </div>
-            <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground">
+            <p
+              data-testid="rec-source-text"
+              className="mt-0.5 max-h-20 overflow-y-auto text-xs leading-snug text-muted-foreground"
+              style={{ scrollbarGutter: "stable" }}
+            >
               {activeCell.original || <span className="text-muted-foreground/60 italic">{t("audio.recordingModal.emptySource")}</span>}
             </p>
+          </div>
+
+          <div className="shrink-0 px-4">
             {/* Who is speaking, and whether the camera is on them — the two
                 things a performer settles BEFORE the first word, so they sit
                 above the line rather than beside the meter.
@@ -1673,9 +2098,30 @@ export function AudioRecordingModal({
                 `readAloudBudget`; anything added inside it silently shrinks
                 the performer's type. Sharing the label's row costs the line
                 nothing at all. */}
-            <div className="mt-3 flex items-baseline gap-2">
-              <div className="text-[10px] font-medium tracking-wide text-muted-foreground/60 uppercase">
-                {t("audio.recordingModal.readAloudLabel")}
+            <div className="flex items-baseline gap-2">
+              <div className="flex items-center gap-1">
+                <div className="text-[10px] font-medium tracking-wide text-muted-foreground/60 uppercase">
+                  {t("audio.recordingModal.readAloudLabel")}
+                </div>
+                {/* Only over real target text: an untranslated line has nothing
+                    to correct, and an Audio language is reading the SOURCE
+                    here, which is not this member's to edit. */}
+                {onEditText && !deliversAudioOnly && readAloudText.trim() && (
+                  <AppTooltip content={t("audio.recordingModal.editTextTooltip")}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      data-testid="rec-edit-text"
+                      disabled={!canNav}
+                      onClick={requestEditText}
+                      aria-label={t("audio.recordingModal.editTextTooltip")}
+                      className="h-5 w-5 shrink-0 text-muted-foreground/60"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </Button>
+                  </AppTooltip>
+                )}
               </div>
               {readAloudCast && (
                 <div
@@ -1719,9 +2165,9 @@ export function AudioRecordingModal({
                   lineHeight: `${Math.round(readAloudPx * readAloudRatio)}px`,
                 }}
               >
-                {readAloudText || (
+                {readAloudText || (deliversAudioOnly ? null : (
                   <span className="text-base text-muted-foreground/60 italic">{t("audio.recordingModal.notTranslated")}</span>
-                )}
+                ))}
               </p>
             </div>
             {/* The cue's own transcript. Only shown when the line above came
@@ -1737,46 +2183,13 @@ export function AudioRecordingModal({
                 {readAloudReference}
               </p>
             )}
-            {/* AQU-646: what a GENERATED voice just did here.
-                
-                Right beside the transcript above, which appears on exactly this
-                condition and for the neighbouring reason — that one tells the
-                performer which part of the line is theirs; this one says a
-                machine voice makes no such distinction.
-                
-                AFTER THE PRESS, NOT BEFORE (Sam, 2026-08-27), which reverses
-                the original call that it should warn first. The reason the
-                first version was wrong: it fires on "this subtitle is shared",
-                NOT on "you are about to generate" — so a performer doing mic
-                takes got a permanent paragraph about text-to-speech, on roughly
-                one line in twelve, for a button they may never press.
-                
-                Moving it costs less than it looks: generating is cheap and
-                undoable, so this never guarded against loss. It corrects a
-                mental model, and afterwards it does that better — before, it is
-                an abstract caveat; after, it is a to-do that names exactly what
-                is still silent.
-                
-                `ttsDone` is precisely the right signal and already existed: set
-                only when a generation SUCCEEDED (a failure leaves its own red
-                message and must not be told the others are silent, because
-                nothing was voiced), and cleared when the active line changes,
-                which is the "until you leave the line" rule. */}
-            {ttsSharedWith > 1 && ttsDone && (
-              <p
-                data-testid="rec-tts-shared-notice"
-                className="mt-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-400"
-              >
-                {t("audio.recordingModal.ttsSharedNotice", { count: ttsSharedWith })}
-              </p>
-            )}
           </div>
 
-          {/* Beside a picture the instruments sit at the BOTTOM of the column,
-              so the eye runs from the line down to the meter and the button.
-              Collapsed there is nothing to push them with — the takes drawer
-              below is what absorbs the leftover height. */}
-          {showFilm && <div className="min-h-[8px] flex-1" />}
+          {/* With the drawer resting closed the instruments sit at the BOTTOM
+              of the column, so the eye runs from the line down to the meter and
+              the button. Resting open the drawer below absorbs the leftover
+              height instead. */}
+          {!takesDrawerOpen && <div className="min-h-[8px] flex-1" />}
 
           {/* INSTRUMENTS + ANCHOR — the same skeleton in every phase: what the
               take looks like, then the one button that acts on it, then the
@@ -1830,12 +2243,15 @@ export function AudioRecordingModal({
                 <div className="relative">
                   <AudioWaveform
                     stream={recorder.stream}
-                    height={44}
-                    // Grey while the countdown runs — the mic is hot, the take
-                    // has not begun — and red from zero. Same element, same
-                    // audio graph, different ink (Sam, 2026-08-14).
+                    // The ready strip's heights, so Record → Stop → preview
+                    // never moves the buttons below it.
+                    height={showFilm ? 40 : 56}
+                    targetSec={targetSec}
+                    trackVars={recordingTrackVars}
+                    // An empty body while the countdown runs — the mic is hot,
+                    // the take has not begun — growing from zero (AQU-1210).
+                    // Same element, same audio graph (Sam, 2026-08-14).
                     tone={displayPhase === "recording" ? "live" : "armed"}
-                    className="rounded-md border bg-muted/40"
                   />
                   {/* Zero's visual beat. The count block above flips to REC
                       within a frame of GO, so without this the word GO is
@@ -1877,13 +2293,54 @@ export function AudioRecordingModal({
             )}
 
             {/* i18n-exempt "preview" is a RecorderPhase union tag, not copy */}
-            {displayPhase === "preview" && previewUrl && (
+            {displayPhase === "preview" && previewBlob && (
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" /> {t("audio.recordingModal.capturedNotice")}
                 </div>
-                <audio ref={previewAudioRef} src={previewUrl} controls className="h-9 w-full" preload="auto" />
-                {targetSec != null && <DurationBar elapsedMs={elapsedMs} targetSec={targetSec} />}
+                {/* AQU-1210: the take just recorded, drawn as its timeline chip
+                    will be, with the lines it will be born with. Drag a line
+                    (or click it and use the arrow keys) past the silence; play
+                    sounds only the part between them. */}
+                <div className="space-y-1">
+                  <TakeWaveform
+                    controller={preview}
+                    audioId={previewTakeId(previewBlob)}
+                    kept={previewKept}
+                    height={showFilm ? 40 : 56}
+                    trackVars={recordingTrackVars}
+                    trimEditable
+                    onCommitTrim={commitPreviewTrim}
+                    testId="rec-preview-waveform"
+                  />
+                  <div className="flex items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
+                    <span data-testid="rec-trim-readout">
+                      {t("audio.recordingModal.trimReadout", {
+                        start: formatClock((previewKept.start ?? 0) * 1000),
+                        end: formatClock((previewKept.end ?? preview.duration) * 1000),
+                        length: formatClock(previewLenSec * 1000),
+                      })}
+                    </span>
+                    {operatorTrim && (
+                      <AppTooltip content={t("audio.recordingModal.trimReset")}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          data-testid="rec-trim-reset"
+                          aria-label={t("audio.recordingModal.trimReset")}
+                          onClick={() => setPreviewTrim(null)}
+                          className="text-muted-foreground"
+                        >
+                          <RotateCcw />
+                        </Button>
+                      </AppTooltip>
+                    )}
+                    <span className="ms-auto">{t("audio.recordingModal.trimHint")}</span>
+                  </div>
+                </div>
+                {/* The bar judges the part that will play, not the stopwatch. */}
+                {targetSec != null && <DurationBar elapsedMs={Math.round(previewLenSec * 1000)} targetSec={targetSec} />}
                 {!online && (
                   <p data-testid="rec-offline-notice" className="text-xs font-medium text-amber-500">
                     {OFFLINE_MESSAGE}
@@ -1914,11 +2371,59 @@ export function AudioRecordingModal({
             {/* i18n-exempt "idle"/"error" are RecorderPhase union tags, not copy */}
             {(displayPhase === "idle" || displayPhase === "error") && (
               <div className="space-y-2">
-                {targetSec != null ? (
-                  <DurationBar elapsedMs={0} targetSec={targetSec} />
-                ) : (
-                  <p className="text-xs text-muted-foreground">{t("audio.recordingModal.noTimedWindow")}</p>
+                {/* AQU-1217: the selected take, drawn as its timeline chip, so
+                    the operator can see and hear what they are about to record
+                    over. Its trim is shown (grey lines), not edited here. */}
+                {readyTakeId && readyAtt && readyKept && (
+                  <div data-testid="rec-ready-take" className="space-y-1">
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      {t("audio.recordingModal.readyTakeCaption", {
+                        label: (readySplit ? splitTakeName(readySplit) : readyAtt.label) ?? t("audio.takesStrip.takeFallback"),
+                        // Tenths rounded DOWN, as the target bar below
+                        // prints them — the two must never disagree, nor
+                        // with the Recording tab (take-length.ts).
+                        seconds: formatTakeSeconds(readyKeptMs ?? 0),
+                      })}
+                      {/* No window to judge against: said beside the take, on
+                          a click of its mark, rather than as a line of its own
+                          (Sam, 2026-09-28 — the room went to the takes drawer;
+                          AQU-2260 — never a hover). */}
+                      {targetSec == null && (
+                        <NoteOnClick
+                          note={t("audio.recordingModal.noTimedWindow")}
+                          label={t("audio.recordingModal.noTimedWindow")}
+                        >
+                          <span data-testid="rec-no-window" className="inline-flex">
+                            <TimerOff className="h-3.5 w-3.5 text-muted-foreground/70" aria-hidden="true" />
+                          </span>
+                        </NoteOnClick>
+                      )}
+                    </p>
+                    <TakeWaveform
+                      controller={readyController}
+                      audioId={readyTakeId}
+                      kept={readyKept}
+                      {...(readyPieces ? { pieces: readyPieces } : {})}
+                      // Compact in both layouts: beside the film so Record
+                      // keeps its place, and without it so a long line still
+                      // leaves the takes drawer its room (Sam, 2026-09-28).
+                      height={40}
+                      // AQU-2235: a generated voice carries its sparkle on any
+                      // track, by the one rule the takes list reads too.
+                      kind={isGeneratedTake({ selectedGeneratedVoiceAudioId: audioEntry?.selectedGeneratedVoiceAudioId }, readyTakeId, readyAtt) ? "generated" : "take"}
+                      trackVars={readyTrackVars}
+                      strategy="eager"
+                      validation={readyBadge === "self" || readyBadge === "full" ? readyBadge : null}
+                      testId="rec-ready-waveform"
+                    />
+                  </div>
                 )}
+                {targetSec != null ? (
+                  <DurationBar elapsedMs={readyKeptMs ?? 0} targetSec={targetSec} />
+                ) : !(readyTakeId && readyAtt && readyKept) ? (
+                  // No take to hang the icon on: the note stays a line.
+                  <p className="text-xs text-muted-foreground">{t("audio.recordingModal.noTimedWindow")}</p>
+                ) : null}
                 {/* i18n-exempt "error" is a RecorderPhase union tag, not copy */}
                 {displayPhase === "error" && (
                   <p data-testid="rec-error-message" className="text-xs font-medium text-destructive">
@@ -1951,17 +2456,17 @@ export function AudioRecordingModal({
                 >
                   <RefreshCw className="mr-1.5 h-4 w-4" /> {t("audio.recordingModal.retakeButton")}
                 </Button>
-                <AppTooltip content={online ? t("audio.recordingModal.saveTooltip") : OFFLINE_MESSAGE}>
-                  <span className="inline-flex flex-1">
-                    <Button
-                      data-testid="rec-save"
-                      disabled={!online}
-                      onClick={save}
-                      className="h-[52px] w-full text-sm font-semibold"
-                    >
-                      {t("common.save")}
-                    </Button>
-                  </span>
+                {/* Its words and its key are on it: no hover. Offline, why it
+                    is greyed out opens on a click (AQU-2260). */}
+                <AppTooltip content={online ? null : OFFLINE_MESSAGE} disabledTriggerClassName="flex-1">
+                  <Button
+                    data-testid="rec-save"
+                    disabled={!online}
+                    onClick={save}
+                    className="h-[52px] w-full flex-1 text-sm font-semibold"
+                  >
+                    {t("common.save")} <span className="ml-1.5 opacity-60">· ENTER</span>
+                  </Button>
                 </AppTooltip>
               </div>
             ) : displayPhase === "recording" ? (
@@ -1982,17 +2487,15 @@ export function AudioRecordingModal({
                 {t("common.cancel")} <span className="ml-1.5 opacity-60">· ESC</span>
               </Button>
             ) : (
-              <AppTooltip content={online ? t("audio.recordingModal.startTooltip") : OFFLINE_MESSAGE}>
-                <span className="inline-flex w-full">
-                  <Button
-                    data-testid="rec-start"
-                    disabled={!online || displayPhase === "uploading"}
-                    onClick={startFlow}
-                    className="h-[52px] w-full text-sm font-semibold"
-                  >
-                    <Mic className="mr-2 h-4 w-4" /> {t("editor.audio.recordShort")} <span className="ml-1.5 opacity-60">· SPACE</span>
-                  </Button>
-                </span>
+              <AppTooltip content={online ? null : OFFLINE_MESSAGE} disabledTriggerClassName="w-full">
+                <Button
+                  data-testid="rec-start"
+                  disabled={!online || displayPhase === "uploading"}
+                  onClick={startFlow}
+                  className="h-[52px] w-full text-sm font-semibold"
+                >
+                  <Mic className="mr-2 h-4 w-4" /> {t("editor.audio.recordShort")} <span className="ml-1.5 opacity-60">· SPACE</span>
+                </Button>
               </AppTooltip>
             )}
 
@@ -2003,76 +2506,7 @@ export function AudioRecordingModal({
                 place. */}
             {/* i18n-exempt "idle"/"error" are RecorderPhase union tags, not copy */}
             {(displayPhase === "idle" || displayPhase === "error") && (
-              // AQU-646 stage 4c: the row and the reason beneath it are one
-              // group, so the parent's `space-y-3` separates the GROUP from the
-              // anchor above while the explanation stays tucked under the
-              // button it belongs to.
-              <div className="space-y-1.5">
               <div className="flex gap-2">
-                <AppTooltip
-                  content={
-                    !online
-                      ? OFFLINE_MESSAGE
-                      : ttsUnlinked
-                        ? t("audio.recordingModal.ttsNoLinkedLine")
-                        : !ttsText
-                          ? t("audio.recordingModal.ttsNeedsTranslation")
-                          : ttsShowFailure && ttsFailure
-                            ? // The verbatim text, which the line below
-                              // deliberately does not show: the sentence there
-                              // is for the user, this is for whoever they end
-                              // up sending it to.
-                              t("audio.recordingModal.ttsFailedTooltip", { error: ttsFailure.raw })
-                            : ttsDone
-                              ? t("audio.recordingModal.ttsDoneTooltip")
-                              : t("audio.recordingModal.ttsTooltip")
-                  }
-                >
-                  <span className="inline-flex min-w-0 flex-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      data-testid="rec-generate-tts"
-                      // A FAILURE NEVER DISABLES THIS. Pressing it again IS the
-                      // retry, and the retry is what clears the state — the run
-                      // writes `loading` before it does anything else.
-                      disabled={!online || !ttsText || ttsWorking}
-                      onClick={() => void generateTts()}
-                      className={cn(
-                        "h-9 w-full text-xs font-normal",
-                        // No `outline`+`destructive` variant exists, so the tone
-                        // is overridden here; `cn` is tailwind-merge, so these
-                        // win over the resting pair rather than fighting it.
-                        ttsShowFailure
-                          ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20"
-                          : "bg-muted/30 text-muted-foreground",
-                      )}
-                    >
-                      {ttsWorking ? (
-                        <Spinner className="mr-1.5 size-3.5" />
-                      ) : ttsShowFailure ? (
-                        <AlertCircle className="mr-1.5 h-3.5 w-3.5" />
-                      ) : (
-                        <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                      )}
-                      {/* TWO FIXED WORDS ON FAILURE (Sam, 2026-08-26), never the
-                          reason: this control is about half the panel wide, and a
-                          reason cropped to "Gemini API key requ…" is worse than
-                          one said in full on the line below. */}
-                      <span className="truncate">
-                        {ttsWorking
-                          ? ttsProgressPct != null
-                            ? t("audio.recordingModal.ttsDownloadingPct", { percent: ttsProgressPct })
-                            : ttsStatus.kind === "synthesizing"
-                              ? t("common.synthesizing")
-                              : t("audio.recordingModal.generateButton")
-                          : ttsShowFailure
-                            ? t("audio.recordingModal.ttsFailedButton")
-                            : t("audio.recordingModal.generateButton")}
-                      </span>
-                    </Button>
-                  </span>
-                </AppTooltip>
                 <input
                   ref={uploadInputRef}
                   type="file"
@@ -2086,105 +2520,83 @@ export function AudioRecordingModal({
                   // the accessible name and the click.
                   tabIndex={-1}
                 />
-                <AppTooltip content={online ? t("audio.recordingModal.uploadTooltip") : OFFLINE_MESSAGE}>
-                  <span className="inline-flex min-w-0 flex-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      data-testid="rec-upload"
-                      disabled={!online}
-                      onClick={() => { stayOnThisLine(); uploadInputRef.current?.click() }}
-                      className="h-9 w-full bg-muted/30 text-xs font-normal text-muted-foreground"
-                    >
-                      <Upload className="mr-1.5 h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{t("audio.recordingModal.uploadButton")}</span>
-                    </Button>
-                  </span>
+                <AppTooltip content={online ? null : OFFLINE_MESSAGE} disabledTriggerClassName="min-w-0 flex-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="rec-upload"
+                    disabled={!online}
+                    onClick={() => { stayOnThisLine(); uploadInputRef.current?.click() }}
+                    className="h-9 w-full min-w-0 flex-1 bg-muted/30 text-xs font-normal text-muted-foreground"
+                  >
+                    <Upload className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t("audio.recordingModal.uploadButton")}</span>
+                  </Button>
                 </AppTooltip>
-              </div>
-              {/* THE REASON, WRITTEN OUT (Sam, 2026-08-26). Full panel width,
-                  wrapping, no hover required — the button says that it failed
-                  and this says what to do about it.
-
-                  `title` is the categorizer's translated heading and `body` its
-                  plain-language advice; the `body !== title` guard is for the
-                  branches that have no better sentence than the heading itself,
-                  where repeating it would read as a stutter. The verbatim
-                  server text is NOT here — it is in the button's tooltip, since
-                  `voice/tts failed (503): TTS not configured` is for support,
-                  not for the person trying to record a line.
-
-                  Same `text-xs font-medium text-destructive` as the recorder's
-                  own `rec-error-message` and `rec-save-error` a few elements
-                  up, so the panel has one voice for "this went wrong". */}
-              {ttsShowFailure && ttsFailureLine && (
-                <p data-testid="rec-tts-error" className="text-xs font-medium text-destructive">
-                  {ttsFailureLine}
-                </p>
-              )}
               </div>
             )}
           </div>
 
           </div>{/* end line + instruments */}
 
+          {/* THE TAKES — the strip, and without the film the drawer under it.
+              Pulled up (Sam, 2026-09-28) they rise from the bottom over the
+              line and the instruments, only as far as the takes need, capped
+              at the room under the header and scrolling past it. */}
+          <div
+            data-testid="rec-takes-group"
+            data-sheet={takesSheet ? "up" : "down"}
+            className={cn(
+              // Down it is no box at all: the strip and the drawer lay out as
+              // the body's own children — the strip rigid, the drawer taking
+              // what the column leaves. A real flex box here refused to shrink
+              // below every take it held, and squeezed Record out of the column.
+              !takesSheet && "contents",
+              takesSheet && "absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col bg-popover shadow-[0_-10px_28px_rgba(0,0,0,0.2)]",
+            )}
+          >
           {/* THE UTILITY STRIP — takes, the format the takes are in, and the
               settings that describe recording. One row, always in the same
               place. Expanded it is a disclosure bar with the list raised over
               the column; collapsed it is the header of a drawer that fills the
               rest of the panel. `relative` so the raised list can anchor to it. */}
           <div className="relative shrink-0 border-t bg-muted/20">
-            {/* The raised list, expanded only. `bottom-full` puts it directly
-                above this strip; capped so it can never cover the line being
-                read, and scrolling inside that cap. */}
-            {showFilm && takesOpen && listedTakeCount > 0 && activeCell && (
-              <div className="absolute inset-x-0 bottom-full z-20 max-h-[260px] overflow-y-auto border-t bg-popover shadow-[0_-10px_28px_rgba(0,0,0,0.2)]">
-                <GroupedTakes
-                  groups={takeGroups}
-                  project={project}
-                  cell={activeCell}
-                  entry={audioEntry}
-                  sourceClip={sourceClip}
-                  username={username}
-                  session={session ?? null}
-                  onLastTakeRemoved={onLastTakeRemoved}
-                />
-              </div>
-            )}
             <div className="flex items-center gap-2 px-4 py-2">
-              {showFilm ? (
+              {takesDrawerOpen && takesFit && !takesOpen ? (
+                // Resting open with every take already showing: nothing to
+                // pull up.
+                <span data-testid="rec-takes-count" className="shrink-0 px-1 text-xs font-medium">
+                  {t("audio.recordingModal.takesLabel")} <span className="font-mono tabular-nums text-muted-foreground">{listedTakeCount}</span>
+                </span>
+              ) : (
+                // The drawer's handle, in both layouts. Up raises the takes over
+                // the line and the instruments; down puts them back.
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   data-testid="rec-takes-toggle"
                   aria-expanded={takesOpen}
+                  aria-label={t(takesOpen ? "audio.recordingModal.takesCollapse" : "audio.recordingModal.takesExpand")}
                   disabled={listedTakeCount === 0}
                   onClick={() => setTakesOpen((v) => !v)}
-                  className="h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
+                  className="-ms-1.5 h-7 shrink-0 gap-1 px-1.5 text-xs font-medium"
                 >
-                  {t("audio.recordingModal.takesLabel")} <span className="font-mono tabular-nums">{listedTakeCount}</span>
-                  <ChevronUp className={cn("h-3.5 w-3.5", takesOpen && "rotate-180")} />
+                  <ChevronUp className={cn("h-3.5 w-3.5 text-muted-foreground", takesOpen && "rotate-180")} />
+                  <span data-testid="rec-takes-count">
+                    {t("audio.recordingModal.takesLabel")} <span className="font-mono tabular-nums text-muted-foreground">{listedTakeCount}</span>
+                  </span>
                 </Button>
-              ) : (
-                <span data-testid="rec-takes-count" className="shrink-0 px-1 text-xs font-medium">
-                  {t("audio.recordingModal.takesLabel")} <span className="font-mono tabular-nums text-muted-foreground">{listedTakeCount}</span>
-                </span>
               )}
 
               {/* The format lives HERE, not in the header: it describes the
                   bytes of the takes listed under it, and once a take is in hand
                   it is a statement about that take rather than a choice. */}
-              <AppTooltip
-                content={
-                  takeInHand
-                    ? t("audio.recordingModal.formatLockedTooltip")
-                    : recordingFormat === "wav"
-                      ? t("audio.recordingModal.formatWavTooltip")
-                      : t("audio.recordingModal.formatCompressedTooltip")
-                }
-              >
-                <span className="ml-auto inline-flex shrink-0">
+              {/* What each format costs is behind the (i) beside it; with a
+                  take in hand, why it is locked opens on a click on it
+                  (AQU-2260 — never a hover). */}
+              <span className="ml-auto inline-flex shrink-0 items-center">
+              <AppTooltip content={takeInHand ? t("audio.recordingModal.formatLockedTooltip") : null}>
                   <Button
                     type="button"
                     variant="ghost"
@@ -2203,8 +2615,21 @@ export function AudioRecordingModal({
                     {recordingFormat === "wav" ? "WAV" : "COMPRESSED"}
                     {takeInHand && <Lock className="h-3 w-3" />}
                   </Button>
-                </span>
               </AppTooltip>
+              {!takeInHand && (
+                <InfoNote
+                  label={t("audio.recordingModal.formatInfoAria")}
+                  testId="rec-format-info"
+                  className="text-muted-foreground/70"
+                  iconClassName="h-3 w-3"
+                  align="end"
+                >
+                  {recordingFormat === "wav"
+                    ? t("audio.recordingModal.formatWavTooltip")
+                    : t("audio.recordingModal.formatCompressedTooltip")}
+                </InfoNote>
+              )}
+              </span>
 
               {/* Auto-advance, the countdown and its beep: consulted rarely,
                   and out of the header entirely so it can be identity and
@@ -2224,89 +2649,76 @@ export function AudioRecordingModal({
                     </Button>
                   }
                 />
-                <PopoverContent align="end" side="top" className="w-64 p-1.5">
-                  <button
-                    type="button"
-                    data-testid="rec-auto-advance"
-                    aria-pressed={autoAdvance}
-                    onClick={() => setRecordingAutoAdvance(!autoAdvance)}
-                    className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted"
-                  >
-                    <ChevronsRight
-                      className={cn("mt-0.5 h-4 w-4 shrink-0", autoAdvance ? "text-foreground" : "text-muted-foreground/50")}
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-xs font-medium">{t("audio.recordingModal.autoAdvanceTitle")}</span>
-                      <span className="block text-[11px] leading-snug text-muted-foreground">
-                        {autoAdvance
-                          ? t("audio.recordingModal.autoAdvanceOnDescription")
-                          : t("audio.recordingModal.autoAdvanceOffDescription")}
-                      </span>
-                    </span>
-                  </button>
+                <PopoverContent align="end" side="top" className="w-72 gap-0 p-1">
+                  {/* The countdown first, its speed at the very top (Sam,
+                      2026-09-28), then the beep it governs. */}
                   {/* AQU-1209. Sits ABOVE the beep because it governs it: with
                       the count off there is nothing left to beep, which is what
-                      the disabled state below says. */}
-                  <button
-                    type="button"
-                    data-testid="rec-countdown"
-                    aria-pressed={countdownEnabled}
-                    onClick={() => setRecordingCountdown(!countdownEnabled)}
-                    className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted"
-                  >
-                    {countdownEnabled ? (
-                      <Timer className="mt-0.5 h-4 w-4 shrink-0" />
-                    ) : (
-                      <TimerOff className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/50" />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block text-xs font-medium">{t("audio.recordingModal.countdownTitle")}</span>
-                      <span className="block text-[11px] leading-snug text-muted-foreground">
-                        {countdownEnabled
-                          ? t("audio.recordingModal.countdownOnDescription")
-                          : t("audio.recordingModal.countdownOffDescription")}
-                      </span>
-                    </span>
-                  </button>
+                      the disabled state below says. AQU-1210 (Sam, 25 Sep):
+                      one four-way choice — Off, Fast, Normal, Slow — where the
+                      on/off switch was. */}
+                  <div data-testid="rec-countdown" data-speed={countdownSpeed} className="w-full space-y-1 rounded-md px-2 pb-1 pt-1.5">
+                    <CountdownTitle on={countdownEnabled} />
+                    <SegmentTabs<CountdownSpeed>
+                      value={countdownSpeed}
+                      onValueChange={setRecordingCountdownSpeed}
+                      aria-label={t("audio.recordingModal.countdownTitle")}
+                      listClassName="w-full"
+                      options={COUNTDOWN_SPEEDS.map((speed) => ({
+                        value: speed,
+                        label: speed === "off"
+                          ? t("audio.recordingModal.countdownSpeedOff")
+                          : speed === "fast"
+                            ? t("audio.recordingModal.countdownSpeedFast")
+                            : speed === "slow"
+                              ? t("audio.recordingModal.countdownSpeedSlow")
+                              : t("audio.recordingModal.countdownSpeedNormal"),
+                      }))}
+                    />
+                  </div>
                   {/* Not applicable rather than gone: the operator keeps their
                       beep setting, sees why it cannot be reached, and gets it
                       back untouched the moment the count is on again. */}
-                  <button
-                    type="button"
-                    data-testid="rec-beep"
-                    aria-pressed={beepEnabled}
+                  <SettingSwitch
+                    testId="rec-beep"
+                    icon={beepEnabled ? <Volume2 /> : <VolumeX />}
+                    title={t("audio.recordingModal.beepTitle")}
+                    info={t("audio.recordingModal.beepInfo")}
+                    checked={beepEnabled}
                     disabled={!countdownEnabled}
-                    onClick={() => setBeepEnabled(!beepEnabled)}
-                    className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    {beepEnabled ? (
-                      <Volume2 className="mt-0.5 h-4 w-4 shrink-0" />
-                    ) : (
-                      <VolumeX className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/50" />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block text-xs font-medium">{t("audio.recordingModal.beepTitle")}</span>
-                      <span className="block text-[11px] leading-snug text-muted-foreground">
-                        {!countdownEnabled
-                          ? t("audio.recordingModal.beepNotApplicableDescription")
-                          : beepEnabled
-                            ? t("audio.recordingModal.beepOnDescription")
-                            : t("audio.recordingModal.beepOffDescription")}
-                      </span>
-                    </span>
-                  </button>
+                    onCheckedChange={setBeepEnabled}
+                  />
+                  {/* Sam, 2026-09-28: every setting but the countdown's speed is
+                      a real switch. What it does is behind its (i), on click
+                      (AQU-2260), rather than in a line always on show. */}
+                  <SettingSwitch
+                    testId="rec-auto-advance"
+                    icon={<ChevronsRight />}
+                    title={t("audio.recordingModal.autoAdvanceTitle")}
+                    info={t("audio.recordingModal.autoAdvanceInfo")}
+                    checked={autoAdvance}
+                    onCheckedChange={setRecordingAutoAdvance}
+                  />
+                  <SettingSwitch
+                    testId="rec-takes-drawer-open"
+                    icon={<PanelBottom />}
+                    title={t("audio.recordingModal.takesDrawerTitle")}
+                    info={t("audio.recordingModal.takesDrawerInfo")}
+                    checked={takesDrawerOpen}
+                    onCheckedChange={(next) => { setTakesOpen(false); setRecordingTakesDrawerOpen(next) }}
+                  />
                 </PopoverContent>
               </Popover>
             </div>
           </div>
 
-          {/* THE DRAWER, collapsed only — takes every pixel the panel has left,
-              and is ALWAYS rendered even with nothing in it. A conditional
-              drawer left the strip above floating mid-dialog with dead space
-              beneath it, and made the whole bottom of the panel jump as takes
-              came and went between phases. */}
-          {!showFilm && (
-            <div className="min-h-0 flex-1 overflow-y-auto bg-muted/20">
+          {/* THE DRAWER — resting open it takes every pixel the panel has left,
+              and is ALWAYS rendered then, even with nothing in it: a conditional
+              drawer left the strip above floating with dead space beneath it,
+              and made the whole bottom jump as takes came and went between
+              phases. Resting closed it exists only while raised. */}
+          {(takesDrawerOpen || takesSheet) && (
+            <div ref={setDrawerEl} data-testid="rec-takes-drawer" className="min-h-0 flex-1 overflow-y-auto bg-muted/20">
               {listedTakeCount > 0 && activeCell ? (
                 <GroupedTakes
                   groups={takeGroups}
@@ -2317,6 +2729,8 @@ export function AudioRecordingModal({
                   username={username}
                   session={session ?? null}
                   onLastTakeRemoved={onLastTakeRemoved}
+                  laneTag={laneTag}
+                  trackFileId={filmOwnerId}
                 />
               ) : (
                 <p className="px-4 py-6 text-center text-xs text-muted-foreground/60">
@@ -2325,6 +2739,8 @@ export function AudioRecordingModal({
               )}
             </div>
           )}
+          </div>{/* end takes */}
+          </div>{/* end body */}
         </div>
 
         {/* i18n-exempt CSS keyframes for the countdown "pop", not user-visible copy */}
@@ -2368,6 +2784,7 @@ export function AudioRecordingModal({
               const next = exit?.kind === "goto" ? cells[exit.index] : null
               if (next) onActiveCellChange(next.id)
               else if (exit?.kind === "close") onClose()
+              else if (exit?.kind === "edit") onEditText?.(exit.cellId)
             }}
           >
             {t("audio.recordingModal.discardTake")}

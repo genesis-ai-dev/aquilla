@@ -6,6 +6,7 @@
 // candidates (visible neighbors' edges + the cell's own frozen section edges),
 // and carries the lane's `retimable` flag — the source row passes false.
 
+import type { ReactNode } from "react"
 import { Pencil } from "lucide-react"
 import { trackHueVarsFor } from "@/lib/timeline/track-colors"
 import { isVisible } from "@/lib/timeline/scale"
@@ -16,15 +17,18 @@ import {
   TL_ROW_H_CLASS,
 } from "@/lib/timeline/row-metrics"
 import { useRowMetrics } from "./useRowMetrics"
-import { TimelineSlotButton } from "./TimelineSlotButton"
+import { SlotTooltipScope, TimelineSlotButton } from "./TimelineSlotButton"
 import { MIN_SLOT_PX, useHotSlot } from "./slot-hover"
 import { subtitleSpanSec } from "@/lib/timeline/lane-timing"
-import { TimelineCard } from "./TimelineCard"
+import { TimelineCard, type TimelineCardProps } from "./TimelineCard"
+import { EmptyLineMarker } from "./EmptyLineMarker"
+import { emptyLineMarkers } from "@/lib/timeline/line-markers"
 import type { SelectMods } from "./selection"
 import { CueLinkOverlay, type LaneLinkOverlay } from "./CueLinkOverlay"
 import type { TimelineLayout } from "@/lib/timeline/layout"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useTimelineOriginPx } from "./timeline-origin"
 
 export interface TimelineLaneProps {
   /** Already lane-filtered + time-sorted (from deriveLanes). */
@@ -70,6 +74,14 @@ export interface TimelineLaneProps {
   /** Stage 4: linking mode is ON for this lane. Absent — the normal case —
    *  renders no overlay, so a click cannot mean anything new. */
   linkOverlay?: LaneLinkOverlay
+  /** Sam's D3 (2026-10-05): drawn inside the lane, over everything, while it
+   *  has no cells — the Source text lane of an empty linked video says "No
+   *  captions yet · Attach captions" here. The caller positions it; it is a
+   *  direct child of the lane's root, so the lane is its containing block
+   *  (that one is sticky, and stays within the lane it is in). */
+  emptyPrompt?: ReactNode
+  /** AQU-2426: per-card extras on the Source audio row (its menu, its notice). */
+  cardExtras?: (cell: CellData) => Pick<TimelineCardProps, "recordingMenu" | "notice"> | null
 }
 
 export function TimelineLane({
@@ -94,8 +106,11 @@ export function TimelineLane({
   canRemove,
   onRemove,
   linkOverlay,
+  emptyPrompt,
+  cardExtras,
 }: TimelineLaneProps) {
   const t = useT()
+  const originPx = useTimelineOriginPx()
   // Which add-line slot the pointer is on. State rather than CSS `:hover` —
   // see TimelineSlotButton's header for the six-lit-at-once bug that forced it.
   const { hotKey, slotHoverProps } = useHotSlot(viewStartSec, pxPerSec)
@@ -160,6 +175,15 @@ export function TimelineLane({
     return isVisible(s.start, s.end, viewStartSec, viewEndSec)
   })
 
+  // AQU-2432 (Sam, Nov 9, rule 8): following the recordings, a line nobody
+  // has recorded can have its room closed, down to nothing, by dragging the
+  // next take earlier against it. Its box here would then be a sliver under
+  // the next line's box, so the line would vanish from its own rows. It is
+  // drawn as the marker the takes row shows instead (lib/timeline/line-markers
+  // says which lines; a hidden line keeps the faded box it has always had).
+  const lineMarkers = emptyLineMarkers({ cells, programme: layout?.programme, pxPerSec, viewStartSec, viewEndSec })
+  const markedCellIds = new Set(lineMarkers.map((m) => m.cell.id))
+
   // Snap candidates per card: every OTHER visible card's effective edges, plus
   // (for a media subtitle card) its own frozen section edges — dragging back
   // flush to the source split is the common "undo my accidental nudge".
@@ -195,6 +219,7 @@ export function TimelineLane({
       : []
 
   return (
+    <SlotTooltipScope>
     <div
       data-testid="tl-lane"
       data-variant={variant}
@@ -213,7 +238,7 @@ export function TimelineLane({
         <div
           key={`add-${span.startSec}`}
           data-testid={`tl-add-line-${span.startSec}`}
-          style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
+          style={{ left: `${leftPx - originPx}px`, width: `${widthPx}px` }}
           className={`absolute ${TL_CHIP_BOX_CLASS} flex items-center justify-center`}
           {...slotHoverProps(String(span.startSec))}
         >
@@ -235,6 +260,8 @@ export function TimelineLane({
         </div>
       ))}
       {visible.map((c) => {
+        // AQU-2432: its marker, below, stands for it.
+        if (markedCellIds.has(c.id)) return null
         // An AND, never a replacement: the lane-wide flag still has the last
         // word, so a lane that was frozen (SUB-53's re-flowed track) cannot be
         // thawed by a permissive per-cell predicate.
@@ -252,14 +279,28 @@ export function TimelineLane({
           retimable={cardRetimable}
           span={spanOf(c)}
           bounds={boundsById.get(c.id)}
+          // AQU-2204: following its recordings, a file's SOURCE rows show no
+          // times; a stand-in line (no times, no recording) shows none either.
+          hideTime={layout?.mode === "audioFirst" && variant !== "target-subtitle"}
+          standIn={Boolean(layout?.programme?.byCellId.get(c.id)?.standIn)}
           snap={cardRetimable ? { enabled: Boolean(snapEnabled), candidates: candidatesFor(c) } : undefined}
           onSelect={onSelect}
           onRetime={onRetime}
           onSeek={onSeek}
           onRemove={onRemove && canRemove?.(c) ? onRemove : undefined}
+          {...(cardExtras?.(c) ?? {})}
         />
         )
       })}
+      {lineMarkers.map((marker) => (
+        <EmptyLineMarker
+          key={`marker-${marker.cell.id}`}
+          marker={marker}
+          selected={selectedId === marker.cell.id}
+          onSelect={onSelect}
+          onSeek={onSeek}
+        />
+      ))}
       {linkOverlay && (
         <CueLinkOverlay
           items={visible.map((c) => {
@@ -270,6 +311,8 @@ export function TimelineLane({
           {...linkOverlay}
         />
       )}
+      {cells.length === 0 && emptyPrompt}
     </div>
+    </SlotTooltipScope>
   )
 }

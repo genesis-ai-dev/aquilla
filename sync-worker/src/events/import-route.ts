@@ -25,26 +25,65 @@
 // fileId), role >= PROJECT_LEAD (source.* is importer/lead-only per
 // role-policy.ts). Author is bound to the token, never the request body.
 
-import { verifyTokenForDoc } from '../auth'
-import { ROLE } from './role-policy'
+import { verifyDocScope, verifySyncToken, type SyncTokenClaims } from '../auth'
+import type { EventKind, RawEvent } from './types'
+import { youTubeVideoId } from '../../../src/lib/video/youtube'
+import { ROLE, requiredRoleFor } from './role-policy'
+import { audioEventRefusal, STORED_TAKE_COLUMNS, type StoredTake } from './audio-event-rules'
+import { loadTargetLanes } from './lane-read-wall'
+import { laneReadWallEnabled } from '../../../src/lib/lanes/write-wall'
+import { fileScopeRefusal } from '../audio-write-guard'
+import { stampToolProvenance, toolClaimVerified } from './tool-provenance'
+import { EXTENSION_DATA_ROLE } from '../../../shared/tools/file-extension'
 import { withCors } from '../cors'
 import {
   buildEventProjectionStmts,
   buildBulkSourceCellCreateStmt,
   buildBulkTargetCellCommitStmt,
   fileCountersRecomputeStmt,
+  laneOfEvent,
   type PersistedEvent,
 } from './event-projection'
-import { allocateSeqRange, buildBulkEventInsertStmt, buildSettleSeqRangeStmt } from './event-insert'
+import { dataTargetTagsFromEvents, ensureBlankTargetBridgeStmt, ensureProjectLanes } from '../../../db/shared/lanes'
+import { grantNewLaneStmt } from '../../../db/shared/lane-grants'
+import {
+  allocateSeqRange,
+  buildBulkEventInsertStmt,
+  buildBulkEventInsertStmts,
+  buildSettleSeqRangeStmt,
+} from './event-insert'
 import { fullProgressRecomputeStmts } from './progress-projection'
+import { withLongOperationTimeout } from '../../../db/shim/postgres'
 import { notifyProjectDoFileProgressChanged } from '../project-progress-broadcast'
-import { MAX_BUFFERED_SOURCE_ARTIFACT_BYTES, MAX_CELL_TEXT_BYTES } from '../../../shared/import-contract'
+import {
+  MAX_BUFFERED_SOURCE_ARTIFACT_BYTES,
+  MAX_CELL_TEXT_BYTES,
+  MAX_IMPORT_REQUEST_BODY_BYTES,
+} from '../../../shared/import-contract'
+import { readTextBodyWithLimit } from '../../../shared/http-body-limit'
+import { publishImportedTrack, type ImportedTrackPublication } from './import-track-publication'
+import { promoteCaptionsToRows, type CaptionRowsPromotion } from './import-caption-promotion'
 
 /** Rows per multi-row INSERT. Bounded by postgres.js's 65,534-bind-param
  *  ceiling: events rows bind 12 params, cells rows 20 → 1000 rows stays an
  *  order of magnitude under it while keeping SQL text small. */
 const BULK_ROWS = 1000
-const MAX_IMPORT_ATTACHMENTS = 10_000
+// AQU-1861: a silence-split media import attaches one clip window per segment,
+// and a long recording routinely splits into more segments than a Bible book
+// has verses. The old 10,000 ceiling rejected those imports at the very last
+// step — after every byte was uploaded and every cell written — and was itself
+// above what this route could execute: the finalize built ONE events INSERT for
+// all of them, and postgres.js refuses a statement binding 65,534+ values, so
+// anything past ~5,461 attachments (12 binds/row) died with
+// MAX_PARAMETERS_EXCEEDED before this check could ever have passed it.
+//
+// Every finalize statement is now bounded by BULK_ROWS (the events rows go
+// through buildBulkEventInsertStmts, the existence checks are paged), so the
+// ceiling is no longer a driver limit but a budget on how much work one request
+// may fan out to: ~4 pipelined statements per attachment. 20,000 clears a
+// silence-split recording of roughly eleven hours with headroom, while still
+// stopping one request from spending the shared Postgres backend without bound.
+const MAX_IMPORT_ATTACHMENTS = 20_000
 const MAX_IMPORT_WORD_TIMINGS = 50_000
 
 function optionalFiniteNonNegative(value: unknown): boolean {
@@ -103,10 +142,32 @@ async function runImportBatch(
   await db.batch(stmts)
 }
 
+/** The subset of `ids` that exist, looked up in BULK_ROWS-sized pages so one
+ *  statement's bind count never grows with the request (AQU-1861). `sql` is
+ *  given the page's placeholder list; `scope` binds ahead of the page. */
+async function selectExistingIds(
+  db: AquillaDb,
+  ids: string[],
+  sql: (placeholders: string) => string,
+  scope: unknown[],
+): Promise<Set<string>> {
+  const present = new Set<string>()
+  for (let i = 0; i < ids.length; i += BULK_ROWS) {
+    const page = ids.slice(i, i + BULK_ROWS)
+    const rows = await db
+      .prepare(sql(page.map(() => '?').join(', ')))
+      .bind(...scope, ...page)
+      .all<{ id: string }>()
+    for (const row of rows.results) present.add(row.id)
+  }
+  return present
+}
+
 export interface ImportRouteEnv {
   AQUILLA_PG?: AquillaDb
   SYNC_SECRET_KEY?: string
   ProjectSync?: DurableObjectNamespace
+  LANE_READ_WALL?: string
 }
 
 interface ImportFileMeta {
@@ -130,6 +191,8 @@ interface ImportFileMeta {
   importManifest?: Record<string, unknown>
   /** Sidebar folder — "OT"/"NT" or a named collection such as a Biblica title. */
   corpusMarker?: string
+  /** Smart Extensions apiRev 7: files.meta.extension (shared/tools/file-extension.ts). */
+  extension?: unknown
 }
 
 interface ImportCell {
@@ -173,6 +236,12 @@ interface ImportAudioAttachment {
   trimStartMs?: number
   trimEndMs?: number
   timings?: Array<{ word: string; t0: number; t1: number; start: number; end: number }>
+  transcription?: string
+  /** AQU-1565 follow-up: `'source'` for the shared programme audio a media
+   *  import attaches to every row. Absent is also `'source'` (AQU-1594). The route is
+   *  already Project Lead+ (source import), the same floor authorize.ts sets
+   *  for a `role: 'source'` attach from the outbox. */
+  role?: 'dub' | 'source'
 }
 
 interface ImportBody {
@@ -185,6 +254,10 @@ interface ImportBody {
   targets?: ImportTarget[]
   /** Hide the file in the same transaction that creates it. */
   stageEventId?: string
+  /** Smart Extensions apiRev 7: the extension running this import, with its
+   *  tool session token. Verified before anything is written; stamped into
+   *  events.provenance for the file.create and every cell. */
+  toolOrigin?: unknown
   clientTs?: number
   /** Raw bytes of the source file for formats that need round-trip fidelity
    *  (USFM today). Sent once with the first chunk alongside `file`. Stored in
@@ -201,6 +274,12 @@ interface ImportBody {
   publishEventId?: string
   /** Media metadata persisted atomically with the reveal event. */
   attachments?: ImportAudioAttachment[]
+  /** Attach a staged hidden caption file to this parent media timeline. */
+  trackPublication?: ImportedTrackPublication
+  /** AQU-1566: copy a caption content file into this linked video's rows. */
+  captionPromotion?: CaptionRowsPromotion
+  /** Linked picture, committed with the staged file reveal. */
+  video?: { id: string; coreMediaUrl: string }
 }
 
 function isImportBody(x: unknown): x is ImportBody {
@@ -212,8 +291,61 @@ function isImportBody(x: unknown): x is ImportBody {
     Array.isArray(b.cells) &&
     (b.targets === undefined || Array.isArray(b.targets)) &&
     (b.attachments === undefined || Array.isArray(b.attachments)) &&
+    (b.video === undefined || (b.video !== null && typeof b.video === 'object' && !Array.isArray(b.video))) &&
     (b.complete === undefined || typeof b.complete === 'boolean')
   )
+}
+
+/**
+ * The first refusal the audio rules give any of this finish's attachments
+ * (audio-event-rules.ts), or null. The caller's file answer, the project's
+ * lanes and the takes already stored under these audio ids are each read at
+ * most once, and only when a rule needs them, so a 20,000-cue import costs a
+ * few reads rather than one per attachment.
+ */
+async function importAttachmentRefusal(
+  db: AquillaDb,
+  env: ImportRouteEnv,
+  claims: SyncTokenClaims,
+  projectId: string,
+  fileId: string,
+  events: PersistedEvent[],
+): Promise<{ status: 403 | 422; reason: string } | null> {
+  const once = <T>(load: () => Promise<T>) => {
+    let pending: Promise<T> | undefined
+    return () => (pending ??= load())
+  }
+  const fileRefusal = once(() => fileScopeRefusal(db, claims, projectId, fileId))
+  const loadLanes = once(() => loadTargetLanes(db, projectId))
+  const storedTakes = once(async () => {
+    const audioIds = [...new Set(events.map((event) => (event.payload as { audioId: string }).audioId))]
+    const byKey = new Map<string, StoredTake>()
+    for (let i = 0; i < audioIds.length; i += BULK_ROWS) {
+      const page = audioIds.slice(i, i + BULK_ROWS)
+      const rows = await db
+        .prepare(
+          `SELECT a.cell_id, a.audio_id, ${STORED_TAKE_COLUMNS} FROM cell_audio a
+             LEFT JOIN lanes l ON l.id = a.lane_id
+            WHERE a.project_id = ? AND a.file_id = ? AND a.audio_id IN (${page.map(() => '?').join(', ')})`,
+        )
+        .bind(projectId, fileId, ...page)
+        .all<StoredTake & { cell_id: string; audio_id: string }>()
+      for (const { cell_id, audio_id, ...take } of rows.results) byKey.set(`${cell_id}\0${audio_id}`, take)
+    }
+    return byKey
+  })
+  const storedTake = async (cellId: string, audioId: string) =>
+    (await storedTakes()).get(`${cellId}\0${audioId}`) ?? null
+  const wallOn = laneReadWallEnabled(env.LANE_READ_WALL)
+  const requiredRole = requiredRoleFor('cell.audio.attach')
+  for (const event of events) {
+    const refused = await audioEventRefusal({
+      db, claims, raw: event as RawEvent<EventKind>, wallOn, laneReadWall: env.LANE_READ_WALL,
+      requiredRole, loadLanes, storedTake, fileRefusal,
+    })
+    if (refused) return refused
+  }
+  return null
 }
 
 /**
@@ -241,9 +373,42 @@ export async function handleBulkImportRequest(
   }
   const db = env.AQUILLA_PG
 
+  // AQU-1858: authenticate and size-gate BEFORE the body is materialized.
+  // Parsing first let an unauthenticated caller spend the isolate's shared
+  // ~128 MB of memory on a body this route was always going to refuse, taking
+  // every other request on that isolate down with it. Only the (project,
+  // file) scope check needs the parsed body; it runs below, on these claims.
+  const authHeader = request.headers.get('Authorization') ?? ''
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
+  const auth = await verifySyncToken(token, env.SYNC_SECRET_KEY)
+  if (!auth.ok) {
+    return withCors(new Response(auth.reason, { status: auth.status }), request)
+  }
+  // Smart Extensions apiRev 7: a CONTRIBUTOR may import into an extension
+  // DATA file through a verified extension. The caller says so up front
+  // (X-Aquilla-Extension-Data: 1) so every other below-lead request is still
+  // refused before its body is read (AQU-1858); the claim itself is verified
+  // once the body is parsed.
+  const extensionDataClaim = request.headers.get('X-Aquilla-Extension-Data') === '1'
+  if (auth.claims.role < (extensionDataClaim ? ROLE.CONTRIBUTOR : ROLE.PROJECT_LEAD)) {
+    return withCors(new Response('role too low for source import', { status: 403 }), request)
+  }
+
+  const read = await readTextBodyWithLimit(
+    request.headers,
+    request.body,
+    MAX_IMPORT_REQUEST_BODY_BYTES,
+  )
+  if (!read.ok) {
+    return withCors(
+      Response.json({ error: read.error, maxBytes: read.maxBytes }, { status: read.status }),
+      request,
+    )
+  }
+
   let body: unknown
   try {
-    body = await request.json()
+    body = JSON.parse(read.text)
   } catch {
     return withCors(new Response('invalid JSON body', { status: 400 }), request)
   }
@@ -252,6 +417,57 @@ export async function handleBulkImportRequest(
       new Response('body must be { projectId, fileId, cells[] }', { status: 400 }),
       request,
     )
+  }
+
+  // Auth, second half: the token must be scoped to the (project, file) the
+  // body names. Signature, audience and the PROJECT_LEAD+ role floor
+  // (source.* is importer/lead-only per role-policy.ts) were checked above,
+  // before the body was read.
+  const scope = verifyDocScope(auth.claims, { projectId: body.projectId, fileId: body.fileId })
+  if (!scope.ok) {
+    return withCors(new Response(scope.reason, { status: scope.status }), request)
+  }
+  const importAuthor = typeof auth.claims.username === 'string' && auth.claims.username.trim() !== ''
+    ? auth.claims.username
+    : `user:${auth.claims.userId}`
+  const toolClaim = body.toolOrigin !== undefined
+    ? await toolClaimVerified({ tool_origin: body.toolOrigin }, { projectId: body.projectId, author: importAuthor }, env.SYNC_SECRET_KEY)
+    : null
+  if (body.toolOrigin !== undefined && !toolClaim?.ok) {
+    return withCors(new Response('the extension identity on this import could not be verified (missing or invalid tool session)', { status: 403 }), request)
+  }
+  if (auth.claims.role < ROLE.PROJECT_LEAD) {
+    let dataFile = body.file?.role === EXTENSION_DATA_ROLE
+    if (!body.file) {
+      const row = await db
+        .prepare(`SELECT role FROM files WHERE id = ? AND project_id = ?`)
+        .bind(body.fileId, body.projectId)
+        .first<{ role: string | null }>()
+      dataFile = row?.role === EXTENSION_DATA_ROLE
+    }
+    if (!dataFile || !toolClaim?.ok) {
+      return withCors(new Response('role too low for source import', { status: 403 }), request)
+    }
+  }
+  if (body.video !== undefined) {
+    const video = body.video
+    const videoId = typeof video.coreMediaUrl === 'string' ? youTubeVideoId(video.coreMediaUrl) : null
+    const linkedYouTube = videoId !== null
+      && video.coreMediaUrl === `https://www.youtube.com/watch?v=${videoId}`
+    // Uploaded pictures must share a source attachment. The completion path
+    // also verifies that attachment's artifact belongs to this file.
+    const uploadedClip = typeof video.coreMediaUrl === 'string'
+      && video.coreMediaUrl.startsWith('frontier-audio://')
+      && (body.attachments ?? []).some(attachment => attachment?.url === video.coreMediaUrl)
+    if (!body.complete || body.file || body.cells.length !== 0
+      || body.targets?.length || 'trackPublication' in body || 'captionPromotion' in body
+      || typeof body.publishEventId !== 'string' || !body.publishEventId
+      || body.publishEventId.length > 255
+      || typeof video.id !== 'string' || !video.id || video.id.length > 255
+      || video.id === body.publishEventId
+      || (!linkedYouTube && !uploadedClip)) {
+      return withCors(new Response('invalid linked picture publication', { status: 400 }), request)
+    }
   }
   if (body.cells.length > MAX_CELLS_PER_REQUEST) {
     return withCors(
@@ -330,27 +546,73 @@ export async function handleBulkImportRequest(
     }
   }
 
-  // Auth: token must be scoped to this (project, file) and hold a source-write
-  // role. Source-side writes are PROJECT_LEAD+ (importer authority).
-  const authHeader = request.headers.get('Authorization') ?? ''
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
-  const auth = await verifyTokenForDoc(
-    token,
-    { projectId: body.projectId, fileId: body.fileId },
-    env.SYNC_SECRET_KEY,
-  )
-  if (!auth.ok) {
-    return withCors(new Response(auth.reason, { status: auth.status }), request)
-  }
-  if (auth.claims.role < ROLE.PROJECT_LEAD) {
-    return withCors(new Response('role too low for source import', { status: 403 }), request)
-  }
-
   const author =
     typeof auth.claims.username === 'string' && auth.claims.username.trim() !== ''
       ? auth.claims.username
       : `user:${auth.claims.userId}`
   const clientTs = typeof body.clientTs === 'number' ? body.clientTs : Date.now()
+
+  if (body.captionPromotion !== undefined) {
+    // Its own receipt (the parent's re-genesis id) replaces publishEventId:
+    // nothing is revealed, the parent is already live.
+    if (!body.complete || body.file || body.cells.length || body.targets?.length
+      || body.attachments?.length || 'publishEventId' in body || 'trackPublication' in body
+      || body.rawSource !== undefined || body.stageEventId !== undefined) {
+      return withCors(new Response('caption rows promotion requires an empty completion request', {
+        status: 400,
+      }), request)
+    }
+    try {
+      const result = await promoteCaptionsToRows(db, {
+        projectId: body.projectId, fileId: body.fileId, author,
+        role: auth.claims.role, clientTs, promotion: body.captionPromotion,
+      })
+      if (!result.ok) return withCors(new Response(result.reason, { status: result.status }), request)
+      if (env.ProjectSync) {
+        const notify = notifyProjectDoFileProgressChanged(
+          env, body.projectId, body.fileId, true,
+        ).catch(err => console.warn('[import] caption promotion notify failed:', err))
+        if (ctx) ctx.waitUntil(notify)
+        else await notify
+      }
+      return withCors(Response.json({ accepted: result.cellCount, fileId: body.fileId }), request)
+    } catch (err) {
+      console.error('[import] caption rows promotion failed:', err)
+      return withCors(Response.json({ error: 'Caption rows promotion failed' }, {
+        status: 500,
+      }), request)
+    }
+  }
+
+  if (body.trackPublication !== undefined) {
+    if (!body.complete || body.file || body.cells.length || body.targets?.length
+      || body.attachments?.length || !body.publishEventId) {
+      return withCors(new Response('text track publication requires an empty completion request', {
+        status: 400,
+      }), request)
+    }
+    try {
+      const result = await publishImportedTrack(db, {
+        projectId: body.projectId, fileId: body.fileId, author,
+        role: auth.claims.role, clientTs, publishEventId: body.publishEventId,
+        publication: body.trackPublication,
+      })
+      if (!result.ok) return withCors(new Response(result.reason, { status: result.status }), request)
+      if (env.ProjectSync) {
+        const notify = notifyProjectDoFileProgressChanged(
+          env, body.projectId, body.fileId, true,
+        ).catch(err => console.warn('[import] track publication notify failed:', err))
+        if (ctx) ctx.waitUntil(notify)
+        else await notify
+      }
+      return withCors(Response.json({ accepted: 0, fileId: body.fileId }), request)
+    } catch (err) {
+      console.error('[import] text track publication failed:', err)
+      return withCors(Response.json({ error: 'Text track publication failed' }, {
+        status: 500,
+      }), request)
+    }
+  }
 
   // The browser sends this empty, authenticated marker only after every
   // concurrent data chunk has settled. Source chunks intentionally perform no
@@ -359,6 +621,14 @@ export async function handleBulkImportRequest(
   // safe after a dropped response or a partial import.
   if (body.complete && !body.file && body.cells.length === 0) {
     const finalizedAt = Date.now()
+    // AQU-1876: these are the import's only full-file scans (every per-file
+    // and per-section counter for a file that may hold ~31k cells), so the
+    // finalize batch runs under the registered `import-finalize` ceiling
+    // instead of the 15s default every worker connection carries. The
+    // per-chunk cell writes stay on the default — statement_timeout is per
+    // statement, and a chunk's statements are bounded by the client's chunk
+    // size. See LONG_OPERATION_TIMEOUTS in db/shim/postgres.ts.
+    const finalizeDb = withLongOperationTimeout(db, 'import-finalize')
     const finalizeStmts: AquillaStatement[] = [
       fileCountersRecomputeStmt(db, body.projectId, body.fileId, finalizedAt),
       ...fullProgressRecomputeStmts(db, body.projectId, body.fileId, finalizedAt),
@@ -390,6 +660,9 @@ export async function handleBulkImportRequest(
           || !optionalFiniteNonNegative(attachment.trimStartMs)
           || !optionalFiniteNonNegative(attachment.trimEndMs)
           || !validImportTimings(attachment.timings)
+          || (attachment.transcription !== undefined &&
+            (typeof attachment.transcription !== 'string' || attachment.slot !== 'recording'))
+          || (attachment.role !== undefined && attachment.role !== 'dub' && attachment.role !== 'source')
           || (
             attachment.trimStartMs !== undefined
             && attachment.trimEndMs !== undefined
@@ -411,6 +684,10 @@ export async function handleBulkImportRequest(
             audioId: attachment.audioId,
             url: attachment.url,
             slot: attachment.slot,
+            // The shared programme clip. It performs the source, so it belongs
+            // to the source lane — not to a '' target lane the project may
+            // not have (AQU-1594). An explicit role on the attachment wins.
+            role: attachment.role ?? 'source',
             ...(attachment.mimeType !== undefined ? { mimeType: attachment.mimeType } : {}),
             ...(attachment.voiceId !== undefined ? { voiceId: attachment.voiceId } : {}),
             ...(attachment.referenceAudioId !== undefined ? { referenceAudioId: attachment.referenceAudioId } : {}),
@@ -418,34 +695,63 @@ export async function handleBulkImportRequest(
             ...(attachment.trimStartMs !== undefined ? { trimStartMs: attachment.trimStartMs } : {}),
             ...(attachment.trimEndMs !== undefined ? { trimEndMs: attachment.trimEndMs } : {}),
             ...(attachment.timings !== undefined ? { timings: attachment.timings } : {}),
+            ...(attachment.transcription !== undefined ? { transcription: attachment.transcription } : {}),
           },
           clientTs,
           serverTs: eventTs++,
         } as PersistedEvent<'cell.audio.attach'>)
       }
+      // AQU-2682 / AQU-2685: each attachment is a `cell.audio.attach`, held
+      // to the rules the events route applies to the same attach
+      // (audio-event-rules.ts), whatever role it names: source audio needs
+      // Project Lead and every language, an existing source clip may only be
+      // changed by a Maintainer, and every other attach meets the caller's
+      // file and language limits. Checked before anything below is written,
+      // so a refusal leaves the staged file hidden and no attach row behind.
+      // The file answer, the lanes and the stored takes are each read once.
+      if (finalizeEvents.length > 0) {
+        const refused = await importAttachmentRefusal(db, env, auth.claims, body.projectId, body.fileId, finalizeEvents)
+        if (refused) return withCors(new Response(refused.reason, { status: refused.status }), request)
+      }
       if (finalizeEvents.length > 0) {
         const cellIds = [...new Set(finalizeEvents.map((event) => event.cellId!))]
         const audioIds = [...new Set((body.attachments ?? []).map((attachment) => attachment.audioId))]
-        const cellPlaceholders = cellIds.map(() => '?').join(', ')
-        const audioPlaceholders = audioIds.map(() => '?').join(', ')
-        const [cells, artifacts] = await Promise.all([
-          db.prepare(
-            `SELECT cell_id FROM cells
+        // AQU-1861: these bind one value per id, so a 12,000-segment import put
+        // 12,000 of them in a single statement. Paged at BULK_ROWS — the budget
+        // the inserts use — no statement's bind count grows with the request.
+        const [presentCells, presentAudio] = await Promise.all([
+          selectExistingIds(
+            db,
+            cellIds,
+            (placeholders) => `SELECT cell_id AS id FROM cells
               WHERE project_id = ? AND file_id = ? AND side = 'source'
-                AND cell_id IN (${cellPlaceholders})`,
-          ).bind(body.projectId, body.fileId, ...cellIds).all<{ cell_id: string }>(),
-          db.prepare(
-            `SELECT audio_id FROM artifacts
+                AND cell_id IN (${placeholders})`,
+            [body.projectId, body.fileId],
+          ),
+          selectExistingIds(
+            db,
+            audioIds,
+            (placeholders) => `SELECT audio_id AS id FROM artifacts
               WHERE project_id = ? AND file_id = ? AND kind = 'audio'
-                AND audio_id IN (${audioPlaceholders})`,
-          ).bind(body.projectId, body.fileId, ...audioIds).all<{ audio_id: string }>(),
+                AND audio_id IN (${placeholders})`,
+            [body.projectId, body.fileId],
+          ),
         ])
-        if (new Set(cells.results.map((row) => row.cell_id)).size !== cellIds.length) {
+        if (presentCells.size !== cellIds.length) {
           return withCors(new Response('media attachment refers to a cell outside this file', { status: 409 }), request)
         }
-        if (new Set(artifacts.results.map((row) => row.audio_id)).size !== audioIds.length) {
+        if (presentAudio.size !== audioIds.length) {
           return withCors(new Response('media attachment has no matching uploaded artifact', { status: 409 }), request)
         }
+      }
+      if (body.video) {
+        finalizeEvents.push({
+          id: body.video.id, schemaVersion: 1, projectId: body.projectId,
+          fileId: body.fileId, cellId: null, parentId: null,
+          kind: 'file.video.set', author,
+          payload: { coreMediaUrl: body.video.coreMediaUrl },
+          clientTs, serverTs: eventTs++,
+        })
       }
       if (body.publishEventId) {
         const restoreEvent: PersistedEvent<'file.restore'> = {
@@ -465,7 +771,11 @@ export async function handleBulkImportRequest(
       }
       if (finalizeEvents.length > 0) {
         const seqBase = await allocateSeqRange(db, body.projectId, finalizeEvents.length)
-        finalizeStmts.push(buildBulkEventInsertStmt(db, finalizeEvents.map((event, index) => ({
+        // AQU-1861: ...Stmts, not ...Stmt — one statement per BULK_ROWS of
+        // attachments. A single INSERT binds 12 values per row, so one
+        // statement for every attachment in the request broke the driver's
+        // 65,534-bind ceiling on any import past ~5,461 segments.
+        finalizeStmts.push(...buildBulkEventInsertStmts(db, finalizeEvents.map((event, index) => ({
           id: event.id,
           schemaVersion: event.schemaVersion,
           projectId: event.projectId,
@@ -479,10 +789,14 @@ export async function handleBulkImportRequest(
           serverTs: event.serverTs,
           serverSeq: seqBase + index,
         }))))
-        for (const event of finalizeEvents) buildEventProjectionStmts(db, event, finalizeStmts)
+        finalizeEvents.forEach((event, index) => {
+          buildEventProjectionStmts(db, event, finalizeStmts, {
+            importPublicationSeq: seqBase + index,
+          })
+        })
         finalizeStmts.push(buildSettleSeqRangeStmt(db, body.projectId, seqBase))
       }
-      await runImportBatch(db, finalizeStmts)
+      await runImportBatch(finalizeDb, finalizeStmts)
     } catch (err) {
       console.error("[import] finalization failed:", err)
       return withCors(
@@ -546,6 +860,7 @@ export async function handleBulkImportRequest(
         ...(f.orderedBy !== undefined ? { orderedBy: f.orderedBy } : {}),
         ...(f.importManifest !== undefined ? { importManifest: f.importManifest } : {}),
         ...(f.corpusMarker !== undefined ? { corpusMarker: f.corpusMarker } : {}),
+        ...(f.extension !== undefined ? { extension: f.extension } : {}),
       },
       clientTs,
       serverTs: serverTs++,
@@ -581,7 +896,8 @@ export async function handleBulkImportRequest(
                project_id = excluded.project_id,
                format     = excluded.format,
                raw_source = excluded.raw_source,
-               created_at = excluded.created_at`,
+               created_at = excluded.created_at
+             WHERE file_source_blobs.project_id = excluded.project_id`,
           )
           .bind(body.fileId, body.projectId, body.rawSourceFormat, body.rawSource, Date.now()),
       )
@@ -665,6 +981,100 @@ export async function handleBulkImportRequest(
     })
   }
 
+  // AQU-1240: projection resolves cells.lane_id from `lanes`. Projects created
+  // by /__dev__/seed (and any path that skipped createProjectShared) have no
+  // rows there, so the subquery is NULL and the NOT NULL column 500s the
+  // whole chunk as "DB batch failed". Codex ingest already calls this;
+  // /import did not. Only a project with no lane rows at all: one that has
+  // lanes keeps them, because asking again from the file's languages would
+  // add a tagged lane beside a '' bridge, or a '' lane beside a tagged one
+  // (AQU-1594). The default-target bridge below covers projects that have lanes.
+  try {
+    const anyLane = await db
+      .prepare(`SELECT 1 AS present FROM lanes WHERE project_id = ? LIMIT 1`)
+      .bind(body.projectId)
+      .first<{ present: number }>()
+    if (!anyLane) {
+      await ensureProjectLanes(db, body.projectId, {
+        languages: body.file
+          ? { source: body.file.sourceLanguage, target: body.file.targetLanguage }
+          : undefined,
+        dataTargetTags: dataTargetTagsFromEvents(targetEvents),
+      })
+    }
+  } catch (err) {
+    console.error('[import] ensure lanes failed:', err)
+    return withCors(
+      Response.json({ error: 'DB batch failed' }, { status: 500 }),
+      request,
+    )
+  }
+
+  // AQU-2777: an import target that names no lane addresses the former default
+  // lane (legacy_tag ''), and the bridge spliced into the batch below mints
+  // that lane only on a project with NO target lane at all (AQU-1615). So on a
+  // project whose one target lane carries a real language — what picking a
+  // target language at project creation gives you — nothing resolved
+  // `cells.lane_id`, the NOT NULL column rejected the chunk, and the importer
+  // saw a 500 "DB batch failed" it then retried (the SDBH localized edition
+  // repro). AQU-2554 fixed the source side of that import; this is the target
+  // side, and it is the same family as AQU-1900 / AQU-1902.
+  //
+  // An import's targets are a bulk pre-fill sent with no file open, so the
+  // dialog has no active lane to name. With exactly one unarchived target lane
+  // there is only one lane they can mean: name it on the events BEFORE they are
+  // stored, which is where every other target write has its lane resolved
+  // (AQU-1902) — so the event log, the chain slot and the projection all agree,
+  // and a replay resolves the same lane. With more than one, the import must
+  // not choose for the user: that is a 422 the dialog can report, not a 500 it
+  // retries (AQU-1900's answer on /events).
+  if (targetEvents.some((event) => laneOfEvent(event.kind, event.payload) === '')) {
+    let laneRows: { id: string; legacy_tag: string | null; archived_at: string | null }[]
+    try {
+      laneRows = (
+        await db
+          .prepare(
+            `SELECT id, legacy_tag, archived_at FROM lanes
+              WHERE project_id = ? AND role = 'target'`,
+          )
+          .bind(body.projectId)
+          .all<{ id: string; legacy_tag: string | null; archived_at: string | null }>()
+      ).results
+    } catch (err) {
+      console.error('[import] target lane lookup failed:', err)
+      return withCors(Response.json({ error: 'DB batch failed' }, { status: 500 }), request)
+    }
+    // A project that has the '' lane (legacy) resolves as it always did, and one
+    // with no target lane at all gets the bridge below. Neither is touched here.
+    const hasDefaultLane = laneRows.some((lane) => (lane.legacy_tag ?? null) === '')
+    if (laneRows.length > 0 && !hasDefaultLane) {
+      const candidates = laneRows.filter(
+        (lane) => lane.archived_at == null && typeof lane.legacy_tag === 'string' && lane.legacy_tag !== '',
+      )
+      if (candidates.length !== 1) {
+        // Short enough to survive the client's 200-character detail slice
+        // (bulk-import.ts), which is what the import dialog shows the user.
+        return withCors(
+          Response.json(
+            {
+              error: candidates.length === 0
+                ? 'this project has no target language an import can fill'
+                : 'this import named no target language and this project has more than one; open a file in the language to fill, or import the source only',
+              lanes: candidates.map((lane) => lane.legacy_tag),
+            },
+            { status: 422 },
+          ),
+          request,
+        )
+      }
+      const targetLang = candidates[0]!.legacy_tag as string
+      for (const event of targetEvents) {
+        if (laneOfEvent(event.kind, event.payload) !== '') continue
+        event.payload = { ...(event.payload as Record<string, unknown>), targetLang }
+      }
+    }
+  }
+
   try {
     // One counter bump reserves a contiguous server_seq block for every event
     // in this request (file.create first, then cells in payload order — the
@@ -703,6 +1113,16 @@ export async function handleBulkImportRequest(
     for (let i = 0; i < cellEvents.length; i += BULK_ROWS) {
       stmts.push(buildBulkSourceCellCreateStmt(db, cellEvents.slice(i, i + BULK_ROWS)))
     }
+    // A default-lane target cell addresses ''. On a project with no target
+    // lane, create that bridge before the cell rows resolve lane_id, in this
+    // same batch. A project that already has any target lane inserts nothing.
+    if (targetEvents.some((event) => laneOfEvent(event.kind, event.payload) === '')) {
+      stmts.push(ensureBlankTargetBridgeStmt(db, body.projectId))
+      // AQU-1781: that bridge is a brand new target lane on a project that had
+      // none, so no member below Maintainer holds a grant for it. Grant it in
+      // the same batch, or the import lands in a lane only Maintainers can read.
+      stmts.push(grantNewLaneStmt(db, body.projectId, { legacyTag: '' }, null))
+    }
     for (let i = 0; i < targetEvents.length; i += BULK_ROWS) {
       stmts.push(buildBulkTargetCellCommitStmt(db, targetEvents.slice(i, i + BULK_ROWS)))
     }
@@ -717,6 +1137,18 @@ export async function handleBulkImportRequest(
       Response.json({ error: "DB batch failed" }, { status: 500 }),
       request,
     )
+  }
+
+  // Smart Extensions apiRev 7: attribute the file and its cells to the
+  // (verified) extension, exactly as an ordinary tool write is attributed.
+  if (toolClaim?.ok) {
+    const tagged = { tool_origin: body.toolOrigin }
+    const ids = [...(fileEvent ? [fileEvent.id] : []), ...cellEvents.map((e) => e.id)]
+    try {
+      await stampToolProvenance(db, ids.map((id) => ({ id, projectId: body.projectId, author: importAuthor, payload: tagged })), env.SYNC_SECRET_KEY)
+    } catch (err) {
+      console.warn('[import] tool provenance stamp failed:', err)
+    }
   }
 
   // The first chunk is the only one that creates a file. Notify once here;

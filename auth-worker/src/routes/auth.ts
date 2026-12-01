@@ -1,3 +1,6 @@
+import { accountMutation } from "../lib/account-mutation"
+import { requireSettingsProof, deployment, securityFactor, consumeFactor, securityAttempt } from "../lib/account-security"
+import { ANALYTICS_CONSENT_KEY, ANALYTICS_DISCLOSURE_VERSION, parseAnalyticsDecision } from "../../../shared/analytics-consent"
 // Auth routes ported from frontier-server/cloudflare/src/routes/auth.ts.
 //
 // All routes are mounted under `/api/v2/auth/*` by src/index.ts so the
@@ -7,15 +10,15 @@
 // Neon is authoritative. AQU-713 adds a one-way, read-only bridge for a legacy
 // identity only when no case-insensitive Neon identity exists.
 
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import type {
   AuthHonoEnv,
 } from "../middleware/auth"
 import { authMiddleware } from "../middleware/auth"
-import { JWTService, isPastHalfLife } from "../auth/jwt"
-import { sendPasswordResetEmail, sendWelcomeEmail } from "../services/email"
+import { JWTService, SessionInvalidatedError, isPastHalfLife } from "../auth/jwt"
+import { sendPasswordResetEmail, sendVerificationEmail, sendWelcomeEmail } from "../services/email"
 import {
   absorbPasswordVerificationCost,
   hashPasswordWerkzeugScrypt,
@@ -26,6 +29,7 @@ import {
 // email-verification tokens are bearer credentials of the same kind and had
 // no reason to be the only ones kept in plaintext at rest.
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import { passwordResetReturnTo } from "../../../shared/password-reset-return-to"
 import {
   countRecentEvents,
   ipIdentifier,
@@ -36,9 +40,18 @@ import {
   recordAuthEvent,
   REGISTER_MAX_PER_IP,
   RESET_REQUEST_MAX_PER_IDENTIFIER,
+  userIdentifier,
+  VERIFY_RESEND_MAX_PER_USER,
 } from "../utils/rate-limit"
-import { revokeToken } from "../utils/token-revocation"
+import { revokeSessionFamily, revokeToken } from "../utils/token-revocation"
+import { parseAdminEmails } from "../middleware/platform-admin"
+import {
+  checkDevAccess,
+  DEV_ACCESS_RESTRICTED,
+  devAccessRestrictedMessage,
+} from "../services/dev-access"
 import { evictUserSessions } from "../lib/session-cache"
+import { withPostResponseDb } from "../lib/post-response-db"
 import {
   LegacyUserMigrationError,
   migrateLegacyUserCandidate,
@@ -79,16 +92,34 @@ function clientIp(c: { req: { header(name: string): string | undefined } }): str
 
 const auth = new Hono<AuthHonoEnv>()
 
+const MAX_PASSWORD_LENGTH = 1024
+
+// [Pen test] Auth & session mgmt (2026-11-09): usernames were free-form, so a
+// new account could carry zero-width / bidi-override / control characters.
+// Those render identically to a real collaborator's name in presence, @mentions
+// and "<inviter> invited you" emails (and `LOWER()` uniqueness treats "admin"
+// and "admin\u200b" as different accounts). Reject Unicode control/format/
+// separator code points other than the plain space and surrounding whitespace
+// — ordinary names (including non-Latin scripts and inner spaces) are untouched,
+// and the signup form already trims.
+const INVISIBLE_USERNAME_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/u
+export function isAcceptableUsername(value: string): boolean {
+  return value === value.trim() && !INVISIBLE_USERNAME_CHARS.test(value)
+}
+
 const registerSchema = z.object({
-  username: z.string().min(3).max(50),
+  username: z.string().min(3).max(50).refine(isAcceptableUsername, {
+    message: "Username contains invisible or control characters",
+  }),
   email: z.string().email(),
-  password: z.string().min(8),
+  // Upper bound caps scrypt/bcrypt CPU cost from absurdly long inputs.
+  password: z.string().min(8).max(MAX_PASSWORD_LENGTH),
 })
 
 const loginSchema = z.object({
   // Can be username or email.
-  username: z.string(),
-  password: z.string(),
+  username: z.string().max(320),
+  password: z.string().max(MAX_PASSWORD_LENGTH),
   // Opt-in web handshake: establish valid D1 credentials before telling the
   // browser that the continuation will contact GitLab. Other API clients keep
   // the original one-request login behavior.
@@ -98,12 +129,15 @@ const loginSchema = z.object({
 
 const passwordResetRequestSchema = z.object({
   email: z.string().email(),
+  return_to: z.string().max(512).optional(),
 })
 
 const passwordResetSchema = z.object({
   token: z.string(),
   username: z.string(),
-  new_password: z.string().min(8),
+  new_password: z.string().min(8).max(MAX_PASSWORD_LENGTH),
+  factor_code: z.string().max(64).optional(),
+  recovery: z.boolean().optional(),
 })
 
 const verifyResetTokenSchema = z.object({
@@ -119,7 +153,7 @@ interface ResetTokenRow {
   expires_at: string
 }
 
-function legacyD1Config(
+export function legacyD1Config(
   env: AuthHonoEnv["Bindings"],
 ): FrontierD1Config | null {
   if (String(env.LEGACY_USER_MIGRATION_ENABLED).toLowerCase() !== "true") {
@@ -142,7 +176,7 @@ function legacyD1Config(
   }
 }
 
-function legacyMigrationRuntime(env: AuthHonoEnv["Bindings"]): LegacyMigrationRuntime | null {
+export function legacyMigrationRuntime(env: AuthHonoEnv["Bindings"]): LegacyMigrationRuntime | null {
   const d1 = legacyD1Config(env)
   if (!d1) return null
 
@@ -158,6 +192,22 @@ function legacyMigrationRuntime(env: AuthHonoEnv["Bindings"]): LegacyMigrationRu
     d1,
     gitlab: { gitlabUrl, gitlabToken, accessToken: "" },
   }
+}
+
+/** AQU-2469: the sign-in / sign-up answer for an account dev does not admit.
+ *  `detail` as well as `error`, because the SPA's sign-up path reads `detail`. */
+export function devAccessRefusal(
+  c: Context<AuthHonoEnv>,
+  reason: "not_listed" | "unavailable",
+): Response {
+  if (reason === "unavailable") {
+    const message = "Unable to check dev access right now. Please retry."
+    return c.json({ error: message, detail: message, code: DEV_ACCESS_RESTRICTED }, 503)
+  }
+  return c.json(
+    { error: devAccessRestrictedMessage(c.env), detail: devAccessRestrictedMessage(c.env), code: DEV_ACCESS_RESTRICTED },
+    403,
+  )
 }
 
 auth.post("/register", zValidator("json", registerSchema), async (c) => {
@@ -195,6 +245,47 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
     }
     await recordAuthEvent(c.env.AQUILLA_PG, "register", ipIdent, true)
 
+    // [Pen test] Infra (2026-10-16): on non-production deploys (PR previews)
+    // the ADMIN_EMAILS bootstrap names a fixture account, and the admin
+    // step-up code is returned inline (`devCode`). If that fixture row is
+    // missing (e.g. after the nightly dev-branch restore) anyone could
+    // self-register the address and become platform admin. Refuse to mint
+    // public accounts for allowlisted addresses; same 409 shape as a duplicate.
+    if (c.env.ENVIRONMENT !== "production") {
+      const reserved = parseAdminEmails(c.env)
+      if (reserved.has(email.trim().toLowerCase()) || reserved.has(username.trim().toLowerCase())) {
+        return c.json({ detail: "User already exists", error: "Registration failed" }, 409)
+      }
+    }
+
+    // [Pen test] Auth & session (2026-11-16): the same refusal for the
+    // `platform_admins` TABLE, in every environment. Admin identity is by
+    // email, a row may be added before its owner signs up
+    // (docs/DEPLOYMENT-ENVIRONMENTS.md), and this route proves nothing about
+    // who holds the mailbox — so whoever registered a pre-provisioned address
+    // first became that platform admin. The emailed step-up code was the only
+    // thing in the way, and it is off on dev (AQU-2470), where the access list
+    // below also waves every admin email through (AQU-2469). The owner signs
+    // up with Google, which proves the mailbox, or is added to the table after
+    // registering. Read directly rather than through isPlatformAdminEmail,
+    // which answers "not an admin" when the read fails: here a failed read
+    // must refuse (it throws into the 500 below), not admit.
+    const adminIdentity = await c.env.AQUILLA_PG.prepare(
+      "SELECT 1 AS ok FROM platform_admins WHERE email = LOWER(?) OR email = LOWER(?)",
+    )
+      .bind(email.trim(), username.trim())
+      .first<{ ok: number }>()
+    if (adminIdentity) {
+      return c.json({ detail: "User already exists", error: "Registration failed" }, 409)
+    }
+
+    // AQU-2469: on dev, only listed emails may create an account. Without
+    // this the account would be created and then refused on its first request.
+    const devAccess = await checkDevAccess(c.env, email)
+    if (!devAccess.allowed) {
+      return devAccessRefusal(c, devAccess.reason)
+    }
+
     // Uniqueness is case-insensitive (AQU-340): reject `ryan` when `Ryan`
     // already exists so we never mint case-twin accounts that then collide in
     // lookups/@mentions/audit trails. The row still stores the exact casing the
@@ -202,9 +293,13 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
     // chosen casing is preserved for display. Email is likewise compared
     // case-insensitively (it is the closest sibling identifier).
     const existingUser = await c.env.AQUILLA_PG.prepare(
-      "SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)",
+      // [Pen test] Also reject a username equal to someone's email (and an
+      // email equal to someone's username): login resolves username before
+      // email, so a username of "victim@example.com" would shadow the
+      // victim's email login (DoS / identity confusion).
+      "SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) OR LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)",
     )
-      .bind(username, email)
+      .bind(username, email, username, email)
       .first<ExistingUserCheck>()
     if (existingUser) {
       return c.json(
@@ -246,11 +341,11 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
 
     const result = await c.env.AQUILLA_PG.prepare(
       `INSERT INTO users (username, email, password_hash)
-       VALUES (?, ?, ?)`,
+       VALUES (?, ?, ?) RETURNING id`,
     )
       .bind(username, email, passwordHash)
-      .run()
-    if (!result.success) {
+      .first<{ id: number }>()
+    if (!result) {
       throw new Error("Failed to create user in database")
     }
 
@@ -264,24 +359,12 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
         .bind(username)
         .first<{ id: number }>()
       if (created) {
-        const verifyToken = crypto.randomUUID().replace(/-/g, "")
-        const expiresAt = new Date(
-          Date.now() + 7 * 24 * 60 * 60 * 1000,
-        ).toISOString()
-        // [Pen test] Auth & session mgmt (2026-08-24): stored as a SHA-256
-        // digest, same as the reset token. This one is lower-value (it marks
-        // an address verified, it doesn't take over the account) but it lived
-        // in plaintext next to the reset token for the same reason, and the
-        // fix is identical. (2026-09-07, OPS-31: the plaintext `token` column
-        // is gone — migration 0081 — so there is no longer a NULL to write.)
-        await c.env.AQUILLA_PG.prepare(
-          `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
-           VALUES (?, ?, ?)`,
+        verifyUrl = await mintVerificationLink(
+          c.env.AQUILLA_PG,
+          created.id,
+          c.env.BASE_URL || "https://aquilla.app",
+          { replaceExisting: false },
         )
-          .bind(created.id, await sha256Hex(verifyToken), expiresAt)
-          .run()
-        const baseUrl = c.env.BASE_URL || "https://aquilla.app"
-        verifyUrl = `${baseUrl}/verify-email?token=${verifyToken}`
         await logActivity(c.env.AQUILLA_PG, created.id, "register", "Account created")
       }
     } catch (err) {
@@ -301,7 +384,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
     }
 
     const jwtService = new JWTService(c.env)
-    const accessToken = await jwtService.createAccessToken(username)
+    const accessToken = await jwtService.createAccessToken(username, undefined, result.id)
     return c.json({
       access_token: accessToken,
       token_type: "bearer",
@@ -502,6 +585,23 @@ auth.post("/token", async (c) => {
       return c.json({ error: "Incorrect username/email or password" }, 401)
     }
 
+    // [Pen test] Auth & session mgmt (2026-11-02): the per-identifier lockout
+    // above keys on whatever string the caller typed, and login resolves a
+    // username OR an email (case-insensitively) to the same account — so one
+    // account has at least two lockout buckets, and alternating between its
+    // username and its email doubled the guesses per window (more with
+    // surrounding whitespace variants the DB lookup tolerates). Also count
+    // failures against the resolved account id, which the typed string cannot
+    // vary. Same threshold, no new friction for a real user.
+    const accountIdent = `acct:${user.id}`
+    if (
+      !passwordAlreadyVerified &&
+      (await countRecentEvents(c.env.AQUILLA_PG, "login", accountIdent, { onlyFailures: true })) >=
+        LOGIN_MAX_FAILURES_PER_IDENTIFIER
+    ) {
+      return c.json({ error: "Too many login attempts. Please try again later." }, 429)
+    }
+
     let isValidPassword = passwordAlreadyVerified
     try {
       const result = passwordAlreadyVerified
@@ -512,9 +612,9 @@ auth.post("/token", async (c) => {
         try {
           const newHash = await hashPasswordWerkzeugScrypt(password)
           await c.env.AQUILLA_PG.prepare(
-            "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND password_hash = ?",
           )
-            .bind(newHash, user.id)
+            .bind(newHash, user.id, user.password_hash)
             .run()
           user.password_hash = newHash
         } catch (rehashError) {
@@ -529,9 +629,19 @@ auth.post("/token", async (c) => {
       await Promise.all([
         recordAuthEvent(c.env.AQUILLA_PG, "login", identifier, false),
         recordAuthEvent(c.env.AQUILLA_PG, "login", ipIdent, false),
+        recordAuthEvent(c.env.AQUILLA_PG, "login", accountIdent, false),
         logActivity(c.env.AQUILLA_PG, user.id, "login_failed", "Incorrect password"),
       ])
       return c.json({ error: "Incorrect username/email or password" }, 401)
+    }
+
+    // AQU-2469: on dev, refuse a correct password from an account that is
+    // neither a platform admin nor on the dev access list. Checked only after
+    // the password, so the answer never tells a stranger who is on the list.
+    // resolveSession enforces the same rule on every later request.
+    const devAccess = await checkDevAccess(c.env, user.email)
+    if (!devAccess.allowed) {
+      return devAccessRefusal(c, devAccess.reason)
     }
 
     await Promise.all([
@@ -540,12 +650,13 @@ auth.post("/token", async (c) => {
       logActivity(c.env.AQUILLA_PG, user.id, "login", "Signed in"),
     ])
 
-    const accessToken = await jwtService.createAccessToken(user.username)
+    const accessToken = await jwtService.createAccessToken(user.username, undefined, user.id, user.session_version ?? 0)
     return c.json({
       access_token: accessToken,
       token_type: "bearer",
     })
   } catch (error) {
+    if (error instanceof SessionInvalidatedError) return c.json({ error: "Session invalidated. Please log in again." }, 401)
     console.error("Login error:", error)
     return c.json({ error: "Login failed" }, 500)
   }
@@ -608,16 +719,24 @@ auth.post("/refresh", authMiddleware, async (c) => {
 
   // user.username (not payload.sub) is the canonical record — sub may differ in
   // case, since login resolves the user case-insensitively.
-  const { token, payload: minted } = await jwtService.createAccessTokenWithPayload(
-    user.username,
-    typeof payload.sst === "number" ? payload.sst : payload.iat,
-  )
-  return c.json({
-    access_token: token,
-    token_type: "bearer",
-    refreshed: true,
-    expires_at: minted.exp,
-  })
+  try {
+    const { token, payload: minted } = await jwtService.createAccessTokenWithPayload(
+      user.username,
+      typeof payload.sst === "number" ? payload.sst : payload.iat,
+      typeof payload.sid === "string" ? payload.sid : undefined,
+      user.id,
+      user.session_version ?? 0,
+    )
+    return c.json({
+      access_token: token,
+      token_type: "bearer",
+      refreshed: true,
+      expires_at: minted.exp,
+    })
+  } catch (error) {
+    if (error instanceof SessionInvalidatedError) return c.json({ error: "Session invalidated. Please log in again." }, 401)
+    throw error
+  }
 })
 
 // [Pen test] Auth & session mgmt (2026-08-03): there was previously no
@@ -635,6 +754,15 @@ auth.post("/logout", authMiddleware, async (c) => {
   if (payload.jti) {
     try {
       await revokeToken(c.env.AQUILLA_PG, payload.jti, user.id, payload.exp)
+      // Also kill earlier tokens in the same refresh chain: refresh leaves the
+      // previous token valid, so a copy of it would otherwise outlive logout.
+      if (typeof payload.sid === "string") {
+        const sessionStart = typeof payload.sst === "number" ? payload.sst : payload.iat
+        const maxAgeDays = parseInt(c.env.MAX_SESSION_AGE_DAYS || "90", 10)
+        await revokeSessionFamily(
+          c.env.AQUILLA_PG, payload.sid, user.id, sessionStart + maxAgeDays * 86400,
+        )
+      }
     } catch (err) {
       console.error("[auth] logout revoke failed:", err)
       return c.json({ error: "Failed to log out" }, 500)
@@ -677,11 +805,19 @@ auth.post("/logout", authMiddleware, async (c) => {
 // translator who has lost email access, a new admin route is needed. Track
 // separately.
 
+/** AQU-2259: the longest display name PATCH /auth/me accepts, after trimming. */
+const DISPLAY_NAME_MAX_LENGTH = 80
+
 const patchMeSchema = z.object({
   // Only safe, non-identity fields may be updated by the user themselves.
   // Username and password fields are explicitly rejected below even if they
   // somehow pass schema validation, to make the policy unmistakable.
   preferences: z.record(z.string(), z.unknown()).optional(),
+  // AQU-2259: the name shown for this person (onboarding's "What should we
+  // call you?"). Checked in the handler: trimmed, at most
+  // DISPLAY_NAME_MAX_LENGTH, no control characters; empty clears it, so
+  // COALESCE(display_name, username) readers fall back to the username.
+  display_name: z.string().max(1000).optional(),
   // Explicitly reject identity-change fields so a client sending them gets
   // a clear 403 rather than a silent no-op.
   username: z.string().optional(),
@@ -720,11 +856,47 @@ auth.patch("/me", authMiddleware, zValidator("json", patchMeSchema), async (c) =
     )
   }
 
-  // Safe update: preferences only.
-  if (body.preferences !== undefined) {
-    const preferencesJson = JSON.stringify(body.preferences)
+  // AQU-2259: the display name. Validated before anything is written, so a
+  // refused name never half-applies a request that also carries preferences.
+  let displayName: string | null | undefined
+  if (body.display_name !== undefined) {
+    const trimmed = body.display_name.trim()
+    if (trimmed.length > DISPLAY_NAME_MAX_LENGTH) {
+      return c.json({ error: `display_name must be at most ${DISPLAY_NAME_MAX_LENGTH} characters` }, 400)
+    }
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+      return c.json({ error: "display_name must not contain control characters" }, 400)
+    }
+    displayName = trimmed === "" ? null : trimmed
+  }
+
+  // Safe updates: preferences and the display name.
+  if (displayName !== undefined) {
     await c.env.AQUILLA_PG.prepare(
-      "UPDATE users SET preferences = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+      .bind(displayName, user.id)
+      .run()
+    evictUserSessions(user.id)
+  }
+  if (body.preferences !== undefined) {
+    if (Object.hasOwn(body.preferences, ANALYTICS_CONSENT_KEY)) return c.json({ error: "use the analytics-consent endpoint" }, 400)
+    const preferencesJson = JSON.stringify(body.preferences)
+    // [Pen test] Auth & session mgmt (2026-11-02): this replace-style write had
+    // no size bound, unlike PATCH /auth/me/preferences. The blob is read back
+    // by `SELECT * FROM users` on every session hydration, so an oversized one
+    // (own account, or a stolen token) slows every authenticated request for
+    // that user and bloats the per-isolate session cache. Same 256 KB ceiling.
+    if (new TextEncoder().encode(preferencesJson).length > PREFERENCES_STORED_MAX_BYTES) {
+      return c.json({ error: "preferences too large" }, 413)
+    }
+    await c.env.AQUILLA_PG.prepare(
+      `UPDATE users SET preferences = (?::text::jsonb || CASE
+        WHEN NOT pg_input_is_valid(preferences, 'jsonb') THEN '{}'::jsonb
+        WHEN jsonb_typeof(preferences::jsonb) <> 'object' THEN '{}'::jsonb
+        WHEN jsonb_exists(preferences::jsonb, 'privacy.analytics.v1') THEN jsonb_build_object('privacy.analytics.v1', preferences::jsonb -> 'privacy.analytics.v1')
+        ELSE '{}'::jsonb END)::text, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
     )
       .bind(preferencesJson, user.id)
       .run()
@@ -733,10 +905,10 @@ auth.patch("/me", authMiddleware, zValidator("json", patchMeSchema), async (c) =
 
   // Re-fetch to return the canonical record.
   const updated = await c.env.AQUILLA_PG.prepare(
-    "SELECT id, username, email, preferences FROM users WHERE id = ?",
+    "SELECT id, username, email, preferences, display_name FROM users WHERE id = ?",
   )
     .bind(user.id)
-    .first<{ id: number; username: string; email: string; preferences: string }>()
+    .first<{ id: number; username: string; email: string; preferences: string; display_name: string | null }>()
 
   if (!updated) return c.json({ error: "user not found" }, 404)
 
@@ -752,8 +924,214 @@ auth.patch("/me", authMiddleware, zValidator("json", patchMeSchema), async (c) =
     username: updated.username,
     email: updated.email,
     preferences,
+    display_name: updated.display_name ?? null,
   })
 })
+
+// AQU-2264: a person's preferences, merged rather than replaced.
+//
+// PATCH /auth/me above REPLACES the whole `users.preferences` blob, so every
+// caller had to read it, change one key and send it all back — and two
+// devices, or two features, doing that at once lose one of the writes. Here a
+// caller sends only the keys it is changing, and one UPDATE merges them into
+// the row as it stands at that moment, so writers that touch different keys
+// never undo each other. (PATCH /auth/me keeps replacing for older clients.)
+//
+//   set          — written over whatever is stored.
+//   setIfAbsent  — written only for keys the person has none of yet: the
+//                  first device's values become theirs, and later devices
+//                  take those instead of offering their own.
+//
+// GET /auth/me/preferences reads the row itself. GET /auth/me answers from the
+// isolate's session cache, which can be up to 30 s behind a write made through
+// another isolate — too stale for a second device opening the recorder.
+
+/** Most keys one request may write. */
+const PREFERENCES_PATCH_MAX_KEYS = 64
+/** Longest key name. */
+const PREFERENCES_KEY_MAX_LENGTH = 100
+/** Most bytes of JSON one request may write. */
+const PREFERENCES_PATCH_MAX_BYTES = 16 * 1024
+/** A record already this large takes no more writes. */
+const PREFERENCES_STORED_MAX_BYTES = 256 * 1024
+
+const preferenceEntriesSchema = z.record(
+  z.string().min(1).max(PREFERENCES_KEY_MAX_LENGTH),
+  z.unknown(),
+)
+const patchPreferencesSchema = z.object({
+  set: preferenceEntriesSchema.optional(),
+  setIfAbsent: preferenceEntriesSchema.optional(),
+}).strict()
+
+/** The stored text as an object; anything that is not a JSON object reads as {}. */
+function parseStoredPreferences(text: string | null | undefined): Record<string, unknown> {
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text) as unknown
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+auth.get("/me/preferences", authMiddleware, async (c) => {
+  const user = c.get("user")
+  const row = await c.env.AQUILLA_PG.prepare("SELECT preferences FROM users WHERE id = ?")
+    .bind(user.id)
+    .first<{ preferences: string }>()
+  if (!row) return c.json({ error: "user not found" }, 404)
+  return c.json({ preferences: parseStoredPreferences(row.preferences) })
+})
+
+auth.patch(
+  "/me/preferences",
+  authMiddleware,
+  zValidator("json", patchPreferencesSchema),
+  async (c) => {
+    const { set = {}, setIfAbsent = {} } = c.req.valid("json")
+    if (Object.hasOwn(set, ANALYTICS_CONSENT_KEY) || Object.hasOwn(setIfAbsent, ANALYTICS_CONSENT_KEY)) return c.json({ error: "use the analytics-consent endpoint" }, 400)
+    const keyCount = Object.keys(set).length + Object.keys(setIfAbsent).length
+    if (keyCount === 0) return c.json({ error: "nothing to save" }, 400)
+    if (keyCount > PREFERENCES_PATCH_MAX_KEYS) {
+      return c.json({ error: `at most ${PREFERENCES_PATCH_MAX_KEYS} preferences per request` }, 400)
+    }
+    const setJson = JSON.stringify(set)
+    const absentJson = JSON.stringify(setIfAbsent)
+    if (new TextEncoder().encode(setJson + absentJson).length > PREFERENCES_PATCH_MAX_BYTES) {
+      return c.json({ error: "preferences too large" }, 413)
+    }
+
+    const user = c.get("user")
+    // One statement, so the merge reads the row as it is when the write
+    // lands — a write from another device in between is kept, not undone.
+    // `absent || stored || set`: stored keys beat setIfAbsent, set beats both.
+    // The nested CASE (evaluation order is guaranteed only inside CASE) turns a
+    // record that is not a JSON object into {} rather than failing the write.
+    const row = await c.env.AQUILLA_PG.prepare(
+      `UPDATE users
+          SET preferences = (
+                ?::text::jsonb
+                || CASE
+                     WHEN NOT pg_input_is_valid(preferences, 'jsonb') THEN '{}'::jsonb
+                     WHEN jsonb_typeof(preferences::jsonb) <> 'object' THEN '{}'::jsonb
+                     ELSE preferences::jsonb
+                   END
+                || ?::text::jsonb
+              )::text,
+              updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND length(preferences) <= ?
+        RETURNING preferences`,
+    )
+      .bind(absentJson, setJson, user.id, PREFERENCES_STORED_MAX_BYTES)
+      .first<{ preferences: string }>()
+    if (!row) return c.json({ error: "preferences are full" }, 413)
+    // The session cache holds the row, preferences included.
+    evictUserSessions(user.id)
+    return c.json({ preferences: parseStoredPreferences(row.preferences) })
+  },
+)
+
+// AQU-2381: only the authenticated user owns this preference. Never accept an
+// account id from the client. Server timestamps and revisions record confirmation.
+const analyticsChoiceSchema = z.object({
+  allowed: z.boolean(),
+  disclosureVersion: z.literal(ANALYTICS_DISCLOSURE_VERSION),
+  source: z.enum(["signup", "settings"]),
+  expectedRevision: z.string().nullable(),
+}).strict()
+
+// AQU-2534: historical proof can only associate local data with this already
+// authenticated account. It never issues a token or enables expired sessions.
+auth.post("/me/local-data-owner", authMiddleware, zValidator("json", z.object({ previousToken: z.string().min(1).max(8192) }).strict()), async c => {
+  c.header("Cache-Control", "no-store")
+  return c.json({ sameAccount: await new JWTService(c.env).ownsHistoricalToken(c.req.valid("json").previousToken, c.get("user")) })
+})
+
+auth.get("/me/analytics-consent", authMiddleware, async (c) => {
+  const user = c.get("user")
+  const row = await c.env.AQUILLA_PG.prepare("SELECT preferences FROM users WHERE id = ?")
+    .bind(user.id).first<{ preferences: string }>()
+  if (!row) return c.json({ error: "user not found" }, 404)
+  c.header("Cache-Control", "no-store")
+  return c.json({ accountId: String(user.id), decision: parseAnalyticsDecision(parseStoredPreferences(row.preferences)[ANALYTICS_CONSENT_KEY]) })
+})
+
+auth.put("/me/analytics-consent", authMiddleware, zValidator("json", analyticsChoiceSchema), async (c) => {
+  const user = c.get("user")
+  const choice = c.req.valid("json")
+  const decision = {
+    allowed: choice.allowed, disclosureVersion: ANALYTICS_DISCLOSURE_VERSION,
+    source: choice.source, decidedAt: new Date().toISOString(), revision: crypto.randomUUID(),
+  }
+  // Retry unrelated preference writes, but never overwrite a newer consent
+  // decision. Every attempt compares both the consent revision and full blob.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await c.env.AQUILLA_PG.prepare("SELECT preferences FROM users WHERE id = ?")
+      .bind(user.id).first<{ preferences: string }>()
+    if (!row) return c.json({ error: "user not found" }, 404)
+    const stored = parseStoredPreferences(row.preferences)
+    const current = parseAnalyticsDecision(stored[ANALYTICS_CONSENT_KEY])
+    if ((current?.revision ?? null) !== choice.expectedRevision) return c.json({ error: "choice changed; reload before confirming" }, 409)
+    const nextPreferences = JSON.stringify({ ...stored, [ANALYTICS_CONSENT_KEY]: decision })
+    if (new TextEncoder().encode(nextPreferences).length > PREFERENCES_STORED_MAX_BYTES) return c.json({ error: "preferences are full" }, 413)
+    const updated = await c.env.AQUILLA_PG.prepare(
+      "UPDATE users SET preferences = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND preferences = ? RETURNING id",
+    ).bind(nextPreferences, user.id, row.preferences).first<{ id: number }>()
+    if (!updated) continue
+    evictUserSessions(user.id)
+    c.header("Cache-Control", "no-store")
+    return c.json({ accountId: String(user.id), decision })
+  }
+  return c.json({ error: "preferences changed; reload before confirming" }, 409)
+})
+
+/** How long a verification link stays usable. Registration and the
+ *  resend button in account settings both mint on this window (AQU-2636). */
+const VERIFICATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Mint a fresh email-verification link for one account and return its URL.
+ *
+ * `replaceExisting` deletes any earlier unused link for the same user first,
+ * so the newest link is the only one that verifies — the same single-use
+ * discipline /verify-email already applies when it spends one. The resend
+ * route needs that; registration does not (a brand-new row has no tokens), and
+ * the signup path keeps doing exactly the one write it always did.
+ *
+ * [Pen test] Auth & session mgmt (2026-08-24): stored as a SHA-256 digest,
+ * same as the reset token. This one is lower-value (it marks an address
+ * verified, it doesn't take over the account) but it lived in plaintext next
+ * to the reset token for the same reason, and the fix is identical.
+ * (2026-09-07, OPS-31: the plaintext `token` column is gone — migration 0081 —
+ * so there is no longer a NULL to write.) The plaintext exists only inside
+ * the emailed link; nothing logs it and no response carries it.
+ */
+async function mintVerificationLink(
+  db: AquillaDb,
+  userId: number,
+  baseUrl: string,
+  { replaceExisting }: { replaceExisting: boolean },
+): Promise<string> {
+  const token = crypto.randomUUID().replace(/-/g, "")
+  const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString()
+  if (replaceExisting) {
+    await db
+      .prepare("DELETE FROM email_verification_tokens WHERE user_id = ?")
+      .bind(userId)
+      .run()
+  }
+  await db
+    .prepare(
+      `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+       VALUES (?, ?, ?)`,
+    )
+    .bind(userId, await sha256Hex(token), expiresAt)
+    .run()
+  return `${baseUrl}/verify-email?token=${token}`
+}
 
 const verifyEmailSchema = z.object({ token: z.string().min(8) })
 
@@ -796,6 +1174,62 @@ auth.post("/verify-email", zValidator("json", verifyEmailSchema), async (c) => {
     .bind(row.user_id)
     .run()
   return c.json({ verified: true })
+})
+
+/**
+ * POST /api/v2/auth/me/resend-verification — AQU-2636.
+ *
+ * Mails the signed-in account a fresh verification link. Before this, the only
+ * verification link an account ever got was the one in its welcome mail, which
+ * expires in 7 days; since AQU-2634 an unverified address stops resolving in
+ * Add members (AQU-2576) and in email-bound invites (AQU-1579), so an older
+ * account had a requirement it could not satisfy.
+ *
+ * The link goes only to the address already stored on the account — the caller
+ * passes no body, so this cannot be pointed at a third party's mailbox, and a
+ * signed-out visitor cannot reach it at all (authMiddleware). Minting replaces
+ * any earlier unused link. Unlike the public password-reset request, which
+ * answers identically whatever happened so it can't be used to enumerate
+ * addresses, this route has nothing to hide from its own authenticated owner:
+ * it says plainly when the address is already verified or the limit is hit.
+ */
+auth.post("/me/resend-verification", authMiddleware, async (c) => {
+  c.header("Cache-Control", "no-store")
+  const row = await c.env.AQUILLA_PG.prepare(
+    "SELECT id, email, email_verified_at FROM users WHERE id = ?",
+  )
+    .bind(c.get("user").id)
+    .first<{ id: number; email: string; email_verified_at: string | null }>()
+  if (!row) return c.json({ error: "session_expired" }, 401)
+  if (row.email_verified_at) return c.json({ error: "already_verified" }, 409)
+
+  const key = userIdentifier(row.id)
+  const recent = await countRecentEvents(
+    c.env.AQUILLA_PG,
+    "email_verification_resend",
+    key,
+    { onlyFailures: false },
+  )
+  if (recent >= VERIFY_RESEND_MAX_PER_USER) {
+    return c.json({ error: "rate_limited" }, 429)
+  }
+  // Check the binding before spending a slot or invalidating the account's
+  // existing link: on a stack with no EMAIL binding (local/e2e) nothing could
+  // be delivered, and silently replacing a live link would be worse than
+  // refusing.
+  if (!c.env.EMAIL) return c.json({ error: "email_delivery_unavailable" }, 503)
+  await recordAuthEvent(c.env.AQUILLA_PG, "email_verification_resend", key, true)
+
+  const verifyUrl = await mintVerificationLink(
+    c.env.AQUILLA_PG,
+    row.id,
+    c.env.BASE_URL || "https://aquilla.app",
+    { replaceExisting: true },
+  )
+  if (!(await sendVerificationEmail(c.env, row.email, verifyUrl))) {
+    return c.json({ error: "email_delivery_unavailable" }, 503)
+  }
+  return c.json({ sent: true, email: row.email })
 })
 
 interface ActivityLogRow {
@@ -841,11 +1275,22 @@ function safeParseJson(raw: string): unknown {
   }
 }
 
-auth.post(
-  "/password-reset/request",
-  zValidator("json", passwordResetRequestSchema),
-  async (c) => {
-    const { email } = c.req.valid("json")
+auth.post("/password-reset/request", zValidator("json", passwordResetRequestSchema), async c => {
+  const { email, return_to } = c.req.valid("json")
+  return deliverPasswordReset(c, email, return_to)
+})
+
+// Settings never accepts a destination email from the client. Resolve the
+// selected authenticated account afresh, rather than trusting a JWT email claim.
+auth.post("/me/password-reset/request", authMiddleware, async c => {
+  await requireSettingsProof(c)
+  const user = await c.env.AQUILLA_PG.prepare("SELECT email FROM users WHERE id=?")
+    .bind(c.get("user").id).first<{ email: string }>()
+  if (!user) return c.json({ error: "Unauthorized" }, 401)
+  return deliverPasswordReset(c, user.email, "/preferences/login-methods")
+})
+
+async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, return_to?: string) {
     // The one response every outcome below returns. Whether the address is
     // registered, whether it was throttled, and whether the token mint or the
     // send failed must all be indistinguishable from here — see the
@@ -878,7 +1323,7 @@ auth.post(
       // from the migration source), returning the generic 200 without ever
       // minting a token or sending the reset email.
       const found = await c.env.AQUILLA_PG.prepare(
-        "SELECT id, username, email FROM users WHERE LOWER(email) = LOWER(?)",
+        "SELECT id, username, email FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
       )
         .bind(email)
         .first<{ id: number; username: string; email: string }>()
@@ -909,48 +1354,83 @@ auth.post(
     // the log line is loud, retrying is cheap, and the threat model
     // (docs/OPSEC.md §2, D3 identity linkage) puts "is this person a user of
     // this product" above a rare misleading success message.
-    try {
-      // [Pen test] Auth & session mgmt (2026-08-24): the token is stored as a
-      // SHA-256 digest, never in plaintext. Anyone holding a read-only copy
-      // of this table (a snapshot, a replica, a support query, a backup)
-      // previously held a 24-hour account-takeover credential for every
-      // pending reset.
-      const token = crypto.randomUUID()
-      const tokenHash = await sha256Hex(token)
-      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
-      await c.env.AQUILLA_PG.prepare(
-        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT (token_hash) DO UPDATE SET user_id = excluded.user_id, expires_at = excluded.expires_at`,
-      )
-        .bind(user.id, tokenHash, expiresAt.toISOString())
-        .run()
-
-      const encodedUsername = encodeURIComponent(user.username)
-      const baseUrl = c.env.BASE_URL || "https://aquilla.app"
-      const resetUrl = `${baseUrl}/reset-password?token=${token}&username=${encodedUsername}`
-      // [Pen test] Auth & session mgmt (2026-07-20): a delivery failure here
-      // used to fall through to the catch below and return a 500 with an
-      // error message — distinguishable from the generic 200 an unregistered
-      // address gets, i.e. a secondary user-enumeration oracle (observable
-      // whenever the email provider hiccups). The token is already minted and
-      // usable via the emailed link regardless of whether the SEND itself
-      // succeeds, so a delivery failure shouldn't change the response.
+    //
+    // [Pen test] Auth & session mgmt (2026-11-02): the work below (two DB
+    // writes plus an outbound email send) is the *slow* path, and it used to
+    // be awaited before responding, while an unregistered or throttled
+    // address returned right after the lookup. Identical bodies, but a
+    // response-time gap of hundreds of ms — a reliable "is this email
+    // registered" oracle. It now runs after the response is sent
+    // (executionCtx.waitUntil), so both paths answer in the same time.
+    //
+    // Post-response work must own its Postgres connection. index.ts closes
+    // the request-scoped AQUILLA_PG shim in its `finally` the moment the
+    // Response returns, so when this block first moved off the response its
+    // writes landed on a dead connection (`write CONNECTION_ENDED`): no token
+    // was minted, no mail went out, and "Forgot password" silently did
+    // nothing (caught by e2e/specs/projects/share-invite.smoke.spec.ts,
+    // 2026-11-02). withPostResponseDb opens its own handle from
+    // PG_CONNECTION_STRING and releases it once the work settles; without one
+    // (tests, which run this inline) it uses AQUILLA_PG, which the harness
+    // keeps alive.
+    const deliverResetEmail = async (): Promise<void> => {
       try {
-        // Send to the address of record (user.email), not the requester-typed
-        // casing, so the mail always targets the account's canonical email.
-        await sendPasswordResetEmail(c.env, user.email, resetUrl)
-      } catch (err) {
-        console.warn("[password-reset] email send failed (non-fatal):", err)
+        await withPostResponseDb(c.env, async (db) => {
+          // [Pen test] Auth & session mgmt (2026-08-24): the token is stored as a
+          // SHA-256 digest, never in plaintext. Anyone holding a read-only copy
+          // of this table (a snapshot, a replica, a support query, a backup)
+          // previously held a 24-hour account-takeover credential for every
+          // pending reset.
+          const token = crypto.randomUUID()
+          const tokenHash = await sha256Hex(token)
+          const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
+          // [Pen test] Auth & session mgmt (2026-10-12): a fresh request supersedes
+          // earlier links, so a stale/leaked older email can't be redeemed.
+          await db.prepare(`DELETE FROM password_reset_tokens WHERE user_id = ?`)
+            .bind(user.id)
+            .run()
+          await db.prepare(
+            `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (token_hash) DO UPDATE SET user_id = excluded.user_id, expires_at = excluded.expires_at`,
+          )
+            .bind(user.id, tokenHash, expiresAt.toISOString(), user.email)
+            .run()
+
+          const encodedUsername = encodeURIComponent(user.username)
+          const baseUrl = c.env.BASE_URL || "https://aquilla.app"
+          const returnTo = passwordResetReturnTo(return_to)
+          const resetUrl = `${baseUrl}/reset-password?token=${token}&username=${encodedUsername}`
+            + (returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : "")
+          // [Pen test] Auth & session mgmt (2026-07-20): a delivery failure here
+          // used to fall through to the catch below and return a 500 with an
+          // error message — distinguishable from the generic 200 an unregistered
+          // address gets, i.e. a secondary user-enumeration oracle (observable
+          // whenever the email provider hiccups). The token is already minted and
+          // usable via the emailed link regardless of whether the SEND itself
+          // succeeds, so a delivery failure shouldn't change the response.
+          try {
+            // Send to the address of record (user.email), not the requester-typed
+            // casing, so the mail always targets the account's canonical email.
+            await sendPasswordResetEmail(c.env, user.email, resetUrl)
+          } catch (err) {
+            console.warn("[password-reset] email send failed (non-fatal):", err)
+          }
+          await logActivity(db, user.id, "password_reset_requested", "Password reset email sent")
+        })
+      } catch (error) {
+        console.error("Password reset request error (post-lookup, response unchanged):", error)
       }
-      await logActivity(c.env.AQUILLA_PG, user.id, "password_reset_requested", "Password reset email sent")
-    } catch (error) {
-      console.error("Password reset request error (post-lookup, response unchanged):", error)
+    }
+    try {
+      c.executionCtx.waitUntil(deliverResetEmail())
+    } catch {
+      // No execution context (unit tests call app.request directly): run inline.
+      await deliverResetEmail()
     }
 
     return c.json(genericResponse)
-  },
-)
+}
 
 auth.post(
   "/password-reset/verify",
@@ -995,7 +1475,11 @@ auth.post(
       const resetToken = await c.env.AQUILLA_PG.prepare(
         `SELECT expires_at FROM password_reset_tokens
          WHERE user_id = ?
-           AND token_hash = ?`,
+           AND token_hash = ? AND EXISTS (
+             SELECT 1 FROM users u WHERE u.id=password_reset_tokens.user_id AND NOT u.password_login_disabled
+             AND (password_reset_tokens.email_at_issue=u.email OR
+               (password_reset_tokens.email_at_issue IS NULL AND u.email_changed_at IS NULL))
+           )`,
       )
         .bind(user.id, await sha256Hex(token))
         .first<ResetTokenRow>()
@@ -1018,7 +1502,7 @@ auth.post(
       return c.json({ message: "Token is valid" })
     } catch (error) {
       console.error("Token verification error:", error)
-      return c.json({ error: "Invalid token" }, 400)
+      return c.json({ error: "Verification temporarily unavailable" }, 503)
     }
   },
 )
@@ -1027,7 +1511,7 @@ auth.post(
   "/password-reset/reset",
   zValidator("json", passwordResetSchema),
   async (c) => {
-    const { token, username, new_password } = c.req.valid("json")
+    const { token, username, new_password, factor_code, recovery } = c.req.valid("json")
     try {
       // [Pen test] Auth & session mgmt (2026-08-10): same throttle as
       // /password-reset/verify — this is the endpoint that actually spends
@@ -1063,7 +1547,11 @@ auth.post(
       const resetToken = await c.env.AQUILLA_PG.prepare(
         `SELECT expires_at FROM password_reset_tokens
          WHERE user_id = ?
-           AND token_hash = ?`,
+           AND token_hash = ? AND EXISTS (
+             SELECT 1 FROM users u WHERE u.id=password_reset_tokens.user_id AND NOT u.password_login_disabled
+             AND (password_reset_tokens.email_at_issue=u.email OR
+               (password_reset_tokens.email_at_issue IS NULL AND u.email_changed_at IS NULL))
+           )`,
       )
         .bind(user.id, await sha256Hex(token))
         .first<ResetTokenRow>()
@@ -1083,28 +1571,63 @@ auth.post(
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
 
+      if ((await securityFactor(c.env.AQUILLA_PG,user.id,deployment(c)))?.enabled) {
+        const recoveryUser=await c.env.AQUILLA_PG.prepare("SELECT * FROM users WHERE id=?").bind(user.id).first<import("../types").AuthUser>()
+        if(!recoveryUser) return c.json({error:"Invalid token"},400)
+        c.set("user",recoveryUser)
+        await securityAttempt(c)
+      }
       const passwordHash = await hashPasswordWerkzeugScrypt(new_password)
-      // [Pen test] Auth & session mgmt (2026-07-20): stamp password_changed_at
-      // alongside the hash. authMiddleware rejects any access token whose
-      // `iat` predates this timestamp, so every access token issued before
-      // this reset — including one an attacker stole — stops working
-      // immediately instead of remaining valid for up to 30 more days.
-      await c.env.AQUILLA_PG.prepare(
-        "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP, password_changed_at = CURRENT_TIMESTAMP WHERE id = ?",
-      )
-        .bind(passwordHash, user.id)
-        .run()
-      // Same-isolate eviction so the password_changed_at cutoff bites at once.
+      // AQU-2536: claim once and commit all recovery effects together. A
+      // competing request waits on the same token rows, then claims nothing.
+      // Failure in any CTE rolls back the password, generation and token claim.
+      const changed = await accountMutation(c.env.AQUILLA_PG,user.id,async db=>{
+        const valid=await db.prepare(`SELECT 1 FROM password_reset_tokens p JOIN users u ON u.id=p.user_id WHERE p.user_id=? AND p.token_hash=? AND p.expires_at>now() AND NOT u.password_login_disabled AND (p.email_at_issue=u.email OR (p.email_at_issue IS NULL AND u.email_changed_at IS NULL))`).bind(user.id,await sha256Hex(token)).first()
+        if(!valid) return null
+        const factor=await securityFactor(db,user.id,deployment(c))
+        if(factor?.enabled){
+          if(!factor_code) throw new Error("settings_verification_required")
+          // Token possession authorizes only this recovery identity, never a session.
+          const recoveryUser=await db.prepare("SELECT * FROM users WHERE id=?").bind(user.id).first<import("../types").AuthUser>()
+          if(!recoveryUser) throw new Error("invalid_code")
+          c.set("user",recoveryUser)
+          await consumeFactor(c,db,factor_code,!!recovery,false)
+        }
+        return db.prepare(`WITH claimed AS (
+        DELETE FROM password_reset_tokens
+        WHERE user_id=? AND EXISTS (
+          SELECT 1 FROM password_reset_tokens proof
+          WHERE proof.user_id=? AND proof.token_hash=? AND proof.expires_at>now()
+          AND EXISTS(SELECT 1 FROM users u WHERE u.id=proof.user_id AND NOT u.password_login_disabled
+            AND (proof.email_at_issue=u.email OR (proof.email_at_issue IS NULL AND u.email_changed_at IS NULL)))
+        ) RETURNING user_id
+      ), changed AS (
+        UPDATE users SET password_hash=?, updated_at=now(),
+          password_changed_at=now(), session_version=session_version+1
+        WHERE id IN (SELECT user_id FROM claimed) RETURNING id
+      ), revoked AS (
+        UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now())
+        WHERE user_id IN (SELECT id::text FROM changed) RETURNING id
+      ), device_grants AS (
+        -- A grant approved before the reset would mint a credential after it.
+        DELETE FROM agent_authorizations
+        WHERE status='approved' AND user_id IN (SELECT id::text FROM changed)
+      ), oauth_codes AS (
+        DELETE FROM mcp_oauth_codes
+        WHERE status='issued' AND user_id IN (SELECT id::text FROM changed)
+      ), logged AS (
+        INSERT INTO activity_logs(user_id,activity_type,description)
+        SELECT id,'password_reset_completed','Password changed via reset link' FROM changed
+      ) SELECT id FROM changed`)
+        .bind(user.id, user.id, await sha256Hex(token), passwordHash)
+        .first<{ id: number }>()
+      })
+      if (!changed) return c.json({ error: "Invalid or expired token" }, 400)
       evictUserSessions(user.id)
-      await c.env.AQUILLA_PG.prepare(
-        "DELETE FROM password_reset_tokens WHERE user_id = ?",
-      )
-        .bind(user.id)
-        .run()
-      await logActivity(c.env.AQUILLA_PG, user.id, "password_reset_completed", "Password changed via reset link")
 
       return c.json({ message: "Password reset successful" })
     } catch (error) {
+      if(error instanceof Error && ["settings_verification_required","invalid_code","rate_limited"].includes(error.message)) return c.json({error:error.message},403)
       console.error("Password reset error:", error)
       return c.json({ error: "Failed to reset password" }, 500)
     }

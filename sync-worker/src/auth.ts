@@ -21,6 +21,28 @@ export interface SyncTokenClaims {
    */
   src?: string
   /**
+   * AQU-2504: this is a connector SUPPORT-ACCESS write token — minted by
+   * sync-worker/src/external/token-bridge.ts for a platform admin whose
+   * time-boxed support grant, and nothing else, opened this project.
+   *
+   * It exempts the token from ONE thing: the live membership re-check on the
+   * write perimeter (events/route.ts). A support engineer deliberately has no
+   * membership rows in a customer's project, so that check's "revoked" is the
+   * right answer to the wrong question — the grant it should be judged against
+   * is the support window, which `validateApiCredential` re-checks on every
+   * call before this token is ever minted.
+   *
+   * It exempts the token from NOTHING ELSE. `src` stays `"external"`, so every
+   * external-token rule in authorize.ts still applies, and the role floors are
+   * unchanged. This is deliberately NOT done by stamping `src: "platform"`,
+   * which would hand the token the blanket ADMIN_EMAILS exemption — the
+   * opposite of this ticket's narrow, opt-in, audited grant.
+   *
+   * ABSENT means no, like every other optional claim here: the safe value has
+   * to be the one you get by forgetting the field.
+   */
+  support?: boolean
+  /**
    * AQU-553: additive lane/file write restrictions. ABSENT = unscoped =
    * today's behavior (unrestricted within the role floor). When present,
    * authorize gates chain-mutating target.* writes and cell.validate/
@@ -61,10 +83,16 @@ export type AuthResult =
   | { ok: true; claims: SyncTokenClaims }
   | { ok: false; status: 401 | 403 | 500; reason: string }
 
-export async function verifyTokenForDoc(
+/**
+ * Signature + audience: the half of verification that needs nothing from the
+ * request. Split out for AQU-1858 so a route whose scope check depends on
+ * parsed body fields (POST /import reads projectId/fileId out of the body)
+ * can reject an unauthenticated caller *before* it materializes that body;
+ * the scope comparison then runs on these claims via verifyDocScope.
+ */
+export async function verifySyncToken(
   token: string | null | undefined,
-  expected: { projectId: string; fileId: string },
-  secret: string | undefined
+  secret: string | undefined,
 ): Promise<AuthResult> {
   if (!secret) {
     return { ok: false, status: 500, reason: "SYNC_SECRET_KEY not configured" }
@@ -92,14 +120,31 @@ export async function verifyTokenForDoc(
     return { ok: false, status: 401, reason: "wrong audience" }
   }
 
+  return { ok: true, claims }
+}
+
+/** The (project, file) scope half of verifyTokenForDoc, on already-verified claims. */
+export function verifyDocScope(
+  claims: SyncTokenClaims,
+  expected: { projectId: string; fileId: string },
+): AuthResult {
   if (claims.projectId !== expected.projectId) {
     return { ok: false, status: 403, reason: "token scoped to different project" }
   }
   if (claims.fileId !== expected.fileId) {
     return { ok: false, status: 403, reason: "token scoped to different file" }
   }
-
   return { ok: true, claims }
+}
+
+export async function verifyTokenForDoc(
+  token: string | null | undefined,
+  expected: { projectId: string; fileId: string },
+  secret: string | undefined
+): Promise<AuthResult> {
+  const verified = await verifySyncToken(token, secret)
+  if (!verified.ok) return verified
+  return verifyDocScope(verified.claims, expected)
 }
 
 /**
@@ -119,27 +164,9 @@ export async function verifyTokenForProject(
   expectedProjectId: string,
   secret: string | undefined,
 ): Promise<AuthResult> {
-  if (!secret) {
-    return { ok: false, status: 500, reason: "SYNC_SECRET_KEY not configured" }
-  }
-  if (!token) {
-    return { ok: false, status: 401, reason: "missing token" }
-  }
-
-  let claims: SyncTokenClaims
-  try {
-    claims = (await verify(token, secret, "HS256")) as unknown as SyncTokenClaims
-  } catch (err) {
-    const name = (err as { name?: string }).name
-    if (name === "JwtTokenExpired") {
-      return { ok: false, status: 401, reason: "token expired" }
-    }
-    return { ok: false, status: 401, reason: "invalid token signature" }
-  }
-
-  if (claims.aud !== "sync") {
-    return { ok: false, status: 401, reason: "wrong audience" }
-  }
+  const verified = await verifySyncToken(token, secret)
+  if (!verified.ok) return verified
+  const { claims } = verified
 
   if (claims.projectId !== expectedProjectId) {
     return { ok: false, status: 403, reason: "token scoped to different project" }
@@ -165,27 +192,9 @@ export async function verifyTokenForFile(
   expectedFileId: string,
   secret: string | undefined,
 ): Promise<AuthResult> {
-  if (!secret) {
-    return { ok: false, status: 500, reason: "SYNC_SECRET_KEY not configured" }
-  }
-  if (!token) {
-    return { ok: false, status: 401, reason: "missing token" }
-  }
-
-  let claims: SyncTokenClaims
-  try {
-    claims = (await verify(token, secret, "HS256")) as unknown as SyncTokenClaims
-  } catch (err) {
-    const name = (err as { name?: string }).name
-    if (name === "JwtTokenExpired") {
-      return { ok: false, status: 401, reason: "token expired" }
-    }
-    return { ok: false, status: 401, reason: "invalid token signature" }
-  }
-
-  if (claims.aud !== "sync") {
-    return { ok: false, status: 401, reason: "wrong audience" }
-  }
+  const verified = await verifySyncToken(token, secret)
+  if (!verified.ok) return verified
+  const { claims } = verified
 
   if (claims.fileId !== expectedFileId) {
     return { ok: false, status: 403, reason: "token scoped to different file" }

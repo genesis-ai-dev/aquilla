@@ -40,6 +40,62 @@ export const workspace = defineNamespace({
     }),
     "workspace.offline.conflictDismiss": "Dismiss",
     "workspace.offline.conflictIndicatorTooltip": "This translation couldn't sync — it was changed elsewhere while you were offline. Review and re-apply your edit.",
+    // Tauri offline mode: the local store's leader worker stopped persisting
+    // writes (src/lib/offline/leader-watchdog.ts). Restarting the app fixes it.
+    "workspace.offline.leaderStalledToast": "Your recent changes aren't being saved on this device. Restart the app to fix this — changes made since it started may be lost.",
+    "workspace.offline.leaderStalledRestart": "Restart app",
+    "workspace.offline.slowBootToast": "Your offline projects are taking a while to open. This can take a few minutes after an update. If it doesn't finish, restart the app.",
+    // Tauri: the offline store's leader stopped before it opened (src/lib/offline/store.ts).
+    "workspace.offline.bootFailedToast": "Your offline projects couldn't be opened. Restart the app to try again.",
+    // Tauri: the offline store is rebuilding after an update (src/lib/offline/boot-progress.ts).
+    "workspace.offline.preparingToast": "Preparing your offline projects… {percent}%",
+    "workspace.offline.preparingToastDescription": "This usually happens after an update and only takes a moment. Your offline projects will open when it's done.",
+    "workspace.offline.preparingToastSlowDescription": "This is taking longer than usual, but it's still working. Restarting the app would start it over.",
+    "workspace.offline.preparingToastStuckDescription": "This hasn't moved for several minutes and may be stuck. Restart the app to try again — it will start over from the beginning.",
+    // Tauri: a newer build owns the offline data (src/lib/offline/generation-guard.ts).
+    "workspace.offline.newerDataToast": "Your offline projects were saved by a newer version of Aquilla. Update the app to use them — until then, changes save only while you're online.",
+    // Desktop update prompt (DesktopUpdatePrompt.tsx).
+    "workspace.update.readyToast": "Aquilla {version} is ready to install.",
+    "workspace.update.restartToUpdate": "Restart to update",
+    // Calm headline (readyToast) on top; the caveat is a secondary line so it reads
+    // as an explanation, not an alarm (2026-11-05 desktop hot-bundle review).
+    "workspace.update.stuckDetail": plural({
+      one: "{count} change hasn't reached the server yet. It stays saved on this device and sends after the restart.",
+      other: "{count} changes haven't reached the server yet. They stay saved on this device and send after the restart.",
+    }),
+    // Refused rows never resend, so don't promise they will.
+    "workspace.update.refusedDetail": plural({
+      one: "{count} change hasn't reached the server — it was refused, so it won't send on its own. It stays saved on this device.",
+      other: "{count} changes haven't reached the server, and some were refused and won't send on their own. They all stay saved on this device.",
+    }),
+    // Says only what is known to be true: unsent work survives the update. Not a warning.
+    "workspace.update.unknownDetail": "Any changes that haven't reached the server yet stay saved on this device.",
+    // Key name predates the wording; "anyway" read as a compromise, so the label is neutral.
+    "workspace.update.updateAnyway": "Update now",
+    // Hot web bundle (src/lib/offline/bundle-update.ts): the shell rolled back a bundle that never booted.
+    "workspace.update.rolledBackToast": "Aquilla reverted to the previous version after an update failed to start.",
+    // Tauri offline mode: the server refuses to sync a downloaded project —
+    // deleted, access removed, archived or frozen (src/lib/offline/project-access.ts).
+    "workspace.offline.projectUnavailableToast": "“{name}” is no longer available to you on the server, so this device has stopped syncing it.",
+    "workspace.offline.projectUnavailableHint": "It may have been deleted or archived, or your access was removed. You can still read the copy on this device.",
+    "workspace.offline.projectUnavailableQueued": plural({
+      one: "{count} change on this device hasn't been sent and can't be until your access is restored. Ask a project lead before removing the offline copy.",
+      other: "{count} changes on this device haven't been sent and can't be until your access is restored. Ask a project lead before removing the offline copy.",
+    }),
+    "workspace.offline.projectUnavailableRemove": "Remove offline copy",
+    // Tauri offline mode: queued edits the server refused for good
+    // (src/lib/offline/refused-writes.ts).
+    "workspace.offline.refusedToast": plural({
+      one: "{count} change you made offline couldn't be saved — the server refused it.",
+      other: "{count} changes you made offline couldn't be saved — the server refused them.",
+    }),
+    "workspace.offline.refusedRetry": "Retry",
+    "workspace.offline.refusedDiscard": "Discard",
+    "workspace.offline.refusedDiscardConfirm": plural({
+      one: "Discard {count} change? It can't be recovered.",
+      other: "Discard {count} changes? They can't be recovered.",
+    }),
+    "workspace.offline.refusedKeep": "Keep",
     // Tauri offline mode (Phase 5): connectivity status chip in AppShell,
     // reading the Rust-side connectivity loop (src-tauri/src/connectivity.rs).
     "workspace.offline.connectivityOnline": "Online",
@@ -47,9 +103,13 @@ export const workspace = defineNamespace({
     "workspace.offline.connectivityTooltipOnline": "Connected to the server.",
     "workspace.offline.connectivityTooltipOffline": "No connection — working offline. Changes sync once you're back online.",
     "workspace.status.unreachable": "Can't reach the server — your project may still be available.",
-    "workspace.status.forbidden":
-      "You no longer have access to this project. Ask a project maintainer to re-invite you if this is unexpected. {backLink}.",
-    "workspace.status.notFound": "Project not found, or you don't have access. {backLink}.",
+    // AQU-2452: ONE message for every project access rejection — a project that
+    // does not exist, an org member with no grant, a non-member, a removed
+    // member. Telling those apart told the caller whether a project exists,
+    // and "You no longer have access" was simply wrong for someone who never
+    // had any.
+    "workspace.status.noAccess":
+      "Either this project does not exist, or you do not have access. Ask a project manager to invite or re-invite you if this is unexpected. {backLink}.",
     "workspace.backToDashboard": "Back to dashboard",
 
     // -- hooks/useProjectSettings: patch() error fallback when called with no
@@ -65,15 +125,17 @@ export const workspace = defineNamespace({
 
     // -- ProjectWorkspace: AppShell chrome --
     "workspace.sidebar.collapse": "Collapse sidebar",
-    "workspace.readOnlyGitBanner": "Read-only — imported from git. Push is coming in Phase 2.",
+    "workspace.readOnlyGitBanner": "Read-only — imported from Git. Pushing changes isn't available yet.",
+    // AQU-1902: edits wait for the project's languages so none lands on the wrong lane.
+    "workspace.loadingLanguagesBanner": "Loading language lanes… editing starts in a moment.",
     "workspace.staleSibling.viewInHistory": "View in history",
     // AQU-1340: a failed concepts read compiles to an EMPTY terminology rule
     // set, which silently switches off every term check in the editor. Say so
     // rather than letting the editor look like a project with no terminology.
     "workspace.terminologyUnavailableBanner":
-      "Terminology checks are unavailable — the termbase could not be loaded, so term rules are not being applied.",
+      "Terminology checks are unavailable — the term base could not be loaded, so term rules are not being applied.",
     "workspace.staleSource.message":
-      "Source text changed since your last edit — your translation was saved, but please re-confirm it reflects the latest source.",
+      "Source text changed since your last edit — your translation was saved, but please re-check that it reflects the latest source.",
     "workspace.focusLock.editingNotice":
       "{user} is now editing this cell — your editor is read-only. Copy any unsaved text before moving away.",
     "workspace.loadingComments": "Loading comments",
@@ -82,21 +144,26 @@ export const workspace = defineNamespace({
 
     // -- ProjectWorkspace: "Recently deleted" trash dialog --
     "workspace.trash.empty": "No recently deleted files.",
-    "workspace.trash.restoreTooltip": "Cells and audio come back intact",
-    "workspace.trash.purgeTooltip": "Permanently wipes R2 media",
     "workspace.trash.deleteForever": "Delete forever",
     "workspace.trash.retentionNote": "Files are kept for 30 days. \"Delete forever\" permanently wipes media.",
+    // AQU-2549: a copy joined into the project's own file cannot be restored.
+    "workspace.trash.joinedInto": "Joined into {name}, so it can't be restored.",
 
     // -- ProjectWorkspace: MoveToCorpusDialog --
     "workspace.moveToCorpus.dialogTitle": "Move to corpus",
     "workspace.moveToCorpus.createOption": "Create a corpus",
     "workspace.moveToCorpus.corpusNameField": "Corpus name",
 
-    // -- ProjectWorkspace: TrashedProjectScreen --
-    "workspace.trashedProject.title": "This project is in Trash",
-    "workspace.trashedProject.movedMessage": "\"{name}\" was moved to Trash. Restore it to continue editing.",
-    "workspace.trashedProject.movedByMessage":
-      "\"{name}\" was moved to Trash by {deletedBy}. Restore it to continue editing.",
+    // -- ProjectWorkspace: ArchivedProjectScreen --
+    // AQU-2453: archiving is the only way into this state, so the screen says
+    // "archived" rather than "Trash", and the action sentence is split out so
+    // a reader who cannot restore is pointed at someone who can.
+    "workspace.archivedProject.title": "This project is archived",
+    "workspace.archivedProject.archivedMessage": "\"{name}\" was archived. Nothing has been deleted.",
+    "workspace.archivedProject.archivedByMessage":
+      "\"{name}\" was archived by {deletedBy}. Nothing has been deleted.",
+    "workspace.archivedProject.restoreHint": "Restore it to continue editing.",
+    "workspace.archivedProject.askHint": "Ask a maintainer to restore it.",
 
     // -- ProjectCreateDialog: the only two strings here without an exact-text
     // twin already sitting unused in projectSettings.create.* (everything else
@@ -106,7 +173,8 @@ export const workspace = defineNamespace({
     // same sentence-case label for the same underlying value; the create dialog
     // already reuses projectSettings.create.* for the rest of its fields.
     "workspace.createDialog.targetChipsHint":
-      "The first language is the project's primary target; each one you add below becomes its own lane.",
+      "The first language is the project's primary target; each one you add below becomes its own " +
+      "language lane.",
 
     // -- UsernameTypeahead --
     "workspace.typeahead.usernameModeTooltip": "Invite an existing Aquilla user",
@@ -123,6 +191,12 @@ export const workspace = defineNamespace({
     "workspace.typeahead.addUser": "Add {username}",
     "workspace.typeahead.alreadyMember": "{username} is already a member.",
     "workspace.typeahead.noUserNamed": "No Aquilla user named \"{query}\".",
+    "workspace.typeahead.noAccountWithEmail":
+      "No Aquilla account has verified the email {query}. Add the person by their " +
+      "Aquilla username, send them an invite link, or ask them to verify this " +
+      "address in their account settings.",
+    "workspace.typeahead.emailAlsoWorksHint":
+      "Don't know their username? Enter their email address instead.",
     "workspace.typeahead.inviteByEmailInstead": "Invite by email instead",
     "workspace.typeahead.noScopedMatch": "No match among people who share an org or project with you.",
     "workspace.typeahead.addByExactUsername": "Add \"{query}\" by exact username",
@@ -140,14 +214,13 @@ export const workspace = defineNamespace({
     "workspace.metrics.avgEditDistanceColumn": "Avg edit distance",
     "workspace.metrics.emptyNoData.title": "No post-edit pairs yet",
     "workspace.metrics.emptyNoData.description":
-      "Pairs are recorded only after a human approves an AI draft or an edited descendant. " +
-      "Generate a draft, review it, then approve it to add effort data here.",
+      "Pairs are recorded only after someone approves an AI draft or an edited version of it. Create an AI draft, review it, then approve it to add effort data here.",
     "workspace.metrics.emptyError.title": "Failed to load metrics",
     "workspace.metrics.emptyError.description": "Check your connection and try refreshing.",
     "workspace.metrics.emptyNoCloud.title": "Cloud sync required",
     "workspace.metrics.emptyNoCloud.description":
       "Metrics require a cloud-synced project. Sync this project to see AI post-edit statistics.",
-    "workspace.metrics.cardTitle": "Approved AI Review Effort",
+    "workspace.metrics.cardTitle": "Approved AI review effort",
     "workspace.metrics.cardSubtitle":
       "Edit distance and elapsed time between machine drafts and final approved text.",
     "workspace.metrics.nedScale": "0% = accepted as-is · 100% = completely replaced.",
@@ -159,37 +232,49 @@ export const workspace = defineNamespace({
     "workspace.metrics.weeklyTrendHeading": "Weekly trend",
     "workspace.metrics.filteredTo": "— filtered to {user}",
     "workspace.metrics.noUserData": "No data for this user yet.",
+    "workspace.metrics.byFileHeading": "By file",
+    "workspace.metrics.byFileHint": "(one row per imported file — a book each, for Scripture)",
+    "workspace.metrics.fileColumn": "File",
+    "workspace.metrics.acceptedAsIsColumn": "Kept as-is",
     "workspace.metrics.byReviewerHeading": "By reviewer",
     "workspace.metrics.byReviewerHint": "(click a row to filter the trend above)",
     "workspace.metrics.disclosure":
-      "Metric: character-level normalized Levenshtein distance (NED). Pairs require AQU-292 AI " +
-      "provenance (ai_suggestion=true on the commit event). Only human-approved pairs are " +
-      "included. Character insertions, deletions, substitutions, acceptance, model, prompt " +
-      "version, and retrieved example IDs come from this project's private event history. " +
-      "Elapsed time runs from draft commit to first approval and may include time away from " +
-      "the editor. Historical commits before AQU-292 are excluded.",
+      "Metric: character-level normalized edit distance (NED). Only AI drafts approved by a human are included; older edits made before AI draft tracking was added are excluded. Character changes, acceptance, model, prompt version, and reference examples come from this project's private history. Elapsed time runs from when the draft was created to its first approval and may include time away from the editor.",
 
     // -- App.tsx: SyncFreezeOverlay --
     "workspace.syncFreezeOverlay": "Merging incoming changes…",
 
     // -- AgentDockPanel: "Summarize book/chapter" quick-action buttons above
     // the dock's agent chat, shown only for scripture files --
-    "workspace.agentDockPanel.summarizeBookTitle":
-      "Summarize {book} using vetted Bible resources, in your profile language",
 
     // -- AiModelConsentDialog --
     "workspace.aiConsent.downloadTitle": "Download {model}?",
     "workspace.aiConsent.downloadProgressNote":
       "While the model downloads, you'll see a progress percentage on the cell. The page won't reload.",
     "workspace.aiConsent.oncePerBrowser": "You'll only see this prompt once per browser.",
-    "workspace.aiConsent.enableAllTooltip": "Also pre-download the local AI models so they're ready next time",
-    "workspace.aiConsent.enableAllButton": "Enable all local models",
+    "workspace.aiConsent.enableAllButton": "Enable all on-device AI models",
+    "workspace.aiConsent.justThisButton": "Just {model}",
+    "workspace.aiConsent.sizeNote":
+      "One-time download of about {size} MB — it stays on this device.",
+    "workspace.aiConsent.learnMore": "Learn more",
+    "workspace.aiConsent.genericModelName": "AI model",
 
-    // -- AiModelDownloadChip --
+    // -- AiModelDownloadChip (toasts) --
     "workspace.aiDownloadChip.readyToUse": "ready to use",
     "workspace.aiDownloadChip.runsInBackground": "Runs in the background — keep working as normal.",
+    "workspace.aiModelToast.downloading": "Downloading AI models",
+    "workspace.aiModelToast.loading": "Loading AI model",
+    "workspace.aiModelToast.loadingNamed": "Loading {model} model",
+    "workspace.aiModelToast.loadingMany": "Loading AI models",
+    "workspace.aiModelToast.starting": "starting…",
+    "workspace.aiModelToast.downloadFailed": "AI model download failed",
+    "workspace.aiModelToast.downloadFailedNamed": "{model} download failed",
+    "workspace.aiModelToast.modelProgress": "{model} {progress}",
+    "workspace.aiModelToast.downloadDetail": "{progress}. Runs in the background — keep working as normal.",
 
     // -- AiSetupDialog --
+    "workspace.aiSetup.teamProviderLocked":
+      "The AI provider and model are set for the whole project. Only {role} can change them. You can still pick your own provider in Preferences.",
     "workspace.aiSetup.title": "Set up AI",
     "workspace.aiSetup.description":
       "Choose once how this project drafts. You can change it later in settings.",
@@ -207,7 +292,6 @@ export const workspace = defineNamespace({
 
     // -- ApiKeyField --
     "workspace.apiKeyField.saveAcrossProjects": "Save across my projects (this browser)",
-    "workspace.apiKeyField.usingSavedKey": "Using your saved key. Type to override for this project only.",
     "workspace.apiKeyField.forgetSavedKey": "Forget saved key",
 
     // -- AssignModal --
@@ -219,33 +303,40 @@ export const workspace = defineNamespace({
     "workspace.durationBar.overBy": "+{seconds}s",
 
     // -- CellAiStatusPopover --
-    "workspace.aiStatusPopover.technicalDetail": "Technical detail",
+    "workspace.aiStatusPopover.technicalDetail": "Technical details",
 
     // -- InlineAiError --
     "workspace.inlineAiError.showDetailsAriaLabel": "Show error details: {line}",
 
     // -- CellTranscribeBadge --
     "workspace.transcribeBadge.loadShort": "load",
-    "workspace.transcribeBadge.transcribingTooltip": "Transcribing audio…",
+    // ── AQU-2740: copy that was hard-coded in English at the call site ──
+    "workspace.transcribeBadge.loadingModelNote": "Loading transcription model…",
+    "workspace.transcribeBadge.downloadingModelNote": "Downloading transcription model ({percent}%)…",
     "workspace.transcribeBadge.transcribingPill": "transcribing",
+    "workspace.transcribeBadge.changeModel": "Change model",
+    "workspace.transcribeBadge.waitingForModelPill": "waiting for model",
+    "workspace.transcribeBadge.waitingForModelTooltip":
+      "Waiting for the zero-shot model to start. This take is transcribed as soon as it is ready.",
     "workspace.transcribeBadge.failed": "Transcription failed",
     // {words} is a pre-pluralized fragment (reuses the identical
     // terminology.candidates.ngramLength "{count} word(s)" plural form) —
     // not re-pluralized here.
     "workspace.transcribeBadge.doneTooltip": "Transcribed {words} in {secs}s",
-    "workspace.transcribeBadge.doneTooltipClickable": "Transcribed {words} in {secs}s; click to view",
 
     // -- CellTranscriptPreview --
-    "workspace.transcriptPreview.retranscribeTooltip":
-      "Listen to the recording again and refresh the transcript",
     "workspace.transcriptPreview.transcribeAgain": "Transcribe again",
-    "workspace.transcriptPreview.replaceTextTooltip": "Replace your text with what the recording says",
-    "workspace.transcriptPreview.fillTextTooltip": "Fill in your text from the recording",
     "workspace.transcriptPreview.useWhatWasHeard": "Use what was heard",
     "workspace.transcriptPreview.useAsText": "Use as the text",
 
     // -- ErrorBoundary --
     "workspace.errorBoundary.reload": "Reload",
+    "workspace.errorBoundary.offlineTitle": "Connect to load this screen",
+    "workspace.errorBoundary.offlineDescription": "This screen needs files that are not available offline yet. Reconnect, then reload to try again.",
+    "workspace.errorBoundary.reconnectedDescription": "Your browser is back online. Reload to try loading this screen again.",
+    // AQU-1405. Painted over the page for the moment between a stale-chunk
+    // failure and the automatic reload that recovers from it.
+    "workspace.updateNotice.reloading": "Updating {app}…",
 
     // -- GenerateOverwriteDialog --
     "workspace.generateOverwrite.dontAskAgain": "Don't ask again when replacing a translation",
@@ -271,17 +362,16 @@ export const workspace = defineNamespace({
       "translated cells. Confirm correct pairs to teach the glosser; reject wrong ones to penalize " +
       "them. Both actions improve future back-translations. Only high-confidence suggestions are shown.",
     "workspace.alignment.needsConfirmation": "Needs confirmation ({count})",
-    "workspace.alignment.confirmTooltip":
-      "Confirm: mark \"{srcToken} -> {tgtToken}\" as a correct word-level alignment. Confirmed " +
-      "pairs teach the statistical glosser and improve future back-translations.",
     "workspace.alignment.confirmAriaLabel":
       "Confirm alignment: {srcToken} translates as {tgtToken}. This teaches the glosser.",
-    "workspace.alignment.rejectTooltip":
-      "Reject: mark \"{srcToken} -> {tgtToken}\" as an incorrect alignment. Rejected pairs are " +
-      "penalized so this suggestion won't appear again.",
     "workspace.alignment.rejectAriaLabel":
       "Reject alignment: {srcToken} does not translate as {tgtToken}. This penalizes the glosser " +
       "suggestion.",
+    // AQU-2261: the ✓ and ✕ hovers' own words, not common.confirm / agent.reject.
+    "workspace.alignment.confirmTooltip": "Confirm this alignment",
+    "workspace.alignment.rejectTooltip": "Reject this alignment",
+    "workspace.alignment.contributorRequired":
+      "Contributor or above required to confirm or reject alignments",
 
     // -- Original-language (Macula Greek/Hebrew) interlinear, AQU-462 --
     "workspace.alignment.originalHeading": "Original language",
@@ -310,8 +400,6 @@ export const workspace = defineNamespace({
     "workspace.assignedToMe.heading": "My assignments",
     "workspace.handedOut.heading": "Handed out by you",
     "workspace.handedOut.assignee": "To {username}",
-    "workspace.assignedToMe.jumpToTooltip": "Jump to {scope}",
-    "workspace.assignedToMe.jumpToWithNoteTooltip": "Jump to {scope}: {note}",
     "workspace.assignedToMe.cellsProgress": plural(
       { one: "{done}/{total} cell", other: "{done}/{total} cells" },
       "total",
@@ -322,7 +410,7 @@ export const workspace = defineNamespace({
     // common.restore, search.expanded.fileCount) --
     "workspace.projectCard.inactiveTooltip": "This project is inactive and cannot be edited until reactivated",
     "workspace.projectCard.yourRoleTooltip": "Your role on this project",
-    "workspace.projectCard.moveToTrash": "Move to Trash",
+    "workspace.projectCard.moveToTrash": "Move to trash",
     "workspace.projectCard.awaitingSetup": "Awaiting setup",
     "workspace.projectCard.awaitingSetupBy": "Awaiting setup by {maintainer}",
     "workspace.projectCard.languagesNotSet": "Languages not set",
@@ -334,10 +422,25 @@ export const workspace = defineNamespace({
 
     // -- StatusBar --
     "workspace.statusBar.summary": "{total} cells · {translated} translated {pct}",
+    "workspace.statusBar.healthAria": "Project health: {percent}%",
+    "workspace.statusBar.healthTitle": "Project health",
     "workspace.statusBar.unvalidatedBadge": "{count} unvalidated",
+    "workspace.statusBar.audioSummary": "{total} lines · {translated} recorded {pct}",
+    "workspace.statusBar.unvalidatedAudioBadge": "{count} recorded, not validated",
+    "workspace.statusBar.audioValidatedBadge": "{count} audio validated",
+    // Media redesign: the footer of a language that delivers Text and audio
+    // counts the lines done on both halves, and says what is left of each.
+    "workspace.statusBar.bothSummary": "{total} lines · {done} done {pct}",
+    "workspace.statusBar.textLeftBadge": "Text left: {count}",
+    "workspace.statusBar.audioLeftBadge": "Audio left: {count}",
+    // AQU-2655: the file's checks are still running in the background; {count}
+    // is how many cells they have not reached yet.
+    "workspace.statusBar.checking": "Checking… {count} left",
 
     // -- UpdateBanner --
     "workspace.updateBanner.updateAvailable": "Update available",
+    "workspace.updateIndicator.short": "Update",
+    "workspace.updateIndicator.tooltip": "A newer version is available. Click to reload now, or it loads the next time you leave the editor.",
 
     // -- ProjectWorkspace: legacy-measure batch toast (pre-merge takes with
     // no captured duration; "Measure all" runs a fix-it batch) --
@@ -357,44 +460,35 @@ export const workspace = defineNamespace({
     "workspace.skeleton.loadingProject": "Loading project",
 
     // -- audio/DenoiseButton --
-    "workspace.denoise.removedTooltip": "Background noise removed from this take",
     "workspace.denoise.removedBadge": "Noise removed",
-    "workspace.denoise.revertTooltip": "Switch back to the original recording",
     "workspace.denoise.revertButton": "Revert",
 
     // -- chat/ChatComposer (Send reuses autopilot.steering.send, Stop reuses common.stop) --
-    "workspace.chatComposer.queueTooltip": "Queue — sends when the current run finishes",
     "workspace.chatComposer.queueMessage": "Queue message",
+    "workspace.chatComposer.queueInfo": "Sends when the current run finishes.",
 
     // -- chat/ChatMarkdown --
     "workspace.chatMarkdown.copyCode": "Copy code",
+    "workspace.chatMarkdown.image": "[image]",
+    "workspace.chatMarkdown.imageAlt": "[image: {alt}]",
 
     // -- onboarding/steps/OrgStep --
     "workspace.orgStep.emailsPlaceholder": "alex@example.com, sam@example.com",
 
     // -- timeline/LinkVideoTimingDialog --
-    "workspace.linkVideoTiming.title": "This file uses Free timing — the video won't be shown",
+    "workspace.linkVideoTiming.title": "Linking a film makes this file follow its source",
     "workspace.linkVideoTiming.description":
-      "A linked video plays on the original recording's timing. This file is set to Free timing, " +
-      "where the timeline re-flows to the translations' own lengths, so the video will stay " +
-      "hidden until the file switches back to Original's timing — a maintainer can change that " +
-      "any time with the timing control in the Media timeline, and switching is lossless.",
-    "workspace.linkVideoTiming.linkAnyway": "Link anyway",
+      "This file follows its recordings. A file with a film starts on following its source, so " +
+      "once the film is linked its lines keep the film's times and the film plays. No recordings " +
+      "or times change. A project lead can switch it back under Timing, and clearing the film does too.",
+    "workspace.linkVideoTiming.linkAnyway": "Link the film",
 
     // -- timeline/TimingModeChangedDialog --
-    "workspace.timingModeChanged.title": "Timing mode changed",
+    "workspace.timingModeChanged.title": "Timing changed",
     "workspace.timingModeChanged.description":
-      "Someone with settings access switched this file from {from} to {to}. The Media timeline " +
-      "now lays out on the new mode — recordings and timing data are untouched.",
+      "A project lead switched this file's timing from {from} to {to}. The Media timeline now " +
+      "follows the new choice — recordings and times are untouched.",
 
-    // -- timeline/TimingVideoWarningDialog --
-    "workspace.timingVideoWarning.title": "Switch to Free timing and hide the video?",
-    "workspace.timingVideoWarning.description":
-      "This file has a linked video, which plays on the original recording's timing. Free " +
-      "timing re-flows the timeline to the translations' own lengths, so the video will stay " +
-      "hidden until the file switches back to Original's timing. Switching is lossless — no " +
-      "timing data is changed either way.",
-    "workspace.timingVideoWarning.confirmButton": "Switch to Free timing",
 
     // -- timeline/TimelineCard --
     "workspace.timelineCard.camLabel": "cam {state}",
@@ -404,17 +498,21 @@ export const workspace = defineNamespace({
     "workspace.chipStrip.sourceLabel": "Source:",
     "workspace.chipStrip.targetLabel": "Target:",
     "workspace.chipStrip.diffLabel": "Diff:",
-    "workspace.chipStrip.startOverlapTooltip": "This target audio starts over the PREVIOUS verse's target audio",
+    "workspace.chipStrip.startOverlapTooltip": "This target audio starts during the previous verse's target audio",
     "workspace.chipStrip.startOverlapValue": "Start overlap: −{sec}s",
-    "workspace.chipStrip.endOverlapTooltip": "This target audio runs over the NEXT verse's target audio",
+    "workspace.chipStrip.endOverlapTooltip": "This target audio runs into the next verse's target audio",
     "workspace.chipStrip.endOverlapValue": "End overlap: −{sec}s",
-    "workspace.chipStrip.eitherOverlapTooltip": "This target audio sounds over a neighbouring verse's target audio",
+    "workspace.chipStrip.eitherOverlapTooltip": "This target audio overlaps a neighboring verse's target audio",
     "workspace.chipStrip.overlapValue": "Overlap: −{sec}s",
     "workspace.chipStrip.speakerLabel": "Speaker",
     "workspace.chipStrip.durationDiffTooltip": "Source duration − target duration",
     "workspace.chipStrip.durationDiffTooltipWithDetail": "Source duration − target duration · {detail}",
     "workspace.chipStrip.diffStartDetail": "Start: {value}",
     "workspace.chipStrip.diffEndDetail": "End: {value}",
+    "workspace.chipStrip.pieceCount": plural({
+      one: "{count} piece",
+      other: "{count} pieces",
+    }),
 
     // -- timeline/TargetAudioLane --
     "workspace.targetAudioLane.previewTooLong":
@@ -426,13 +524,17 @@ export const workspace = defineNamespace({
     "workspace.targetAudioLane.overlapsNext": "Overlaps the next dub",
     "workspace.targetAudioLane.overlapsPrevious": "Overlaps the previous dub",
     "workspace.targetAudioLane.recordAudio": "Record audio for this line",
+    "workspace.targetAudioLane.slotMenu": "Record or make speech for this line",
+    "workspace.targetAudioLane.slotMenuPicked": "Record or make speech for this line (picked)",
+    "workspace.targetAudioLane.slotMenuRecord": "Record",
+    "workspace.targetAudioLane.slotMenuMakeSpeech": "Make speech",
     // AQU-646 stage 5: the other corner of the same chip.
     "workspace.targetAudioLane.playClip": "Play this clip",
     "workspace.targetAudioLane.takeValidated": "This take is validated",
     "workspace.targetAudioLane.takeValidatedByYou": "You have validated this take",
     "workspace.targetAudioLane.runsPastSectionTooltip": "Runs {sec}s past the section",
     "workspace.targetAudioLane.drawnShortNeighboringDubsStay":
-      "Drawn short at rest so the neighbouring dubs stay reachable",
+      "Drawn short at rest so the neighboring dubs stay reachable",
     "workspace.targetAudioLane.drawnShortPreviousDubStays":
       "Drawn short at rest so the previous dub stays reachable",
     "workspace.targetAudioLane.drawnShortNextDubStays":
@@ -442,7 +544,15 @@ export const workspace = defineNamespace({
     "workspace.dataTable.noResults": "No results.",
 
     // -- voice/CastGutterVoice --
-    "workspace.castGutterVoice.applyToAllLines": "Apply to all «{name}» lines",
+    "workspace.castGutterVoice.scopeLegend": "Use this voice for",
+    "workspace.castGutterVoice.scopeLine": "This line",
+    "workspace.castGutterVoice.scopeFile": "Every «{name}» line in this file",
+    "workspace.castGutterVoice.scopeFileCount": plural({
+      one: "Every «{name}» line in this file ({count})",
+      other: "Every «{name}» line in this file ({count})",
+    }),
+    "workspace.castGutterVoice.scopeEverywhere": "Every «{name}» line, in every episode",
+    "workspace.castGutterVoice.clearOneFileAtATime": "Choose this line or this file to remove a character.",
 
     // -- hooks/useOpenWorkspace --
     "workspace.openWorkspace.openingProject": "Opening project",
@@ -452,6 +562,30 @@ export const workspace = defineNamespace({
     "workspace.fileSort.lastUpdated": "Last updated",
     "workspace.fileSort.canonical": "Canonical order",
     "workspace.fileSort.alphabetical": "Alphabetical",
+
+    // -- AQU-1392: volume-analysis report (AnalysisReportDialog) --
+    "workspace.analysis.action": "Analyze word counts",
+    "workspace.analysis.title": "Analysis — {label}",
+    "workspace.analysis.starting": "Reading source text…",
+    "workspace.analysis.progress": "Analyzing file {done} of {total}…",
+    "workspace.analysis.col.band": "Match band",
+    "workspace.analysis.col.segments": "Segments",
+    "workspace.analysis.col.words": "Words",
+    "workspace.analysis.col.pct": "% of words",
+    "workspace.analysis.col.rate": "Rate",
+    "workspace.analysis.col.weighted": "Weighted words",
+    "workspace.analysis.totalSegments": "Segments",
+    "workspace.analysis.totalWords": "Total words",
+    "workspace.analysis.weightedWords": "Weighted words",
+    "workspace.analysis.saving": "Saving",
+    "workspace.analysis.exportCsv": "Export CSV",
+    "workspace.analysis.unpopulatedNote":
+      "Translation-memory, in-context-exact and machine-translation bands read zero because nothing fills them yet — they are listed so the rate card stays complete.",
+    "workspace.analysis.ratesNote": "Rates are the defaults and are not editable yet.",
+    "workspace.analysis.skipped": "Source text could not be read for: {names}. Those files are not in the totals.",
+    // AQU-2426: a mic take waiting out the hourly limit.
+    "workspace.transcribeBadge.waitingForLimitPill": "Waiting at the limit",
+    "workspace.transcribeBadge.waitingForLimitTooltip": "Transcription takes up to 60 requests every 15 minutes for each person. This take waits and transcribes by itself once the limit allows.",
   },
   context: {
     _context: {
@@ -464,6 +598,17 @@ export const workspace = defineNamespace({
       screenshot: "workspace-nav",
     },
     keys: {
+      "workspace.transcribeBadge.loadingModelNote": {
+        description:
+          "Note shown when the user clicks the amber pill on a recording while the speech-to-text model is still loading in the browser, before it can transcribe.",
+      },
+      "workspace.transcribeBadge.downloadingModelNote": {
+        description:
+          "Note shown when the user clicks the amber pill on a recording while the speech-to-text model is downloading into the browser, before it can transcribe.",
+        placeholders: {
+          percent: "Whole number from 0 to 100: how much of the model has downloaded. Keep the % sign after it as your language writes percentages.",
+        },
+      },
       "workspace.diarize.discardWarning": {
         description:
           "Body of the browser confirm() shown before diarizing a file that already " +
@@ -495,6 +640,199 @@ export const workspace = defineNamespace({
           count: "How many translations couldn't sync.",
         },
       },
+      "workspace.offline.leaderStalledToast": {
+        description:
+          "Title of a persistent warning toast in the Tauri desktop app when the " +
+          "on-device storage stops saving edits (its background worker died). " +
+          "Paired with a 'Restart app' action (workspace.offline.leaderStalledRestart). " +
+          "Two full sentences with periods. Plain language — no 'worker', 'store' " +
+          "or 'sync' jargon.",
+      },
+      "workspace.offline.leaderStalledRestart": {
+        description:
+          "Action button on the 'changes aren't being saved' toast; quits and " +
+          "relaunches the desktop app. Short imperative.",
+      },
+      "workspace.offline.slowBootToast": {
+        description:
+          "Title of a persistent warning toast in the Tauri desktop app when the " +
+          "on-device storage for offline projects still hasn't opened after 30 " +
+          "seconds — usually it's rebuilding after an app update, but it may be " +
+          "stuck. Paired with a 'Restart app' action " +
+          "(workspace.offline.leaderStalledRestart). Three short sentences with " +
+          "periods. Plain language — no 'worker', 'store' or 'sync' jargon.",
+      },
+      "workspace.offline.bootFailedToast": {
+        description:
+          "Title of a persistent error toast in the Tauri desktop app when the " +
+          "on-device storage for offline projects failed to open (for example, " +
+          "the files were still in use). Paired with a 'Restart app' action " +
+          "(workspace.offline.leaderStalledRestart); a restart usually fixes it. " +
+          "Two short sentences with periods. Plain language — no 'worker', " +
+          "'store' or 'sync' jargon.",
+      },
+      "workspace.offline.preparingToast": {
+        description:
+          "Title of a progress toast in the Tauri desktop app while the on-device " +
+          "copy of the user's offline projects is being rebuilt, usually after " +
+          "an app update (seconds, longer on a very large project). {percent} is a whole " +
+          "number 0–100 that ticks up; keep the % sign after it. Plain language " +
+          "— no 'worker', 'store', 'database' or 'sync' jargon.",
+        placeholders: {
+          percent: "How far along the rebuild is, a whole number from 0 to 100.",
+        },
+      },
+      "workspace.offline.preparingToastDescription": {
+        description:
+          "Body of the 'Preparing your offline projects… N%' toast " +
+          "(workspace.offline.preparingToast). Reassures the user it's a " +
+          "short step that usually follows an update and that their downloaded " +
+          "projects open once it finishes. Two short sentences with periods.",
+      },
+      "workspace.offline.preparingToastSlowDescription": {
+        description:
+          "Replaces the body of the 'Preparing your offline projects… N%' toast " +
+          "(workspace.offline.preparingToast) when the percentage hasn't moved " +
+          "for a minute. Reassures the user it isn't stuck and warns that " +
+          "restarting would only make it start again from the beginning. Two " +
+          "short sentences with periods.",
+      },
+      "workspace.offline.preparingToastStuckDescription": {
+        description:
+          "Replaces the body of the 'Preparing your offline projects… N%' toast " +
+          "(workspace.offline.preparingToast) when the percentage hasn't moved " +
+          "for five minutes. Says it may be stuck and pairs with a 'Restart app' " +
+          "button (workspace.offline.leaderStalledRestart); warns the restart " +
+          "begins again from the start. Two short sentences with periods.",
+      },
+      "workspace.offline.newerDataToast": {
+        description:
+          "Title of a persistent warning toast in the Tauri desktop app when an " +
+          "older app version starts on a device whose offline data a newer version " +
+          "wrote, so offline projects are switched off until the user updates. " +
+          "Edits still reach the server while online. Two full sentences with " +
+          "periods. Plain language — no 'store', 'generation' or 'sync' jargon.",
+      },
+      "workspace.update.readyToast": {
+        description:
+          "Title of a persistent toast in the Tauri desktop app when a new app " +
+          "version has been downloaded and every offline change has reached the " +
+          "server. Paired with a 'Restart to update' action " +
+          "(workspace.update.restartToUpdate). Full sentence with a period.",
+        placeholders: {
+          version: "The new app version number, e.g. 1.4.0.",
+        },
+      },
+      "workspace.update.restartToUpdate": {
+        description:
+          "Action button on the 'update ready' toast; quits the desktop app, " +
+          "installs the update and relaunches. Short imperative.",
+      },
+      "workspace.update.stuckDetail": {
+        description:
+          "Secondary line under the 'update ready' toast title in the Tauri " +
+          "desktop app when some changes made on this device still haven't " +
+          "been sent to the server. Reassures that updating keeps them. Paired " +
+          "with an 'Update now' action (workspace.update.updateAnyway). " +
+          "Plain language — no 'queue' or 'sync' jargon.",
+        placeholders: {
+          count: "How many changes haven't been sent yet.",
+        },
+      },
+      "workspace.update.refusedDetail": {
+        description:
+          "Secondary line under the 'update ready' toast title in the Tauri " +
+          "desktop app when some unsent changes were refused by the server and " +
+          "won't send on their own. Must not promise they'll send after the " +
+          "update. Paired with an 'Update now' action " +
+          "(workspace.update.updateAnyway). Plain language — no 'queue' or " +
+          "'sync' jargon.",
+        placeholders: {
+          count: "How many changes haven't been sent yet.",
+        },
+      },
+      "workspace.update.unknownDetail": {
+        description:
+          "Secondary line under the 'update ready' toast title in the Tauri " +
+          "desktop app when the app couldn't open its local storage to check " +
+          "for unsent changes. Reassures that anything not yet sent is kept " +
+          "on the device; calm, not a warning, and it must not claim that " +
+          "everything was sent. Paired with an 'Update now' action " +
+          "(workspace.update.updateAnyway). Plain language — no 'queue', " +
+          "'store' or 'sync' jargon.",
+      },
+      "workspace.update.updateAnyway": {
+        description:
+          "Action button on the 'changes not sent yet' update toast; installs " +
+          "the update and relaunches without waiting. Short imperative. " +
+          "Neutral — avoid wording like 'anyway' that suggests a risk.",
+      },
+      "workspace.update.rolledBackToast": {
+        description:
+          "Title of a one-time warning toast in the Tauri desktop app after the " +
+          "shell discarded a downloaded web update that never finished starting " +
+          "and went back to the version that worked. Full sentence with a " +
+          "period. Plain language — no 'bundle' or 'rollback' jargon.",
+      },
+      "workspace.offline.projectUnavailableToast": {
+        description:
+          "Title of a persistent toast in the Tauri desktop app when the server " +
+          "stops letting this device sync a project it downloaded for offline " +
+          "use. Full sentence with a period. Plain language — no 'token' or " +
+          "'403' jargon.",
+        placeholders: {
+          name: "The project's name, shown in quotation marks.",
+        },
+      },
+      "workspace.offline.projectUnavailableHint": {
+        description:
+          "Body of the 'no longer available' toast when nothing is waiting to be " +
+          "sent. Lists the likely causes without blame and reassures that the " +
+          "local copy is still readable. Two full sentences with periods.",
+      },
+      "workspace.offline.projectUnavailableQueued": {
+        description:
+          "Body of the 'no longer available' toast when edits made on this " +
+          "device are still waiting to be sent. Warns they can't be delivered and " +
+          "that removing the offline copy would lose them. Two full sentences.",
+        placeholders: {
+          count: "How many unsent changes are on this device.",
+        },
+      },
+      "workspace.offline.projectUnavailableRemove": {
+        description:
+          "Action button on the 'no longer available' toast; deletes this " +
+          "project's copy from the device. Short imperative.",
+      },
+      "workspace.offline.refusedToast": {
+        description:
+          "Title of a persistent error toast in the Tauri desktop app when edits " +
+          "made offline were refused by the server (e.g. the user's role or the " +
+          "language lane changed meanwhile). Paired with 'Retry' and 'Discard' " +
+          "buttons. One full sentence with a period. Plain language.",
+        placeholders: {
+          count: "How many refused changes are on this device.",
+        },
+      },
+      "workspace.offline.refusedRetry": {
+        description: "Button on the refused-changes toast; tries sending the changes again. Short imperative.",
+      },
+      "workspace.offline.refusedDiscard": {
+        description:
+          "Button on the refused-changes toast that deletes the changes from the " +
+          "device (asks to confirm first), and the confirm button itself. Short imperative.",
+      },
+      "workspace.offline.refusedDiscardConfirm": {
+        description:
+          "Toast title asking the user to confirm deleting refused offline changes. " +
+          "A question, then a short warning sentence.",
+        placeholders: {
+          count: "How many changes would be deleted.",
+        },
+      },
+      "workspace.offline.refusedKeep": {
+        description: "Button that cancels discarding refused changes and keeps them. Short imperative.",
+      },
       "workspace.projectCard.deletedBy": {
         description:
           "Trailing fragment appended to the 'Deleted' badge on a project card, " +
@@ -519,27 +857,24 @@ export const workspace = defineNamespace({
           "server/network error (as opposed to a genuine 404) — the project may still " +
           "exist. Paired with a 'Retry' button (common.retry).",
       },
-      "workspace.status.forbidden": {
+      "workspace.status.noAccess": {
         description:
-          "Shown instead of the editor when the signed-in user's access to this " +
-          "project was revoked or never granted. {backLink} is a translated 'Back to " +
-          "dashboard' link (workspace.backToDashboard) rendered inline right before " +
-          "the final period — keep it part of the same sentence.",
-        placeholders: { backLink: "The 'Back to dashboard' link, already translated and rendered as a link." },
-      },
-      "workspace.status.notFound": {
-        description:
-          "Shown instead of the editor when no project with this id exists at all. " +
-          "{backLink} is the same translated 'Back to dashboard' link as " +
-          "workspace.status.forbidden, rendered inline right before the final period.",
+          "The one message shown instead of the project (editor or overview) for " +
+          "every refusal: no project with this id, an org member with no grant, a " +
+          "non-member, a member whose access was removed. Deliberately does not " +
+          "say which, so it never reveals whether a project exists — keep both " +
+          "halves of the 'either … or …' and do not split it into two messages. " +
+          "{backLink} is a translated 'Back to dashboard' link " +
+          "(workspace.backToDashboard) rendered inline right before the final " +
+          "period — keep it part of the same sentence.",
         placeholders: { backLink: "The 'Back to dashboard' link, already translated and rendered as a link." },
       },
       "workspace.backToDashboard": {
         description:
           "Link/button text that navigates away from a project error/access screen " +
-          "back to the project list. Reused by the not-on-device, forbidden, not-" +
-          "found and trashed-project screens so every 'return to safety' exit reads " +
-          "identically.",
+          "back to the caller's current org dashboard. Reused by the not-on-device, " +
+          "no-access and trashed-project screens so every 'return to safety' exit " +
+          "reads identically.",
       },
       "workspace.projectSettingsHook.noSessionError": {
         description:
@@ -558,20 +893,20 @@ export const workspace = defineNamespace({
           label: "The field's short name (e.g. 'Team name') — not translated as part of this key.",
         },
       },
-      "workspace.agentDockPanel.summarizeBookTitle": {
-        description:
-          "Tooltip/title on the 'Summarize book' quick-action button above the agent " +
-          "dock's chat, shown only when a scripture file is open. Queues an agent prompt " +
-          "that summarizes the book using vetted resources, replying in the reader's own " +
-          "profile language (not necessarily the UI language).",
-        placeholders: { book: "The open book's display name (e.g. 'Genesis') — not translated." },
-      },
       "workspace.sidebar.collapse": {
         description:
           "Tooltip and accessible name for the icon button in the top-left app " +
           "chrome that collapses the expanded left dock back to its narrow icon " +
           "rail. Mirrors nav.dock.expandSidebar for the opposite direction.",
         screenshot: "workspace-nav",
+      },
+      "workspace.loadingLanguagesBanner": {
+        description:
+          "Banner across the top of the editor while the project's target " +
+          "languages are still loading. The editor is briefly read-only so an " +
+          "edit cannot be saved into the wrong language; it usually lasts a " +
+          "second or less.",
+        maxLength: 90,
       },
       "workspace.readOnlyGitBanner": {
         description:
@@ -618,24 +953,20 @@ export const workspace = defineNamespace({
           "Empty-state text inside the 'Recently deleted' dialog (nav." +
           "sidebarSection.trash) when the project has no soft-deleted files.",
       },
-      "workspace.trash.restoreTooltip": {
-        description:
-          "Tooltip on the Restore button (common.restore) for one soft-deleted " +
-          "file row, reassuring that its cells and audio return intact.",
-        maxLength: 48,
-      },
-      "workspace.trash.purgeTooltip": {
-        description:
-          "Tooltip on the 'Delete forever' button for one soft-deleted file row, " +
-          "warning that its stored media is permanently wiped.",
-        maxLength: 48,
-      },
       "workspace.trash.deleteForever": {
         description:
           "Destructive per-row button in the 'Recently deleted' dialog that " +
           "permanently purges a soft-deleted file's data (as opposed to " +
           "common.delete, the everyday delete action elsewhere).",
         maxLength: 24,
+      },
+      "workspace.trash.joinedInto": {
+        description:
+          "Shown under a row of the 'Recently deleted' dialog in place of its Restore " +
+          "button: the file was a copy from the source project that was joined into " +
+          "one of the project's own files (projectSettings.sourceLink.joinButton), so " +
+          "restoring it would bring back a second file that no longer follows the source.",
+        placeholders: { name: "The project's own file it was joined into \u2014 never translated." },
       },
       "workspace.trash.retentionNote": {
         description:
@@ -660,29 +991,41 @@ export const workspace = defineNamespace({
           "Placeholder and accessible name for the free-text input that appears " +
           "when creating a brand-new corpus from the move-to-corpus dialog.",
       },
-      "workspace.trashedProject.title": {
+      "workspace.archivedProject.title": {
         description:
           "Full-screen heading shown instead of the editor when the whole open " +
-          "project itself has been soft-deleted (moved to Trash), not just a file " +
-          "inside it.",
+          "project itself has been archived, not just a file inside it.",
         screenshot: "confirm-dialog",
       },
-      "workspace.trashedProject.movedMessage": {
+      "workspace.archivedProject.archivedMessage": {
         description:
-          "Body text on the trashed-project screen when no record exists of who " +
-          "deleted the project. {name} is the project's own name, already quoted " +
-          "by the template.",
-        placeholders: { name: "The trashed project's display name, already quoted by the template." },
+          "Body text on the archived-project screen when no record exists of who " +
+          "archived the project. Says nothing is lost; the sentence telling the " +
+          "reader what to do next follows it (restoreHint or askHint). {name} is " +
+          "the project's own name, already quoted by the template.",
+        placeholders: { name: "The archived project's display name, already quoted by the template." },
       },
-      "workspace.trashedProject.movedByMessage": {
+      "workspace.archivedProject.archivedByMessage": {
         description:
-          "Body text on the trashed-project screen when the deleting user is " +
-          "known — same sentence as workspace.trashedProject.movedMessage plus " +
-          "who did it. {name} is already quoted by the template.",
+          "Body text on the archived-project screen when the archiving user is " +
+          "known — same sentence as workspace.archivedProject.archivedMessage " +
+          "plus who did it. {name} is already quoted by the template.",
         placeholders: {
-          name: "The trashed project's display name, already quoted by the template.",
-          deletedBy: "The username of whoever moved the project to Trash.",
+          name: "The archived project's display name, already quoted by the template.",
+          deletedBy: "The username of whoever archived the project.",
         },
+      },
+      "workspace.archivedProject.restoreHint": {
+        description:
+          "Second sentence of the archived-project screen for a reader who may " +
+          "restore it (Maintainer or above), beside whom the Restore button is " +
+          "drawn.",
+      },
+      "workspace.archivedProject.askHint": {
+        description:
+          "Second sentence of the archived-project screen for a reader who may " +
+          "NOT restore it, who gets no Restore button — so it names who can " +
+          "instead of asking them to do it themselves.",
       },
       "workspace.createDialog.targetChipsHint": {
         description:
@@ -694,20 +1037,20 @@ export const workspace = defineNamespace({
 
       "workspace.typeahead.usernameModeTooltip": {
         description:
-          "Tooltip on the '@user' mode-toggle chip in UsernameTypeahead " +
+          "Tooltip on the '@user' mode tab in UsernameTypeahead " +
           "(member-invite inputs across the app), explaining what username mode does.",
         screenshot: "assign-modal",
       },
       "workspace.typeahead.usernameModeLabel": {
         description:
-          "Visible label of the username-mode toggle chip, an '@' sigil plus " +
-          "'user' — kept compact (10px text) to sit beside its email sibling.",
+          "Visible label of the username-mode tab, an '@' sigil plus 'user' — " +
+          "kept short so the two-tab mode switch stays compact beside the input.",
         maxLength: 10,
         screenshot: "assign-modal",
       },
       "workspace.typeahead.emailModeTooltip": {
         description:
-          "Tooltip on the email-mode toggle chip, explaining that picking it " +
+          "Tooltip on the email-mode tab, explaining that picking it " +
           "invites someone by email who may not have an account yet.",
         screenshot: "assign-modal",
       },
@@ -773,6 +1116,28 @@ export const workspace = defineNamespace({
           "with the typed name at all. {query} is the user's own typed text, " +
           "already quoted by the template.",
         placeholders: { query: "The typed username, already quoted by the template." },
+        screenshot: "assign-modal",
+      },
+      "workspace.typeahead.noAccountWithEmail": {
+        description:
+          "Shown when the typed text is an email address and the scoped " +
+          "lookup returns no match — the email counterpart of " +
+          "workspace.typeahead.noUserNamed. AQU-2638: the lookup only matches " +
+          "VERIFIED addresses, and it answers the same whether an account uses " +
+          "the address without having verified it or no account uses it at all, " +
+          "so this one sentence has to be true in both cases — say that no " +
+          "account has VERIFIED the address, never that none uses it. It names " +
+          "the three ways forward: add by username, send an invite link, or ask " +
+          "the person to verify the address in their account settings. {query} " +
+          "is the typed address, not quoted by the template.",
+        placeholders: { query: "The typed email address." },
+        screenshot: "assign-modal",
+      },
+      "workspace.typeahead.emailAlsoWorksHint": {
+        description:
+          "Hint under the add-member username field, shown only where the " +
+          "server will resolve an email to an account, telling the person " +
+          "they can type an email address when they don't know the username.",
         screenshot: "assign-modal",
       },
       "workspace.typeahead.inviteByEmailInstead": {
@@ -935,6 +1300,29 @@ export const workspace = defineNamespace({
           "Shown instead of the weekly chart when the selected reviewer has no " +
           "weeks with data (edge case after filtering).",
       },
+      "workspace.metrics.byFileHeading": {
+        description: "Heading over the per-file breakdown table of AI post-edit effort.",
+      },
+      "workspace.metrics.byFileHint": {
+        description:
+          "Small parenthetical note after workspace.metrics.byFileHeading, saying " +
+          "the rows are the project's imported files, and that for a scripture " +
+          "project one file is one book — so a reader looking for a per-book " +
+          "breakdown knows this is it.",
+      },
+      "workspace.metrics.fileColumn": {
+        description:
+          "Column header naming the file each row of the per-file table covers. " +
+          "One word; it sits over file names in a narrow column.",
+        maxLength: 14,
+      },
+      "workspace.metrics.acceptedAsIsColumn": {
+        description:
+          "Column header for the count of AI drafts in that file which a reviewer " +
+          "approved without editing. Short — it sits over numbers in a narrow " +
+          "column. 'As-is' means unchanged.",
+        maxLength: 16,
+      },
       "workspace.metrics.byReviewerHeading": {
         description: "Heading over the by-reviewer breakdown table.",
       },
@@ -978,16 +1366,46 @@ export const workspace = defineNamespace({
         description: "Second line of body copy noting this consent prompt only appears once per browser.",
         screenshot: "confirm-dialog",
       },
-      "workspace.aiConsent.enableAllTooltip": {
-        description:
-          "Tooltip on the 'Enable all local models' button, explaining it " +
-          "pre-downloads every local model instead of just the one currently needed.",
-        screenshot: "confirm-dialog",
-      },
       "workspace.aiConsent.enableAllButton": {
         description:
           "Button that consents to and starts downloading every local AI " +
           "model at once, instead of just the one the current feature needs.",
+        screenshot: "confirm-dialog",
+      },
+      "workspace.aiConsent.justThisButton": {
+        description:
+          "Secondary action on the first-run local-model download prompt: " +
+          "consent to and download only the model named in {model}, not every " +
+          "local model. {model} is the short product name (Whisper, MMS) and " +
+          "stays untranslated.",
+        placeholders: {
+          model: "Short product name of the model being asked about (Whisper or MMS).",
+        },
+        screenshot: "confirm-dialog",
+      },
+      "workspace.aiConsent.sizeNote": {
+        description:
+          "Sentence in the compact consent-prompt body stating the one-time " +
+          "download size and that the model stays on this device. Follows the " +
+          "model-specific short explanation. {size} is a whole number of megabytes.",
+        placeholders: {
+          size: "Approximate one-time download size in megabytes, e.g. 140.",
+        },
+        screenshot: "confirm-dialog",
+      },
+      "workspace.aiConsent.learnMore": {
+        description:
+          "Inline disclosure control on the local-model download prompt. " +
+          "Expands (and collapses) a fuller explanation in place — not a " +
+          "link out and not a second dialog. The expanded state is exposed " +
+          "via aria-expanded; the label does not change.",
+        screenshot: "confirm-dialog",
+      },
+      "workspace.aiConsent.genericModelName": {
+        description:
+          "Fallback display name interpolated into workspace.aiConsent." +
+          "downloadTitle when the pending model is unknown (dialog closing). " +
+          "Generic noun phrase, not a product name.",
         screenshot: "confirm-dialog",
       },
 
@@ -999,9 +1417,45 @@ export const workspace = defineNamespace({
       },
       "workspace.aiDownloadChip.runsInBackground": {
         description:
-          "Small reassurance footer at the bottom of the floating AI-model-" +
-          "download status chip while downloads are in progress, noting the " +
-          "user doesn't need to wait around.",
+          "Reassurance that an AI-model download keeps running while the " +
+          "person continues working. Same sentence as workspace.aiModelToast." +
+          "downloadDetail; kept for translators who already have this key.",
+      },
+      "workspace.aiModelToast.loadingNamed": {
+        description:
+          "Title of the toast while one local AI model is loading into memory " +
+          "after its download finished. No progress bar — spinner and close only.",
+        placeholders: {
+          model: "Model name, Whisper or MMS. Not translated.",
+        },
+      },
+      "workspace.aiModelToast.downloadFailedNamed": {
+        description:
+          "Title of the error toast when one local AI model (Whisper or MMS) " +
+          "fails to download. The description under it is the raw error.",
+        placeholders: {
+          model: "Model name, Whisper or MMS. Not translated.",
+        },
+      },
+      "workspace.aiModelToast.modelProgress": {
+        description:
+          "One model's line inside the download toast: the model name and " +
+          "either a percent (58%) or the word from workspace.aiModelToast.starting.",
+        placeholders: {
+          model: "Model name, Whisper or MMS. Not translated.",
+          progress: "Either a percent such as 58%, or the translated 'starting…' word.",
+        },
+      },
+      "workspace.aiModelToast.downloadDetail": {
+        description:
+          "Body of the toast shown while local AI model weights are still " +
+          "downloading. Closes once the download finishes. Tells the person " +
+          "they can keep working.",
+        placeholders: {
+          progress:
+            "One or more model lines (name plus percent or 'starting…'), " +
+            "joined with a middot when two models download together.",
+        },
       },
 
       "workspace.aiSetup.title": {
@@ -1013,7 +1467,7 @@ export const workspace = defineNamespace({
       },
       "workspace.aiSetup.description": {
         description:
-          "Subtitle of the one-time Set up AI chooser. They pick Frontier, a " +
+          "Subtitle of the one-time Set up AI chooser. They pick Aquilla, a " +
           "project API key, or a personal override; the dialog does not return " +
           "after that choice.",
         screenshot: "confirm-dialog",
@@ -1028,7 +1482,7 @@ export const workspace = defineNamespace({
       },
       "workspace.aiSetup.frontierDescriptionSignedIn": {
         description:
-          "Body of the Frontier option when the user is signed in. Names the " +
+          "Body of the Aquilla option when the user is signed in. Names the " +
           "account and that hosted drafts bill as Aquilla usage, not a BYOK key.",
         placeholders: {
           username: "Signed-in account username.",
@@ -1038,7 +1492,7 @@ export const workspace = defineNamespace({
       "workspace.aiSetup.projectKeyLabel": {
         description:
           "Title of the per-project bring-your-own-key option. Contrast with " +
-          "the personal override (Preferences, all projects) and Frontier " +
+          "the personal override (Preferences, all projects) and Aquilla " +
           "(hosted). Short, no period.",
         screenshot: "confirm-dialog",
       },
@@ -1048,6 +1502,14 @@ export const workspace = defineNamespace({
           "is stored on this project on this device — not a teammate-synced " +
           "setting and not the device-wide personal override.",
         screenshot: "confirm-dialog",
+      },
+      "workspace.aiSetup.teamProviderLocked": {
+        description:
+          "Error in the Set up AI dialog when someone below the settings floor picks a provider " +
+          "that would change the project's shared AI provider or model.",
+        placeholders: {
+          role: "A plural role name, already translated, e.g. 'Maintainers'.",
+        },
       },
       "workspace.aiSetup.overrideDescription": {
         description:
@@ -1071,12 +1533,6 @@ export const workspace = defineNamespace({
           "Checkbox label on the reusable API-key input, offering to also " +
           "save the key to this browser's local storage so it's reused by " +
           "other projects, not just the current one.",
-      },
-      "workspace.apiKeyField.usingSavedKey": {
-        description:
-          "Confirmation note shown when the field is displaying a key that " +
-          "came from browser-local storage rather than this project's own " +
-          "settings, and that typing will override it for this project only.",
       },
       "workspace.apiKeyField.forgetSavedKey": {
         description:
@@ -1136,8 +1592,11 @@ export const workspace = defineNamespace({
           "Deliberately terse — the pill is a few characters wide.",
         maxLength: 8,
       },
-      "workspace.transcribeBadge.transcribingTooltip": {
-        description: "Tooltip on the gutter pill shown while Whisper transcription is actively running on a cell.",
+      "workspace.transcribeBadge.changeModel": {
+        description:
+          "Button in the failed-transcription popover. Opens Preferences → Local " +
+          "models so the user can pick a different transcription model.",
+        maxLength: 24,
       },
       "workspace.transcribeBadge.transcribingPill": {
         description:
@@ -1159,39 +1618,12 @@ export const workspace = defineNamespace({
           secs: "Transcription duration in seconds, one decimal place, as a plain number.",
         },
       },
-      "workspace.transcribeBadge.doneTooltipClickable": {
-        description:
-          "Same as workspace.transcribeBadge.doneTooltip, with a trailing clause added " +
-          "when the pill IS clickable (jumps to the transcript). Keep both variants in " +
-          "sync but do not merge them — the trailing clause must not appear when the pill " +
-          "isn't interactive.",
-        placeholders: {
-          words: "Pre-pluralized '{count} word'/'{count} words' phrase — already localized upstream.",
-          secs: "Transcription duration in seconds, one decimal place, as a plain number.",
-        },
-      },
 
-      "workspace.transcriptPreview.retranscribeTooltip": {
-        description:
-          "Tooltip on the 'Transcribe again' button in the per-cell " +
-          "transcript-preview panel, shown for both the stale-timing and " +
-          "differs-from-text states.",
-      },
       "workspace.transcriptPreview.transcribeAgain": {
         description:
           "Button that re-runs transcription on the cell's existing " +
           "recording. Appears in two visual variants (outline for stale, " +
           "ghost for differs) but identical text both times.",
-      },
-      "workspace.transcriptPreview.replaceTextTooltip": {
-        description:
-          "Tooltip on the adopt-transcript button when the cell already has " +
-          "text that would be overwritten by what the recording says.",
-      },
-      "workspace.transcriptPreview.fillTextTooltip": {
-        description:
-          "Tooltip on the adopt-transcript button when the cell has no text " +
-          "yet, so adopting the transcript fills it in rather than replacing anything.",
       },
       "workspace.transcriptPreview.useWhatWasHeard": {
         description:
@@ -1209,6 +1641,16 @@ export const workspace = defineNamespace({
           "Button on the React error-boundary fallback screen (both the " +
           "generic-crash and the app-updated/chunk-load-failure variants) " +
           "that reloads the page.",
+      },
+
+      "workspace.updateNotice.reloading": {
+        description:
+          "Full-screen status message shown for the moment between a stale " +
+          "code-chunk load failure (a new version was deployed while this tab " +
+          "was open) and the automatic reload that recovers from it.",
+        placeholders: {
+          app: "The product name for the current brand (e.g. 'Aquilla'), never translated.",
+        },
       },
 
       "workspace.generateOverwrite.dontAskAgain": {
@@ -1277,15 +1719,6 @@ export const workspace = defineNamespace({
           "count sits in parentheses and does not change the surrounding words.",
         placeholders: { count: "How many amber-band links are waiting for confirmation." },
       },
-      "workspace.alignment.confirmTooltip": {
-        description:
-          "Tooltip on the checkmark button beside one word-alignment link, explaining " +
-          "what confirming it does before the click.",
-        placeholders: {
-          srcToken: "The source-language word/token — not translated.",
-          tgtToken: "The target-language word/token (the translator's own text) — not translated.",
-        },
-      },
       "workspace.alignment.confirmAriaLabel": {
         description:
           "Accessible name for the same checkmark confirm button as " +
@@ -1296,14 +1729,17 @@ export const workspace = defineNamespace({
           tgtToken: "The target-language word/token (the translator's own text) — not translated.",
         },
       },
+      "workspace.alignment.confirmTooltip": {
+        description:
+          "Hover name of the ✓ button on a word-alignment pair in the alignment panel. " +
+          "Confirming tells the glosser the pairing is right.",
+        maxLength: 32,
+      },
       "workspace.alignment.rejectTooltip": {
         description:
-          "Tooltip on the X button beside one word-alignment link, explaining what " +
-          "rejecting it does before the click.",
-        placeholders: {
-          srcToken: "The source-language word/token — not translated.",
-          tgtToken: "The target-language word/token (the translator's own text) — not translated.",
-        },
+          "Hover name of the ✕ button on a word-alignment pair in the alignment panel. " +
+          "Rejecting tells the glosser the pairing is wrong.",
+        maxLength: 32,
       },
       "workspace.alignment.rejectAriaLabel": {
         description:
@@ -1313,6 +1749,13 @@ export const workspace = defineNamespace({
           srcToken: "The source-language word/token — not translated.",
           tgtToken: "The target-language word/token (the translator's own text) — not translated.",
         },
+      },
+      "workspace.alignment.contributorRequired": {
+        description:
+          "AQU-1408. Tooltip and accessible name on the disabled confirm/reject " +
+          "buttons for a member below the contributor rung, who may read the " +
+          "alignment but not teach it. Mirror editor.bt.contributorRequired; keep " +
+          "the 'or above' sense of the trailing plus.",
       },
       "workspace.alignment.originalHeading": {
         description:
@@ -1380,21 +1823,6 @@ export const workspace = defineNamespace({
           "Collapsible section heading in the workspace sidebar listing the " +
           "signed-in user's own open work assignments within this project.",
         screenshot: "workspace-nav",
-      },
-      "workspace.assignedToMe.jumpToTooltip": {
-        description:
-          "Tooltip on one assignment row in the 'My assignments' sidebar list, when the " +
-          "assignment carries no note. Clicking the row jumps the editor to that scope.",
-        placeholders: { scope: "The assignment's scope label (e.g. a book/chapter range) — not translated." },
-      },
-      "workspace.assignedToMe.jumpToWithNoteTooltip": {
-        description:
-          "Same as workspace.assignedToMe.jumpToTooltip, with the assignment's note " +
-          "appended after a colon when one was left for this assignment.",
-        placeholders: {
-          scope: "The assignment's scope label (e.g. a book/chapter range) — not translated.",
-          note: "Free-text note left on the assignment — not translated.",
-        },
       },
       "workspace.peerPresence.onlineCount": {
         description:
@@ -1478,6 +1906,18 @@ export const workspace = defineNamespace({
         maxLength: 24,
       },
 
+      "workspace.statusBar.healthAria": {
+        description:
+          "Screen-reader name of the small health ring at the start of the editor's status bar. " +
+          "A click on it opens the cells that need attention most.",
+        placeholders: { percent: "The project's health score, 0 to 100." },
+      },
+      "workspace.statusBar.healthTitle": {
+        description:
+          "Title of the card the editor status bar's health ring opens on a click, beside the " +
+          "project's health percentage. The card lists the cells that need attention most.",
+        maxLength: 28,
+      },
       "workspace.statusBar.summary": {
         description:
           "Main status line in the bottom footer bar, reporting overall " +
@@ -1492,6 +1932,35 @@ export const workspace = defineNamespace({
         },
         screenshot: "workspace-nav",
       },
+      "workspace.statusBar.bothSummary": {
+        description:
+          "Main status line in the bottom footer for a language that delivers text and " +
+          "audio: how many lines the file has and how many are done (text validated AND " +
+          "recording approved). Values arrive formatted and bidi-isolated.",
+        placeholders: {
+          total: "Already-formatted line count.",
+          done: "Already-formatted count of lines done on both halves.",
+          pct: "Already-formatted percentage in parentheses, e.g. '(42%)'.",
+        },
+      },
+      "workspace.statusBar.textLeftBadge": {
+        description:
+          "Badge in the status footer, for a language that delivers text and audio, " +
+          "counting lines whose text is not yet validated.",
+        placeholders: { count: "How many lines still need their text validated." },
+      },
+      "workspace.statusBar.audioLeftBadge": {
+        description:
+          "Badge in the status footer, for a language that delivers text and audio, " +
+          "counting lines whose recording is not yet approved.",
+        placeholders: { count: "How many lines still need an approved recording." },
+      },
+      "workspace.statusBar.checking": {
+        description:
+          "Status in the editor's footer while the file's checks (glossary terms, rules) are " +
+          "still running in the background. Shown beside a small spinner; disappears when done.",
+        placeholders: { count: "How many cells the checks have not reached yet." },
+      },
       "workspace.statusBar.unvalidatedBadge": {
         description:
           "Small badge in the status footer counting cells not yet " +
@@ -1499,12 +1968,52 @@ export const workspace = defineNamespace({
         placeholders: { count: "How many cells are unvalidated." },
         screenshot: "workspace-nav",
       },
+      "workspace.statusBar.audioSummary": {
+        description:
+          "AQU-2111: the same footer status line on an audio-only file — one whose " +
+          "target language has no written form, so every line carries a recording " +
+          "and no text. It replaces the translated figure with the recorded one; " +
+          "all three values arrive already formatted and bidi-isolated, so place " +
+          "them where your word order needs them but do not reformat them.",
+        placeholders: {
+          total: "Already-formatted total line count.",
+          translated: "Already-formatted count of lines with a recording.",
+          pct: "Already-formatted percentage in parentheses, e.g. '(42%)'.",
+        },
+      },
+      "workspace.statusBar.unvalidatedAudioBadge": {
+        description:
+          "AQU-2111: small badge in the status footer counting lines that have a " +
+          "recording nobody has validated yet — the audio twin of the unvalidated " +
+          "badge. {count} is a plain number, not itself bidi-isolated.",
+        placeholders: { count: "How many recorded lines are not validated." },
+      },
+      "workspace.statusBar.audioValidatedBadge": {
+        description:
+          "AQU-2111: small badge in the status footer counting lines whose " +
+          "recording has been validated.",
+        placeholders: { count: "How many lines have validated audio." },
+      },
 
       "workspace.updateBanner.updateAvailable": {
         description:
-          "Floating pill shown when a new build of the app has been " +
-          "deployed; clicking it reloads the page to pick it up.",
+          "Accessible name of the small mark next to the version string " +
+          "shown when a newer build of the app has been deployed; clicking " +
+          "it reloads the page to pick it up.",
         maxLength: 24,
+      },
+      "workspace.updateIndicator.short": {
+        description:
+          "One-word visible label of that mark, next to a pulsing dot in " +
+          "the version footer. Very little room: keep it short.",
+        maxLength: 12,
+      },
+      "workspace.updateIndicator.tooltip": {
+        description:
+          "Tooltip of the update mark. Says a newer build exists, that a " +
+          "click reloads now, and that otherwise it loads when the user " +
+          "leaves the editor.",
+        maxLength: 140,
       },
       "workspace.legacyMeasure.partialSuccessToast": {
         description:
@@ -1531,28 +2040,17 @@ export const workspace = defineNamespace({
           "by the LoadingOverlay component — supply just the words here.",
       },
 
-      "workspace.denoise.removedTooltip": {
-        description:
-          "Tooltip on the 'Noise removed' badge shown once on-device noise " +
-          "reduction has produced a cleaned recording take.",
-      },
       "workspace.denoise.removedBadge": {
         description: "Badge confirming a cleaned take is currently selected, next to a checkmark icon.",
-      },
-      "workspace.denoise.revertTooltip": {
-        description:
-          "Tooltip on the Revert button beside the 'Noise removed' badge, " +
-          "explaining it switches back to the original, un-cleaned recording.",
       },
       "workspace.denoise.revertButton": {
         description: "Button that re-selects the original recording take instead of the denoised one.",
       },
 
-      "workspace.chatComposer.queueTooltip": {
+      "workspace.chatComposer.queueInfo": {
         description:
-          "Tooltip on the queue button shown while a run is streaming (only " +
-          "when queuing is supported), explaining it holds the message for " +
-          "after the current run finishes.",
+          "Opens from a small (i) beside the chat's Queue button while the agent is still " +
+          "answering: a message queued now is sent as soon as the current run finishes.",
       },
       "workspace.chatComposer.queueMessage": {
         description:
@@ -1566,6 +2064,23 @@ export const workspace = defineNamespace({
           "appears on hover over a fenced code block in an assistant chat message.",
       },
 
+      "workspace.chatMarkdown.image": {
+        description:
+          "Muted stand-in text shown where an assistant chat message contains an image " +
+          "without a description. Remote images are never loaded, so this replaces the " +
+          "picture. Keep the square brackets.",
+      },
+
+      "workspace.chatMarkdown.imageAlt": {
+        description:
+          "Muted stand-in text shown where an assistant chat message contains an image, " +
+          "followed by the image's description. Remote images are never loaded, so this " +
+          "replaces the picture. Keep the square brackets.",
+        placeholders: {
+          alt: "The image's description (alt text) written by the AI assistant, in whatever language it used. Not translated.",
+        },
+      },
+
       "workspace.orgStep.emailsPlaceholder": {
         description:
           "Placeholder inside the empty multi-email invite field on the " +
@@ -1576,17 +2091,18 @@ export const workspace = defineNamespace({
 
       "workspace.linkVideoTiming.title": {
         description:
-          "Heading of the warning dialog shown when linking a video to a " +
-          "file that's currently in Free timing (the video won't display " +
-          "until the mode changes).",
+          "Heading of the dialog shown when linking a film to a file whose timing " +
+          "is 'Follows recordings' and that has no timing choice of its own: a file with " +
+          "a film starts on following its source, so linking switches it. Use the same " +
+          "names as the timeline's Timing dropdown.",
         screenshot: "confirm-dialog",
       },
       "workspace.linkVideoTiming.description": {
-        description: "Body copy of the same dialog, explaining why the video would stay hidden and how to fix it.",
+        description: "Body copy of the same dialog: what linking does to the file's timing, and that nothing is lost.",
         screenshot: "confirm-dialog",
       },
       "workspace.linkVideoTiming.linkAnyway": {
-        description: "Confirm button that links the video despite the Free-timing warning.",
+        description: "Confirm button that links the film (and so switches the file to following its source).",
       },
 
       "workspace.timingModeChanged.title": {
@@ -1598,8 +2114,8 @@ export const workspace = defineNamespace({
       },
       "workspace.timingModeChanged.description": {
         description:
-          "Body of the timing-mode-changed heads-up dialog. {from} and {to} " +
-          "are the old and new timing mode names, both rendered in bold.",
+          "Body of the timing-changed heads-up dialog. {from} and {to} are the old " +
+          "and new timing choices ('Follows source' / 'Follows recordings'), both in bold.",
         placeholders: {
           from: "The file's previous timing mode name, rendered as bold markup.",
           to: "The file's new timing mode name, rendered as bold markup.",
@@ -1607,22 +2123,6 @@ export const workspace = defineNamespace({
         screenshot: "confirm-dialog",
       },
 
-      "workspace.timingVideoWarning.title": {
-        description: "Heading of the confirm dialog shown before switching a file with a linked video to Free timing.",
-        screenshot: "confirm-dialog",
-      },
-      "workspace.timingVideoWarning.description": {
-        description: "Body copy of the same dialog, explaining the consequence and that switching is lossless.",
-        screenshot: "confirm-dialog",
-      },
-      "workspace.timingVideoWarning.confirmButton": {
-        description:
-          "Confirm button proceeding with the switch to Free timing. Keep " +
-          "the English wording an e2e/browser-pass guard matches this exact " +
-          "button name verbatim in the default locale; translate normally " +
-          "for other locales.",
-        screenshot: "confirm-dialog",
-      },
 
       "workspace.timelineCard.camLabel": {
         description:
@@ -1727,6 +2227,13 @@ export const workspace = defineNamespace({
           "Same as workspace.chipStrip.diffStartDetail, for the clip's end edge.",
         placeholders: { value: "Already-formatted signed seconds (e.g. '+0.3s') — not translated." },
       },
+      "workspace.chipStrip.pieceCount": {
+        description:
+          "In the 'Target:' pill of the chip stats strip, for a take that has been cut " +
+          "into pieces: how many pieces it is, before the length of sound they keep " +
+          "(e.g. 'Target: 0:01.6–0:05.6 | 3 pieces · 3.5s'). Only shown for 2 or more.",
+        placeholders: { count: "How many pieces the take is cut into (2 or more)." },
+      },
 
       "workspace.targetAudioLane.previewTooLong": {
         description:
@@ -1792,6 +2299,33 @@ export const workspace = defineNamespace({
           "the target-audio timeline lane — both the corner mic button on an " +
           "existing chip and the button that fills an empty (undubbed) slot.",
       },
+      "workspace.targetAudioLane.slotMenu": {
+        description:
+          "Tooltip and accessible name of the one small button shown on an empty " +
+          "line of the target-audio timeline track when the line is too narrow for " +
+          "the record button and the make-speech button side by side. Clicking it " +
+          "opens a two-item menu: record this line, or make its speech with a voice.",
+      },
+      "workspace.targetAudioLane.slotMenuPicked": {
+        description:
+          "The same button's tooltip and accessible name while its line is picked " +
+          "for the Make speech panel (it then shows a coloured sparkle). The words in " +
+          "brackets tell a screen-reader user the line is picked; keep the first part " +
+          "the same as the button's usual name.",
+      },
+      "workspace.targetAudioLane.slotMenuRecord": {
+        description:
+          "Menu item in that small menu on a narrow empty timeline line: opens the " +
+          "recorder for this line. A verb (record audio), not a noun.",
+        maxLength: 20,
+      },
+      "workspace.targetAudioLane.slotMenuMakeSpeech": {
+        description:
+          "Menu item in that small menu on a narrow empty timeline line: picks this " +
+          "line for the Make speech panel, which generates the line's spoken audio " +
+          "from its text with a synthetic voice. Same wording as the panel's title.",
+        maxLength: 24,
+      },
       "workspace.targetAudioLane.runsPastSectionTooltip": {
         description:
           "Tooltip line on a dub chip that runs slightly past its section's boundary — " +
@@ -1825,14 +2359,46 @@ export const workspace = defineNamespace({
           "admin and settings tables app-wide.",
       },
 
-      "workspace.castGutterVoice.applyToAllLines": {
+      "workspace.castGutterVoice.scopeLegend": {
         description:
-          "Checkbox label in the footer of the per-line character-voice " +
-          "picker popover, offering to apply the pick to every line spoken " +
-          "by the same character. {name} is the character/speaker name, " +
+          "Heading over three choices in the footer of the per-line voice " +
+          "picker: how far the voice picked above reaches (Sam, Oct 23). Read " +
+          "together with each choice: \"Use this voice for — This line\".",
+      },
+      "workspace.castGutterVoice.scopeLine": {
+        description:
+          "First choice under \"Use this voice for\", selected every time the " +
+          "picker opens: the voice is for the one line the picker was opened on.",
+      },
+      "workspace.castGutterVoice.scopeFile": {
+        description:
+          "Second choice under \"Use this voice for\": every line in the open " +
+          "file spoken by the same character. {name} is the character name, " +
           "wrapped in guillemets by the template — keep some form of visual " +
           "quoting around it.",
-        placeholders: { name: "The diarized/VTT speaker (character) name." },
+        placeholders: { name: "The character (speaker) name on this line." },
+      },
+      "workspace.castGutterVoice.scopeFileCount": {
+        description:
+          "The same choice, with how many lines in the open file share the " +
+          "character (all of them would change).",
+        placeholders: {
+          name: "The character (speaker) name on this line.",
+          count: "How many lines in this file share that name; it also selects the plural form.",
+        },
+      },
+      "workspace.castGutterVoice.scopeEverywhere": {
+        description:
+          "Third choice under \"Use this voice for\": the character itself, so " +
+          "its lines in every episode (every file of the project) speak with " +
+          "this voice, except lines given a voice of their own.",
+        placeholders: { name: "The character (speaker) name on this line." },
+      },
+      "workspace.castGutterVoice.clearOneFileAtATime": {
+        description:
+          "Small reason under the disabled \"No character\" row while \"every " +
+          "episode\" is chosen: removing a character works on this line or on " +
+          "this file, not across every episode.",
       },
 
       "workspace.openWorkspace.openingProject": {
@@ -1855,6 +2421,70 @@ export const workspace = defineNamespace({
       "workspace.fileSort.alphabetical": {
         description: "Sort-mode dropdown option: plain A-Z name order.",
       },
+
+      "workspace.analysis.action": {
+        description:
+          "Menu item / button that opens the volume-analysis report for a file " +
+          "or a project. 'Analyze' here is the translation-industry sense — " +
+          "count how much new vs. repeated work a document holds — not a " +
+          "quality check.",
+      },
+      "workspace.analysis.title": {
+        description:
+          "Heading of the analysis dialog. {label} is the file or project the " +
+          "report covers.",
+        placeholders: { label: "Name of the file or project being analyzed." },
+      },
+      "workspace.analysis.progress": {
+        description:
+          "Status line while the report walks a project's files. Both numbers " +
+          "are file counts, not percentages.",
+        placeholders: {
+          done: "How many files have been analyzed so far.",
+          total: "How many files the report covers in total.",
+        },
+      },
+      "workspace.analysis.col.band": {
+        description:
+          "Column header: the match band a segment fell into (New, Repetitions, " +
+          "Internal fuzzy 75–99%, and the not-yet-filled TM/ICE/MT bands). " +
+          "'Band' is the TMS term for a tier of match quality.",
+        maxLength: 20,
+      },
+      "workspace.analysis.col.pct": {
+        description:
+          "Column header: this band's share of the report's total word count, " +
+          "shown as a percentage.",
+        maxLength: 14,
+      },
+      "workspace.analysis.col.rate": {
+        description:
+          "Column header: the percentage of a word that this band is charged " +
+          "at — a New word counts 100%, a repeated word 30%.",
+        maxLength: 12,
+      },
+      "workspace.analysis.col.weighted": {
+        description:
+          "Column header: words after the band rate is applied — the 'payable' " +
+          "count a project manager quotes from.",
+        maxLength: 18,
+      },
+      "workspace.analysis.saving": {
+        description:
+          "Label for the percentage by which weighting reduced the raw word " +
+          "count (a TMS 'saving on word count'). Shown next to a percentage.",
+        maxLength: 14,
+      },
+      "workspace.analysis.skipped": {
+        description:
+          "Warning under the report when one or more files could not be read, " +
+          "so their words are missing from the totals. {names} is a " +
+          "comma-separated list of file names.",
+        placeholders: { names: "Comma-separated names of the files that could not be read." },
+      },
+      // AQU-2426: a mic take waiting out the hourly limit.
+      "workspace.transcribeBadge.waitingForLimitPill": { description: "Short status on a take recorded with the mic whose transcription is waiting out the hourly transcription limit; it carries on by itself.", maxLength: 24 },
+      "workspace.transcribeBadge.waitingForLimitTooltip": { description: "Text a click on the 'Waiting at the limit' status opens." },
     },
   },
   surfaces: [],

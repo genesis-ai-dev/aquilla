@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { useState } from "react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { OrgProvider } from "@/context/OrgContext"
 import { OrgSidebar } from "./OrgSidebar"
@@ -7,12 +8,19 @@ import { OrgSidebar } from "./OrgSidebar"
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: { jwt: "jwt", username: "wendi", createdAt: "x" }, loading: false }),
 }))
-vi.mock("./OrgSwitcher", () => ({ OrgSwitcher: () => null }))
+// Counts sidebar renders: the sidebar draws the switcher on every render.
+const sidebarRendered = vi.hoisted(() => vi.fn())
+vi.mock("./OrgSwitcher", () => ({
+  OrgSwitcher: () => {
+    sidebarRendered()
+    return null
+  },
+}))
 vi.mock("@/components/AccountSwitcher", () => ({ AccountSwitcher: () => null }))
 vi.mock("@/components/HelpMenu", () => ({ HelpMenu: () => null }))
-const platformAdmin = vi.hoisted(() => ({ isAdmin: false }))
+const platformAdmin = vi.hoisted(() => ({ isAdmin: false, loading: false }))
 vi.mock("@/hooks/usePlatformAdmin", () => ({
-  usePlatformAdmin: () => ({ isAdmin: platformAdmin.isAdmin, loading: false }),
+  usePlatformAdmin: () => ({ isAdmin: platformAdmin.isAdmin, loading: platformAdmin.loading }),
 }))
 
 const rosterSettings = vi.hoisted(() => ({ canViewRoster: true, canEgress: true }))
@@ -131,9 +139,94 @@ describe("OrgSidebar in a guest org (AQU-790)", () => {
     expect(screen.queryByRole("link", { name: "Overview" })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Members" })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Organization settings" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("link", { name: "Archived" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Archived projects" })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Teams" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("link", { name: "Assigned to me" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Access audit" })).not.toBeInTheDocument()
+  })
+
+  // AQU-2458: the one exception to AQU-790's hide. "Assigned to me" lists only
+  // the caller's OWN open assignments, so it is not a window into an org they
+  // cannot operate on — and for a project-only member it is their only
+  // cross-project view of the work they have been handed.
+  it("keeps Assigned to me for this guest org — it is the member's own work, not the org's", async () => {
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Acme", role: { level: 700, name: "owner" } }])
+    fetchAccessibleProjects.mockResolvedValue([
+      { id: "pg", name: "Shared Proj", orgId: 2, orgName: "Guest Org", role: { level: 400, name: "contributor", source: "override" } },
+    ])
+
+    render(
+      <MemoryRouter initialEntries={["/orgs/2"]}>
+        <OrgProvider>
+          <OrgSidebar />
+        </OrgProvider>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "Assigned to me" })).toHaveAttribute(
+        "href",
+        "/orgs/2/assigned",
+      ),
+    )
+  })
+})
+
+describe("OrgSidebar is not redrawn by the page that holds it (AQU-2654)", () => {
+  it("a state change of the page re-renders the page, not the sidebar", async () => {
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Acme", role: { level: 700, name: "owner" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+    // Every org page does this: builds <OrgSidebar /> in its own render.
+    function Page() {
+      const [typed, setTyped] = useState("")
+      return (
+        <>
+          <input aria-label="filter" value={typed} onChange={(event) => setTyped(event.target.value)} />
+          <OrgSidebar />
+        </>
+      )
+    }
+    render(
+      <MemoryRouter initialEntries={["/orgs/1/projects"]}>
+        <OrgProvider>
+          <Page />
+        </OrgProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole("link", { name: "Projects" })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId("org-sidebar-pending")).not.toBeInTheDocument())
+
+    sidebarRendered.mockClear()
+    for (const value of ["p", "pe", "per", "perf"]) {
+      fireEvent.change(screen.getByLabelText("filter"), { target: { value } })
+    }
+    expect(screen.getByLabelText("filter")).toHaveValue("perf")
+    expect(sidebarRendered).not.toHaveBeenCalled()
+  })
+})
+
+describe("OrgSidebar pending cursor", () => {
+  it("prints one cursor at the end of the nav until every permission check has landed", async () => {
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+    platformAdmin.loading = true
+    try {
+      renderSidebar("/orgs/1")
+      await screen.findByRole("link", { name: "Overview" })
+      expect(screen.getByTestId("org-sidebar-pending")).toBeInTheDocument()
+      expect(document.querySelectorAll("[data-slot='loading-cursor']")).toHaveLength(1)
+      // A secondary cursor: it never prints a surrounding loading label.
+      expect(screen.getByTestId("org-sidebar-pending").textContent).toBe("")
+    } finally {
+      platformAdmin.loading = false
+    }
+  })
+
+  it("drops the cursor once the checks are done", async () => {
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+    renderSidebar("/orgs/1")
+    await screen.findByRole("link", { name: "Overview" })
+    await waitFor(() => expect(screen.queryByTestId("org-sidebar-pending")).not.toBeInTheDocument())
   })
 })
 
@@ -177,6 +270,7 @@ describe("OrgSidebar Data egress entry (AQU-907)", () => {
 
     expect(await screen.findByRole("link", { name: "Data egress" })).toHaveAttribute("href", "/orgs/1/egress")
     expect(screen.queryByRole("link", { name: "Organization settings" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Access audit" })).not.toBeInTheDocument()
   })
 
   it("hides the entry when the egress policy excludes the caller", async () => {
@@ -188,7 +282,7 @@ describe("OrgSidebar Data egress entry (AQU-907)", () => {
 
     renderSidebar("/orgs/1")
 
-    await screen.findByRole("link", { name: "Teams" })
+    await screen.findByRole("link", { name: "People & access" })
     expect(screen.queryByRole("link", { name: "Data egress" })).not.toBeInTheDocument()
   })
 })
@@ -231,16 +325,33 @@ describe("OrgSidebar Members nav — AQU-485 roster visibility", () => {
 
     await waitFor(() => expect(screen.getByRole("link", { name: "Organization settings" })).toBeInTheDocument())
     expect(screen.queryByRole("link", { name: "Members" })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Archived" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Archived projects" })).toBeInTheDocument()
   })
 
-  it("shows Members when the roster floor allows it", async () => {
+  it("shows People & access, and no Members or Teams entry, when the roster floor allows it", async () => {
     listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
     fetchAccessibleProjects.mockResolvedValue([])
 
     renderSidebar("/orgs/1")
 
-    expect(await screen.findByRole("link", { name: "Members" })).toHaveAttribute("href", "/orgs/1/members")
+    // People & access is the one page for people, folders and access: the old
+    // Members and Teams pages would be a second door to the same thing.
+    expect(await screen.findByRole("link", { name: "People & access" })).toHaveAttribute("href", "/orgs/1/access")
+    expect(screen.queryByRole("link", { name: "Members" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Teams" })).not.toBeInTheDocument()
+    // AQU-2324: the audit is the People lens; a second entry to the same page would only be a duplicate.
+    expect(screen.queryByRole("link", { name: "Access audit" })).not.toBeInTheDocument()
+  })
+
+  it("keeps an Access audit door into the People lens for an admin the roster floor hides People & access from", async () => {
+    rosterSettings.canViewRoster = false
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+
+    renderSidebar("/orgs/1")
+
+    expect(await screen.findByRole("link", { name: "Access audit" })).toHaveAttribute("href", "/orgs/1/access?lens=people")
+    expect(screen.queryByRole("link", { name: "People & access" })).not.toBeInTheDocument()
   })
 })
 
@@ -251,12 +362,12 @@ describe("OrgSidebar settings link — AQU-1338 ambiguous link purpose", () => {
    * screen reader's link list, and a live Jev journey followed the wrong one
    * into organization settings and gave up.
    */
-  it("names the org settings link for its destination while keeping the visible text", async () => {
+  it("names the org settings link for its destination, on screen too (AQU-2261)", async () => {
     listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
     fetchAccessibleProjects.mockResolvedValue([])
     renderSidebar("/orgs/1")
     const link = await screen.findByRole("link", { name: "Organization settings" })
-    expect(link).toHaveTextContent("Settings")
+    expect(link).toHaveTextContent("Organization settings")
     expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument()
   })
 })

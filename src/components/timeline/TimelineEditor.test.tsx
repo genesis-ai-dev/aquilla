@@ -1,15 +1,157 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { useState } from "react"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
-import { expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
+import userEvent from "@testing-library/user-event"
+import { expectClickNote, expectDisabledNote, expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
+import { toast } from "@/components/ui/toast"
 import { TimelineEditor } from "./TimelineEditor"
+import * as history from "@/lib/history/history"
+import { MediaTopBar } from "./MediaTopBar"
 import type { CellData } from "@/hooks/useCells"
 import type { QueueState, QueueProgress } from "@/lib/audio/play-queue"
-import { selectQueueForFile } from "@/lib/audio/queue-scope"
+import { selectQueueForFile, selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { resetVideoDurationsForTests, setVideoDurationSec } from "@/lib/timeline/video-duration"
 import { deriveTracksForFile } from "@/lib/timeline/tracks"
+import { slotAudible, sourceHeard } from "@/lib/timeline/track-slots"
 import { buildCueLinkIndex } from "@/lib/sync/cell-links-read"
 import { ZOOM_DEFAULT, ZOOM_MAX } from "@/lib/timeline/scale"
+import { getSkipSilentLinesPref, resetSkipSilentLinesPrefCacheForTests } from "@/lib/store/skip-silent-lines-pref"
+import { resetPersonPrefCachesForTests } from "@/lib/prefs/person-prefs"
+import { timelineFollowPlayheadPref, timelineSnapPref } from "@/lib/prefs/person-pref-list"
+import {
+  FOLDER_ENTER_DWELL_MS,
+  FOLDER_EXIT_DWELL_MS,
+  TRACK_DRAG_ACTIVATION_DISTANCE,
+  TRACK_ORDER_SAVE_QUIET_MS,
+  TRACK_RELEASE_SETTLE_MS,
+} from "@/components/timeline/track-gutter-dnd"
+
+/**
+ * Media redesign, layout: the timeline's settings (snap, follow, original
+ * quality, track names, zoom, row height) live in its corner ⋯, directly
+ * (Sam, Oct 27: no submenu). Finds the control, opening the menu if need be.
+ */
+function trackBox(top: number, height: number, left = 0, width = 240): DOMRect {
+  return {
+    x: left, y: top, top, left, width, height,
+    right: left + width, bottom: top + height,
+    toJSON() { return {} },
+  } as DOMRect
+}
+
+/** happy-dom reports every rect as empty, and the sidebar's collision decides the drop from those rects. */
+function layoutTrackSlots() {
+  const slots = [...document.querySelectorAll<HTMLElement>("[data-reorderable]")]
+  const topLevel = slots.filter((slot) => !slot.parentElement?.closest("[data-reorderable]"))
+  let top = 0
+  for (const slot of topLevel) {
+    const nested = [...slot.querySelectorAll<HTMLElement>("[data-reorderable]")]
+    let inner = top + 40
+    for (const child of nested) {
+      const childTop = inner
+      child.getBoundingClientRect = () => trackBox(childTop, 40)
+      inner += 40
+    }
+    const slotTop = top
+    const height = inner - top
+    slot.getBoundingClientRect = () => trackBox(slotTop, height)
+    top = inner
+  }
+  for (const frame of document.querySelectorAll<HTMLElement>("[data-reorder-group]")) {
+    const nested = [...frame.querySelectorAll<HTMLElement>("[data-reorderable]")]
+    if (nested.length === 0) continue
+    const first = nested[0].getBoundingClientRect()
+    const last = nested[nested.length - 1].getBoundingClientRect()
+    frame.getBoundingClientRect = () => trackBox(first.top, last.bottom - first.top, first.left, first.width)
+  }
+}
+
+function trackPointer(x: number, y: number, buttons = 1) {
+  return {
+    clientX: x,
+    clientY: y,
+    button: 0,
+    buttons,
+    isPrimary: true,
+    pointerId: 1,
+    pointerType: "mouse" as const,
+  }
+}
+
+function trackRowNamed(name: string): HTMLElement {
+  const row = [...document.querySelectorAll<HTMLElement>("[data-tl-track-row]")].find((el) => el.textContent?.includes(name))
+  if (!row) throw new Error(`no track row named ${name}`)
+  return row
+}
+
+function trackSlot(name: string): HTMLElement {
+  const slot = trackRowNamed(name).closest("[data-reorderable]")
+  if (!(slot instanceof HTMLElement)) throw new Error(`no reorder slot for ${name}`)
+  return slot
+}
+
+/** A press off the track rows saves every held drop at once. */
+function saveHeldDrops() {
+  fireEvent.pointerDown(document.body)
+}
+
+function translatedY(transform: string): number {
+  const match = /translate3d\([^,]+,\s*(-?\d+(?:\.\d+)?)px/.exec(transform)
+    ?? /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(transform)
+  return match ? Number(match[1]) : 0
+}
+
+/** Let go, and wait out the settle and the quiet a same-list drop saves after. */
+function releaseTrackDrag(x: number, y: number) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    fireEvent.pointerUp(document, trackPointer(x, y, 0))
+    act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS + TRACK_ORDER_SAVE_QUIET_MS) })
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+/** Drag `from` onto `to` from the row itself, the way a pointer does. */
+function dragTrackOnto(from: string, to: string) {
+  layoutTrackSlots()
+  const row = trackRowNamed(from)
+  const host = trackSlot(from).getBoundingClientRect()
+  const start = { x: host.left + host.width / 2, y: host.top + 12 }
+  fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+  const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+  fireEvent.pointerMove(document, nudged)
+  fireEvent.pointerMove(document, nudged)
+  const dest = trackSlot(to).getBoundingClientRect()
+  const point = trackPointer(dest.left + dest.width / 2, dest.top + 8)
+  fireEvent.pointerMove(document, point)
+  releaseTrackDrag(point.clientX, point.clientY)
+}
+
+// dnd-kit swallows the click that follows a drag by stopping it on `document`
+// for 50ms (a setTimeout cleared on pointerup). The listener outlives the
+// component, and the next test's clicks run before that timer. Only wait when
+// a probe click is actually swallowed.
+afterEach(async () => {
+  const probe = document.createElement("button")
+  document.body.appendChild(probe)
+  let reached = false
+  probe.addEventListener("click", () => { reached = true })
+  probe.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+  probe.remove()
+  if (reached) return
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)) })
+})
+
+function inTimelineSettings<T>(find: () => T): T {
+  try {
+    return find()
+  } catch {
+    fireEvent.click(screen.getByTestId("dock-more-tl"))
+    return find()
+  }
+}
 
 // AQU-646: the editor subscribes to the play-queue (read-only) for playhead
 // tracking. Mock the two hooks with mutable stubs so tests can simulate
@@ -20,10 +162,38 @@ import { ZOOM_DEFAULT, ZOOM_MAX } from "@/lib/timeline/scale"
 let mockOutputLatencySec = 0
 vi.mock("./useOutputLatency", () => ({ useOutputLatency: () => mockOutputLatencySec }))
 
+/** How many times a subtitle/text lane has drawn: the cost a reorder must not pay. */
+const laneDraws = vi.hoisted(() => ({ count: 0 }))
+vi.mock("./TimelineLane", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./TimelineLane")>()
+  const { createElement } = await import("react")
+  return {
+    ...actual,
+    TimelineLane: (props: Parameters<typeof actual.TimelineLane>[0]) => {
+      laneDraws.count += 1
+      return createElement(actual.TimelineLane, props)
+    },
+  }
+})
+
+const progressTicks = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  return {
+    version: 0,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    publish() {
+      progressTicks.version += 1
+      for (const listener of listeners) listener()
+    },
+  }
+})
 let mockQueueState: QueueState = { kind: "idle" }
-let mockProgress: QueueProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1 }
+let mockProgress: QueueProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
 // Round 5: the speaker buttons push audibility straight into the queue.
-let lastAudibility: { source: boolean; target: boolean; bySlot?: Record<string, boolean> } | null = null
+let lastAudibility: { source: boolean; target: boolean; bySlot?: Record<string, boolean>; solo?: string[]; drawn?: string[] } | null = null
 // Stage 2: audibility is a STORE now — lib/audio/audibility merges every toggle
 // against `getQueueAudibility()` rather than against component state, precisely
 // so the editor's button and the video pane's cannot clobber each other. So the
@@ -35,18 +205,21 @@ let lastAudibility: { source: boolean; target: boolean; bySlot?: Record<string, 
 // would make every per-track mute read back as "audible" inside this suite —
 // the same blindness that let stage 6A's bug reach Sam.
 const audibilityStore = vi.hoisted(() => {
-  let value: { source: boolean; target: boolean; bySlot?: Record<string, boolean> } = {
+  let value: { source: boolean; target: boolean; bySlot?: Record<string, boolean>; solo?: string[]; drawn?: string[] } = {
     source: true,
     target: true,
   }
   const listeners = new Set<() => void>()
   return {
     get: () => value,
-    set: (next: { source: boolean; target: boolean; bySlot?: Record<string, boolean> }) => {
+    set: (next: { source: boolean; target: boolean; bySlot?: Record<string, boolean>; solo?: string[]; drawn?: string[] }) => {
       value = {
         source: next.source,
         target: next.target,
         ...(next.bySlot ? { bySlot: { ...next.bySlot } } : {}),
+        // AQU-2664: solo rides the same store, as in the real one.
+        ...(next.solo && next.solo.length > 0 ? { solo: [...next.solo] } : {}),
+        ...(next.drawn ? { drawn: [...next.drawn] } : {}),
       }
       for (const l of listeners) l()
     },
@@ -66,9 +239,17 @@ vi.mock("@/lib/audio/play-queue", async () => {
     useQueueProgress: () => mockProgress,
     // Uses the REAL scoping rule (a side-effect-free module) so this stub cannot
     // drift from the guard that keeps one file's queue out of another's timeline.
-    useQueueForFile: (cellIds: ReadonlySet<string>) =>
-      selectQueueForFile(mockQueueState, mockProgress, cellIds),
-    useMissingClipCells: () => mockMissingCells,
+    // Subscribed to `progressTicks`, so a test can publish a tick the way the
+    // real queue does — to its subscribers alone, not by re-rendering the editor.
+    useQueueForFile: (cellIds: ReadonlySet<string>) => {
+      useSyncExternalStore(progressTicks.subscribe, () => progressTicks.version)
+      return selectQueueForFile(mockQueueState, mockProgress, cellIds)
+    },
+    useQueueStateForFile: (cellIds: ReadonlySet<string>) =>
+      selectQueueStateForFile(mockQueueState, cellIds),
+    useQueueStateValue: <T,>(select: (state: QueueState) => T) =>
+      useSyncExternalStore(progressTicks.subscribe, () => select(mockQueueState)),
+    useMissingClipTakes: () => mockMissingCells,
     MISSING_AUDIO_MESSAGE: "This clip's audio is missing.",
     // 2026-08-11: the editor gates its clock write on this. Built over the REAL
     // sourceClipAudioForCell (side-effect-free) for the same reason as
@@ -76,7 +257,7 @@ vi.mock("@/lib/audio/play-queue", async () => {
     // file position cannot be allowed to drift from the real rule.
     queueClockIsFileTime: (cell: CellData | undefined | null) =>
       cell?.medium === "media" && sourceClipAudioForCell(cell) != null,
-    setQueueAudibility: (a: { source: boolean; target: boolean; bySlot?: Record<string, boolean> }) => {
+    setQueueAudibility: (a: { source: boolean; target: boolean; bySlot?: Record<string, boolean>; solo?: string[]; drawn?: string[] }) => {
       lastAudibility = a
       audibilityStore.set(a)
     },
@@ -158,7 +339,7 @@ describe("TimelineEditor", () => {
       />,
     )
     const before = parseFloat(screen.getByTestId("tl-card-d1").style.width)
-    fireEvent.click(screen.getByLabelText("Zoom in"))
+    fireEvent.click(inTimelineSettings(() => screen.getByLabelText("Zoom in")))
     const after = parseFloat(screen.getByTestId("tl-card-d1").style.width)
     expect(after).toBeGreaterThan(before)
   })
@@ -254,7 +435,10 @@ describe("TimelineEditor", () => {
       />,
     )
     expect(screen.queryByTestId("tl-video")).toBeNull()
-    expect(document.querySelector("video")).toBeNull()
+    // AQU-2253: the one <video> left is the film track's frame grabber — muted,
+    // hidden, only ever seeked, so it plays nothing and drives no clock.
+    const videos = Array.from(document.querySelectorAll("video"))
+    expect(videos.every((v) => v.getAttribute("data-testid") === "tl-film-grabber" && v.muted)).toBe(true)
   })
 
   it("offers the film row in Sources, with its state, and disables it below contributor", () => {
@@ -331,18 +515,18 @@ describe("TimelineEditor", () => {
 
     function playing(at: number) {
       mockQueueState = { kind: "playing", cellIndex: 1, cellId: "m2" }
-      mockProgress = { currentTime: at, duration: 20, rate: 1, volume: 1 }
+      mockProgress = { currentTime: at, duration: 20, rate: 1, volume: 1, programmeClock: false }
     }
     function coldGate(at: number) {
       // A verse whose audio has not arrived yet. `transportPlaying` goes FALSE
       // here even though the transport has not stopped — which is exactly the
       // trap: gating compensation on that flag would switch it off mid-run.
       mockQueueState = { kind: "loading", cellIndex: 1, cellId: "m2" }
-      mockProgress = { currentTime: at, duration: 20, rate: 1, volume: 1 }
+      mockProgress = { currentTime: at, duration: 20, rate: 1, volume: 1, programmeClock: false }
     }
     const reset = () => {
       mockQueueState = { kind: "idle" }
-      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1 }
+      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
       mockOutputLatencySec = 0
     }
 
@@ -398,9 +582,40 @@ describe("TimelineEditor", () => {
     })
   })
 
+  // The queue publishes ~4×/sec while it plays. When the editor read those
+  // seconds itself, every tick redrew every lane, and playback stuttered.
+  it("moves the playhead on a progress tick, and on to the next line, without redrawing the lanes", () => {
+    mockQueueState = { kind: "playing", cellIndex: 0, cellId: "m1" }
+    mockProgress = { currentTime: 6, duration: 20, rate: 1, volume: 1, programmeClock: false }
+    try {
+      render(
+        <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+      )
+      const drawsBefore = laneDraws.count
+      expect(drawsBefore).toBeGreaterThan(0)
+      act(() => {
+        mockProgress = { ...mockProgress, currentTime: 8 }
+        progressTicks.publish()
+      })
+      expect(parseFloat(screen.getByTestId("tl-playhead").style.left)).toBeCloseTo(8 * 38, 0)
+      // Playback crosses into the next line: the readout follows it, and the
+      // lanes are not drawn again for it.
+      act(() => {
+        mockQueueState = { kind: "playing", cellIndex: 1, cellId: "m2" }
+        mockProgress = { ...mockProgress, currentTime: 12 }
+        progressTicks.publish()
+      })
+      expect(screen.getByTestId("tl-detail")).toHaveAttribute("data-cell-id", "m2")
+      expect(laneDraws.count).toBe(drawsBefore)
+    } finally {
+      mockQueueState = { kind: "idle" }
+      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
+    }
+  })
+
   it("the playhead tracks queue progress for THIS file's cells", () => {
     mockQueueState = { kind: "playing", cellIndex: 1, cellId: "m2" }
-    mockProgress = { currentTime: 12, duration: 20, rate: 1, volume: 1 }
+    mockProgress = { currentTime: 12, duration: 20, rate: 1, volume: 1, programmeClock: false }
     try {
       render(
         <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
@@ -410,7 +625,7 @@ describe("TimelineEditor", () => {
       expect(parseFloat(playhead.style.left)).toBeCloseTo(12 * 38, 0)
     } finally {
       mockQueueState = { kind: "idle" }
-      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1 }
+      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
     }
   })
 
@@ -429,7 +644,7 @@ describe("TimelineEditor", () => {
     ]
     mockQueueState = { kind: "playing", cellIndex: 0, cellId: "t1" }
     // 3s INTO THE TAKE — not 3s into the file.
-    mockProgress = { currentTime: 3, duration: 8, rate: 1, volume: 1 }
+    mockProgress = { currentTime: 3, duration: 8, rate: 1, volume: 1, programmeClock: false }
     try {
       render(
         <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={takeOnly} onRetimeSubtitle={() => {}} />,
@@ -437,13 +652,13 @@ describe("TimelineEditor", () => {
       expect(parseFloat(screen.getByTestId("tl-playhead").style.left)).toBe(0)
     } finally {
       mockQueueState = { kind: "idle" }
-      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1 }
+      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
     }
   })
 
   it("a queue playing ANOTHER file's cells does not move this playhead", () => {
     mockQueueState = { kind: "playing", cellIndex: 0, cellId: "other-file-cell" }
-    mockProgress = { currentTime: 12, duration: 20, rate: 1, volume: 1 }
+    mockProgress = { currentTime: 12, duration: 20, rate: 1, volume: 1, programmeClock: false }
     try {
       render(
         <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
@@ -453,7 +668,7 @@ describe("TimelineEditor", () => {
       expect(screen.getByTestId("tl-detail-empty")).toBeInTheDocument()
     } finally {
       mockQueueState = { kind: "idle" }
-      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1 }
+      mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
     }
   })
 
@@ -555,22 +770,166 @@ describe("TimelineEditor", () => {
     render(
       <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
     )
-    const btn = screen.getByTestId("tl-snap-toggle")
-    expect(btn).toHaveAttribute("aria-pressed", "true")
-    fireEvent.click(btn)
-    expect(btn).toHaveAttribute("aria-pressed", "false")
+    const item = () => inTimelineSettings(() => screen.getByTestId("tl-snap-toggle"))
+    expect(item()).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(item())
+    expect(item()).toHaveAttribute("aria-checked", "false")
     expect(localStorage.getItem("aquilla:timelineSnap")).toBe("off")
     localStorage.removeItem("aquilla:timelineSnap")
+  })
+
+  // AQU-2251 (Sam, Oct 28): a playback setting, on by default.
+  it("Skip lines with nothing to play is on by default, toggles, and is remembered on this device", () => {
+    localStorage.removeItem("aq.skip-silent-lines.v1")
+    resetSkipSilentLinesPrefCacheForTests()
+    try {
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}}
+          skipSilentLinesApplies={() => true}
+        />,
+      )
+      const item = () => inTimelineSettings(() => screen.getByTestId("tl-skip-silent-toggle"))
+      expect(item()).toHaveTextContent("Skip lines with nothing to play")
+      expect(item()).toHaveAttribute("aria-checked", "true")
+      fireEvent.click(item())
+      expect(item()).toHaveAttribute("aria-checked", "false")
+      expect(localStorage.getItem("aq.skip-silent-lines.v1")).toBe("off")
+      expect(getSkipSilentLinesPref()).toBe(false)
+    } finally {
+      localStorage.removeItem("aq.skip-silent-lines.v1")
+      resetSkipSilentLinesPrefCacheForTests()
+    }
+  })
+
+  // AQU-2251 (Sam, Oct 29): the row is shown only where it can change
+  // something — the workspace works that out from the whole file, under its
+  // timing (lib/timeline/silent-lines `skipSilentLinesCanChange`).
+  it("Skip lines with nothing to play is shown only where the file has a line with nothing to play", () => {
+    const { rerender } = render(
+      <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+    )
+    // The ⋯ is open (its quality row is there), and the row is not in it.
+    expect(inTimelineSettings(() => screen.getByTestId("tl-quality-toggle"))).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-skip-silent-toggle")).toBeNull()
+    expect(screen.queryByText("Skip lines with nothing to play")).toBeNull()
+
+    rerender(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}}
+        skipSilentLinesApplies={() => true}
+      />,
+    )
+    expect(inTimelineSettings(() => screen.getByTestId("tl-skip-silent-toggle"))).toHaveTextContent(
+      "Skip lines with nothing to play",
+    )
+  })
+
+  // Review finding (Oct 29): the answer lays out every chapter of a book, so
+  // the workspace worked it out again on every edit. It is asked only when the
+  // ⋯ opens.
+  it("asks whether Skip lines with nothing to play applies only when the ⋯ opens", () => {
+    const applies = vi.fn(() => true)
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}}
+        skipSilentLinesApplies={applies}
+      />,
+    )
+    expect(applies).not.toHaveBeenCalled()
+    expect(inTimelineSettings(() => screen.getByTestId("tl-skip-silent-toggle"))).toBeInTheDocument()
+    expect(applies).toHaveBeenCalled()
+  })
+
+  it("Skip lines with nothing to play reads back off after a reload", () => {
+    localStorage.setItem("aq.skip-silent-lines.v1", "off")
+    resetSkipSilentLinesPrefCacheForTests()
+    try {
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}}
+          skipSilentLinesApplies={() => true}
+        />,
+      )
+      const item = () => inTimelineSettings(() => screen.getByTestId("tl-skip-silent-toggle"))
+      expect(item()).toHaveAttribute("aria-checked", "false")
+      fireEvent.click(item())
+      expect(item()).toHaveAttribute("aria-checked", "true")
+      expect(localStorage.getItem("aq.skip-silent-lines.v1")).toBeNull()
+    } finally {
+      localStorage.removeItem("aq.skip-silent-lines.v1")
+      resetSkipSilentLinesPrefCacheForTests()
+    }
   })
 
   it("renders the follow toggle, pressed by default, and it toggles", () => {
     render(
       <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
     )
-    const btn = screen.getByLabelText("Follow playhead")
-    expect(btn).toHaveAttribute("aria-pressed", "true")
-    fireEvent.click(btn)
-    expect(btn).toHaveAttribute("aria-pressed", "false")
+    const item = () => inTimelineSettings(() => screen.getByTestId("tl-follow-toggle"))
+    expect(item()).toHaveTextContent("Follow playhead")
+    expect(item()).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(item())
+    expect(item()).toHaveAttribute("aria-checked", "false")
+  })
+
+  // AQU-2264: Follow playhead was a plain useState(true): back on after every
+  // reload, and turned back on by every press of play. It is a remembered
+  // preference now (it follows the person), and play keeps to it.
+  const forgetTimelinePrefs = () => {
+    localStorage.removeItem("aq.timeline-follow-playhead.v1")
+    localStorage.removeItem("aquilla:timelineSnap")
+    resetPersonPrefCachesForTests()
+  }
+  afterEach(forgetTimelinePrefs)
+  // Media redesign, layout: Follow playhead and Snap are checkbox rows in the
+  // timeline's corner ⋯ (aria-checked), so each read opens the menu if need be.
+  const followItem = () => inTimelineSettings(() => screen.getByTestId("tl-follow-toggle"))
+  const snapItem = () => inTimelineSettings(() => screen.getByTestId("tl-snap-toggle"))
+
+  it("remembers Follow playhead turned off, through a reload", () => {
+    const { unmount } = render(
+      <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+    )
+    fireEvent.click(followItem())
+    expect(followItem()).toHaveAttribute("aria-checked", "false")
+    unmount()
+    resetPersonPrefCachesForTests() // a reload
+    render(
+      <TimelineEditor fileId="f2" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+    )
+    expect(followItem()).toHaveAttribute("aria-checked", "false")
+  })
+
+  it("keeps Follow playhead off when playback starts, and on again once turned on", () => {
+    const view = render(
+      <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+    )
+    fireEvent.click(followItem())
+    mockQueueState = { kind: "playing", cellIndex: 1, cellId: "m2" }
+    try {
+      view.rerender(
+        <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+      )
+      expect(followItem()).toHaveAttribute("aria-checked", "false")
+      fireEvent.click(followItem())
+      expect(followItem()).toHaveAttribute("aria-checked", "true")
+    } finally {
+      mockQueueState = { kind: "idle" }
+    }
+  })
+
+  it("shows a snap or follow change made elsewhere (Preferences) at once", () => {
+    render(
+      <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+    )
+    expect(snapItem()).toHaveAttribute("aria-checked", "true")
+    act(() => {
+      timelineSnapPref.set(false)
+      timelineFollowPlayheadPref.set(false)
+    })
+    expect(snapItem()).toHaveAttribute("aria-checked", "false")
+    expect(followItem()).toHaveAttribute("aria-checked", "false")
   })
 
   // ── AQU-646 round 3: text→media trace seed + media→text selection mirror ──
@@ -670,7 +1029,9 @@ describe("TimelineEditor", () => {
     expect(screen.getByTestId("tl-target-m3")).toHaveAttribute("data-kind", "generated")
   })
 
-  it("clicking a Target-track chip selects the section and seeks playback to it", () => {
+  // AQU-1767 (Sam, 2026-10-14): a click selects the take and leaves the
+  // playhead alone; a double-click jumps to the line.
+  it("clicking a Target-track chip selects the section; double-clicking seeks playback to it", () => {
     const onSeekToTime = vi.fn()
     render(
       <TimelineEditor
@@ -679,40 +1040,223 @@ describe("TimelineEditor", () => {
       />,
     )
     fireEvent.click(screen.getByTestId("tl-target-m2"))
-    expect(onSeekToTime).toHaveBeenCalledWith(10)
+    expect(onSeekToTime).not.toHaveBeenCalled()
     expect(screen.getByTestId("tl-detail")).toHaveAttribute("data-cell-id", "m2")
+    fireEvent.doubleClick(screen.getByTestId("tl-target-m2"))
+    expect(onSeekToTime).toHaveBeenCalledWith(10)
   })
 
   it("speaker buttons start audible, push audibility into the queue, toggle, and persist per file", () => {
     localStorage.removeItem("aquilla:timelineAudibility:spkfile")
     lastAudibility = null
+    // AQU-1682: the Target audio row only has a speaker once it holds a take.
+    const TAKE = "audio-m1-1700000000-take.webm"
+    const withTake = [
+      cell({
+        id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10, selectedAudioId: TAKE,
+        attachments: {
+          [SOURCE_CLIP]: { type: "audio", url: "frontier-audio://src" },
+          [TAKE]: { type: "audio", url: "frontier-audio://take" },
+        },
+      } as Partial<CellData>),
+      mediaCells[1],
+    ]
     render(
-      <TimelineEditor fileId="spkfile" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+      <TimelineEditor fileId="spkfile" coreMediaUrl={null} editable cells={withTake} onRetimeSubtitle={() => {}} />,
     )
     // Mount pushes the default (both audible).
-    expect(lastAudibility).toEqual({ source: true, target: true })
-    const src = screen.getByTestId("tl-speaker-source")
-    const tgt = screen.getByTestId("tl-speaker-target")
-    expect(src).toHaveAttribute("aria-pressed", "true")
-    expect(tgt).toHaveAttribute("aria-pressed", "true")
+    expect(lastAudibility).toMatchObject({ source: true, target: true })
+    const src = screen.getByTestId("tl-mute-source")
+    const tgt = screen.getByTestId("tl-mute-target")
+    expect(src).toHaveAttribute("aria-pressed", "false")
+    expect(tgt).toHaveAttribute("aria-pressed", "false")
 
     fireEvent.click(src)
-    expect(src).toHaveAttribute("aria-pressed", "false")
-    expect(lastAudibility).toEqual({ source: false, target: true })
+    expect(src).toHaveAttribute("aria-pressed", "true")
+    expect(lastAudibility).toMatchObject({ source: false, target: true })
     expect(JSON.parse(localStorage.getItem("aquilla:timelineAudibility:spkfile")!)).toEqual({ source: false, target: true })
 
     fireEvent.click(tgt)
-    expect(lastAudibility).toEqual({ source: false, target: false })
+    expect(lastAudibility).toMatchObject({ source: false, target: false })
     // STAGE 6A — THE ASSERTION THIS TEST WAS MISSING. It checked that the click
     // reached the store and never that the button reported it back, so a reader
     // that classified `"target"` differently from the writer passed here and
     // shipped: the row really did mute while the icon stayed on, and the second
     // click people naturally gave it turned the sound back on (Sam, 2026-08-27).
-    expect(tgt).toHaveAttribute("aria-pressed", "false")
+    expect(tgt).toHaveAttribute("aria-pressed", "true")
 
     fireEvent.click(tgt)
-    expect(tgt).toHaveAttribute("aria-pressed", "true")
-    expect(lastAudibility).toEqual({ source: false, target: true })
+    expect(tgt).toHaveAttribute("aria-pressed", "false")
+    expect(lastAudibility).toMatchObject({ source: false, target: true })
+  })
+
+  // AQU-2664 (board 74): the Logic-style header — M | S, the fader and ≈ in one
+  // line on the target track; the source row keeps M | S alone.
+  describe("the track header like Logic (AQU-2664, board 74)", () => {
+    const TAKE = "audio-m1-1700000000-take.webm"
+    const withTake = () => [
+      cell({
+        id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10, selectedAudioId: TAKE,
+        attachments: {
+          [SOURCE_CLIP]: { type: "audio", url: "frontier-audio://src" },
+          [TAKE]: { type: "audio", url: "frontier-audio://take" },
+        },
+      } as Partial<CellData>),
+      mediaCells[1],
+    ]
+    beforeEach(() => {
+      localStorage.removeItem("aquilla:timelineAudibility:hdr")
+    })
+
+    it("puts M | S, the fader and ≈ in that order after the target track's name", () => {
+      render(
+        <TimelineEditor
+          fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}}
+          onSetTrackVolume={() => {}}
+          evenOut={{ states: new Map([["target-audio", "none" as const]]), open: () => {} }}
+        />,
+      )
+      const m = screen.getByTestId("tl-mute-target")
+      const fader = screen.getByTestId("tl-fader-target-audio")
+      const ev = screen.getByTestId("tl-even-target-audio")
+      expect(m.compareDocumentPosition(fader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(fader.compareDocumentPosition(ev) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(screen.getByTestId("tl-solo-target")).toBeInTheDocument()
+      // The source row: M | S, never a fader or ≈.
+      expect(screen.getByTestId("tl-mute-source")).toBeInTheDocument()
+      expect(screen.queryByTestId("tl-fader-source-audio")).toBeNull()
+      expect(screen.queryByTestId("tl-even-source-audio")).toBeNull()
+    })
+
+    it("solo plays one track alone: the others' M stays as it was, and it persists", () => {
+      render(<TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}} />)
+      fireEvent.click(screen.getByTestId("tl-solo-target"))
+      expect(screen.getByTestId("tl-solo-target")).toHaveAttribute("aria-pressed", "true")
+      expect(lastAudibility).toMatchObject({ source: true, target: true, solo: ["target"] })
+      expect(screen.getByTestId("tl-mute-source")).toHaveAttribute("aria-pressed", "false")
+      expect(JSON.parse(localStorage.getItem("aquilla:timelineAudibility:hdr")!)).toMatchObject({ solo: ["target"] })
+      fireEvent.click(screen.getByTestId("tl-solo-target"))
+      expect(lastAudibility?.solo).toBeUndefined()
+    })
+
+    // Review M4: a soloed track that goes away must not silence the rest.
+    it("tells the play queue which rows are drawn, so a deleted or hidden soloed track is ignored", () => {
+      const withMusic = deriveTracksForFile({ trackOverrides: { music: { kind: "audio", name: "Music" } } })
+      const { rerender } = render(<TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} tracks={withMusic} onRetimeSubtitle={() => {}} />)
+      expect(lastAudibility?.drawn).toEqual(expect.arrayContaining(["source", "target", "music"]))
+      rerender(<TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} tracks={deriveTracksForFile(null)} onRetimeSubtitle={() => {}} />)
+      expect(lastAudibility?.drawn).not.toContain("music")
+      expect(lastAudibility?.drawn).toContain("target")
+    })
+
+    // The film bundle's browser pass (Nov 27): on a subtitle file with a linked
+    // film and no Source audio row, the film's own row carries the "source"
+    // switch. Its S lit but nothing went quiet: "source" was not among the
+    // drawn rows, so the solo was ignored. The film's row is a drawn row.
+    it("counts the film's row among the drawn rows, so soloing it is heard", () => {
+      localStorage.removeItem("aquilla:timelineAudibility:filmsolo")
+      setVideoDurationSec("https://cdn/linked.webm", 60)
+      render(
+        <TimelineEditor
+          fileId="filmsolo" coreMediaUrl="https://cdn/linked.webm" editable
+          cells={[cell({ id: "s1", original: "One", translated: "Uno", medium: "text", startTime: 0, endTime: 4 })]}
+          tracks={deriveTracksForFile(null, { isSubtitleImport: true, hasMediaCells: false, hasAudioCues: false })}
+          timingMode="audioFirst" onRetimeSubtitle={() => {}}
+        />,
+      )
+      const filmRow = screen.getByTestId("tl-film-track-label")
+      fireEvent.click(within(filmRow).getByTestId("tl-solo-source"))
+      expect(lastAudibility?.solo).toEqual(["source"])
+      expect(lastAudibility?.drawn).toContain("source")
+      // dev's one solo rule (track-slots): the film is heard, the takes are not.
+      expect(sourceHeard(lastAudibility!)).toBe(true)
+      expect(slotAudible(lastAudibility!, "recording")).toBe(false)
+    })
+
+    it("saves the fader once, on Option-click, and only when it changed", () => {
+      const onSetTrackVolume = vi.fn()
+      const tracks = deriveTracksForFile({ trackOverrides: { "target-audio": { volumeDb: -9 } } })
+      render(
+        <TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} tracks={tracks} onRetimeSubtitle={() => {}} onSetTrackVolume={onSetTrackVolume} />,
+      )
+      const fader = screen.getByTestId("tl-fader-target-audio")
+      expect(fader).toHaveAttribute("aria-valuenow", "-9")
+      fireEvent.pointerDown(fader, { clientX: 10, pointerId: 1, button: 0, altKey: true })
+      expect(onSetTrackVolume).toHaveBeenCalledExactlyOnceWith("target-audio", 0)
+    })
+
+    it("draws the fader but never moves it for someone who may not change it", () => {
+      render(<TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}} />)
+      expect(screen.getByTestId("tl-fader-target-audio")).toHaveAttribute("aria-disabled", "true")
+    })
+
+    it("opens the Even out window on the track from its ≈, lit when evened", () => {
+      const open = vi.fn()
+      render(
+        <TimelineEditor
+          fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}}
+          evenOut={{ states: new Map([["target-audio", "part" as const]]), open }}
+        />,
+      )
+      const ev = screen.getByTestId("tl-even-target-audio")
+      expect(ev).toHaveAttribute("data-even", "part")
+      fireEvent.click(ev)
+      expect(open).toHaveBeenCalledExactlyOnceWith(["target-audio"], "target-audio")
+    })
+
+    it("has no ≈ without the clearance, or on a track with no takes", () => {
+      const { rerender } = render(<TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}} />)
+      expect(screen.queryByTestId("tl-even-target-audio")).toBeNull()
+      rerender(<TimelineEditor fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}} evenOut={{ states: new Map(), open: () => {} }} />)
+      expect(screen.queryByTestId("tl-even-target-audio")).toBeNull()
+    })
+  })
+
+  // Sam, Oct 5: the playback-sound menu sits on the Source audio lane too, on
+  // the sublabel's line so the lane's name keeps its full width.
+  it("puts the playback-sound pill on the Source audio lane when offered", async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <TimelineEditor fileId="sndfile" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
+    )
+    expect(screen.queryByTestId("tl-sound-source-picker")).toBeNull()
+    rerender(
+      <TimelineEditor
+        fileId="sndfile" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}}
+        soundSource={{ value: "video", recordingName: "episode.wav", onChange }}
+      />,
+    )
+    const pill = screen.getByTestId("tl-sound-source-picker")
+    expect(pill).toHaveTextContent(/^Sound: Film$/)
+    // In the SOURCE row, with its speaker, not the target's...
+    let row: HTMLElement | null = pill.parentElement
+    while (row && !row.contains(screen.getByTestId("tl-mute-source"))) row = row.parentElement
+    expect(row).not.toBeNull()
+    // (Target audio has no takes here, so since AQU-1682 it shows no speaker;
+    // tell the rows apart by name.)
+    expect(row).not.toHaveTextContent("Target audio")
+    // ...in place of the sublabel, so the name is untouched.
+    expect(row).toHaveTextContent("Source audio")
+    expect(row).not.toHaveTextContent("original speech")
+    fireEvent.click(pill)
+    fireEvent.click(await screen.findByTestId("video-sound-source-recording"))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("recording")
+  })
+
+  it("keeps the playback-sound pill out of the collapsed gutter strip", () => {
+    localStorage.setItem("aquilla:tlGutterCollapsed:sndstrip", "1")
+    try {
+      render(
+        <TimelineEditor
+          fileId="sndstrip" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}}
+          soundSource={{ value: "video", recordingName: null, onChange: () => {} }}
+        />,
+      )
+      expect(screen.getByTestId("tl-mute-source")).toBeInTheDocument()
+      expect(screen.queryByTestId("tl-sound-source-picker")).toBeNull()
+    } finally {
+      localStorage.removeItem("aquilla:tlGutterCollapsed:sndstrip")
+    }
   })
 
   it("a muted-source preference persists across mounts", () => {
@@ -721,8 +1265,8 @@ describe("TimelineEditor", () => {
     render(
       <TimelineEditor fileId="persistfile" coreMediaUrl={null} editable cells={mediaCells} onRetimeSubtitle={() => {}} />,
     )
-    expect(screen.getByTestId("tl-speaker-source")).toHaveAttribute("aria-pressed", "false")
-    expect(lastAudibility).toEqual({ source: false, target: true })
+    expect(screen.getByTestId("tl-mute-source")).toHaveAttribute("aria-pressed", "true")
+    expect(lastAudibility).toMatchObject({ source: false, target: true })
   })
 
   // ── 2026-08-07: the chip strip follows the CURRENT chip, not just clicks ──
@@ -798,6 +1342,47 @@ describe("TimelineEditor", () => {
     expect(screen.getByTestId("tl-detail-overlap-start")).toHaveTextContent("Start overlap: −1.0s")
     expect(screen.getByTestId("tl-detail-overlap-end")).toHaveTextContent("End overlap: −1.0s")
     expect(screen.queryByTestId("tl-detail-overlap")).toBeNull()
+  })
+
+  // AQU-1767 (Sam, 2026-10-19): a split take's pills read the whole take.
+  it("a take cut into three pieces reads from its first piece to its last, with the sound it keeps", () => {
+    // Verse 10–20. A 4s take cut into 0–1.5s, 2.5–3.7s and 3.8–4.0s of the
+    // recording, so on the timeline 10.0–11.5, 12.5–13.7 and 13.8–14.0.
+    const TAKE = "audio-v2-1700000000-take.webm"
+    const piece = (n: number) => `audio-v2-170000000${n}-piece.webm`
+    const recording = { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 }
+    const plain = (id: string, start: number, end: number): CellData => {
+      const takeId = `audio-${id}-1700000000-take.webm`
+      return cell({
+        id, medium: "media", startTime: start, endTime: end, original: id, selectedAudioId: takeId,
+        attachments: { [takeId]: { ...recording, durationMs: 3000 }, [SOURCE_ID]: { type: "audio", url: "frontier-audio://src" } },
+      } as unknown as Partial<CellData>)
+    }
+    const split = cell({
+      id: "v2", medium: "media", startTime: 10, endTime: 20, original: "v2", selectedAudioId: TAKE,
+      attachments: {
+        [TAKE]: { ...recording, trimEndMs: 1500 },
+        [piece(1)]: { ...recording, trimStartMs: 2500, trimEndMs: 3700, pieceOf: TAKE },
+        [piece(2)]: { ...recording, trimStartMs: 3800, pieceOf: TAKE },
+        [SOURCE_ID]: { type: "audio", url: "frontier-audio://src" },
+      },
+    } as unknown as Partial<CellData>)
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable
+        cells={[plain("v1", 0, 10), split, plain("v3", 20, 30)]}
+        onRetimeSubtitle={() => {}} initialSelectedCellId="v2"
+      />,
+    )
+    expect(screen.getByTestId("tl-detail-dub-range")).toHaveTextContent("Target: 0:10.0–0:14.0")
+    expect(screen.getByTestId("tl-detail-pieces")).toHaveTextContent("3 pieces")
+    // 1.5 + 1.2 + 0.2 seconds of sound.
+    expect(screen.getByTestId("tl-detail-duration")).toHaveTextContent("2.9s")
+    // Source 10.0s − the take's 4.0s span.
+    expect(screen.getByTestId("tl-detail-diff")).toHaveTextContent("Diff: +6.0s")
+    // Its own pieces never count as overlapping each other.
+    expect(screen.queryByTestId("tl-detail-overlap")).toBeNull()
+    expect(screen.queryByTestId("tl-detail-overlap-start")).toBeNull()
   })
 
   // ── 2026-08-08: an automatic playback advance clears the selection ──
@@ -898,6 +1483,61 @@ describe("TimelineEditor", () => {
     )
     fireEvent.click(screen.getByTestId("tl-card-m2"))
     expect(onChipActivated).toHaveBeenCalledWith("m2")
+  })
+
+  it("a chapter pick eases the timeline so the chapter starts at the left edge", () => {
+    localStorage.removeItem("aquilla:timelineZoom:f1")
+    const onSeekToTime = vi.fn()
+    const viewPx = 200
+    const isColumn = (el: Element) => el.getAttribute("data-testid") === "tl-scroll"
+    const lefts = new WeakMap<Element, number>()
+    const trackPx = (el: Element) => parseFloat((el.firstElementChild as HTMLElement | null)?.style.width ?? "") || 0
+    const rangeOf = (el: Element) => Math.max(viewPx, trackPx(el)) - viewPx
+    const patches: Array<[object, string, PropertyDescriptor]> = []
+    const patch = (proto: object, key: string, make: (orig: PropertyDescriptor) => PropertyDescriptor) => {
+      const orig = Object.getOwnPropertyDescriptor(proto, key)!
+      patches.push([proto, key, orig])
+      Object.defineProperty(proto, key, { configurable: true, enumerable: orig.enumerable, ...make(orig) })
+    }
+    patch(HTMLElement.prototype, "clientWidth", (orig) => ({
+      get(this: HTMLElement) { return isColumn(this) ? viewPx : orig.get!.call(this) },
+    }))
+    patch(Element.prototype, "scrollWidth", (orig) => ({
+      get(this: Element) { return isColumn(this) ? viewPx + rangeOf(this) : orig.get!.call(this) },
+    }))
+    patch(Element.prototype, "scrollLeft", (orig) => ({
+      get(this: Element) { return isColumn(this) ? (lefts.get(this) ?? 0) : orig.get!.call(this) },
+      set(this: Element, v: number) {
+        if (isColumn(this)) lefts.set(this, Math.max(0, Math.min(v, rangeOf(this))))
+        else orig.set!.call(this, v)
+      },
+    }))
+    const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, arg: unknown) {
+      const opts = typeof arg === "object" && arg ? arg as ScrollToOptions : null
+      if (isColumn(this) && typeof opts?.left === "number") this.scrollLeft = opts.left
+    })
+    try {
+      const { rerender } = render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={mediaCells}
+          onRetimeSubtitle={() => {}} onSeekToTime={onSeekToTime} activateRequest={null}
+        />,
+      )
+      rerender(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={mediaCells}
+          onRetimeSubtitle={() => {}} onSeekToTime={onSeekToTime}
+          activateRequest={{ cellId: "m2", nonce: 1, smooth: true, align: "start" }}
+        />,
+      )
+      // The text navigator puts the chapter's first row at the top and eases
+      // there. Here the line's start (10s) sits at the left edge, eased.
+      expect(scrollTo).toHaveBeenCalledWith({ left: 10 * ZOOM_DEFAULT, behavior: "smooth" })
+      expect(onSeekToTime).toHaveBeenCalledWith(10)
+    } finally {
+      scrollTo.mockRestore()
+      for (const [proto, key, orig] of patches.reverse()) Object.defineProperty(proto, key, orig)
+    }
   })
 
   it("wire b: an activateRequest selects + cues WITHOUT echoing onChipActivated", () => {
@@ -1034,6 +1674,99 @@ describe("TimelineEditor", () => {
   })
 })
 
+// ── AQU-1747: the playhead in FREE TIMING ───────────────────────────
+//
+// Free timing draws the PROGRAMME — the verses laid end to end — so the only
+// position the playhead may paint there is a programme second. A video-less
+// subtitle file has no imported recording, so the file-clock test the dubbing
+// path uses is false for it and the playhead sat on 0:00 through a whole run of
+// Play all while the bar's clock ran correctly.
+
+describe("TimelineEditor — playhead clock in Free timing", () => {
+  beforeEach(() => { topOwner.value = 1 })
+
+  /** A text cue (SRT/VTT line) with a take of its own and NO source clip — what
+   *  a subtitle import with no video linked actually looks like. */
+  const cue = (id: string, startTime: number, endTime: number, takeMs: number): CellData => {
+    const takeId = `audio-${id}-1700000000-take.webm`
+    return cell({
+      id, original: id, medium: "text", startTime, endTime,
+      selectedAudioId: takeId,
+      attachments: { [takeId]: { type: "audio", url: "frontier-audio://take", durationMs: takeMs } },
+    } as unknown as Partial<CellData>)
+  }
+  // Cues 0-3, 3-6, 6-9 s; takes 1 s, 5 s, 2 s — so the programme runs
+  // 0-1 (c1), 1-6 (c2), 6-8 (c3), as the reported walk did.
+  const cues = [cue("c1", 0, 3, 1_000), cue("c2", 3, 6, 5_000), cue("c3", 6, 9, 2_000)]
+
+  const renderFree = () =>
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={cues}
+        timingMode="audioFirst" onRetimeSubtitle={() => {}}
+        onRetimeTarget={() => {}} onTrimTarget={() => {}}
+      />,
+    )
+  const playheadPx = () => parseFloat(screen.getByTestId("tl-playhead").style.left)
+  const reset = () => {
+    mockQueueState = { kind: "idle" }
+    mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
+  }
+
+  it("follows the programme clock while Play all runs", () => {
+    // 6 s on the programme == the start of c3's take, the third chip.
+    mockQueueState = { kind: "playing", cellIndex: 2, cellId: "c3" }
+    mockProgress = { currentTime: 6, duration: 8, rate: 1, volume: 1, programmeClock: true }
+    try {
+      renderFree()
+      // 38 px/s at the default zoom. Before the fix this was 0 for the whole run.
+      expect(playheadPx()).toBeCloseTo(6 * 38, 0)
+    } finally {
+      reset()
+    }
+  })
+
+  it("a take played from a row's rail still does NOT move the playhead", () => {
+    // THE GUARD THE GATE EXISTS FOR (2026-08-11, carried forward): the same
+    // cells, the same mode, a take sounding on its own clock — 3 s into the
+    // TAKE, which is not 3 s into anything the timeline draws. The transport
+    // says so by publishing `programmeClock: false`, and the head must not move.
+    mockQueueState = { kind: "playing", cellIndex: 2, cellId: "c3" }
+    mockProgress = { currentTime: 3, duration: 8, rate: 1, volume: 1, programmeClock: false }
+    try {
+      renderFree()
+      expect(playheadPx()).toBe(0)
+    } finally {
+      reset()
+    }
+  })
+
+  it("in dubbing mode the FILE clock still drives it, programme flag or not", () => {
+    // The other half of the mode split: dubbing draws file seconds, so it reads
+    // `queueClockIsFileTime` exactly as before and ignores the new flag.
+    const SOURCE_CLIP = "audio-f1-1690000000-shared.mp3"
+    const media = [
+      cell({
+        id: "m1", original: "One", medium: "media", startTime: 0, endTime: 20,
+        attachments: { [SOURCE_CLIP]: { type: "audio", url: "frontier-audio://src" } },
+      } as unknown as Partial<CellData>),
+    ]
+    mockQueueState = { kind: "playing", cellIndex: 0, cellId: "m1" }
+    mockProgress = { currentTime: 12, duration: 20, rate: 1, volume: 1, programmeClock: false }
+    try {
+      renderWithTooltips(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={media}
+          timingMode="dubbing" onRetimeSubtitle={() => {}}
+        />,
+      )
+      expect(playheadPx()).toBeCloseTo(12 * 38, 0)
+    } finally {
+      reset()
+    }
+  })
+})
+
 // ── SUB-53: audio-first ─────────────────────────────────────────────────────
 // A translated verse routinely runs much longer than its original. Drawn
 // against the imported file's clock the error accumulates, so by the fourth
@@ -1082,8 +1815,9 @@ describe("TimelineEditor — audio-first mode", () => {
     const chip1 = screen.getByTestId("tl-target-v1")
     // v2's original waits for v1's TRANSLATION, not v1's original.
     expect(px(v2, "left")).toBeGreaterThanOrEqual(px(chip1, "left") + px(chip1, "width") - 0.5)
-    // …and each original keeps its own real length.
-    expect(px(v1, "width") / px(v2, "width")).toBeCloseTo(6 / 10, 5)
+    // …and each original is drawn as long as it sounds: v1's whole 6 s, v2's
+    // 10 s cut at its 4 s take (AQU-2204: only the recordings set a line's length).
+    expect(px(v1, "width") / px(v2, "width")).toBeCloseTo(6 / 4, 5)
   })
 
   it("a verse's two sides share a left edge", () => {
@@ -1094,12 +1828,23 @@ describe("TimelineEditor — audio-first mode", () => {
     }
   })
 
-  it("the detail readout shows DURATIONS only — file-clock ranges lie against the re-flowed track (2026-08-06)", () => {
+  it("following the recordings, the readout shows the recording's length and no source timing (AQU-2204)", () => {
     renderAt("audioFirst", { initialSelectedCellId: "v1" })
-    // v1: original 6s, translation 11s.
-    expect(screen.getByTestId("tl-detail-src-duration")).toHaveTextContent("Source: 6.0s")
+    // v1: original 6s, translation 11s. The original's 6s is a SOURCE timing,
+    // which a file following its recordings shows nowhere (Sam, Oct 26).
+    expect(screen.queryByTestId("tl-detail-src-duration")).toBeNull()
     expect(screen.getByTestId("tl-detail-tgt-duration")).toHaveTextContent("Target: 11.0s")
     expect(screen.queryByTestId("tl-detail-dub-range")).toBeNull()
+  })
+
+  it("following the recordings, the source rows' cards show no time range; following the source they do (AQU-2204)", () => {
+    const { container, unmount } = renderAt("audioFirst")
+    const sourceCard = container.querySelector('[data-variant="dialogue"] [data-testid="tl-card-v1"]')!
+    expect(sourceCard.textContent).not.toMatch(/\d:\d\d/)
+    unmount()
+    const dub = renderAt("dubbing")
+    const dubCard = dub.container.querySelector('[data-variant="dialogue"] [data-testid="tl-card-v1"]')!
+    expect(dubCard.textContent).toMatch(/0:00\.0–0:06\.0/)
   })
 
   it("running long stops being a warning, and says how it compares instead", async () => {
@@ -1107,7 +1852,9 @@ describe("TimelineEditor — audio-first mode", () => {
     const chip = screen.getByTestId("tl-target-v1")
     expect(chip).toHaveAttribute("data-overflow", "none")
     expect(chip).toHaveAttribute("data-ratio", (11 / 6).toFixed(2))
-    await expectTooltip(chip, /11\.0s — 1\.8× the original/)
+    // AQU-2260: the take's details are at the top of its right-click menu.
+    fireEvent.contextMenu(chip, { button: 2 })
+    expect((await screen.findByTestId("tl-take-details-v1")).textContent).toMatch(/11\.0s — 1\.8× the original/)
     // The same take in dubbing mode is still flagged for running past its verse.
     renderAt("dubbing")
     expect(screen.getAllByTestId("tl-target-v1")[1]).toHaveAttribute("data-overflow", "overlap")
@@ -1123,45 +1870,375 @@ describe("TimelineEditor — audio-first mode", () => {
     expect(px(screen.getByTestId("tl-target-v1"), "left")).toBe(0)
   })
 
-  it("hides the snap toggle, and below the floor shows the mode as a plain label", () => {
-    // Pre-merge round: the mode is FILE-level and its control is back in the
-    // toolbar. Without `onChangeTimingMode` (below the maintainer floor) only
-    // the ACTIVE mode renders, as a span — same testid, so browser passes
-    // read the mode identically either way.
+  it("hides the snap toggle, and below project lead shows the timing as plain text, who can change it on a click (AQU-2204, board 55, AQU-2260)", async () => {
+    // Without `onChangeTimingMode` (below the project-lead floor) the choice
+    // renders as plain text — same testids, so browser passes read the mode
+    // identically either way — and a click on it says who can change it
+    // (AQU-2260: never on hover).
     renderAt("audioFirst")
+    expect(inTimelineSettings(() => screen.getByTestId("tl-follow-toggle"))).toBeInTheDocument()
     expect(screen.queryByTestId("tl-snap-toggle")).toBeNull()
     expect(screen.getByTestId("tl-timing-mode")).toHaveAttribute("data-mode", "audioFirst")
+    expect(screen.getByTestId("tl-timing-mode")).toHaveAttribute("data-locked", "role")
     const label = screen.getByTestId("tl-timing-mode-audioFirst")
     expect(label.tagName).toBe("SPAN")
-    expect(label).toHaveTextContent("Free timing")
-    expect(label).toHaveAttribute("title", expect.stringContaining("Only a maintainer can change this."))
-    // The inactive mode renders nothing at all below the floor.
+    // Board 55, option E: no "Timing:" label, and no (i) in the bar.
+    expect(label).toHaveTextContent(/^Follows recordings$/)
+    expect(screen.queryByTestId("tl-timing-mode-trigger")).toBeNull()
+    expect(screen.queryByTestId("tl-timing-mode-info")).toBeNull()
+    // The other choice renders nothing at all below the floor.
     expect(screen.queryByTestId("tl-timing-mode-dubbing")).toBeNull()
+    await expectClickNote(screen.getByTestId("tl-timing-mode-reason"), /Only a project lead or above can change/)
   })
 
-  it("above the floor the mode is a two-button control that changes THIS file", () => {
+  it("from project lead up, Timing is a dropdown of two choices that changes THIS file (AQU-2204)", async () => {
     const onChange = vi.fn()
     renderAt("audioFirst", { onChangeTimingMode: onChange })
-    const active = screen.getByTestId("tl-timing-mode-audioFirst")
+    const trigger = screen.getByTestId("tl-timing-mode-trigger")
+    // Board 55, option E: the choice and a chevron; "Timing" is its hover text.
+    expect(trigger).toHaveTextContent(/^Follows recordings$/)
+    await expectTooltip(trigger, /^Timing$/)
+    fireEvent.click(trigger)
+    const active = await screen.findByTestId("tl-timing-mode-audioFirst")
     const other = screen.getByTestId("tl-timing-mode-dubbing")
-    expect(active).toHaveAttribute("aria-pressed", "true")
-    expect(other).toHaveAttribute("aria-pressed", "false")
-    // Clicking the active mode is a no-op; clicking the other requests it.
-    fireEvent.click(active)
-    expect(onChange).not.toHaveBeenCalled()
+    // Each choice carries its one line.
+    expect(active).toHaveTextContent(/Lines play back to back, each as long as its recording/)
+    expect(other).toHaveTextContent(/Lines keep their times from the source, and its pauses stay\./)
+    expect(active).toHaveAttribute("aria-checked", "true")
+    expect(other).toHaveAttribute("aria-checked", "false")
+    // Picking the other choice requests it, for THIS file.
     fireEvent.click(other)
     expect(onChange).toHaveBeenCalledWith("dubbing")
   })
 
-  it("hides a linked video and says why — it runs on the original's timing", () => {
+  it("picking the choice the file already has changes nothing (AQU-2204)", async () => {
+    const onChange = vi.fn()
+    renderAt("audioFirst", { onChangeTimingMode: onChange })
+    fireEvent.click(screen.getByTestId("tl-timing-mode-trigger"))
+    fireEvent.click(await screen.findByTestId("tl-timing-mode-audioFirst"))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("the menu as drawn on board 22: a heading, each choice's file length and the muting line (AQU-2204)", async () => {
+    renderAt("dubbing", { onChangeTimingMode: vi.fn() })
+    // Board 55: no length in the bar — the menu gives each choice's.
+    expect(screen.queryByTestId("tl-timing-length")).toBeNull()
+    fireEvent.click(screen.getByTestId("tl-timing-mode-trigger"))
+    const heading = await screen.findByTestId("tl-timing-menu-heading")
+    expect(heading).toHaveTextContent("What decides how long each line is")
+    // What the bar's (i) said is beside the heading now. It opens in place,
+    // under the heading, on a click, and shuts on a second one; hovering opens
+    // nothing (Sam, Oct 28: an (i) is a click, never a hover).
+    const info = within(heading).getByTestId("tl-timing-mode-info")
+    const infoText = screen.getByTestId("tl-timing-mode-info-text")
+    expect(infoText).toHaveAttribute("data-open", "false")
+    expect(infoText).toHaveTextContent(/Switching changes no recordings and no times/)
+    await userEvent.setup().hover(info)
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    fireEvent.click(info)
+    expect(infoText).toHaveAttribute("data-open", "true")
+    expect(screen.getByTestId("tl-timing-menu-heading")).toBeInTheDocument()
+    fireEvent.click(info)
+    expect(infoText).toHaveAttribute("data-open", "false")
+    expect(screen.getByTestId("tl-timing-mode-dubbing-length")).toHaveTextContent("16.0 s")
+    // Following the recordings each verse is as long as its take: 11 + 4.
+    expect(screen.getByTestId("tl-timing-mode-audioFirst-length")).toHaveTextContent("15.0 s")
+    expect(screen.getByTestId("tl-timing-menu-mute-note")).toHaveTextContent(
+      "Muting a track only changes what you hear. It never moves anything.",
+    )
+  })
+
+  it("with nothing to follow, Follows source is greyed out with why (AQU-2204, board 24)", async () => {
+    const onChange = vi.fn()
+    renderAt("audioFirst", { onChangeTimingMode: onChange, timingSourceUnavailable: true })
+    expect(screen.getByTestId("tl-timing-mode")).toHaveAttribute("data-mode", "audioFirst")
+    fireEvent.click(screen.getByTestId("tl-timing-mode-trigger"))
+    const source = await screen.findByTestId("tl-timing-mode-dubbing")
+    expect(source).toHaveAttribute("data-disabled")
+    expect(source).toHaveTextContent("This file has no times and no source recording to follow.")
+    expect(screen.queryByTestId("tl-timing-mode-dubbing-length")).toBeNull()
+    fireEvent.click(source)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("following the recordings, a pause someone left before a take is plain timeline, and the line keeps it (AQU-2204)", () => {
+    const takeId = "audio-p1-1700000000-take.webm"
+    const placed = cell({
+      id: "p1", medium: "media", startTime: 0, endTime: 4, original: "p1", selectedAudioId: takeId,
+      attachments: {
+        [takeId]: { type: "audio", url: "frontier-audio://take", durationMs: 2_000, targetOffsetMs: 500 },
+        [SOURCE_ID]: { type: "audio", url: "frontier-audio://src" },
+      },
+    } as unknown as Partial<CellData>)
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="pz" coreMediaUrl={null} editable cells={[placed]} timingMode="audioFirst"
+        onRetimeSubtitle={() => {}} onRetimeTarget={() => {}} onTrimTarget={() => {}}
+      />,
+    )
+    // Sam, Oct 28: the silence is drawn as nothing — no band, no words.
+    expect(screen.queryByTestId("tl-target-lead-p1")).toBeNull()
+    expect(screen.queryByRole("img", { name: /pause/i })).toBeNull()
+    // …but it is still the line's: the 2 s take starts half a second in, and
+    // the line is 2.5 s long (its text card spans pause and take).
+    const take = screen.getByTestId("tl-target-p1")
+    const perSec = px(take, "width") / 2
+    expect(px(take, "left")).toBeCloseTo(0.5 * perSec, 0)
+    expect(px(screen.getByTestId("tl-card-p1"), "width")).toBeCloseTo(2.5 * perSec, 0)
+  })
+
+  // AQU-2215 (Sam, Oct 27, ETEN demo): "it should still be possible for me to
+  // move a recorded take around in the timeline." Following the recordings a
+  // take is NOT locked to the front of its line — dragging it right leaves a
+  // pause before it, dragging it left shortens that pause back to none. What
+  // is stored is the pause, measured from the line's own start, never the
+  // programme second the chip was dropped on.
+  describe("following the recordings, a take still moves inside its line (AQU-2215)", () => {
+    const takeId = "audio-p1-1700000000-take.webm"
+    const placedCell = (offsetMs?: number) =>
+      cell({
+        id: "p1", medium: "media", startTime: 0, endTime: 4, original: "p1", selectedAudioId: takeId,
+        attachments: {
+          [takeId]: {
+            type: "audio", url: "frontier-audio://take", durationMs: 2_000,
+            ...(offsetMs != null ? { targetOffsetMs: offsetMs } : {}),
+          },
+          [SOURCE_ID]: { type: "audio", url: "frontier-audio://src" },
+        },
+      } as unknown as Partial<CellData>)
+
+    const renderOne = (offsetMs: number | undefined, onRetimeTarget: () => void) =>
+      renderWithTooltips(
+        <TimelineEditor
+          fileId="pz" coreMediaUrl={null} editable cells={[placedCell(offsetMs)]} timingMode="audioFirst"
+          onRetimeSubtitle={() => {}} onRetimeTarget={onRetimeTarget} onTrimTarget={() => {}}
+        />,
+      )
+
+    /** The chip's own px/s, so the drag does not depend on the default zoom. */
+    const chipPxPerSec = (chip: Element) => px(chip, "width") / 2
+
+    it("dragging the take right stores the pause it leaves before its line", () => {
+      const onRetimeTarget = vi.fn()
+      renderOne(undefined, onRetimeTarget)
+      const chip = screen.getByTestId("tl-target-p1")
+      const perSec = chipPxPerSec(chip)
+      fireEvent.pointerDown(chip, { clientX: 400, pointerId: 1 })
+      fireEvent.pointerMove(window, { clientX: 400 + perSec })
+      fireEvent.pointerUp(window, { clientX: 400 + perSec })
+      // Dragged 1 s right on a line starting at file second 0 → a 1 s pause,
+      // so the anchor stored is 1. Before this, the handler was withheld
+      // entirely in this mode and the chip could not be dragged at all.
+      expect(onRetimeTarget).toHaveBeenCalledTimes(1)
+      const [cellId, anchorSec] = onRetimeTarget.mock.calls[0] as [string, number]
+      expect(cellId).toBe("p1")
+      expect(anchorSec).toBeCloseTo(1, 2)
+    })
+
+    it("dragging it back past the line's start shortens the pause to none, never below", () => {
+      const onRetimeTarget = vi.fn()
+      // Starts with a 1.5 s pause already.
+      renderOne(1_500, onRetimeTarget)
+      const chip = screen.getByTestId("tl-target-p1")
+      const perSec = chipPxPerSec(chip)
+      fireEvent.pointerDown(chip, { clientX: 400, pointerId: 1 })
+      fireEvent.pointerMove(window, { clientX: 400 - perSec * 5 })
+      fireEvent.pointerUp(window, { clientX: 400 - perSec * 5 })
+      const [, anchorSec] = onRetimeTarget.mock.calls[0] as [string, number]
+      // The line's own start — a take never begins before the line it performs.
+      expect(anchorSec).toBeCloseTo(0, 2)
+    })
+
+    it("a take of unknown length stays locked — there is no pause it could hold", () => {
+      const onRetimeTarget = vi.fn()
+      const vague = cell({
+        id: "p1", medium: "media", startTime: 0, endTime: 4, original: "p1", selectedAudioId: takeId,
+        attachments: {
+          [takeId]: { type: "audio", url: "frontier-audio://take" },
+          [SOURCE_ID]: { type: "audio", url: "frontier-audio://src" },
+        },
+      } as unknown as Partial<CellData>)
+      renderWithTooltips(
+        <TimelineEditor
+          fileId="pz" coreMediaUrl={null} editable cells={[vague]} timingMode="audioFirst"
+          onRetimeSubtitle={() => {}} onRetimeTarget={onRetimeTarget} onTrimTarget={() => {}}
+        />,
+      )
+      const chip = screen.getByTestId("tl-target-p1")
+      fireEvent.pointerDown(chip, { clientX: 400, pointerId: 1 })
+      fireEvent.pointerMove(window, { clientX: 500 })
+      fireEvent.pointerUp(window, { clientX: 500 })
+      // A placement the programme would not read back must not be stored: the
+      // chip would simply spring straight back to the front of its line.
+      expect(onRetimeTarget).not.toHaveBeenCalled()
+    })
+  })
+
+  // AQU-2267 (Sam, Oct 29: "B makes the most sense"): a move moves a take by
+  // the same distance in both timings. The LOTE sermon's line 2 take sits
+  // 1.0 s before its line following the source; following the recordings it
+  // starts on its line. Dragged 0.2 s right there, it must be stored at −0.8 s
+  // following the source and +0.2 s following the recordings — before, the
+  // one place it had became "line start + 0.2" in both.
+  describe("a move carries across both timings (AQU-2267)", () => {
+    const sermonTake = (id: string) => `audio-${id}-1700000000-take.webm`
+    const sermonLine = (id: string, startTime: number, endTime: number, take: Record<string, number>) =>
+      cell({
+        id, medium: "media", startTime, endTime, original: id, selectedAudioId: sermonTake(id),
+        attachments: {
+          [sermonTake(id)]: { type: "audio", url: "frontier-audio://take", slot: "recording", ...take },
+          [SOURCE_ID]: { type: "audio", url: "frontier-audio://src" },
+        },
+      } as unknown as Partial<CellData>)
+    const sermon = () => [
+      sermonLine("l1", 0, 3.2, { durationMs: 2_600 }),
+      sermonLine("l2", 3.4, 7, { durationMs: 4_600, targetOffsetMs: -1_000 }),
+      sermonLine("l3", 7.3, 8.4, { durationMs: 1_700, targetOffsetMs: 203 }),
+    ]
+    const renderSermon = (mode: "dubbing" | "audioFirst", onRetimeTarget: () => void) =>
+      renderWithTooltips(
+        <TimelineEditor
+          fileId="lote" coreMediaUrl={null} editable cells={sermon()} timingMode={mode}
+          onRetimeSubtitle={() => {}} onRetimeTarget={onRetimeTarget} onTrimTarget={() => {}}
+        />,
+      )
+    const dragBy = (chip: Element, sec: number) => {
+      // Measured off line 1's take (2.6 s, drawn whole): line 2's leads into
+      // it following the source, so it is drawn short at rest.
+      const perSec = px(screen.getByTestId("tl-target-l1"), "width") / 2.6
+      fireEvent.pointerDown(chip, { clientX: 400, pointerId: 1 })
+      fireEvent.pointerMove(window, { clientX: 400 + perSec * sec })
+      fireEvent.pointerUp(window, { clientX: 400 + perSec * sec })
+    }
+
+    it("0.2 s right following the recordings: −0.8 s following the source, +0.2 s following the recordings", () => {
+      const onRetimeTarget = vi.fn()
+      renderSermon("audioFirst", onRetimeTarget)
+      dragBy(screen.getByTestId("tl-target-l2"), 0.2)
+      expect(onRetimeTarget).toHaveBeenCalledTimes(1)
+      const [cellId, , audioId, place] = onRetimeTarget.mock.calls[0] as [string, number, string, unknown]
+      expect([cellId, audioId]).toEqual(["l2", sermonTake("l2")])
+      expect(place).toEqual({ targetOffsetMs: -800, recordingsOffsetMs: 200 })
+    })
+
+    it("0.5 s left following the source: −1.5 s there, and the same 0.5 s back over line 1's take following the recordings (AQU-2432)", () => {
+      // Before AQU-2432 it stopped on its line's start following the recordings.
+      const onRetimeTarget = vi.fn()
+      renderSermon("dubbing", onRetimeTarget)
+      dragBy(screen.getByTestId("tl-target-l2"), -0.5)
+      const [, , , place] = onRetimeTarget.mock.calls[0] as [string, number, string, unknown]
+      expect(place).toEqual({ targetOffsetMs: -1_500, recordingsOffsetMs: -500 })
+    })
+  })
+
+  it("picking a choice closes the menu (AQU-2204)", async () => {
+    renderAt("dubbing", { onChangeTimingMode: vi.fn() })
+    fireEvent.click(screen.getByTestId("tl-timing-mode-trigger"))
+    fireEvent.click(await screen.findByTestId("tl-timing-mode-audioFirst"))
+    await waitFor(() => expect(screen.queryByTestId("tl-timing-mode-audioFirst")).toBeNull())
+  })
+
+  it("following the recordings, a file with no times lays its lines out at stand-in lengths, dashed and with no times (AQU-2204)", async () => {
+    const book = [
+      cell({ id: "b1", medium: "text", original: "In the days when the judges ruled, there was a famine in the land." }),
+      cell({ id: "b2", medium: "text", original: "Short." }),
+    ]
+    const { container } = renderWithTooltips(
+      <TimelineEditor fileId="bk" coreMediaUrl={null} editable cells={book} timingMode="audioFirst" onRetimeSubtitle={() => {}} />,
+    )
+    const c1 = container.querySelector('[data-testid="tl-card-b1"]')!
+    const c2 = container.querySelector('[data-testid="tl-card-b2"]')!
+    for (const card of [c1, c2]) {
+      expect(card).toHaveAttribute("data-stand-in")
+      expect(card.textContent).not.toMatch(/\d:\d\d/)
+    }
+    // The longer verse takes longer to read, so it takes more room; the short
+    // one is held at the 1.5 s floor.
+    expect(px(c1, "width")).toBeGreaterThan(px(c2, "width") * 2)
+    // ONE explanation of the dashed lines — with the Timing control since
+    // board 55 (a click on its text here, below project lead; the menu's foot
+    // for a lead), not an (i) in the bar, and never on hover (AQU-2260).
+    // Nothing is parked in the Untimed strip.
+    expect(screen.queryByTestId("tl-stand-in-info")).toBeNull()
+    await expectClickNote(screen.getByTestId("tl-timing-mode-reason"), /at a stand-in length worked out from its text/)
+    expect(screen.queryByTestId("tl-untimed-b1")).toBeNull()
+  })
+
+  it("following the recordings, a recorded verse with no times draws its take in its slot (AQU-2204)", () => {
+    const take = "audio-b1-1700000000-take.webm"
+    const book = [
+      cell({
+        id: "b1", medium: "text", original: "In the days when the judges ruled.",
+        selectedAudioId: take,
+        attachments: { [take]: { type: "audio", url: "frontier-audio://take", durationMs: 4_000 } },
+      } as Partial<CellData>),
+      cell({ id: "b2", medium: "text", original: "There was a famine in the land." }),
+    ]
+    const { container } = renderWithTooltips(
+      <TimelineEditor fileId="bk" coreMediaUrl={null} editable cells={book} timingMode="audioFirst" onRetimeSubtitle={() => {}} />,
+    )
+    // The recorded verse is a real slot, not a stand-in, and its take is on the
+    // Target audio row; the unrecorded one is the stand-in.
+    expect(container.querySelector('[data-testid="tl-card-b1"]')).not.toHaveAttribute("data-stand-in")
+    expect(container.querySelector('[data-testid="tl-card-b2"]')).toHaveAttribute("data-stand-in")
+    expect(container.querySelectorAll('[data-testid="tl-target-lane"] [data-testid^="tl-target-"]').length).toBeGreaterThan(0)
+  })
+
+  it("following the source, a file with no times keeps its lines in the Untimed strip, as before (AQU-2204)", () => {
+    const book = [cell({ id: "b1", medium: "text", original: "In the beginning." })]
+    renderWithTooltips(
+      <TimelineEditor fileId="bk" coreMediaUrl={null} editable cells={book} timingMode="dubbing" onRetimeSubtitle={() => {}} />,
+    )
+    expect(screen.getByTestId("tl-untimed-b1")).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-stand-in-info")).toBeNull()
+  })
+
+  it("a file with a film can still be switched by a lead — nothing ever locks (Oct 27–28)", async () => {
+    const onChange = vi.fn()
+    renderAt("dubbing", { onChangeTimingMode: onChange, coreMediaUrl: "https://cdn.test/ep1/master.m3u8" })
+    const control = screen.getByTestId("tl-timing-mode")
+    expect(control).not.toHaveAttribute("data-locked")
+    fireEvent.click(screen.getByTestId("tl-timing-mode-trigger"))
+    fireEvent.click(await screen.findByTestId("tl-timing-mode-audioFirst"))
+    expect(onChange).toHaveBeenCalledWith("audioFirst")
+  })
+
+  // Sam, 2026-10-15: the Bluetooth note sits beside the timing switch, its
+  // explanation behind an info button — not a full line. AQU-2260 (Oct 29):
+  // plain amber text, not a pill (no border, no fill), the (i) a click note.
+  it("says Bluetooth in plain amber text after the timing switch, the full message behind its (i)", async () => {
+    mockOutputLatencySec = 0.178
+    try {
+      renderAt("dubbing", { onChangeTimingMode: vi.fn() })
+      const pill = screen.getByTestId("tl-output-latency-note")
+      expect(pill).toHaveTextContent(/^Bluetooth$/)
+      expect(pill.className).not.toMatch(/\bborder\b|\bbg-|rounded-md|px-1\.5/)
+      expect(pill.className).toMatch(/text-amber-700/)
+      const switchEl = screen.getByTestId("tl-timing-mode")
+      expect(switchEl.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(switchEl.parentElement).toBe(pill.parentElement)
+      expect(screen.queryByText(/arrives a moment after the app sends it/)).toBeNull()
+      fireEvent.click(screen.getByRole("button", { name: "About playing through Bluetooth" }))
+      expect(await screen.findByText(/arrives a moment after the app sends it/)).toBeInTheDocument()
+    } finally {
+      mockOutputLatencySec = 0
+    }
+  })
+
+  it("shows no Bluetooth note on a wired or measured output", () => {
+    renderAt("dubbing", { onChangeTimingMode: vi.fn() })
+    expect(screen.queryByTestId("tl-output-latency-note")).toBeNull()
+  })
+
+  it("following the recordings, a linked film is never hidden and no note says it is (AQU-2253)", () => {
     render(
       <TimelineEditor
         fileId="af2" coreMediaUrl="http://v.test/a.mp4" editable cells={verses}
         timingMode="audioFirst" onRetimeSubtitle={() => {}}
       />,
     )
-    expect(screen.queryByTestId("tl-video")).toBeNull()
-    expect(screen.getByTestId("tl-video-hidden-note")).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-video-hidden-note")).toBeNull()
+    expect(screen.queryByText(/linked video is hidden/i)).toBeNull()
   })
 
   it("clicking a verse seeks to it on the ASSEMBLED clock, not the file's", () => {
@@ -1176,7 +2253,7 @@ describe("TimelineEditor — audio-first mode", () => {
     const { container } = renderAt("dubbing")
     const v2 = container.querySelector('[data-variant="dialogue"] [data-testid="tl-card-v2"]')!
     expect(px(v2, "left")).toBeCloseTo(px(container.querySelector('[data-variant="dialogue"] [data-testid="tl-card-v1"]')!, "width"), 5)
-    expect(screen.getByTestId("tl-snap-toggle")).toBeInTheDocument()
+    expect(inTimelineSettings(() => screen.getByTestId("tl-snap-toggle"))).toBeInTheDocument()
   })
 })
 
@@ -1435,7 +2512,7 @@ describe("TimelineEditor — the Source-audio row (the audio VTT's cues)", () =>
         tracks={subtitleTracks(true)} audioCues={audioCues} onRetimeSubtitle={() => {}}
       />,
     )
-    const speaker = screen.getByTestId("tl-speaker-source")
+    const speaker = screen.getByTestId("tl-mute-source")
     // Named for what actually goes quiet. On this file the row's cues are
     // timings over the FILM's soundtrack, and "source audio" would be true but
     // useless at the moment of clicking.
@@ -1444,13 +2521,86 @@ describe("TimelineEditor — the Source-audio row (the audio VTT's cues)", () =>
 
   it("leaves the target row's speaker button alone", () => {
     setVideoDurationSec(VIDEO, 120)
+    // AQU-1682: the Target audio row has a speaker once it holds a take.
+    const TAKE = "audio-s1-1700000000-take.webm"
+    const withTake = [
+      cell({
+        ...subtitleCells[0], selectedAudioId: TAKE,
+        attachments: { [TAKE]: { type: "audio", url: "frontier-audio://take" } },
+      } as Partial<CellData>),
+      subtitleCells[1],
+    ]
     render(
       <TimelineEditor
-        fileId="f1" coreMediaUrl={VIDEO} editable cells={subtitleCells}
+        fileId="f1" coreMediaUrl={VIDEO} editable cells={withTake}
         tracks={subtitleTracks(true)} audioCues={audioCues} onRetimeSubtitle={() => {}}
       />,
     )
-    expect(screen.getByTestId("tl-speaker-target")).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByTestId("tl-mute-target")).toHaveAttribute("aria-pressed", "false")
+  })
+
+  // AQU-1682: a lane's mute button only where the lane has something to play.
+  describe("a mute button only on a lane with something to play (AQU-1682)", () => {
+    beforeEach(() => {
+      localStorage.removeItem("aquilla:timelineAudibility:f1682")
+    })
+
+    it("gives an empty Target audio row no speaker", () => {
+      setVideoDurationSec(VIDEO, 120)
+      render(
+        <TimelineEditor
+          fileId="f1682" coreMediaUrl={VIDEO} editable cells={subtitleCells}
+          tracks={subtitleTracks(true)} audioCues={audioCues} onRetimeSubtitle={() => {}}
+        />,
+      )
+      expect(screen.queryByTestId("tl-mute-target")).toBeNull()
+      // The film still sounds, so the Source audio row keeps its speaker.
+      expect(screen.getByTestId("tl-mute-source")).toBeInTheDocument()
+    })
+
+    it("gives the Source audio row no speaker when nothing on it plays (cues, no video, no recording)", () => {
+      render(
+        <TimelineEditor
+          fileId="f1682" coreMediaUrl={null} editable cells={subtitleCells}
+          tracks={subtitleTracks(true)} audioCues={audioCues} onRetimeSubtitle={() => {}}
+        />,
+      )
+      expect(screen.queryByTestId("tl-mute-source")).toBeNull()
+    })
+
+    it("keeps the Source audio row's speaker following the recordings: the film still sounds there (AQU-2253)", () => {
+      setVideoDurationSec(VIDEO, 120)
+      render(
+        <TimelineEditor
+          fileId="f1682" coreMediaUrl={VIDEO} editable cells={subtitleCells} timingMode="audioFirst"
+          tracks={subtitleTracks(true)} audioCues={audioCues} onRetimeSubtitle={() => {}}
+        />,
+      )
+      expect(screen.getByTestId("tl-mute-source")).toBeInTheDocument()
+    })
+
+    it("keeps the Source audio row's speaker for an imported recording", () => {
+      render(
+        <TimelineEditor fileId="f1682" coreMediaUrl={null} editable cells={importedMedia} onRetimeSubtitle={() => {}} />,
+      )
+      expect(screen.getByTestId("tl-mute-source")).toBeInTheDocument()
+    })
+
+    it("keeps the button on a muted lane even when it has nothing to play, so it can be unmuted", () => {
+      localStorage.setItem("aquilla:timelineAudibility:f1682", JSON.stringify({ source: true, target: false }))
+      setVideoDurationSec(VIDEO, 120)
+      render(
+        <TimelineEditor
+          fileId="f1682" coreMediaUrl={VIDEO} editable cells={subtitleCells}
+          tracks={subtitleTracks(true)} audioCues={audioCues} onRetimeSubtitle={() => {}}
+        />,
+      )
+      const target = screen.getByTestId("tl-mute-target")
+      expect(target).toHaveAttribute("aria-pressed", "true")
+      fireEvent.click(target)
+      // Unmuted and still empty: now it goes.
+      expect(screen.queryByTestId("tl-mute-target")).toBeNull()
+    })
   })
 
   it("an imported recording keeps its gutter source speaker, and it still publishes", () => {
@@ -1462,11 +2612,14 @@ describe("TimelineEditor — the Source-audio row (the audio VTT's cues)", () =>
     // The dialogue lane, not the cue row — media cells own this track.
     expect(screen.queryByTestId("tl-source-regions")).not.toBeInTheDocument()
     expect(screen.getAllByTestId("tl-lane")).toHaveLength(2)
-    const speaker = screen.getByTestId("tl-speaker-source")
-    expect(speaker).toHaveAttribute("aria-pressed", "true")
+    const speaker = screen.getByTestId("tl-mute-source")
+    expect(speaker).toHaveAttribute("aria-pressed", "false")
     fireEvent.click(speaker)
-    expect(screen.getByTestId("tl-speaker-source")).toHaveAttribute("aria-pressed", "false")
-    expect(lastAudibility).toEqual({ source: false, target: true })
+    expect(screen.getByTestId("tl-mute-source")).toHaveAttribute("aria-pressed", "true")
+    expect(lastAudibility).toMatchObject({ source: false, target: true })
+    // Sam, Oct 29: a film file that already has a Source audio recording keeps
+    // it as it was, mute and all; the film's row adds no second switch.
+    expect(within(screen.getByTestId("tl-film-track-label")).queryByRole("button")).toBeNull()
   })
 
   // Round 8: the VTT's own timing is not ours to nudge, but a line added into
@@ -1775,6 +2928,94 @@ describe("TimelineEditor — rows come from the track model", () => {
 
   const rowCells = [cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10 })]
 
+  it("renders each caption track's own cells and seeks using their timings", () => {
+    const seek = vi.fn()
+    const tracks = deriveTracksForFile({ trackOverrides: {
+      captions: { kind: "source-subtitles", name: "New captions", contentFileId: "cue-file" },
+      other: { kind: "source-subtitles", name: "Other captions", contentFileId: "other-file" },
+    } })
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+      tracks={tracks} onRetimeSubtitle={() => {}} onSeekToTime={seek}
+      textTrackCells={{
+        "cue-file": [cell({ id: "new-cue", original: "Attached wording", startTime: 2, endTime: 5 })],
+        "other-file": [cell({ id: "other-cue", original: "Other wording", startTime: 6, endTime: 8 })],
+      }} />)
+    expect(screen.getByTestId("tl-card-new-cue")).toHaveTextContent("Attached wording")
+    expect(screen.getByTestId("tl-card-other-cue")).toHaveTextContent("Other wording")
+    fireEvent.click(screen.getByTestId("tl-card-new-cue"))
+    expect(seek).toHaveBeenLastCalledWith(2)
+  })
+
+  it("opens caption attachment from Sources", () => {
+    const attach = vi.fn()
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+      onRetimeSubtitle={() => {}} onRequestImportCaptions={attach} />)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Attach captions" }))
+    expect(attach).toHaveBeenCalledOnce()
+  })
+
+  // D#7 (import map, Nov 2): a greyed Sources row says why, behind its (i).
+  it("says why each greyed Sources row is greyed", () => {
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+      onRetimeSubtitle={() => {}}
+      onRequestLinkVideo={vi.fn()} canLinkVideo={false}
+      onRequestImportAudioVtt={vi.fn()} canImportAudioVtt={false}
+      onRequestExtractSubtitles={vi.fn()} canExtractSubtitles={false}
+      onRequestImportCharacters={vi.fn()} canImportCharacters={false}
+      // Sources shows only while one of its rows can be used.
+      onRequestImportCaptions={vi.fn()} canImportCaptions />)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    const why = (name: RegExp) => screen.getByRole("menuitem", { name })
+    expect(why(/^Film/)).toHaveAccessibleDescription("Only a Project Lead or above can link or change the film.")
+    expect(why(/^Source cues/)).toHaveAccessibleDescription("Only a Maintainer or above can import Source cues.")
+    expect(why(/^Subtitle/)).toHaveAccessibleDescription("Only a Maintainer or above can extract subtitles.")
+    expect(why(/^Characters/)).toHaveAccessibleDescription("Only a Maintainer or above can import characters.")
+  })
+
+  it("says a file's subtitles are already in when that is why Subtitles is greyed", () => {
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+      onRetimeSubtitle={() => {}}
+      onRequestExtractSubtitles={vi.fn()} canExtractSubtitles subtitleCueCount={12}
+      onRequestImportCaptions={vi.fn()} canImportCaptions />)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    expect(screen.getByRole("menuitem", { name: /^Subtitle/ }))
+      .toHaveAccessibleDescription("This file's subtitles are already imported.")
+  })
+
+  it("opens script alignment from Sources with track-editing permission", () => {
+    const align = vi.fn()
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+      onRetimeSubtitle={() => {}} onRequestAlignScript={align} canAlignScript />)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Align script" }))
+    expect(align).toHaveBeenCalledOnce()
+  })
+
+  it("never fills a loading caption track with the parent file's wording", () => {
+    const tracks = deriveTracksForFile({ trackOverrides: {
+      "source-subtitles": { contentFileId: "cue-file" },
+    } })
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable
+      cells={[cell({ id: "old-cue", original: "Old wording", startTime: 0, endTime: 5 })]}
+      tracks={tracks} onRetimeSubtitle={() => {}} textTrackCells={{}} />)
+    expect(screen.queryByTestId("tl-card-old-cue")).not.toBeInTheDocument()
+  })
+
+  it("shows a failed caption read and retries the exact content file", () => {
+    const retry = vi.fn()
+    const tracks = deriveTracksForFile({ trackOverrides: {
+      captions: { kind: "source-subtitles", name: "Captions", contentFileId: "cue-file" },
+    } })
+    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+      tracks={tracks} onRetimeSubtitle={() => {}} textTrackCells={{}}
+      textTrackErrors={{ "cue-file": new Error("Captions could not load") }}
+      onRetryTextTrack={retry} />)
+    expect(screen.getByRole("alert")).toHaveTextContent("Captions could not load")
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }))
+    expect(retry).toHaveBeenCalledWith("cue-file")
+  })
+
   // The gutter carries no testid of its own, and must not grow one: this
   // refactor's whole contract is that it renders exactly the DOM the hardcoded
   // rows did. It is the grid column before the scrolling track.
@@ -1865,8 +3106,12 @@ describe("TimelineEditor — rows come from the track model", () => {
         onRetimeSubtitle={() => {}}
       />,
     )
-    expect(gutterNames()).toEqual(["Source text", "Target text", "Source audio", "Target audio"])
+    // Sam, Oct 30: a row of cues is "Source cues", not "Source audio".
+    expect(gutterNames()).toEqual(["Source text", "Target text", "Source cues", "Target audio"])
     expect(laneRows()).toEqual(["subtitle", "target-subtitle", "source-audio-cues", "tl-target-lane"])
+    // Nov 8: its sub-line says what it holds, as in an imported film's folder.
+    expect(screen.getByText("heard lines")).toBeInTheDocument()
+    expect(screen.queryByText("original speech")).toBeNull()
   })
 
   it("the Target-subtitles row shows the translation, not the source text", () => {
@@ -2117,9 +3362,10 @@ describe("TimelineEditor — rows come from the track model", () => {
 
   const editingActions = () => ({
     onAdd: vi.fn((_spec: { kind: string; name: string }) => "new-track-id"),
-    onSetColor: vi.fn(),
     onLeaveFolder: vi.fn(),
     onMoveToScope: vi.fn(),
+    onMoveToFolder: vi.fn(),
+    onSaveMoves: vi.fn(),
     onCreateFolderFrom: vi.fn((_ids: readonly string[]) => "new-folder-id"),
     onDelete: vi.fn(),
   })
@@ -2147,6 +3393,19 @@ describe("TimelineEditor — rows come from the track model", () => {
     expect(screen.getByTestId("tl-add-track")).toBeTruthy()
   })
 
+  it("opens the add-track choices below the +, aligned to its leading edge", () => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+        onReorderTrack={vi.fn()} onRenameTrack={vi.fn()} trackEditing={editingActions()}
+      />,
+    )
+    fireEvent.click(screen.getByTestId("tl-add-track"))
+    const positioner = screen.getByRole("menu").parentElement
+    expect(positioner).toHaveAttribute("data-side", "bottom")
+    expect(positioner).toHaveAttribute("data-align", "start")
+  })
+
   it("offers rename only with the setting off, and the full menu with it on", () => {
     const { unmount } = render(
       <TimelineEditor
@@ -2159,8 +3418,8 @@ describe("TimelineEditor — rows come from the track model", () => {
     fireEvent.contextMenu(screen.getByTestId("tl-scroll").previousElementSibling!
       .querySelectorAll<HTMLElement>("[data-tl-track-row]")[0])
     expect(screen.getByText("Rename")).toBeTruthy()
-    expect(screen.queryByText("Colour")).toBeNull()
-    expect(screen.queryByText("New folder from this track")).toBeNull()
+    expect(screen.queryByText("Color")).toBeNull()
+    expect(screen.queryByTestId("tl-track-move-to")).toBeNull()
     unmount()
 
     render(
@@ -2172,18 +3431,37 @@ describe("TimelineEditor — rows come from the track model", () => {
     fireEvent.contextMenu(screen.getByTestId("tl-scroll").previousElementSibling!
       .querySelectorAll<HTMLElement>("[data-tl-track-row]")[0])
     expect(screen.getByText("Rename")).toBeTruthy()
-    expect(screen.getByText("New folder from this track")).toBeTruthy()
+    expect(screen.getByTestId("tl-track-move-to")).toBeTruthy()
   })
 
-  // The whole row of new machinery is withheld from someone who can do neither:
-  // no trigger, no `⋯`, no `select-none` the trigger would add. The row a
-  // viewer sees is the row that shipped.
-  it("adds nothing at all to a row when the person can do neither", () => {
+  // The maintainers' machinery is withheld from someone who can do neither.
+  // AQU-1684 (Sam): anyone may hide a track on their own screen, so the row's
+  // menu is theirs too — holding Hide alone.
+  it("gives a person who can do neither a menu with Hide alone", () => {
     render(
       <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}} />,
     )
-    expect(screen.queryByTestId("tl-track-menu-target-audio")).toBeNull()
     expect(screen.queryByTestId("tl-add-track")).toBeNull()
+    // Right-click the row (the event reaches it from the `⋯` inside it).
+    fireEvent.contextMenu(screen.getByTestId("tl-track-menu-target-audio"))
+    expect(screen.getByText("Hide track")).toBeTruthy()
+    expect(screen.queryByText("Rename")).toBeNull()
+    expect(screen.queryByTestId("tl-track-move-to")).toBeNull()
+  })
+
+  // Evidence 71C: the track menu is the board's 236 px, and "Even out
+  // loudness (3 tracks)…" stays on one line.
+  it("draws the track menu at the board's width, its Even out item on one line", () => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+        evenOut={{ states: new Map([["target-audio", "none" as const]]), open: () => {} }}
+      />,
+    )
+    fireEvent.contextMenu(screen.getByTestId("tl-track-menu-target-audio"))
+    const item = screen.getByTestId("tl-track-even-out")
+    expect(item.className).toContain("whitespace-nowrap")
+    expect(item.closest("[data-slot=context-menu-content], [role=menu]")?.className).toContain("w-[236px]")
   })
 
   // Deleting really deletes, so it asks — and it asks with the NUMBER, which is
@@ -2208,6 +3486,88 @@ describe("TimelineEditor — rows come from the track model", () => {
     expect(screen.getByTestId("tl-delete-track-dialog")).toHaveTextContent("Spanish")
     fireEvent.click(screen.getByTestId("tl-delete-track-confirm"))
     expect(editing.onDelete).toHaveBeenCalledWith(["trk-es"])
+  })
+
+  // ── AQU-2252 (Sam, Oct 29): a track can be made a layer ─────────────────
+  describe("Sets line lengths (AQU-2252)", () => {
+    const voiced = (music: { setsLineLengths?: false } = {}) => deriveTracksForFile({
+      trackOverrides: {
+        boaz: { kind: "audio", name: "Boaz", order: 5 },
+        music: { kind: "audio", name: "Music", order: 6, ...music },
+      },
+    })
+    const rowOf = (name: string) => [...screen.getByTestId("tl-scroll").previousElementSibling!
+      .querySelectorAll<HTMLElement>("[data-tl-track-row]")].find((r) => r.textContent?.includes(name))!
+
+    it("is a checkable item on an added track's menu, following the recordings, and switching it says which way", () => {
+      const editing = { ...editingActions(), onSetLineLengths: vi.fn() }
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+          timingMode="audioFirst" tracks={voiced({ setsLineLengths: false })}
+          onReorderTrack={vi.fn()} onRenameTrack={vi.fn()} trackEditing={editing}
+        />,
+      )
+      fireEvent.contextMenu(rowOf("Boaz"))
+      const item = screen.getByRole("menuitemcheckbox", { name: "Sets line lengths" })
+      expect(item.getAttribute("aria-checked")).toBe("true")
+      fireEvent.click(item)
+      expect(editing.onSetLineLengths).toHaveBeenCalledWith(["boaz"], false)
+    })
+
+    it("is unticked on a track made a layer, and ticking it makes the track set lengths again", () => {
+      const editing = { ...editingActions(), onSetLineLengths: vi.fn() }
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+          timingMode="audioFirst" tracks={voiced({ setsLineLengths: false })}
+          onReorderTrack={vi.fn()} onRenameTrack={vi.fn()} trackEditing={editing}
+        />,
+      )
+      fireEvent.contextMenu(rowOf("Music"))
+      const item = screen.getByRole("menuitemcheckbox", { name: "Sets line lengths" })
+      expect(item.getAttribute("aria-checked")).toBe("false")
+      fireEvent.click(item)
+      expect(editing.onSetLineLengths).toHaveBeenCalledWith(["music"], true)
+    })
+
+    it("a layer track's subtitle says so in words, following the recordings", () => {
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+          timingMode="audioFirst" tracks={voiced({ setsLineLengths: false })} onReorderTrack={vi.fn()}
+        />,
+      )
+      expect(rowOf("Music")).toHaveTextContent("layer · doesn't set line lengths")
+      expect(rowOf("Boaz")).toHaveTextContent("takes · generated")
+    })
+
+    it("following the source, neither the item nor the words are there: nothing sets a line's length", () => {
+      const editing = { ...editingActions(), onSetLineLengths: vi.fn() }
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+          timingMode="dubbing" tracks={voiced({ setsLineLengths: false })}
+          onReorderTrack={vi.fn()} onRenameTrack={vi.fn()} trackEditing={editing}
+        />,
+      )
+      expect(rowOf("Music")).toHaveTextContent("takes · generated")
+      fireEvent.contextMenu(rowOf("Music"))
+      expect(screen.getByText("Rename")).toBeTruthy()
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Sets line lengths" })).toBeNull()
+    })
+
+    it("is not offered without track editing", () => {
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}}
+          timingMode="audioFirst" tracks={voiced()} onReorderTrack={vi.fn()} onRenameTrack={vi.fn()}
+        />,
+      )
+      fireEvent.contextMenu(rowOf("Boaz"))
+      expect(screen.getByText("Rename")).toBeTruthy()
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Sets line lengths" })).toBeNull()
+    })
   })
 
   // ── AQU-646 stage 6D ───────────────────────────────────────────────────────
@@ -2378,10 +3738,14 @@ describe("TimelineEditor — rows come from the track model", () => {
 
   it("does not select on a click that was really a drag", () => {
     render(selectable())
+    layoutTrackSlots()
     const row = rows()[0]
-    fireEvent.pointerDown(row, { clientY: 100, pointerId: 1, button: 0 })
-    fireEvent.pointerMove(window, { clientY: 160 })
-    fireEvent.pointerUp(window, { clientY: 160 })
+    const start = trackPointer(40, 12)
+    fireEvent.pointerDown(row, start)
+    const moved = trackPointer(40, 12 + TRACK_DRAG_ACTIVATION_DISTANCE + 20)
+    fireEvent.pointerMove(document, moved)
+    fireEvent.pointerMove(document, moved)
+    fireEvent.pointerUp(document, trackPointer(moved.clientX, moved.clientY, 0))
     fireEvent.click(row)
     expect(selectedRows()).toEqual([])
   })
@@ -2389,7 +3753,7 @@ describe("TimelineEditor — rows come from the track model", () => {
   it("leaves the speaker button's own click alone", () => {
     render(selectable())
     // The Source-audio row carries the speaker; pressing it must mute, not select.
-    fireEvent.click(screen.getByTestId("tl-speaker-source"))
+    fireEvent.click(screen.getByTestId("tl-mute-source"))
     expect(selectedRows()).toEqual([])
   })
 
@@ -2414,14 +3778,19 @@ describe("TimelineEditor — rows come from the track model", () => {
     // become the row's firstElementChild, which the drop-indent test reads.
     const audio = named("Target audio") as HTMLElement
     expect(audio.className).toContain("border-l-4")
-    expect(audio.className).toContain("border-l-[color:var(--tl-track-hue)]")
-    expect(audio.style.getPropertyValue("--tl-track-hue")).toBe("#40c06e")
+    // AQU-2235: in the strip colour — the waveform's chroma at the track's own
+    // lightness — and the green is the new one (#23c179 since Oct 28; was #0cc187, and #40c06e before that).
+    expect(audio.className).toContain("border-l-[color:var(--tl-track-strip)]")
+    expect(audio.style.getPropertyValue("--tl-track-hue")).toBe("#23c179")
+    expect(audio.style.getPropertyValue("--tl-track-strip")).toBe("oklch(0.717 0.140 156.9)")
 
     // A source row is not PICKABLE, but it still has a colour of its own and
     // is now drawn the same way — that is the whole of this change.
     const source = named("Source text") as HTMLElement
     expect(source.className).toContain("border-l-4")
     expect(source.style.getPropertyValue("--tl-track-hue")).toBe("#8b93a3")
+    // …and keeps its own grey as its strip: a derived row's colour never moves.
+    expect(source.style.getPropertyValue("--tl-track-strip")).toBe("#8b93a3")
 
     // …and every row's hue is its own, not one shared default.
     const dubs = named("Dubs") as HTMLElement // the folder
@@ -2434,109 +3803,156 @@ describe("TimelineEditor — rows come from the track model", () => {
   // The picker dialog that briefly stood between the menu and the colour went
   // with the custom colours that needed it.
   it("recolours every selected track in one call, one value each", () => {
-    const editing = editingActions()
-    render(selectable({ trackEditing: editing, tracks: foldedTracks() }))
+    const onSetTrackColor = vi.fn()
+    render(selectable({ trackEditing: editingActions(), onSetTrackColor, tracks: foldedTracks() }))
     const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
     fireEvent.click(named("Target audio"))
     fireEvent.click(named("Spanish"), { metaKey: true })
     fireEvent.contextMenu(named("Spanish"))
-    fireEvent.click(screen.getByText("Colour 2 tracks"))
-    fireEvent.click(screen.getByText("Magenta"))
+    fireEvent.click(screen.getByText("Color 2 tracks"))
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Magenta" }))
 
-    expect(editing.onSetColor).toHaveBeenCalledTimes(1)
+    expect(onSetTrackColor).toHaveBeenCalledTimes(1)
     // ONE CALL, ONE VALUE PER TRACK — the payload's shape never depended on
     // where the colour came from. The value is the preset's ID, not its hex:
     // what an id LOOKS like is this build's business, not the project's.
-    const [updates] = editing.onSetColor.mock.calls[0] as [{ trackId: string; color: string }[]]
+    const [updates] = onSetTrackColor.mock.calls[0] as [{ trackId: string; color: string }[]]
     expect([...updates].sort((a, b) => a.trackId.localeCompare(b.trackId))).toEqual([
       { trackId: "target-audio", color: "magenta" },
       { trackId: "trk-es", color: "magenta" },
     ])
   })
 
+  // Sam, 2026-09-26: colour rides the maintainer clearance ALONE, like rename —
+  // the Audio view offers it on projects that never turn track editing on, so
+  // the timeline must not hide it behind the setting either.
+  it("offers a colour with track editing OFF, and nothing that restructures", () => {
+    const onSetTrackColor = vi.fn()
+    render(selectable({ onSetTrackColor, tracks: foldedTracks() }))
+    const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
+    fireEvent.contextMenu(named("Target audio"))
+    fireEvent.click(screen.getByText("Color"))
+    // Swatches only, three across (Sam, 2026-09-28): no names on screen, each
+    // swatch named for screen readers.
+    expect(screen.getByTestId("track-color-swatches").className).toContain("grid-cols-3")
+    expect(screen.queryByText("Cyan")).toBeNull()
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Cyan" }))
+    expect(onSetTrackColor).toHaveBeenCalledWith([{ trackId: "target-audio", color: "cyan" }])
+    fireEvent.contextMenu(named("Spanish"))
+    expect(screen.queryByText(/^Delete/)).toBeNull()
+    expect(screen.queryByText(/folder/i)).toBeNull()
+  })
+
+  // AQU-2235: a track shows its colour as the strip at its far left (and the
+  // dot, and the name bar): chroma 0.14 at the colour's own lightness. The
+  // swatch you pick must be that colour, not the raw palette hex beside it.
+  it("paints each swatch in the colour its track will then show", () => {
+    render(selectable({ onSetTrackColor: vi.fn(), tracks: foldedTracks() }))
+    const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
+    fireEvent.contextMenu(named("Target audio"))
+    fireEvent.click(screen.getByText("Color"))
+    for (const [name, strip] of [["Cyan", "oklch(0.744 0.140 201.3)"], ["Magenta", "oklch(0.596 0.140 350.5)"]] as const) {
+      const swatch = screen.getByRole("menuitemradio", { name }).querySelector("span")!
+      expect(swatch.style.getPropertyValue("--tl-track-strip"), name).toBe(strip)
+      expect(swatch.className, name).toContain("bg-[color:var(--tl-track-strip)]")
+      expect(swatch.style.backgroundColor, name).toBe("")
+    }
+  })
+
+  it("offers no colour without the clearance", () => {
+    render(selectable({ onRenameTrack: undefined, tracks: foldedTracks() }))
+    const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
+    fireEvent.contextMenu(named("Target audio"))
+    expect(screen.queryByText(/^Color/)).toBeNull()
+  })
+
   // Stage 3c, Sam's revision: ALL of them or none. Colouring "the two of these
   // five that can take one" is a partial success the menu cannot describe.
   it("offers a colour only when EVERY selected track can take one", () => {
-    const editing = editingActions()
-    render(selectable({ trackEditing: editing, tracks: foldedTracks() }))
+    render(selectable({ trackEditing: editingActions(), onSetTrackColor: vi.fn(), tracks: foldedTracks() }))
     const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
     // Two colourable rows on their own: offered.
     fireEvent.click(named("Target audio"))
     fireEvent.click(named("Spanish"), { metaKey: true })
     fireEvent.contextMenu(named("Spanish"))
-    expect(screen.getByText("Colour 2 tracks")).toBeInTheDocument()
+    expect(screen.getByText("Color 2 tracks")).toBeInTheDocument()
     fireEvent.keyDown(document.body, { key: "Escape" })
 
     // Add the Source text row, which is not colourable — grey is deliberate
     // (Sam) — and the whole item goes rather than silently acting on two.
     fireEvent.click(named("Source text"), { metaKey: true })
     fireEvent.contextMenu(named("Source text"))
-    expect(screen.queryByText(/^Colour/)).toBeNull()
+    expect(screen.queryByText(/^Color/)).toBeNull()
   })
 
   it("offers no colour on a single row that cannot take one", () => {
     render(selectable({ trackEditing: editingActions() }))
     fireEvent.contextMenu(rows()[0])
-    expect(screen.queryByText("Colour")).toBeNull()
+    expect(screen.queryByText("Color")).toBeNull()
   })
 
-  // Stage 3c (Sam, 2026-08-24): the verb used to eject the track from the
-  // folder it was in and make a fresh top-level folder at the BOTTOM of the
-  // list — not what "new folder from this track" says it does. He chose
-  // withholding it over allowing subfolders, which one level is enforced by
-  // construction throughout track-groups anyway.
-  it("does not offer a new folder for a track that is already in one", () => {
-    render(selectable({ trackEditing: editingActions(), tracks: foldedTracks() }))
-    const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
-    fireEvent.contextMenu(named("Spanish"))
-    expect(screen.queryByText(/^New folder/)).toBeNull()
-    // The honest route out is right there instead.
-    expect(screen.getByText("Take out of folder")).toBeInTheDocument()
-  })
-
-  // Sam, 2026-08-25: with tracks both inside and outside a folder selected, the
-  // menu offered BOTH verbs, each quietly scoped to its own half — "make a
-  // folder out of two of these" next to "eject the other three", with nothing
-  // saying which was which. They are opposites; a selection that could take
-  // either is one the user has not finished making.
-  it("offers NEITHER foldering verb on a selection that straddles a folder", () => {
-    render(selectable({ trackEditing: editingActions(), tracks: foldedTracks() }))
-    const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
-    // Spanish is inside the folder; Source audio is not.
-    fireEvent.click(named("Spanish"))
-    fireEvent.click(named("Source audio"), { metaKey: true })
-    fireEvent.contextMenu(named("Source audio"))
-    expect(screen.queryByText(/^New folder/)).toBeNull()
-    expect(screen.queryByText(/^Take out of folder/)).toBeNull()
-  })
-
-  it("still offers each verb when the selection is all one way", () => {
+  // "Move to" is where a track changes folder: a new one, none, or one of the
+  // file's folders by name — never the folder the whole selection is already in.
+  it("moves the selection through Move to: a folder by name, or No folder", () => {
     const editing = editingActions()
     render(selectable({ trackEditing: editing, tracks: foldedTracks() }))
     const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
-    // All inside → eject, no new-folder.
+
+    // Both inside Dubs → New folder and No folder, and Dubs is not listed.
     fireEvent.click(named("Target audio"))
     fireEvent.click(named("Spanish"), { metaKey: true })
     fireEvent.contextMenu(named("Spanish"))
-    expect(screen.getByText(/^Take 2 tracks out of/)).toBeInTheDocument()
-    expect(screen.queryByText(/^New folder/)).toBeNull()
-    fireEvent.keyDown(document.body, { key: "Escape" })
+    fireEvent.click(screen.getByText("Move 2 tracks to"))
+    expect(screen.getByRole("menuitem", { name: "New folder" })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: "Dubs" })).toBeNull()
+    fireEvent.click(screen.getByRole("menuitem", { name: "No folder" }))
+    expect((editing.onLeaveFolder.mock.calls[0][0] as string[]).sort()).toEqual(["target-audio", "trk-es"])
 
-    // All outside → new-folder, no eject.
+    // Outside → Dubs is listed, and there is no folder to leave.
     fireEvent.click(named("Source audio"))
     fireEvent.contextMenu(named("Source audio"))
-    expect(screen.getByText(/^New folder/)).toBeInTheDocument()
-    expect(screen.queryByText(/^Take out of folder/)).toBeNull()
+    fireEvent.click(screen.getByText("Move to"))
+    expect(screen.queryByRole("menuitem", { name: "No folder" })).toBeNull()
+    fireEvent.click(screen.getByRole("menuitem", { name: "Dubs" }))
+    expect(editing.onMoveToFolder).toHaveBeenCalledWith(["source-audio"], "grp")
   })
 
-  it("makes a folder FROM the selection, and there is no move-to-folder", () => {
+  // Like drops, "Move to" moves are held until the track list settles: several
+  // made in a row are saved together, once, after the last of them.
+  it("saves Move to moves once the list has been left alone, not per move", () => {
+    const editing = editingActions()
+    render(selectable({ trackEditing: editing, tracks: foldedTracks() }))
+    const named = (name: string) => Array.from(rows()).find((r) => r.textContent?.includes(name))!
+    const moveSourceAudio = (choice: string) => {
+      fireEvent.click(named("Source audio"))
+      fireEvent.contextMenu(named("Source audio"))
+      fireEvent.click(screen.getByText("Move to"))
+      const item = screen.getByRole("menuitem", { name: choice })
+      fireEvent.pointerDown(item)
+      fireEvent.click(item)
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      moveSourceAudio("Dubs")
+      act(() => { vi.advanceTimersByTime(TRACK_ORDER_SAVE_QUIET_MS - 100) })
+      moveSourceAudio("New folder")
+      act(() => { vi.advanceTimersByTime(TRACK_ORDER_SAVE_QUIET_MS - 1) })
+      expect(editing.onSaveMoves).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(editing.onSaveMoves).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("makes a folder FROM the selection through Move to → New folder", () => {
     const editing = editingActions()
     render(selectable({ trackEditing: editing }))
     fireEvent.click(rows()[1])
     fireEvent.click(rows()[2], { metaKey: true })
     fireEvent.contextMenu(rows()[2])
-    expect(screen.queryByText(/move to folder/i)).toBeNull()
-    fireEvent.click(screen.getByText("New folder from 2 tracks"))
+    fireEvent.click(screen.getByText("Move 2 tracks to"))
+    fireEvent.click(screen.getByRole("menuitem", { name: "New folder" }))
     expect(editing.onCreateFolderFrom).toHaveBeenCalledTimes(1)
     expect((editing.onCreateFolderFrom.mock.calls[0][0] as string[]).sort()).toEqual([
       "source-audio",
@@ -2608,7 +4024,7 @@ describe("TimelineEditor — withholding the timing-mode control", () => {
   it("is shown by default — an imported recording still chooses its mode", () => {
     render(editor({ onChangeTimingMode: vi.fn() }))
     expect(screen.getByTestId("tl-timing-mode")).toHaveAttribute("data-mode", "dubbing")
-    expect(screen.getByTestId("tl-timing-mode-audioFirst")).toBeInTheDocument()
+    expect(screen.getByTestId("tl-timing-mode-trigger")).toHaveTextContent("Follows source")
   })
 })
 
@@ -2775,8 +4191,10 @@ describe("TimelineEditor — pairing in progress", () => {
     )
 
   it("says it is pairing rather than offering to", () => {
+    // The Check square carries a spinner while pairing runs (its name is in
+    // its tooltip since the media redesign put it in the 40 px top bar).
     renderPairing({ cueLinksPending: true })
-    expect(screen.getByTestId("tl-check-menu")).toHaveTextContent("Check")
+    expect(within(screen.getByTestId("tl-check-menu")).getByRole("status")).toBeInTheDocument()
   })
 
   it("goes back to offering once the pairings have landed", () => {
@@ -2899,6 +4317,7 @@ describe("who may use the Check tools", () => {
     fireEvent.click(screen.getByTestId("tl-check-menu"))
     expect(screen.getByText("Check links")).toBeInTheDocument()
     expect(screen.getByText("Check characters")).toBeInTheDocument()
+    expect(screen.getByText("Check characters").closest("[data-align]")).toHaveAttribute("data-align", "start")
   })
 
   it("hides the whole menu below it", () => {
@@ -2916,6 +4335,27 @@ describe("who may use the Check tools", () => {
       />,
     )
     expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
+  })
+
+})
+
+// AQU-1758 (Sam's decision 7): Sources sits behind the project's "film and
+// sources" setting, off by default for a project of books and documents.
+describe("the Sources menu follows the project's film and sources setting", () => {
+  const props = {
+    cells: [{ id: "s1", fileId: "f1", original: "One", translated: "", startTime: 0, endTime: 2 }] as unknown as CellData[],
+    fileId: "f1", coreMediaUrl: null, editable: true, onRetimeSubtitle: () => {},
+    onRequestImportCharacters: () => {}, canImportCharacters: true,
+  }
+
+  it("shows it when the setting is on", () => {
+    render(<TimelineEditor {...props} showSources />)
+    expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
+  })
+
+  it("hides it when the setting is off", () => {
+    render(<TimelineEditor {...props} showSources={false} />)
+    expect(screen.queryByTestId("tl-sources-menu")).not.toBeInTheDocument()
   })
 })
 
@@ -2975,40 +4415,20 @@ describe("the Sources menu disappears when nothing in it is yours", () => {
 // sibling are "Audio cues" a few inches away. These cells are the subtitles,
 // so they say so.
 
-describe("the heading over the text column", () => {
-  const editor = (extra: Record<string, unknown>) => (
-    <TimelineEditor
-      fileId="heading" coreMediaUrl={null} editable cells={[]} onRetimeSubtitle={() => {}} {...extra}
-    />
-  )
-
-  // AQU-1119 made this one word, unconditionally. It used to borrow the track
-  // gutter's own label — "Source text" — which was right while it named a
-  // column and wrong the moment it named the whole collapsible SECTION: source
-  // and target are the two columns inside it, so the gutter's word mislabels
-  // half of what it now sits over. The gutter's rows are untouched.
-
-  it("says Text with no video linked", () => {
-    render(editor({ coreMediaUrl: null }))
-    expect(screen.getByTestId("tl-dialogue-header")).toHaveTextContent("Text")
-  })
-
-  it("says Text with a video linked too", () => {
-    render(editor({ coreMediaUrl: "https://example.test/master.m3u8" }))
-    expect(screen.getByTestId("tl-dialogue-header")).toHaveTextContent("Text")
-  })
-
-  it("no longer borrows the gutter's column name", () => {
-    render(editor({ coreMediaUrl: "https://example.test/master.m3u8" }))
+describe("the text panel's row has no heading of its own", () => {
+  // Media redesign, layout: the Text panel's strip names it ("Text") and
+  // carries its controls, so the context row under it says only what the
+  // current line says about itself — and nothing at all for no selection.
+  it("names nothing, with or without a video", () => {
+    const { rerender } = render(
+      <TimelineEditor fileId="heading" coreMediaUrl={null} editable cells={[]} onRetimeSubtitle={() => {}} />,
+    )
+    expect(screen.getByTestId("tl-dialogue-header")).not.toHaveTextContent("Text")
+    rerender(
+      <TimelineEditor fileId="heading" coreMediaUrl="https://example.test/master.m3u8" editable cells={[]} onRetimeSubtitle={() => {}} />,
+    )
+    expect(screen.getByTestId("tl-dialogue-header")).not.toHaveTextContent("Text")
     expect(screen.getByTestId("tl-dialogue-header")).not.toHaveTextContent("Source text")
-  })
-
-  it("says the same thing on every kind of project, not just a subtitle import", () => {
-    // It used to depend on how the file was imported, which meant an
-    // audio-first project fell through to a per-cell derivation and the
-    // heading changed as you clicked around.
-    render(editor({}))
-    expect(screen.getByTestId("tl-dialogue-header")).toHaveTextContent("Text")
   })
 })
 
@@ -3053,6 +4473,20 @@ describe("the project timing lock", () => {
       />,
     )
     expect(grips("s1").length).toBeGreaterThan(0)
+  })
+
+  it("never draws them on a book or document's text, unlocked or not (AQU-1758)", () => {
+    // A book opens on the timeline since the Audio view went. Dragging a verse
+    // would give it a time, and quietly start timing the book.
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable
+        cells={[imported()]} onRetimeSubtitle={() => {}}
+        timingLocked={false}
+        sequenceOrdered
+      />,
+    )
+    expect(grips("s1")).toHaveLength(0)
   })
 
   it("takes them away when it is locked — with no film linked, Sam's case", () => {
@@ -3235,7 +4669,9 @@ describe("TimelineEditor — the track gutter collapses and expands", () => {
   const gutter = () => screen.getByTestId("tl-scroll").previousElementSibling as HTMLElement
   const names = () =>
     Array.from(gutter().querySelectorAll("span.font-semibold")).map((el) => el.textContent)
-  const toggle = () => screen.getByTestId("tl-gutter-toggle")
+  // Media redesign, layout: the « » in the corner became "Show the track
+  // names" in the timeline's settings (no chevrons in the layout any more).
+  const toggle = () => inTimelineSettings(() => screen.getByTestId("tl-gutter-toggle"))
 
   // `onReorderTrack` throughout, because that is the gate on `data-tl-track-row`
   // — a viewer's rows carry no attribute at all, and asserting over them would
@@ -3264,9 +4700,9 @@ describe("TimelineEditor — the track gutter collapses and expands", () => {
   it("narrows the column itself, not just its contents", () => {
     render(editor())
     const grid = gutter().parentElement as HTMLElement
-    expect(grid.style.gridTemplateColumns).toBe("240px 1fr")
+    expect(grid.style.gridTemplateColumns).toBe("240px minmax(0, 1fr)")
     fireEvent.click(toggle())
-    expect(grid.style.gridTemplateColumns).toBe("56px 1fr")
+    expect(grid.style.gridTemplateColumns).toBe("56px minmax(0, 1fr)")
   })
 
   it("leaves every collapsed row still able to say which track it is", () => {
@@ -3302,8 +4738,8 @@ describe("TimelineEditor — the track gutter collapses and expands", () => {
   it("keeps the rows countable, so dragging still works collapsed", () => {
     // `beginTrackDrag` bails outright when the `[data-tl-track-row]` count
     // disagrees with the rendered tracks — no error, no partial behaviour, just
-    // a dead drag. Collapsing takes the GRIP away (there is no room for it) but
-    // the whole row is the handle, so the count must not move with it.
+    // a dead drag. Collapsing hides the name, but the whole row is the handle,
+    // so the count must not move with it.
     render(editor())
     const before = gutter().querySelectorAll("[data-tl-track-row]").length
     expect(before).toBe(3)
@@ -3311,14 +4747,23 @@ describe("TimelineEditor — the track gutter collapses and expands", () => {
     expect(gutter().querySelectorAll("[data-tl-track-row]").length).toBe(before)
   })
 
-  it("puts its button outside the layout, where the ruler's height is set", () => {
+  it("puts the corner's controls outside the layout, where the ruler's height is set", () => {
     // The gutter's header and the ruler beside it are both h-7, and that shared
     // height IS the vertical coordinate frame every drop line and lift offset
-    // is measured in. A button in the normal flow would grow the header and put
-    // all of them out by its height.
+    // is measured in. Controls in the normal flow would grow the header and put
+    // all of them out by their height.
     render(editor())
-    expect(toggle().className).toContain("absolute")
-    expect((toggle().parentElement as HTMLElement).className).toContain("h-7")
+    const corner = screen.getByTestId("tl-corner")
+    expect(corner.className).toContain("absolute")
+    expect((corner.parentElement as HTMLElement).className).toContain("h-7")
+    expect(corner).toHaveTextContent("Tracks")
+  })
+
+  it("is a setting, ticked while the names show", () => {
+    render(editor())
+    expect(toggle()).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(toggle())
+    expect(toggle()).toHaveAttribute("aria-checked", "false")
   })
 
   it("remembers the choice against the file it was made on", () => {
@@ -3344,79 +4789,464 @@ describe("TimelineEditor — the track gutter collapses and expands", () => {
   })
 })
 
-// ── AQU-646 stage 3c: the drop line has to move WHILE you drag ───────────────
-//
-// Sam, 2026-08-24: "technically based on mouse positioning it works correctly
-// but it doesn't actually visually adapt while I'm dragging — it lines itself up
-// correctly once I let go and then I find out if I dragged far enough."
-//
-// That defeats the whole point of the indent, which exists so the two possible
-// outcomes of one gesture are distinguishable BEFORE release. The drop resolves
-// on `pointermove` and the indicator is pure state, so this is testable without
-// a browser — the only thing happy-dom cannot supply is geometry, and geometry
-// is exactly what `vi.spyOn(el, "getBoundingClientRect")` can hand it.
-describe("TimelineEditor — the drop indicator during a track drag", () => {
+// Track reorder is a dnd-kit drag of the whole row. A press that has not
+// moved far enough is still a click. The row keeps its height, and no drop
+// line is drawn.
+describe("TimelineEditor — dragging a track row reorders it", () => {
   beforeEach(() => { topOwner.value = 1 })
 
   const rowCells = [cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10 })]
 
-  /** Three 40px rows stacked from the origin. The gutter's own rect stays
-   *  happy-dom's 0-origin default, and scrollTop is 0, so `gutterContentY` is
-   *  the identity and a clientY IS a content-y — which keeps the arithmetic in
-   *  this test readable. */
-  const stubRows = (rows: Element[]) => {
-    rows.forEach((row, i) => {
-      vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
-        top: i * 40, bottom: i * 40 + 40, left: 0, right: 128, width: 128, height: 40, x: 0, y: i * 40,
-        toJSON: () => ({}),
-      } as DOMRect)
-    })
-  }
+  it("reorders when the row is dropped on another track, and a short press does not", () => {
+    const onReorderTrack = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+      />,
+    )
+    layoutTrackSlots()
+    const row = trackRowNamed("Source text")
+    const host = trackSlot("Source text").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    fireEvent.pointerMove(document, trackPointer(start.x, start.y + 2))
+    fireEvent.pointerUp(document, trackPointer(start.x, start.y + 2, 0))
+    expect(onReorderTrack).not.toHaveBeenCalled()
 
-  /** Where the line is, as "<row index>:<edge>" — the EDGE matters as much as
-   *  the row, because sliding from below row 1 to below row 2 keeps the same
-   *  row element and moves the line from its top to its bottom. */
-  const dropLineAt = () =>
-    Array.from(document.querySelectorAll('[data-testid="tl-track-drop-line"]')).map((el) => {
-      const row = el.closest("[data-tl-track-row]")!
-      const index = Array.from(document.querySelectorAll("[data-tl-track-row]")).indexOf(row)
-      return `${index}:${el.className.includes("top-0") ? "top" : "bottom"}`
-    })
+    dragTrackOnto("Source text", "Source audio")
+    expect(onReorderTrack).toHaveBeenCalledTimes(1)
+    expect(onReorderTrack).toHaveBeenCalledWith("source-subtitles", 2.5)
+  })
 
-  it("draws the line as the pointer moves, and moves it — not only on release", () => {
+  it("paints a drop once it settles and saves it once the tracks are quiet, sooner if the user moves on", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const onReorderTrack = vi.fn()
+      const { rerender } = render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+        />,
+      )
+      const textBelowAudio = () => {
+        const names = [...document.querySelectorAll("[data-tl-track-row]")].map((el) => el.textContent ?? "")
+        return names.findIndex((n) => n.includes("Source text")) > names.findIndex((n) => n.includes("Source audio"))
+      }
+      const drop = () => {
+        layoutTrackSlots()
+        const host = trackSlot("Source text").getBoundingClientRect()
+        const start = { x: host.left + host.width / 2, y: host.top + 12 }
+        fireEvent.pointerDown(trackRowNamed("Source text"), trackPointer(start.x, start.y))
+        const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+        fireEvent.pointerMove(document, nudged)
+        fireEvent.pointerMove(document, nudged)
+        const dest = trackSlot("Source audio").getBoundingClientRect()
+        const point = trackPointer(dest.left + dest.width / 2, dest.top + 8)
+        fireEvent.pointerMove(document, point)
+        fireEvent.pointerUp(document, trackPointer(point.clientX, point.clientY, 0))
+      }
+      // The order paints once the row has landed; the save, which re-renders
+      // the whole workspace, waits until the tracks have been left alone.
+      // Until the paint the lanes are not redrawn at all — not on the lift,
+      // not on the drop — which on a long file is the whole cost of a drag.
+      // The paint moves the lanes it already drew rather than drawing them again.
+      const laneEpoch = () => screen.getByTestId("tl-editor").getAttribute("data-tl-lane-epoch")
+      const beforeDrag = laneEpoch()
+      drop()
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS - 1) })
+      expect(textBelowAudio()).toBe(false)
+      expect(laneEpoch()).toBe(beforeDrag)
+      const drawsBeforePaint = laneDraws.count
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(textBelowAudio()).toBe(true)
+      expect(laneDraws.count).toBe(drawsBeforePaint)
+      act(() => { vi.advanceTimersByTime(TRACK_ORDER_SAVE_QUIET_MS - 1) })
+      expect(onReorderTrack).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(onReorderTrack).toHaveBeenCalledTimes(1)
+      expect(onReorderTrack).toHaveBeenLastCalledWith("source-subtitles", 2.5)
+      expect(laneDraws.count).toBeGreaterThan(drawsBeforePaint)
+
+      // Another drag holds the save off until it, too, is over.
+      drop()
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS + TRACK_ORDER_SAVE_QUIET_MS - 100) })
+      layoutTrackSlots()
+      const host = trackSlot("Source audio").getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(trackRowNamed("Source audio"), trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      act(() => { vi.advanceTimersByTime(TRACK_ORDER_SAVE_QUIET_MS) })
+      expect(onReorderTrack).toHaveBeenCalledTimes(1)
+      fireEvent.pointerUp(document, trackPointer(start.x, start.y, 0))
+      act(() => { vi.advanceTimersByTime(TRACK_ORDER_SAVE_QUIET_MS) })
+      expect(onReorderTrack).toHaveBeenCalledTimes(2)
+
+      // Doing anything else saves at once: a click off the rows, a shortcut
+      // (even before the row has landed), or switching to another file.
+      const moveOn = [
+        () => fireEvent.pointerDown(document.body),
+        () => fireEvent.keyDown(document.body, { key: "z", metaKey: true }),
+        () => rerender(
+          <TimelineEditor
+            fileId="f2" coreMediaUrl={null} editable cells={rowCells}
+            onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+          />,
+        ),
+      ]
+      for (const [i, moveOnNow] of moveOn.entries()) {
+        drop()
+        if (i !== 1) act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS) })
+        moveOnNow()
+        expect(onReorderTrack).toHaveBeenCalledTimes(3 + i)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the dragged row at its own height and draws no drop line", () => {
     render(
       <TimelineEditor
         fileId="f1" coreMediaUrl={null} editable cells={rowCells}
         onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
       />,
     )
-    const gutter = screen.getByTestId("tl-scroll").previousElementSibling as HTMLElement
-    const rows = Array.from(gutter.querySelectorAll("[data-tl-track-row]"))
-    expect(rows).toHaveLength(3)
-    stubRows(rows)
+    layoutTrackSlots()
+    const row = trackRowNamed("Source audio")
+    const slot = trackSlot("Source audio")
+    const host = slot.getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    expect(slot.className).not.toContain("opacity-0")
+    // The moving row carries a solid surface, so the name it crosses does not
+    // show through it. A row still sitting in its slot stays transparent.
+    expect(slot.className).toContain("bg-background")
+    expect(trackSlot("Source text").className).not.toContain("bg-background")
+    expect(slot.style.height).toBe("")
+    expect(row).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-track-drop-line")).toBeNull()
+    expect(screen.queryByTestId("tl-track-drag-preview")).toBeNull()
+    fireEvent.pointerUp(document, trackPointer(start.x, start.y, 0))
+  })
 
-    // Grab the top row and drag it down past the second.
-    fireEvent.pointerDown(rows[0], { button: 0, pointerId: 1, clientX: 8, clientY: 10 })
-    // Nothing yet — under the 3px threshold a drag has not been intended.
-    fireEvent.pointerMove(window, { pointerId: 1, clientX: 8, clientY: 12 })
-    expect(dropLineAt()).toEqual([])
+  it("eases a row back into place with the same slide it used on the way out", () => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}} onRenameTrack={() => {}}
+      />,
+    )
+    layoutTrackSlots()
+    const from = trackRowNamed("Source text")
+    const host = trackSlot("Source text").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(from, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    const audio = trackSlot("Source audio")
+    const dest = audio.getBoundingClientRect()
+    fireEvent.pointerMove(document, trackPointer(dest.left + dest.width / 2, dest.top + 8))
+    expect(audio.style.transition).toContain("180ms")
+    expect(audio.style.transform).toContain("translate3d")
+    expect(audio.style.transform).not.toContain("0px, 0px, 0")
+    const lane = document.querySelector<HTMLElement>('[data-tl-track-lane="source-audio"]')
+    expect(lane).not.toBeNull()
+    expect(lane?.style.transition).toContain("180ms")
+    expect(lane?.style.transform).toMatch(/translateY\(-?\d/)
+    expect(lane?.style.transform).not.toBe("translateY(0px)")
+    // The slide is painted onto the lanes. Easing back changes the transform
+    // and must not render the editor — that re-rendered every time column.
+    const epoch = screen.getByTestId("tl-editor").getAttribute("data-tl-lane-epoch")
 
-    // Into the second row's lower half.
-    fireEvent.pointerMove(window, { pointerId: 1, clientX: 8, clientY: 70 })
-    const first = dropLineAt()
-    expect(first).not.toEqual([])
+    fireEvent.pointerMove(document, trackPointer(start.x, start.y))
+    expect(audio.style.transition).toContain("180ms")
+    expect(audio.style.transform).toContain("translate3d(0px, 0px, 0)")
+    expect(lane?.style.transition).toContain("180ms")
+    expect(lane?.style.transform).toBe("translateY(0px)")
+    expect(screen.getByTestId("tl-editor").getAttribute("data-tl-lane-epoch")).toBe(epoch)
+    fireEvent.pointerUp(document, trackPointer(start.x, start.y, 0))
+  })
 
-    // …and on down into the third. THE LINE MUST FOLLOW. This is the assertion
-    // Sam's report is about: a line that only appears once is a line that told
-    // you nothing while you were deciding.
-    fireEvent.pointerMove(window, { pointerId: 1, clientX: 8, clientY: 110 })
-    const second = dropLineAt()
-    expect(second).not.toEqual([])
-    expect(second).not.toEqual(first)
+  it("eases a row home when it is let go far below its slot", async () => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}} onRenameTrack={() => {}}
+      />,
+    )
+    layoutTrackSlots()
+    const row = trackRowNamed("Source text")
+    const slot = trackSlot("Source text")
+    const host = slot.getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    const dropped = trackPointer(start.x, start.y + 640)
+    fireEvent.pointerMove(document, dropped)
+    const held = slot.style.transform
+    expect(held).toContain("translate3d")
+    expect(held).not.toContain("0px, 0px, 0")
+    const lane = document.querySelector<HTMLElement>('[data-tl-track-lane="source-subtitles"]')
+    expect(lane?.style.transform).toMatch(/translateY\(-?\d/)
+    expect(lane?.style.transform).not.toBe("translateY(0px)")
+    // Drawn over the lanes it crosses, a folder's band included.
+    expect(lane).toHaveAttribute("data-tl-lifted")
+    expect(document.querySelector('[data-tl-track-lane="source-audio"]')).not.toHaveAttribute("data-tl-lifted")
 
-    fireEvent.pointerUp(window, { pointerId: 1, clientX: 8, clientY: 110 })
-    // The gesture is over, so the line goes with it.
-    expect(dropLineAt()).toEqual([])
+    fireEvent.pointerUp(document, trackPointer(dropped.clientX, dropped.clientY, 0))
+    // Still at the release offset for this frame, so the return can ease.
+    expect(slot.style.transform).toBe(held)
+    expect(slot.style.transition).toContain("0ms")
+    expect(lane?.style.transform).not.toBe("")
+    expect(lane?.style.transform).not.toBe("translateY(0px)")
+
+    // A transition starts from the last RESOLVED style, and the drop's frame
+    // callback can run before the hold is ever painted. Layout must be read
+    // while the hold is on the row, or the glide has no start to ease from.
+    const readPoses: string[] = []
+    const measure = slot.getBoundingClientRect
+    slot.getBoundingClientRect = () => {
+      readPoses.push(slot.style.transform)
+      return measure()
+    }
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(readPoses).toContain(held)
+    expect(slot.style.transition).toMatch(/transform \d+ms cubic-bezier\(0\.2, 0, 0, 1\)/)
+    expect(slot.style.transform).toBe("translate3d(0px, 0px, 0)")
+    expect(lane?.style.transition).toBe(slot.style.transition)
+    expect(lane?.style.transform).toBe("translateY(0px)")
+    expect(lane).toHaveAttribute("data-tl-lifted")
+    await waitFor(() => expect(lane).not.toHaveAttribute("data-tl-lifted"))
+  })
+
+  it("settles a swap by the leftover offset, not the whole drag", async () => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}} onRenameTrack={() => {}}
+      />,
+    )
+    layoutTrackSlots()
+    const row = trackRowNamed("Source text")
+    const slot = trackSlot("Source text")
+    const host = slot.getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    const audio = trackSlot("Source audio")
+    const dest = audio.getBoundingClientRect()
+    const point = trackPointer(dest.left + dest.width / 2, dest.top + dest.height / 2)
+    fireEvent.pointerMove(document, point)
+    const held = translatedY(slot.style.transform)
+    const neighborHeld = audio.style.transform
+    expect(Math.abs(held)).toBeGreaterThan(20)
+    expect(neighborHeld).not.toContain("0px, 0px, 0")
+
+    fireEvent.pointerUp(document, trackPointer(point.clientX, point.clientY, 0))
+    expect(translatedY(slot.style.transform)).toBe(held)
+
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    })
+    const settled = translatedY(slot.style.transform)
+    // The row eases from where the pointer left it onto the slot, a few pixels.
+    expect(Math.abs(settled - held)).toBeLessThan(24)
+    expect(settled).not.toBe(0)
+    expect(audio.style.transform).toBe(neighborHeld)
+    const lane = document.querySelector<HTMLElement>('[data-tl-track-lane="source-subtitles"]')
+    expect(Math.abs(translatedY(lane?.style.transform ?? "") - settled)).toBeLessThan(1)
+  })
+
+  it("stops a row at the column's top edge, and lands it in the first slot when let go above it", () => {
+    function Harness() {
+      const [overrides, setOverrides] = useState<Record<string, { order: number }>>({})
+      return (
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({ trackOverrides: overrides })}
+          onRetimeSubtitle={() => {}}
+          onReorderTrack={(trackId, order) => setOverrides((prev) => ({ ...prev, [trackId]: { order } }))}
+          onRenameTrack={() => {}}
+        />
+      )
+    }
+    render(<Harness />)
+    for (const slot of document.querySelectorAll<HTMLElement>("[data-reorderable]")) {
+      slot.getBoundingClientRect = () => {
+        const siblings = [...(slot.parentElement?.querySelectorAll<HTMLElement>(":scope > [data-reorderable]") ?? [])]
+        return trackBox(Math.max(0, siblings.indexOf(slot)) * 40, 40)
+      }
+    }
+    const slots = () => [...document.querySelectorAll<HTMLElement>("[data-reorderable]")]
+    const last = slots().at(-1)
+    if (!last) throw new Error("no rows")
+    const host = last.getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    const above = -30
+    fireEvent.pointerDown(last.querySelector("[data-tl-track-row]") ?? last, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, trackPointer(start.x, above))
+    fireEvent.pointerMove(document, trackPointer(start.x, above))
+    expect(translatedY(last.style.transform)).toBe(-host.top)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.pointerUp(document, trackPointer(start.x, above, 0))
+      // It never slides back toward the bottom on the way in.
+      expect(host.top + translatedY(last.style.transform)).toBe(0)
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS) })
+      expect(slots()[0]).toBe(last)
+      expect(translatedY(last.style.transform)).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not replay a neighbour's finished slide when the new order paints", () => {
+    // A stateful harness: the reorder writes straight back into the tracks
+    // prop, so the new order paints the moment it is written — the geometry
+    // the release animation actually meets in the app.
+    function Harness() {
+      const [overrides, setOverrides] = useState<Record<string, { order: number }>>({})
+      return (
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({ trackOverrides: overrides })}
+          onRetimeSubtitle={() => {}}
+          onReorderTrack={(trackId, order) => setOverrides((prev) => ({ ...prev, [trackId]: { order } }))}
+          onRenameTrack={() => {}}
+        />
+      )
+    }
+    render(<Harness />)
+    // Live rects: a row's top follows its place in the DOM, so when the new
+    // order paints, measurement sees the new layout — as a browser does.
+    for (const slot of document.querySelectorAll<HTMLElement>("[data-reorderable]")) {
+      slot.getBoundingClientRect = () => {
+        const siblings = [...(slot.parentElement?.querySelectorAll<HTMLElement>(":scope > [data-reorderable]") ?? [])]
+        return trackBox(Math.max(0, siblings.indexOf(slot)) * 40, 40)
+      }
+    }
+    const row = trackRowNamed("Source text")
+    const host = trackSlot("Source text").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    const audio = trackSlot("Source audio")
+    const dest = audio.getBoundingClientRect()
+    fireEvent.pointerMove(document, trackPointer(dest.left + dest.width / 2, dest.top + dest.height / 2))
+    // The neighbour has already slid into the dragged row's slot.
+    expect(translatedY(audio.style.transform)).toBe(-40)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.pointerUp(document, trackPointer(dest.left + dest.width / 2, dest.top + dest.height / 2, 0))
+      // Parked where the drag left it while the dropped row settles…
+      expect(translatedY(audio.style.transform)).toBe(-40)
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS) })
+    } finally {
+      vi.useRealTimers()
+    }
+    // …then the new order paints and the neighbour is already home: no
+    // transform, and no second glide over ground it already covered. (With
+    // the release measured off a mid-slide rect, it snapped back a full
+    // row and slid the same 40px again.)
+    expect(trackSlot("Source audio")).toBe(audio)
+    expect(audio.style.transform).toBe("")
+  })
+
+  // AQU-2492 (review of the dev merge, Nov 14): a drop is held for seconds
+  // before it saves. Undo chosen with no ⌘ and no pointer (Enter on the
+  // timeline menu's Undo, Space on a focused Undo button) skipped it and took
+  // the step before. Any Undo or Redo saves what is held first.
+  it("an Undo with no key or pointer saves the held drop first, so the drop is the step it undoes", async () => {
+    const { undoLast } = await import("@/lib/history/history")
+    const onReorderTrack = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+      />,
+    )
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      layoutTrackSlots()
+      const host = trackSlot("Source text").getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(trackRowNamed("Source text"), trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      const dest = trackSlot("Source audio").getBoundingClientRect()
+      const point = trackPointer(dest.left + dest.width / 2, dest.top + 8)
+      fireEvent.pointerMove(document, point)
+      fireEvent.pointerUp(document, trackPointer(point.clientX, point.clientY, 0))
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS) })
+      expect(onReorderTrack).not.toHaveBeenCalled()
+      act(() => { void undoLast() })
+      expect(onReorderTrack).toHaveBeenCalledWith("source-subtitles", 2.5)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // AQU-2491 (review, Nov 9): a fingertip's tap often wanders 8–10 px, so on
+  // a phone or an iPad the 3px threshold read a tap on a track's row as a
+  // drag: the row lifted, and the tap's click was swallowed, so the track was
+  // never selected. A finger or a pen needs to travel further.
+  //
+  // The rows drag through dnd-kit now, whose own distance is 8px for every
+  // pointer; a finger or a pen still has to travel the app's touch slop.
+  it("a finger's tap on a row that wanders 10px is still a tap: it selects the track; a mouse's 10px is a drag", () => {
+    const onReorderTrack = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+      />,
+    )
+    const selected = (name: string) => trackRowNamed(name).hasAttribute("data-selected")
+    const press = (name: string, pointerType: "touch" | "mouse") => {
+      layoutTrackSlots()
+      const row = trackRowNamed(name)
+      const host = trackSlot(name).getBoundingClientRect()
+      const at = (dy: number, buttons = 1) => ({ ...trackPointer(host.left + 40, host.top + 12 + dy, buttons), pointerType })
+      fireEvent.pointerDown(row, at(0))
+      fireEvent.pointerMove(document, at(10))
+      fireEvent.pointerMove(document, at(10))
+      // How far the row lifted off its place with the pointer.
+      const lift = translatedY(trackSlot(name).style.transform)
+      fireEvent.pointerUp(document, at(10, 0))
+      fireEvent.click(row)
+      return lift
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      expect(press("Source audio", "touch")).toBe(0)
+      expect(selected("Source audio")).toBe(true)
+      // Past the hold a drop waits out before it saves: nothing was dropped.
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS + TRACK_ORDER_SAVE_QUIET_MS) })
+      expect(onReorderTrack).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(press("Source text", "mouse")).toBe(10)
+    expect(selected("Source text")).toBe(false)
   })
 })
 
@@ -3499,6 +5329,193 @@ describe("TimelineEditor — an added track finds its takes where they actually 
     // redirected to a cue and a slot over it would be an offer the app cannot
     // keep.
     expect(within(lane).queryByTestId("tl-target-empty-s1")).toBeNull()
+  })
+
+  // Group D (Nov 5, 2253 + 2227): a project lead can switch a file with an
+  // audio cue file to Follows recordings. Its takes live on the cue sheet's
+  // heard lines, so following the recordings it is THEIR lines that are laid
+  // end to end. Laid out from the subtitle lines, which hold no take, the
+  // Target audio row came up empty and Play all had nothing to play.
+  describe("an audio cue file following the recordings (group D)", () => {
+    const take = (id: string, ms: number) => ({
+      selectedAudioId: `audio-${id}-take.webm`,
+      attachments: { [`audio-${id}-take.webm`]: { type: "audio", url: "frontier-audio://t", durationMs: ms } },
+    })
+    const heard = [
+      cell({ id: "cue1", fileId: "f1-cues", original: "Line one.", startTime: 1, endTime: 4, ...take("cue1", 6_000) } as Partial<CellData>),
+      cell({ id: "cue2", fileId: "f1-cues", original: "Line two.", startTime: 5, endTime: 8, ...take("cue2", 2_000) } as Partial<CellData>),
+    ]
+    const raw = heard.map(({ attachments: _a, selectedAudioId: _s, ...c }) => c as CellData)
+    const renderAt = (timingMode: "audioFirst" | "dubbing") =>
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable
+          cells={subtitleCells}
+          audioCues={raw}
+          targetCells={heard}
+          timingMode={timingMode}
+          onRetimeSubtitle={() => {}}
+        />,
+      )
+
+    it("lays the heard lines' dubs end to end", () => {
+      renderAt("audioFirst")
+      const one = screen.getByTestId("tl-target-cue1")
+      const two = screen.getByTestId("tl-target-cue2")
+      expect(parseFloat(one.style.left)).toBeCloseTo(0, 0)
+      expect(parseFloat(one.style.width)).toBeCloseTo(6 * 38, 0)
+      expect(parseFloat(two.style.left)).toBeCloseTo(6 * 38, 0)
+    })
+
+    it("following the source, the same dubs stay on their heard lines' own times", () => {
+      renderAt("dubbing")
+      expect(parseFloat(screen.getByTestId("tl-target-cue1").style.left)).toBeCloseTo(1 * 38, 0)
+      expect(parseFloat(screen.getByTestId("tl-target-cue2").style.left)).toBeCloseTo(5 * 38, 0)
+    })
+
+    // AQU-2253 (browser pass, Nov 9): Play on such a file plays its heard
+    // lines (the workspace's `playbackCells`), and the playhead has to follow
+    // them. Scoped to the subtitle lines, the queue on a heard line read as
+    // another file's: the playhead stood where the timeline was clicked while
+    // the film and the bottom strip's time ran on.
+    it("the playhead follows the queue while it plays the heard lines", () => {
+      mockQueueState = { kind: "playing", cellIndex: 1, cellId: "cue2" }
+      mockProgress = { currentTime: 7, duration: 8, rate: 1, volume: 1, programmeClock: true }
+      try {
+        renderAt("audioFirst")
+        expect(parseFloat(screen.getByTestId("tl-playhead").style.left)).toBeCloseTo(7 * 38, 0)
+      } finally {
+        mockQueueState = { kind: "idle" }
+        mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
+      }
+    })
+
+    // AQU-2227 (review, Nov 9): the same file with recording lines of its own
+    // (an uploaded recording cut into lines beside a linked film, or an
+    // imported film whose heard lines already hold takes). Laid out from the
+    // recording's lines, no heard line had a place: every take vanished from
+    // the Target audio row and the file looked unrecorded.
+    it("keeps the heard lines' dubs on the timeline when the file has recording lines of its own", () => {
+      const clip = { "audio-f1-1690000000-shared.mp3": { type: "audio", url: "frontier-audio://src" } }
+      const recordingLines = [
+        cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10, attachments: clip } as Partial<CellData>),
+        cell({ id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20, attachments: clip } as Partial<CellData>),
+      ]
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl="https://cdn/episode.m3u8" editable
+          cells={recordingLines}
+          audioCues={raw}
+          targetCells={heard}
+          timingMode="audioFirst"
+          onRetimeSubtitle={() => {}}
+        />,
+      )
+      const one = screen.getByTestId("tl-target-cue1")
+      const two = screen.getByTestId("tl-target-cue2")
+      expect(parseFloat(one.style.left)).toBeCloseTo(0, 0)
+      expect(parseFloat(one.style.width)).toBeCloseTo(6 * 38, 0)
+      expect(parseFloat(two.style.left)).toBeCloseTo(6 * 38, 0)
+    })
+
+    // AQU-2253 (Nov 13): following the recordings only the heard lines play,
+    // so a subtitle row has no place in what plays and its own Play did
+    // nothing. It plays from the first heard line that performs it, or with
+    // none, from the heard line sounding at the row's start, or the next one.
+    describe("a subtitle row's own Play", () => {
+      const heard3 = [...heard, cell({ id: "cue3", fileId: "f1-cues", original: "Line three.", startTime: 9, endTime: 10, ...take("cue3", 1_000) } as Partial<CellData>)]
+      const raw3 = heard3.map(({ attachments: _a, selectedAudioId: _s, ...c }) => c as CellData)
+      const rows = [
+        cell({ id: "sA", original: "Performed", medium: "text", startTime: 50, endTime: 52 }),
+        cell({ id: "sB", original: "Unperformed", medium: "text", startTime: 8.5, endTime: 9.5 }),
+      ]
+      const links = buildCueLinkIndex([{
+        kind: "text-audio", fromFileId: "f1", fromCellId: "sA",
+        toFileId: "f1-cues", toCellId: "cue2", origin: "auto", confidence: 1,
+      }])
+      const playRow = (cellId: string, timingMode: "audioFirst" | "dubbing") => {
+        const onPlayFromTime = vi.fn()
+        const props = {
+          fileId: "f1", coreMediaUrl: null, editable: true, cells: rows,
+          audioCues: raw3, targetCells: heard3, cueLinks: links, timingMode,
+          onRetimeSubtitle: () => {}, onSeekToTime: vi.fn(), onPlayFromTime,
+        }
+        const { rerender } = render(<TimelineEditor {...props} activateRequest={null} />)
+        rerender(<TimelineEditor {...props} activateRequest={{ cellId, nonce: 1, play: true }} />)
+        return onPlayFromTime
+      }
+
+      it("plays from the heard line that performs it", () => {
+        // cue1's 6 s take, then cue2: cue2 starts at 6 s.
+        expect(playRow("sA", "audioFirst")).toHaveBeenCalledWith(6)
+      })
+
+      it("with no heard line performing it, plays from the first heard line at or after its start", () => {
+        // cue3 (film 9 s) is the first at or after 8.5 s; laid out it starts at 6 + 2 = 8 s.
+        expect(playRow("sB", "audioFirst")).toHaveBeenCalledWith(8)
+      })
+
+      it("following the source, plays from the row's own time", () => {
+        expect(playRow("sA", "dubbing")).toHaveBeenCalledWith(50)
+      })
+
+      // AQU-2253 (review, Nov 13): a clean click on the row's card in the
+      // Subtitles row seeks where a click on the row in the table does. It
+      // looked the subtitle up among the heard lines, found nothing and
+      // stayed put. sC sits on the film where cue2, which performs it, does,
+      // so its card is drawn following the recordings too.
+      const carded = [cell({ id: "sC", original: "Performed", medium: "text", startTime: 5.5, endTime: 7.5 })]
+      const cardLinks = buildCueLinkIndex([{
+        kind: "text-audio", fromFileId: "f1", fromCellId: "sC",
+        toFileId: "f1-cues", toCellId: "cue2", origin: "auto", confidence: 1,
+      }])
+      const clickCard = (cellId: string, timingMode: "audioFirst" | "dubbing") => {
+        const onSeekToTime = vi.fn()
+        render(
+          <TimelineEditor
+            fileId="f1" coreMediaUrl={null} editable cells={carded}
+            audioCues={raw3} targetCells={heard3} cueLinks={cardLinks} timingMode={timingMode}
+            onRetimeSubtitle={() => {}} onSeekToTime={onSeekToTime}
+          />,
+        )
+        fireEvent.click(screen.getByTestId(`tl-card-${cellId}`))
+        return onSeekToTime
+      }
+
+      it("a click on its card seeks to the heard line that performs it", () => {
+        // cue1's 6 s take, then cue2: cue2 starts at 6 s.
+        expect(clickCard("sC", "audioFirst")).toHaveBeenCalledWith(6)
+      })
+
+      it("following the source, a click on its card seeks to the row's own time", () => {
+        expect(clickCard("sC", "dubbing")).toHaveBeenCalledWith(5.5)
+      })
+
+      // AQU-2253 (review, Nov 13): a take on a heard line is found among the
+      // heard lines, so double-clicking it jumps to its line. It was looked
+      // for among the subtitle lines only, and did nothing.
+      const doubleClickTake = (cellId: string, timingMode: "audioFirst" | "dubbing") => {
+        const onSeekToTime = vi.fn()
+        render(
+          <TimelineEditor
+            fileId="f1" coreMediaUrl={null} editable cells={carded}
+            audioCues={raw3} targetCells={heard3} cueLinks={cardLinks} timingMode={timingMode}
+            onRetimeSubtitle={() => {}} onSeekToTime={onSeekToTime}
+          />,
+        )
+        fireEvent.doubleClick(screen.getByTestId(`tl-target-${cellId}`))
+        return onSeekToTime
+      }
+
+      it("double-clicking a heard line's take seeks to that heard line", () => {
+        // cue1's 6 s take, then cue2: cue2 starts at 6 s.
+        expect(doubleClickTake("cue2", "audioFirst")).toHaveBeenCalledWith(6)
+      })
+
+      it("following the source, double-clicking a heard line's take seeks to its film time", () => {
+        expect(doubleClickTake("cue2", "dubbing")).toHaveBeenCalledWith(5)
+      })
+    })
   })
 
   // ── AQU-646 stage 6C ───────────────────────────────────────────────────────
@@ -3604,7 +5621,7 @@ describe("TimelineEditor — an added track finds its takes where they actually 
   // not a source. And as far as source text and source audio go, in BTT
   // products where source audio is linked to source text the new tracks align
   // with the source audio regardless of which you select."
-  it("offers one honest alignment on a cue-linked file, named for the audio", () => {
+  it("offers one honest alignment on a cue-linked file, named for the cues", () => {
     render(
       <TimelineEditor
         fileId="f1" coreMediaUrl={null} editable
@@ -3616,7 +5633,7 @@ describe("TimelineEditor — an added track finds its takes where they actually 
         })}
         onRetimeSubtitle={() => {}}
         onReorderTrack={vi.fn()} onRenameTrack={vi.fn()} trackEditing={{
-          onAdd: vi.fn(), onSetColor: vi.fn(), onLeaveFolder: vi.fn(),
+          onAdd: vi.fn(), onLeaveFolder: vi.fn(),
           onMoveToScope: vi.fn(), onCreateFolderFrom: vi.fn(), onDelete: vi.fn(),
         }}
       />,
@@ -3625,8 +5642,9 @@ describe("TimelineEditor — an added track finds its takes where they actually 
     // the dialog takes both clicks.
     fireEvent.click(screen.getByTestId("tl-add-track"))
     fireEvent.click(screen.getByText("Audio track"))
-    // One option, stated rather than asked…
-    expect(screen.getByTestId("tl-add-track-align-fixed")).toHaveTextContent("Source audio")
+    // One option, stated rather than asked, under the row's own name (Sam,
+    // Oct 30: the cues row is "Source cues")…
+    expect(screen.getByTestId("tl-add-track-align-fixed")).toHaveTextContent("Source cues")
     expect(screen.queryByTestId("tl-add-track-align")).toBeNull()
     // …and the boring automatic name.
     expect(screen.getByTestId("tl-add-track-name")).toHaveValue("Track")
@@ -3642,7 +5660,7 @@ describe("TimelineEditor — an added track finds its takes where they actually 
         })}
         onRetimeSubtitle={() => {}}
         onReorderTrack={vi.fn()} onRenameTrack={vi.fn()} trackEditing={{
-          onAdd: vi.fn(), onSetColor: vi.fn(), onLeaveFolder: vi.fn(),
+          onAdd: vi.fn(), onLeaveFolder: vi.fn(),
           onMoveToScope: vi.fn(), onCreateFolderFrom: vi.fn(), onDelete: vi.fn(),
         }}
       />,
@@ -3677,7 +5695,9 @@ describe("TimelineEditor — a menu with nothing in it does not open", () => {
   // place." With several derived tracks selected there is genuinely nothing to
   // offer — Rename is single-track only and none of them can be coloured,
   // foldered from, or deleted with the setting off.
-  it("stays shut on a multi-selection of derived tracks with editing off", () => {
+  // AQU-1684: since anyone may hide tracks, such a selection is no longer
+  // empty — it offers to hide them all, and nothing it cannot do.
+  it("offers only Hide on a multi-selection of derived tracks with editing off", () => {
     render(
       <TimelineEditor
         fileId="f1" coreMediaUrl={null} editable cells={rowCells}
@@ -3688,9 +5708,8 @@ describe("TimelineEditor — a menu with nothing in it does not open", () => {
     fireEvent.click(rows[0])
     fireEvent.click(rows[1], { metaKey: true })
     fireEvent.contextMenu(rows[1])
-    expect(screen.queryByRole("menu")).toBeNull()
-    // …and the `⋯` goes with it, rather than advertising a menu that will not open.
-    expect(screen.queryByTestId("tl-track-menu-source-audio")).toBeNull()
+    expect(screen.getByText("Hide 2 tracks")).toBeTruthy()
+    expect(screen.queryByText("Rename")).toBeNull()
   })
 
   it("still opens on ONE of them, where Rename applies", () => {
@@ -3726,7 +5745,7 @@ describe("TimelineEditor — the gutter's trailing controls sit in one column", 
         onRetimeSubtitle={() => {}} onReorderTrack={() => {}} onRenameTrack={() => {}}
       />,
     )
-    const speaker = screen.getByTestId("tl-speaker-source")
+    const speaker = screen.getByTestId("tl-mute-source")
     const row = speaker.closest("[data-tl-track-row]")!
     // Exactly two: the name block, and the controls. Three is the bug.
     expect(row.children).toHaveLength(2)
@@ -3738,16 +5757,16 @@ describe("TimelineEditor — the gutter's trailing controls sit in one column", 
   })
 })
 
-// AQU-646 stage 3c — the row you are dragging re-indents as you aim.
-//
-// Sam, 2026-08-25: "the blue line is either all the way at the edge or indented
-// but the contents of the track that is being dragged are indented in both
-// cases… it should be realigning dynamically as well." The line already told
-// you which outcome a release would pick; the row under the pointer did not,
-// so for the whole gesture the thing being moved and the promise about where it
-// lands disagreed.
-describe("TimelineEditor — the lifted row follows the drop it is aiming at", () => {
-  beforeEach(() => { topOwner.value = 1 })
+// Dropping a track on a folder's member is the file list's cross-group drop:
+// it joins that folder. With track editing off, the same gesture writes nothing.
+describe("TimelineEditor — dropping a track on a folder member moves it into the folder", () => {
+  beforeEach(() => {
+    topOwner.value = 1
+    // Collapse is personal and sticky. A folder closed by an earlier test
+    // would hide the member this drop aims at.
+    localStorage.removeItem("aquilla:tlFoldersClosed:f1")
+    localStorage.removeItem("aquilla:tlTracksHidden:f1")
+  })
 
   const rowCells = [cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10 })]
   const folded = () =>
@@ -3758,57 +5777,828 @@ describe("TimelineEditor — the lifted row follows the drop it is aiming at", (
       },
     })
 
-  /** 40px rows from the origin; the gutter keeps happy-dom's 0-origin rect, so
-   *  a clientY is a content-y and a clientX is an indent-x. */
-  const stubRows = (rows: Element[]) =>
-    rows.forEach((row, i) => {
-      vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
-        top: i * 40, bottom: i * 40 + 40, left: 0, right: 240, width: 240, height: 40, x: 0, y: i * 40,
-        toJSON: () => ({}),
-      } as DOMRect)
-    })
+  it("moves into the folder when track editing is on, and only reorders when it is off", () => {
+    const onReorderTrack = vi.fn()
+    const onMoveToScope = vi.fn()
+    const { rerender } = render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={folded()}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />,
+    )
+    dragTrackOnto("Source text", "Target audio")
+    expect(onMoveToScope).toHaveBeenCalledWith("source-subtitles", "grp", -1)
+    expect(onReorderTrack).not.toHaveBeenCalled()
 
-  /** Is the dragged row's CONTENT drawn indented? The indent is on the content
-   *  block, not the row, so the drop line and the lift still span the gutter. */
-  const contentIndented = (row: Element) =>
-    (row.firstElementChild as HTMLElement).className.includes("pl-3.5")
+    rerender(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={folded()}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+      />,
+    )
+    dragTrackOnto("Source text", "Target audio")
+    expect(onMoveToScope).toHaveBeenCalledTimes(1)
+    expect(onReorderTrack).not.toHaveBeenCalled()
+  })
 
-  it("indents while aiming inside the folder and flattens while aiming outside", () => {
+  // An open heading takes the track in. A closed folder does not: a drop on
+  // it, or above it, is a reorder beside the heading.
+  it("moves into a folder from its heading, and out onto the heading or a root row", () => {
+    const onReorderTrack = vi.fn()
+    const onMoveToScope = vi.fn()
+    const view = render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={folded()}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />,
+    )
+    dragTrackOnto("Source text", "Dubs")
+    expect(onMoveToScope).toHaveBeenCalledWith("source-subtitles", "grp", -1)
+    expect(onReorderTrack).not.toHaveBeenCalled()
+
+    dragTrackOnto("Target audio", "Dubs")
+    expect(onMoveToScope).toHaveBeenCalledWith("target-audio", null, 3)
+
+    // Out onto a root row: where that row's gap was, not beside the folder.
+    dragTrackOnto("Target audio", "Source text")
+    expect(onMoveToScope).toHaveBeenLastCalledWith("target-audio", null, -1)
+    view.unmount()
+
+    // A drag swallows the next click, so the closed folder is a fresh render
+    // that reads the collapse from storage instead of from a toggle press.
+    localStorage.setItem("aquilla:tlFoldersClosed:f1", JSON.stringify(["grp"]))
     render(
       <TimelineEditor
         fileId="f1" coreMediaUrl={null} editable cells={rowCells}
         tracks={folded()}
-        onRetimeSubtitle={() => {}} onReorderTrack={() => {}} onRenameTrack={() => {}}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
         trackEditing={{
-          onAdd: () => "x", onSetColor: () => {}, onLeaveFolder: () => {},
-          onMoveToScope: () => {}, onCreateFolderFrom: () => "y", onDelete: () => {},
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
         }}
       />,
     )
-    const gutter = screen.getByTestId("tl-scroll").previousElementSibling as HTMLElement
-    const rows = Array.from(gutter.querySelectorAll("[data-tl-track-row]"))
-    stubRows(rows)
+    const scopeCalls = onMoveToScope.mock.calls.length
+    dragTrackOnto("Source text", "Dubs")
+    expect(onMoveToScope).toHaveBeenCalledTimes(scopeCalls)
+    expect(onReorderTrack).toHaveBeenCalledWith("source-subtitles", 5)
+  })
 
-    // Grab a loose row and drag it down over the folder's block.
-    const dragged = rows[0]
-    expect(contentIndented(dragged)).toBe(false)
-    fireEvent.pointerDown(dragged, { button: 0, pointerId: 1, clientX: 8, clientY: 10 })
+  it("steps a member out after it rests under the folder, and above the folder at once", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const names = () => [...document.querySelectorAll<HTMLElement>("[data-tl-track-row]")].map((el) => {
+      const text = el.textContent ?? ""
+      if (text.includes("Target audio")) return "Target audio"
+      if (text.includes("Source audio")) return "Source audio"
+      if (text.includes("Source text")) return "Source text"
+      if (text.includes("Dubs")) return "Dubs"
+      return text
+    })
+    const indented = () => trackRowNamed("Target audio").querySelector(":scope > div")?.className.includes("pl-6") === true
+    try {
+      const onMoveToScope = vi.fn()
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={folded()}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{
+            onAdd: () => "x", onLeaveFolder: () => {},
+            onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+          }}
+        />,
+      )
+      const pull = (pointerY: number) => {
+        layoutTrackSlots()
+        const row = trackRowNamed("Target audio")
+        const host = trackSlot("Target audio").getBoundingClientRect()
+        const start = { x: host.left + host.width / 2, y: host.top + 12 }
+        fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+        const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+        fireEvent.pointerMove(document, nudged)
+        fireEvent.pointerMove(document, nudged)
+        fireEvent.pointerMove(document, trackPointer(start.x, pointerY))
+      }
 
-    // Well to the RIGHT — past half the 240px gutter — means "drop inside".
-    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 150 })
-    const indentedWhileReachingIn = contentIndented(rows[0])
+      const bottom = trackSlot("Dubs").getBoundingClientRect().bottom
+      pull(bottom + 400)
+      act(() => { vi.advanceTimersByTime(1100) })
+      expect(indented()).toBe(true)
+      expect(onMoveToScope).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(100) })
+      expect(indented()).toBe(false)
+      expect(names()).toEqual(["Source text", "Source audio", "Dubs", "Target audio"])
+      fireEvent.pointerUp(document, trackPointer(20, bottom + 400, 0))
+      saveHeldDrops()
+      expect(onMoveToScope).toHaveBeenCalledWith("target-audio", null, 5)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
-    // …and back to the LEFT means "just reorder", at the same height.
-    fireEvent.pointerMove(window, { pointerId: 1, clientX: 4, clientY: 150 })
-    const indentedWhileOutside = contentIndented(rows[0])
+  it("moves a member above its folder as soon as the pointer is above it", () => {
+    const onMoveToScope = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={folded()}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />,
+    )
+    layoutTrackSlots()
+    const top = trackSlot("Dubs").getBoundingClientRect().top
+    const row = trackRowNamed("Target audio")
+    const host = trackSlot("Target audio").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, trackPointer(start.x, top - 30))
+    const names = [...document.querySelectorAll<HTMLElement>("[data-tl-track-row]")].map((el) => {
+      const text = el.textContent ?? ""
+      if (text.includes("Target audio")) return "Target audio"
+      if (text.includes("Dubs")) return "Dubs"
+      return ""
+    }).filter(Boolean)
+    expect(trackRowNamed("Target audio").querySelector(":scope > div")?.className.includes("pl-6")).toBe(false)
+    expect(names.slice(-2)).toEqual(["Dubs", "Target audio"])
+    expect(onMoveToScope).not.toHaveBeenCalled()
+    // The pointer is on the upper half of the row above the folder, so the
+    // gap opens above that row too — and that is where the release lands,
+    // not merely beside the folder it came out of.
+    expect(translatedY(trackSlot("Source audio").style.transform)).toBe(40)
+    expect(translatedY(trackSlot("Source text").style.transform)).toBe(0)
+    fireEvent.pointerUp(document, trackPointer(start.x, top - 30, 0))
+    saveHeldDrops()
+    expect(onMoveToScope).toHaveBeenCalledWith("target-audio", null, 1)
+  })
 
-    fireEvent.pointerUp(window, { pointerId: 1, clientX: 4, clientY: 150 })
+  it("slides the folder down while a member is held above it, and opens a gap inside the folder for a track held over its members", () => {
+    const onMoveToScope = vi.fn()
+    const editor = () => (
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={folded()}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />
+    )
+    const view = render(editor())
+    const hold = (from: string, point: { x: number; y: number }) => {
+      layoutTrackSlots()
+      const row = trackRowNamed(from)
+      const host = trackSlot(from).getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, trackPointer(point.x, point.y))
+    }
 
-    // THE ASSERTION IS THE DIFFERENCE, not either value on its own: the same Y
-    // with a different X has to change how the travelling row is drawn, which
-    // is exactly what was missing.
-    expect(indentedWhileReachingIn).toBe(true)
-    expect(indentedWhileOutside).toBe(false)
+    // Held above the folder, the folder block itself makes room: it slides
+    // down by the dragged member's height instead of the member sliding
+    // underneath its band.
+    const folderTop = trackSlot("Dubs").getBoundingClientRect().top
+    hold("Target audio", { x: 120, y: folderTop - 30 })
+    expect(translatedY(trackSlot("Dubs").style.transform)).toBe(40)
+    expect(translatedY(trackSlot("Source text").style.transform)).toBe(40)
+    fireEvent.pointerUp(document, trackPointer(120, folderTop - 30, 0))
+    saveHeldDrops()
+    // The gap is at the top of the column, so that is where it lands.
+    expect(onMoveToScope).toHaveBeenCalledWith("target-audio", null, -1)
+    view.unmount()
+
+    // A fresh render for the second hold: the first drop's release hold is
+    // still parked on the member row, as it would be until the new scope
+    // paints, and its transform is not the gap's to read.
+    render(editor())
+    // Held over the folder's member, the member makes room: the heading
+    // slides up into the dragged track's vacated slot while the member
+    // stays, opening the gap between them.
+    layoutTrackSlots()
+    const member = trackSlot("Target audio").getBoundingClientRect()
+    // Only the gutter rows move for it: the editor does not render, so no
+    // lane beside them is redrawn.
+    const laneEpoch = () => screen.getByTestId("tl-editor").getAttribute("data-tl-lane-epoch")
+    const epochBefore = laneEpoch()
+    const drawsBefore = laneDraws.count
+    hold("Source text", { x: member.left + member.width / 2, y: member.top + 8 })
+    expect(translatedY(trackSlot("Dubs").style.transform)).toBe(-40)
+    expect(translatedY(trackSlot("Target audio").style.transform)).toBe(40)
+    expect(laneEpoch()).toBe(epochBefore)
+    expect(laneDraws.count).toBe(drawsBefore)
+    // Sliding into the member's lower half re-aims the same drag past it —
+    // the member settles back and the gap moves below it, with no new row
+    // ever hovered — and the release lands where the gap was.
+    fireEvent.pointerMove(document, trackPointer(member.left + member.width / 2, member.top + 32))
+    expect(translatedY(trackSlot("Dubs").style.transform)).toBe(-40)
+    expect(translatedY(trackSlot("Target audio").style.transform)).toBe(0)
+    fireEvent.pointerUp(document, trackPointer(member.left + member.width / 2, member.top + 32, 0))
+    saveHeldDrops()
+    expect(onMoveToScope).toHaveBeenCalledWith("source-subtitles", "grp", 1)
+  })
+
+  it("keeps a member on the pointer while its folder makes room, and lands it without the folder sliding again", () => {
+    // Stateful: the scope move paints in the same commit as the drop, as the
+    // workspace's optimistic overlay does.
+    function Harness() {
+      const [moved, setMoved] = useState<Record<string, { groupId: string | null; order: number }>>({})
+      return (
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({
+            trackOverrides: {
+              grp: { kind: "folder", name: "Dubs", order: 4 },
+              "target-audio": { groupId: "grp", order: 0 },
+              ...moved,
+            },
+          })}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{
+            onAdd: () => "x", onLeaveFolder: () => {},
+            onMoveToScope: (trackId, groupId, order) => setMoved((prev) => ({ ...prev, [trackId]: { groupId, order } })),
+            onCreateFolderFrom: () => "y", onDelete: () => {},
+          }}
+        />
+      )
+    }
+    render(<Harness />)
+    layoutTrackSlots()
+    const folder = trackSlot("Dubs")
+    const above = folder.getBoundingClientRect().top - 30
+    const host = trackSlot("Target audio").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(trackRowNamed("Target audio"), trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, trackPointer(start.x, above))
+    expect(translatedY(folder.style.transform)).toBe(40)
+    // The folder eases down, so the member's counter to it eases on the same
+    // curve — on `translate`, apart from the pointer's untransitioned share.
+    // Instant, it threw the row a slide's height off the pointer.
+    const member = trackSlot("Target audio")
+    expect(member.style.translate).toBe("0px -40px")
+    expect(member.style.transition).toBe("translate 180ms cubic-bezier(0.2, 0, 0, 1)")
+    expect(translatedY(member.style.transform)).toBe(above - start.y)
+
+    fireEvent.pointerUp(document, trackPointer(start.x, above, 0))
+    // The new scope puts the folder where its gap was already drawing it, so
+    // the gap goes at once. Easing it closed over the moved layout threw the
+    // folder back a row and slid it down again.
+    expect(trackSlot("Dubs")).toBe(folder)
+    expect(folder.style.transform).toBe("")
+  })
+
+  it("glides a member back when the gap closes, and drops below the folder from the empty space under it", () => {
+    const onReorderTrack = vi.fn()
+    const onMoveToScope = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={folded()}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />,
+    )
+    layoutTrackSlots()
+    const member = trackSlot("Target audio").getBoundingClientRect()
+    const row = trackRowNamed("Source text")
+    const host = trackSlot("Source text").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    // Over the member: it slides away to open the gap…
+    fireEvent.pointerMove(document, trackPointer(member.left + member.width / 2, member.top + 8))
+    expect(translatedY(trackSlot("Target audio").style.transform)).toBe(40)
+    // …and past it, into the empty space under the folder, the gap closes
+    // around a top-level landing instead: the member glides home on the
+    // slide curve rather than snapping, and the drop stays out.
+    const below = member.bottom + 30
+    fireEvent.pointerMove(document, trackPointer(member.left + member.width / 2, below))
+    expect(translatedY(trackSlot("Target audio").style.transform)).toBe(0)
+    expect(trackSlot("Target audio").style.transition).toContain("transform 180ms")
+    releaseTrackDrag(member.left + member.width / 2, below)
+    expect(onMoveToScope).not.toHaveBeenCalled()
+    expect(onReorderTrack).toHaveBeenCalledWith("source-subtitles", 5)
+  })
+
+  it("keeps the top folder's room open while the pointer rides above the whole column", () => {
+    const onMoveToScope = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={deriveTracksForFile({
+          trackOverrides: {
+            grp: { kind: "folder", name: "Dubs", order: -1 },
+            "target-audio": { groupId: "grp", order: 0 },
+          },
+        })}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />,
+    )
+    layoutTrackSlots()
+    const folderTop = trackSlot("Dubs").getBoundingClientRect().top
+    const row = trackRowNamed("Target audio")
+    const host = trackSlot("Target audio").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    // Just above the folder: it slides down to make the member's room.
+    fireEvent.pointerMove(document, trackPointer(start.x, folderTop - 10))
+    expect(translatedY(trackSlot("Dubs").style.transform)).toBe(40)
+    // Far above the whole column, past every row's rect, the room stays —
+    // and the release there still lands the member above the folder.
+    fireEvent.pointerMove(document, trackPointer(start.x, folderTop - 200))
+    expect(translatedY(trackSlot("Dubs").style.transform)).toBe(40)
+    // The member stops at the column's top, as a top-level track does. Out of
+    // its own list it follows the pointer, and that travel ran off the top.
+    expect(host.top + translatedY(trackSlot("Target audio").style.transform)).toBe(folderTop)
+    fireEvent.pointerUp(document, trackPointer(start.x, folderTop - 200, 0))
+    saveHeldDrops()
+    expect(onMoveToScope).toHaveBeenCalledWith("target-audio", null, -2)
+  })
+
+  it("draws a track in the air over every folder heading it crosses", () => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={deriveTracksForFile({ trackOverrides: {
+          grp: { kind: "folder", name: "Dubs", order: 1 },
+          "target-audio": { groupId: "grp", order: 0 },
+        } })}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+        trackEditing={{ onAdd: () => "x", onLeaveFolder: () => {}, onMoveToScope: () => {}, onCreateFolderFrom: () => "y", onDelete: () => {} }}
+      />,
+    )
+    layoutTrackSlots()
+    const z = (el: HTMLElement) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1] ?? 0)
+    // The heading's band is lifted to cover the gutter rule. A row in the air
+    // under it vanished beneath any folder that was not sliding at the time.
+    const heading = z(trackRowNamed("Dubs"))
+    const lift = (name: string) => {
+      const host = trackSlot(name).getBoundingClientRect()
+      const x = host.left + host.width / 2
+      fireEvent.pointerDown(trackRowNamed(name), trackPointer(x, host.top + 12))
+      const nudged = trackPointer(x, host.top + 12 + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+    }
+    lift("Source text")
+    expect(z(trackSlot("Source text"))).toBeGreaterThan(heading)
+    fireEvent.keyDown(document, { key: "Escape", code: "Escape" })
+    // A member ranks only inside its folder's block once the block slides, so
+    // the block itself has to clear the headings that come after it.
+    lift("Target audio")
+    expect(z(trackSlot("Dubs"))).toBeGreaterThan(heading)
+    fireEvent.keyDown(document, { key: "Escape", code: "Escape" })
+  })
+
+  it("keeps the folder below a second member dragged above the column, and eases the first one home under it", () => {
+    const rects = measureTracksPainted()
+    try {
+      const onMoveToScope = vi.fn()
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({ trackOverrides: {
+            grp: { kind: "folder", name: "Dubs", order: -1 },
+            "target-audio": { groupId: "grp", order: 0 },
+            "trk-es": { kind: "audio", name: "Spanish", groupId: "grp", order: 1, sourceTrackId: "source-subtitles" },
+          } })}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{ onAdd: () => "x", onLeaveFolder: () => {}, onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {} }}
+        />,
+      )
+      const folderTop = trackSlot("Dubs").getBoundingClientRect().top
+      const first = trackSlot("Target audio").getBoundingClientRect()
+      const host = trackSlot("Spanish").getBoundingClientRect()
+      const x = host.left + host.width / 2
+      const move = (y: number) => { fireEvent.pointerMove(document, trackPointer(x, y)); rects.settle() }
+      fireEvent.pointerDown(trackRowNamed("Spanish"), trackPointer(x, host.top + 12))
+      move(host.top + 30)
+      move(host.top + 30)
+      for (let y = host.top + 30; y >= first.top + 8; y -= 10) move(y)
+      expect(translatedY(trackSlot("Target audio").style.transform)).toBe(40)
+      for (let y = first.top; y >= folderTop - 200; y -= 10) move(y)
+      // Capped at the column's top, the row's centre sits over the folder's
+      // first member, and the nearest centre took the drop back into the
+      // folder: the folder closed its room over the dragged row.
+      expect(translatedY(trackSlot("Dubs").style.transform)).toBe(40)
+      // Out of the folder's list, the member's slide goes as the folder's
+      // starts. Snapped, it jumped a row up and rode back down with the folder.
+      const member = trackSlot("Target audio")
+      expect(translatedY(member.style.transform)).toBe(0)
+      expect(member.style.transition).toContain("transform 180ms")
+      fireEvent.pointerUp(document, trackPointer(x, folderTop - 200, 0))
+      saveHeldDrops()
+      expect(onMoveToScope).toHaveBeenCalledWith("trk-es", null, -2)
+    } finally {
+      rects.restore()
+    }
+  })
+
+  it("glides a member into its new home when the scope paints, instead of teleporting it there", () => {
+    const onMoveToScope = vi.fn()
+    const editor = (tracks: ReturnType<typeof deriveTracksForFile>) => (
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={tracks}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />
+    )
+    const view = render(editor(folded()))
+    layoutTrackSlots()
+    const laneDrawsBeforeDrop = laneDraws.count
+    const top = trackSlot("Dubs").getBoundingClientRect().top
+    const row = trackRowNamed("Target audio")
+    const host = trackSlot("Target audio").getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, trackPointer(start.x, top - 30))
+    fireEvent.pointerUp(document, trackPointer(start.x, top - 30, 0))
+
+    // The new scope paints with the release, held unsaved: the member is a
+    // root row now, which is a new node in a new list. It must start where
+    // the pointer left it — offset from its new home, on the slide curve —
+    // not appear there instantly. The lanes it already drew move with it.
+    expect(onMoveToScope).not.toHaveBeenCalled()
+    const landed = trackSlot("Target audio")
+    expect(landed.parentElement?.closest("[data-reorderable]")).toBeNull()
+    expect(translatedY(landed.style.transform)).not.toBe(0)
+    expect(landed.style.transition).toContain("transform")
+    expect(laneDraws.count).toBe(laneDrawsBeforeDrop)
+
+    // The save, and the parent's read of it, do not move it again.
+    saveHeldDrops()
+    expect(onMoveToScope).toHaveBeenCalledWith("target-audio", null, 1)
+    view.rerender(editor(deriveTracksForFile({
+      trackOverrides: {
+        grp: { kind: "folder", name: "Dubs", order: 4 },
+        "target-audio": { order: 1 },
+      },
+    })))
+    expect(trackSlot("Target audio").parentElement?.closest("[data-reorderable]")).toBeNull()
+  })
+
+  it("indents a track that rests on an empty folder, and opens it when let go", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    localStorage.setItem("aquilla:tlFoldersClosed:f1", JSON.stringify(["grp"]))
+    const indented = () => trackRowNamed("Source text").querySelector(":scope > div")?.className.includes("pl-6") === true
+    try {
+      const onMoveToScope = vi.fn()
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({ trackOverrides: { grp: { kind: "folder", name: "Dubs", order: 4 } } })}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{
+            onAdd: () => "x", onLeaveFolder: () => {},
+            onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+          }}
+        />,
+      )
+      layoutTrackSlots()
+      const folder = trackSlot("Dubs").getBoundingClientRect()
+      const row = trackRowNamed("Source text")
+      const host = trackSlot("Source text").getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, trackPointer(start.x, folder.top + folder.height / 2))
+      act(() => { vi.advanceTimersByTime(900) })
+      expect(indented()).toBe(false)
+      expect(onMoveToScope).not.toHaveBeenCalled()
+      expect(screen.getByTestId("tl-folder-toggle-grp")).toHaveAttribute("aria-expanded", "false")
+      act(() => { vi.advanceTimersByTime(100) })
+      expect(indented()).toBe(true)
+      expect(onMoveToScope).not.toHaveBeenCalled()
+      fireEvent.pointerUp(document, trackPointer(start.x, folder.top + folder.height / 2, 0))
+      saveHeldDrops()
+      expect(onMoveToScope).toHaveBeenCalledWith("source-subtitles", "grp", 0)
+      expect(screen.getByTestId("tl-folder-toggle-grp")).toHaveAttribute("aria-expanded", "true")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  /** Rects worked out from the tree as it stands whenever one is read, for
+   *  drags that mount rows or move them between lists mid-drag. */
+  const measureTracksLive = () => measureTracks(() => 0)
+
+  /** Live rects with the translates a browser paints: the row's own, and a
+   *  member's folder block's. A transform changed under a transform
+   *  transition still reads where it was until `settle()` lets time pass. */
+  const measureTracksPainted = () => {
+    const seen = new WeakMap<HTMLElement, { inline: string; painted: number }>()
+    const shift = (node: HTMLElement) => {
+      const inline = node.style.transform
+      const last = seen.get(node)
+      if (last?.inline === inline) return last.painted
+      const easing = /\btransform \d*[1-9]\d*ms/.test(node.style.transition)
+      const painted = last && easing ? last.painted : translatedY(inline)
+      seen.set(node, { inline, painted })
+      return painted
+    }
+    const spy = measureTracks(shift)
+    return {
+      restore: () => spy.mockRestore(),
+      settle: () => {
+        for (const node of document.querySelectorAll<HTMLElement>("[data-reorderable]")) {
+          seen.set(node, { inline: node.style.transform, painted: translatedY(node.style.transform) })
+        }
+      },
+    }
+  }
+
+  const measureTracks = (shift: (node: HTMLElement) => number) => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (!this.matches("[data-reorderable]")) return measure.call(this)
+      let top = 0
+      for (const slot of document.querySelectorAll<HTMLElement>("[data-reorderable]")) {
+        if (slot.parentElement?.closest("[data-reorderable]")) continue
+        const members = [...slot.querySelectorAll<HTMLElement>("[data-reorderable]")]
+        const memberIndex = members.indexOf(this)
+        if (memberIndex >= 0) return trackBox(top + 40 + memberIndex * 40 + shift(slot) + shift(this), 40)
+        const height = 40 + members.length * 40
+        if (slot === this) return trackBox(top + shift(this), height)
+        top += height
+      }
+      return trackBox(0, 0)
+    })
+  }
+
+  it("lands a track dropped into a folder that slid to make room from where it was let go", async () => {
+    const rects = measureTracksPainted()
+    try {
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={folded()}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{
+            onAdd: () => "x", onLeaveFolder: () => {},
+            onMoveToScope: () => {}, onCreateFolderFrom: () => "y", onDelete: () => {},
+          }}
+        />,
+      )
+      const member = trackSlot("Target audio").getBoundingClientRect()
+      const host = trackSlot("Source text").getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(trackRowNamed("Source text"), trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      // Past the folder's last member: the folder slides up into the dragged
+      // track's vacated row to open the gap under its member.
+      const at = { x: member.left + member.width / 2, y: member.top + 32 }
+      fireEvent.pointerMove(document, trackPointer(at.x, at.y))
+      expect(translatedY(trackSlot("Dubs").style.transform)).toBe(-40)
+      rects.settle()
+      const heldTop = trackSlot("Source text").getBoundingClientRect().top
+      fireEvent.pointerUp(document, trackPointer(at.x, at.y, 0))
+
+      // The new row starts where the held one was. The folder's slide eases
+      // closed as the row mounts, so a measure that kept it saw the folder
+      // still a row up, and started the row a whole row below the pointer.
+      const landed = trackSlot("Source text")
+      expect(landed.parentElement?.closest("[data-reorderable]")).toBe(trackSlot("Dubs"))
+      expect(trackSlot("Dubs").style.transform).toBe("")
+      expect(landed.getBoundingClientRect().top).toBe(heldTop)
+      expect(translatedY(landed.style.transform)).not.toBe(0)
+
+      // Closing and opening the folder mounts the member again. That is not
+      // a drop, so it must not fly in from where the old drop let go.
+      saveHeldDrops()
+      // The sensor swallows clicks for 50 ms after a drop.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+      fireEvent.click(screen.getByTestId("tl-folder-toggle-grp"))
+      expect(screen.getByTestId("tl-folder-toggle-grp")).toHaveAttribute("aria-expanded", "false")
+      fireEvent.click(screen.getByTestId("tl-folder-toggle-grp"))
+      expect(trackSlot("Source text")).not.toBe(landed)
+      expect(trackSlot("Source text").style.transform).toBe("")
+    } finally {
+      rects.restore()
+    }
+  })
+
+  // Dragged out of its folder and back in without letting go, the member
+  // below it came back into the list mid-slide and measured its rest by
+  // stripping its transform. In a browser that restarts the slide from 0: the
+  // row dropped a whole row and climbed back.
+  it("keeps a member's slide when the dragged track comes back into the folder", () => {
+    const rects = measureTracksPainted()
+    try {
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({ trackOverrides: {
+            grp: { kind: "folder", name: "Dubs", order: 1 },
+            "target-audio": { groupId: "grp", order: 0 },
+            "trk-es": { kind: "audio", name: "Spanish", groupId: "grp", order: 1, sourceTrackId: "source-subtitles" },
+          } })}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{ onAdd: () => "x", onLeaveFolder: () => {}, onMoveToScope: () => {}, onCreateFolderFrom: () => "y", onDelete: () => {} }}
+        />,
+      )
+      const folder = trackSlot("Dubs").getBoundingClientRect()
+      const host = trackSlot("Target audio").getBoundingClientRect()
+      const x = host.left + host.width / 2
+      const move = (y: number) => { fireEvent.pointerMove(document, trackPointer(x, y)); rects.settle() }
+      fireEvent.pointerDown(trackRowNamed("Target audio"), trackPointer(x, host.top + 12))
+      move(host.top + 30)
+      move(host.top + 30)
+      for (let y = host.top + 30; y <= folder.bottom + 30; y += 10) move(y)
+      expect(translatedY(trackSlot("Spanish").style.transform)).toBe(-40)
+
+      const spanish = trackSlot("Spanish")
+      const writes = new MutationObserver(() => {})
+      writes.observe(spanish, { attributes: true, attributeFilter: ["style"], attributeOldValue: true })
+      for (let y = folder.bottom + 30; y >= host.top + 30; y -= 10) move(y)
+      const stripped = writes.takeRecords().map((r) => r.oldValue ?? "").filter((style) => /transition: none/.test(style))
+      writes.disconnect()
+      expect(stripped).toEqual([])
+      fireEvent.keyDown(document, { key: "Escape", code: "Escape" })
+    } finally {
+      rects.restore()
+    }
+  })
+
+  it("opens a closed folder a track rests on, and lets it go in among the members", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    localStorage.setItem("aquilla:tlFoldersClosed:f1", JSON.stringify(["grp"]))
+    const rects = measureTracksLive()
+    try {
+      const onMoveToScope = vi.fn()
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={folded()}
+          onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+          trackEditing={{
+            onAdd: () => "x", onLeaveFolder: () => {},
+            onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+          }}
+        />,
+      )
+      const toggle = () => screen.getByTestId("tl-folder-toggle-grp")
+      const folder = trackSlot("Dubs").getBoundingClientRect()
+      const host = trackSlot("Source text").getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(trackRowNamed("Source text"), trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, trackPointer(start.x, folder.top + folder.height / 2))
+      act(() => { vi.advanceTimersByTime(FOLDER_ENTER_DWELL_MS - 1) })
+      expect(toggle()).toHaveAttribute("aria-expanded", "false")
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(toggle()).toHaveAttribute("aria-expanded", "true")
+
+      const member = trackSlot("Target audio").getBoundingClientRect()
+      const below = trackPointer(member.left + member.width / 2, member.top + 32)
+      fireEvent.pointerMove(document, below)
+      fireEvent.pointerMove(document, below)
+      fireEvent.pointerUp(document, trackPointer(below.clientX, below.clientY, 0))
+      saveHeldDrops()
+      expect(onMoveToScope).toHaveBeenCalledWith("source-subtitles", "grp", 1)
+    } finally {
+      rects.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("moves a member straight into the open folder below its own", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const rects = measureTracksLive()
+    try {
+      const onMoveToScope = vi.fn()
+      const onReorderTrack = vi.fn()
+      render(
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+          tracks={deriveTracksForFile({
+            trackOverrides: {
+              grp: { kind: "folder", name: "Dubs", order: 4 },
+              "target-audio": { groupId: "grp", order: 0 },
+              grp2: { kind: "folder", name: "Takes", order: 5 },
+              "trk-extra": { kind: "audio", name: "Extra", groupId: "grp2", order: 0, sourceTrackId: "source-subtitles" },
+            },
+          })}
+          onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+          trackEditing={{
+            onAdd: () => "x", onLeaveFolder: () => {},
+            onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+          }}
+        />,
+      )
+      const host = trackSlot("Target audio").getBoundingClientRect()
+      const start = { x: host.left + host.width / 2, y: host.top + 12 }
+      fireEvent.pointerDown(trackRowNamed("Target audio"), trackPointer(start.x, start.y))
+      const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+      fireEvent.pointerMove(document, nudged)
+      fireEvent.pointerMove(document, nudged)
+      const member = trackSlot("Extra").getBoundingClientRect()
+      const below = trackPointer(member.left + member.width / 2, member.top + 32)
+      fireEvent.pointerMove(document, below)
+      fireEvent.pointerMove(document, below)
+      act(() => { vi.advanceTimersByTime(FOLDER_EXIT_DWELL_MS + 100) })
+      fireEvent.pointerUp(document, trackPointer(below.clientX, below.clientY, 0))
+      // In the other folder at once, and saved, like a reorder, once the
+      // tracks are left alone: the save re-renders the whole workspace.
+      const takes = trackSlot("Takes")
+      expect(takes.contains(trackSlot("Target audio"))).toBe(true)
+      act(() => { vi.advanceTimersByTime(TRACK_ORDER_SAVE_QUIET_MS - 1) })
+      expect(onMoveToScope).not.toHaveBeenCalled()
+
+      // Rearranged inside its new folder before that save: still one move,
+      // carrying the newer order. A reorder alone would leave it out of the
+      // folder on the server.
+      const moved = trackSlot("Target audio").getBoundingClientRect()
+      const from = { x: moved.left + moved.width / 2, y: moved.top + 12 }
+      fireEvent.pointerDown(trackRowNamed("Target audio"), trackPointer(from.x, from.y))
+      const lifted = trackPointer(from.x, from.y - TRACK_DRAG_ACTIVATION_DISTANCE - 8)
+      fireEvent.pointerMove(document, lifted)
+      fireEvent.pointerMove(document, lifted)
+      const extra = trackSlot("Extra").getBoundingClientRect()
+      const above = trackPointer(extra.left + extra.width / 2, extra.top + 8)
+      fireEvent.pointerMove(document, above)
+      fireEvent.pointerUp(document, trackPointer(above.clientX, above.clientY, 0))
+      act(() => { vi.advanceTimersByTime(TRACK_RELEASE_SETTLE_MS + TRACK_ORDER_SAVE_QUIET_MS) })
+      expect(onReorderTrack).not.toHaveBeenCalled()
+      expect(onMoveToScope).toHaveBeenCalledTimes(1)
+      expect(onMoveToScope).toHaveBeenCalledWith("target-audio", "grp2", -1)
+    } finally {
+      rects.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("reorders above a closed folder instead of putting the track inside", () => {
+    localStorage.setItem("aquilla:tlFoldersClosed:f1", JSON.stringify(["grp"]))
+    const onReorderTrack = vi.fn()
+    const onMoveToScope = vi.fn()
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={rowCells}
+        tracks={deriveTracksForFile({
+          trackOverrides: {
+            grp: { kind: "folder", name: "Dubs", order: 4 },
+            "target-audio": { groupId: "grp", order: 0 },
+            "trk-extra": { kind: "audio", name: "Extra", order: 6, sourceTrackId: "source-subtitles" },
+          },
+        })}
+        onRetimeSubtitle={() => {}} onReorderTrack={onReorderTrack}
+        trackEditing={{
+          onAdd: () => "x", onLeaveFolder: () => {},
+          onMoveToScope, onCreateFolderFrom: () => "y", onDelete: () => {},
+        }}
+      />,
+    )
+    dragTrackOnto("Extra", "Dubs")
+    expect(onMoveToScope).not.toHaveBeenCalled()
+    expect(onReorderTrack).toHaveBeenCalledWith("trk-extra", 3)
   })
 })
 
@@ -4193,7 +6983,7 @@ describe("TimelineEditor — dragging the playhead (stage 5)", () => {
   // leaves the other covering it. Removing both fails this.
   it("keeps the head on the hand when a transport publishes an older position", () => {
     mockQueueState = { kind: "playing", cellIndex: 0, cellId: "m1" }
-    mockProgress = { currentTime: 2, duration: 20, rate: 1, volume: 1 }
+    mockProgress = { currentTime: 2, duration: 20, rate: 1, volume: 1, programmeClock: false }
     const clipped = [
       cell({
         id: "m1", original: "One", medium: "media", startTime: 0, endTime: 20,
@@ -4217,7 +7007,7 @@ describe("TimelineEditor — dragging the playhead (stage 5)", () => {
     expect(head()).toBeCloseTo(38 * 12, 0)
 
     // The transport now reports where it got to. Mid-scrub, that is stale news.
-    mockProgress = { currentTime: 4, duration: 20, rate: 1, volume: 1 }
+    mockProgress = { currentTime: 4, duration: 20, rate: 1, volume: 1, programmeClock: false }
     rerender(
       <TimelineEditor
         fileId="f1" coreMediaUrl={null} editable cells={clipped}
@@ -4228,7 +7018,7 @@ describe("TimelineEditor — dragging the playhead (stage 5)", () => {
     expect(head()).toBeCloseTo(38 * 12, 0)
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 38 * 12 })
     mockQueueState = { kind: "idle" }
-    mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1 }
+    mockProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
   })
 
   // A drag's trailing `click` must not seek a second time and fight the
@@ -4259,5 +7049,1536 @@ describe("TimelineEditor — dragging the playhead (stage 5)", () => {
     expect(onSeekToTime.mock.calls.length).toBeGreaterThan(0)
     expect(onSeekToTime.mock.calls.length).toBeLessThan(10)
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 240 })
+  })
+})
+
+// ── AQU-1632: the gutter is a scrollport the browser can move on its own ────
+//
+// The header column clips with `overflow-hidden`, which still makes it a
+// scrollport — so tabbing onto a track's ⋯ button below the fold made the
+// browser scroll the HEADERS and nothing else, and the names stopped lining up
+// with their lanes for the rest of the session. The fix refuses to hold an
+// offset of its own: whatever the browser does here is handed to the track
+// column, which is the one thing that owns the vertical position.
+//
+// happy-dom supplies no layout, so it never scrolls anything to reveal a
+// focused element. The test therefore does what the browser would have done —
+// set the gutter's scrollTop and fire the scroll — and asserts on where that
+// offset ends up, which is the whole of the fix.
+describe("TimelineEditor — a focus-driven gutter scroll keeps the columns in step", () => {
+  beforeEach(() => {
+    topOwner.value = 1
+    localStorage.clear()
+  })
+
+  const rowCells = [cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10 })]
+
+  it("hands the browser's gutter scroll to the track column and re-zeroes itself", () => {
+    render(
+      <TimelineEditor
+        fileId="gutterfocus" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+      />,
+    )
+    const scroll = screen.getByTestId("tl-scroll") as HTMLElement
+    const gutter = scroll.previousElementSibling as HTMLElement
+    // `role="list"` is on the inner div that carries the offset — the one
+    // `handleTrackScroll` transforms.
+    const inner = gutter.querySelector('[role="list"]') as HTMLElement
+
+    // Baseline: the track column owns y, and the headers follow it.
+    scroll.scrollTop = 60
+    fireEvent.scroll(scroll)
+    expect(inner.style.transform).toBe("translateY(-60px)")
+
+    // Now the browser reveals a focused ⋯ button by scrolling the GUTTER.
+    gutter.scrollTop = 45
+    fireEvent.scroll(gutter)
+
+    // The gutter holds no offset of its own…
+    expect(gutter.scrollTop).toBe(0)
+    // …the track column absorbed it…
+    expect(scroll.scrollTop).toBe(105)
+    // …and once that scroll lands, the headers are back beside their lanes.
+    fireEvent.scroll(scroll)
+    expect(inner.style.transform).toBe("translateY(-105px)")
+  })
+
+  it("leaves everything alone when the gutter is already at the origin", () => {
+    render(
+      <TimelineEditor
+        fileId="gutterfocus2" coreMediaUrl={null} editable cells={rowCells}
+        onRetimeSubtitle={() => {}} onReorderTrack={() => {}}
+      />,
+    )
+    const scroll = screen.getByTestId("tl-scroll") as HTMLElement
+    const gutter = scroll.previousElementSibling as HTMLElement
+
+    scroll.scrollTop = 30
+    fireEvent.scroll(scroll)
+    // A scroll event on a gutter sitting at 0 — the echo of our own re-zeroing
+    // — must not nudge the track column a second time.
+    fireEvent.scroll(gutter)
+    expect(scroll.scrollTop).toBe(30)
+  })
+})
+
+// ── AQU-2236: the track names pass UNDER the Tracks header ──────────────────
+//
+// The header sits over the names now (z-40 over their z-30), as the ruler sits
+// over the chips. These pin what that must not cost: the header's layers stay
+// inside the column, the divider sits on the edge the lanes are on in either
+// direction, a drag still shows where it lands, and a focused row never stays
+// hidden under the strip. Paint order and geometry are the browser's, so what
+// is pinned here is the markup that decides them and the scroll the editor
+// writes; happy-dom has no layout, so the rects are stubbed.
+describe("TimelineEditor — the track names pass under the Tracks header (AQU-2236)", () => {
+  beforeEach(() => {
+    topOwner.value = 1
+    localStorage.clear()
+  })
+
+  const rowCells = [cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10 })]
+  const props = {
+    fileId: "f1", coreMediaUrl: null, editable: true, cells: rowCells,
+    onRetimeSubtitle: () => {},
+  }
+  const gutter = () => screen.getByTestId("tl-scroll").previousElementSibling as HTMLElement
+  /** Found through its corner cell: the gutter deliberately carries no testids.
+   *  (The layout took the « » toggle out of the header; it is a setting now.) */
+  const header = () => screen.getByTestId("tl-corner").parentElement as HTMLElement
+  /** The div `handleTrackScroll` transforms; `role="list"` while rows can move. */
+  const inner = () => gutter().querySelector('[role="list"]') as HTMLElement
+  const rows = () => Array.from(gutter().querySelectorAll<HTMLElement>("[data-tl-track-row]"))
+  const stubRect = (el: Element, top: number, height: number) =>
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+      top, bottom: top + height, left: 0, right: 240, width: 240, height, x: 0, y: top,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+  // Without `isolate` the column's numbers ranked in the workspace's own
+  // stacking context, where 40 is the menus' tier (AppShell's z-scale): the
+  // header and the names drew over the expanded search results (z-20) that are
+  // meant to cover the editor.
+  it("keeps the header, the names and the divider ranked inside the column", () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} />)
+    expect(gutter().classList).toContain("isolate")
+    expect(header().classList).toContain("z-40")
+    expect(inner().classList).toContain("z-30")
+    expect(screen.getByTestId("tl-gutter-rule").classList).toContain("z-20")
+  })
+
+  // Logical sides name the edge the column shares with the lanes. The grid is
+  // pinned left to right (AQU-2340), so that edge is the right one in every
+  // language; the logical names keep it true if that ever changes.
+  it("puts the divider and the rule on the lanes' edge in either direction", () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} />)
+    expect(header().classList).toContain("border-e")
+    expect(header().classList).not.toContain("border-r")
+    const rule = screen.getByTestId("tl-gutter-rule")
+    expect(rule.classList).toContain("end-0")
+    expect(rule.classList).not.toContain("right-0")
+  })
+
+  // The dragged row stays in the gutter at its own height. A press that has
+  // not moved far enough is not a drag, and nothing draws a drop line.
+  it("moves the row itself once the drag has started, and draws no drop line", () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} />)
+    expect(inner().classList).toContain("z-30")
+    expect(inner().classList).not.toContain("z-50")
+    layoutTrackSlots()
+    const row = trackRowNamed("Source audio")
+    const slot = trackSlot("Source audio")
+    const host = slot.getBoundingClientRect()
+    const start = { x: host.left + host.width / 2, y: host.top + 12 }
+    fireEvent.pointerDown(row, trackPointer(start.x, start.y))
+    fireEvent.pointerMove(document, trackPointer(start.x, start.y + 2))
+    expect(screen.queryByTestId("tl-track-drop-line")).toBeNull()
+    const nudged = trackPointer(start.x, start.y + TRACK_DRAG_ACTIVATION_DISTANCE + 8)
+    fireEvent.pointerMove(document, nudged)
+    fireEvent.pointerMove(document, nudged)
+    expect(slot.className).not.toContain("opacity-0")
+    expect(slot.style.height).toBe("")
+    expect(gutter().contains(row)).toBe(true)
+    expect(screen.queryByTestId("tl-track-drop-line")).toBeNull()
+    expect(screen.queryByTestId("tl-track-drag-preview")).toBeNull()
+    fireEvent.pointerUp(document, trackPointer(start.x, start.y, 0))
+  })
+
+
+  // The browser counts the strip under the header as on screen, so focusing a
+  // row there scrolls nothing — and it could not scroll the gutter up anyway,
+  // which is held at 0. The track column, which owns the offset, has to.
+  it("scrolls a row that takes focus under the header back out from under it", () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} />)
+    const scroll = screen.getByTestId("tl-scroll")
+    scroll.scrollTop = 60
+    fireEvent.scroll(scroll)
+    stubRect(header(), 0, 28)
+    const row = rows()[1]
+    stubRect(row, 10, 40) // 18px of it under the header
+
+    act(() => row.focus())
+    expect(scroll.scrollTop).toBe(42)
+    // The names follow at once, so a second look in the same frame (the
+    // browser's own, or the next reveal) sees where the row really is.
+    expect(inner().style.transform).toBe("translateY(-42px)")
+  })
+
+  it("reveals the whole row when a control inside it takes focus", () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} onRenameTrack={() => {}} />)
+    const scroll = screen.getByTestId("tl-scroll")
+    scroll.scrollTop = 60
+    stubRect(header(), 0, 28)
+    const row = rows()[1]
+    stubRect(row, -4, 40)
+    const menu = within(row).getByTestId("tl-track-menu-source-audio")
+    // The ⋯ itself would be clear of the header; the row's top edge is not.
+    stubRect(menu, 8, 20)
+
+    act(() => menu.focus())
+    expect(scroll.scrollTop).toBe(28)
+  })
+
+  // The menu hands focus back to the row, and then the rename field takes it:
+  // two reveals in a row. The row's rect here moves as the column scrolls,
+  // the way the real one does, so the second must find nothing left to do.
+  it("brings the rename field out from under the header, scrolling once", async () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} onRenameTrack={() => {}} />)
+    const scroll = screen.getByTestId("tl-scroll")
+    scroll.scrollTop = 60
+    fireEvent.scroll(scroll)
+    stubRect(header(), 0, 28)
+    const row = rows()[1]
+    const top = () => 10 + (60 - scroll.scrollTop)
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => ({
+      top: top(), bottom: top() + 40, left: 0, right: 240, width: 240, height: 40, x: 0, y: top(),
+      toJSON: () => ({}),
+    } as DOMRect))
+
+    fireEvent.contextMenu(row)
+    fireEvent.click(screen.getByText("Rename"))
+    const input = await screen.findByTestId("tl-track-rename-source-audio")
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(scroll.scrollTop).toBe(42)
+  })
+
+  it("leaves a focused row alone when the header covers none of it", () => {
+    render(<TimelineEditor {...props} onReorderTrack={() => {}} />)
+    const scroll = screen.getByTestId("tl-scroll")
+    scroll.scrollTop = 60
+    stubRect(header(), 0, 28)
+    const row = rows()[1]
+    stubRect(row, 28, 40)
+
+    act(() => row.focus())
+    expect(scroll.scrollTop).toBe(60)
+  })
+
+  // A keyboard move keeps the row's focus (React moves the DOM node, or its
+  // neighbour), so no focus event comes to reveal it where it lands.
+  it("brings a row moved up with Alt+ArrowUp back out from under the header", () => {
+    const onReorderTrack = vi.fn()
+    const { rerender } = render(
+      <TimelineEditor {...props} tracks={deriveTracksForFile(null)} onReorderTrack={onReorderTrack} />,
+    )
+    const scroll = screen.getByTestId("tl-scroll")
+    scroll.scrollTop = 60
+    stubRect(header(), 0, 28)
+    const row = rows()[1]
+    stubRect(row, 30, 40)
+    act(() => row.focus())
+    expect(scroll.scrollTop).toBe(60)
+
+    fireEvent.keyDown(row, { key: "ArrowUp", altKey: true })
+    expect(onReorderTrack).toHaveBeenCalledTimes(1)
+    const [trackId, order] = onReorderTrack.mock.calls[0]
+    expect(trackId).toBe("source-audio")
+    // The workspace lands the move; the row is one place up, partly under the header.
+    stubRect(row, -10, 40)
+    rerender(
+      <TimelineEditor
+        {...props} onReorderTrack={onReorderTrack}
+        tracks={deriveTracksForFile({ trackOverrides: { [trackId]: { order } } })}
+      />,
+    )
+    expect(rows()[0]).toBe(row)
+    expect(document.activeElement).toBe(row)
+    expect(scroll.scrollTop).toBe(22)
+  })
+
+  it("brings a row moved down with Alt+ArrowDown back up from below the fold", () => {
+    const onReorderTrack = vi.fn()
+    const { rerender } = render(
+      <TimelineEditor {...props} tracks={deriveTracksForFile(null)} onReorderTrack={onReorderTrack} />,
+    )
+    const scroll = screen.getByTestId("tl-scroll")
+    scroll.scrollTop = 60
+    stubRect(header(), 0, 28)
+    stubRect(gutter(), 0, 120)
+    const row = rows()[1]
+    stubRect(row, 60, 40)
+    act(() => row.focus())
+
+    fireEvent.keyDown(row, { key: "ArrowDown", altKey: true })
+    const [trackId, order] = onReorderTrack.mock.calls[0]
+    stubRect(row, 100, 40) // 20px of it past the column's bottom edge
+    rerender(
+      <TimelineEditor
+        {...props} onReorderTrack={onReorderTrack}
+        tracks={deriveTracksForFile({ trackOverrides: { [trackId]: { order } } })}
+      />,
+    )
+    expect(rows()[2]).toBe(row)
+    expect(scroll.scrollTop).toBe(80)
+  })
+})
+
+// ── AQU-1566 (Sam's option b): a linked video with no rows ──────────────────
+//
+// The workspace decides WHEN these are on offer (a maintainer, a linked video,
+// rows loaded and none there); these pin what the timeline does with that
+// answer: the caption track's menu, Attach captions without the track-editing
+// switch, and a viewer seeing nothing that writes.
+describe("TimelineEditor — captions becoming a linked video's rows (AQU-1566)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+
+  const tracks = deriveTracksForFile({ trackOverrides: {
+    "ep-captions": { kind: "source-subtitles", name: "Episode captions", contentFileId: "cue-file" },
+    "fr-captions": { kind: "target-subtitles", name: "French captions", contentFileId: "fr-file" },
+  } })
+  const base = {
+    fileId: "f1", coreMediaUrl: null, editable: true, cells: [] as CellData[],
+    onRetimeSubtitle: () => {}, tracks, textTrackCells: {},
+  }
+  // A maintainer can reorder, which is what marks the rows.
+  const menuBase = { ...base, onReorderTrack: vi.fn() }
+  const gutterRow = (name: string) => [...screen.getByTestId("tl-scroll").previousElementSibling!
+    .querySelectorAll<HTMLElement>("[data-tl-track-row]")]
+    .find(row => row.textContent?.includes(name))!
+
+  it("offers Use as this file's rows on a source caption track with content, and nothing writes until confirmed upstream", () => {
+    const onPromote = vi.fn()
+    render(<TimelineEditor {...menuBase} onRenameTrack={vi.fn()} onPromoteTrackToRows={onPromote} />)
+    fireEvent.contextMenu(gutterRow("Episode captions"))
+    // First item, above Rename.
+    const items = screen.getAllByRole("menuitem")
+    expect(items[0]).toHaveTextContent("Use as this file's rows")
+    expect(screen.getByText("Rename")).toBeTruthy()
+    fireEvent.click(items[0])
+    expect(onPromote).toHaveBeenCalledWith("ep-captions")
+  })
+
+  it("never offers it on a target-text track or on a row with no captions of its own", () => {
+    render(<TimelineEditor {...menuBase} onRenameTrack={vi.fn()} onPromoteTrackToRows={vi.fn()} />)
+    fireEvent.contextMenu(gutterRow("French captions"))
+    expect(screen.getByText("Rename")).toBeTruthy()
+    expect(screen.queryByText("Use as this file's rows")).toBeNull()
+  })
+
+  it("is absent without the callback (a file with rows, or below maintainer)", () => {
+    render(<TimelineEditor {...menuBase} onRenameTrack={vi.fn()} />)
+    fireEvent.contextMenu(gutterRow("Episode captions"))
+    expect(screen.getByText("Rename")).toBeTruthy()
+    expect(screen.queryByText("Use as this file's rows")).toBeNull()
+  })
+
+  it("is enough on its own to give the caption track a menu, and only that track", () => {
+    const onPromote = vi.fn()
+    render(<TimelineEditor {...menuBase} onPromoteTrackToRows={onPromote} />)
+    fireEvent.contextMenu(gutterRow("Episode captions"))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Use as this file's rows" }))
+    expect(onPromote).toHaveBeenCalledWith("ep-captions")
+  })
+
+  it("enables Attach captions without the track-editing switch when the workspace says so", () => {
+    const attach = vi.fn()
+    render(<TimelineEditor {...base} onRequestImportCaptions={attach} canImportCaptions />)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    const item = screen.getByRole("menuitem", { name: "Attach captions" })
+    expect(item).not.toHaveAttribute("data-disabled")
+    expect(screen.queryByText("Enable track editing in Project Settings")).toBeNull()
+    fireEvent.click(item)
+    expect(attach).toHaveBeenCalledOnce()
+  })
+
+  it("still asks for the switch for a timeline-only track (a file with rows)", () => {
+    render(<TimelineEditor {...base} onRequestImportCaptions={vi.fn()} canImportCaptions={false}
+      onRequestImportCharacters={() => {}} canImportCharacters />)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    const item = screen.getByRole("menuitem", { name: "Attach captions" })
+    expect(item).toHaveAttribute("data-disabled")
+    // Just greyed out, with nothing beside the label (Sam, Oct 5); the reason
+    // is behind the row's (i) — a click opens it in place (AQU-2260) — and is
+    // its accessible description.
+    expect(within(item).queryByText("track editing off")).toBeNull()
+    expect(item).toHaveAccessibleDescription("Track editing is off. Turn it on in Project settings.")
+    const info = within(item).getByRole("button", { name: "About Attach captions" })
+    // The row is disabled, so its (i) has to take the pointer back itself.
+    expect(info.parentElement!.className).toMatch(/pointer-events-auto/)
+    const reason = document.getElementById(info.getAttribute("aria-controls")!)!
+    expect(reason).toHaveAttribute("data-open", "false")
+    fireEvent.click(info)
+    expect(reason).toHaveAttribute("data-open", "true")
+    expect(reason).toHaveTextContent("Track editing is off. Turn it on in Project settings.")
+  })
+
+  // The viewer decision: a Viewer keeps "Open Media view" and may watch. What
+  // the workspace hands a viewer is exactly this (every setup row present but
+  // not theirs, no track callbacks), and none of it may surface.
+  // AQU-1684: …and a track menu holding only Hide, which is theirs too.
+  it("gives a viewer no Sources menu, no Add track and a track menu with Hide alone", () => {
+    render(<TimelineEditor {...base}
+      onRequestLinkVideo={() => {}} canLinkVideo={false}
+      onRequestImportAudioVtt={() => {}} canImportAudioVtt={false}
+      onRequestImportCharacters={() => {}} canImportCharacters={false} />)
+    expect(screen.queryByTestId("tl-sources-menu")).toBeNull()
+    expect(screen.queryByTestId("tl-add-track")).toBeNull()
+    const menus = document.querySelectorAll<HTMLElement>('[data-testid^="tl-track-menu-"]')
+    expect(menus.length).toBeGreaterThan(0)
+    fireEvent.contextMenu(menus[0])
+    expect(screen.getByText("Hide track")).toBeTruthy()
+    expect(screen.queryByText("Use as this file's rows")).toBeNull()
+    expect(screen.queryByText("Rename")).toBeNull()
+  })
+})
+
+// Sam's D3 (2026-10-05): on a linked video with no rows each prompt is said
+// once, where it belongs — on the timeline, not repeated in the Text pane.
+describe("TimelineEditor — an empty linked video (Sam's D3)", () => {
+  const LINKED = "https://www.youtube.com/watch?v=aqbHRKZ1bVs"
+  const linkedTracks = () =>
+    deriveTracksForFile(null, { isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false })
+  beforeEach(() => resetVideoDurationsForTests())
+
+  it("the Source text lane says there are no captions, with Attach captions inline", () => {
+    setVideoDurationSec(LINKED, 635)
+    const attach = vi.fn()
+    render(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        onRequestImportCaptions={attach} canImportCaptions linkedVideoEmpty={{ captionTrackCount: 0 }} />,
+    )
+    const prompt = screen.getByTestId("tl-linked-video-lane-prompt")
+    expect(prompt.closest('[data-variant="subtitle"]')).toBeTruthy()
+    expect(prompt).toHaveTextContent(/^No captions yet\s*·\s*Attach captions$/)
+    fireEvent.click(within(prompt).getByRole("button", { name: "Attach captions" }))
+    expect(attach).toHaveBeenCalledOnce()
+  })
+
+  // ── Walk r3 (2026-10-05): the prompt on a short Free timing lane, and zoom ──
+  //
+  // happy-dom has no layout: every width is 0 and scrollLeft keeps whatever is
+  // written to it. These give the timeline's scroll column what a browser
+  // gives it — a view of `viewPx`, a scroll range set by the track inside it,
+  // and the browser's clamp on scrollLeft, which fires no scroll event when it
+  // leaves the column where it already was. Every other element is untouched.
+  function withScrollColumn(viewPx: number, run: () => void) {
+    const isColumn = (el: Element) => el.getAttribute("data-testid") === "tl-scroll"
+    const trackPx = (el: Element) => parseFloat((el.firstElementChild as HTMLElement | null)?.style.width ?? "") || 0
+    const rangeOf = (el: Element) => Math.max(viewPx, trackPx(el)) - viewPx
+    const left = new WeakMap<Element, number>()
+    const patches: Array<[object, string, PropertyDescriptor]> = []
+    const patch = (proto: object, key: string, make: (orig: PropertyDescriptor) => PropertyDescriptor) => {
+      const orig = Object.getOwnPropertyDescriptor(proto, key)!
+      patches.push([proto, key, orig])
+      Object.defineProperty(proto, key, { configurable: true, enumerable: orig.enumerable, ...make(orig) })
+    }
+    patch(HTMLElement.prototype, "clientWidth", (orig) => ({
+      get(this: HTMLElement) { return isColumn(this) ? viewPx : orig.get!.call(this) },
+    }))
+    patch(Element.prototype, "scrollWidth", (orig) => ({
+      get(this: Element) { return isColumn(this) ? viewPx + rangeOf(this) : orig.get!.call(this) },
+    }))
+    patch(Element.prototype, "scrollLeft", (orig) => ({
+      get(this: Element) { return isColumn(this) ? (left.get(this) ?? 0) : orig.get!.call(this) },
+      set(this: Element, v: number) {
+        if (isColumn(this)) left.set(this, Math.max(0, Math.min(v, rangeOf(this))))
+        else orig.set!.call(this, v)
+      },
+    }))
+    try { run() } finally {
+      for (const [proto, key, orig] of patches.reverse()) Object.defineProperty(proto, key, orig)
+    }
+  }
+
+  // The zoom buttons land their re-anchoring scroll in a rAF; queue and flush.
+  function withQueuedFrames(run: (flush: () => void) => void) {
+    const queued: FrameRequestCallback[] = []
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      queued.push(cb as FrameRequestCallback)
+      return queued.length
+    })
+    const flush = () => { act(() => { for (const cb of queued.splice(0)) cb(0) }) }
+    try { run(flush) } finally { raf.mockRestore() }
+  }
+
+  it("on a short Free timing lane, is one readable line at the view's left edge, at every zoom, and the ruler keeps its labels", () => {
+    // No film length known: since AQU-2253 a film's strip carries the timeline
+    // to the film's end in Follows recordings too, and this walk is about a
+    // timeline shorter than the view.
+    localStorage.removeItem("aquilla:timelineZoom:lv-ft-zoom")
+    const attach = vi.fn()
+    withScrollColumn(900, () => withQueuedFrames((flush) => {
+      render(
+        <TimelineEditor fileId="lv-ft-zoom" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+          timingMode="audioFirst" onRequestImportCaptions={attach} canImportCaptions
+          linkedVideoEmpty={{ captionTrackCount: 0 }} />,
+      )
+      const column = screen.getByTestId("tl-scroll")
+      const canvas = screen.getByTestId("tl-canvas")
+      const laneWidthPx = () => parseFloat(canvas.dataset.filePx ?? "")
+      // The walk's file: an empty Free timing timeline is about two seconds,
+      // far shorter than the view, so the column cannot scroll at all — and
+      // its ground still runs to the view's edge (Sam, Oct 28).
+      expect(laneWidthPx()).toBeLessThan(200)
+      expect(canvas.style.width).toBe("900px")
+
+      const check = (zoomStep: number) => {
+        const where = `after ${zoomStep} zoom-in(s)`
+        const prompt = screen.getByTestId("tl-linked-video-lane-prompt")
+        const css = getComputedStyle(prompt)
+        // Placed against the view's left edge by the browser, not from a
+        // remembered scroll offset: the same 10 px inset at every zoom.
+        expect(css.position, where).toBe("sticky")
+        expect(css.left, where).toBe("10px")
+        // As wide as its words on one line — never clipped to the short lane.
+        expect(css.width, where).toBe("max-content")
+        expect(css.overflow, where).not.toBe("hidden")
+        expect(prompt, where).toHaveTextContent(/^No captions yet\s*·\s*Attach captions$/)
+        // The column never scrolled, and neither did the ruler's window: its
+        // labels start at 0:00 (they windowed out past the timeline's end).
+        expect(column.scrollLeft, where).toBe(0)
+        expect(screen.getByTestId("tl-ruler").textContent, where).toContain("0:00")
+      }
+
+      check(0)
+      for (let i = 1; i <= 3; i++) {
+        const before = laneWidthPx()
+        fireEvent.click(inTimelineSettings(() => screen.getByLabelText("Zoom in")))
+        flush()
+        expect(laneWidthPx()).toBeGreaterThan(before)
+        expect(canvas.style.width).toBe(`${Math.max(900, laneWidthPx())}px`)
+        check(i)
+      }
+      fireEvent.click(within(screen.getByTestId("tl-linked-video-lane-prompt")).getByRole("button", { name: "Attach captions" }))
+      expect(attach).toHaveBeenCalledOnce()
+    }))
+  })
+
+  it("in a long lane, sits in the lane itself with a margin at each end, so scrolling never carries it past the lane's end", () => {
+    setVideoDurationSec(LINKED, 635)
+    render(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        onRequestImportCaptions={() => {}} canImportCaptions linkedVideoEmpty={{ captionTrackCount: 0 }} />,
+    )
+    const prompt = screen.getByTestId("tl-linked-video-lane-prompt")
+    // A sticky box stays within its containing block: the lane it is a direct
+    // child of, which in Original's timing is the whole film.
+    expect(prompt.parentElement).toHaveAttribute("data-testid", "tl-lane")
+    const css = getComputedStyle(prompt)
+    expect(css.position).toBe("sticky")
+    expect(css.marginLeft).toBe("10px")
+    expect(css.marginRight).toBe("10px")
+  })
+
+  it("is the statement alone for someone who cannot attach, and absent once captions are on the timeline", () => {
+    setVideoDurationSec(LINKED, 635)
+    const { rerender } = render(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        canImportCaptions={false} linkedVideoEmpty={{ captionTrackCount: 0 }} />,
+    )
+    expect(screen.getByTestId("tl-linked-video-lane-prompt")).toHaveTextContent("No captions yet")
+    expect(within(screen.getByTestId("tl-linked-video-lane-prompt")).queryByRole("button")).toBeNull()
+    rerender(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        canImportCaptions={false} linkedVideoEmpty={{ captionTrackCount: 1 }} />,
+    )
+    expect(screen.queryByTestId("tl-linked-video-lane-prompt")).toBeNull()
+  })
+
+  it("the dashed Source audio placeholder is the film's own sound, with no raw time range", () => {
+    setVideoDurationSec(LINKED, 635)
+    render(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        linkedVideoEmpty={{ captionTrackCount: 0 }} />,
+    )
+    const lane = screen.getByTestId("tl-source-regions")
+    expect(within(lane).getByTestId("tl-source-gap-label")).toHaveTextContent("The film's own sound")
+    expect(lane.textContent).not.toContain("10:35.0")
+  })
+
+  // AQU-2253 (Sam, Oct 29): the film's own sound plays straight through with
+  // its picture in both timings, so following the recordings the row still
+  // stands for it: one band from 0:00 to the film's end, on the film's clock,
+  // with the speaker that mutes it.
+  it("following the recordings, the band is still the video's own sound, to the film's end, with its mute", () => {
+    setVideoDurationSec(LINKED, 635)
+    renderWithTooltips(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        timingMode="audioFirst" linkedVideoEmpty={{ captionTrackCount: 0 }} />,
+    )
+    const gap = screen.getByTestId("tl-source-gap")
+    expect(gap.getAttribute("data-region-start")).toBe("0")
+    expect(gap.getAttribute("data-region-end")).toBe("635")
+    expect(screen.getByTestId("tl-source-gap-label")).toHaveTextContent("The film's own sound")
+    expect(screen.getByTestId("tl-mute-source")).toHaveAttribute("aria-label", expect.stringMatching(/film's own sound/))
+  })
+
+  // Sam, Oct 5: once a linked video's captions are its rows, its Source audio
+  // row stays (tracks.ts), and with no audio cues on it the band is still the
+  // video's own sound. Only an empty linked video gets the lane prompt.
+  it("labels the band the film's own sound on any linked video with no audio cues", () => {
+    setVideoDurationSec(LINKED, 635)
+    render(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}} />,
+    )
+    expect(screen.queryByTestId("tl-linked-video-lane-prompt")).toBeNull()
+    expect(screen.getByTestId("tl-source-gap-label")).toHaveTextContent("The film's own sound")
+    expect(screen.getByTestId("tl-source-regions").textContent).not.toContain("0:00.0–10:35.0")
+  })
+
+  it("leaves the gaps between audio cues unlabelled", () => {
+    setVideoDurationSec(LINKED, 635)
+    render(
+      <TimelineEditor fileId="lv" coreMediaUrl={LINKED} editable cells={[]} tracks={linkedTracks()} onRetimeSubtitle={() => {}}
+        audioCues={[cell({ id: "c1", original: "Whoa there", startTime: 1, endTime: 2 })]} />,
+    )
+    expect(screen.queryByTestId("tl-source-gap-label")).toBeNull()
+  })
+})
+
+// AQU-1767 (Sam, 2026-10-14): the blade stays on B, S splits the selected take
+// at the playhead, and the "cut at the playhead" button is gone.
+describe("TimelineEditor — splitting takes (AQU-1767)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  const TAKE_ID = "audio-m2-1700000000-take.wav"
+  const takeCell = () =>
+    cell({
+      id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20,
+      selectedAudioId: TAKE_ID,
+      attachments: { [TAKE_ID]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+    })
+
+  it("keeps the blade toggle and has no cut-at-the-playhead button", () => {
+    render(
+      <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]} onRetimeSubtitle={() => {}} onCutTargets={vi.fn()} />,
+    )
+    expect(screen.getByTestId("tl-blade-toggle")).toBeInTheDocument()
+    expect(screen.queryByTestId("tl-cut-at-playhead")).toBeNull()
+  })
+
+  // Sam (2026-10-14): "S should only split AT PLAYHEAD and only ON A SELECTED
+  // TAKE." 38 px/s at the default zoom; the take sits at 10-14 s.
+  const renderSplit = (onCutTargets = vi.fn(), onSeekToTime = vi.fn()) => {
+    render(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+        onRetimeSubtitle={() => {}} onCutTargets={onCutTargets} onSeekToTime={onSeekToTime}
+      />,
+    )
+    const playheadTo = (sec: number) => fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: sec * 38 })
+    return { onCutTargets, onSeekToTime, playheadTo, chip: () => screen.getByTestId("tl-target-m2") }
+  }
+
+  it("S splits the selected take at the playhead", () => {
+    const { onCutTargets, playheadTo, chip } = renderSplit()
+    playheadTo(12)
+    fireEvent.click(chip())
+    expect(chip().className).toContain("ring-2 ring-sky-500")
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).toHaveBeenCalledTimes(1)
+    const [cuts] = onCutTargets.mock.calls[0]
+    expect(cuts).toHaveLength(1)
+    expect(cuts[0]).toMatchObject({ cellId: "m2", audioId: TAKE_ID })
+    expect(cuts[0].atMs).toBeGreaterThan(1900)
+    expect(cuts[0].atMs).toBeLessThan(2100)
+  })
+
+  // AQU-2703: one key changed the file with nothing on screen to say so.
+  it("S says the take was split, and its Undo undoes the step", async () => {
+    const add = vi.spyOn(toast, "add")
+    const { playheadTo, chip } = renderSplit()
+    playheadTo(12)
+    fireEvent.click(chip())
+    fireEvent.keyDown(window, { key: "s" })
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({
+      id: "shortcut-cue:timeline-split",
+      title: "Take split at the playhead",
+      description: expect.stringMatching(/^(⌘Z|Ctrl\+Z) to undo$/),
+    }))
+    const undo = vi.spyOn(history, "undoLast").mockResolvedValue(null)
+    const action = add.mock.calls[0][0].actionProps as { children: string; onClick: () => void }
+    expect(action.children).toBe("Undo")
+    action.onClick()
+    expect(undo).toHaveBeenCalledTimes(1)
+    add.mockRestore()
+    undo.mockRestore()
+  })
+
+  // AQU-2703: B turned the Blade on with only a small toolbar button to show it.
+  it("while the Blade is on a chip over the timeline says so, and turns it off", () => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]} onRetimeSubtitle={() => {}} onCutTargets={vi.fn()} />,
+      )
+      expect(screen.queryByTestId("tl-blade-cue")).toBeNull()
+
+      // From the key.
+      fireEvent.keyDown(window, { key: "b" })
+      const cue = screen.getByTestId("tl-blade-cue")
+      expect(cue).toHaveAttribute("data-state", "on")
+      expect(cue).toHaveTextContent("Blade on — click a take to cut it")
+      expect(cue).toHaveTextContent("B or Esc")
+
+      // Off from the chip's own button: a moment of "Blade off", then gone.
+      fireEvent.click(screen.getByRole("button", { name: "Turn the Blade off" }))
+      expect(screen.getByTestId("tl-blade-toggle")).toHaveAttribute("aria-pressed", "false")
+      expect(screen.getByTestId("tl-blade-cue")).toHaveAttribute("data-state", "off")
+      expect(screen.getByTestId("tl-blade-cue")).toHaveTextContent("Blade off")
+      act(() => { vi.advanceTimersByTime(2000) })
+      expect(screen.queryByTestId("tl-blade-cue")).toBeNull()
+
+      // From the toolbar button: the same chip. Esc turns it off.
+      fireEvent.click(screen.getByTestId("tl-blade-toggle"))
+      expect(screen.getByTestId("tl-blade-cue")).toHaveAttribute("data-state", "on")
+      fireEvent.keyDown(window, { key: "Escape" })
+      expect(screen.getByTestId("tl-blade-cue")).toHaveAttribute("data-state", "off")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("clicking a take leaves the playhead where it is; double-clicking jumps to the line", () => {
+    const { onSeekToTime, playheadTo, chip } = renderSplit()
+    playheadTo(12)
+    expect(onSeekToTime).toHaveBeenCalledTimes(1)
+    fireEvent.click(chip())
+    expect(onSeekToTime).toHaveBeenCalledTimes(1)
+    fireEvent.doubleClick(chip())
+    expect(onSeekToTime).toHaveBeenCalledTimes(2)
+    expect(onSeekToTime.mock.calls[1][0]).toBeCloseTo(10)
+  })
+
+  it("S never splits at the mouse: with no take selected it does nothing", () => {
+    const { onCutTargets, playheadTo, chip } = renderSplit()
+    playheadTo(12)
+    // 2 s into the take (the test DOM lays the chip at x = 0).
+    fireEvent.pointerMove(chip(), { clientX: 2 * 38 })
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+  })
+
+  it("S does nothing while the playhead is off the selected take", () => {
+    const { onCutTargets, playheadTo, chip } = renderSplit()
+    playheadTo(2)
+    fireEvent.click(chip())
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+  })
+
+  it("a click on the line's card drops the selected take", () => {
+    const { onCutTargets, playheadTo, chip } = renderSplit()
+    fireEvent.click(chip())
+    fireEvent.click(screen.getByTestId("tl-card-m2"))
+    playheadTo(12)
+    expect(chip().className).not.toContain("ring-2")
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+  })
+
+  // AQU-2213: an audio Bible book has no times of its own, so it can only
+  // follow its recordings — and the blade was held back in that mode, which
+  // left a whole class of file unable to split a take at all. Splitting is
+  // offered on every file, whichever clock it follows.
+  it("offers the blade, and splits, on a file following its recordings (AQU-2213)", () => {
+    const BOOK_TAKE = "audio-b1-1700000000-take.webm"
+    const onCutTargets = vi.fn()
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="bk" coreMediaUrl={null} editable onRetimeSubtitle={() => {}} timingMode="audioFirst"
+        onCutTargets={onCutTargets}
+        cells={[
+          cell({
+            id: "b1", medium: "text", original: "In the days when the judges ruled.",
+            selectedAudioId: BOOK_TAKE,
+            attachments: { [BOOK_TAKE]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+          }),
+          cell({ id: "b2", medium: "text", original: "There was a famine in the land." }),
+        ]}
+      />,
+    )
+    expect(screen.getByTestId("tl-blade-toggle")).not.toBeDisabled()
+    // The verse's take fills its slot from 0 s; the playhead lands 2 s in.
+    fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: 2 * 38 })
+    fireEvent.click(screen.getByTestId("tl-target-b1"))
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).toHaveBeenCalledTimes(1)
+    const [cuts] = onCutTargets.mock.calls[0]
+    expect(cuts).toHaveLength(1)
+    expect(cuts[0]).toMatchObject({ cellId: "b1", audioId: BOOK_TAKE })
+    expect(cuts[0].atMs).toBeGreaterThan(1900)
+    expect(cuts[0].atMs).toBeLessThan(2100)
+  })
+})
+
+// AQU-2585: below Contributor a take cannot be split (cell.audio.cut), and
+// the S key and the blade say so the way the take menu does, instead of
+// cutting a take that springs back with an error only in the browser log.
+// S and B show the reason in the app's error toast; the blade button is
+// greyed with the reason behind a click; the corner ⋯'s blade item keeps its
+// name with the reason behind its (i).
+describe("TimelineEditor — splitting refused below Contributor (AQU-2585)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  afterEach(() => { vi.restoreAllMocks() })
+  const REASON = "Viewers cannot perform this action — you need at least Contributor access."
+  const TAKE_ID = "audio-m2-1700000000-take.wav"
+  const takeCell = () =>
+    cell({
+      id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20,
+      selectedAudioId: TAKE_ID,
+      attachments: { [TAKE_ID]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+    })
+  const renderRefused = (refusals: { split?: string } = { split: REASON }) => {
+    const onCutTargets = vi.fn()
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+        onRetimeSubtitle={() => {}} onCutTargets={onCutTargets} takeMenuRefusals={refusals}
+      />,
+    )
+    const playheadTo = (sec: number) => fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: sec * 38 })
+    return { onCutTargets, playheadTo, chip: () => screen.getByTestId("tl-target-m2") }
+  }
+
+  it("S does not split a selected take under the playhead, and says why in the error toast", () => {
+    const added = vi.spyOn(toast, "add")
+    const { onCutTargets, playheadTo, chip } = renderRefused()
+    playheadTo(12)
+    fireEvent.click(chip())
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+    expect(added).toHaveBeenCalledWith({ type: "error", title: REASON })
+  })
+
+  it("S with nothing to split stays silent, as it is for everyone", () => {
+    const added = vi.spyOn(toast, "add")
+    const { onCutTargets } = renderRefused()
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+    expect(added).not.toHaveBeenCalled()
+  })
+
+  it("B does not turn the blade on, and says why in the error toast", () => {
+    const added = vi.spyOn(toast, "add")
+    renderRefused()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(screen.getByTestId("tl-blade-toggle")).toHaveAttribute("aria-pressed", "false")
+    expect(added).toHaveBeenCalledWith({ type: "error", title: REASON })
+  })
+
+  it("greys the blade button, with the reason behind a click", async () => {
+    renderRefused()
+    const blade = screen.getByTestId("tl-blade-toggle")
+    expect(blade).toBeDisabled()
+    await expectDisabledNote(blade, REASON)
+  })
+
+  it("still offers Split here in the take's menu, greyed, with the reason behind its (i)", async () => {
+    const { chip } = renderRefused()
+    fireEvent.pointerDown(chip(), { button: 2, clientX: 80, pointerId: 1 })
+    fireEvent.contextMenu(chip(), { button: 2, clientX: 80 })
+    const split = await screen.findByTestId("tl-take-menu-split")
+    expect(split.getAttribute("aria-disabled") === "true" || split.hasAttribute("data-disabled")).toBe(true)
+    expect(split).toHaveAccessibleDescription(REASON)
+    expect(screen.getByTestId("tl-take-menu-split-info")).toBeInTheDocument()
+  })
+
+  it("in the media view, the corner ⋯'s blade keeps its name, greyed, with the reason behind its (i)", async () => {
+    renderWithTooltips(
+      <>
+        <MediaTopBar afterTools={<span />} trailing={<span />} />
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+          onRetimeSubtitle={() => {}} onHistoryResult={vi.fn()} onCutTargets={vi.fn()}
+          takeMenuRefusals={{ split: REASON }}
+        />
+      </>,
+    )
+    const item = inTimelineSettings(() => screen.getByTestId("tl-menu-blade"))
+    expect(item).toHaveAttribute("aria-disabled", "true")
+    expect(item).toHaveAccessibleName("Blade: cut a take where you click")
+    expect(item).toHaveAccessibleDescription(REASON)
+    const text = screen.getByTestId("tl-menu-blade-reason")
+    expect(text).toHaveAttribute("data-open", "false")
+    await userEvent.click(within(screen.getByTestId("tl-menu-blade-info")).getByRole("button"))
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(text).toHaveTextContent(REASON)
+  })
+
+  it("someone who may split sees no change: B turns the blade on and nothing is said", () => {
+    const added = vi.spyOn(toast, "add")
+    renderRefused({})
+    const blade = screen.getByTestId("tl-blade-toggle")
+    expect(blade).not.toBeDisabled()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(blade).toHaveAttribute("aria-pressed", "true")
+    expect(added).not.toHaveBeenCalled()
+  })
+})
+
+// AQU-2499 (review, Nov 9): once the take menu named the take right-clicked,
+// Change voice on a music or effects layer's clip would have sent the music
+// through the voice converter. A layer's clips are not a line's voice.
+describe("TimelineEditor — Change voice and a layer's clips (AQU-2499)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  const VOICE = "audio-l1-1700000000-boaz.wav"
+  const MUSIC = "audio-l1-1700000001-music.wav"
+  const tracks = deriveTracksForFile({
+    trackOverrides: {
+      boaz: { kind: "audio", name: "Boaz", order: 5 },
+      music: { kind: "audio", name: "Music", order: 6, setsLineLengths: false },
+    },
+  })
+  const line = cell({
+    id: "l1", original: "One", translated: "Uno", startTime: 0, endTime: 5,
+    selectedBySlot: { boaz: VOICE, music: MUSIC },
+    attachments: {
+      [VOICE]: { type: "audio", url: `frontier-audio://${VOICE}`, slot: "boaz", durationMs: 3000 },
+      [MUSIC]: { type: "audio", url: `frontier-audio://${MUSIC}`, slot: "music", durationMs: 3000 },
+    },
+  } as unknown as Partial<CellData>)
+  const renderBoth = () => render(
+    <TimelineEditor
+      fileId="f1" coreMediaUrl={null} editable cells={[line]} onRetimeSubtitle={() => {}}
+      tracks={tracks} onRemoveTake={vi.fn()}
+      onChangeVoice={vi.fn()} changeVoiceStateFor={() => ({ voiceName: "Narrator", blocker: null })}
+    />,
+  )
+  const rightClickOn = (trackId: string) => {
+    const chip = within(screen.getByTestId(`tl-target-lane-${trackId}`)).getByTestId("tl-target-l1")
+    fireEvent.pointerDown(chip, { button: 2, clientX: 20, pointerId: 1 })
+    fireEvent.contextMenu(chip, { button: 2, clientX: 20 })
+  }
+
+  it("leaves Change voice out of a layer clip's menu", async () => {
+    renderBoth()
+    rightClickOn("music")
+    await screen.findByTestId("tl-take-menu-delete")
+    expect(screen.queryByTestId("tl-take-menu-change-voice")).toBeNull()
+  })
+
+  it("still offers it on an added voice track's take", async () => {
+    renderBoth()
+    rightClickOn("boaz")
+    expect(await screen.findByTestId("tl-take-menu-change-voice")).toBeInTheDocument()
+  })
+})
+
+// AQU-1684 (Sam's decision): each person hides lanes on their own screen, per
+// file, stored on the device like folder collapse. A lane never vanishes
+// without trace — "Hidden tracks (N)" lists it to show again — and one that is
+// recording or being dragged may not be hidden.
+describe("TimelineEditor — hiding tracks (AQU-1684)", () => {
+  beforeEach(() => {
+    topOwner.value = 1
+    localStorage.clear()
+  })
+
+  const rowCells = [cell({ id: "m1", original: "One", medium: "media", startTime: 0, endTime: 10 })]
+  const gutter = () => screen.getByTestId("tl-scroll").previousElementSibling as HTMLElement
+  const names = () =>
+    Array.from(gutter().querySelectorAll("span.font-semibold")).map((el) => el.textContent)
+  const lanes = () =>
+    screen.getByTestId("tl-scroll").querySelectorAll('[data-testid="tl-lane"],[data-testid^="tl-target-lane"],[data-testid="tl-source-regions"]').length
+  const editor = (props: Record<string, unknown> = {}) => (
+    <TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells} onRetimeSubtitle={() => {}} {...props} />
+  )
+  /** Right-click a track's row and pick Hide. */
+  const hide = (trackId: string) => {
+    fireEvent.contextMenu(screen.getByTestId(`tl-track-menu-${trackId}`))
+    fireEvent.click(screen.getByText("Hide track"))
+  }
+
+  it("hides a lane from the gutter and the lanes, and lists it to show again", async () => {
+    render(editor())
+    const before = lanes()
+    expect(screen.queryByTestId("tl-hidden-tracks")).toBeNull()
+    hide("source-audio")
+    expect(names()).toEqual(["Source text", "Target audio"])
+    expect(lanes()).toBe(before - 1)
+    const menu = screen.getByTestId("tl-hidden-tracks")
+    expect(menu).toHaveTextContent("Hidden tracks (1)")
+    fireEvent.click(menu)
+    fireEvent.click(await screen.findByTestId("tl-show-track-source-audio"))
+    expect(names()).toEqual(["Source text", "Source audio", "Target audio"])
+    expect(lanes()).toBe(before)
+    expect(screen.queryByTestId("tl-hidden-tracks")).toBeNull()
+  })
+
+  it("is this person's, per file, kept on this device", () => {
+    const { unmount } = render(editor())
+    hide("target-audio")
+    expect(localStorage.getItem("aquilla:tlTracksHidden:f1")).toBe(JSON.stringify(["target-audio"]))
+    unmount()
+    const again = render(editor())
+    expect(names()).toEqual(["Source text", "Source audio"])
+    again.unmount()
+    render(editor({ fileId: "f2" }))
+    expect(names()).toEqual(["Source text", "Source audio", "Target audio"])
+  })
+
+  it("shows them all again at once", async () => {
+    render(editor())
+    hide("source-audio")
+    hide("target-audio")
+    fireEvent.click(screen.getByTestId("tl-hidden-tracks"))
+    expect(screen.getByTestId("tl-hidden-tracks")).toHaveTextContent("Hidden tracks (2)")
+    fireEvent.click(await screen.findByTestId("tl-show-all-tracks"))
+    expect(names()).toEqual(["Source text", "Source audio", "Target audio"])
+  })
+
+  it("will not hide the track the recorder is taking into", () => {
+    render(editor({ recordingSlot: "recording" }))
+    fireEvent.contextMenu(screen.getByTestId("tl-track-menu-target-audio"))
+    const item = screen.getByTestId("tl-track-hide")
+    expect(item).toHaveAttribute("data-disabled")
+    fireEvent.click(item)
+    expect(names()).toEqual(["Source text", "Source audio", "Target audio"])
+  })
+
+  it("will not hide a lane while a drag is under way in it", () => {
+    render(editor())
+    const lane = screen.getByTestId("tl-scroll").querySelector('[data-testid^="tl-target-lane"]') as HTMLElement
+    fireEvent.pointerDown(lane, { button: 0 })
+    fireEvent.contextMenu(screen.getByTestId("tl-track-menu-target-audio"))
+    expect(screen.getByTestId("tl-track-hide")).toHaveAttribute("data-disabled")
+    fireEvent.pointerUp(window)
+  })
+})
+
+// Canvas board 55, option E (Sam, Oct 28): the media view's top bar in two
+// groups. Left: Sources (an icon, the film first in it), Timing (no label, no
+// length, no (i)), a thin divider, Check, then History. Add track is the + in
+// the timeline's corner; undo, redo and the blade live in the corner's ⋯.
+describe("TimelineEditor — the media view's top bar (board 55, option E)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  const drawBar = (over: Record<string, unknown> = {}) => {
+    const film = { name: "a.mp4", showing: true, onHide: vi.fn(), onShow: vi.fn() }
+    const onLink = vi.fn()
+    renderWithTooltips(
+      <>
+        <MediaTopBar afterTools={<span data-testid="history-stub" />} trailing={<span data-testid="trailing-stub" />} />
+        <TimelineEditor
+          fileId="f1" coreMediaUrl="https://cdn.test/a.mp4" editable timingMode="dubbing"
+          cells={[cell({ id: "d1", medium: "media", startTime: 0, endTime: 2, original: "Hello" })]}
+          onRetimeSubtitle={() => {}} onChangeTimingMode={vi.fn()}
+          onRequestLinkVideo={onLink} canLinkVideo film={film}
+          onRequestImportAudioVtt={vi.fn()} canImportAudioVtt
+          onReorderTrack={vi.fn()} onRenameTrack={vi.fn()}
+          trackEditing={{ onAdd: vi.fn(() => "t"), onLeaveFolder: vi.fn(), onMoveToScope: vi.fn(), onCreateFolderFrom: vi.fn(() => "f"), onDelete: vi.fn() }}
+          onHistoryResult={vi.fn()} onCutTargets={vi.fn()}
+          {...over}
+        />
+      </>,
+    )
+    return { film, onLink }
+  }
+
+  it("lays the left side out as Sources, Timing, a divider, then History — nothing else", async () => {
+    drawBar()
+    const bar = screen.getByTestId("media-top-bar")
+    await waitFor(() => expect(within(bar).getByTestId("tl-sources-menu")).toBeInTheDocument())
+    const ids = [...bar.querySelectorAll("[data-testid]")].map((el) => el.getAttribute("data-testid"))
+    const at = (id: string) => ids.indexOf(id)
+    for (const id of ["tl-sources-menu", "tl-timing-mode", "tl-tools-divider", "history-stub", "trailing-stub"]) {
+      expect(at(id), id).toBeGreaterThanOrEqual(0)
+    }
+    expect(at("tl-sources-menu")).toBeLessThan(at("tl-timing-mode"))
+    expect(at("tl-timing-mode")).toBeLessThan(at("tl-tools-divider"))
+    expect(at("tl-tools-divider")).toBeLessThan(at("history-stub"))
+    // Timing has no label, no length and no (i) in the bar.
+    expect(bar.textContent).not.toMatch(/Timing:|long/)
+    expect(within(bar).queryByTestId("tl-timing-length")).toBeNull()
+    expect(within(bar).queryByTestId("tl-timing-mode-info")).toBeNull()
+    // Add track and the editing tools are not in the bar…
+    for (const id of ["tl-add-track", "tl-undo", "tl-redo", "tl-blade-toggle", "top-film"]) {
+      expect(within(bar).queryByTestId(id), id).toBeNull()
+    }
+    // …Add track is the + in the timeline's corner, undo in its ⋯.
+    expect(within(screen.getByTestId("tl-corner")).getByTestId("tl-add-track")).toBeInTheDocument()
+    expect(inTimelineSettings(() => screen.getByTestId("tl-menu-undo"))).toBeInTheDocument()
+  })
+
+  it("draws Sources as its icon alone, called 'Sources' on hover and to screen readers, the film first in its menu", async () => {
+    const { film, onLink } = drawBar()
+    const sources = await screen.findByTestId("tl-sources-menu")
+    expect(sources.textContent).toBe("")
+    expect(sources.querySelectorAll("svg")).toHaveLength(1)
+    // D#24: one name everywhere, the same as the menu's own heading.
+    expect(sources).toHaveAccessibleName("Sources")
+    await expectTooltip(sources, /^Sources$/)
+    fireEvent.click(sources)
+    const menu = await screen.findByRole("menu")
+    const text = menu.textContent ?? ""
+    // The film (its name, Change, Hide), then the other sources.
+    const order = ["a.mp4", "Change", "Hide film", "Sources", "Source cues"].map((word) => text.indexOf(word))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    fireEvent.click(within(menu).getByTestId("top-film-hide"))
+    expect(film.onHide).toHaveBeenCalled()
+    fireEvent.click(sources)
+    fireEvent.click(within(await screen.findByRole("menu")).getByTestId("top-film-change"))
+    expect(onLink).toHaveBeenCalled()
+  })
+
+  // AQU-1758 (Sam, Oct 29): with "Show the film and sources tools" off, a file
+  // that already has a film keeps it within reach: Sources still shows on it,
+  // holding its film and nothing else.
+  it("with the film and sources setting off, a file with a film keeps Sources, with its film in it and nothing else", async () => {
+    const { film, onLink } = drawBar({ showSources: false })
+    const sources = await screen.findByTestId("tl-sources-menu")
+    fireEvent.click(sources)
+    const menu = await screen.findByRole("menu")
+    const text = menu.textContent ?? ""
+    expect(text).toContain("a.mp4")
+    expect(within(menu).getByTestId("top-film-change")).toBeInTheDocument()
+    expect(within(menu).getByTestId("top-film-hide")).toBeInTheDocument()
+    // The other sources, and their heading, stay behind the setting.
+    expect(text).not.toMatch(/Source cues/)
+    expect(text).not.toMatch(/^Sources|Sources$/m)
+    fireEvent.click(within(menu).getByTestId("top-film-hide"))
+    expect(film.onHide).toHaveBeenCalled()
+    fireEvent.click(sources)
+    fireEvent.click(within(await screen.findByRole("menu")).getByTestId("top-film-change"))
+    expect(onLink).toHaveBeenCalled()
+  })
+
+  // AQU-2575: a hidden film comes back with "Show film", the twin of "Hide film".
+  it("offers Show film while the film is hidden", async () => {
+    const film = { name: "a.mp4", hiddenByTiming: false, showing: false, onHide: vi.fn(), onShow: vi.fn() }
+    drawBar({ film })
+    fireEvent.click(await screen.findByTestId("tl-sources-menu"))
+    const menu = await screen.findByRole("menu")
+    const show = within(menu).getByTestId("top-film-show")
+    expect(show).toHaveTextContent(/^Show film$/)
+    expect(menu.textContent ?? "").not.toMatch(/\b(un)?fold(s|ed|ing)?\b/i)
+    fireEvent.click(show)
+    expect(film.onShow).toHaveBeenCalled()
+  })
+
+  it("with the setting off, a file without a film has no Sources at all, as before", async () => {
+    drawBar({ showSources: false, coreMediaUrl: null, film: undefined })
+    await waitFor(() => expect(screen.getByTestId("tl-timing-mode")).toBeInTheDocument())
+    expect(screen.queryByTestId("tl-sources-menu")).toBeNull()
+  })
+
+  it("puts the note about stand-in lines at the foot of the Timing menu", async () => {
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="bk" coreMediaUrl={null} editable timingMode="audioFirst" onChangeTimingMode={vi.fn()}
+        cells={[cell({ id: "b1", medium: "text", original: "In the days when the judges ruled." })]}
+        onRetimeSubtitle={() => {}}
+      />,
+    )
+    expect(screen.queryByTestId("tl-stand-in-info")).toBeNull()
+    fireEvent.click(screen.getByTestId("tl-timing-mode-trigger"))
+    // It opens in place, under its line, on a click, not on a hover.
+    const standIn = await screen.findByTestId("tl-stand-in-info")
+    const standInText = screen.getByTestId("tl-stand-in-info-text")
+    expect(standInText).toHaveAttribute("data-open", "false")
+    await userEvent.setup().hover(standIn)
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    fireEvent.click(standIn)
+    expect(standInText).toHaveAttribute("data-open", "true")
+    expect(standInText).toHaveTextContent(/at a stand-in length worked out from its text/)
+  })
+})
+
+// AQU-2253 (board 56): the film is a row pinned at the very top of the tracks,
+// in both timings, whenever a film is linked — one strip from 0:00 to its end
+// on its own clock.
+describe("TimelineEditor — the film track", () => {
+  const FILM = "http://127.0.0.1:5540/showcase-film.webm"
+  const film = { name: "showcase-film.webm", showing: true, onHide: vi.fn(), onShow: vi.fn() }
+  // Episode 1.vtt's first two cues; the first has a 3.1 s take.
+  const takeId = "audio-e1-1700000000-take.webm"
+  const cues = [
+    cell({
+      id: "e1", medium: "text", startTime: 0.5, endTime: 4, original: "Simon, where are you going?",
+      selectedAudioId: takeId,
+      attachments: { [takeId]: { type: "audio", url: "frontier-audio://take", durationMs: 3_100 } },
+    } as unknown as Partial<CellData>),
+    cell({ id: "e2", medium: "text", startTime: 4.6, endTime: 8.8, original: "To the shore." }),
+  ]
+  const draw = (mode: "dubbing" | "audioFirst", over: Record<string, unknown> = {}) =>
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="ep1" coreMediaUrl={FILM} film={film} editable cells={cues} timingMode={mode}
+        tracks={deriveTracksForFile(null, { isSubtitleImport: true, hasMediaCells: false, hasAudioCues: false })}
+        onRetimeSubtitle={() => {}}
+        {...over}
+      />,
+    )
+  const gutter = () => screen.getByTestId("tl-scroll").previousElementSibling!
+
+  beforeEach(() => {
+    topOwner.value = 1
+    resetVideoDurationsForTests()
+    setVideoDurationSec(FILM, 27.08)
+  })
+
+  it.each(["dubbing", "audioFirst"] as const)("is the first row in %s, headed Film and the film's name", (mode) => {
+    draw(mode)
+    const names = Array.from(gutter().querySelectorAll("span.font-semibold")).map((el) => el.textContent)
+    expect(names[0]).toBe("Film")
+    expect(screen.getByTestId("tl-film-track-label")).toHaveTextContent("showcase-film.webm")
+    // …and its lane is the first under the ruler, holding one strip from 0:00.
+    const lanes = screen.getByTestId("tl-scroll").firstElementChild!
+    const firstLane = Array.from(lanes.children).find((el) => el.getAttribute("data-testid") !== "tl-ruler")
+    expect(firstLane).toBe(screen.getByTestId("tl-film-lane"))
+    expect(screen.getByTestId("tl-film-strip").style.left).toBe("0px")
+  })
+
+  // Merged onto dev's horizontal list (Nov 14): once the column is measured the
+  // lanes are drawn in 2048 px columns, each placed from its own start. The
+  // film's lane is drawn in every column, so its strip must be too: a strip at
+  // `left: 0` in every column repeats the film's opening at each column's
+  // edge. And the frames are fetched once, not once per column.
+  it("in the measured timeline, each column's copy of the strip sits on 0:00, and there is one frame grabber", async () => {
+    setVideoDurationSec(FILM, 600)
+    const isColumn = (el: Element) => el.getAttribute("data-testid") === "tl-scroll"
+    const orig = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth")!
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) { return isColumn(this) ? 900 : orig.get!.call(this) },
+    })
+    try {
+      draw("dubbing")
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+      const columns = [...document.querySelectorAll<HTMLElement>("[data-tl-slice]")]
+      expect(columns.length).toBeGreaterThan(1)
+      for (const column of columns) {
+        const startPx = Number(column.getAttribute("data-tl-slice")) * 2048
+        const strip = column.querySelector<HTMLElement>("[data-testid='tl-film-strip']")!
+        expect(column.firstElementChild).toBe(strip.closest("[data-testid='tl-film-lane']"))
+        expect(startPx + parseFloat(strip.style.left)).toBe(0)
+      }
+      expect(screen.getAllByTestId("tl-film-grabber")).toHaveLength(1)
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", orig)
+    }
+  })
+
+  it("following the recordings it does not adjust to the lines: the same strip in both timings", () => {
+    const { unmount } = draw("dubbing")
+    const width = screen.getByTestId("tl-film-strip").style.width
+    unmount()
+    draw("audioFirst")
+    expect(screen.getByTestId("tl-film-strip").style.width).toBe(width)
+  })
+
+  it("the timeline reaches the film's end even when the lines end sooner", () => {
+    draw("audioFirst")
+    const content = screen.getByTestId("tl-scroll").firstElementChild as HTMLElement
+    const strip = screen.getByTestId("tl-film-strip")
+    expect(parseFloat(content.style.width)).toBeGreaterThanOrEqual(parseFloat(strip.style.width))
+  })
+
+  // Since AQU-2664 the film's sound switch is the M | S pair every audio row has.
+  it("is never a track you can drag, rename or open a menu on; its only buttons mute and solo the film", () => {
+    draw("dubbing", { onReorderTrack: vi.fn(), onRenameTrack: vi.fn() })
+    const label = screen.getByTestId("tl-film-track-label")
+    expect(label).not.toHaveAttribute("data-tl-track-row")
+    expect(label).not.toHaveAttribute("role", "listitem")
+    const buttons = within(label).queryAllByRole("button")
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0]).toHaveAccessibleName(/mute the film's own sound/i)
+    expect(buttons[1]).toHaveAccessibleName(/solo the film's own sound/i)
+  })
+
+  // Sam, Oct 29: the film's own sound lives with the film. Its mute is on the
+  // film's row, and no Source audio row stands in for it.
+  it("has no Source audio row standing in for the film's sound", () => {
+    draw("dubbing", {
+      tracks: deriveTracksForFile(null, {
+        isSubtitleImport: true, hasMediaCells: false, hasAudioCues: false, hasLinkedFilm: true,
+      }),
+    })
+    const names = Array.from(gutter().querySelectorAll("span.font-semibold")).map((el) => el.textContent)
+    expect(names).not.toContain("Source audio")
+  })
+
+  it("no film, no film row", () => {
+    draw("dubbing", { coreMediaUrl: null, film: undefined })
+    expect(screen.queryByTestId("tl-film-track-label")).toBeNull()
+    expect(screen.queryByTestId("tl-film-lane")).toBeNull()
+  })
+})
+
+// AQU-2253 (Sam, Oct 30): a film IMPORTED through the importer is stored once,
+// as the film and as every line's recording. Its sound is its Source audio
+// row, cut into source cues as on dev, and its picture is cut along the same
+// cues: end to end following the source, each line's piece in its line's slot
+// following the recordings.
+describe("TimelineEditor — an imported film is cut along its source cues", () => {
+  const UPLOAD = "frontier-audio://ep9/audio-ep9-1690000000-film.webm"
+  const SOURCE_ID = "audio-ep9-1690000000-film.webm"
+  const film = { name: "Imported film.webm", showing: true, onHide: vi.fn(), onShow: vi.fn() }
+  const line = (id: string, start: number, end: number, takeSec?: number) => {
+    const takeId = `audio-${id}-1700000000-take.webm`
+    return cell({
+      id, fileId: "ep9", medium: "media", startTime: start, endTime: end, original: `Line ${id}`,
+      ...(takeSec != null ? { selectedAudioId: takeId } : {}),
+      attachments: {
+        [SOURCE_ID]: { type: "audio", url: UPLOAD, trimStartMs: start * 1000, trimEndMs: end * 1000, durationMs: 27_080 },
+        ...(takeSec != null ? { [takeId]: { type: "audio", url: "frontier-audio://take", durationMs: takeSec * 1000 } } : {}),
+      },
+    } as unknown as Partial<CellData>)
+  }
+  // An exact fit, a dub 1.8 s longer than its line, and one 2.3 s shorter.
+  const lines = [line("a", 0.5, 4.0, 3.5), line("b", 4.6, 8.8, 6.0), line("c", 9.2, 13.5, 2.0)]
+  const draw = (mode: "dubbing" | "audioFirst", over: Record<string, unknown> = {}) =>
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="ep9" coreMediaUrl={UPLOAD} film={film} editable cells={lines} timingMode={mode}
+        tracks={deriveTracksForFile(null, { isSubtitleImport: false, hasMediaCells: true, hasAudioCues: false, hasSourceAudio: true })}
+        onRetimeSubtitle={() => {}}
+        {...over}
+      />,
+    )
+  const gutterNames = () =>
+    Array.from(screen.getByTestId("tl-scroll").previousElementSibling!.querySelectorAll("span.font-semibold")).map((el) => el.textContent)
+
+  beforeEach(() => {
+    topOwner.value = 1
+    resetVideoDurationsForTests()
+    setVideoDurationSec(UPLOAD, 27.08)
+  })
+
+  it.each(["dubbing", "audioFirst"] as const)("keeps its Source audio row, cut into its lines, in %s; the film's row has no mute of its own", (mode) => {
+    draw(mode)
+    // Nov 8: inside the film's folder, named after the file.
+    expect(gutterNames().slice(0, 2)).toEqual(["Imported film.webm", "Film"])
+    expect(gutterNames()).toContain("Source audio")
+    expect(gutterNames()).not.toContain("Source cues")
+    expect(within(screen.getByTestId("tl-film-track-label")).queryByRole("button")).toBeNull()
+    expect(screen.getByTestId("tl-mute-source")).toBeInTheDocument()
+  })
+
+  it("following the source, its pieces sit end to end: the one strip on the film's clock", () => {
+    draw("dubbing")
+    expect(screen.getByTestId("tl-film-lane")).toHaveAttribute("data-film-kind", "one-strip")
+    expect(screen.queryAllByTestId("tl-film-piece")).toHaveLength(0)
+  })
+
+  it("following the recordings, each line's piece of film sits at its line, from its own stretch", () => {
+    draw("audioFirst")
+    expect(screen.getByTestId("tl-film-lane")).toHaveAttribute("data-film-kind", "imported-pieces")
+    const pieces = screen.getAllByTestId("tl-film-piece")
+    expect(pieces.map((p) => [p.getAttribute("data-cell-id"), p.getAttribute("data-film-start"), p.getAttribute("data-film-end")])).toEqual([
+      ["a", "0.5", "4"],
+      ["b", "4.6", "8.8"],
+      // Cut where its line ends, exactly where the Source audio is cut.
+      ["c", "9.2", "11.2"],
+    ])
+    // Each piece starts where its line's Source audio card starts.
+    const dialogue = screen.getAllByTestId("tl-lane").find((lane) => lane.getAttribute("data-variant") === "dialogue")!
+    lines.forEach((l, i) => {
+      const card = within(dialogue).getByTestId(`tl-card-${l.id}`)
+      expect(parseFloat(pieces[i].style.left)).toBeCloseTo(parseFloat(card.style.left), 0)
+    })
+  })
+
+  it("a dub longer than its line: its piece holds the last frame until the line ends", () => {
+    draw("audioFirst")
+    const [a, b, c] = screen.getAllByTestId("tl-film-piece")
+    expect(a.querySelector("[data-testid='tl-film-held']")).toBeNull()
+    expect(b.querySelector("[data-testid='tl-film-held']")).not.toBeNull()
+    expect(c.querySelector("[data-testid='tl-film-held']")).toBeNull()
+  })
+
+  it("following the recordings, the timeline ends with its lines, not at the film's own end", () => {
+    draw("audioFirst")
+    // 3.5 + 6 + 2 = 11.5 s of lines, against a 27 s film.
+    const b = screen.getAllByTestId("tl-film-piece")[1]
+    const pxPerSec = parseFloat(b.style.left) / 3.5
+    const filePx = Number(screen.getByTestId("tl-canvas").getAttribute("data-file-px"))
+    expect(filePx / pxPerSec).toBeLessThan(20)
+    expect(filePx / pxPerSec).toBeGreaterThanOrEqual(11.5)
+  })
+
+  it("a linked film on the same lines stays one strip on its own clock following the recordings", () => {
+    draw("audioFirst", { coreMediaUrl: "https://www.youtube.com/watch?v=aqbHRKZ1bVs" })
+    expect(screen.getByTestId("tl-film-lane")).toHaveAttribute("data-film-kind", "one-strip")
+    expect(screen.queryAllByTestId("tl-film-piece")).toHaveLength(0)
+  })
+})
+
+// Nov 8 (the film bundle): an imported film's picture, sound and heard lines
+// are one folder at the top, named after the file (lib/timeline/film-folder).
+// Derived every time, never stored: pinned, nothing to rename or drag.
+describe("TimelineEditor — an imported film's folder", () => {
+  const UPLOAD = "frontier-audio://ep9/audio-ep9-1690000000-film.webm"
+  const SOURCE_ID = "audio-ep9-1690000000-film.webm"
+  const film = { name: "Imported film", fileName: "Imported film.webm", showing: true, onHide: vi.fn(), onShow: vi.fn() }
+  const line = (id: string, start: number, end: number, takeSec?: number) => {
+    const takeId = `audio-${id}-1700000000-take.webm`
+    return cell({
+      id, fileId: "ep9", medium: "media", startTime: start, endTime: end, original: "Imported film.webm",
+      ...(takeSec != null ? { selectedAudioId: takeId } : {}),
+      attachments: {
+        [SOURCE_ID]: { type: "audio", url: UPLOAD, trimStartMs: start * 1000, trimEndMs: end * 1000, durationMs: 27_080 },
+        ...(takeSec != null ? { [takeId]: { type: "audio", url: "frontier-audio://take", durationMs: takeSec * 1000 } } : {}),
+      },
+    } as unknown as Partial<CellData>)
+  }
+  const lines = [line("a", 0.5, 4.0, 3.5), line("b", 4.6, 8.8, 6.0), line("c", 9.2, 13.5, 2.0)]
+  // The heard lines of its audio cue file, on the film's own clock.
+  const heard = [
+    cell({ id: "h1", original: "Whoa there", startTime: 1.0, endTime: 2.0 }),
+    cell({ id: "h2", original: "Easy now", startTime: 5.0, endTime: 6.0 }),
+  ]
+  const draw = (mode: "dubbing" | "audioFirst", over: Record<string, unknown> = {}) =>
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="ep9folder" coreMediaUrl={UPLOAD} film={film} editable cells={lines} timingMode={mode}
+        tracks={deriveTracksForFile(null, { isSubtitleImport: false, hasMediaCells: true, hasAudioCues: false, hasSourceAudio: true })}
+        onRetimeSubtitle={() => {}}
+        onReorderTrack={() => {}}
+        onRenameTrack={() => {}}
+        {...over}
+      />,
+    )
+  const gutterNames = () =>
+    Array.from(screen.getByTestId("tl-scroll").previousElementSibling!.querySelectorAll("span.font-semibold")).map((el) => el.textContent)
+
+  beforeEach(() => {
+    topOwner.value = 1
+    resetVideoDurationsForTests()
+    setVideoDurationSec(UPLOAD, 27.08)
+    localStorage.removeItem("aquilla:tlFoldersClosed:ep9folder")
+  })
+
+  it("holds the film and its Source audio, under the file's name, with Source text outside it", () => {
+    draw("dubbing")
+    expect(gutterNames()).toEqual(["Imported film.webm", "Film", "Source audio", "Source text", "Target audio"])
+    expect(screen.getByTestId("tl-folder-toggle-film-folder")).toHaveAttribute("aria-expanded", "true")
+  })
+
+  it("with an audio cue file, the heard lines get their own row inside it, beside the Source audio", () => {
+    draw("dubbing", { audioCues: heard })
+    expect(gutterNames()).toEqual(["Imported film.webm", "Film", "Source audio", "Source cues", "Source text", "Target audio"])
+    // Both rows draw: the film's sound, cut into its lines, and the heard lines.
+    expect(screen.getAllByTestId("tl-lane").some((lane) => lane.getAttribute("data-variant") === "dialogue")).toBe(true)
+    expect(within(screen.getByTestId("tl-source-regions")).getAllByTestId(/^tl-card-h/)).toHaveLength(2)
+    // One switch for the one sound: on the Source audio row, not on the heard lines.
+    expect(within(screen.getByTestId("tl-film-folder-source-audio-label")).getByTestId("tl-mute-source")).toBeInTheDocument()
+    expect(within(screen.getByTestId("tl-film-folder-cues-label")).queryByRole("button")).toBeNull()
+  })
+
+  it("is pinned: no grip, no menu, and its rows are not among the rows a drag moves", () => {
+    draw("dubbing", { audioCues: heard })
+    for (const id of ["tl-film-folder-label", "tl-film-track-label", "tl-film-folder-source-audio-label", "tl-film-folder-cues-label"]) {
+      const row = screen.getByTestId(id)
+      expect(row).not.toHaveAttribute("data-tl-track-row")
+      expect(within(row).queryByTestId(/^tl-track-grip-/)).toBeNull()
+      expect(within(row).queryByTestId(/^tl-track-menu-/)).toBeNull()
+    }
+    // The rows a drag measures are the tracks below it, Source audio not among them.
+    const gutter = screen.getByTestId("tl-scroll").previousElementSibling!
+    expect(gutter.querySelectorAll("[data-tl-track-row]")).toHaveLength(2)
+  })
+
+  it("folds to one slim row showing the film, and its speaker moves to the heading", () => {
+    draw("audioFirst", { audioCues: heard })
+    fireEvent.click(screen.getByTestId("tl-folder-toggle-film-folder"))
+    expect(gutterNames()).toEqual(["Imported film.webm", "Source text", "Target audio"])
+    const band = screen.getByTestId("tl-folder-lane-film-folder")
+    expect(band).toHaveAttribute("data-collapsed")
+    // The film strip is the summary: its pieces, cut at the lines.
+    expect(within(band).getByTestId("tl-film-lane")).toHaveAttribute("data-summary")
+    expect(within(band).getAllByTestId("tl-film-piece")).toHaveLength(3)
+    expect(screen.queryByTestId("tl-source-regions")).toBeNull()
+    expect(within(screen.getByTestId("tl-film-folder-label")).getByTestId("tl-mute-source")).toBeInTheDocument()
+    expect(screen.getAllByTestId("tl-mute-source")).toHaveLength(1)
+    // Folding is personal, kept for this file.
+    expect(localStorage.getItem("aquilla:tlFoldersClosed:ep9folder")).toContain("film-folder")
+    fireEvent.click(screen.getByTestId("tl-folder-toggle-film-folder"))
+    expect(gutterNames()).toContain("Source cues")
+  })
+
+  it("following the recordings, the heard lines move with the film's pieces", () => {
+    draw("audioFirst", { audioCues: heard })
+    const [a, b] = screen.getAllByTestId("tl-film-piece")
+    const lane = screen.getByTestId("tl-source-regions")
+    // h1 is the film's 1.0 s, 0.5 s into line a's stretch; h2 is 5.0 s, 0.4 s into line b's.
+    const pxPerSec = (parseFloat(b.style.left) - parseFloat(a.style.left)) / 3.5
+    const h1 = within(lane).getByTestId("tl-card-h1")
+    const h2 = within(lane).getByTestId("tl-card-h2")
+    expect(parseFloat(h1.style.left)).toBeCloseTo(parseFloat(a.style.left) + 0.5 * pxPerSec, 0)
+    expect(parseFloat(h2.style.left)).toBeCloseTo(parseFloat(b.style.left) + 0.4 * pxPerSec, 0)
+  })
+
+  it("a linked film gets no folder", () => {
+    draw("dubbing", { coreMediaUrl: "https://www.youtube.com/watch?v=aqbHRKZ1bVs" })
+    expect(screen.queryByTestId("tl-film-folder-label")).toBeNull()
+    expect(gutterNames()[0]).toBe("Film")
+  })
+
+  it("following the recordings, a line nobody has recorded shows its whole stretch of film, never \"cut\"", () => {
+    const unrecorded = [line("a", 0.5, 4.0), { ...line("b", 4.6, 8.8), transcription: "Hi." } as CellData]
+    draw("audioFirst", { cells: unrecorded })
+    expect(screen.getAllByTestId("tl-film-piece")).toHaveLength(2)
+    expect(screen.queryAllByTestId("tl-film-cut")).toHaveLength(0)
+  })
+})
+
+// AQU-2253: with the film pinned as the first row, a timeline scrolled down
+// slid "Film" up OVER the corner's "Tracks" — the track names sat one layer
+// above the corner they are meant to slide under (the ruler's opposite
+// number). The corner is opaque and on top; it draws its own piece of the
+// gutter's edge rule, which it now covers.
+describe("TimelineEditor — the corner stays above the scrolled track names", () => {
+  const z = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1] ?? 0)
+  it("paints the corner above the gutter's rows, with its own piece of the edge rule", () => {
+    render(
+      <TimelineEditor fileId="zc" coreMediaUrl={null} editable onRetimeSubtitle={() => {}}
+        cells={[cell({ id: "d1", medium: "media", startTime: 0, endTime: 2, original: "Hello" })]} />,
+    )
+    const corner = screen.getByTestId("tl-corner").parentElement!
+    const rows = corner.nextElementSibling!
+    expect(z(corner)).toBeGreaterThan(z(rows))
+    // Its piece of the edge rule is AQU-2236's `border-e` on the header, so
+    // the corner has one 1px divider, not two.
+    expect(corner.classList).toContain("border-e")
+  })
+})
+
+// AQU-2260 (Sam, Oct 29): a hover may only NAME an icon-only button.
+describe("TimelineEditor — the toolbar's hovers only name its icons", () => {
+  // Media redesign, layout: the quality toggle is a row of the timeline's
+  // corner ⋯, so its words name it and nothing explains it on hover (no title).
+  it("the quality row's words name it, with no explaining hover", () => {
+    render(
+      <TimelineEditor fileId="q1" coreMediaUrl={null} editable cells={[cell({ id: "c1", startTime: 0, endTime: 2 })]} onRetimeSubtitle={() => {}} />,
+    )
+    const item = inTimelineSettings(() => screen.getByTestId("tl-quality-toggle"))
+    expect(item).toHaveTextContent("Play generated voices at original quality")
+    expect(item).not.toHaveAttribute("title")
+    expect(item.textContent).not.toMatch(/Toggle for|larger downloads/)
+  })
+
+  it("Measure now has no hover; what it does is behind its (i)", async () => {
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="m1" coreMediaUrl={null} editable cells={[cell({ id: "c1", startTime: 0, endTime: 2 })]}
+        onRetimeSubtitle={() => {}} legacyMeasure={{ count: 2, onMeasure: vi.fn() }}
+      />,
+    )
+    await userEvent.setup().hover(screen.getByTestId("tl-measure-run"))
+    await act(() => new Promise((r) => setTimeout(r, 30)))
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    await expectClickNote(screen.getByRole("button", { name: "About Measure now" }), "Nothing else about the takes changes")
   })
 })

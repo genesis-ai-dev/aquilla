@@ -14,6 +14,7 @@
 import { describe, expect, it } from "vitest"
 import {
   DEFAULT_TRACK_IDS,
+  SOURCE_CUES_TRACK_NAME,
   TRACK_KIND_LABELS,
   deriveDefaultTracks,
   deriveTracksForFile,
@@ -89,6 +90,7 @@ describe("deriveDefaultTracks", () => {
       { ...MEDIA, hasAudioCues: true },
       SUBTITLE_IMPORT,
       { ...SUBTITLE_IMPORT, hasAudioCues: true },
+      { ...SUBTITLE_IMPORT, hasLinkedFilm: true },
       { isSubtitleImport: true, hasMediaCells: true, hasAudioCues: true },
     ]
     for (const context of contexts) {
@@ -111,6 +113,32 @@ describe("deriveDefaultTracks", () => {
 })
 
 describe("deriveDefaultTracks — the derivation context", () => {
+  // Sam, Oct 29: "source audio track only shows up when the source that is
+  // imported is literally just audio." A film's own sound lives on the film
+  // track and never makes a Source audio row, on a subtitle file or a book.
+  it("never draws a Source audio row for a linked film's own sound", () => {
+    expect(deriveDefaultTracks({ ...SUBTITLE_IMPORT, hasLinkedFilm: true }).map((t) => t.id)).toEqual([
+      "source-subtitles", "target-subtitles", "target-audio",
+    ])
+    expect(deriveDefaultTracks({
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: true, hasLinkedFilm: true,
+    }).map((t) => t.id)).toEqual(["source-subtitles", "target-audio"])
+  })
+
+  // Sam, Oct 29: no migration, nothing hidden. A film file that already has a
+  // Source audio track (rows made from the film's sound before this rule, or a
+  // video uploaded as the file's recording) keeps it exactly as it was.
+  it("keeps the Source audio row a film file already has from real source audio", () => {
+    expect(deriveDefaultTracks({ ...SUBTITLE_IMPORT, hasLinkedFilm: true, hasMediaCells: true }).map((t) => t.id))
+      .toContain("source-audio")
+    expect(deriveDefaultTracks({
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: true,
+      hasLinkedFilm: true, hasSourceAudio: true,
+    }).map((t) => t.id)).toEqual(["source-subtitles", "source-audio", "target-audio"])
+    expect(deriveDefaultTracks({ ...SUBTITLE_IMPORT, hasLinkedFilm: true, hasAudioCues: true }).map((t) => t.id))
+      .toContain("source-audio")
+  })
+
   it("gives a media file the stage-1 shape, labels included", () => {
     // The whole point of the context: every dubbing project that exists must
     // see nothing at all change after stage 2.
@@ -143,13 +171,51 @@ describe("deriveDefaultTracks — the derivation context", () => {
     ])
   })
 
-  it("draws it once there are cues for it to hold", () => {
+  it("draws it once there are cues for it to hold, as the Source cues row", () => {
     expect(shape(deriveDefaultTracks({ ...SUBTITLE_IMPORT, hasAudioCues: true }))).toEqual([
       ["source-subtitles", "source-subtitles", "Source text", 0, null],
       ["target-subtitles", "target-subtitles", "Target text", 1, null],
-      ["source-audio", "source-audio", "Source audio", 2, null],
+      ["source-audio", "source-audio", "Source cues", 2, null],
       ["target-audio", "target-audio", "Target audio", 3, null],
     ])
+  })
+
+  // Sam, Oct 30: the row that holds the audio VTT's cues is "Source cues". The
+  // kind and id stay "source-audio" (persisted in trackOverrides), so only the
+  // name moves, and a row of real source audio keeps "Source audio".
+  describe("the Source cues name", () => {
+    const BOOK: TrackDerivationContext = {
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: true,
+    }
+    const sourceRow = (context: TrackDerivationContext) =>
+      deriveDefaultTracks(context).find((t) => t.id === "source-audio")
+
+    it("names the cue row Source cues on a film's subtitle file and on a book with only cues", () => {
+      expect(SOURCE_CUES_TRACK_NAME).toBe("Source cues")
+      expect(sourceRow({ ...SUBTITLE_IMPORT, hasAudioCues: true, hasLinkedFilm: true })?.name).toBe("Source cues")
+      expect(sourceRow({ ...BOOK, hasAudioCues: true })?.name).toBe("Source cues")
+    })
+
+    it("keeps Source audio for a row of real source audio", () => {
+      expect(sourceRow({ ...BOOK, hasSourceAudio: true })?.name).toBe("Source audio")
+      expect(sourceRow({ ...BOOK, hasSourceAudio: true, hasAudioCues: true })?.name).toBe("Source audio")
+      expect(sourceRow(MEDIA)?.name).toBe("Source audio")
+    })
+
+    // Sam, Oct 30: a YouTube film plus an uploaded recording of the source is a
+    // media file (the recording's rows), so the recording keeps its own Source
+    // audio row beside the film.
+    it("keeps a YouTube film's uploaded recording on its own Source audio row", () => {
+      expect(sourceRow({ ...MEDIA, hasLinkedFilm: true })?.name).toBe("Source audio")
+    })
+
+    it("still gives way to a rename", () => {
+      const tracks = deriveTracksForFile(
+        { trackOverrides: { "source-audio": { name: "Heard lines" } } },
+        { ...SUBTITLE_IMPORT, hasAudioCues: true },
+      )
+      expect(tracks.find((t) => t.id === "source-audio")?.name).toBe("Heard lines")
+    })
   })
 
   it("keeps every other row's order identical across that row appearing", () => {
@@ -162,6 +228,31 @@ describe("deriveDefaultTracks — the derivation context", () => {
       deriveDefaultTracks({ ...SUBTITLE_IMPORT, hasAudioCues: true }).map((t) => [t.id, t.order]),
     )
     for (const track of before) expect(after.get(track.id)).toBe(track.order)
+  })
+
+  // AQU-1758: books and documents open on the timeline since the Audio view
+  // went. Without source audio of their own they have no Source-audio row.
+  it("gives a book or document with no source audio no Source-audio row", () => {
+    const BOOK: TrackDerivationContext = {
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: true,
+    }
+    expect(shape(deriveDefaultTracks(BOOK))).toEqual([
+      ["source-subtitles", "source-subtitles", "Source text", 0, null],
+      ["target-audio", "target-audio", "Target audio", 3, null],
+    ])
+    // A timed file that is neither subtitles nor media keeps its three rows.
+    expect(shape(deriveDefaultTracks({ ...BOOK, sequenceOrdered: false }))).toEqual(DEFAULT_SHAPE)
+  })
+
+  it("keeps the Source-audio row on a book that has source audio to draw", () => {
+    const BOOK: TrackDerivationContext = {
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: true,
+    }
+    for (const extra of [{ hasSourceAudio: true }, { hasAudioCues: true }]) {
+      expect(deriveDefaultTracks({ ...BOOK, ...extra }).map((t) => t.id)).toEqual([
+        "source-subtitles", "source-audio", "target-audio",
+      ])
+    }
   })
 
   it("lets media cells win over the subtitle-import flag", () => {
@@ -358,6 +449,28 @@ describe("mergeTrackOverrides — the kinds a user makes (stage 2)", () => {
     expect(tracks[2].sourceTrackId).toBeUndefined()
   })
 
+  // AQU-2252 (Sam, Oct 29): every track sets its lines' lengths unless it was
+  // made a layer, which is the only thing stored.
+  it("carries an added audio track made a layer", () => {
+    const tracks = merge({ "trk-a": { kind: "audio", name: "Music", setsLineLengths: false } })
+    expect(tracks[3]).toMatchObject({ id: "trk-a", setsLineLengths: false })
+  })
+
+  it("leaves an added audio track setting lengths by default — absent, not invented", () => {
+    const tracks = merge({ "trk-a": { kind: "audio", name: "Boaz" } })
+    expect(tracks[3].setsLineLengths).toBeUndefined()
+  })
+
+  it("ignores the switch on the main track, which always sets its lines' lengths", () => {
+    const tracks = merge({ "target-audio": { setsLineLengths: false } as never })
+    expect(tracks[2].setsLineLengths).toBeUndefined()
+  })
+
+  it("ignores the switch on a folder, which holds no takes", () => {
+    const tracks = merge({ grp: { kind: "folder", name: "Dubs", setsLineLengths: false } })
+    expect(tracks.find((t) => t.id === "grp")!.setsLineLengths).toBeUndefined()
+  })
+
   // The palette is this build's rendering, not the contract — see
   // PersistedTrackPatch.color. An id from a newer client has to survive the
   // merge intact so the renderer is the one that decides to fall back.
@@ -495,5 +608,52 @@ describe("deriveTracksForFile", () => {
       ["target-subtitles", "target-subtitles", "Armenian", 1, null],
       ["target-audio", "target-audio", "Target audio", 3, null],
     ])
+  })
+})
+
+describe("a YouTube film linked with no lines yet (Nov 8)", () => {
+  it("draws no Source audio row: the film's sound is the film track's", () => {
+    const ids = deriveDefaultTracks({
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: false,
+      hasLinkedFilm: true, hasSourceAudio: false,
+    }).map((t) => t.id)
+    expect(ids).not.toContain("source-audio")
+    expect(ids).toEqual(["source-subtitles", "target-audio"])
+  })
+  it("with a recording of its own, the Source audio row is drawn", () => {
+    const ids = deriveDefaultTracks({
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: false,
+      hasLinkedFilm: true, hasSourceAudio: true,
+    }).map((t) => t.id)
+    expect(ids).toContain("source-audio")
+  })
+  it("a time-ordered file with no film keeps the three rows it always had", () => {
+    expect(deriveDefaultTracks({
+      isSubtitleImport: false, hasMediaCells: false, hasAudioCues: false, sequenceOrdered: false,
+    }).map((t) => t.id)).toEqual(["source-subtitles", "source-audio", "target-audio"])
+  })
+})
+
+describe("track volume (AQU-2664)", () => {
+  it("carries a stored volume onto a default row and an added track", () => {
+    const tracks = mergeTrackOverrides(deriveDefaultTracks(), {
+      "target-audio": { volumeDb: -9 },
+      "trk-music": { kind: "audio", name: "Music", volumeDb: 3.5 },
+    })
+    expect(tracks.find((tr) => tr.id === "target-audio")?.volumeDb).toBe(-9)
+    expect(tracks.find((tr) => tr.id === "trk-music")?.volumeDb).toBe(3.5)
+  })
+
+  it("reads an unusable or out-of-range volume as none, and clamps nothing silently", () => {
+    const tracks = mergeTrackOverrides(deriveDefaultTracks(), {
+      "target-audio": { volumeDb: Number.NaN },
+      "trk-a": { kind: "audio", name: "A", volumeDb: "3" as unknown as number },
+      "trk-b": { kind: "audio", name: "B", volumeDb: 40 },
+    })
+    for (const id of ["target-audio", "trk-a", "trk-b"]) expect(tracks.find((tr) => tr.id === id)?.volumeDb).toBeUndefined()
+  })
+
+  it("has no volume (0 dB) on a track nobody set", () => {
+    expect(deriveTracksForFile(null).every((tr) => tr.volumeDb === undefined)).toBe(true)
   })
 })

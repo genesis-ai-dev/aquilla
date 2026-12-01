@@ -42,6 +42,15 @@ describe("deriveCellAreaState", () => {
     ).toBe("ready-empty")
   })
 
+  it("keeps a linked picture usable before any caption segments exist", () => {
+    expect(deriveCellAreaState({ ...open, cellCount: 0, hasLinkedPicture: true }).kind)
+      .toBe("ready")
+    expect(deriveCellAreaState({ ...open, cellCount: 0, hasLinkedPicture: true,
+      cellsLoading: true }).kind).toBe("syncing-empty")
+    expect(deriveCellAreaState({ ...open, cellCount: 0, hasLinkedPicture: true,
+      cellsError: true }).kind).toBe("load-error")
+  })
+
   it("returns load-error instead of ready-empty when the cells read failed", () => {
     expect(
       deriveCellAreaState({ ...open, cellCount: 0, cellsError: true }).kind
@@ -72,3 +81,14 @@ describe("deriveCellAreaState", () => {
     }
   })
 })
+
+describe("an empty time-ordered file someone may add media to (import map, Nov 8)", () => {
+  const settled = { activeFileId: "f1", cellCount: 0, syncStatus: "live" as const, cellsLoading: false, cellsError: false }
+  it("opens on its media card, not the generic empty screen", () => {
+    expect(deriveCellAreaState({ ...settled, offersMediaCard: true }).kind).toBe("ready")
+  })
+  it("someone who may not add media still sees the generic empty screen", () => {
+    expect(deriveCellAreaState({ ...settled, offersMediaCard: false }).kind).toBe("ready-empty")
+  })
+})
+

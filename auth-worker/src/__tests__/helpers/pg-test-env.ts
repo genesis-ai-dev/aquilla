@@ -8,28 +8,34 @@
 // family as Neon, so dialect + FTS (generated tsvector) are validated for real.
 //
 // `env` is a module singleton; vitest isolates test files into separate workers,
-// so each file gets its own PGlite. setup-migrations.ts loads the schema before
-// the suite and truncates between tests.
+// so each file gets its own PGlite. That PGlite is a copy of the template the
+// run built once (db/shared/test-pg-harness.ts), so the schema is already in
+// it; setup-migrations.ts switches the session on before the suite and resets
+// between tests.
 import { PGlite } from "@electric-sql/pglite"
-import { readFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
-import path from "node:path"
 import { PostgresDb, type PgExecutor } from "../../../../db/shim/postgres"
-import { installTestLaneFill } from "../../../../db/shared/test-lane-fill"
-
-const SCHEMA = readFileSync(
-  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../db/postgres/schema.sql"),
-  "utf8",
-)
+import { rewriteTestLaneResolve } from "../../../../db/shared/test-lane-fill"
+import { TEST_PG_RESET_SQL, TEST_PG_SESSION_SQL, testPgTemplate } from "../../../../db/shared/test-pg-harness"
+import { guardPoolOverflow } from "../../../../db/shared/test-pool-guard"
 
 // Mirror the production shim's type coercion (makePostgres): int8 (COUNT/SUM,
 // server_seq, *_ms) → JS number, so test assertions see the same types prod does
 // instead of PGlite's default bigint-as-string.
-export const pg = new PGlite({ parsers: { 20: (v: string) => Number(v), 1700: (v: string) => Number(v) } })
+export const pg = new PGlite({
+  loadDataDir: await testPgTemplate(() => new PGlite()),
+  parsers: { 20: (v: string) => Number(v), 1700: (v: string) => Number(v) },
+})
 
 function pgliteExecutor(db: PGlite): PgExecutor {
-  const wrap = (q: { query: PGlite["query"]; transaction?: PGlite["transaction"] }): PgExecutor => ({
+  const wrap = (q: { query: PGlite["query"]; exec: PGlite["exec"]; transaction?: PGlite["transaction"] }): PgExecutor => ({
     async run(sql, params) {
+      sql = rewriteTestLaneResolve(sql)
+      // postgres.js sends a parameterless unsafe() over the simple protocol,
+      // which accepts several statements (migration replays rely on it).
+      if (params.length === 0) {
+        const last = (await q.exec(sql)).at(-1)
+        return { rows: (last?.rows ?? []) as Record<string, unknown>[], rowCount: last?.affectedRows ?? last?.rows.length ?? 0 }
+      }
       const r = await q.query<Record<string, unknown>>(sql, params as unknown[])
       return { rows: r.rows, rowCount: (r as { affectedRows?: number }).affectedRows ?? r.rows.length }
     },
@@ -75,7 +81,9 @@ export const snapshotsBucket = {
 // Platform-admin identity is by email — the seeded "root" user gets
 // root@example.com (see seedUser), so that's the test allowlist.
 export const env = {
-  AQUILLA_PG: new PostgresDb(pgliteExecutor(pg)) as unknown as AquillaDb,
+  // AQU-2613: a request may not have more statements in flight than its pool
+  // (DEFAULT_POOL_MAX) holds. See db/shared/test-pool-guard.ts.
+  AQUILLA_PG: guardPoolOverflow(new PostgresDb(pgliteExecutor(pg))) as unknown as AquillaDb,
   SNAPSHOTS: snapshotsBucket as unknown as R2Bucket,
   SECRET_KEY: "frontier-test-secret",
   SYNC_SECRET_KEY: "sync-secret",
@@ -90,11 +98,19 @@ export const env = {
   DEFAULT_LLM_MODEL: "openai/gpt-5.6-luna",
   OPENROUTER_API_KEY: undefined as string | undefined,
   ENVIRONMENT: "test",
+  // AQU-2686: deployed environments switch PIN access links off. The suites
+  // that exercise the feature itself need it on; access-links-switch.test.ts
+  // covers the off state by overriding this per request.
+  ACCESS_LINKS_ENABLED: "true" as string | undefined,
   // AI budget controls (AQU-265). Tests override these per-suite as needed.
   AI_BUDGET_ENFORCE: undefined as string | undefined,
   AI_ALLOWED_MODELS: undefined as string | undefined,
   AI_USER_DAILY_REQUEST_LIMIT: undefined as string | undefined,
   AI_GLOBAL_DAILY_REQUEST_LIMIT: undefined as string | undefined,
+  // Platform AI spend ceiling (AQU-1869). Undefined → the module's $500/day
+  // default, which an empty ledger never reaches, so existing suites are
+  // unaffected. The spend-ceiling suite overrides it per test.
+  AI_DAILY_SPEND_CEILING_USD: undefined as string | undefined,
   AGENT_MODEL_DEFAULT: undefined as string | undefined,
   // Site-admin identity by email: "root" (root@example.com) is the test admin.
   ADMIN_EMAILS: "root@example.com" as string | undefined,
@@ -113,21 +129,20 @@ export const env = {
   STRIPE_PRICE_ADDON: "price_test_addon",
 }
 
-/** Load the canonical Postgres schema into the test PGlite (call once, beforeAll). */
+/**
+ * Ready the test PGlite's session (call once, beforeAll). The canonical schema
+ * and the lane-fill trigger came with the template the database was loaded
+ * from; what a data directory cannot carry is the session setting that
+ * switches the fill on.
+ */
 export async function initTestSchema(): Promise<void> {
-  await pg.exec(SCHEMA)
-  // lane_id is NOT NULL. Tests that omit it get a lane minted by this trigger.
-  await installTestLaneFill((sql) => pg.exec(sql))
+  await pg.exec(TEST_PG_SESSION_SQL)
 }
 
-/** Truncate every app table + reset identities, and empty the R2 stub, between tests. */
+/** Empty every app table + reset identities, and empty the R2 stub, between tests. */
 export async function resetTestDb(): Promise<void> {
   snapshotObjects.clear()
-  await pg.exec(`DO $$ DECLARE r RECORD; BEGIN
-    FOR r IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
-      EXECUTE 'TRUNCATE TABLE ' || quote_ident(r.tablename) || ' RESTART IDENTITY CASCADE';
-    END LOOP; END $$;`)
-  await pg.exec(`SELECT set_config('aquilla.test_lane_fill', 'on', false)`)
+  await pg.exec(TEST_PG_RESET_SQL)
 }
 
 /** No-op: D1 migrations are replaced by the Postgres schema load (initTestSchema). */

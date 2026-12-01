@@ -1,30 +1,22 @@
+import { SettingHighlighter } from "@/hooks/useSettingHighlight"
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { Navigate, Routes, Route, useParams, useLocation, type Location } from "react-router-dom"
+import { Navigate, Routes, Route, useParams, useLocation, matchPath, type Location } from "react-router-dom"
+import { ACCESS_AUDIT_REDIRECT } from "@/lib/access/people-lens"
+import { TeamToAccessRedirect } from "@/pages/TeamToAccessRedirect"
 import { OrgHome } from "@/components/org/OrgHome"
 import { OrgHomeRoute } from "@/components/org/OrgHomeRoute"
 import { OrgOverview } from "@/components/org/OrgOverview"
 import { OrgProjectsPage } from "@/components/org/OrgProjectsPage"
 import { OrgRouteGate } from "@/components/org/OrgRouteGate"
 import { ProductTourProvider } from "@/context/ProductTourContext"
-import { ArchivedProjects } from "@/components/org/ArchivedProjects"
-import { ProjectOverview } from "@/components/org/ProjectOverview"
-import { AssignedToMe } from "@/components/org/AssignedToMe"
-import { SharedProjectsPage } from "@/components/org/SharedProjectsPage"
 import { resumeOrgPath, projectMemoryPath } from "@/lib/navigation/org-paths"
-import { JoinPage } from "@/components/JoinPage"
-import { AccessLinkPage } from "@/components/AccessLinkPage"
-import { JoinOrgPage } from "@/components/JoinOrgPage"
-import { VerifyEmailPage } from "@/components/VerifyEmailPage"
-import { OnboardingWizard } from "@/components/onboarding/OnboardingWizard"
-import { ResetPassword } from "@/pages/ResetPassword"
-import { BillingSelection } from "@/pages/BillingSelection"
+import { DesktopGoogleReturn } from "@/components/auth/DesktopGoogleReturn"
+import { GoogleLoginReturn } from "@/pages/GoogleLoginReturn"
 import { Login } from "@/pages/Login"
-import { PrivacyPolicy } from "@/pages/PrivacyPolicy"
 import { NotFound } from "@/pages/NotFound"
 import { DevLoginRoute } from "@/components/DevLoginRoute"
 import { DevLogoutRoute } from "@/components/DevLogoutRoute"
 import { MarketingLoginRoute } from "@/components/MarketingLoginRoute"
-import { Preferences, PreferencesDialog } from "@/pages/Preferences"
 import { SyncingProvider, useSyncing } from "@/context/SyncingContext"
 import { OrgProvider } from "@/context/OrgContext"
 import { OutboxProvider } from "@/context/OutboxContext"
@@ -32,8 +24,19 @@ import { OfflineStoreProvider } from "@/context/OfflineStoreContext"
 import { OfflineSyncManagerMount } from "@/components/OfflineSyncManagerMount"
 import { UnsyncedOfflineWorkGuard } from "@/components/UnsyncedOfflineWorkGuard"
 import { OfflineShutdownGuard } from "@/components/OfflineShutdownGuard"
+import { OfflineLaunchResume } from "@/components/OfflineLaunchResume"
 import { LocalLlmConfigMount } from "@/components/LocalLlmConfigMount"
+import { PersonPrefsSyncMount } from "@/components/PersonPrefsSyncMount"
 import { ConflictToast } from "@/components/ConflictToast"
+import { OfflineLeaderWatchdog } from "@/components/OfflineLeaderWatchdog"
+import { DesktopUpdatePrompt } from "@/components/DesktopUpdatePrompt"
+import { HotBundleBoot } from "@/components/HotBundleBoot"
+import { TitlebarDragStrip } from "@/components/TitlebarDragStrip"
+import { useHoldAppFrame } from "@/hooks/useAppFrame"
+import { useTopBannerDrag } from "@/hooks/useMacTitlebarOverlay"
+import { NewerOfflineDataNotice } from "@/components/NewerOfflineDataNotice"
+import { OfflineProjectAccessWatch } from "@/components/OfflineProjectAccessWatch"
+import { OfflineRefusedWritesNotice } from "@/components/OfflineRefusedWritesNotice"
 import { NavHistoryProvider } from "@/context/NavHistoryContext"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { LoadingOverlay } from "@/components/ui/loading-overlay"
@@ -41,8 +44,11 @@ import { Toaster } from "@/components/ui/toast"
 import { AiModelConsentDialog } from "@/components/AiModelConsentDialog"
 import { AiModelDownloadChip } from "@/components/AiModelDownloadChip"
 import { AudioBulkProgressBanner } from "@/components/AudioBulkProgressBanner"
+import { CompletionBatchStatusHost } from "@/components/CompletionBulkProgressBanner"
 import { PrivateModeBanner } from "@/components/PrivateModeBanner"
+import { StorageFullBanner } from "@/components/StorageFullBanner"
 import { SessionExpiredBanner } from "@/components/SessionExpiredBanner"
+import { AdminElevationPrompt } from "@/components/admin/AdminElevationPrompt"
 import { ExpiredSessionGate } from "@/components/ExpiredSessionGate"
 import { useAccounts } from "@/hooks/useAccounts"
 import {
@@ -54,18 +60,100 @@ import { isJwtExpired } from "@/lib/frontier/auth"
 import { SessionHydrationError } from "@/components/SessionHydrationError"
 import { AccountTransitionError } from "@/components/AccountTransitionError"
 import { isSessionHydrationRequiredPath } from "@/lib/navigation/session-routes"
-import { VersionBadge } from "@/components/VersionBadge"
-import { UpdateBanner } from "@/components/UpdateBanner"
+import { InFlowVersionProvider, VersionBadge } from "@/components/VersionBadge"
+import { UpdateOnNavigate } from "@/components/UpdateIndicator"
 import { hydratePrefetchStatus } from "@/lib/audio/prefetch"
 import { probeOpfsAvailability } from "@/lib/storage/opfs-availability"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useGlobalAudioShortcuts } from "@/hooks/useGlobalAudioShortcuts"
 import { useSessionRefresh } from "@/hooks/useSessionRefresh"
-import { AgentModeRoute } from "@/components/agent/AgentModeRoute"
+import { ProjectWorkspaceRoute } from "@/components/ProjectWorkspaceRoute"
+import { SmartExtensionsGate } from "@/components/tools/SmartExtensionsGate"
+import { BuildJobNotifier } from "@/components/tools/builder/BuildJobNotifier"
+import { ProjectElevationBoundary } from "@/components/ProjectElevationBoundary"
+import { RedirectToProjectOverview } from "@/components/RedirectToProjectOverview"
 
+// AQU-2093: pages most visits never open (invites, onboarding, billing, account
+// recovery, preferences, the assigned and archived lists) load when visited,
+// so their code stays off the first load.
+const SharedProjectsPage = lazy(() =>
+  import("@/components/org/SharedProjectsPage").then((m) => ({ default: m.SharedProjectsPage })),
+)
+const AssignedToMe = lazy(() =>
+  import("@/components/org/AssignedToMe").then((m) => ({ default: m.AssignedToMe })),
+)
+const ArchivedProjects = lazy(() =>
+  import("@/components/org/ArchivedProjects").then((m) => ({ default: m.ArchivedProjects })),
+)
+const JoinPage = lazy(() =>
+  import("@/components/JoinPage").then((m) => ({ default: m.JoinPage })),
+)
+const AccessLinkPage = lazy(() =>
+  import("@/components/AccessLinkPage").then((m) => ({ default: m.AccessLinkPage })),
+)
+const JoinOrgPage = lazy(() =>
+  import("@/components/JoinOrgPage").then((m) => ({ default: m.JoinOrgPage })),
+)
+const VerifyEmailPage = lazy(() =>
+  import("@/components/VerifyEmailPage").then((m) => ({ default: m.VerifyEmailPage })),
+)
+const Signup = lazy(() =>
+  import("@/pages/Signup").then((m) => ({ default: m.Signup })),
+)
+const BillingSelection = lazy(() =>
+  import("@/pages/BillingSelection").then((m) => ({ default: m.BillingSelection })),
+)
+const ParatextProjectsPage = lazy(() =>
+  import("@/pages/ParatextBridge/ParatextProjectsPage").then((m) => ({ default: m.ParatextProjectsPage })),
+)
+const ParatextBookPage = lazy(() =>
+  import("@/pages/ParatextBridge/ParatextBookPage").then((m) => ({ default: m.ParatextBookPage })),
+)
+const ParatextProjectPage = lazy(() =>
+  import("@/pages/ParatextBridge/ParatextProjectPage").then((m) => ({ default: m.ParatextProjectPage })),
+)
+const ThisComputerPage = lazy(() =>
+  import("@/pages/ThisComputer/ThisComputerPage").then((m) => ({ default: m.ThisComputerPage })),
+)
+const ParatextOpenPage = lazy(() =>
+  import("@/pages/ParatextBridge/ParatextOpenPage").then((m) => ({ default: m.ParatextOpenPage })),
+)
+const ResetPassword = lazy(() =>
+  import("@/pages/ResetPassword").then((m) => ({ default: m.ResetPassword })),
+)
+const Preferences = lazy(() =>
+  import("@/pages/Preferences").then((m) => ({ default: m.Preferences })),
+)
+const PreferencesDialog = lazy(() =>
+  import("@/pages/Preferences").then((m) => ({ default: m.PreferencesDialog })),
+)
 // Heavy workspace / admin routes — loaded only when navigated to
+// The Smart Extensions mount context pulls in the extension SDK and first-party
+// tool bundles, so it loads with the workspace rather than on first paint.
 const ProjectWorkspace = lazy(() =>
-  import("@/components/ProjectWorkspace").then((m) => ({ default: m.ProjectWorkspace })),
+  Promise.all([
+    import("@/components/ProjectWorkspace"),
+    import("@/components/tools/ToolsMountContext"),
+  ]).then(([m, { ToolsMountProvider }]) => ({
+    // Smart Extensions (prototype): the project's installed extensions feed
+    // the panel, inline and editor mounts inside the workspace. One stable
+    // component type, so surface hops keep the instance (AQU-1496).
+    default: function ProjectWorkspaceWithExtensions() {
+      return (
+        <ToolsMountProvider>
+          <m.ProjectWorkspace />
+        </ToolsMountProvider>
+      )
+    },
+  })),
+)
+// The project overview (plans, autopilot, date pickers) and the external
+// checker page are routes of their own; keep them off the first load.
+const ProjectOverview = lazy(() =>
+  import("@/components/org/ProjectOverview").then((m) => ({ default: m.ProjectOverview })),
+)
+const CheckingPage = lazy(() =>
+  import("@/components/checking/CheckingPage").then((m) => ({ default: m.CheckingPage })),
 )
 const OrgDataEgress = lazy(() =>
   import("@/pages/OrgDataEgress").then((m) => ({ default: m.OrgDataEgress })),
@@ -80,8 +168,16 @@ const ProjectSettingsDialog = lazy(() =>
 // inside ProjectWorkspace shell (lazy-imported there). The routes below all
 // point to ProjectWorkspace; the shell detects the path suffix and swaps only
 // the main content area. These top-level lazy imports are intentionally removed.
-const MembersPage = lazy(() =>
-  import("@/pages/MembersPage").then((m) => ({ default: m.MembersPage })),
+const OrgAccessPage = lazy(() =>
+  import("@/pages/OrgAccessPage").then((m) => ({ default: m.OrgAccessPage })),
+)
+const OrgAccessPersonPage = lazy(() =>
+  import("@/pages/OrgAccessPersonPage").then((m) => ({ default: m.OrgAccessPersonPage })),
+)
+// AQU-1958: org-wide comments view — the project Comments page's list across
+// every project in the org the caller can see.
+const OrgCommentsPage = lazy(() =>
+  import("@/pages/OrgCommentsPage").then((m) => ({ default: m.OrgCommentsPage })),
 )
 const Settings = lazy(() =>
   import("@/pages/Settings").then((m) => ({ default: m.Settings })),
@@ -104,6 +200,9 @@ const OrgSettingsProviders = lazy(() =>
 const OrgSettingsMonday = lazy(() =>
   import("@/pages/Settings").then((m) => ({ default: m.OrgSettingsMonday })),
 )
+const OrgSettingsAirtable = lazy(() =>
+  import("@/pages/Settings").then((m) => ({ default: m.OrgSettingsAirtable })),
+)
 const OrgSettingsRules = lazy(() =>
   import("@/pages/Settings").then((m) => ({ default: m.OrgSettingsRules })),
 )
@@ -114,14 +213,13 @@ const OrgSettingsKnowledge = lazy(() =>
 const ConnectAgent = lazy(() =>
   import("@/pages/ConnectAgent").then((m) => ({ default: m.ConnectAgent })),
 )
+// OAuth consent for MCP hosts (ChatGPT plugin, Claude, Codex) — the identity
+// worker's /oauth/authorize redirects here.
+const OAuthConsent = lazy(() =>
+  import("@/pages/OAuthConsent").then((m) => ({ default: m.OAuthConsent })),
+)
 const MondayOAuthCallback = lazy(() =>
   import("@/pages/settings/MondayOAuthCallback").then((m) => ({ default: m.MondayOAuthCallback })),
-)
-const TeamsList = lazy(() =>
-  import("@/components/org/TeamsList").then((m) => ({ default: m.TeamsList })),
-)
-const TeamDetail = lazy(() =>
-  import("@/components/org/TeamDetail").then((m) => ({ default: m.TeamDetail })),
 )
 const TeamSettingsIndex = lazy(() =>
   import("@/pages/TeamSettings").then((m) => ({ default: m.TeamSettingsIndex })),
@@ -142,6 +240,23 @@ const ApproveChangeset = lazy(() =>
 const ProjectApprovals = lazy(() =>
   import("@/pages/ProjectApprovals/ProjectApprovals").then((m) => ({ default: m.ProjectApprovals })),
 )
+const ToolsPage = lazy(() =>
+  Promise.all([
+    import("@/pages/Tools/ToolsPage"),
+    import("@/components/tools/ToolsMountContext"),
+  ]).then(([m, { ToolsMountProvider }]) => ({
+    default: function ToolsPageWithMount() {
+      return (
+        <ToolsMountProvider>
+          <m.ToolsPage />
+        </ToolsMountProvider>
+      )
+    },
+  })),
+)
+const ToolRunPage = lazy(() =>
+  import("@/pages/Tools/ToolRunPage").then((m) => ({ default: m.ToolRunPage })),
+)
 void hydratePrefetchStatus()
 void probeOpfsAvailability()
 
@@ -153,9 +268,10 @@ function GlobalAudioShortcuts() {
 function SyncFreezeOverlay() {
   const t = useT()
   const { syncing } = useSyncing()
+  const titlebarDrag = useTopBannerDrag()
   if (!syncing) return null
   return (
-    <div className="fixed top-0 left-0 right-0 z-40 bg-amber-50 text-amber-800 border-b border-amber-200 px-3 py-1 text-xs text-center">
+    <div {...titlebarDrag} className="fixed top-0 left-0 right-0 z-40 mac-titlebar-clear bg-amber-50 text-amber-800 border-b border-amber-200 px-3 py-1 text-xs text-center">
       {t("workspace.syncFreezeOverlay")}
     </div>
   )
@@ -235,8 +351,18 @@ function AppEntry() {
   return <Navigate to={resumeOrgPath()} replace />
 }
 
-/** Fallback used while lazy route chunks are loading (e.g. the workspace). */
+/** Full-screen loader for page states that are not a chunk load (session gating). */
 function RouteLoadingFallback() {
+  return <LoadingOverlay />
+}
+
+/**
+ * Suspense fallback while a lazy route chunk loads (e.g. the workspace). It
+ * sits between two AppShell routes, so it keeps the app frame up. Only for
+ * Suspense: AppEntry's gating states can last indefinitely and must not hold.
+ */
+function SuspenseRouteFallback() {
+  useHoldAppFrame()
   return <LoadingOverlay />
 }
 
@@ -247,7 +373,13 @@ function RedirectToProjectMemory({ section }: { section?: string }) {
   return <Navigate to={`${projectMemoryPath(id!, section)}${search}`} replace />
 }
 
-function LazyRoute({ children, fallback = <RouteLoadingFallback /> }: { children: ReactNode; fallback?: ReactNode }) {
+/** Smart Extensions were "Tools" in the first prototype: keep old links working. */
+function RedirectToExtensions() {
+  const { id, toolId } = useParams<{ id: string; toolId?: string }>()
+  return <Navigate to={`/project/${id}/extensions${toolId ? `/${toolId}` : ""}`} replace />
+}
+
+function LazyRoute({ children, fallback = <SuspenseRouteFallback /> }: { children: ReactNode; fallback?: ReactNode }) {
   return <Suspense fallback={fallback}>{children}</Suspense>
 }
 
@@ -293,13 +425,28 @@ export default function App() {
       <OfflineSyncManagerMount />
       <UnsyncedOfflineWorkGuard />
       <OfflineShutdownGuard />
+      <OfflineLaunchResume />
       <LocalLlmConfigMount />
+      <PersonPrefsSyncMount />
       <TooltipProvider delay={600}>
         <SyncingProvider>
+        <InFlowVersionProvider>
           <PrivateModeBanner />
+          {/* AQU-1865: nearly-full origin storage — the caches shed themselves,
+              but only the user can free the disk. */}
+          <StorageFullBanner />
           <ConflictToast />
+          <OfflineLeaderWatchdog />
+          <DesktopUpdatePrompt />
+          <HotBundleBoot />
+          <TitlebarDragStrip />
+          <NewerOfflineDataNotice />
+          <OfflineProjectAccessWatch />
+          <OfflineRefusedWritesNotice />
           {/* AQU-293: session-expiry banner — must be inside Router (uses useLocation) */}
           <SessionExpiredBanner />
+          {/* AQU-1322: admin step-up dialog; renders nothing until a 403 "elevation required" lands. */}
+          <AdminElevationPrompt />
           {/* AQU-885: a stored JWT that's already expired at boot goes straight to
               re-auth instead of rendering a shell that silently empties out. */}
           <ExpiredSessionGate />
@@ -319,10 +466,14 @@ export default function App() {
           <AiModelConsentDialog />
           <AiModelDownloadChip />
           <AudioBulkProgressBanner />
+          {/* Batch drafting keeps running after the user leaves the editor.
+              Its progress, completion and failure are a bottom-right toast. */}
+          <CompletionBatchStatusHost />
           <GlobalAudioShortcuts />
           <VersionBadge />
-          <UpdateBanner />
+          <UpdateOnNavigate />
           <Toaster />
+        </InFlowVersionProvider>
         </SyncingProvider>
       </TooltipProvider>
     </OfflineStoreProvider>
@@ -332,45 +483,63 @@ export default function App() {
 function AppRoutes() {
   const location = useLocation()
   const backgroundLocation = (location.state as { backgroundLocation?: Location } | null)?.backgroundLocation
+  // A bookmark or OAuth return has no background page. Mount just the dialog
+  // so a second settings screen or a background redirect cannot take over.
+  const directLoginMethods = !backgroundLocation && !!matchPath("/preferences/login-methods", location.pathname)
+  const showMainRoute = !directLoginMethods && !(backgroundLocation && matchPath("/preferences/login-methods", backgroundLocation.pathname))
 
   return (
     <>
+      <BuildJobNotifier />
+      <DesktopGoogleReturn />
+      {/* AQU-2265: `?highlight=<id>` scrolls to one setting and flashes it. */}
+      <SettingHighlighter />
       {/* Workspace routes intentionally suspend to this outer boundary: when
           entered through useOpenWorkspace's transition, React keeps the source
           project overview mounted so its blocking "Opening project" overlay
           remains observable. Org lazy routes catch suspension locally below. */}
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <Routes location={backgroundLocation ?? location}>
+      <Suspense fallback={<SuspenseRouteFallback />}>
+        {showMainRoute && <Routes location={backgroundLocation ?? location}>
         {/* Eager — needed for first paint / sign-in flow */}
         <Route path="/" element={<AppEntry />} />
         {/* The workspace entry. `/` is marketing at the edge, so this is the
             URL that opens the app — marketing "Open app" CTAs point here. */}
         <Route path="/connect-agent" element={<LazyRoute><ConnectAgent /></LazyRoute>} />
+        <Route path="/oauth/consent" element={<LazyRoute><OAuthConsent /></LazyRoute>} />
         <Route path="/app" element={<AppEntry />} />
         <Route path="/projects" element={<Navigate to={resumeOrgPath()} replace />} />
-        <Route path="/projects/:id" element={<ProjectOverview />} />
+        <Route path="/projects/:id" element={<ProjectElevationBoundary><LazyRoute><ProjectOverview /></LazyRoute></ProjectElevationBoundary>} />
         <Route path="/shared" element={<SharedProjectsPage />} />
         <Route path="/join/:token" element={<JoinPage />} />
         {/* AQU-626: per-user deep link + PIN — public, eager (fresh-browser
             diode-zone flow lands here with no session and no onboarding). */}
+        <Route path="/check/:token" element={<LazyRoute><CheckingPage /></LazyRoute>} />
         <Route path="/link/:token" element={<AccessLinkPage />} />
         {/* Agent API (AQU-533 §3) — one-time human approval for ask-mode changesets. */}
         <Route path="/approve/:changesetId" element={<LazyRoute><ApproveChangeset /></LazyRoute>} />
         <Route path="/join-org/:token" element={<JoinOrgPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
-        <Route path="/onboarding" element={<OnboardingWizard />} />
+        <Route path="/signup" element={<Signup />} />
+        {/* Old marketing links/bookmarks retain their query and signup destination. */}
+        <Route path="/onboarding" element={<Signup />} />
         {/* AQU-282: dedicated login — eagerly loaded (public, no auth required) */}
         <Route path="/login" element={<Login />} />
+        <Route path="/auth/google/return" element={<GoogleLoginReturn />} />
         <Route path="/billing/select" element={<BillingSelection />} />
-        {/* AQU-270: account recovery — eagerly loaded (public, no auth required) */}
+        {/* AQU-270: account recovery — public, no auth required */}
         <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/privacy-policy" element={<PrivacyPolicy />} />
         {/* Dev-only auto-login/logout — see components/DevLoginRoute.tsx */}
         <Route path="/__dev/login" element={<DevLoginRoute />} />
         <Route path="/__dev/logout" element={<DevLogoutRoute />} />
         {/* Curated marketing/demo auto-login — see components/MarketingLoginRoute.tsx */}
         <Route path="/__marketing/login" element={<MarketingLoginRoute />} />
 
+        {/* Desktop-only "This computer" workspace: linked folders + Paratext projects on this device. */}
+        <Route path="/this-computer" element={<LazyRoute><ThisComputerPage /></LazyRoute>} />
+        <Route path="/paratext" element={<LazyRoute><ParatextProjectsPage /></LazyRoute>} />
+        <Route path="/paratext/project" element={<LazyRoute><ParatextProjectPage /></LazyRoute>} />
+        <Route path="/paratext/book" element={<LazyRoute><ParatextBookPage /></LazyRoute>} />
+        <Route path="/paratext/open" element={<LazyRoute><ParatextOpenPage /></LazyRoute>} />
         <Route path="/preferences" element={<Preferences />} />
         <Route path="/preferences/:section" element={<Preferences />} />
 
@@ -381,19 +550,24 @@ function AppRoutes() {
           <Route index element={<OrgHomeRoute />} />
           <Route path="overview" element={<OrgOverview />} />
           <Route path="projects" element={<OrgProjectsPage />} />
-          <Route path="assigned" element={<AssignedToMe />} />
-          <Route path="archived" element={<ArchivedProjects />} />
-          <Route path="archived/files" element={<ArchivedProjects />} />
+          <Route path="assigned" element={<OrgLazyRoute><AssignedToMe /></OrgLazyRoute>} />
+          <Route path="archived" element={<OrgLazyRoute><ArchivedProjects /></OrgLazyRoute>} />
+          <Route path="archived/files" element={<OrgLazyRoute><ArchivedProjects /></OrgLazyRoute>} />
           <Route path="egress" element={<OrgLazyRoute><OrgDataEgress /></OrgLazyRoute>} />
-          <Route path="teams" element={<OrgLazyRoute><TeamsList /></OrgLazyRoute>} />
-          <Route path="teams/:groupId" element={<OrgLazyRoute><TeamDetail /></OrgLazyRoute>} />
+          {/* People & access is the one place for people, folders (teams) and access. */}
+          <Route path="teams" element={<Navigate to="../access" replace relative="path" />} />
+          <Route path="teams/:groupId" element={<TeamToAccessRedirect />} />
           <Route path="teams/:groupId/settings" element={<OrgLazyRoute><TeamSettingsIndex /></OrgLazyRoute>} />
           <Route
             path="teams/:groupId/settings/identity"
             element={<Navigate to=".." replace relative="path" />}
           />
-          <Route path="members" element={<OrgLazyRoute><MembersPage /></OrgLazyRoute>} />
-          <Route path="members/matrix" element={<OrgLazyRoute><MembersPage /></OrgLazyRoute>} />
+          <Route path="members" element={<Navigate to="../access" replace relative="path" />} />
+          <Route path="members/matrix" element={<Navigate to="../../access" replace relative="path" />} />
+          <Route path="comments" element={<OrgLazyRoute><OrgCommentsPage /></OrgLazyRoute>} />
+          <Route path="access" element={<OrgLazyRoute><OrgAccessPage /></OrgLazyRoute>} />
+          <Route path="access/people/:userId" element={<OrgLazyRoute><OrgAccessPersonPage /></OrgLazyRoute>} />
+          <Route path="access-audit" element={<Navigate to={ACCESS_AUDIT_REDIRECT} replace relative="path" />} />
           <Route path="settings" element={<OrgLazyRoute><Settings /></OrgLazyRoute>} />
           <Route path="settings/identity" element={<OrgLazyRoute><OrgSettingsIdentity /></OrgLazyRoute>} />
           <Route path="settings/security" element={<OrgLazyRoute><OrgSettingsSecurity /></OrgLazyRoute>} />
@@ -409,25 +583,32 @@ function AppRoutes() {
           <Route path="settings/rules" element={<OrgLazyRoute><OrgSettingsRules /></OrgLazyRoute>} />
           <Route path="settings/knowledge" element={<OrgLazyRoute><OrgSettingsKnowledge /></OrgLazyRoute>} />
           <Route path="settings/monday" element={<OrgLazyRoute><OrgSettingsMonday /></OrgLazyRoute>} />
+          <Route path="settings/airtable" element={<OrgLazyRoute><OrgSettingsAirtable /></OrgLazyRoute>} />
         </Route>
 
         {/* Project routes stay flat (not nested under /orgs).
             Default work surface is explicit: /project/:id/editor[/file/:fileId].
-            Bare /project/:id and /project/:id/file/:fileId are intentionally dead. */}
-        <Route path="/project/:id/editor" element={<ProjectWorkspace />} />
-        <Route path="/project/:id/editor/file/:fileId" element={<ProjectWorkspace />} />
-        <Route path="/project/:id/settings" element={<LazyRoute><ProjectSettings /></LazyRoute>} />
-        <Route path="/project/:id/settings/:section" element={<LazyRoute><ProjectSettings /></LazyRoute>} />
+            Bare /project/:id redirects to the overview (AQU-1535);
+            /project/:id/file/:fileId is still intentionally dead. */}
+        <Route path="/project/:id" element={<RedirectToProjectOverview />} />
+        <Route path="/project/:id/editor" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/editor/file/:fileId" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/settings" element={<ProjectElevationBoundary><LazyRoute><ProjectSettings /></LazyRoute></ProjectElevationBoundary>} />
+        <Route path="/project/:id/settings/:section" element={<ProjectElevationBoundary><LazyRoute><ProjectSettings /></LazyRoute></ProjectElevationBoundary>} />
         {/* Rules now live on Living Memory's "Translation quality" pane. */}
         <Route path="/project/:id/rules" element={<RedirectToProjectMemory section="quality" />} />
         {/* AQU-841 — in-app approvals queue for agent-staged changesets. */}
-        <Route path="/project/:id/approvals" element={<LazyRoute><ProjectApprovals /></LazyRoute>} />
-        <Route path="/project/:id/agent" element={<AgentModeRoute><ProjectWorkspace /></AgentModeRoute>} />
-        <Route path="/project/:id/voice" element={<ProjectWorkspace />} />
-        <Route path="/project/:id/terminology" element={<ProjectWorkspace />} />
-        <Route path="/project/:id/comments" element={<ProjectWorkspace />} />
-        <Route path="/project/:id/memory" element={<ProjectWorkspace />} />
-        <Route path="/project/:id/memory/:section" element={<ProjectWorkspace />} />
+        <Route path="/project/:id/approvals" element={<ProjectElevationBoundary><LazyRoute><ProjectApprovals /></LazyRoute></ProjectElevationBoundary>} />
+        <Route path="/project/:id/extensions" element={<ProjectElevationBoundary><LazyRoute><SmartExtensionsGate><ToolsPage /></SmartExtensionsGate></LazyRoute></ProjectElevationBoundary>} />
+        <Route path="/project/:id/extensions/:toolId" element={<ProjectElevationBoundary><LazyRoute><SmartExtensionsGate><ToolRunPage /></SmartExtensionsGate></LazyRoute></ProjectElevationBoundary>} />
+        <Route path="/project/:id/tools" element={<RedirectToExtensions />} />
+        <Route path="/project/:id/tools/:toolId" element={<RedirectToExtensions />} />
+        <Route path="/project/:id/agent" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/voice" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/terminology" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/comments" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/memory" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
+        <Route path="/project/:id/memory/:section" element={<ProjectWorkspaceRoute><ProjectWorkspace /></ProjectWorkspaceRoute>} />
 
         {/* Monday.com OAuth redirect URI. Stays top-level and un-scoped: the
             path is registered with Monday, so it cannot carry an org segment. */}
@@ -446,14 +627,14 @@ function AppRoutes() {
 
         {/* AQU-270: catch-all 404 — must be last (audit finding F-IA3) */}
         <Route path="*" element={<NotFound />} />
-        </Routes>
+        </Routes>}
       </Suspense>
-      {backgroundLocation ? (
+      {backgroundLocation || directLoginMethods ? (
         <Routes>
-          <Route path="/preferences" element={<PreferencesDialog />} />
-          <Route path="/preferences/:section" element={<PreferencesDialog />} />
-          <Route path="/project/:id/settings" element={<LazyRoute><ProjectSettingsDialog /></LazyRoute>} />
-          <Route path="/project/:id/settings/:section" element={<LazyRoute><ProjectSettingsDialog /></LazyRoute>} />
+          <Route path="/preferences" element={<LazyRoute><PreferencesDialog /></LazyRoute>} />
+          <Route path="/preferences/:section" element={<LazyRoute><PreferencesDialog /></LazyRoute>} />
+          <Route path="/project/:id/settings" element={<ProjectElevationBoundary><LazyRoute><ProjectSettingsDialog /></LazyRoute></ProjectElevationBoundary>} />
+          <Route path="/project/:id/settings/:section" element={<ProjectElevationBoundary><LazyRoute><ProjectSettingsDialog /></LazyRoute></ProjectElevationBoundary>} />
         </Routes>
       ) : null}
     </>

@@ -1,4 +1,6 @@
-import { laneIdResolveBindingBinds, laneIdResolveBindingSql } from "./lane-id-sql"
+import { artifactBindingConflictColumn, laneIdResolveBindingBinds, laneIdResolveBindingSql } from "./lane-id-sql"
+import { ensureBlankTargetBridgeStmt } from "../../../db/shared/lanes"
+import { grantNewLaneStmt } from "../../../db/shared/lane-grants"
 
 export interface SourceArtifactPersistenceInput {
   projectId: string
@@ -26,14 +28,35 @@ export interface SourceArtifactPersistenceInput {
 }
 
 /**
+ * AQU-2554: a target original with no tag is for the default translation, the
+ * `''` lane. On a project with no target lane yet that lane does not exist, so
+ * it is created here, with its grant, in the same batch, before the binding
+ * resolves lane_id: the same rule a translation write follows
+ * (handlers/cell-events.ts, AQU-1594 / AQU-1781). A project that already has
+ * any target lane inserts nothing.
+ */
+export function blankTargetBridgeStmts(
+  db: AquillaDb,
+  projectId: string,
+  bindingRole: string,
+  targetLang: string,
+): AquillaStatement[] {
+  if (bindingRole !== 'target' || targetLang !== '') return []
+  return [
+    ensureBlankTargetBridgeStmt(db, projectId),
+    grantNewLaneStmt(db, projectId, { legacyTag: '' }, null),
+  ]
+}
+
+/**
  * The one persistence contract for browser uploads and trusted migration
  * copies. Keeping all three rows in one returned batch makes binding + sidecar
  * visibility atomic from the database's perspective.
  */
-export function buildSourceArtifactPersistenceStatements(
+export async function buildSourceArtifactPersistenceStatements(
   db: AquillaDb,
   input: SourceArtifactPersistenceInput,
-): AquillaStatement[] {
+): Promise<AquillaStatement[]> {
   const statements: AquillaStatement[] = []
   if (input.updateSourceSidecar) {
     statements.push(db.prepare(
@@ -55,6 +78,8 @@ export function buildSourceArtifactPersistenceStatements(
       input.createdAt,
     ))
   }
+  statements.push(...blankTargetBridgeStmts(db, input.projectId, input.bindingRole, input.targetLang))
+  const conflictColumn = await artifactBindingConflictColumn(db)
   statements.push(
     db.prepare(
       `INSERT INTO artifacts (
@@ -76,17 +101,16 @@ export function buildSourceArtifactPersistenceStatements(
     ),
     db.prepare(
       `INSERT INTO artifact_bindings (
-         id, project_id, artifact_id, file_id, binding_role, target_lang,
+         id, project_id, artifact_id, file_id, binding_role,
          member_path, profile_id, profile_version, fidelity, manifest, recipe, lane_id
-       ) VALUES (?::uuid, ?, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ${laneIdResolveBindingSql()})
-       ON CONFLICT (artifact_id, file_id, binding_role, target_lang, member_path)
+       ) VALUES (?::uuid, ?, ?::uuid, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ${laneIdResolveBindingSql()})
+       ON CONFLICT (artifact_id, file_id, binding_role, ${conflictColumn}, member_path)
        DO UPDATE SET
          profile_id = EXCLUDED.profile_id,
          profile_version = EXCLUDED.profile_version,
          fidelity = EXCLUDED.fidelity,
          manifest = EXCLUDED.manifest,
          recipe = EXCLUDED.recipe,
-         lane_id = COALESCE(EXCLUDED.lane_id, artifact_bindings.lane_id),
          updated_at = now()`,
     ).bind(
       input.bindingId,
@@ -94,14 +118,13 @@ export function buildSourceArtifactPersistenceStatements(
       input.artifactId,
       input.fileId,
       input.bindingRole,
-      input.targetLang,
       input.memberPath,
       input.profileId,
       input.profileVersion,
       input.fidelity,
       JSON.stringify(input.manifest),
       input.recipe ? JSON.stringify(input.recipe) : null,
-      // AQU-1240 slice 8: source role -> source lane; else target lane by tag.
+      // AQU-2554: a target binding -> its target lane by tag; source and support -> the source lane.
       ...laneIdResolveBindingBinds(input.projectId, input.bindingRole, input.targetLang),
     ),
   )

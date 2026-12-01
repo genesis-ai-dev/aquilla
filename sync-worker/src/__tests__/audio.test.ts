@@ -3,6 +3,7 @@
 // spinning up partyserver/miniflare so we can iterate fast.
 
 import { describe, it, expect } from "vitest"
+import { createHash } from "node:crypto"
 import { sign } from "hono/jwt"
 import {
   handleAudioRequest,
@@ -21,6 +22,7 @@ interface StoredObject {
   key: string
   body: ArrayBuffer
   httpMetadata?: { contentType?: string }
+  customMetadata?: Record<string, string>
 }
 
 function makeStubBucket() {
@@ -70,15 +72,21 @@ function makeStubBucket() {
         httpMetadata: obj.httpMetadata,
       }
     },
+    // As R2 does: a single-part etag is the bytes' MD5, and custom metadata
+    // written with the object comes back on head (AQU-2682 compares both).
     async head(key: string) {
       const obj = store.get(key)
       if (!obj) return null
-      return { size: obj.body.byteLength }
+      return {
+        size: obj.body.byteLength,
+        etag: createHash("md5").update(new Uint8Array(obj.body)).digest("hex"),
+        customMetadata: obj.customMetadata ?? {},
+      }
     },
     async put(
       key: string,
       value: ArrayBuffer | Uint8Array | string,
-      opts?: { httpMetadata?: { contentType?: string } },
+      opts?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> },
     ) {
       const body =
         typeof value === "string"
@@ -86,7 +94,7 @@ function makeStubBucket() {
           : value instanceof Uint8Array
             ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
             : value
-      store.set(key, { key, body: body as ArrayBuffer, httpMetadata: opts?.httpMetadata })
+      store.set(key, { key, body: body as ArrayBuffer, httpMetadata: opts?.httpMetadata, customMetadata: opts?.customMetadata })
     },
     async delete(keys: string | string[]) {
       const list = Array.isArray(keys) ? keys : [keys]
@@ -108,16 +116,26 @@ function makeStubBucket() {
   return bucket
 }
 
+/** A project with no takes in it yet, for the rules that ask the database
+ *  whether any take has named a recording (AQU-2682). */
+const emptyProjectDb = () => ({
+  prepare: () => ({
+    bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }),
+  }),
+}) as unknown as AquillaDb
+
 type StubEnv = {
   SNAPSHOTS: ReturnType<typeof makeStubBucket>
   SYNC_SECRET_KEY?: string
   R2_KEY_PREFIX?: string
+  AQUILLA_PG?: AquillaDb
 }
 
 function makeEnv(secret: string | undefined = SECRET): StubEnv {
   return {
     SNAPSHOTS: makeStubBucket(),
     SYNC_SECRET_KEY: secret,
+    AQUILLA_PG: emptyProjectDb(),
   }
 }
 
@@ -309,6 +327,11 @@ describe("audio R2 endpoints", () => {
     expect(safeAudioContentType(null)).toBe("application/octet-stream")
     expect(safeAudioContentType("image/svg+xml")).toBe("application/octet-stream")
     expect(safeAudioContentType("APPLICATION/JAVASCRIPT")).toBe("application/octet-stream")
+    for (const t of ["text/xsl", "application/xslt+xml", "application/rdf+xml", "application/mathml+xml", "multipart/x-mixed-replace", "application/pdf", "audio/x svg", "text/plain"]) {
+      expect(safeAudioContentType(t)).toBe("application/octet-stream")
+    }
+    expect(safeAudioContentType("video/mp4")).toBe("video/mp4")
+    expect(safeAudioContentType("application/ogg")).toBe("application/ogg")
   })
 
   it("records imported media as an immutable audio artifact and binding", async () => {
@@ -358,6 +381,35 @@ describe("audio R2 endpoints", () => {
       profile_id: "builtin:media",
       fidelity: "preserved-only",
     })
+  })
+
+  it("upserts the audio binding on the lane key", async () => {
+    const { db } = await makeTestDb({
+      projects: [{ id: "p1", name: "Test", created_by: 1 }],
+      files: [{ id: "f1", project_id: "p1", name: "Interview", event_id: "ev1" }],
+    })
+    const env = { ...makeEnv(), AQUILLA_PG: db }
+    const token = await makeToken({ role: 500 })
+    const artifactId = "01900000-0000-7000-8000-000000000011"
+    const put = () => handleAudioRequest(new Request(
+      "https://w/audio/p1/f1/clip.wav",
+      {
+        method: "PUT",
+        body: new Uint8Array([7, 8, 9]),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "audio/wav",
+          "X-Artifact-Id": artifactId,
+        },
+      },
+    ), env as unknown as Parameters<typeof handleAudioRequest>[1])
+    const count = () => db.prepare(
+      `SELECT count(*)::int AS n FROM artifact_bindings WHERE artifact_id::text = ?`,
+    ).bind(artifactId).first<{ n: number }>()
+
+    expect((await put())?.status).toBe(200)
+    expect((await put())?.status).toBe(200)
+    expect((await count())?.n).toBe(1)
   })
 
   it("rejects an imported-media artifact id owned by another project", async () => {
@@ -645,7 +697,13 @@ describe("audio R2 endpoints", () => {
     expect(adminOk.status).toBe(200)
     expect(env.SNAPSHOTS._size()).toBe(0)
 
-    // A valid sync-token scoped to the correct (project, file) is also accepted (F8).
+    // A valid sync-token scoped to the correct (project, file) is also accepted
+    // (F8) for bytes no live take plays — AQU-2682 reads that from the database.
+    const { db } = await makeTestDb({
+      projects: [{ id: "p1", name: "Test", created_by: 1 }],
+      files: [{ id: "f1", project_id: "p1", name: "Interview", event_id: "ev1" }],
+    })
+    Object.assign(env, { AQUILLA_PG: db })
     env.SNAPSHOTS._seed(
       audioObjectKey(env, "p1", "f1", "clip2.webm"),
       new Uint8Array([7]),

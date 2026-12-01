@@ -10,7 +10,7 @@
 //
 // TRACKS ARE CUE DATA, AND THE FILM'S SOUNDTRACK GETS NO ROW, EVER. The picture
 // is heard from the video pane whatever the timeline shows, so there is nothing
-// for a "the film's own audio" row to hold. "Source audio" is the row for the
+// for a "the film's own audio" row to hold. "Source cues" is the row for the
 // AUDIO VTT's cues — a near-verbatim transcript of that soundtrack, imported as
 // a hidden sibling file — and until such an import exists there is nothing to
 // draw and the row is simply absent. That is why derivation takes a
@@ -88,6 +88,24 @@ export interface TimelineTrack {
    *  on added tracks only: a derived row's alignment comes from the file, so
    *  there is nothing here to override. */
   sourceTrackId?: string | null
+  /** Hidden cue file owned by this timeline. Each text track has its own content. */
+  contentFileId?: string
+  /**
+   * AQU-2252 (Sam, Oct 29): `false` on an added audio track made a LAYER —
+   * music, sound effects, ambience. While the file follows its recordings its
+   * takes set no line's length; they sit against their lines the way takes do
+   * following the source. Absent (the default, and always on the derived rows
+   * and folders) means the track's takes set their lines' lengths: a new track
+   * is most often another voice.
+   */
+  setsLineLengths?: false
+  /**
+   * AQU-2664 (board 74): the track's own volume, dB, −150…+6 or −Infinity
+   * (silence) — the fader in its header. Absent means 0 dB. Shared (everyone hears it) and exported: the
+   * mixer's track stage and every export apply it, after each take's evening
+   * out, own volume and fades.
+   */
+  volumeDb?: number
 }
 
 /**
@@ -115,6 +133,25 @@ export interface PersistedTrackPatch {
    *  newer client that wrote it still sees what it meant. */
   color?: string
   sourceTrackId?: string
+  contentFileId?: string
+  /** AQU-2252: `false` makes an added audio track a layer (see
+   *  TimelineTrack.setsLineLengths). Widened to `boolean` because that is what
+   *  the server accepts; only `false` means anything. HAND-MIRRORED with the
+   *  handler's PATCH_KEYS. */
+  setsLineLengths?: boolean
+  /** AQU-2664: the track's volume, dB (see TimelineTrack.volumeDb), or
+   *  "-inf" for silence. HAND-MIRRORED with the handler's PATCH_KEYS. */
+  volumeDb?: number | "-inf"
+}
+
+/** AQU-2664: a stored track volume this build can use, or undefined: the
+ *  number (−150…+6 dB), or "-inf" for silence (read as −Infinity). The rule is
+ *  lib/audio/track-volume-store.ts `fromStoredVolume`, HAND-MIRRORED here because
+ *  this module has no imports (a test holds the two together), and the
+ *  worker's (file-track-set.ts). Anything else reads as none. */
+export function overrideVolumeDb(value: unknown): number | undefined {
+  if (value === "-inf" || value === -Infinity) return -Infinity
+  return typeof value === "number" && Number.isFinite(value) && value >= -150 && value <= 6 ? value : undefined
 }
 
 export type PersistedTrackOverrides = Record<string, PersistedTrackPatch>
@@ -134,6 +171,16 @@ export const TRACK_KIND_LABELS: Record<TrackKind, string> = {
   folder: "Folder",
   audio: "Audio",
 }
+
+/**
+ * The name of the Source-audio row while what it holds is the AUDIO VTT's cues,
+ * the transcript of the film's own speech, rather than a source recording (Sam,
+ * Oct 30: "Source cues"). Same kind, same id, same seat: only what the row is
+ * CALLED changes, so a rename still wins and nothing persisted moves. A row of
+ * real source audio (an imported recording, a book's chapter audio) keeps
+ * "Source audio".
+ */
+export const SOURCE_CUES_TRACK_NAME = "Source cues"
 
 /**
  * THE RESERVED IDS — every kind, not "the rows this file starts with".
@@ -207,6 +254,19 @@ export interface TrackDerivationContext {
   /** An audio-cue sibling file exists for this file, so there are cues for a
    *  Source-audio row to draw. */
   hasAudioCues: boolean
+  /** The file has a linked film. Its own sound lives on the film track (AQU-2253)
+   *  and NEVER makes a Source-audio row (Sam, Oct 29: "source audio track only
+   *  shows up when the source that is imported is literally just audio"). The
+   *  derivation reads nothing from it; it is here so that rule is stated and
+   *  pinned in tests. Absent reads as false. */
+  hasLinkedFilm?: boolean
+  /** AQU-1758: the file is in reading order — a Bible book, a document —
+   *  rather than timed. Absent reads as false. */
+  sequenceOrdered?: boolean
+  /** AQU-1758: some line of the file has a source recording of its own (an
+   *  attached source clip), so a book or document has source audio to draw.
+   *  Absent reads as false. */
+  hasSourceAudio?: boolean
 }
 
 /** Own-key check rather than `in`, because these strings arrive from remote
@@ -284,8 +344,30 @@ export function deriveDefaultTracks(context?: TrackDerivationContext | null): Ti
   // these numbers are never compared against anything but each other. That
   // invisibility is the guarantee the whole renumber hangs on; it is the
   // highest-blast-radius part of the change and tracks.test.ts pins it twice.
-  if (!context || context.hasMediaCells || !context.isSubtitleImport) {
+  // A linked film with nothing of its own yet (a YouTube film linked with no
+  // lines): its sound is the film track's, so the legacy shape's empty Source
+  // audio row ("The film's own sound") is never drawn — the rows below decide.
+  const linkedFilmOnly = Boolean(context?.hasLinkedFilm) && !context?.hasSourceAudio
+  if (!context || context.hasMediaCells || (!context.isSubtitleImport && !context.sequenceOrdered && !linkedFilmOnly)) {
     return [trackRow("source-subtitles"), trackRow("source-audio"), trackRow("target-audio")]
+  }
+  // AQU-1758: a book or document opens on the timeline since the Audio view
+  // went. With no source audio there is nothing for a Source-audio row to
+  // hold, and an empty one reads as "the source is silent", so it is left
+  // out, the same rule as a subtitle file's below.
+  //
+  // Its recording, when it has one, is what the row draws; with only cues, it
+  // is the Source cues row.
+  if (!context.isSubtitleImport) {
+    return [
+      trackRow("source-subtitles"),
+      ...(context.hasSourceAudio
+        ? [trackRow("source-audio")]
+        : context.hasAudioCues
+          ? [trackRow("source-audio", SOURCE_CUES_TRACK_NAME)]
+          : []),
+      trackRow("target-audio"),
+    ]
   }
 
   return [
@@ -293,7 +375,13 @@ export function deriveDefaultTracks(context?: TrackDerivationContext | null): Ti
     trackRow("target-subtitles"),
     // No audio VTT imported yet means no cues, and a row with nothing to draw
     // is worse than no row: it reads as "this episode has no speech".
-    ...(context.hasAudioCues ? [trackRow("source-audio")] : []),
+    //
+    // A linked film's own sound is NOT drawn here (Sam, Oct 29): it lives on
+    // the film track, which carries its mute. Until then (AQU-1566, Oct 5) this
+    // row stood in for it as one dashed band, "The video's own sound".
+    //
+    // What it holds here is always the cues, so it is the Source cues row.
+    ...(context.hasAudioCues ? [trackRow("source-audio", SOURCE_CUES_TRACK_NAME)] : []),
     trackRow("target-audio"),
   ]
 }
@@ -383,6 +471,10 @@ export function mergeTrackOverrides(
       // track anyone will recolour.
       const color = overrideString(patch.color)
       if (color !== null) target.color = color
+      const contentFileId = overrideContentFileId(patch.contentFileId)
+      if (contentFileId !== undefined) target.contentFileId = contentFileId
+      const volumeDb = overrideVolumeDb(patch.volumeDb)
+      if (volumeDb !== undefined) target.volumeDb = volumeDb
       continue
     }
     // A reserved id the caller left out of `defaults` stays reserved — a delta
@@ -415,10 +507,20 @@ export function mergeTrackOverrides(
       // exists, it just aligns to nothing, which is exactly how a groupId
       // naming a track this build cannot see already behaves.
       sourceTrackId: overrideString(patch.sourceTrackId) === id ? null : overrideString(patch.sourceTrackId),
+      ...(overrideContentFileId(patch.contentFileId) !== undefined
+        ? { contentFileId: overrideContentFileId(patch.contentFileId) } : {}),
+      // AQU-2252: only an audio track has takes to set a line's length with.
+      ...(patch.kind === "audio" && patch.setsLineLengths === false ? { setsLineLengths: false as const } : {}),
+      ...(overrideVolumeDb(patch.volumeDb) !== undefined ? { volumeDb: overrideVolumeDb(patch.volumeDb) } : {}),
     })
   }
 
   return tracks.sort(compareTracksBySeat(seats, userSeat))
+}
+
+function overrideContentFileId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(value)
+    ? value : undefined
 }
 
 /** The tracks to draw for a file: the rows its context derives, patched with

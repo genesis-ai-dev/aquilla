@@ -28,13 +28,20 @@ import {
   writeCommittedReceipt,
   type EventsWriteResponse,
 } from './commit-gates'
+import { locateEvents, locateRejections, rejectedWarnings } from './rejected-warnings'
+import { emitEventsTelemetry, reviewTelemetryAllowed, sendReviewTelemetry, telemetrySourceFor } from './review-telemetry'
 import { stageAndRespond } from './stage'
 import { mintInternalSyncToken } from './token-bridge'
 import { uuidv7 } from './uuid'
 import { PROJECT_SENTINEL_FILE_ID as PROJECT_SENTINEL } from '../events/authorize'
 import { handleEventsWriteRequest } from '../events/route'
 import { ROLE, requiredRoleForForeignComment, roleLabel } from '../events/role-policy'
+import { sourceTextPrepareRefusal } from '../events/source-text-authority'
 import { resolveCommentFloors } from '../events/comment-floors'
+import { loadProjectSettings } from '../../../db/shared/projects'
+import { visibleTagsForMember } from '../../../db/shared/lane-visibility'
+import { archiveCheckApplies } from '../../../src/lib/lanes/archived-lane'
+import { laneContextFrom, resolveTargetLaneId, stampStoredLaneId } from './external-lane'
 import type { CommentScope, EventKind, RawEvent } from '../events/types'
 import type {
   ChangesetReceipt,
@@ -48,7 +55,6 @@ import type {
   TestimonySummaryEntry,
 } from './types'
 import type { ApiCredentialContext } from '../../../db/shared/api-credentials'
-
 /** Kinds whose payload pins the live target head (and source, for repin). */
 const PIN_KINDS = new Set([
   'cell.validate',
@@ -233,10 +239,45 @@ export async function prepareEmitEvents(
   projectId: string,
   id: string,
   autonomyMode: 'ask' | 'act',
-  cmd: EmitEventsCommand,
+  requested: EmitEventsCommand,
   env: ExternalEnv,
   callerRoleLevel: number,
 ): Promise<Response> {
+  // AQU-1615: a named laneId is lanes.id. Resolve it before head pins, so the
+  // staged plan and its preconditions address the row. A tag is not a lane.
+  let cmd = requested
+  if (requested.events.some((e) => e.laneId !== undefined)) {
+    const projectSettings = await loadProjectSettings(db, projectId)
+    const { visible: visibleLaneIds } = await visibleTagsForMember(
+      db,
+      env.LANE_READ_WALL,
+      projectId,
+      Number(cred.userId),
+      callerRoleLevel,
+    )
+    const laneCtx = laneContextFrom(projectSettings.lanes ?? [], visibleLaneIds)
+    const events = []
+    for (const [i, e] of requested.events.entries()) {
+      if (e.laneId === undefined) {
+        events.push(e)
+        continue
+      }
+      const resolved = resolveTargetLaneId(e.laneId, `events[${i}].laneId`, laneCtx)
+      if (!resolved.ok) return errorResponse('validation_failed', resolved.message)
+      events.push({ ...e, laneId: resolved.lane.id })
+    }
+    cmd = { ...requested, events }
+  }
+  // AQU-2647: HideCell and a hand-built source commit share the project's
+  // source-text floor. The static gate above is only Contributor.
+  const sourceRefusal = await sourceTextPrepareRefusal(
+    db,
+    projectId,
+    { role: callerRoleLevel, userId: Number(cred.userId) },
+    cmd.events.map((event) => event.kind),
+  )
+  if (sourceRefusal) return errorResponse('permission_denied', sourceRefusal)
+
   const refs = collectRefs(cmd.events)
   const hasTerms = cmd.events.some((e) => TERM_EMIT_KINDS.has(e.kind))
   const [states, files, comments, assignments, concepts, termbaseFloor, commentFloors] = await Promise.all([
@@ -510,30 +551,52 @@ export async function prepareEmitEvents(
   })
 }
 
+/** targetLang is the frozen tag; laneId is lanes.id. Both go on the event. */
+function laneFields(stamp: { targetLang?: string; laneId?: string }): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (stamp.targetLang !== undefined) out.targetLang = stamp.targetLang
+  if (stamp.laneId !== undefined) out.laneId = stamp.laneId
+  return out
+}
+
+/** AQU-1462: stamp the lane so authorize can refuse an archived one. */
+function withLaneStamp(
+  kind: string,
+  stamp: { targetLang?: string; laneId?: string },
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!archiveCheckApplies(kind)) return payload
+  return { ...payload, ...laneFields(stamp) }
+}
+
 /** Build the compiled payload for one plan event, filling server-resolved pins
  *  from the stored precondition and minted ids from the planned ledger. */
 function compilePayload(
   e: EmitEventInput,
   pin: CellPrecondition | undefined,
   planned: { commentId?: string; assignmentId?: string; conceptId?: string } | undefined,
+  stamp: { targetLang?: string; laneId?: string },
 ): Record<string, unknown> | null {
   switch (e.kind) {
     case 'cell.validate':
       if (!pin?.targetHeadEventId) return null
-      return { editEventId: pin.targetHeadEventId, ...(e.laneId ? { targetLang: e.laneId } : {}) }
+      return { editEventId: pin.targetHeadEventId, ...laneFields(stamp) }
     case 'cell.unvalidate':
       if (!pin?.targetHeadEventId) return null
       return {
         editEventId: pin.targetHeadEventId,
         ...(e.payload.targetUsername !== undefined ? { targetUsername: e.payload.targetUsername } : {}),
-        ...(e.laneId ? { targetLang: e.laneId } : {}),
+        ...laneFields(stamp),
       }
     case 'cell.backtranslation.set':
       if (!pin?.targetHeadEventId) return null
-      return { ...e.payload, targetEventId: pin.targetHeadEventId }
+      return withLaneStamp(e.kind, stamp, { ...e.payload, targetEventId: pin.targetHeadEventId })
     case 'target.cell.repin':
       if (!pin?.targetHeadEventId || !pin.sourceEventId) return null
-      return { sourceEventId: pin.sourceEventId, expectedTargetEventId: pin.targetHeadEventId }
+      return withLaneStamp(e.kind, stamp, {
+        sourceEventId: pin.sourceEventId,
+        expectedTargetEventId: pin.targetHeadEventId,
+      })
     case 'comment.create': {
       const scope: CommentScope =
         e.fileId && e.cellId
@@ -560,10 +623,10 @@ function compilePayload(
       return {
         ...e.payload,
         assignmentId: (e.payload.assignmentId as string | undefined) ?? planned?.assignmentId ?? uuidv7(),
-        ...(e.laneId ? { targetLang: e.laneId } : {}),
+        ...laneFields(stamp),
       }
     case 'assignment.reassign':
-      return { ...e.payload, ...(e.laneId !== undefined ? { targetLang: e.laneId } : {}) }
+      return { ...e.payload, ...laneFields(stamp) }
     case 'term.create':
       return {
         ...e.payload,
@@ -572,7 +635,8 @@ function compilePayload(
     default:
       // comment.edit/delete/resolve, cell.waive/unwaive, file.*,
       // assignment.unassign: the normalized payload IS the wire payload.
-      return { ...e.payload }
+      // AQU-1462 stamps targetLang only for kinds the archive check reads.
+      return withLaneStamp(e.kind, stamp, { ...e.payload })
   }
 }
 
@@ -597,6 +661,11 @@ export async function commitEmitEvents(
   channel: ProvenanceChannel,
   wasStaged: boolean,
   ctx: Pick<ExecutionContext, 'waitUntil'> | undefined,
+  /** AQU-2504: did this commit's project resolve ONLY on the caller's connector
+   *  support access? Carried from commit.ts's role gate into the provenance
+   *  envelope, so a platform admin's support write is visible as one to the
+   *  org's own members. */
+  viaSupportAccess: boolean,
 ): Promise<Response> {
   const projectId = cs.projectId
 
@@ -682,10 +751,14 @@ export async function commitEmitEvents(
   const eventsByFile = new Map<string, RawEvent[]>()
   const allEventIds: string[] = []
 
+  // A current plan stores lanes.id. An older staged tag is stamped as
+  // targetLang only, so the event still lands.
+  const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
   for (const [i, e] of cmd.events.entries()) {
     const planned = cs.plannedIds?.emitEvents?.[i]
     const pin = e.cellId ? pins.get(laneCellKey(e.fileId!, e.cellId, e.laneId)) : undefined
-    const payload = compilePayload(e, pin, planned)
+    const stamp = stampStoredLaneId(e.laneId, laneRows)
+    const payload = compilePayload(e, pin, planned, stamp)
     if (payload === null) {
       return errorResponse('job_failed', `events[${i}]: stored plan is missing its precondition pin`)
     }
@@ -739,23 +812,24 @@ export async function commitEmitEvents(
     }
   }
 
+  // AQU-1571: a refusal names the file and line the agent sent, so it can tell
+  // which validation (say, its own edit) was refused. Comment and term events
+  // were routed under the project sentinel and read back blank.
+  const where = locateEvents([...eventsByFile.values()].flat())
   if (acceptedIds.size === 0 && rejected.length > 0) {
     const anyForbidden = rejected.some((r) => r.status === 403)
     return errorResponse(
       anyForbidden ? 'permission_denied' : 'job_failed',
       'no events were applied',
-      { rejected },
+      { rejected: locateRejections(rejected, where) },
     )
   }
 
-  const provenance = buildProvenance(request, cs, confirmationId, channel)
+  const provenance = buildProvenance(request, cs, confirmationId, channel, viaSupportAccess)
   const appliedIds = allEventIds.filter((eid) => acceptedIds.has(eid))
   await stampProvenance(db, provenance, appliedIds)
 
-  const warnings: ChangesetWarning[] = [...cs.summary.warnings]
-  for (const r of rejected) {
-    warnings.push({ code: 'rejected', fileId: '', cellId: '', message: `${r.id}: ${r.reason}` })
-  }
+  const warnings: ChangesetWarning[] = [...cs.summary.warnings, ...rejectedWarnings(rejected, where)]
   const receipt: ChangesetReceipt = {
     eventIds: appliedIds,
     appliedCount: appliedIds.length,
@@ -764,5 +838,22 @@ export async function commitEmitEvents(
     committedAt: new Date().toISOString(),
   }
   await writeCommittedReceipt(db, cs.id, receipt, confirmationId)
+
+  // AQU-1572: report the validations that landed — after the terminal write,
+  // and only the accepted events, so a refused, stale or still-staged plan
+  // reports nothing. allEventIds[i] is cmd.events[i]'s compiled id. A
+  // session commit reports only with the person's analytics switch on.
+  if (reviewTelemetryAllowed(request, channel)) {
+    sendReviewTelemetry(
+      env,
+      ctx,
+      cred.username,
+      emitEventsTelemetry(
+        projectId,
+        cmd.events.filter((_, i) => acceptedIds.has(allEventIds[i])),
+        telemetrySourceFor(channel),
+      ),
+    )
+  }
   return Response.json({ receipt })
 }

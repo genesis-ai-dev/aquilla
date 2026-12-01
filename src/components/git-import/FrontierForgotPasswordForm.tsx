@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { requestPasswordReset, FrontierAuthError } from "@/lib/frontier/auth"
+import { requestPasswordReset, requestAccountPasswordReset, FrontierAuthError } from "@/lib/frontier/auth"
 import { isFieldInvalid } from "@/lib/forms/field-state"
 import { useSubmitError } from "@/lib/forms/submit-error"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -20,9 +20,13 @@ import { RichMessage } from "@/lib/i18n/RichMessage"
 export function FrontierForgotPasswordForm({
   onBack,
   returnTo,
+  backLabel,
+  account,
 }: {
   onBack: (returnTo?: string) => void
-  /** Forwarded back to the login form after returning from the reset flow. */
+  account?: { email: string; jwt: string }
+  backLabel?: string
+  /** Retained on Back; supported invitation paths also travel in the reset email. */
   returnTo?: string
 }) {
   const [sentEmail, setSentEmail] = useState<string | null>(null)
@@ -35,16 +39,20 @@ export function FrontierForgotPasswordForm({
       .string()
       .trim()
       .min(1, t("auth.resetPassword.emailRequired"))
-      .email(t("auth.resetPassword.emailInvalid")),
+      .refine(
+        (value) => value.length === 0 || z.string().email().safeParse(value).success,
+        t("auth.resetPassword.emailInvalid"),
+      ),
   })
 
   const form = useForm({
-    defaultValues: { email: "" },
+    defaultValues: { email: account?.email ?? "" },
     validators: { onSubmit: formSchema },
     onSubmit: async ({ value }) => {
       clearSubmitError()
       try {
-        await requestPasswordReset(value.email.trim())
+        if (account) await requestAccountPasswordReset(account.jwt)
+        else await requestPasswordReset(value.email.trim(), returnTo)
         setSentEmail(value.email.trim())
       } catch (err) {
         setSubmitError(err instanceof FrontierAuthError ? err.message : t("auth.resetPassword.failedToSend"))
@@ -62,7 +70,7 @@ export function FrontierForgotPasswordForm({
           />
         </p>
         <Button variant="outline" onClick={() => onBack(returnTo)} className="w-full">
-          {t("auth.resetPassword.backToLogin")}
+          {backLabel ?? t("auth.resetPassword.backToLogin")}
         </Button>
       </div>
     )
@@ -89,6 +97,7 @@ export function FrontierForgotPasswordForm({
                   id="r-email"
                   name={field.name}
                   type="email"
+                  readOnly={!!account}
                   value={field.state.value}
                   onBlur={field.handleBlur}
                   onChange={(e) => field.handleChange(e.target.value)}
@@ -105,14 +114,14 @@ export function FrontierForgotPasswordForm({
         />
       </FieldGroup>
       {submitError && <FieldError>{submitError}</FieldError>}
-      <Button type="submit" form="forgot-password-form" className="w-full">
+      <Button type="submit" size="lg" form="forgot-password-form" className="w-full">
         {form.state.isSubmitting && <Spinner data-icon="inline-start" />}
         {form.state.isSubmitting
           ? t("auth.resetPassword.sending")
           : t("auth.resetPassword.submitSendLink")}
       </Button>
       <Button type="button" variant="ghost" onClick={() => onBack(returnTo)} className="w-full">
-        {t("auth.resetPassword.backToLogin")}
+        {backLabel ?? t("auth.resetPassword.backToLogin")}
       </Button>
     </form>
   )

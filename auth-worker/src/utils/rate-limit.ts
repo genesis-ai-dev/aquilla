@@ -9,6 +9,13 @@
 // window over a handful of minutes), which a plain indexed COUNT(*) handles
 // fine at this traffic level. Revisit with a Durable Object or Cloudflare
 // Rate Limiting rule if login volume ever makes the DB round-trip a problem.
+//
+// These throttles deliberately did NOT move to the atomic counter AQU-1843 gave
+// the shared limiter (db/shared/rate-limit.ts): they count FAILURES only, which
+// needs the per-attempt rows this log keeps, and none of them spends money, so
+// a near-miss under concurrency costs an extra password guess rather than an
+// extra vendor call. Their rows are now pruned on the cron (see
+// pruneAuthRateLimitEvents below) instead of opportunistically.
 
 const WINDOW_MINUTES = 15
 
@@ -30,6 +37,13 @@ export const RESET_REQUEST_MAX_PER_IDENTIFIER = 3
 // is unauthenticated and sends email, so without this it's an inbox-bombing
 // primitive (see routes/contact.ts).
 export const CONTACT_MAX_PER_IP = 5
+
+// In-app feedback sends per authenticated user inside the window
+// (routes/feedback.ts). The endpoint requires a session, so this is inbox
+// protection rather than an anti-bot control: high enough that a user filing
+// several reports during a bad session is never blocked, low enough that a
+// stuck retry loop or a compromised account can't bomb CONTACT_EMAIL.
+export const FEEDBACK_MAX_PER_USER = 10
 
 // [Pen test] Auth & session mgmt (2026-07-27): POST /api/v2/admin/elevation/verify
 // had no attempt limiting at all — a caller already holding a valid (e.g.
@@ -85,7 +99,19 @@ export const CREDENTIAL_MINT_MAX_PER_USER = 10
 // links from a shared office/campus IP, never trips it.
 export const ACCESS_LINK_REDEEM_MAX_PER_IP = 30
 
+// AQU-2636: POST /api/v2/auth/me/resend-verification mints a fresh
+// email-verification link and mails it. The route is authenticated and always
+// sends to the caller's OWN stored address, so this is inbox protection (and a
+// bound on token churn), not an anti-enumeration control — a signed-in user
+// leaning on the button cannot bomb their own mailbox, and a compromised
+// session cannot use it as a mail relay. Counts every send, not just failures:
+// there is no failure state here, just mails that went out. Three inside the
+// 15-minute window is enough for a real user whose first mail landed in spam.
+export const VERIFY_RESEND_MAX_PER_USER = 3
+
 export type RateLimitKind =
+  | "social_login"
+  | "social_link"
   | "login"
   | "password_reset_request"
   | "password_reset_attempt"
@@ -96,14 +122,39 @@ export type RateLimitKind =
   | "agent_authorize"
   | "agent_code"
   | "agent_decision"
+  | "mcp_oauth_request"
+  | "mcp_oauth_decision"
   | "access_link_redeem"
+  | "feedback"
+  | "tool_web_fetch"
+  | "email_verification_resend"
+  | "email_change_confirm"
+  | "email_change_destination"
 
-/** Roughly 1-in-50 calls also prunes stale rows so the table stays bounded
- *  without a scheduled job. Cheap (indexed on created_at via the lookup
- *  index's leading columns being kind/identifier — this scan is intentionally
- *  unindexed-but-rare) and safe to skip on any given call. */
-async function pruneOldEventsOccasionally(db: AquillaDb): Promise<void> {
-  if (Math.random() >= 0.02) return
+// [Pen test] Auth & session (2026-11-30). The email-change code is six digits
+// and each request allows five guesses, but a new request reset the guesses
+// and five requests fit in a window: 25 guesses per 15 minutes, for as long as
+// the caller liked, toward a VERIFIED address they do not hold. These two caps
+// are over 24 hours (the events table keeps a day), so they bound the long run
+// rather than the burst.
+//  - wrong codes per account: three full rounds of five, which someone
+//    mistyping their own code does not reach;
+//  - change emails per destination address, across all accounts: also what
+//    stops the route being used to flood a stranger's inbox.
+export const EMAIL_CHANGE_DAY_MINUTES = 24 * 60
+export const EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY = 15
+export const EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY = 6
+
+/**
+ * Keep `auth_rate_limit_events` bounded.
+ *
+ * AQU-1843: this used to fire on a random 2% of calls, because there was no
+ * scheduled job to hang it off. There is one now — the auth-worker 5-minute
+ * cron (index.ts `scheduled`) — so the DELETE runs there instead of on an
+ * unlucky user's login, the same move `pruneExpiredRevokedTokens` made.
+ * Non-throwing: hygiene must never fail the cron.
+ */
+export async function pruneAuthRateLimitEvents(db: AquillaDb): Promise<void> {
   try {
     await db
       .prepare("DELETE FROM auth_rate_limit_events WHERE created_at < now() - interval '1 day'")
@@ -147,7 +198,6 @@ export async function recordAuthEvent(
   } catch (err) {
     console.warn("[rate-limit] record failed (non-fatal):", err)
   }
-  await pruneOldEventsOccasionally(db)
 }
 
 /**
@@ -160,14 +210,17 @@ export async function countRecentEvents(
   db: AquillaDb,
   kind: RateLimitKind,
   identifier: string,
-  opts: { onlyFailures: boolean },
+  opts: { onlyFailures: boolean; windowMinutes?: number },
 ): Promise<number> {
+  // An integer of minutes, at most the day the prune keeps (see
+  // pruneAuthRateLimitEvents). Interpolated, so never caller-supplied text.
+  const minutes = Math.min(24 * 60, Math.max(1, Math.trunc(opts.windowMinutes ?? WINDOW_MINUTES)))
   try {
     const row = await db
       .prepare(
         `SELECT COUNT(*)::int AS n FROM auth_rate_limit_events
          WHERE kind = ? AND identifier = ?
-           AND created_at > now() - interval '${WINDOW_MINUTES} minutes'
+           AND created_at > now() - interval '${minutes} minutes'
            ${opts.onlyFailures ? "AND success = 0" : ""}`,
       )
       .bind(kind, identifier)

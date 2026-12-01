@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
 import { TimelineCard } from "./TimelineCard"
+import { TimelineOrigin } from "./timeline-origin"
 import { chipRadiusPx } from "@/lib/timeline/scale"
 import type { CellData } from "@/hooks/useCells"
 
@@ -32,6 +33,15 @@ describe("TimelineCard", () => {
     render(<TimelineCard cell={cell()} {...base} onSelect={() => {}} onRetime={() => {}} />)
     const el = screen.getByTestId("tl-card-c1")
     expect(el).toHaveStyle({ left: "40px", width: "80px" }) // 1s*40, (3-1)s*40
+  })
+
+  it("positions from the mounted column's left edge", () => {
+    render(
+      <TimelineOrigin px={1000}>
+        <TimelineCard cell={cell()} {...base} onSelect={() => {}} onRetime={() => {}} />
+      </TimelineOrigin>,
+    )
+    expect(screen.getByTestId("tl-card-c1")).toHaveStyle({ left: "-960px", width: "80px" })
   })
 
   it("selects on click", () => {
@@ -71,6 +81,42 @@ describe("TimelineCard", () => {
     fireEvent.pointerMove(window, { clientX: 140 }) // +40px = +1s
     fireEvent.pointerUp(window, { clientX: 140 })
     expect(onRetime).toHaveBeenCalledWith("c1", 2, 4)
+  })
+
+  // AQU-2491 (review, Nov 9): a click is not a move. A press let go within
+  // the 3px click threshold used to save a retime whenever the pointer had
+  // slipped at all (75 ms at this zoom), so clicking a cue to select it could
+  // shift its timing.
+  it("does not retime on a press let go within the click threshold", () => {
+    const onRetime = vi.fn()
+    render(<TimelineCard cell={cell()} {...base} variant="subtitle" selected onSelect={() => {}} onRetime={onRetime} />)
+    const el = screen.getByTestId("tl-card-c1")
+    fireEvent.pointerDown(el, { clientX: 100, pointerId: 1 })
+    fireEvent.pointerMove(window, { clientX: 103 })
+    fireEvent.pointerUp(window, { clientX: 103 })
+    const grips = el.querySelectorAll("span.cursor-ew-resize")
+    fireEvent.pointerDown(grips[1] as Element, { clientX: 200, pointerId: 2 })
+    fireEvent.pointerMove(window, { clientX: 198 })
+    fireEvent.pointerUp(window, { clientX: 198 })
+    expect(onRetime).not.toHaveBeenCalled()
+  })
+
+  // AQU-2491 (review, Nov 9): a fingertip's tap often wanders 8–10 px, so on a
+  // phone or an iPad a tap on a cue retimed it. A finger or a pen needs to
+  // travel further before its press is a drag; a mouse keeps its 3px.
+  it("a finger's tap that wanders 8px retimes nothing; a real drag does", () => {
+    const onRetime = vi.fn()
+    render(<TimelineCard cell={cell()} {...base} variant="subtitle" selected onSelect={() => {}} onRetime={onRetime} />)
+    const el = screen.getByTestId("tl-card-c1")
+    const press = (pointerType: string, dx: number) => {
+      fireEvent.pointerDown(el, { clientX: 100, pointerId: 1, pointerType })
+      fireEvent.pointerMove(window, { clientX: 100 + dx, pointerType })
+      fireEvent.pointerUp(window, { clientX: 100 + dx, pointerType })
+    }
+    press("touch", 8)
+    expect(onRetime).not.toHaveBeenCalled()
+    press("touch", 40)
+    expect(onRetime).toHaveBeenCalledTimes(1)
   })
 
   // AQU-646 stage 2. This is a REGRESSION TEST FOR A LIVE BUG, not hardening:
@@ -456,7 +502,7 @@ describe("TimelineCard", () => {
 
       const wide = radii(200)
       expect(wide.card).toBeCloseTo(chipRadiusPx(200), 3)
-      expect(wide.card).toBe(8) // unchanged from the rounded-lg it replaced
+      expect(wide.card).toBe(6) // the app's rounded-lg (--radius)
 
       const narrow = radii(20)
       expect(narrow.card).toBeCloseTo(chipRadiusPx(20), 3)
@@ -571,5 +617,59 @@ describe("TimelineCard — the hover rung", () => {
     const el = screen.getByTestId("tl-card-c1")
     expect(el.className).toContain("hover:bg-muted/30")
     expect(el.className).not.toContain("--tl-track-hover")
+  })
+})
+
+// Sam's decision (hidden lines on the timeline): a hidden line's text cards are
+// drawn where they sit, faded; the source-audio card under it is not, because
+// the recording there still plays.
+describe("TimelineCard — a hidden line", () => {
+  it("fades its text card", () => {
+    render(<TimelineCard cell={cell({ hidden: true } as Partial<CellData>)} {...base} variant="subtitle" onSelect={() => {}} onRetime={() => {}} />)
+    const card = screen.getByTestId("tl-card-c1")
+    expect(card).toHaveAttribute("data-hidden-line")
+    expect(card.className).toContain("opacity-60")
+  })
+
+  it("leaves the source-audio card under it as it is", () => {
+    render(<TimelineCard cell={cell({ hidden: true } as Partial<CellData>)} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} />)
+    expect(screen.getByTestId("tl-card-c1")).not.toHaveAttribute("data-hidden-line")
+  })
+})
+
+// AQU-2426: a source recording clip has its own menu — a ⋯ on hover and the
+// same menu on a right-click — with what it is and Split into lines….
+describe("TimelineCard — a source recording's menu (AQU-2426)", () => {
+  const menu = { details: "Source recording · 0:40", name: "Ruth 1 intro.m4a", onSplitIntoLines: vi.fn() }
+  it("opens on a right-click and offers Split into lines…", async () => {
+    render(<TimelineCard cell={cell()} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} recordingMenu={menu} />)
+    fireEvent.contextMenu(screen.getByTestId("tl-card-c1"))
+    expect(await screen.findByText("Source recording · 0:40")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("Split into lines…"))
+    expect(menu.onSplitIntoLines).toHaveBeenCalledOnce()
+  })
+  // AQU-2426 (review, Nov 9): a recording added by web address can't be read
+  // here, so it can't be split. Its menu had no Split into lines… at all, with
+  // nothing saying why; the item is now there, greyed, with the reason.
+  it("greys Split into lines… with the reason when the recording can't be split here", async () => {
+    const onSplitIntoLines = vi.fn()
+    const linked = { details: "Source recording · 52:14", name: "sermon.mp3", onSplitIntoLines,
+      splitDisabledReason: "This recording isn't stored in the project, so it can't be split here." }
+    render(<TimelineCard cell={cell()} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} recordingMenu={linked} />)
+    fireEvent.contextMenu(screen.getByTestId("tl-card-c1"))
+    const item = await screen.findByTestId("tl-card-c1-split-lines")
+    expect(item).toHaveAttribute("data-disabled")
+    expect(screen.getByTestId("tl-card-c1-split-lines-reason"))
+      .toHaveTextContent("This recording isn't stored in the project, so it can't be split here.")
+    fireEvent.click(item)
+    expect(onSplitIntoLines).not.toHaveBeenCalled()
+  })
+  it("shows its ⋯ and its notice, and no menu on a subtitle card", () => {
+    const { unmount } = render(<TimelineCard cell={cell()} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}}
+      recordingMenu={menu} notice={<span>Not split into lines yet</span>} />)
+    expect(screen.getByTestId("tl-card-c1-more")).toBeInTheDocument()
+    unmount()
+    render(<TimelineCard cell={cell()} {...base} variant="subtitle" onSelect={() => {}} onRetime={() => {}} recordingMenu={menu} />)
+    expect(screen.queryByTestId("tl-card-c1-more")).not.toBeInTheDocument()
   })
 })

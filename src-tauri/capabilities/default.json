@@ -9,6 +9,8 @@
     "core:default",
     "deep-link:default",
     "opener:default",
-    "mcp-bridge:default"
+    "dialog:allow-open",
+    "mcp-bridge:default",
+    "core:window:allow-start-dragging"
   ]
 }

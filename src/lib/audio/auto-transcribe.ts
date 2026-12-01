@@ -1,3 +1,4 @@
+import { usesHostedTranscription } from "./transcription-preference"
 // AQU-646: auto-transcription after a media import. Sam's confirmed expected
 // behavior is that importing an MP3 SURFACES SOURCE TEXT — the user should not
 // have to find the Transcribe button before the text view fills in.
@@ -13,7 +14,7 @@
 // (the manual Transcribe affordances remain; nothing re-prompts per cell).
 
 import { requestAiModelConsent, WHISPER_MODEL } from "./ai-consent"
-import { runTranscribeAll } from "./batch-audio"
+import { runTranscribeAll, type TranscribeRunReport } from "./batch-audio"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -109,16 +110,32 @@ export interface AutoTranscribeArgs {
   sourceLanguage?: string
   targetLanguage?: string
   /** Runs after the batch settles — the caller flushes the outbox (the
-   *  transcript emits queue there) and revalidates so text appears promptly. */
-  onDone?: () => void | Promise<void>
+   *  transcript emits queue there) and revalidates so text appears promptly.
+   *  AQU-1917: only runs when the batch actually produced transcripts — a run
+   *  the ASR backend rejected goes to `onFailed` instead, so a caller may
+   *  report success from here. AQU-2375: and only when EVERY row landed; a
+   *  run where some did not goes to `onPartial`. */
+  onDone?: (report: TranscribeRunReport | undefined) => void | Promise<void>
+  /** AQU-2375: some rows landed and some did not (failed, or never reached).
+   *  Their transcripts still need the same flush as `onDone`'s. Without it,
+   *  such a run goes to `onDone`. */
+  onPartial?: (report: TranscribeRunReport) => void | Promise<void>
+  /** AQU-2375: the recording's name. Given, the run is kept so a page reload
+   *  does not end it (transcribe-runs.ts). */
+  fileName?: string
   /** Sam, 2026-08-18: "it takes a minute to transcribe everything so there
    *  should be a toast that shows that it's loading." Stays silent for a
    *  consent denial or a file with nothing to do, so no toast ever appears for
    *  a run that never happened. */
   onProgress?: (done: number, total: number) => void
-  /** The batch threw. Only matters to a caller that put something on screen in
-   *  `onProgress` and now has to take it back down. */
-  onFailed?: (message: string) => void
+  /** AQU-1681: the hosted transcription limit paused the run until this time
+   *  (epoch ms), or null when it carries on — so a progress toast can say so
+   *  instead of looking stuck for up to a quarter of an hour. */
+  onWaiting?: (untilMs: number | null) => void
+  /** The batch threw, or (AQU-1917) no row of it transcribed. Only matters to
+   *  a caller that put something on screen in `onProgress` and now has to take
+   *  it back down. `report` is there when the batch ran to its end. */
+  onFailed?: (message: string, report?: TranscribeRunReport) => void
 }
 
 /**
@@ -127,17 +144,38 @@ export interface AutoTranscribeArgs {
  */
 export async function autoTranscribeImportedMedia(args: AutoTranscribeArgs): Promise<void> {
   try {
-    const consented = await requestAiModelConsent(WHISPER_MODEL)
+    const consented = usesHostedTranscription(args.session, args.projectId)
+      ? true
+      : await requestAiModelConsent(WHISPER_MODEL)
     if (!consented) return
-    await runTranscribeAll({
+    const report = await runTranscribeAll({
       cells: args.seed.cells,
       projectId: args.projectId,
       session: args.session,
       sourceLanguage: args.sourceLanguage,
       targetLanguage: args.targetLanguage,
       onProgress: args.onProgress,
-    })
-    await args.onDone?.()
+      ...(args.onWaiting ? { onWaiting: args.onWaiting } : {}),
+      ...(args.fileName !== undefined ? { keep: { fileId: args.seed.fileId, fileName: args.fileName, kind: "import" as const } } : {}),
+    }) as TranscribeRunReport | undefined
+    // Nothing ran (every row already had text, or the cost was declined):
+    // nothing to report.
+    if (report && !report.started) return
+    // AQU-1917: a row whose ASR call failed RESOLVES — `runTranscribeAll` only
+    // throws when the batch itself dies — so a run in which the ASR endpoint
+    // rejected everything once reached `onDone` and said "Transcribed N
+    // sections of …" over a file that had gained no text. AQU-2375: the batch
+    // now counts each row, so a run where SOME failed is said as well; the
+    // shared clip status (one per recording, not per row) could not.
+    if (report && report.failed.length > 0 && report.transcribed === 0) {
+      args.onFailed?.(report.failed[0]!.message, report)
+      return
+    }
+    if (report && (report.failed.length > 0 || report.transcribed < report.total) && args.onPartial) {
+      await args.onPartial(report)
+      return
+    }
+    await args.onDone?.(report)
   } catch (e) {
     console.warn("[auto-transcribe] post-import batch failed:", e)
     args.onFailed?.(e instanceof Error ? e.message : String(e))

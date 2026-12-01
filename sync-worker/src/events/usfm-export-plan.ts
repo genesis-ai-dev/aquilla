@@ -26,7 +26,9 @@
 import { removedCellsForFile } from './removed-cells'
 import { hiddenCellsForFile } from './hidden-cells'
 import { targetLaneDualReadBinds, targetLaneDualReadSql } from './lane-id-sql'
+import { cellMetadataWireSql } from '../../../db/shared/cell-metadata-sql'
 import type { UsfmEdits } from '../lib/usfm-lossless'
+import { readUsfmNotes, reattachUsfmNotes } from '../lib/usfm-notes'
 
 /** How far an added cell may sit from a verse before we give up walking. Two
  *  cells added in a row chain through each other, so a handful of hops is
@@ -84,14 +86,13 @@ export async function buildUsfmExportPlan(
   //    (project_id, file_id, cell_id) and inherits its addressability.
   const cells = await db
     .prepare(
-      `SELECT s.canonical_ref AS canonical_ref, t.value AS value
+      `SELECT s.canonical_ref AS canonical_ref, t.value AS value, ${cellMetadataWireSql('s')} AS source_metadata
          FROM cells t
          JOIN cells s
            ON s.project_id = t.project_id
           AND s.file_id    = t.file_id
           AND s.cell_id    = t.cell_id
           AND s.side       = 'source'
-          AND s.target_lang = ''
         WHERE t.project_id = ?
           AND t.file_id    = ?
           AND t.side       = 'target'
@@ -100,10 +101,22 @@ export async function buildUsfmExportPlan(
           AND t.value <> ''${validatedPredicate}`,
     )
     .bind(projectId, fileId, ...targetLaneDualReadBinds(projectId, lane))
-    .all<{ canonical_ref: string; value: string }>()
+    .all<{ canonical_ref: string; value: string; source_metadata: unknown }>()
 
+  // AQU-1295: a content-only (agent) import parked the verse's footnotes,
+  // endnotes and crossrefs in `source.metadata.usfmNotes` so the agent would
+  // draft from marker-free text. Substituting the translation replaces the
+  // whole verse span, so without re-attaching them here every note on a
+  // TRANSLATED verse leaves the file — silently, and only visible once someone
+  // proofreads the typeset book. An untranslated verse needs nothing: it has no
+  // override, so its original span is emitted whole, notes included.
+  //
+  // In-app imports are lossless — their markers are still in the cell text and
+  // they carry no `usfmNotes` — so this is a no-op for them.
   const overrides = new Map<string, string>()
-  for (const row of cells.results ?? []) overrides.set(row.canonical_ref, row.value)
+  for (const row of cells.results ?? []) {
+    overrides.set(row.canonical_ref, reattachUsfmNotes(row.value, readUsfmNotes(row.source_metadata)))
+  }
 
   const edits: UsfmEdits = {}
 
@@ -183,7 +196,6 @@ async function resolveAdditions(
         WHERE s.project_id = ?
           AND s.file_id    = ?
           AND s.side       = 'source'
-          AND s.target_lang = ''
           AND s.canonical_ref IS NULL
           AND (s.metadata::jsonb)->'aquillaOrigin'->>'kind' = 'user-insert'`,
     )
@@ -209,7 +221,7 @@ async function resolveAdditions(
       .prepare(
         `SELECT cell_id, anchor_cell_id, canonical_ref
            FROM cells
-          WHERE project_id = ? AND file_id = ? AND side = 'source' AND target_lang = ''
+          WHERE project_id = ? AND file_id = ? AND side = 'source'
             AND cell_id IN (${placeholders})`,
       )
       .bind(projectId, fileId, ...frontier)

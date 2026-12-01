@@ -1,11 +1,14 @@
 import { describe, it, expect, beforeEach } from "vitest"
 import { createApp } from "../src/app"
+import { alwaysAdmit, noSleep } from "./fake-pool"
 import type { Env } from "../src/types"
-import type {
-  SandboxLike,
-  SandboxRunResult,
-  SandboxReadResult,
-  SandboxWriteResult,
+import {
+  FILE_READ_MAX_BYTES,
+  SandboxFileTooLargeError,
+  type SandboxLike,
+  type SandboxRunResult,
+  type SandboxReadResult,
+  type SandboxWriteResult,
 } from "../src/sandbox"
 
 // ---------------------------------------------------------------------------
@@ -54,6 +57,7 @@ function makeEnv(overrides?: Partial<Env>): Env {
   return {
     AGENT_SANDBOX_KEY: "test-key",
     Sandbox: {} as Env["Sandbox"],
+    SANDBOX_POOL: {} as Env["SANDBOX_POOL"],
     SNAPSHOTS: {
       get: async () => null,
     } as unknown as Env["SNAPSHOTS"],
@@ -62,7 +66,7 @@ function makeEnv(overrides?: Partial<Env>): Env {
 }
 
 function harness(sandbox: FakeSandbox, env: Env = makeEnv()) {
-  const app = createApp({ resolveSandbox: () => sandbox })
+  const app = createApp({ resolveSandbox: () => sandbox, pool: alwaysAdmit(), sleep: noSleep })
   return (req: Request) => app.fetch(req, env)
 }
 
@@ -373,6 +377,15 @@ describe("GET /sessions/:id/files", () => {
     expect(res.status).toBe(404)
   })
 
+  it("413s when the file is over the read cap", async () => {
+    sandbox.readResult = new SandboxFileTooLargeError(FILE_READ_MAX_BYTES)
+    const res = await harness(sandbox)(
+      new Request("http://x/sessions/s1/files?path=huge.bin", { headers: AUTH }),
+    )
+    expect(res.status).toBe(413)
+    expect((await readJson(res)).error?.code).toBe("too_large")
+  })
+
   it("400s on path traversal", async () => {
     const res = await harness(sandbox)(
       new Request("http://x/sessions/s1/files?path=..%2Fescape", { headers: AUTH }),
@@ -429,7 +442,7 @@ describe("POST /sessions/:id/fetch-artifact", () => {
       new Request("http://x/sessions/s1/fetch-artifact", {
         method: "POST",
         headers: AUTH,
-        body: JSON.stringify({ key: "nope", path: "input.csv" }),
+        body: JSON.stringify({ key: "artifacts/p1/nope", path: "input.csv" }),
       }),
     )
     expect(res.status).toBe(404)

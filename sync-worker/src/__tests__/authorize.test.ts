@@ -4,6 +4,7 @@ import { authorize, AuthorizedEvent, isAuthorizedEvent, PROJECT_SENTINEL_FILE_ID
 import { makeTestToken } from "./helpers/auth"
 import type { RawEvent } from "../events/types"
 import type { SyncTokenClaims } from "../auth"
+import { projectSettingsRow } from "./helpers/project-settings-db"
 
 /**
  * AQU-496: minimal AquillaDb stub for the self-assign carve-out — mirrors
@@ -22,6 +23,12 @@ function makeDb(options: {
   /** AQU-581 review: the stored assignment a delegate's unassign targets. */
   assignmentRow?: { created_by: number; target_lang: string; unassigned_at: number | null } | null
   assignmentFiles?: string[]
+  /** AQU-1462: target lane rows. Empty means no archived lane. */
+  lanes?: { id: string; name: string; legacy_tag: string | null; archived_at: string | null }[]
+  /** AQU-1462: parsed project_settings.settings. Null means no row. */
+  projectSettings?: Record<string, unknown> | null
+  /** AQU-1462: rows from project_member_lane_roles, for an external token. */
+  laneRoleRows?: { lane: string; role_level: number }[]
 }): AquillaDb {
   const {
     orgId = 1,
@@ -32,6 +39,9 @@ function makeDb(options: {
     assigneeScopes = [],
     assignmentRow = null,
     assignmentFiles = ["file-x"],
+    lanes = [],
+    projectSettings = null,
+    laneRoleRows = [],
   } = options
   return {
     prepare(sql: string) {
@@ -43,6 +53,9 @@ function makeDb(options: {
                 return assigneeRoleLevel == null ? null : { role_level: assigneeRoleLevel }
               }
               if (sql.includes("FROM assignments")) return assignmentRow
+              if (sql.includes("FROM project_settings")) {
+                return projectSettingsRow(sql, projectSettings == null ? null : JSON.stringify(projectSettings))
+              }
               if (sql.includes("FROM projects")) return { org_id: orgId, created_by: 999, archived_at: null }
               if (sql.includes("FROM org_settings")) {
                 return {
@@ -59,6 +72,20 @@ function makeDb(options: {
               if (sql.includes("FROM project_member_scopes")) return { results: assigneeScopes }
               if (sql.includes("FROM assignment_cells")) {
                 return { results: assignmentFiles.map((file_id) => ({ file_id })) }
+              }
+              if (sql.includes("FROM project_member_lane_roles")) return { results: laneRoleRows }
+              if (sql.includes("FROM lanes")) {
+                return {
+                  results: lanes.map((lane) => ({
+                    id: lane.id,
+                    role: "target",
+                    name: lane.name,
+                    lang_code: null,
+                    legacy_tag: lane.legacy_tag,
+                    position: 0,
+                    archived_at: lane.archived_at,
+                  })),
+                }
               }
               return { results: [] }
             },
@@ -184,7 +211,7 @@ describe("authorize()", () => {
     if (!result.ok) expect(result.status).toBe(403)
   })
 
-  it("returns 403 when CONTRIBUTOR tries to source.cell.commit (PROJECT_LEAD only)", async () => {
+  it("returns 403 when CONTRIBUTOR tries to source.cell.commit (default floor is Maintainer)", async () => {
     const token = await makeToken({ role: 400 })
     const raw = makeSourceCommit()
     const result = await authorize(token, raw, SECRET)
@@ -257,13 +284,24 @@ describe("authorize()", () => {
     }
   })
 
-  it("returns AuthorizedEvent for a PROJECT_LEAD source commit", async () => {
+  it("refuses a PROJECT_LEAD source commit when no floor is stored (default Maintainer)", async () => {
     const token = await makeToken({ role: 500 })
+    const raw = makeSourceCommit()
+    const result = await authorize(token, raw, SECRET)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.status).toBe(403)
+      expect(result.reason).toContain("source.cell.commit")
+    }
+  })
+
+  it("returns AuthorizedEvent for a MAINTAINER source commit", async () => {
+    const token = await makeToken({ role: 600 })
     const raw = makeSourceCommit()
     const result = await authorize(token, raw, SECRET)
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect(result.event.claims.roleLevel).toBe(500)
+      expect(result.event.claims.roleLevel).toBe(600)
     }
   })
 
@@ -855,5 +893,367 @@ describe("authorize() — assignment.create lane-delegate carve-out (AQU-581)", 
     const db = makeDb({ allowScopedLaneAssignment: true, assignmentRow: OWN_ES, assignmentFiles: ["file-x", "file-y"] })
     const result = await authorize(token, laneUnassign(), SECRET, db)
     expect(result.ok).toBe(false)
+  })
+})
+
+describe("authorize() archived lanes (AQU-1462)", () => {
+  const archivedSpanish = {
+    lanes: [{ id: "eslane01", name: "Spanish", legacy_tag: "es", archived_at: "2026-09-29T00:00:00.000Z" }],
+    projectSettings: { archivedLanes: ["es"], targetLanes: ["es", "fr"] },
+  }
+
+  function audioAttach(targetLang?: string): RawEvent<"cell.audio.attach"> {
+    return {
+      id: "00000000-0000-7000-0000-0000000000aa",
+      schemaVersion: 1,
+      kind: "cell.audio.attach",
+      projectId: "proj-a",
+      fileId: "file-x",
+      cellId: "cell-1",
+      parentId: null,
+      author: "alice",
+      payload: {
+        audioId: "take-1",
+        url: "frontier-audio://take-1",
+        slot: "recording",
+        ...(targetLang ? { targetLang } : {}),
+      },
+      clientTs: Date.now(),
+    }
+  }
+
+  it("refuses a target commit that names an archived lane, including from a maintainer", async () => {
+    const token = await makeToken({ role: 600 })
+    const db = makeDb(archivedSpanish)
+    const result = await authorize(
+      token,
+      makeTargetCommit({ payload: { value: "hola", targetLang: "es" } }),
+      SECRET,
+      db,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.status).toBe(403)
+      expect(result.reason).toBe("lane 'Spanish' is archived")
+    }
+  })
+
+  // AQU-1600: the former default lane is ordinary, so an archived one freezes
+  // writes too. The event that names it carries NO targetLang — the tag is the
+  // empty string, which is falsy, so the gate must test for null rather than
+  // truthiness or this check never runs.
+  it("refuses a target commit to the former default lane once its row is archived", async () => {
+    const db = makeDb({
+      lanes: [
+        { id: "default1", name: "English", legacy_tag: "", archived_at: "2026-10-03T00:00:00.000Z" },
+        { id: "frlane01", name: "French", legacy_tag: "fr", archived_at: null },
+      ],
+      projectSettings: { archivedLanes: [], targetLanes: ["fr"] },
+    })
+    // Every role, Maintainer included.
+    for (const role of [400, 600]) {
+      const result = await authorize(await makeToken({ role }), makeTargetCommit(), SECRET, db)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.status).toBe(403)
+        expect(result.reason).toBe("lane 'English' is archived")
+      }
+    }
+    // A sibling lane and the shared source side are untouched by the freeze.
+    const french = await authorize(
+      await makeToken({ role: 400 }),
+      makeTargetCommit({ payload: { value: "bonjour", targetLang: "fr" } }),
+      SECRET,
+      db,
+    )
+    expect(french.ok).toBe(true)
+    const source = await authorize(await makeToken({ role: 600 }), makeSourceCommit(), SECRET, db)
+    expect(source.ok).toBe(true)
+  })
+
+  // AQU-1900: with no '' lane row there is nothing archived to refuse — but on
+  // a project whose target lanes are all tagged the omitted lane does not
+  // exist either (since AQU-1615 the bridge is only minted on a project with no
+  // target lane), so the write is a 422 naming the missing lane, not a 403 and
+  // not the per-event 500 it used to project as.
+  it("refuses a lane-less target commit as a missing lane, not archived, when only tagged lanes exist", async () => {
+    const db = makeDb({
+      lanes: [{ id: "frlane01", name: "French", legacy_tag: "fr", archived_at: null }],
+      projectSettings: { archivedLanes: [], targetLanes: ["fr"] },
+    })
+    const result = await authorize(await makeToken({ role: 400 }), makeTargetCommit(), SECRET, db)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.status).toBe(422)
+      expect(result.reason).toContain("no default lane")
+      expect(result.reason).not.toContain("archived")
+    }
+  })
+
+  it("still admits a lane-less target commit on a project with no target lane (it mints the bridge)", async () => {
+    const db = makeDb({ lanes: [], projectSettings: { archivedLanes: [] } })
+    const result = await authorize(await makeToken({ role: 400 }), makeTargetCommit(), SECRET, db)
+    expect(result.ok).toBe(true)
+  })
+
+  it("allows an active default lane, an active sibling, and a source edit while Spanish is archived", async () => {
+    const token = await makeToken({ role: 400 })
+    const db = makeDb({
+      lanes: [
+        ...archivedSpanish.lanes,
+        { id: "frlane01", name: "French", legacy_tag: "fr", archived_at: null },
+        { id: "default1", name: "English", legacy_tag: "", archived_at: null },
+      ],
+      projectSettings: archivedSpanish.projectSettings,
+    })
+    const defaultLane = await authorize(token, makeTargetCommit(), SECRET, db)
+    expect(defaultLane.ok).toBe(true)
+    const french = await authorize(
+      token,
+      makeTargetCommit({ payload: { value: "bonjour", targetLang: "fr" } }),
+      SECRET,
+      db,
+    )
+    expect(french.ok).toBe(true)
+    const source = await authorize(
+      await makeToken({ role: 600 }),
+      makeSourceCommit(),
+      SECRET,
+      db,
+    )
+    expect(source.ok).toBe(true)
+  })
+
+  it("allows a restored lane and ignores a tag that is only listed in settings", async () => {
+    const token = await makeToken({ role: 400 })
+    const restored = await authorize(
+      token,
+      makeTargetCommit({ payload: { value: "hola", targetLang: "es" } }),
+      SECRET,
+      makeDb({
+        lanes: [{ id: "eslane01", name: "Spanish", legacy_tag: "es", archived_at: null }],
+        projectSettings: { archivedLanes: [], targetLanes: ["es"] },
+      }),
+    )
+    expect(restored.ok).toBe(true)
+
+    const settingsOnly = await authorize(
+      token,
+      makeTargetCommit({ payload: { value: "hola", targetLang: "sw" } }),
+      SECRET,
+      makeDb({ projectSettings: { archivedLanes: ["sw"] } }),
+    )
+    // AQU-2223: the retired settings mirror archives nothing. With no lane row
+    // the write is refused as an unknown lane, not as an archived one.
+    expect(settingsOnly.ok).toBe(false)
+    if (!settingsOnly.ok) expect(settingsOnly.reason).not.toMatch(/archived/)
+  })
+
+  it("refuses lane audio only when the event names the archived lane", async () => {
+    const token = await makeToken({ role: 400 })
+    const db = makeDb(archivedSpanish)
+    const shared = await authorize(token, audioAttach(), SECRET, db)
+    expect(shared.ok).toBe(true)
+    const named = await authorize(token, audioAttach("es"), SECRET, db)
+    expect(named.ok).toBe(false)
+    if (!named.ok) expect(named.reason).toBe("lane 'Spanish' is archived")
+  })
+
+  it("says the lane does not exist when the caller may not know it (AQU-1462)", async () => {
+    const german = {
+      lanes: [{ id: "delane01", name: "German", legacy_tag: "de", archived_at: "2026-09-29T00:00:00.000Z" }],
+      projectSettings: { archivedLanes: ["de"], targetLanes: ["de"] },
+    }
+    const hidden = await authorize(
+      await makeToken({ role: 400 }),
+      makeTargetCommit({ payload: { value: "hallo", targetLang: "German" } }),
+      SECRET,
+      makeDb(german),
+      undefined,
+      "1",
+    )
+    expect(hidden.ok).toBe(false)
+    if (!hidden.ok) {
+      expect(hidden.status).toBe(403)
+      expect(hidden.reason).toBe("lane does not exist")
+      expect(hidden.reason).not.toContain("German")
+      expect(hidden.reason).not.toContain("archived")
+    }
+
+    const belowViewer = await authorize(
+      await makeToken({ role: 400, laneGrants: [{ lane: "delane01", level: 99 }] }),
+      makeTargetCommit({ payload: { value: "hallo", targetLang: "de" } }),
+      SECRET,
+      makeDb(german),
+      undefined,
+      "1",
+    )
+    expect(belowViewer.ok).toBe(false)
+    if (!belowViewer.ok) expect(belowViewer.reason).toBe("lane does not exist")
+
+    const granted = await authorize(
+      await makeToken({ role: 400, laneGrants: [{ lane: "delane01", level: 100 }] }),
+      makeTargetCommit({ payload: { value: "hallo", targetLang: "de" } }),
+      SECRET,
+      makeDb(german),
+      undefined,
+      "1",
+    )
+    expect(granted.ok).toBe(false)
+    if (!granted.ok) expect(granted.reason).toBe("lane 'German' is archived")
+
+    const maintainer = await authorize(
+      await makeToken({ role: 600 }),
+      makeTargetCommit({ payload: { value: "hallo", targetLang: "German" } }),
+      SECRET,
+      makeDb(german),
+      undefined,
+      "1",
+    )
+    expect(maintainer.ok).toBe(false)
+    if (!maintainer.ok) expect(maintainer.reason).toBe("lane 'German' is archived")
+  })
+
+  it("reads lane grants for an external token that does not carry them (AQU-1462)", async () => {
+    const db = makeDb({
+      ...archivedSpanish,
+      laneRoleRows: [{ lane: "eslane01", role_level: 400 }],
+    })
+    const event = makeTargetCommit({ payload: { value: "hola", targetLang: "es" } })
+    const granted = await authorize(
+      await makeToken({ role: 400, src: "external", userId: 42 }),
+      event,
+      SECRET,
+      db,
+      undefined,
+      "1",
+    )
+    expect(granted.ok).toBe(false)
+    if (!granted.ok) expect(granted.reason).toBe("lane 'Spanish' is archived")
+
+    const hidden = await authorize(
+      await makeToken({ role: 400, src: "external", userId: 42 }),
+      event,
+      SECRET,
+      makeDb(archivedSpanish),
+      undefined,
+      "1",
+    )
+    expect(hidden.ok).toBe(false)
+    if (!hidden.ok) {
+      expect(hidden.reason).toBe("lane does not exist")
+      expect(hidden.reason).not.toContain("Spanish")
+    }
+  })
+})
+
+describe("authorize() — source audio needs Project Lead (AQU-1565 follow-up)", () => {
+  // WHY: `role: 'source'` takes a clip out of "recorded" and out of review on
+  // every row it sits on. A take is a contributor's to attach; declaring the
+  // file's programme audio is setting the file up, so it sits with the import
+  // that would otherwise bring that recording in.
+  function attach(role?: "dub" | "source"): RawEvent<"cell.audio.attach"> {
+    return {
+      id: "00000000-0000-7000-0000-0000000000bb",
+      schemaVersion: 1,
+      kind: "cell.audio.attach",
+      projectId: "proj-a",
+      fileId: "file-x",
+      cellId: "cell-1",
+      parentId: null,
+      author: "alice",
+      payload: {
+        audioId: "file-x-clip.wav",
+        url: "frontier-audio://file-x-clip.wav",
+        slot: "recording",
+        ...(role ? { role } : {}),
+      },
+      clientTs: Date.now(),
+    }
+  }
+
+  it("refuses a contributor marking a clip as source audio", async () => {
+    const result = await authorize(await makeToken({ role: 400 }), attach("source"), SECRET)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.status).toBe(403)
+      expect(result.reason).toContain("source audio")
+    }
+  })
+
+  it("accepts a project lead marking a clip as source audio", async () => {
+    const result = await authorize(await makeToken({ role: 500 }), attach("source"), SECRET)
+    expect(result.ok).toBe(true)
+  })
+
+  it("still accepts a contributor's ordinary take, with or without role dub", async () => {
+    const token = await makeToken({ role: 400 })
+    expect((await authorize(token, attach(), SECRET)).ok).toBe(true)
+    expect((await authorize(token, attach("dub"), SECRET)).ok).toBe(true)
+  })
+})
+
+describe("authorize() — read-only platform view token (AQU-2003)", () => {
+  const REASON = "platform view is read-only; enter the admin code to edit"
+  const assignment = (): RawEvent<"assignment.create"> => ({
+    id: "asg-view-001",
+    schemaVersion: 1,
+    kind: "assignment.create",
+    projectId: "proj-a",
+    fileId: "file-x",
+    cellId: undefined,
+    parentId: null,
+    author: "alice",
+    payload: {
+      assignmentId: "asg-view",
+      scopeKind: "books",
+      scope: [{ fileId: "file-x" }],
+      scopeLabel: "Genesis",
+      assigneeUserId: 2,
+    },
+    clientTs: Date.now(),
+  })
+  const comment = (): RawEvent<"comment.create"> => ({
+    id: "cmt-view-001",
+    schemaVersion: 1,
+    kind: "comment.create",
+    projectId: "proj-a",
+    fileId: PROJECT_SENTINEL_FILE_ID,
+    cellId: undefined,
+    parentId: null,
+    author: "alice",
+    payload: {
+      commentId: "cmt-view",
+      scope: { kind: "project" },
+      body: "Hello",
+      parentCommentId: null,
+    },
+    clientTs: Date.now(),
+  })
+  const sentinelToken = (partial: Partial<SyncTokenClaims>) =>
+    makeTestToken(SECRET, { projectId: "proj-a", fileId: PROJECT_SENTINEL_FILE_ID, ...partial })
+
+  it("refuses an assignment even when the org floor is lowered to Viewer", async () => {
+    const token = await makeToken({ role: 100, src: "platform" })
+    const result = await authorize(token, assignment(), SECRET, makeDb({ assignmentMinRole: 100 }))
+    expect(result).toMatchObject({ ok: false, status: 403, reason: REASON })
+  })
+
+  it("refuses a project-scoped comment from the view token", async () => {
+    const token = await sentinelToken({ role: 100, src: "platform" })
+    const result = await authorize(token, comment(), SECRET)
+    expect(result).toMatchObject({ ok: false, status: 403, reason: REASON })
+  })
+
+  it("leaves a genuine viewer on the ordinary floors, same lowered org floor", async () => {
+    const token = await makeToken({ role: 100, src: "override" })
+    const result = await authorize(token, assignment(), SECRET, makeDb({ assignmentMinRole: 100 }))
+    expect(result.ok).toBe(true)
+  })
+
+  it("leaves an elevated platform token (700) unchanged", async () => {
+    const token = await makeToken({ role: 700, src: "platform" })
+    const result = await authorize(token, assignment(), SECRET, makeDb({}))
+    expect(result.ok).toBe(true)
   })
 })

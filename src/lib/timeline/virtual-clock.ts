@@ -33,8 +33,9 @@
 // number in the timeline and one in the playback bar. Routing it through the
 // workspace would re-render that whole tree on every tick.
 
-import { useSyncExternalStore } from "react"
+import { useEffect, useRef, useSyncExternalStore } from "react"
 import type { VideoController } from "./video-controller"
+import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
 
 /**
  * How often the position is republished.
@@ -71,12 +72,55 @@ let rate = 1
 let volume = 1
 /** End of the last cue. Playback stops here (Sam: no looping). 0 = unknown. */
 let durationSec = 0
+/** AQU-2711 x AQU-2253 (review, Nov 25): where Play from the start begins. 0
+ *  for a whole file; with Split into milestones on, a subtitle file's audio
+ *  cue file starts at the milestone's first heard line, so Play does not run
+ *  silence from 0:00 up to it. */
+let startSec = 0
 /** Null when nothing is driving — the file has a master of its own, or none of
  *  this applies. Mirrors `video-clock`'s "cleared" state exactly. */
 let driving = false
 let timer: ReturnType<typeof setInterval> | null = null
 
+/**
+ * AQU-2251: a stretch the clock jumps — from anywhere in [start, end) straight
+ * to `to`, the start of the next line it plays (Infinity: the clock's end).
+ * Sorted and apart; worked out by silent-lines' `clockJumps`.
+ */
+export interface ClockJump {
+  start: number
+  end: number
+  to: number
+}
+
+/**
+ * AQU-2251 ("Skip lines with nothing to play"): the stretches this clock jumps.
+ *
+ * WALKED IN `computeSec`, NOT APPLIED AFTER A BEAT. The position is worked out
+ * from the wall clock, so the jumps have to be part of that sum: a beat that
+ * comes late — a background tab runs timers once a second — still lands where
+ * a clock that skipped the silence would be, rather than having played it,
+ * and no beat publishes a position inside a stretch it skips. Seeking from an
+ * effect after each beat got both wrong, and waited on a render each time.
+ */
+let jumps: readonly ClockJump[] = []
+
 const listeners = new Set<() => void>()
+
+/**
+ * THE CLOCK TAKES THE FLOOR WHEN IT STARTS (2026-09-30). One sound at a time:
+ * a take playing on a waveform, or a chip's preview, stops when the timeline
+ * starts — the play queue has done this since 09-29, and a subtitle file with
+ * neither film nor source audio runs on this clock instead, so pressing play
+ * there left the take sounding under the timeline (found in the throttled
+ * browser pass). Holding the floor also means the next thing to start stops
+ * the clock. Released on pause, stop and at the end, like a chip preview.
+ */
+const clockAudio: ActiveAudioController = {
+  isPlaying: () => getVirtualClockPlaying(),
+  play: async () => { virtualClockPlay() },
+  pause: () => { virtualClockPause() },
+}
 
 /**
  * Republish, then wake the subscribers — in that order, always.
@@ -102,8 +146,36 @@ function subscribe(listener: () => void): () => void {
 function computeSec(): number {
   if (!playing) return anchorSec
   const elapsed = (performance.now() - anchorMs) / 1000
-  const raw = anchorSec + elapsed * rate
+  const raw = walk(anchorSec, elapsed * rate)
   return durationSec > 0 ? Math.min(raw, durationSec) : raw
+}
+
+/** Where `by` seconds of playing take the clock from `from`, over every jump on
+ *  the way in no time. A jump to the end waits for a known end. */
+function walk(from: number, by: number): number {
+  let pos = from
+  let left = by
+  for (let i = firstJumpEndingAfter(pos); i < jumps.length; i++) {
+    const j = jumps[i]
+    if (j.start > pos + left) break
+    const to = Number.isFinite(j.to) ? j.to : durationSec > 0 ? durationSec : null
+    if (to == null) break
+    if (j.start > pos) left -= j.start - pos
+    pos = Math.max(pos, to)
+  }
+  return pos + left
+}
+
+/** The first jump that ends after `sec` (the jumps are sorted and apart). */
+function firstJumpEndingAfter(sec: number): number {
+  let lo = 0
+  let hi = jumps.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (jumps[mid].end > sec) hi = mid
+    else lo = mid + 1
+  }
+  return lo
 }
 
 /** Re-anchor at the CURRENT position. Called on every change that would
@@ -144,6 +216,7 @@ export function tickVirtualClock(): void {
     reanchor(durationSec)
     playing = false
     stopTimer()
+    clearActiveAudioIf(clockAudio)
   }
   notify()
 }
@@ -153,16 +226,21 @@ function startTimer(): void {
   timer = setInterval(tickVirtualClock, TICK_MS)
 }
 
-/** Take the transport. Idempotent; refreshes the duration. */
-export function startVirtualClock(duration: number): void {
+/** Take the transport. Idempotent; refreshes the duration. `start` is where
+ *  Play from the start begins (`startSec`). Called again while driving, it
+ *  moves the start in place: a playing clock plays on from where it is, and
+ *  a paused one before the new start moves up to it. */
+export function startVirtualClock(duration: number, start = 0): void {
   durationSec = Number.isFinite(duration) && duration > 0 ? duration : 0
+  startSec = Number.isFinite(start) && start > 0 ? start : 0
   if (driving) {
+    if (!playing && anchorSec < startSec) reanchor(startSec)
     notify()
     return
   }
   driving = true
   playing = false
-  reanchor(0)
+  reanchor(startSec)
   notify()
 }
 
@@ -173,6 +251,9 @@ export function stopVirtualClock(): void {
   driving = false
   playing = false
   anchorSec = 0
+  startSec = 0
+  jumps = []
+  clearActiveAudioIf(clockAudio)
   notify()
 }
 
@@ -180,10 +261,13 @@ export function virtualClockPlay(): void {
   if (!driving || playing) return
   // Pressing play at the very end restarts, which is what a media element does
   // and what the button plainly means there.
-  if (durationSec > 0 && anchorSec >= durationSec) anchorSec = 0
+  if (durationSec > 0 && anchorSec >= durationSec) anchorSec = startSec
+  // Play from before the start (the milestone's first heard line) starts there.
+  if (anchorSec < startSec) anchorSec = startSec
   playing = true
   reanchor(anchorSec)
   startTimer()
+  claimActiveAudio(clockAudio)
   notify()
 }
 
@@ -192,14 +276,37 @@ export function virtualClockPause(): void {
   reanchor()
   playing = false
   stopTimer()
+  clearActiveAudioIf(clockAudio)
   notify()
 }
 
 export function virtualClockSeek(sec: number): void {
   if (!driving) return
-  const clamped = Number.isFinite(sec) ? Math.max(0, durationSec > 0 ? Math.min(sec, durationSec) : sec) : 0
+  let clamped = Number.isFinite(sec) ? Math.max(0, durationSec > 0 ? Math.min(sec, durationSec) : sec) : 0
+  // Playing, it never goes before the start: it would play the silence from
+  // 0:00 up to the milestone's first heard line. Paused, Play moves it there.
+  if (playing) clamped = Math.max(clamped, startSec)
   reanchor(clamped)
   notify()
+}
+
+/**
+ * A timeline seek on a file the clock owns (AQU-1118). Every seek moves the
+ * head; only "Play from this cue" (`play`) also starts the clock, so that
+ * button means "play from here" on a film-less file exactly as it does on a
+ * linked video (AQU-1117). A chip click or a table-row click passes no `play`
+ * and stays cue-only.
+ *
+ * Never starts while the recorder is open: the take owns the device, and
+ * nothing auto-resumes once it closes. Already playing, it jumps and keeps
+ * playing, because `virtualClockPlay` is a no-op on a running clock.
+ */
+export function virtualClockSeekFromTimeline(
+  sec: number,
+  opts: { play?: boolean; recorderOpen: boolean },
+): void {
+  virtualClockSeek(Math.max(0, sec))
+  if (opts.play === true && !opts.recorderOpen) virtualClockPlay()
 }
 
 /** Rate re-anchors FIRST, so the seconds already elapsed keep their old rate
@@ -215,6 +322,15 @@ export function setVirtualClockVolume(next: number): void {
   const clamped = Math.max(0, Math.min(1, next))
   if (!Number.isFinite(next) || volume === clamped) return
   volume = clamped
+  notify()
+}
+
+/** AQU-2251: hand the clock the stretches it jumps (null: none). Re-anchors
+ *  first while playing, so the time already played keeps the jumps it had
+ *  rather than being walked again over the new ones. */
+export function setVirtualClockJumps(next: readonly ClockJump[] | null): void {
+  if (playing) reanchor()
+  jumps = next ?? []
   notify()
 }
 
@@ -240,6 +356,34 @@ export function getVirtualClockPlaying(): boolean {
  * recorder calls `getVideoController()?.pause()`, so a transport that did not
  * register would keep playing underneath a take.
  */
+/**
+ * AQU-2711 x AQU-2253 (review, Nov 25): the workspace's hold on the clock.
+ * Taken while `owns`, handed back when not. Taken again from the start when
+ * the file's length or the milestone on the timeline changes. A change to the
+ * start alone (the milestone's first heard line retimed, or an earlier one
+ * added) moves it in place, so playback never stops for it.
+ */
+export function useVirtualClockForFile({ owns, durationSec: duration, startSec: start, milestoneKey }: {
+  owns: boolean
+  durationSec: number
+  startSec: number
+  milestoneKey: string | null
+}): void {
+  const startRef = useRef(start)
+  startRef.current = start
+  useEffect(() => {
+    if (!owns) {
+      stopVirtualClock()
+      return
+    }
+    startVirtualClock(duration, startRef.current)
+    return () => stopVirtualClock()
+  }, [owns, duration, milestoneKey])
+  useEffect(() => {
+    if (owns) startVirtualClock(duration, start)
+  }, [owns, duration, start])
+}
+
 export const virtualClockController: VideoController = {
   play: virtualClockPlay,
   pause: virtualClockPause,
@@ -252,6 +396,15 @@ export const virtualClockController: VideoController = {
 export function useVirtualClockSec(): number | null {
   return useSyncExternalStore(subscribe, getVirtualClockSec, () => null)
 }
+
+/** Whether the clock is driving at all. It ticks every `TICK_MS`; this does
+ *  not, so a reader of it is not re-rendered twenty times a second. */
+export function useVirtualClockActive(): boolean {
+  return useSyncExternalStore(subscribe, () => driving, () => false)
+}
+
+/** For a consumer that acts on each tick without rendering it. */
+export const subscribeVirtualClock = subscribe
 
 export function useVirtualClockPlaying(): boolean {
   return useSyncExternalStore(subscribe, getVirtualClockPlaying, () => false)
@@ -278,6 +431,9 @@ export function resetVirtualClockForTests(): void {
   rate = 1
   volume = 1
   durationSec = 0
+  startSec = 0
+  jumps = []
+  clearActiveAudioIf(clockAudio)
   notify()
 }
 

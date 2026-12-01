@@ -26,9 +26,14 @@ import {
   targetCellDeleteEventId,
   targetCommitEventId,
   validateEventId,
+  revalidateEventId,
+  REVALIDATION_IDS_SINCE,
 } from "./ids"
 import type { IngestEvent } from "./types"
 import { decodeHtmlEntities } from "../html-entities"
+import { codexFootnotesToUsfm } from "./codex-footnotes"
+import { isKnownBookCode } from "../file-labeling/bible-book-names"
+import { legacyCodexFileMeta, legacyFileTypeFor } from "./file-type"
 import { validateIdmlTranslation } from "@aquilla/idml-roundtrip"
 import {
   canonicalIdmlCellMetadata,
@@ -237,6 +242,26 @@ function canonicalTargetWithProof(
   return validation.valid ? upgraded.targetHtml : html
 }
 
+/**
+ * The USFM book a legacy-Codex file names outright (AQU-1196).
+ *
+ * A migrated file is named by its `.codex` basename stem (see
+ * `scripts/migrate.ts`), so a Scripture file's name IS a bare code — `1CH`,
+ * `MAT`. Only an exact known code counts: the fuzzy file-name detector
+ * (`bookCodeFromFileName`) reads a code out of any stem that merely starts or
+ * ends with three matching letters, which would stamp a book onto notes,
+ * `intro` and other paratext. Undefined means "leave `book_code` NULL" —
+ * `files.book_code` is what the Testament grouping, re-import collision
+ * matching and server-side rollups read, so a guess there is worse than a gap.
+ *
+ * Shared with `scripts/neon-backfill-book-codes.ts` so the migrator's rule and
+ * the backfill's rule cannot drift apart.
+ */
+export function legacyBookCodeFor(fileName: string): string | undefined {
+  const stem = (fileName || "").trim()
+  return isKnownBookCode(stem) ? stem.toUpperCase() : undefined
+}
+
 /** Map one source/target file pair to its deterministic event stream. */
 export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): IngestEvent[] {
   const { projectId, projectKey, fallbackAuthor, fallbackTs } = opts
@@ -247,6 +272,16 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
   const idmlReadiness = idml
     ? idmlAssessment?.readiness ?? "needs-artifact"
     : "not-idml"
+  // An IDML pair is a layout document, never Scripture — no book code.
+  const bookCode = idml ? undefined : legacyBookCodeFor(pair.name)
+  // AQU-2211: the type the file had in Codex, from the notebook's own record of
+  // its importer (file-type.ts). An IDML pair keeps its structural detection;
+  // anything the rule cannot place stays `codex`, as every migrated file did
+  // before. The raw origin facts ride along in `projectionMeta` — the one
+  // file.create payload key the projection copies into `files.meta` verbatim —
+  // as `meta.legacyCodex`, so nothing is lost where no mapping has been decided.
+  const legacyMeta = legacyCodexFileMeta(pair)
+  const fileType = idml ? "idml" : legacyFileTypeFor(legacyMeta) ?? "codex"
 
   events.push({
     id: fileCreateEventId(projectId, fileId),
@@ -258,7 +293,9 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
     clientTs: fallbackTs,
     payload: {
       name: pair.name,
-      fileType: idml ? "idml" : "codex",
+      fileType,
+      ...(bookCode ? { bookCode } : {}),
+      ...(legacyMeta ? { projectionMeta: { legacyCodex: legacyMeta } } : {}),
       ...(idml
         ? {
             kind: "idml",
@@ -368,9 +405,12 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       : legacyIdmlStructure(t) || t?.metadata.idml
         ? t
         : undefined
-    const srcHtml = proof
+    // Codex footnotes live in a `data-footnote` attribute. Convert them to
+    // `\f…\f*` before the plain-text projection, or the note is stripped and
+    // the caller digit is left in the verse (AQU-2735).
+    const srcHtml = codexFootnotesToUsfm(proof
       ? proof.sourceHtml
-      : s?.value ?? ordered.value ?? ""
+      : s?.value ?? ordered.value ?? "")
     const sourceMetadata = proof && carrier && idmlAssessment?.sourceSha256
       ? {
           ...canonicalIdmlCellMetadata(proof.unit, carrier, physicalOrder),
@@ -388,11 +428,16 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
                 ? { relationships: carrier.metadata.data.relationships }
                 : {}),
             },
+            // AQU-1780: the diagnostics describe the FILE, not this cell.
+            // Copied onto every row they made one 1,389-cell file ~290 MB of
+            // metadata and its paged read too big for a Worker. Keep the
+            // count; assessIdmlPair recomputes the list from the legacy file.
+            // Version 2 rows written before this carry `diagnostics` instead;
+            // nothing reads either field.
             idmlMigration: {
               version: 2,
               readiness: idmlReadiness,
-              diagnostics: (idmlAssessment?.diagnostics ?? [])
-                .map(({ code, message }) => ({ code, message })),
+              diagnosticCount: idmlAssessment?.diagnostics.length ?? 0,
             },
           }
         : undefined
@@ -467,7 +512,7 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       // exists but predates the edit ledger. (Milestone cells never get here —
       // they are retracted above, AQU-930.)
       if (t.value && t.value.trim() !== "") {
-        const targetHtml = canonicalTargetWithProof(proof, s, t, t.value)
+        const targetHtml = codexFootnotesToUsfm(canonicalTargetWithProof(proof, s, t, t.value))
         events.push({
           id: targetCommitEventId(projectId, fileId, cellId, 0),
           kind: "target.cell.commit",
@@ -486,9 +531,10 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
     // source create (establishing the AD-9 source pin); then each prior commit.
     let parent = srcCreateId
     let headEdit: EditHistory | undefined
+    let headIdx = -1
     for (const { e, i } of valueEdits) {
       const html = editValueHtml(e)
-      const targetHtml = canonicalTargetWithProof(proof, s, t, html)
+      const targetHtml = codexFootnotesToUsfm(canonicalTargetWithProof(proof, s, t, html))
       const id = targetCommitEventId(projectId, fileId, cellId, i)
       events.push({
         id,
@@ -502,6 +548,7 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       })
       parent = id
       headEdit = e
+      headIdx = i
     }
 
     // Validations: only those on the HEAD value-edit "stick" — the projection
@@ -535,8 +582,29 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
         }
         continue
       }
+      // A validator who signed off an earlier edit of this cell and now signs
+      // off the head has made a second, separate validation, and it needs an
+      // id of its own: the first one's id is already in the log, so reusing it
+      // makes the ingest drop this one as a replay and the cell reads
+      // unvalidated for good. Tombstoned earlier entries count too, because the
+      // first id may have been ingested while that entry was still live.
+      // Sign-offs older than REVALIDATION_IDS_SINCE keep the id they have
+      // always had (see ids.ts for why history is not re-derived).
+      const returning =
+        username !== "" &&
+        typeof v.creationTimestamp === "number" &&
+        v.creationTimestamp >= REVALIDATION_IDS_SINCE &&
+        valueEdits.some(
+          ({ e, i }) =>
+            i !== headIdx &&
+            (e.validatedBy ?? []).some(
+              (earlier) => typeof earlier.username === "string" && earlier.username.trim() === username,
+            ),
+        )
       events.push({
-        id: validateEventId(projectId, fileId, cellId, validatorKey),
+        id: returning
+          ? revalidateEventId(projectId, fileId, cellId, validatorKey, headIdx)
+          : validateEventId(projectId, fileId, cellId, validatorKey),
         kind: "cell.validate",
         fileId,
         cellId,

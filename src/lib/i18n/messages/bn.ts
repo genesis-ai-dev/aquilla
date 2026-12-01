@@ -5673,7 +5673,6 @@ export const bn: Catalog = {
   "projectSettings.section.projectInfo": "প্রকল্পের তথ্য",
   "projectSettings.section.languages": "ভাষা",
   "projectSettings.section.import": "আমদানি",
-  "projectSettings.section.user": "ব্যবহারকারী",
   "projectSettings.section.aiInstructions": "এআই নির্দেশ",
   "projectSettings.section.draftContext": "খসড়ার প্রসঙ্গ",
   "projectSettings.section.advancedLlm": "উন্নত LLM",

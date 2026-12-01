@@ -5669,7 +5669,6 @@ export const am: Catalog = {
   "projectSettings.section.projectInfo": "የፕሮጀክት መረጃ",
   "projectSettings.section.languages": "ቋንቋዎች",
   "projectSettings.section.import": "ማስመጣት",
-  "projectSettings.section.user": "ተጠቃሚ",
   "projectSettings.section.aiInstructions": "የAI መመሪያዎች",
   "projectSettings.section.draftContext": "የረቂቅ አውድ",
   "projectSettings.section.advancedLlm": "የላቀ LLM",

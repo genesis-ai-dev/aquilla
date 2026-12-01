@@ -4899,7 +4899,6 @@ export const id: Catalog = {
   "projectSettings.section.projectInfo": "Info Proyek",
   "projectSettings.section.languages": "Bahasa",
   "projectSettings.section.import": "Impor",
-  "projectSettings.section.user": "Pengguna",
   "projectSettings.section.aiInstructions": "Instruksi AI",
   "projectSettings.section.draftContext": "Konteks Draf",
   "projectSettings.section.advancedLlm": "LLM Lanjutan",

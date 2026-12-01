@@ -4814,7 +4814,6 @@ export const ar: Catalog = {
   "projectSettings.section.projectInfo": "معلومات المشروع",
   "projectSettings.section.languages": "اللغات",
   "projectSettings.section.import": "استيراد",
-  "projectSettings.section.user": "المستخدم",
   "projectSettings.section.aiInstructions": "تعليمات الذكاء الاصطناعي",
   "projectSettings.section.draftContext": "سياق المسودة",
   "projectSettings.section.advancedLlm": "متقدم: نموذج اللغة",

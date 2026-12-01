@@ -5662,7 +5662,6 @@ export const sw: Catalog = {
   "projectSettings.section.projectInfo": "Taarifa za mradi",
   "projectSettings.section.languages": "Lugha",
   "projectSettings.section.import": "Ingiza",
-  "projectSettings.section.user": "Mtumiaji",
   "projectSettings.section.aiInstructions": "Maelekezo ya AI",
   "projectSettings.section.draftContext": "Muktadha wa rasimu",
   "projectSettings.section.advancedLlm": "LLM ya hali ya juu",

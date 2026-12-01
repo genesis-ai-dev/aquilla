@@ -5664,7 +5664,6 @@ export const ha: Catalog = {
   "projectSettings.section.projectInfo": "Bayanin aiki",
   "projectSettings.section.languages": "Harsuna",
   "projectSettings.section.import": "Shigowa",
-  "projectSettings.section.user": "Mai amfani",
   "projectSettings.section.aiInstructions": "Umarnin AI",
   "projectSettings.section.draftContext": "Mahallin daftari",
   "projectSettings.section.advancedLlm": "LLM na ci gaba",

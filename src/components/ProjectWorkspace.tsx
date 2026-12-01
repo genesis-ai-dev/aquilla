@@ -15844,6 +15844,9 @@ export function ProjectWorkspace() {
     if (!STATION_PICKS.wayIn.followTimelineSelection || !stationShowingRef.current) return
     if (owner) openInStation({ fileId: owner.fileId, cellId, audioId })
   }, [setDockTab])
+  // AQU-2811: clicking off the clip on the timeline closes its inspector; the
+  // Voices rail falls back to Make speech (VoiceSidebar).
+  const handleTakeDeselected = useCallback(() => setInspectedTake(null), [])
   // AQU-928: transcribe EXACTLY the sections selected on the timeline. Same
   // per-cell path (and same post-run flush/revalidate) as transcribe-all, only
   // the cell list is the user's selection instead of the whole file — so the
@@ -21596,6 +21599,7 @@ export function ProjectWorkspace() {
                     takeMenuRefusals={timelineTakeMenuRefusals}
                     onEditInStation={STATION_PICKS.wayIn.takeMenuItem ? handleEditInStation : undefined}
                     onTakeChosen={handleTakeChosen}
+                    onTakeDeselected={handleTakeDeselected}
                     onHistoryResult={reportHistory}
                     onTogglePlay={handleTimelineTogglePlay}
                     onRequestLinkVideo={() => setLinkVideoOpen(true)}

@@ -444,7 +444,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.group.metricsLabel": "AI metrics",
     "projectSettings.group.metricsDescription": "Post-edit distance and AI usage",
     "projectSettings.group.integrationsLabel": "Integrations",
-    "projectSettings.group.integrationsDescription": "Monday.com and Airtable sync",
+    "projectSettings.group.integrationsDescription": "ElevenLabs voices, Monday.com and Airtable sync",
     // experimental group label → projectSettings.section.experimental (identical text)
     "projectSettings.group.experimentalDescription": "Autopilot, extensions, and other early features",
     // The headings the index groups its rows under. "Integrations" →
@@ -459,7 +459,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.hint.git": "Git",
     "projectSettings.hint.custom": "Custom",
     "projectSettings.hint.postEdit": "Post-edit",
-    "projectSettings.hint.integrations": "Monday.com, Airtable",
+    "projectSettings.hint.integrations": "ElevenLabs, Monday.com, Airtable",
 
     // ── Section labels (ALL_SECTIONS + reused as the matching card titles) ──
     "projectSettings.section.sourceLink": "Source link",
@@ -496,6 +496,8 @@ export const projectSettings = defineNamespace({
     "projectSettings.section.terminology": "Terminology",
     "projectSettings.section.termbaseSharing": "Term base sharing",
     "projectSettings.section.aiMetrics": "AI metrics",
+    "projectSettings.section.elevenLabs": "ElevenLabs",
+    "projectSettings.elevenLabs.keyLabel": "Your ElevenLabs key",
     "projectSettings.section.monday": "Monday.com",
     "projectSettings.section.airtable": "Airtable",
     "projectSettings.section.experimental": "Experimental",
@@ -1694,6 +1696,12 @@ export const projectSettings = defineNamespace({
         "button text.",
     },
     keys: {
+      "projectSettings.section.elevenLabs": {
+        description: "Heading of the ElevenLabs card in project settings' Integrations, where the user connects or disconnects their own ElevenLabs API key. ElevenLabs is a brand name: do not translate it.",
+      },
+      "projectSettings.elevenLabs.keyLabel": {
+        description: "Label beside the ElevenLabs key input (or the connected line with Disconnect) in Integrations. The key is the user's own, kept on this device. ElevenLabs is a brand name.",
+      },
       "projectSettings.leave.confirmTitle": {
         description:
           "Title of the confirm dialog a person opens to leave a project themselves "

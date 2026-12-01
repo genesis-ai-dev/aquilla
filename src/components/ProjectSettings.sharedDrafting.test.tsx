@@ -13,6 +13,12 @@ import { ProjectSettings } from "./ProjectSettings"
 import type { ProjectRecord, CompletionSettings } from "@/lib/parsers/types"
 import type { ProjectWideSettings } from "@/lib/sync/project-settings"
 
+// The moved-setting notes end on a calendar date (AQU-2265); these tests are
+// about the note while it shows, so they must not depend on today's date.
+vi.mock("@/lib/settings/setting-moved", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/settings/setting-moved")>()),
+  settingMovedNotesShowing: () => true,
+}))
 vi.mock("@/components/org/OrgSidebar", () => ({
   OrgSidebar: () => <div data-testid="org-sidebar">sidebar</div>,
 }))

@@ -1,7 +1,7 @@
 // AQU-2327 slice 8: the one mixer's level arithmetic, and that nothing is
 // routed where there is no AudioContext (every element keeps its volume).
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume } from "./mixer"
+import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume, setTrackGainDb } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
 import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
 
@@ -138,6 +138,74 @@ describe("a player straight to the output", () => {
     setPlayerVolume(el as unknown as HTMLMediaElement, 1)
     expect(el.muted).toBe(false)
     expect(el.volume).toBeCloseTo(Math.pow(10, -6 / 20), 5)
+  })
+
+  // AQU-2798 (bot walk, Dec 1): an imported film's Source audio streams from
+  // the sync server, so it never goes through the mixer; the film row's
+  // slider at −∞ left it playing at full.
+  describe("its track's volume", () => {
+    const stream = () => {
+      const el = new FakePlayer()
+      const media = el as unknown as HTMLMediaElement
+      expect(mixElement(media, "source", null)).toBe(false)
+      return { el, media }
+    }
+
+    it("turns it down as the track's fader moves, while it plays", () => {
+      const { el, media } = stream()
+      playUnmixed(media, null, 1)
+      el.play()
+      expect(el.volume).toBe(1)
+      setTrackGainDb("source", -6)
+      expect(el.volume).toBeCloseTo(Math.pow(10, -6 / 20), 5)
+      setTrackGainDb("source", 0)
+      expect(el.volume).toBe(1)
+    })
+
+    it("is silent and muted at −∞, and un-muted when it comes back", () => {
+      const { el, media } = stream()
+      playUnmixed(media, null, 1)
+      setTrackGainDb("source", -Infinity)
+      expect(el.volume).toBe(0)
+      expect(el.muted).toBe(true) // iPhone and iPad ignore a player's volume
+      setTrackGainDb("source", -3)
+      expect(el.muted).toBe(false)
+      expect(el.volume).toBeCloseTo(Math.pow(10, -3 / 20), 5)
+    })
+
+    it("starts at the track's level when the fader was set before Play", () => {
+      setTrackGainDb("source", -Infinity)
+      const { el, media } = stream()
+      playUnmixed(media, null, 1)
+      expect(el.volume).toBe(0)
+      expect(el.muted).toBe(true)
+    })
+
+    it("never raises it above as recorded, and multiplies with the take's level and the main volume", () => {
+      const { el, media } = stream()
+      setTrackGainDb("source", 6)
+      playUnmixed(media, null, 1)
+      expect(el.volume).toBe(1)
+      setTrackGainDb("source", -6)
+      setPlayerVolume(media, 0.5)
+      expect(el.volume).toBeCloseTo(0.5 * Math.pow(10, -6 / 20), 5)
+      playUnmixed(media, { gainDb: -6, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 2 }, 1)
+      expect(el.volume).toBeCloseTo(Math.pow(10, -12 / 20), 5)
+    })
+
+    it("leaves a player on another track, and one its owner muted, alone", () => {
+      const { el, media } = stream()
+      playUnmixed(media, null, 1)
+      const other = new FakePlayer()
+      expect(mixElement(other as unknown as HTMLMediaElement, "recording", null)).toBe(false)
+      playUnmixed(other as unknown as HTMLMediaElement, null, 1)
+      el.muted = true // the owner's mute (the track's M)
+      setTrackGainDb("source", -Infinity)
+      setTrackGainDb("source", 0)
+      expect(el.muted).toBe(true)
+      expect(other.volume).toBe(1)
+      expect(other.muted).toBe(false)
+    })
   })
 })
 

@@ -570,6 +570,7 @@ const stripHeadingNumber = (s: string) => s.replace(/^(?:\d{1,3}(?:\.\d{1,2})+\.
 
 /** Inline notes (and a layout line's raised footnote mark) at a text's end,
  *  which say nothing about whether its sentence ended. */
+// eslint-disable-next-line no-control-regex -- U+0001 / U+0002 are MARK_OPEN / MARK_CLOSE, the footnote-mark sentinels
 const TRAILING_NOTES = /(?:\s*\\f\s(?:(?!\\f\*)[\s\S])*\\f\*|\s*\u0001\d+\u0002)+\s*$/
 /** True when the text ends its sentence, ignoring notes after the full stop. */
 const endsSentence = (text: string) => END_PUNCT.test(text.replace(TRAILING_NOTES, "").trim())
@@ -1020,6 +1021,7 @@ function drawnSmallCaps(text: string, inked: readonly PdfTextPiece[]): boolean {
 
 /** A running line's identity: digits as #, accents folded, spaces collapsed. */
 const runKey = (t: string) =>
+  // eslint-disable-next-line no-control-regex -- U+0001 / U+0002 are MARK_OPEN / MARK_CLOSE, the footnote-mark sentinels
   t.normalize("NFD").replace(/\p{M}/gu, "").replace(/[\u0001\u0002]/g, "").replace(/\d+/g, "#").replace(/\s+/g, " ").trim().toLowerCase()
 
 /** The most common value; on a tie the smallest (the outermost edge). */
@@ -1177,6 +1179,7 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
       blk.lines.push(l)
       prev = l
     }
+    /* eslint-disable no-control-regex -- U+0001 / U+0002 are MARK_OPEN / MARK_CLOSE, the footnote-mark sentinels */
     // footnotes: small-type blocks below the last body-size line, starting with a number
     const lastBodyY = Math.min(...bodyLines.map((l) => l.y), Infinity)
     const built = blocks.map((b, n) => {
@@ -1218,6 +1221,7 @@ function layoutPageBlocks(pages: readonly PdfPageContent[], joiner: TextJoiner, 
         ...(b.flushRight ? { rightOfPrevious: true as const } : {}),
       }))
       .filter((b) => b.text)
+    /* eslint-enable no-control-regex */
   })
   if (!formatted) return perPage
   // AQU-2799: heading levels, for the whole document: the larger the text,

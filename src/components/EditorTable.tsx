@@ -4486,8 +4486,8 @@ function CellMenuAnchorSlot() {
  * an ordinary text file simply has no timings, and a permanently dead entry on
  * every text project is furniture rather than an explanation.
  *
- * Copy source text is always there. Someone who can change nothing else
- * still gets that one entry, because the cell text itself cannot be highlighted.
+ * Copy source text is always there, so someone who can change nothing else
+ * still gets that one entry.
  */
 function CellSourceMenu({
   children,
@@ -9619,14 +9619,16 @@ function EditorRow({
           ref={sourceColRef}
           className={cn(
             // The showcase node IS the text surface so it fills the whole
-            // source column. Text is not highlighted here; Copy source text
-            // in the right-click menu is how that text leaves the cell.
+            // source column. select-text: the app chrome turns text selection
+            // off everywhere (index.css), and highlighting source words is how
+            // a translator adds a term or asks AI about them. Without it the
+            // selection toolbar can never open.
             // AQU-1101: min-w-0 + break-words. `minmax(0,1fr)` floors the
             // TRACK, but a grid item keeps `min-width: auto` and would still
             // overflow its area on an unbreakable token; min-w-0 lets it
             // shrink and break-words (inherited by the text below) breaks the
             // token instead of blowing the column out.
-            "relative col-start-2 flex h-full min-h-[40px] min-w-0 flex-col break-words rounded-lg px-2 py-1.5 transition-[colors,opacity] md:col-auto",
+            "relative col-start-2 flex h-full min-h-[40px] min-w-0 flex-col break-words rounded-lg px-2 py-1.5 select-text transition-[colors,opacity] md:col-auto",
             // Match the target well — same muted fill + ring (not a darker
             // primary-tinted edit chrome).
             "focus-within:bg-muted focus-within:ring-1 focus-within:ring-ring/40 focus-within:ring-inset",

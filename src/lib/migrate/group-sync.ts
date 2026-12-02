@@ -11,7 +11,6 @@ import {
   listTopLevelGroups,
   listDescendantGroups,
   listGroupMembers,
-  listAllUsers,
 } from "./gitlab/api"
 import { planGroupImport, type GitLabSubgroupNode, type ResolvedMember, type GroupImportPlan } from "./groups"
 import { orgLegacyUuidFor, teamLegacyUuidFor } from "./ids"
@@ -52,8 +51,6 @@ export interface GroupSyncHttp {
   fetchFn?: typeof fetch
 }
 
-const lc = (v: string): string => v.trim().toLowerCase()
-
 /** sha256 of the plan with object keys sorted, so two walks that produce the
  *  same structure hash identically regardless of key insertion order. */
 export function hashGroupPlan(plan: GroupImportPlan): string {
@@ -79,6 +76,7 @@ export async function syncGroupsToNeon(
   creds: GitLabCredentials,
   http: GroupSyncHttp,
   opts: {
+    namespace?: string
     apply: boolean
     /** planHash from the previous applied run; an identical plan skips the
      *  upsert (every re-send is ~3.7K no-op member inserts on Neon). */
@@ -87,10 +85,11 @@ export async function syncGroupsToNeon(
     force?: boolean
   },
 ): Promise<GroupSyncResult> {
+  if (opts.namespace !== undefined && !opts.namespace.trim()) throw new Error("Empty subgroup namespace")
   const doFetch = http.fetchFn ?? fetch
 
   // 1) Walk the tree once: placement index + effective members per group.
-  const tops = await listTopLevelGroups(creds)
+  const tops = (await listTopLevelGroups(creds)).filter(top => !opts.namespace || opts.namespace.startsWith(top.full_path + "/"))
   const placeIdx = new Map<string, Placement>()
   const subgroups: GitLabSubgroupNode[] = []
   const rawMembersByGroupId = new Map<number, { id: number; username: string; access_level: number }[]>()
@@ -102,34 +101,36 @@ export async function syncGroupsToNeon(
     placeIdx.set(top.full_path, { orgLegacyUuid: orgLegacyUuidFor(top.id), teamLegacyUuid: null })
     await collect(top.id)
     for (const d of await listDescendantGroups(creds, top.id)) {
+      if (opts.namespace && d.full_path !== opts.namespace) continue
       placeIdx.set(d.full_path, { orgLegacyUuid: orgLegacyUuidFor(top.id), teamLegacyUuid: teamLegacyUuidFor(d.id) })
       subgroups.push({ id: d.id, name: d.name, full_path: d.full_path, topLevelId: top.id })
       await collect(d.id)
     }
   }
 
-  // 2) Resolve members → aquilla user ids. Email is the reliable key (GitLab
-  //    usernames drifted); fall back to username. Aquilla users come from Neon.
-  const usersRes = await doFetch(`${http.syncBase}/migrate/users`, { headers: http.headers })
-  if (!usersRes.ok) throw new Error(`migrate/users HTTP ${usersRes.status}: ${(await usersRes.text()).slice(0, 200)}`)
-  const { users } = (await usersRes.json()) as { users: { id: number; username: string | null; email: string | null }[] }
-  const glUsers = await listAllUsers(creds)
-  const emailByGitlabId = new Map<number, string>()
-  for (const u of glUsers) if (u.email) emailByGitlabId.set(u.id, lc(u.email))
-  const idByEmail = new Map<string, number>()
-  const idByName = new Map<string, number>()
-  for (const u of users) {
-    if (u.email) idByEmail.set(lc(u.email), u.id)
-    if (u.username) idByName.set(lc(u.username), u.id)
+  if (opts.namespace && !placeIdx.has(opts.namespace)) {
+    throw new Error("GitLab subgroup was not found")
   }
-  const resolve = (m: { id: number; username: string }): number | null => {
-    const email = emailByGitlabId.get(m.id)
-    if (email && idByEmail.has(email)) return idByEmail.get(email)!
-    return idByName.get(lc(m.username)) ?? null
+  // Usernames and email addresses can change. Only verified provenance grants access.
+  const usersRes = await doFetch(`${http.syncBase}/migrate/users?identityLinks=1`, { headers: http.headers })
+  if (!usersRes.ok) throw new Error(`migrate/users HTTP ${usersRes.status}`)
+  const { users, identityLinks } = await usersRes.json() as {
+    users: {id: number}[]
+    identityLinks: {gitlabUserId: number; userId: number}[]
+  }
+  if (!Array.isArray(identityLinks)) throw new Error("Missing verified identity links")
+  const knownUsers = new Set(users.map(user => user.id))
+  const relevantIds = new Set([...rawMembersByGroupId.values()].flatMap(members => members.map(member => member.id)))
+  const linked = new Map<number, number>()
+  for (const link of identityLinks) {
+    if (!relevantIds.has(link.gitlabUserId)) continue
+    if (!Number.isSafeInteger(link.gitlabUserId) || link.gitlabUserId <= 0 || !knownUsers.has(link.userId)) throw new Error("Invalid migration identity link")
+    if (linked.has(link.gitlabUserId) && linked.get(link.gitlabUserId) !== link.userId) throw new Error("Ambiguous migration identity link")
+    linked.set(link.gitlabUserId, link.userId)
   }
   const membersByGroupId = new Map<number, ResolvedMember[]>()
   for (const [gid, ms] of rawMembersByGroupId) {
-    membersByGroupId.set(gid, ms.map((m) => ({ userId: resolve(m), username: m.username, access_level: m.access_level })))
+    membersByGroupId.set(gid, ms.map((m) => ({ userId: linked.get(m.id) ?? null, username: m.username, access_level: m.access_level })))
   }
 
   // 3) Plan. existing={} → the plan lists every org/team; the endpoint's
@@ -141,6 +142,9 @@ export async function syncGroupsToNeon(
     existing: { orgUuids: new Set(), teamUuids: new Set() },
   })
 
+  if (opts.namespace && plan.teams.length !== 1) {
+    throw new Error(`Cannot provision ${opts.namespace}: a verified creator is required`)
+  }
   const planHash = hashGroupPlan(plan)
   if (!opts.apply) {
     // AQU-1800: ask the endpoint what the apply would grant. Read-only on that

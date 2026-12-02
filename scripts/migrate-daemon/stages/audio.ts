@@ -15,7 +15,7 @@ import type { ProjectRow } from "../db"
 import type { SyncClient } from "../http"
 
 export const LFS_BUCKET = "codex-attachments-v1-1"
-export const AUDIO_BUCKET = "aquilla-snapshots"
+export const AUDIO_BUCKET = process.env.R2_DEST_BUCKET ?? "aquilla-snapshots"
 
 export interface AudioDeps {
   copyObject: (sourceBucket: string, sourceKey: string, targetBucket: string, targetKey: string) => Promise<void>

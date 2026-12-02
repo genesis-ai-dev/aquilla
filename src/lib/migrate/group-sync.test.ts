@@ -22,8 +22,8 @@ function harness() {
   const posts: string[] = []
   const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url)
-    if (u.endsWith("/migrate/users")) {
-      return new Response(JSON.stringify({ users: [{ id: 101, username: "alice", email: "alice@example.com" }, { id: 102, username: "bob", email: "bob@example.com" }] }))
+    if (u.endsWith("/migrate/users?identityLinks=1")) {
+      return new Response(JSON.stringify({ identityLinks: [{gitlabUserId:1,userId:101},{gitlabUserId:2,userId:102}], users: [{ id: 101, username: "alice", email: "alice@example.com" }, { id: 102, username: "bob", email: "bob@example.com" }] }))
     }
     if (u.endsWith("/migrate/groups") && init?.method === "POST") {
       posts.push(String(init.body))
@@ -44,6 +44,29 @@ function harness() {
 }
 
 describe("syncGroupsToNeon plan hash", () => {
+  it("cannot apply an unknown namespace", async () => {
+    const h = harness()
+    await expect(syncGroupsToNeon(creds, h.http, { namespace: "top/unknown", apply: true })).rejects.toThrow("not found")
+    expect(h.posts).toHaveLength(0)
+  })
+
+  it("an unlinked GitLab ID cannot inherit a linked user's grant by using their name", async () => {
+    const previous = state.members
+    try {
+      state.members = [...previous, { id: 99, username: "bob", access_level: 50 }]
+      const h = harness()
+      const opts = { namespace: "top/sub", apply: true }
+      const first = await syncGroupsToNeon(creds, h.http, opts)
+      const retry = await syncGroupsToNeon(creds, h.http, opts)
+      expect(first.plan.teams).toHaveLength(1)
+      expect(first.plan.teamMembers.map(member => member.userId)).toEqual([101])
+      expect(first.plan.conflicts.some(conflict => conflict.kind === "unresolved-user")).toBe(true)
+      expect(retry.plan).toEqual(first.plan)
+    } finally {
+      state.members = previous
+    }
+  })
+
   it("dry-run reports the hash and the lane grants an apply would add, writing nothing", async () => {
     const h = harness()
     const r = await syncGroupsToNeon(creds, h.http, { apply: false })

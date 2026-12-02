@@ -4,6 +4,7 @@ import { Workspace } from "../../helpers/page-objects/Workspace"
 import { ProjectSettings } from "../../helpers/page-objects/ProjectSettings"
 import { readFile } from "node:fs/promises"
 import { jwtFor, readSeededFileEvents } from "../../helpers/seed-project"
+import { playYouTubeFromFixture } from "../../helpers/youtube-player"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -15,6 +16,7 @@ const SAMPLE_MD = path.resolve(__dirname, "../../fixtures/sample.md")
 // switch needed), the same as a caption export imported with the video. A
 // second caption file, once the file has rows, stays a timeline-only track.
 test("YouTube picture imports without captions; its first captions become its rows", async ({ alice }) => {
+  await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
   await dash.goto()
   const projectName = `Picture only ${Date.now()}`
@@ -86,6 +88,7 @@ test("YouTube picture imports without captions; its first captions become its ro
 })
 
 test("YouTube original media generates captions through ASR and preserves source audio", async ({ alice }) => {
+  await playYouTubeFromFixture(alice)
   // The external ASR response is a fixture; import, R2, events and reload run live.
   const asrRequests: Array<{ projectId: string; input_audio: { data: string; format: string } }> = []
   await alice.route("**/api/v1/audio/transcriptions", async route => {
@@ -103,7 +106,9 @@ test("YouTube original media generates captions through ASR and preserves source
   const url = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
   await ws.previewYouTubeOriginalMedia(url,
     path.resolve(__dirname, "../../fixtures/tone-segments.mp3"))
-  await ws.confirmYouTubeOriginalMedia()
+  // AQU-2426: no captions came with it, so transcribing is the person's choice.
+  await ws.answerRecordingChoice("transcribe")
+  await ws.waitForFileInSidebar("tone-segments.mp3")
   await ws.openFileBySubstring("tone-segments.mp3")
   await ws.openMediaView()
   await expect(alice.getByTestId("video-pane-media"))
@@ -134,6 +139,7 @@ test("YouTube original media generates captions through ASR and preserves source
 })
 
 test("YouTube original media offers embedded captions before publication", async ({ alice }) => {
+  await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
   await dash.goto()
   const projectName = `YouTube embedded ${Date.now()}`
@@ -183,7 +189,7 @@ test("imported video keeps its authenticated picture and range seeking after rel
   await dash.openProject(name)
   const ws = new Workspace(alice)
   const fixture = path.resolve(__dirname, "../../fixtures/tone-picture.mp4")
-  await ws.importMediaFile(fixture)
+  await ws.importMediaFile(fixture, "whole")
   await ws.openFileBySubstring("tone-picture.mp4")
   await ws.waitForEditor()
   await alice.getByRole("tab", { name: "Media", exact: true }).click()
@@ -337,6 +343,8 @@ const youtubeCaptionExports = [
 
 for (const { format, text } of youtubeCaptionExports) {
   test(`alice imports YouTube ${format} captions, persists across reload, and downloads original`, async ({ alice }) => {
+  // YouTube's player is a fixture; import, R2, events, reload and download run live.
+  await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
   await dash.goto()
   const name = `YouTube ${Date.now()}`

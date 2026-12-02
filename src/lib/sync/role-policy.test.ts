@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest"
 import {
   ROLE,
   canAttachSourceAudio,
+  canSetTrackVolume,
   requiredRoleFor,
   canPerform,
   canOpenAssignUi,
@@ -20,6 +21,8 @@ import {
   resolveExportFloor,
   canDownloadOriginals,
 } from "./role-policy"
+// The server's own table, read directly so the two cannot drift unnoticed.
+import { REQUIRED_ROLE as SERVER_REQUIRED_ROLE } from "../../../sync-worker/src/events/role-policy"
 import { denialMessage, type DenialT } from "@/lib/permissions/denial"
 import { translate } from "@/lib/i18n/translate"
 
@@ -30,7 +33,7 @@ describe("role-policy (client mirror)", () => {
     // future server change forces this mirror to update too.
     expect(requiredRoleFor("cell.waive")).toBe(ROLE.CONTRIBUTOR)
     expect(requiredRoleFor("cell.validate")).toBe(ROLE.REVIEWER)
-    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.PROJECT_LEAD)
+    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.CONTRIBUTOR)
     expect(requiredRoleFor("comment.create")).toBe(ROLE.COMMENTER)
   })
 
@@ -51,8 +54,11 @@ describe("role-policy (client mirror)", () => {
     expect(requiredRoleFor("source.cell.create")).toBe(ROLE.COMMENTER)
     expect(requiredRoleFor("source.cell.delete")).toBe(ROLE.COMMENTER)
     expect(requiredRoleFor("source.cell.reorder")).toBe(ROLE.COMMENTER)
-    // Not a blanket drop: committing a source edit is still a lead's act.
-    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.PROJECT_LEAD)
+    // AQU-2647: a source edit's static floor is Contributor, the lowest the
+    // source-text setting can admit. The setting itself (default Maintainer)
+    // is what refuses a lower rank.
+    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.CONTRIBUTOR)
+    expect(requiredRoleFor("source.cell.visibility.set")).toBe(ROLE.CONTRIBUTOR)
   })
 
   it("lets the client enqueue a commenter's insert instead of blocking it locally", () => {
@@ -527,6 +533,32 @@ describe("importDenialFloor", () => {
     expect(importDenialFloor(9999)).toBe(ROLE.PROJECT_LEAD)
   })
 })
+
+// AQU-2588 (review question 3): the audio vote's floor is read from this
+// mirror by audioValidationScope and every surface's Approve / Remove, so a
+// drift from the server would quietly offer (or hide) a vote the server
+// decides otherwise. Pinned to the server's table, not to a number.
+describe("audio vote floors match the server", () => {
+  it.each(["cell.audio.validate", "cell.audio.unvalidate"] as const)("%s", (kind) => {
+    expect(requiredRoleFor(kind)).not.toBeNull()
+    expect(requiredRoleFor(kind)).toBe(SERVER_REQUIRED_ROLE[kind])
+  })
+})
+
+// AQU-2664 (Sam, Nov 19): a track's volume is a take's volume floor; the
+// track's other settings stay with maintainers (the worker's trackPatchRoleFloor).
+describe("canSetTrackVolume", () => {
+  it("is a contributor's, like a take's volume, and not a viewer's", () => {
+    expect(canSetTrackVolume(ROLE.CONTRIBUTOR)).toBe(true)
+    expect(canSetTrackVolume(ROLE.MAINTAINER)).toBe(true)
+    expect(canSetTrackVolume(ROLE.VIEWER)).toBe(false)
+    expect(canSetTrackVolume(ROLE.CONTRIBUTOR)).toBe(canPerform("cell.audio.gain", ROLE.CONTRIBUTOR))
+  })
+
+  it("leaves the track's other settings at the maintainer floor", () => {
+    expect(canPerform("file.track.set", ROLE.CONTRIBUTOR)).toBe(false)
+    })
+  })
 
 // AQU-2476: the export floor the original-download routes actually apply.
 // `canExport` treats an unset floor as no gate; these do not.

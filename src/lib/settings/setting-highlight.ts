@@ -1,6 +1,7 @@
 // A link can ask the page it opens to scroll to one setting and briefly
-// highlight it: `?highlight=<element id>`. Used by the "This setting moved"
-// notes (AQU-2265); any link may use it. The work is done once, app-wide, by
+// highlight it: `?highlight=<element id>`. Any link may use it. It came in
+// with the temporary "This setting moved" notes (AQU-2265), which expired at
+// the end of November 2026 and are gone. The work is done once, app-wide, by
 // useSettingHighlight.
 
 export const SETTING_HIGHLIGHT_PARAM = "highlight"

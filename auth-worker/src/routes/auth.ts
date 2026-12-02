@@ -1608,6 +1608,13 @@ auth.post(
       ), revoked AS (
         UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now())
         WHERE user_id IN (SELECT id::text FROM changed) RETURNING id
+      ), device_grants AS (
+        -- A grant approved before the reset would mint a credential after it.
+        DELETE FROM agent_authorizations
+        WHERE status='approved' AND user_id IN (SELECT id::text FROM changed)
+      ), oauth_codes AS (
+        DELETE FROM mcp_oauth_codes
+        WHERE status='issued' AND user_id IN (SELECT id::text FROM changed)
       ), logged AS (
         INSERT INTO activity_logs(user_id,activity_type,description)
         SELECT id,'password_reset_completed','Password changed via reset link' FROM changed

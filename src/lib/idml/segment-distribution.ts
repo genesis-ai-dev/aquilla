@@ -63,7 +63,7 @@ export function targetDistributionCollapsesSource(
   if (styles.size < 2) return false
   const filled = meaningful.filter((run) => (placed.get(run.home) ?? "").length > 0)
   if (filled.length !== 1) return false
-  const only = filled[0]!
+  const only = filled[0]
   return meaningful.some((run) => styleKey(run.style) !== styleKey(only.style))
 }
 
@@ -120,14 +120,14 @@ function splitRuns(runs: readonly DistributionRun[], translation: string): strin
   let end = runs.length
 
   while (start < end) {
-    const taken = takeLeftAnchor(runs[start]!.sourceText, rest)
+    const taken = takeLeftAnchor(runs[start].sourceText, rest)
     if (taken === undefined) break
     parts[start] = taken
     rest = rest.slice(taken.length)
     start += 1
   }
   while (end > start) {
-    const taken = takeRightAnchor(runs[end - 1]!.sourceText, rest)
+    const taken = takeRightAnchor(runs[end - 1].sourceText, rest)
     if (taken === undefined) break
     parts[end - 1] = taken
     rest = rest.slice(0, rest.length - taken.length)

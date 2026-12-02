@@ -396,12 +396,6 @@ export async function getAdminOrg(jwt: string, orgId: number): Promise<AdminOrg>
   return ((await res.json()) as { org: AdminOrg }).org
 }
 
-export async function getAdminTeams(jwt: string): Promise<AdminTeam[]> {
-  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/teams`, { headers: authHeaders(jwt) })
-  if (!res.ok) throw new UserError(res.status, "")
-  return ((await res.json()) as { teams: AdminTeam[] }).teams
-}
-
 export async function getAdminTeamsPage(jwt: string, query: AdminListQuery): Promise<AdminListPage<AdminTeam>> {
   const res = await fetchWithTimeout(adminListUrl("/api/v2/admin/teams", query), { headers: authHeaders(jwt) })
   return readAdminPage<AdminTeam>(res, "teams")

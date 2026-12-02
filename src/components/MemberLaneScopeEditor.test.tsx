@@ -215,6 +215,8 @@ describe("MemberLaneScopeEditor — lane grants, not scopes (AQU-1783)", () => {
     expect(screen.getByTestId("member-lane-grants")).toHaveTextContent("Spanish")
     expect(screen.getByText("no access")).toBeInTheDocument()
     expect(screen.getByRole("alert")).toHaveTextContent("has no grant on some language lanes")
+    // The lie this issue is about is gone.
+    expect(screen.queryByText("Unscoped — full access")).toBeNull()
   })
 
   it("the regrant saves an empty lane-scope set and refreshes the list in place", async () => {

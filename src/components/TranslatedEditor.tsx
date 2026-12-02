@@ -25,7 +25,7 @@ import type { EditorView } from "@tiptap/pm/view"
 import StarterKit from "@tiptap/starter-kit"
 import { Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject } from "react"
+import { forwardRef, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject, type RefObject } from "react"
 import type { RuleInfraction } from "@/lib/parsers/types"
 import { createViolationDecorationExtension, violationPluginKey } from "@/lib/richtext/violation-decoration-plugin"
 import {
@@ -125,6 +125,59 @@ const EMPTY_HEALTH_SPANS: readonly HealthScoreDecorationSpan[] = []
 function captureGhostTextEvent(event: GhostTextEvent): void {
   if (event.type === "shown") posthog.capture("next word suggestion shown", { source: event.source })
   else posthog.capture("next word suggestion accepted", { source: event.source, how: event.how })
+}
+
+/**
+ * After an IDML composition ends, wait until the DOM and the document agree on
+ * their text (bounded retries), then drop the composition sentinels.
+ * ProseMirror absorbs the final composition text through deferred reads (a
+ * microtask flush plus a 20ms compose-end pass); deleting the sentinel
+ * redraws the slot from state, so doing it while a read is still pending
+ * would wipe the tail of the composition. Module-level because it retries
+ * itself, which the React Compiler cannot compile inside a component.
+ */
+function scheduleIdmlCompositionCleanup(
+  view: EditorView,
+  resetTimerRef: MutableRefObject<number | undefined>,
+  composingRef: MutableRefObject<boolean>,
+  attempt: number,
+): void {
+  const settled = () => {
+    const domText = (view.dom.textContent ?? "").replace(new RegExp(IDML_COMPOSITION_SENTINEL, "g"), "")
+    const docText = view.state.doc
+      .textBetween(0, view.state.doc.content.size)
+      .replace(new RegExp(IDML_COMPOSITION_SENTINEL, "g"), "")
+    return domText === docText
+  }
+  resetTimerRef.current = window.setTimeout(() => {
+    // The editor may have been torn down (blur commits swap the
+    // cell back to its read view) since compositionend fired.
+    if (!view.dom.isConnected) return
+    if (attempt < 5 && (view.composing || !settled())) {
+      scheduleIdmlCompositionCleanup(view, resetTimerRef, composingRef, attempt + 1)
+      return
+    }
+    composingRef.current = false
+    const sentinels = idmlCompositionSentinelRanges(view.state.doc)
+    if (sentinels.length === 0) return
+    const transaction = view.state.tr.setMeta("addToHistory", false)
+    for (let index = sentinels.length - 1; index >= 0; index -= 1) {
+      const range = sentinels[index]
+      if (range) transaction.delete(range.from, range.to)
+    }
+    view.dispatch(transaction)
+  }, 32)
+}
+
+/**
+ * A stable reader for a ref, for an editor plugin to call when it draws or
+ * handles a key — never during render. The decoration and input-rule
+ * factories below only store the getter they are given, but the React
+ * Compiler cannot see into them, and a getter built inline would bail the
+ * whole editor out of compilation.
+ */
+function useRefReader<T>(ref: RefObject<T>): () => T {
+  return useCallback(() => ref.current, [ref])
 }
 
 function placeDomCaretAtProseMirrorPosition(view: EditorView, position: number): void {
@@ -291,6 +344,55 @@ function adjacentIdmlSlotEdgeChar(resolved: ResolvedPos, side: "before" | "after
 }
 
 /**
+ * The character of the paragraph beside `pos`, for AQU-758 in a plain editor.
+ * A paragraph edge or a line break reads as "", the way a slot edge does.
+ */
+function plainBoundaryChar(doc: ProseMirrorNode, pos: number, side: "before" | "after"): string {
+  const resolved = doc.resolve(pos)
+  const offset = resolved.parentOffset
+  if (side === "before") {
+    return offset > 0 ? resolved.parent.textBetween(offset - 1, offset, "", "") : ""
+  }
+  return offset < resolved.parent.content.size
+    ? resolved.parent.textBetween(offset, offset + 1, "", "")
+    : ""
+}
+
+/**
+ * AQU-758 for a plain editor: write `text` over `from`–`to` with the run
+ * editor's whitespace rules applied. Line breaks become hard breaks. Returns
+ * false when the rules leave the text as it is, so the editor's own input
+ * handling (and its input rules) still runs.
+ */
+function writeSanitizedPlainText(
+  view: EditorView,
+  from: number,
+  to: number,
+  text: string,
+  mode: "paste" | "type",
+): boolean {
+  const { state } = view
+  const sanitized = sanitizeIdmlSlotInsertion(
+    text,
+    plainBoundaryChar(state.doc, from, "before"),
+    plainBoundaryChar(state.doc, to, "after"),
+    mode,
+  )
+  if (mode === "type" && sanitized === text) return false
+  if (sanitized === "" && from === to) return true
+  const hardBreak = state.schema.nodes.hardBreak
+  const lines = sanitized.split("\n")
+  const tr = lines.length === 1 || !hardBreak
+    ? state.tr.insertText(lines.join(" "), from, to)
+    : state.tr.replaceWith(from, to, lines.flatMap((line, index) => [
+        ...(index > 0 ? [hardBreak.create()] : []),
+        ...(line ? [state.schema.text(line)] : []),
+      ]))
+  view.dispatch(tr.scrollIntoView())
+  return true
+}
+
+/**
  * The slot text a write should land in. A selection is cut down to the editable
  * parts it covers, so text spanning protected anchors is replaced slot by slot
  * instead of dragging the IDML structure with it.
@@ -419,6 +521,12 @@ interface TranslatedEditorProps {
   onInitialIdmlSelectionApplied?: () => void
   /** Receives actionable protected-anchor errors for the parent row banner. */
   onIdmlValidationError?: (message: string | null) => void
+  /**
+   * AQU-758 for a plain editor: drop the leading, trailing and doubled spaces
+   * the IDML run editor refuses at entry. Set for an IDML preview, whose
+   * sentence "Pass to style segments" later moves into the runs unchanged.
+   */
+  sanitizeEntryWhitespace?: boolean
   /**
    * AQU-667: the current authoritative value is an AI draft (sparkle / batch
    * "Draft all") that the store — not this editor — produced. When set and the
@@ -556,6 +664,7 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
   initialIdmlSelection = null,
   onInitialIdmlSelectionApplied,
   onIdmlValidationError,
+  sanitizeEntryWhitespace = false,
   aiDrafted = false,
   onCommit,
   pendingInputRef,
@@ -696,6 +805,11 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
   useEffect(() => {
     onIdmlValidationErrorRef.current = onIdmlValidationError
   }, [onIdmlValidationError])
+  // The editor's handlers are built once per mount; read the flag through a ref.
+  const sanitizeEntryWhitespaceRef = useRef(sanitizeEntryWhitespace)
+  useEffect(() => {
+    sanitizeEntryWhitespaceRef.current = sanitizeEntryWhitespace
+  }, [sanitizeEntryWhitespace])
   useEffect(() => {
     setIdmlError(preparedIdmlContent?.error ?? null)
     if (preparedIdmlContent?.error) {
@@ -773,10 +887,12 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
   useEffect(() => { onLiveTextChangeRef.current = onLiveTextChange }, [onLiveTextChange])
   const onRuleHoverRef = useRef(onRuleHover)
   useEffect(() => { onRuleHoverRef.current = onRuleHover }, [onRuleHover])
+  // Through a reader: the IDML extensions hold this callback (useRefReader).
+  const readOnIdmlValidationError = useRefReader(onIdmlValidationErrorRef)
   const reportIdmlError = useCallback((message: string) => {
     setIdmlError(message)
-    onIdmlValidationErrorRef.current?.(message)
-  }, [])
+    readOnIdmlValidationError()?.(message)
+  }, [readOnIdmlValidationError])
 
   /**
    * AQU-1962: write typed or pasted text into a slot, and say so when there is
@@ -909,6 +1025,19 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
     presenceDraftIdleTimerRef.current = setTimeout(onIdle, PRESENCE_DRAFT_IDLE_MS)
   }, [publishSelection])
 
+  // The plugins read these live values when they draw (see useRefReader).
+  const readFootnoteNumberOffset = useRefReader(footnoteNumberOffsetRef)
+  const readShowFootnoteTooltips = useRefReader(showFootnoteTooltipsRef)
+  const readViolationState = useRefReader(latestViolationStateRef)
+  const readHealthSpans = useRefReader(latestHealthSpansRef)
+  const readSmartEdits = useRefReader(latestSmartEditsRef)
+  const readKaraokeState = useRefReader(latestKaraokeStateRef)
+  const readGhostClient = useRefReader(ghostClientRef)
+  const readGhostCellId = useRefReader(ghostCellIdRef)
+  const readSmartQuoteMarks = useRefReader(smartQuoteMarksRef)
+  const readTerminologyConcepts = useRefReader(latestTerminologyConceptsRef)
+  const readTermMatching = useRefReader(latestTermMatchingRef)
+
   const editor = useEditor({
     editable: !isReadOnly && !segmentEdgeMode,
     content: initialContent,
@@ -930,27 +1059,21 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       UsfmFootnote,
       // The callback is invoked by the PM plugin, not during React render —
       // the lint rule is overly conservative here.
-      createFootnoteDecorationExtension(
-        () => footnoteNumberOffsetRef.current,
-        () => showFootnoteTooltipsRef.current,
-      ),
-      createViolationDecorationExtension(() => latestViolationStateRef.current),
-      createHealthScoreDecorationExtension(() => latestHealthSpansRef.current),
-      createSmartEditDecorationExtension(() => latestSmartEditsRef.current),
-      createKaraokeExtension(() => latestKaraokeStateRef.current),
+      createFootnoteDecorationExtension(readFootnoteNumberOffset, readShowFootnoteTooltips),
+      createViolationDecorationExtension(readViolationState),
+      createHealthScoreDecorationExtension(readHealthSpans),
+      createSmartEditDecorationExtension(readSmartEdits),
+      createKaraokeExtension(readKaraokeState),
       ...(idmlContext
         ? []
         : [createGhostTextExtension({
-            getClient: () => ghostClientRef.current,
-            getCellId: () => ghostCellIdRef.current,
+            getClient: readGhostClient,
+            getCellId: readGhostCellId,
             onEvent: captureGhostTextEvent,
           })]),
-      createSmartQuotesExtension(() => smartQuoteMarksRef.current),
+      createSmartQuotesExtension(readSmartQuoteMarks),
       ...(terminologyConcepts !== undefined
-        ? [createTerminologyChipExtension(
-            () => latestTerminologyConceptsRef.current,
-            () => latestTermMatchingRef.current,
-          )]
+        ? [createTerminologyChipExtension(readTerminologyConcepts, readTermMatching)]
         : []),
       ...(idmlContext
         ? [
@@ -997,8 +1120,11 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       transformPastedHTML(html: string) {
         return idmlContext ? sanitizeIdmlEditorHtml(html) : sanitizeEditorHtml(html)
       },
-      handleTextInput(view, _from, _to, text) {
-        if (!idmlContext) return false
+      handleTextInput(view, from, to, text) {
+        if (!idmlContext) {
+          if (!sanitizeEntryWhitespaceRef.current || view.composing) return false
+          return writeSanitizedPlainText(view, from, to, text, "type")
+        }
         // AQU-810: composed text is applied by ProseMirror's native DOM-change
         // path, which the click handlers have already anchored inside an
         // editable slot. Redirecting it here would dispatch during the
@@ -1008,7 +1134,17 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
         return true
       },
       handlePaste(view, event, slice) {
-        if (!idmlContext) return false
+        if (!idmlContext) {
+          if (!sanitizeEntryWhitespaceRef.current) return false
+          // A preview is a plain sentence: its formatting never reaches the
+          // runs, so the paste is taken as text under the AQU-758 rules.
+          const plainText = event.clipboardData?.getData("text/plain")
+            ?? slice.content.textBetween(0, slice.content.size, "\n")
+          event.preventDefault()
+          const { from, to } = view.state.selection
+          writeSanitizedPlainText(view, from, to, plainText, "paste")
+          return true
+        }
         // IDML accepts only literal text and bare line breaks inside a slot.
         // Rich clipboard markup, including forged data-idml-* attributes, is
         // deliberately discarded before the transaction reaches the guards.
@@ -1214,34 +1350,7 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
           // state, so doing it while a read is still pending would wipe the
           // tail of the composition. Wait until the DOM and the document
           // agree on their text (bounded retries), then clean up.
-          const settled = () => {
-            const domText = (view.dom.textContent ?? "").replace(new RegExp(IDML_COMPOSITION_SENTINEL, "g"), "")
-            const docText = view.state.doc
-              .textBetween(0, view.state.doc.content.size)
-              .replace(new RegExp(IDML_COMPOSITION_SENTINEL, "g"), "")
-            return domText === docText
-          }
-          const cleanup = (attempt: number) => {
-            idmlCompositionResetRef.current = window.setTimeout(() => {
-              // The editor may have been torn down (blur commits swap the
-              // cell back to its read view) since compositionend fired.
-              if (!view.dom.isConnected) return
-              if (attempt < 5 && (view.composing || !settled())) {
-                cleanup(attempt + 1)
-                return
-              }
-              idmlComposingRef.current = false
-              const sentinels = idmlCompositionSentinelRanges(view.state.doc)
-              if (sentinels.length === 0) return
-              const transaction = view.state.tr.setMeta("addToHistory", false)
-              for (let index = sentinels.length - 1; index >= 0; index -= 1) {
-                const range = sentinels[index]
-                if (range) transaction.delete(range.from, range.to)
-              }
-              view.dispatch(transaction)
-            }, 32)
-          }
-          cleanup(0)
+          scheduleIdmlCompositionCleanup(view, idmlCompositionResetRef, idmlComposingRef, 0)
           return false
         },
         mouseover(view, event) {
@@ -1669,28 +1778,33 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
     }
   }, [])
 
-  commitEditorSnapshot.current = (reason) => {
-    if (!editor) return
-    if (idleTimerRef.current !== null) {
-      clearTimeout(idleTimerRef.current)
-      idleTimerRef.current = null
+  // The editor's own handlers are created before `editor` exists, so they
+  // reach the current commit through this ref. Set before any event or
+  // passive effect can call it.
+  useLayoutEffect(() => {
+    commitEditorSnapshot.current = (reason?: string) => {
+      if (!editor) return
+      if (idleTimerRef.current !== null) {
+        clearTimeout(idleTimerRef.current)
+        idleTimerRef.current = null
+      }
+      const snapshot = snapshotEditor(editor)
+      pendingCommitRef.current = null
+      if (!snapshot) return
+      const { value: text, valueHtml: html } = snapshot
+      if (text !== lastCommittedRef.current || html !== lastCommittedHtmlRef.current) {
+        lastCommittedRef.current = text
+        lastCommittedHtmlRef.current = html
+        // AQU-1393: the host tells an Insert apart from typing by this flag alone
+        // — both arrive through this one commit path.
+        onCommitRef.current(
+          reason === "tm-insert"
+            ? { value: text, valueHtml: html, tmInsert: true }
+            : { value: text, valueHtml: html },
+        )
+      }
     }
-    const snapshot = snapshotEditor(editor)
-    pendingCommitRef.current = null
-    if (!snapshot) return
-    const { value: text, valueHtml: html } = snapshot
-    if (text !== lastCommittedRef.current || html !== lastCommittedHtmlRef.current) {
-      lastCommittedRef.current = text
-      lastCommittedHtmlRef.current = html
-      // AQU-1393: the host tells an Insert apart from typing by this flag alone
-      // — both arrive through this one commit path.
-      onCommitRef.current(
-        reason === "tm-insert"
-          ? { value: text, valueHtml: html, tmInsert: true }
-          : { value: text, valueHtml: html },
-      )
-    }
-  }
+  }, [editor, snapshotEditor])
 
   const confirmPendingFootnoteDelete = useCallback(() => {
     if (!editor || isReadOnly) return
@@ -1801,13 +1915,17 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
   // phantom revision on the next blur, corrupting files just by opening them.
   // Seed once per editor instance (one editor per cellId). (AQU-216)
   // (`lastHydratedPlainRef` is declared above so the blur handler can read it.)
-  useEffect(() => {
-    if (!editor) return
-    lastCommittedRef.current = editor.getText()
-    lastCommittedHtmlRef.current = canonicalHtml(editor)
+  // The seed reads the hydration inputs current at that moment without making
+  // them dependencies: a later value change is the re-hydrate effect's job.
+  const seedCommittedBaseline = useEffectEvent((seeded: TiptapEditor) => {
+    lastCommittedRef.current = seeded.getText()
+    lastCommittedHtmlRef.current = canonicalHtml(seeded)
     lastHydratedPlainRef.current = initialPlain
     lastHydratedContentRef.current = initialContent
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  })
+  useEffect(() => {
+    if (!editor) return
+    seedCommittedBaseline(editor)
   }, [editor])
 
   // Re-hydrate only when the stored value genuinely changes — keyed on the raw
@@ -1858,7 +1976,9 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
   }, [editor, isReadOnly, segmentEdgeMode])
 
   const segmentEditorRef = useRef(editor)
-  segmentEditorRef.current = editor
+  useLayoutEffect(() => {
+    segmentEditorRef.current = editor
+  }, [editor])
   useStyleSegmentEdgeDrag({
     enabled: segmentEdgeMode && editor != null && !editor.isDestroyed,
     getContainer: () => {
@@ -2030,7 +2150,9 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       onCommitRef.current(pending)
     }
   }, [])
-  flushPendingCommitRef.current = flushPendingCommit
+  useLayoutEffect(() => {
+    flushPendingCommitRef.current = flushPendingCommit
+  }, [flushPendingCommit])
   useEffect(() => flushPendingCommit, [flushPendingCommit])
   useEffect(() => {
     const onVisibilityChange = () => {

@@ -92,6 +92,8 @@ export interface AgentWorkbenchProps {
     scopeAvailable?: boolean
     loading?: boolean
     editable?: boolean
+    /** AQU-2675: why `editable` is false (see AgentContextRows). */
+    readOnlyReason?: string | null
     onCommitTarget?: (
       cellId: string,
       snapshot: TranslatedEditorCommit,
@@ -429,7 +431,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
                 triggerVariant="outline"
                 triggerSize="icon"
                 triggerClassName={EDITOR_SURFACE_OVERFLOW_TRIGGER_CLASS}
-                ariaLabel="File options"
+                ariaLabel={t("editor.fileOptionsAria")}
                 testId="file-options-menu"
               />
             </>

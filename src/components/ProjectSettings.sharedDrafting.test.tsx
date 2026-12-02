@@ -128,7 +128,7 @@ beforeEach(() => {
 describe("ProjectSettings — the team's drafting settings (AQU-2259)", () => {
   it("sends the drafting settings to the server, never the AI key", async () => {
     renderSettings()
-    const box = screen.getByLabelText(/examples retrieved/i)
+    const box = screen.getByLabelText(/reference examples/i)
     fireEvent.change(box, { target: { value: "17" } })
     fireEvent.blur(box)
 
@@ -150,7 +150,7 @@ describe("ProjectSettings — the team's drafting settings (AQU-2259)", () => {
   it("shows the team's values, not this browser's", async () => {
     sharedBlob = { draftingSettings: { top_k: 6, model: "team/model", temperature: 0.55 } }
     renderSettings()
-    await waitFor(() => expect(screen.getByLabelText(/examples retrieved/i)).toHaveValue(6))
+    await waitFor(() => expect(screen.getByLabelText(/reference examples/i)).toHaveValue(6))
   })
 
   it("keeps the project's AI key on this device", async () => {
@@ -174,7 +174,7 @@ describe("ProjectSettings — the team's drafting settings (AQU-2259)", () => {
   // health engine went, so the slider that set it is gone.
   it("has no Health penalty slider", () => {
     renderSettings()
-    expect(screen.getByLabelText(/examples retrieved/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/reference examples/i)).toBeInTheDocument()
     expect(screen.queryByText(/health penalty/i)).toBeNull()
   })
 
@@ -182,14 +182,15 @@ describe("ProjectSettings — the team's drafting settings (AQU-2259)", () => {
     canEdit = false
     roleLevel = 400
     renderSettings()
-    expect(screen.getByLabelText(/examples retrieved/i)).toBeDisabled()
+    expect(screen.getByLabelText(/reference examples/i)).toBeDisabled()
   })
 })
 
 // AQU-2259: "User → Username" was a person's own setting, so it moved to
-// Preferences; its old place keeps a note pointing there until it expires.
+// Preferences. AQU-2265: the note left in its old place expired at the end of
+// November 2026, so General has no User card at all now.
 describe("ProjectSettings — the username moved to Preferences (AQU-2259)", () => {
-  it("leaves a note in the old place instead of the field", async () => {
+  it("shows neither the username field nor a note in its old place", async () => {
     render(
       <MemoryRouter initialEntries={[`/project/${PROJECT_ID}/settings/general`]}>
         <Routes>
@@ -197,11 +198,11 @@ describe("ProjectSettings — the username moved to Preferences (AQU-2259)", () 
         </Routes>
       </MemoryRouter>,
     )
-    expect(await screen.findByText(/This setting moved to Preferences → General/)).toBeInTheDocument()
+    // The General pane is up...
+    expect(await screen.findByLabelText(/project name/i)).toBeInTheDocument()
+    // ...without the old field, the card that held it, or a link to its new home.
     expect(screen.queryByPlaceholderText("local")).toBeNull()
-    expect(screen.getByRole("link", { name: /go to it/i })).toHaveAttribute(
-      "href",
-      "/preferences?highlight=pref-author-name",
-    )
+    expect(document.getElementById("section-user")).toBeNull()
+    expect(screen.queryByRole("link", { name: /go to it/i })).toBeNull()
   })
 })

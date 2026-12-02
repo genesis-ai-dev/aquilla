@@ -8,6 +8,10 @@ import type { CellHistoryEntry } from "@/lib/parsers/types"
 import { cn } from "@/lib/utils"
 import { useCellEditHistory } from "@/hooks/useCellEditHistory"
 import { FootnotedTextValue } from "./footnotes/FootnoteInline"
+import { TargetIdmlHtml, TargetRichHtml } from "./cell/EditorCellContent"
+import { hasMeaningfulRichText } from "@/lib/richtext/editor-content"
+import { looksLikeIdmlHtml, type IdmlStyleCatalog } from "@/lib/richtext/idml-style-display"
+import { resolveIdmlEditorConfiguration } from "@/lib/richtext/idml-editor"
 import { RightSidebarPanel } from "./RightSidebarPanel"
 import { AiTracePanel } from "./AiTracePanel"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -87,6 +91,10 @@ function isSameEditSession(a: CellHistoryEntry, b: CellHistoryEntry): boolean {
   // committed value — mixing a bumped branch into that obscures both.
   if ((a.isStale ?? false) !== (b.isStale ?? false)) return false
   if (a.syncState !== b.syncState) return false
+  // A change of styling alone is a revision of its own. Its text is the same
+  // as the entry before it, so the incremental-edit test below would fold it
+  // into that entry and the drawer would not show that the styling changed.
+  if (isStyleOnlyChange(a, b)) return false
   // Within 2 minutes
   const aTime = new Date(a.timestamp).getTime()
   const bTime = new Date(b.timestamp).getTime()
@@ -94,6 +102,50 @@ function isSameEditSession(a: CellHistoryEntry, b: CellHistoryEntry): boolean {
   // Must be an incremental edit: one string is a prefix of or differs by <= 3
   // characters from the other. Handles typing, backspacing, and minor edits.
   return isIncrementalEdit(a.value, b.value)
+}
+
+/** Is this entry's markup styling to show (bold, italic, IDML style runs)? */
+function hasStyling(html: string | undefined): html is string {
+  return !!html && (looksLikeIdmlHtml(html) || hasMeaningfulRichText(html))
+}
+
+/** Same words, different styling. Markup that styles nothing (a bare
+ *  paragraph wrapper, or none on an older entry) is not a difference. */
+function isStyleOnlyChange(a: CellHistoryEntry, b: CellHistoryEntry): boolean {
+  if (a.value !== b.value) return false
+  if ((a.valueHtml ?? "") === (b.valueHtml ?? "")) return false
+  return hasStyling(a.valueHtml) || hasStyling(b.valueHtml)
+}
+
+/** IDML style ids are drawn bold or italic from the cell's own style list. */
+interface IdmlStyleDisplay {
+  catalog?: IdmlStyleCatalog
+  paragraphStyleId?: string
+}
+
+/**
+ * One version's text, with the styling it was saved with. The grid draws a
+ * target cell the same way; plain text and footnote rows are the fallback for
+ * a version saved without styling.
+ */
+function EntryValue({ entry, idmlStyle }: { entry: CellHistoryEntry; idmlStyle: IdmlStyleDisplay }) {
+  const html = entry.valueHtml
+  if (hasStyling(html)) {
+    return (
+      <div className="whitespace-pre-wrap" data-history-styled>
+        {looksLikeIdmlHtml(html) ? (
+          <TargetIdmlHtml
+            html={html}
+            idmlStyleCatalog={idmlStyle.catalog}
+            idmlParagraphStyleId={idmlStyle.paragraphStyleId}
+          />
+        ) : (
+          <TargetRichHtml html={html} />
+        )}
+      </div>
+    )
+  }
+  return <FootnotedTextValue value={entry.value} showFootnotes />
 }
 
 function isIncrementalEdit(prev: string, next: string): boolean {
@@ -166,6 +218,16 @@ export function HistoryDrawer({ cell, onClose, projectId, fileId, getTokenForFil
   // because it runs a Levenshtein per draft/revision pair, unlike the cheap
   // string comparisons grouping does.
   const postEditSeries = useMemo(() => derivePostEditSeries(history), [history])
+
+  const idmlStyle = useMemo<IdmlStyleDisplay>(() => {
+    const configuration = resolveIdmlEditorConfiguration(cell.metadata, cell.originalHtml)
+    return configuration?.kind === "ready"
+      ? {
+          catalog: configuration.context.styleCatalog,
+          paragraphStyleId: configuration.context.paragraphStyleId,
+        }
+      : {}
+  }, [cell.metadata, cell.originalHtml])
 
   const groups = groupHistory(history).slice().reverse() // most recent group first
   const hiddenCount = history.length - groups.length
@@ -278,6 +340,7 @@ export function HistoryDrawer({ cell, onClose, projectId, fileId, getTokenForFil
                     refForFirstStale={isFirstStale ? firstStaleGroupRef : null}
                     onPromote={onPromote}
                     projectId={projectId ?? null}
+                    idmlStyle={idmlStyle}
                   />
                 )
               })}
@@ -312,6 +375,7 @@ function GroupItem({
   refForFirstStale,
   onPromote,
   projectId,
+  idmlStyle,
 }: {
   group: EntryGroup
   isCurrent: boolean
@@ -323,6 +387,7 @@ function GroupItem({
   refForFirstStale: React.RefObject<HTMLLIElement | null> | null
   onPromote?: (entry: CellHistoryEntry) => void
   projectId: string | null
+  idmlStyle: IdmlStyleDisplay
 }) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
@@ -436,7 +501,7 @@ function GroupItem({
         )}
       </div>
       <div className="mt-1 rounded bg-muted/40 p-2 text-xs">
-        <FootnotedTextValue value={terminal.value} showFootnotes />
+        <EntryValue entry={terminal} idmlStyle={idmlStyle} />
       </div>
       {terminal.examples && terminal.examples.length > 0 && (
         <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -499,7 +564,7 @@ function GroupItem({
                     <DateTooltip value={entry.timestamp} />
                   </div>
                   <div className="mt-0.5">
-                    <FootnotedTextValue value={entry.value} showFootnotes />
+                    <EntryValue entry={entry} idmlStyle={idmlStyle} />
                   </div>
                 </li>
               ))}

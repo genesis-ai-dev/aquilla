@@ -58,6 +58,9 @@ describe("syncGroupsToNeon plan hash", () => {
       const opts = { namespace: "top/sub", apply: true }
       const first = await syncGroupsToNeon(creds, h.http, opts)
       const retry = await syncGroupsToNeon(creds, h.http, opts)
+      const posted = JSON.parse(h.posts[0]).plan
+      expect(posted.orgs).toEqual([])
+      expect(posted.orgMembers).toEqual([])
       expect(first.plan.teams).toHaveLength(1)
       expect(first.plan.teamMembers.map(member => member.userId)).toEqual([101])
       expect(first.plan.conflicts.some(conflict => conflict.kind === "unresolved-user")).toBe(true)

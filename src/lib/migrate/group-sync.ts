@@ -142,8 +142,14 @@ export async function syncGroupsToNeon(
     existing: { orgUuids: new Set(), teamUuids: new Set() },
   })
 
-  if (opts.namespace && plan.teams.length !== 1) {
-    throw new Error(`Cannot provision ${opts.namespace}: a verified creator is required`)
+  if (opts.namespace) {
+    if (plan.teams.length !== 1) {
+      throw new Error(`Cannot provision ${opts.namespace}: a verified creator is required`)
+    }
+    // The daemon only repairs placement under an existing organization.
+    // Reconciliation of organization-wide privileges belongs to the bulk importer.
+    plan.orgs = []
+    plan.orgMembers = []
   }
   const planHash = hashGroupPlan(plan)
   if (!opts.apply) {

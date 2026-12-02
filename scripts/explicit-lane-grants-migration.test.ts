@@ -1,5 +1,5 @@
 // @vitest-environment node
-// AQU-2355: migration 0208 writes exactly what the dry run plans, and the dry
+// AQU-2355: migration 0214 writes exactly what the dry run plans, and the dry
 // run's before/after access loses nobody a lane.
 //
 // The fixture has the shapes the dev copy has: a team attachment still at
@@ -14,7 +14,7 @@ import { AQU_1781_RULE, AQU_2355_RULE, computeAccess, loadRawAccessTables, type 
 import { applyPlanToRaw, ddCrossCheck, planExplicitLaneGrants, planGrantsAdded, untaggedTeamLaneRows } from "./lib/explicit-lane-grants-plan"
 
 const migration = readFileSync(
-  new URL("../db/postgres/migrations/0208_team_attachments_list_their_lanes.sql", import.meta.url),
+  new URL("../db/postgres/migrations/0214_team_attachments_list_their_lanes.sql", import.meta.url),
   "utf8",
 )
 
@@ -67,7 +67,7 @@ afterEach(async () => {
   await db.close()
 })
 
-describe("AQU-2355 dry run and migration 0208", () => {
+describe("AQU-2355 dry run and migration 0214", () => {
   it("the migration's result is exactly the dry run's plan, and a second run changes nothing", async () => {
     const raw = await loadRawAccessTables(query)
     const plan = planExplicitLaneGrants(raw)

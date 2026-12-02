@@ -227,9 +227,9 @@ CREATE TABLE group_project_grants (
     role_level INTEGER NOT NULL,
     granted_by BIGINT,
     granted_at TIMESTAMPTZ DEFAULT now(),
-    -- AQU-1813 / AQU-2355 (0208): always true. group_project_lanes is the
+    -- AQU-1813 / AQU-2355 (0214): always true. group_project_lanes is the
     -- whole set of lanes the attachment covers, and a lane created later stays
-    -- off until someone adds it. (false meant "every lane, forever"; 0208
+    -- off until someone adds it. (false meant "every lane, forever"; 0214
     -- converted those rows to the lanes they covered.)
     lanes_explicit BOOLEAN NOT NULL DEFAULT true,
     PRIMARY KEY (group_id, project_id)
@@ -1760,8 +1760,8 @@ CREATE TABLE IF NOT EXISTS project_member_lane_roles (
     role_level INTEGER NOT NULL,
     granted_by BIGINT,
     granted_at TIMESTAMPTZ DEFAULT now(),
-    -- 0209 (AQU-2355): the team this row exists because of. NULL = a direct
-    -- grant (and every row written before 0209). Removing someone from that
+    -- 0215 (AQU-2355): the team this row exists because of. NULL = a direct
+    -- grant (and every row written before 0215). Removing someone from that
     -- team, or unlinking the team from the lane, removes the row unless another
     -- of their teams still covers the lane.
     team_group_id BIGINT,

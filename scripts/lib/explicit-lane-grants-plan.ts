@@ -183,8 +183,8 @@ export function ddCrossCheck(raw: RawAccessTables): DdCounts {
 // ---------------------------------------------------------------------------
 // AQU-2355 review (finding 3): grants a team change cannot place.
 //
-// Since 0209 a grant row records the team it exists because of, and leaving
-// that team removes it. Rows written before 0209 say nothing (NULL), so for a
+// Since 0215 a grant row records the team it exists because of, and leaving
+// that team removes it. Rows written before 0215 say nothing (NULL), so for a
 // DIRECT member they are treated as direct and survive a team change, even
 // where a team gave them. This counts the rows that could be such a case —
 // a direct member's NULL-tagged row on a lane one of their teams covers — so

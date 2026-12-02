@@ -74,7 +74,7 @@ async function seedAttachedProject(
     orgId,
   ])
   // A living attachment (`lanes_explicit = false`): the rows written before
-  // AQU-2355, which the code honours until migration 0208 converts them. The
+  // AQU-2355, which the code honours until migration 0214 converts them. The
   // column's default is now true, so the seed says it.
   await t.pg.query(
     `INSERT INTO group_project_grants (group_id, project_id, role_level, granted_by, lanes_explicit)
@@ -296,7 +296,7 @@ describe('POST /migrate/project — attaching a project to a team writes lane ac
 })
 
 describe('the first lane of a lane-less project reaches team members through the attachment (AQU-1800, AQU-2563, AQU-2355)', () => {
-  it('a living attachment (not yet converted by 0208) covers the first lane; one listing no lane does not', async () => {
+  it('a living attachment (not yet converted by 0214) covers the first lane; one listing no lane does not', async () => {
     const { orgId, teamId } = await seedOrgAndTeam()
     // The newly migrated case: project attached to its team, no direct member
     // at all, and the content sweep creates the first target lane afterwards.

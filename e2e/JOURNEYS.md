@@ -447,7 +447,7 @@ UI chrome that used to be one smoke file per click is covered under
   `auth-worker/src/__tests__/lane-create-grants.test.ts` (route, candidates, picks, refusals,
   Codex team links) and `sync-worker/src/__tests__/lane-create-grants.test.ts` (the bridge as a
   first lane only, never re-granted on a later write); the form in `LanguagesSection.test.tsx`;
-  migration 0208 equals its dry run in `scripts/explicit-lane-grants-migration.test.ts`. No smoke:
+  migration 0214 equals its dry run in `scripts/explicit-lane-grants-migration.test.ts`. No smoke:
   e2e runs with the read wall off (`LANE_READ_WALL` unset), so a walk cannot see who reads a lane.
 - Org import floor (AQU-2304): an org owner sets **Settings → Security → "Who can import files"**
   to Maintainer, and in every project of that org only maintainers and owners may bring a NEW

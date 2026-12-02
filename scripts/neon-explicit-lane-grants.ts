@@ -9,7 +9,7 @@
 // The dry run opens a read-only session and refuses to continue unless
 // `SHOW default_transaction_read_only` is `on`.
 //
-// THE WRITE IS MIGRATION 0208 (db/postgres/migrations/0208_team_attachments_
+// THE WRITE IS MIGRATION 0214 (db/postgres/migrations/0214_team_attachments_
 // list_their_lanes.sql). It runs one of two ways, and both record it in
 // `schema_migrations`, so it never runs twice:
 //
@@ -39,7 +39,7 @@ import {
 import { openMigrationConnection } from "./lib/migration-pg"
 import { applyMigrationFile } from "./neon-migration-file"
 
-const MIGRATION_NAME = "0208_team_attachments_list_their_lanes.sql"
+const MIGRATION_NAME = "0214_team_attachments_list_their_lanes.sql"
 
 function flagValue(name: string): string | undefined {
   const i = process.argv.indexOf(name)
@@ -84,8 +84,8 @@ function untaggedAppendix(raw: RawAccessTables): string {
   const lines = [
     "## Appendix: grants a team change cannot place (for AQU-2354)",
     "",
-    "Since migration 0209 a lane grant records the team it exists because of, and leaving that team removes it. " +
-      "Rows written before 0209 carry no team, so for a **direct** member they count as direct and survive a team change, " +
+    "Since migration 0215 a lane grant records the team it exists because of, and leaving that team removes it. " +
+      "Rows written before 0215 carry no team, so for a **direct** member they count as direct and survive a team change, " +
       "even where a team gave them. These are a direct member's untagged rows on a lane one of their teams covers — " +
       "each could be direct, team-given, or both; the data cannot tell. Read-only count; behaviour is unchanged.",
     "",

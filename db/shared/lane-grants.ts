@@ -46,7 +46,7 @@ function laneKeyColumn(ref: NewLaneRef): { column: string; value: string } {
  * every member below Maintainer with no kind='lane' scope row whose path here
  * covers it: a direct `project_members` row, or a team whose attachment covers
  * the lane (AQU-2563 — today only a `lanes_explicit = false` row that migration
- * 0208 has not converted yet). On a project that already had a target lane
+ * 0214 has not converted yet). On a project that already had a target lane
  * (archived included) it selects nothing. Safe to splice into the batch that
  * creates the lane.
  *
@@ -80,7 +80,7 @@ export function firstTargetLaneStmts(
     .prepare(
       `INSERT INTO project_member_lane_roles (project_id, user_id, lane, role_level, granted_by, team_group_id)
        SELECT ?, m.user_id, l.id, m.role_level, ?,
-              -- AQU-2355 (0209): a team-only member's row is that team's.
+              -- AQU-2355 (0215): a team-only member's row is that team's.
               CASE WHEN EXISTS (SELECT 1 FROM project_members pm0
                                  WHERE pm0.project_id = l.project_id AND pm0.user_id = m.user_id)
                    THEN NULL
@@ -285,7 +285,7 @@ export function projectWallMembersSql(): string {
 // first lane (`firstTargetLaneStmts`, AQU-2355) follow it too. A living
 // attachment (`lanes_explicit = false`) covers every lane, which is what both
 // statements did for every attachment before; AQU-2355 stops writing such rows
-// and migration 0208 converts the ones left.
+// and migration 0214 converts the ones left.
 
 /** Does attachment row `gpg` (a `group_project_grants` alias) cover lane `lane`? */
 function attachmentCoversLaneSql(gpg: string, lane: string): string {
@@ -352,7 +352,7 @@ function teamMembersSql(pending: boolean): string {
  * included, and the team path must not drift from the direct one. (Since
  * AQU-2563 and AQU-2355 an attachment covers only the lanes it lists, which
  * are current lanes, so in practice archived lanes come from a living
- * `lanes_explicit = false` row that migration 0208 has not converted yet.)
+ * `lanes_explicit = false` row that migration 0214 has not converted yet.)
  *
  * AQU-2563: "every lane" is every lane the member's attachments cover — this
  * one, or another team that brings them to the same project, so the order the
@@ -369,7 +369,7 @@ function teamLaneGrantBodySql(pending: boolean): string {
                  gm.user_id     AS user_id,
                  l.id           AS lane,
                  GREATEST(gpg.role_level, COALESCE(gm.role_level, 0)) AS role_level,
-                 -- AQU-2355 (0209): the team this row exists because of.
+                 -- AQU-2355 (0215): the team this row exists because of.
                  CASE WHEN ${attachmentCoversLaneSql("gpg", "l.id")} THEN gpg.group_id
                       ELSE (SELECT MIN(ga.group_id) FROM group_project_grants ga
                               JOIN group_members gma ON gma.group_id = ga.group_id

@@ -593,7 +593,7 @@ export async function loadProjectTeamLaneAttachments(
 /**
  * The lanes this person's teams give them on one project, and for each lane
  * the team it comes from (the lowest group id when several cover it) — what
- * `project_member_lane_roles.team_group_id` records (0209, AQU-2355).
+ * `project_member_lane_roles.team_group_id` records (0215, AQU-2355).
  */
 interface TeamLaneAccess {
   explicit: boolean
@@ -751,7 +751,7 @@ async function unionTeamLanesIntoDirect(
 }
 
 /**
- * One grant row. `teamGroupId` is the team the row exists because of (0209);
+ * One grant row. `teamGroupId` is the team the row exists because of (0215);
  * null for a direct grant. A row that already exists is left alone.
  */
 async function insertLaneGrant(
@@ -782,7 +782,7 @@ async function insertLaneGrant(
  * person is no longer on a team of this project that covers the lane, the row
  * goes, with the lane-scope row the team path wrote beside it; if another of
  * their teams still covers it, the row is handed to that team. Rows with no
- * team (direct grants, and every row written before 0209) are never touched,
+ * team (direct grants, and every row written before 0215) are never touched,
  * so a direct grant survives at its own level.
  *
  * Someone with no direct membership is rebuilt from their remaining teams by

@@ -58,7 +58,7 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "backfill-lane-batch") return "scripts/neon-backfill-lane-batch.ts"
   if (command === "repair-lane-grants") return "scripts/neon-repair-lane-grants.ts"
   // AQU-2355: the per-org dry run for "a lane grant lists its lanes" (and, with
-  // --apply, migration 0208 on its own).
+  // --apply, migration 0214 on its own).
   if (command === "explicit-lane-grants") return "scripts/neon-explicit-lane-grants.ts"
   // AQU-2357: Owner rows for projects created between the migration and the deploy.
   if (command === "repair-creator-owner-grants") return "scripts/neon-repair-creator-owner-grants.ts"

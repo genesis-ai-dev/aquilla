@@ -1,4 +1,4 @@
--- Migration 0208: a team attachment lists its lanes (AQU-2355).
+-- Migration 0214: a team attachment lists its lanes (AQU-2355).
 --
 -- WHY. AQU-2351 rule 2: no grant means "every lane, forever". A lane grant
 -- grants only the lanes it lists; every lane, including ones created later,

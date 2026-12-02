@@ -38,7 +38,7 @@ export interface RawAccessTables {
   groupMembers: Array<{ group_id: number; user_id: number; role_level: number | null }>
   groupProjectGrants: Array<{ group_id: number; project_id: string; role_level: number; lanes_explicit: boolean }>
   groupProjectLanes: Array<{ group_id: number; project_id: string; lane_id: string }>
-  /** `team_group_id` (0209) is null on a database without the column. */
+  /** `team_group_id` (0215) is null on a database without the column. */
   laneGrants: Array<{ project_id: string; user_id: number; lane: string; role_level: number; team_group_id?: number | null }>
   /** `project_member_scopes` rows with kind = 'lane'. */
   laneScopes: Array<{ project_id: string; user_id: number; value: string }>

@@ -1,4 +1,4 @@
--- Migration 0209: a lane grant remembers when a team is its only source (AQU-2355).
+-- Migration 0215: a lane grant remembers when a team is its only source (AQU-2355).
 --
 -- WHY. Under the lane read wall a member below Maintainer reads a lane only
 -- through a `project_member_lane_roles` row, and the team paths copy a team's

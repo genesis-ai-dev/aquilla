@@ -59,4 +59,22 @@ describe("usfmContentOnly", () => {
       notes: [],
     })
   })
+
+  // Pen test, input validation (2026-12-02): every break used to trim and copy
+  // the whole text gathered so far, so a cell of many breaks cost the square of
+  // its length in the sync-worker's import parse.
+  it("stays linear on a cell of many breaks", () => {
+    const started = performance.now()
+    const { text } = usfmContentOnly("a \\p ".repeat(300_000))
+    expect(performance.now() - started).toBeLessThan(5_000)
+    expect(text.startsWith("a\na\na")).toBe(true)
+    expect(text.endsWith("a\na")).toBe(true)
+  })
+
+  it("trims across several text runs before a break, as one string would", () => {
+    // Trailing whitespace before a break can sit in more than one text run.
+    expect(usfmContentOnly("one \\bd  \\bd* \\p two").text).toBe("one\ntwo")
+    expect(usfmContentOnly("\\p \\p \\b one").text).toBe("one")
+    expect(usfmContentOnly("one\\p\n  \\q1  two").text).toBe("one\ntwo")
+  })
 })

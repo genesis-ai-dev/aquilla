@@ -405,6 +405,29 @@ describe("external read surface", () => {
       expect(body.error.code).toBe("validation_failed")
     })
 
+    // Pen test, input validation (2026-12-02): the in-app route caps q at 500
+    // characters; this one took any length, once per project on the
+    // cross-project form.
+    it("a q past 500 characters is validation_failed on both forms", async () => {
+      const token = await seedCredential(testDb, { id: CRED_1, userId: 2, projectId: "proj-a" })
+      const long = "a".repeat(501)
+      for (const path of [
+        `/api/v1/external/projects/proj-a/search?q=${long}`,
+        `/api/v1/external/search?projectIds=proj-a&q=${long}`,
+      ]) {
+        const res = await handleExternalReadRequest(req(path, token), env(testDb))
+        const body = (await res!.json()) as { error: { code: string; message: string } }
+        expect(res!.status).toBe(400)
+        expect(body.error.code).toBe("validation_failed")
+        expect(body.error.message).toContain("500")
+      }
+      const ok = await handleExternalReadRequest(
+        req(`/api/v1/external/projects/proj-a/search?q=${"a".repeat(500)}`, token),
+        env(testDb),
+      )
+      expect(ok!.status).toBe(200)
+    })
+
     it("throttles a credential that floods /search", async () => {
       const token = await seedCredential(testDb, { id: CRED_1, userId: 2, projectId: "proj-a" })
       // AQU-1843: the budget belongs to the credential's OWNER now.

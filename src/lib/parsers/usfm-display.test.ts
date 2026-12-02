@@ -185,3 +185,64 @@ describe("segmentUsfmForDisplay — inline character-marker formatting", () => {
     }
   })
 })
+
+// Pen test, input validation (2026-12-02). Cell text is whatever a contributor
+// or an imported file holds, and this segmenter runs on it in the sync-worker
+// (Agent API import parse) and in every collaborator's editor. Three shapes
+// used to cost the square of the cell's length; 60 KB of the second took four
+// seconds. Each case here is 2 MB, which the old code could not finish.
+describe("segmentUsfmForDisplay — cost stays linear on hostile text", () => {
+  const SIZE = 2_000_000
+  const BUDGET_MS = 5_000
+  const timed = (raw: string): number => {
+    const started = performance.now()
+    segmentUsfmForDisplay(raw)
+    return performance.now() - started
+  }
+
+  it("unterminated note openers do not each rescan the rest of the cell", () => {
+    for (const opener of ["\\f + ", "\\x - ", "\\fe + ", "\\ef + "]) {
+      expect(timed(opener.repeat(SIZE / opener.length))).toBeLessThan(BUDGET_MS)
+    }
+  })
+
+  it("note openers that each name a different end marker cost no more", () => {
+    let raw = ""
+    for (let i = 0; raw.length < SIZE; i++) raw += `\\f${i} + a `
+    expect(timed(raw)).toBeLessThan(BUDGET_MS)
+  })
+
+  it("unclosed character markers do not make every later run read a longer stack", () => {
+    expect(timed("\\w a".repeat(SIZE / 4))).toBeLessThan(BUDGET_MS)
+    expect(timed("\\bd a|".repeat(SIZE / 6))).toBeLessThan(BUDGET_MS)
+  })
+
+  it("still closes a note on the first end marker after its opener, not an earlier one", () => {
+    const raw = "x\\f* a \\f + \\ft one\\f* b \\f + \\ft two\\f* c \\f + never closed"
+    const notes = segmentUsfmForDisplay(raw)!.filter((s): s is UsfmNoteSegment => s.kind === "note")
+    expect(notes.map((n) => n.text)).toEqual(["one", "two"])
+    expect(notes.map((n) => raw.slice(n.rawStart, n.rawEnd))).toEqual([
+      "\\f + \\ft one\\f*",
+      "\\f + \\ft two\\f*",
+    ])
+    expect(usfmDisplayText(raw)).toBe("x a  b  c + never closed")
+  })
+
+  it("keeps a nested note's own end marker apart from the plain one", () => {
+    const raw = "a \\+f + \\ft in\\f* still\\+f* b"
+    const notes = segmentUsfmForDisplay(raw)!.filter((s): s is UsfmNoteSegment => s.kind === "note")
+    expect(notes).toHaveLength(1)
+    expect(notes[0].raw).toBe("\\+f + \\ft in\\f* still\\+f*")
+  })
+
+  it("pairs end markers with their openers past the nesting bound", () => {
+    // 40 nested bold openers, then 40 end markers: the text after them is plain,
+    // and the text inside is bold, as it was before the bound existed.
+    const raw = "\\bd ".repeat(40) + "in" + "\\bd*".repeat(40) + " out"
+    const text = segmentUsfmForDisplay(raw)!.filter((s): s is UsfmTextSegment => s.kind === "text")
+    expect(text.map((s) => [s.text, s.marks])).toEqual([
+      ["in", ["bold"]],
+      [" out", []],
+    ])
+  })
+})

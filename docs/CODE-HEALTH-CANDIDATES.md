@@ -4996,7 +4996,7 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   module *and* its spec go together in one commit. Cheap once that call is made — the
   deletion itself is mechanical and `pnpm build` proves it.
 
-#### `src/lib/frontier/team-seed.ts` — a cache with writers and no readers
+#### `src/lib/frontier/team-seed.ts` — a cache with writers and no readers — **DONE 2026-12-02**
 
 - **Found**: 2026-11-27 run.
 - **Friction**: `readTeamDetailSeed()` and `readTeamNameSeed()` have **zero callers** —
@@ -5014,6 +5014,19 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   `jwt|orgId|groupId`, so a grep for the key format is worth doing too), then a full
   `pnpm build` + `pnpm test` pass; ideally run the org-access e2e journeys, since the seed's
   original purpose was to avoid a loading flash on navigation.
+- **Done 2026-12-02**: whole module deleted plus the three `remember*()` call sites in
+  `teams.ts`. The dynamic-reader worry resolved more cleanly than the grep this entry
+  asked for: `names` and `details` are **module-private `const` Maps** — not
+  localStorage, not a global — so the only access path is the five exported functions.
+  With both readers and `clearTeamSeeds` proven callerless repo-wide, every surviving
+  write was unobservable *by construction*, so no key-format grep was needed.
+- **Correction to this entry**: it claimed `teams.ts` "has no spec of its own to lean
+  on". It does — `src/lib/frontier/teams.test.ts` — and it pins all three functions
+  whose `remember*()` calls were removed ("listTeams GETs the org groups endpoint",
+  "listTeamsPage sends q/limit/cursor/visibility and returns nextCursor", "getTeam GETs
+  the detail endpoint"), asserting URL, method and return value. All three passed
+  unmodified. Its import list also names the 11 live team functions and **not**
+  `setTeamProjectLanes`, which independently confirmed that function was dead.
 
 #### `src/lib/i18n/namespaces/org.ts` — i18n keys orphaned by PR #2221
 
@@ -5274,3 +5287,146 @@ People & access folder tree, so some came back under other files. The s2/s3 spli
 reshards whenever the file set changes — **compare the s1 failure set across runs, never the
 per-shard pass counts**, which is the lesson the 2026-10-21 entry's "the suite is 102 tests
 now, not 101" note was already groping toward.
+### Dead client-API exports examined and deliberately kept — 2026-12-02
+
+The 2026-12-02 run deleted the four symbols that had a supersession story
+(`team-seed.ts`, `setTeamProjectLanes`, `getAdminTeams`, `createRemoteProject`).
+The same scan surfaced these two; each was read per-symbol and left, for reasons
+worth recording so a later run does not re-derive them.
+
+#### `src/lib/frontier/admin.ts` — `getAdminAgentSessions`/`getAdminAgentSession`
+
+- **Found**: 2026-12-02 run. (Both also appear, unexplained, in the earlier
+  "41 more zero-caller exports" note; this entry supersedes that mention.)
+- **Friction**: zero-caller client halves of a **live, fully-tested** server endpoint.
+  `auth-worker/src/__tests__/admin-agent-sessions.test.ts` exercises
+  `GET /api/v2/admin/agent-sessions` for auth, metadata-only listing, `limit`, and
+  cursor pagination. Deleting them also orphans `AdminAgentSession` (admin.ts:717)
+  and `AdminAgentSessionDetail` (admin.ts:736), which nothing else references.
+- **Why deferred**: this is the ledger's shape (c) — plausible forward-compat for an
+  admin-console tab not yet built, the `useSubscribedConcepts.ts` shape. A
+  zero-reference grep cannot distinguish that from debris, and the costs are
+  asymmetric: deleting the client half of a tested, live endpoint erases the only
+  in-repo signal that the endpoint is meant to be surfaced — the same mistake the
+  `updateMyDisplayName` entry above documents.
+- **Proof needed**: a human call on whether an admin agent-sessions view is still
+  planned. If not, the two functions, both interfaces, **and** the server route plus
+  its spec should go in one commit — not the client half alone.
+
+#### `src/lib/frontier/auth.ts` — `updateMyDisplayName` (still kept, re-confirmed)
+
+Re-confirmed zero-caller on 2026-12-02 and **again not deleted**, for the reason the
+entry above gives: it is the last evidence in the repo that AQU-2259 shipped. Nothing
+has changed — `src/pages/Signup.tsx` still collects no name. Do not delete it as part
+of a dead-code sweep; it goes when the product question is answered.
+
+### Doc drift left behind by the 2026-12-02 `createRemoteProject` deletion
+
+`createRemoteProject` was deleted this run (its only caller, onboarding's
+`ProjectStep.tsx`, went with the wizard in AQU-2300 — `src/components/onboarding/steps/`
+now holds only `PrivacyStep.tsx` and `WelcomeStep.tsx`, and `createCloudProject` is the
+live path for the same `POST /api/v2/projects`). Two docs still describe that flow as
+live and are now drift:
+
+- `docs/FEATURE-STORIES.csv:25` (OPT-05 "Onboarding Project Creation Step") — its
+  acceptance text and its `ProjectStep.tsx:11-168` pin both describe a deleted component,
+  and it is marked `Implemented`.
+- `docs/v3-audit/03-projects-orgs-membership.md:10` — "Onboarding/ProjectStep.tsx mirrors
+  this flow via createRemoteProject()".
+
+**Both were already stale before this run** (they cite a component deleted by AQU-2300,
+not by this commit), which is why fixing them was out of this run's theme. A doc-drift
+run should decide whether OPT-05 is a dropped story or one that needs re-pointing at
+`ProjectCreateDialog`/`createCloudProject` — that is a product question, not a grep.
+
+### Method note: "zero-caller export" is three different findings
+
+A repo-wide scan for exported names is the cheap version of this sweep and is worth
+re-running, but **mind the arithmetic**. Relaxed to "nothing outside its own file
+references it", the scan reports ~4,100 symbols in this repo, which is *not* a
+dead-code count. It conflates three shapes:
+
+1. genuinely dead code;
+2. over-exported in-file helpers — `db/shared/access-grants.ts loadProjectGrants` is
+   called at line 320 of its own file;
+3. union members a live exported union needs — `src/lib/sync/archive.ts
+   ArchiveForbidden` is a member of the exported `ArchiveResult`/`UnarchiveResult`.
+
+Only the **"exactly 1 occurrence repo-wide"** filter is a candidate list (123 symbols on
+2026-12-02), and even that needs the per-symbol read the two kept cases above show.
+Scan the full set of code dirs, too: a first pass that omitted `monitor-worker/`, `docs/`
+and root files would have mis-scored symbols referenced only from there.
+
+## Run record — 2026-12-02 (dead-code deletion in `src/lib/frontier`)
+
+Theme: dead client-API surface left by AQU-2778 (PR #2221) and AQU-2722. 4 files,
+111 deletions, 1 insertion (an orphaned `AUTH_BASE` import). No test, spec, page
+object or journey file touched; no frozen path in the diff.
+
+| Gate | Baseline | After change |
+| --- | --- | --- |
+| `pnpm lint` | exit 0 — **1111 problems (0 errors, 1111 warnings)** | exit 0 — **1111 problems (0 errors, 1111 warnings)**, identical |
+| `pnpm build` | exit 0 | exit 0 |
+| `pnpm test` | exit 1 — 1 failed / 32442 passed / 1 expected fail / 23 skipped (2703 files) | exit 1 — 2 failed / 32441 passed; the extra red is a full-suite-only flake, see below |
+| `pnpm test:e2e:smoke` | not run at baseline | **exit 0 — 3/3 shards, s1 45 + s2 30 + s3 34 = 109 passed** |
+
+Worker suites were **not** run: the diff touches only `src/`, no worker package.
+
+### The one pre-existing red, unchanged from 2026-11-30
+
+`scripts/release-cut.test.ts > buildReleaseBranch against a scratch repo > fails loud
+when the pick cannot commit, and leaves nothing in progress`. Still environmental
+(the spec arranges a failure via `commit.gpgsign=true` + a missing `gpg.program`, and
+git in this image does not refuse the commit). `scripts/` is not in this diff.
+
+### The extra red was a flake, proven two ways
+
+`src/components/timeline/MediaVideoPane.test.tsx > never shows an imported film's
+signed address when it will not load` — `Unable to find [data-testid=
+"video-pane-error-reason"]`, the #410-family async-render shape. Cleared by:
+(a) **140/140 pass in isolation** (`npx vitest run` on that file alone); (b) it cannot
+reach the diff — its only frontier import is `@/lib/frontier/types`, untouched, and the
+`frontier-audio://` strings in it are a URL scheme. Also ran the whole
+`src/lib/frontier/` directory: **27 files / 387 tests pass**.
+
+### Sandbox notes — 2026-12-02
+
+Earlier notes hold, with four corrections. The first is the big one.
+
+- **The "standing 3-red smoke set" was never a flake — it was missing dependencies.**
+  Every entry since 2026-11-06 recorded s1 as "42 passed / 3 failed", the three
+  parameterized "alice imports YouTube \<fmt\> captions" cases, treated as a permanent
+  environmental red. With the worker packages actually installed (below), **s1 reports
+  45 passed / 0 failed** — and 45 = 42 + 3. Those three tests pass. Do not carry the
+  3-red set forward; if smoke is red, diagnose it rather than matching it to that set.
+- **The four worker packages need their own `npm install`.** `pnpm i` at the root does
+  *not* populate `auth-worker/node_modules` etc., and the smoke stack boots real
+  workers, so the suite cannot start without them. Two failures in sequence, each
+  diagnosed only from `.e2e-logs-s*/`, never from the shard's own message:
+  `boot 3/8` died with `Cannot find package 'bcryptjs' imported from
+  auth-worker/src/utils/password.ts` (`mock-legacy-migration.log`), then `[sync] timed
+  out waiting for :9x88` (`sync.log`). Install `auth-worker`, `sync-worker`,
+  `agent-worker` and `monitor-worker` before the first smoke run.
+- **`npm install` in `sync-worker` and `agent-worker` rewrites their
+  `package-lock.json`.** Both are frozen paths for this routine. `git checkout --` the
+  two lockfiles after installing; `node_modules` is gitignored and survives.
+  (`auth-worker` and `monitor-worker` did not dirty theirs.) The routine's
+  frozen-path diff check is what catches this — an install is not automatically a
+  no-op on the tree.
+- **A failed smoke run leaks its wrangler/workerd processes.** After the two boot
+  failures above, 20+ orphans still held 9787/9888/9988, so the next run died with
+  `Address already in use (127.0.0.1:9888)` in `sync.log` — which looks exactly like
+  the dependency failure it had just fixed. `pkill -f wrangler; pkill -f workerd`
+  between smoke attempts, or a real fix gets misread as no progress.
+- Unchanged and still required: Postgres via `bash scripts/e2e-pg-native.sh` (it is not
+  running at session start, and e2e resets schemas through local `psql` because Docker
+  is unavailable); the three Playwright symlinks under `/opt/pw-browsers/`
+  (`playwright-core` wants chromium **1254** / headless-shell **1254** / ffmpeg
+  **1013**, image carries 1243/1243/1011 — read the wanted numbers from
+  `browsers.json`, not from this note). Plain `pnpm i` worked again (12.2s).
+- **Do not run `pnpm lint` and `pnpm build` concurrently.** The lint script caps the
+  heap at 12 GiB and `pnpm build` at 6 GiB; this box has 15 GiB, so the kernel
+  SIGKILLs one (`exit 137`, "Killed"). Run the gates sequentially. Also note a
+  `run_in_background` wrapper can report **exit 0 for an OOM-killed lint** when the
+  command is piped into `tee`/`echo` — read the recorded exit code, not the
+  notification's summary.

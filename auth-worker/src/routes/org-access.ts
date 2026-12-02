@@ -38,7 +38,7 @@ import { loadGrantTarget, loadGrantWorld, withLaneView } from "../services/grant
 import { removalCheck, type PlaceGrantability } from "../../../src/lib/access/grant-rules"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
 import { getOrgMemberRole } from "../services/org-permissions"
-import { resolveProjectRole } from "../services/project-permissions"
+import type { ResolvedRole } from "../services/project-permissions"
 import { previewRemoval, type GrantRef, type RemovalPreview } from "../services/removal-preview"
 import { INVITE_MIN_ROLE, ROLE, type Env } from "../types"
 
@@ -95,6 +95,7 @@ async function keepListableInvites(
   orgId: number,
   isElevated: () => Promise<boolean>,
   extras: PlaceExtras,
+  roles: ReadonlyMap<string, ResolvedRole | null>,
 ): Promise<void> {
   if (extras.orgInvites.length > 0) {
     const membership = (await getOrgMemberRole(env, orgId, vs.viewer.id)) ?? 0
@@ -103,7 +104,7 @@ async function keepListableInvites(
     if (!ownsOrg) extras.orgInvites = []
   }
   for (const projectId of [...extras.projectInvites.keys()]) {
-    const role = await resolveProjectRole(env, vs.viewer, projectId)
+    const role = roles.get(projectId)
     const leads = role != null && role.level >= INVITE_MIN_ROLE
       && (role.source !== "platform" || (await isElevated()))
     if (!leads) extras.projectInvites.delete(projectId)
@@ -131,7 +132,10 @@ export async function buildOrgAccess(
       .bind(orgId).all<{ user_id: number | string; last_active_at: string | Date | null }>(),
   ])
 
-  const seesOrg = await vs.canSeeOrg(orgId)
+  const [seesOrg, roles] = await Promise.all([
+    vs.canSeeOrg(orgId),
+    vs.preloadOrgProjects(orgId, projectsRes.results.map((project) => project.id)),
+  ])
   const visibleProjects = new Set<string>()
   for (const p of projectsRes.results ?? []) {
     if (await vs.canSeeProject(p.id, orgId)) visibleProjects.add(p.id)
@@ -139,7 +143,7 @@ export async function buildOrgAccess(
   if (!seesOrg && visibleProjects.size === 0) return { ok: false, status: 403, error: "no access to this roster" }
 
   const extras = await loadPlaceExtras(env, orgId, String(vs.viewer.id))
-  await keepListableInvites(env, vs, orgId, isElevated, extras)
+  await keepListableInvites(env, vs, orgId, isElevated, extras, roles)
   const visible: typeof grants = []
   for (const g of grants) if (await visibleTo(vs, g)) visible.push(g)
   // A team the viewer belongs to is a place they can see even without the org

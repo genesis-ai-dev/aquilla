@@ -212,7 +212,7 @@ jobs:
           if [ -n "$u_json" ] && printf '%s' "$u_json" | jq -e . >/dev/null 2>&1; then
             u_counts=$(printf '%s' "$u_json" | jq -r '
               "imported \(.imported // 0) · already present \(.alreadyPresent // 0)" +
-              " · conflicts \(.conflicted // 0) · unsupported hash \(.unsupportedHash // 0)" +
+              " · need identity proof \(.needsIdentityProof // 0) · conflicts \(.conflicted // 0) · unsupported hash \(.unsupportedHash // 0)" +
               " · unresolved access \(.unresolved // 0) · failed \(.failed // 0)"')
           else
             u_counts="no counts — the user pass produced no summary line (see the step log)"
@@ -241,6 +241,10 @@ jobs:
           [ "$g_outcome" != "success" ] && problems="groups failed"
           [ "$u_outcome" != "success" ] && problems="${problems:+${problems}, }users failed"
           [ "$errors" -gt 0 ] && problems="${problems:+${problems}, }${errors} audio errors"
+          if [ -n "$u_json" ] && printf '%s' "$u_json" | jq -e '((.needsIdentityProof // 0) + (.conflicted // 0) + (.unresolved // 0) + (.unsupportedHash // 0)) > 0' >/dev/null 2>&1; then
+            problems="${problems:+${problems}, }user import incomplete"
+          fi
+          [ "$a_lfsmiss" -gt 0 ] && problems="${problems:+${problems}, }missing source audio"
           status="✅ ok"; [ -n "$problems" ] && status="⚠️ ${problems}"
           {
             echo "## Delta sync — ${status}"

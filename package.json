@@ -155,6 +155,7 @@
     "perf:interaction": "tsx scripts/perf/interaction.ts",
     "test:neon:comments": "tsx --test --test-concurrency=1 scripts/comments-key-migration.integration.ts",
     "neon:check": "tsx scripts/check-schema-migrations.ts",
+    "footnote:repair": "tsx scripts/footnote-repair/cli.ts",
     "db:check:comments": "tsx scripts/check-comment-projection.ts",
     "neon:status": "tsx scripts/neon-migrate.ts status",
     "neon:apply": "tsx scripts/neon-migrate.ts apply",

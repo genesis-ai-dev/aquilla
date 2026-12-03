@@ -7,9 +7,10 @@ import { useToolsMount } from "@/components/tools/ToolsMountContext"
 import type { ToolImporter } from "../../shared/tools/manifest"
 import {
   Upload, Library, Globe, Table2, Languages, ArrowLeft, ArrowLeftRight, StickyNote, Database,
-  BookImage, BookA, Search, Cloud, CloudDownload, Video, Link2, Plus,
+  BookImage, BookA, Search, Cloud, CloudDownload, Video, Link2, Plus, FolderSync,
   type LucideIcon,
 } from "lucide-react"
+import { LocalFolderSyncCard } from "@/components/local-folder-sync/LocalFolderSyncCard"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -181,7 +182,7 @@ import { LANGUAGES, type LanguageEntry } from "@/lib/languages/catalog"
 import { resolveImportDirection, type ImportDirectionLane } from "@/components/import/import-direction"
 import { loadFullLanguageCatalog, peekFullLanguageCatalog } from "@/lib/languages/full-catalog"
 
-type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | "macula" | "tn" | "partner" | "direction" | "result" | "collision" | "spreadsheet" | "jsonKeys" | "paired" | "sdbh" | "dcs" | "gdrive" | "youtube" | "linkProject"
+type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | "macula" | "tn" | "partner" | "direction" | "result" | "collision" | "spreadsheet" | "jsonKeys" | "paired" | "sdbh" | "dcs" | "gdrive" | "localFolder" | "youtube" | "linkProject"
   // AQU-1937: an extension's import contribution (Smart Extensions on).
   | "extension"
   // AQU-1365: a translation's destination file is opening in the editor, then
@@ -1596,6 +1597,23 @@ export function ImportDialog({
           </TranscribeChoiceContext.Provider>
         )}
 
+        {screen === "localFolder" && (
+          <div className="space-y-4 py-1">
+            <ImportDialogBackButton label={t("common.back")} onClick={() => setScreen("landing")} />
+            <LocalFolderSyncCard
+              projectId={projectId}
+              username={username}
+              sourceLanguage={sourceLanguage}
+              targetLanguage={targetLanguage}
+              existingFiles={(existingFiles ?? []).flatMap((f) => (f.id ? [{ id: f.id, name: f.name }] : []))}
+              getToken={getToken}
+              onSourcesSynced={() => {
+                onImported([])
+              }}
+            />
+          </div>
+        )}
+
         {screen === "ebible" && (
           <EBiblePanel
             // AQU-1365: with a translation path, New source text means source:
@@ -2099,6 +2117,8 @@ const POPULAR_OPTIONS: ImportOption[] = [
     descriptionKey: "importExport.landing.upload.description" },
   { id: "gdrive", titleKey: "importExport.landing.gdrive.title", hintKey: "importExport.landing.gdrive.hint", icon: CloudDownload, badge: "beta",
     descriptionKey: "importExport.googleDrive.description" },
+  { id: "localFolder", titleKey: "importExport.landing.localFolder.title", hintKey: "importExport.landing.localFolder.hint", icon: FolderSync, badge: "beta",
+    descriptionKey: "importExport.landing.localFolder.description" },
   { id: "ebible", titleKey: "importExport.landing.ebible.title", hintKey: "importExport.landing.ebible.hint", icon: Library,
     descriptionKey: "importExport.landing.ebible.description" },
   { id: "helloao", titleKey: "importExport.landing.helloao.title", hintKey: "importExport.landing.helloao.hint", icon: Globe,

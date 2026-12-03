@@ -118,7 +118,7 @@ export async function fetchSourceSidecar(
 ): Promise<ArrayBuffer> {
   const token = await args.getToken(args.fileId)
   if (!token) throw new SourceExportError("Couldn't get an export token — sign in and try again.")
-  const url = sourceExportUrl(args.projectId, args.fileId, args.targetLang)
+  const url = sourceExportUrl(args.projectId, args.fileId, args.targetLang, undefined, args.validatedOnly, args.chapter)
 
   const res = await fetch(url, {
     method: "GET",

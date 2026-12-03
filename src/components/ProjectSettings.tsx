@@ -18,6 +18,7 @@ import {
   Users,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { LocalFolderSyncCard } from "@/components/local-folder-sync/LocalFolderSyncCard"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -1066,6 +1067,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     { id: "section-monday", label: t("projectSettings.section.monday"), keywords: ["monday", "integration", "board", "push", "progress sync", "project management"], visible: isCloudProject },
     // AQU-804: Airtable table sync, the same shape (and the same cloud-only rule).
     { id: "section-airtable", label: t("projectSettings.section.airtable"), keywords: ["airtable", "integration", "table", "base", "push", "progress sync", "episodes", "project management"], visible: isCloudProject },
+    { id: "section-local-folder-sync", label: t("projectSettings.section.localFolderSync"), keywords: ["local folder", "folder sync", "this computer", "watch", "write back", "translations subfolder", "desktop", "sync"] },
     { id: "section-experimental", label: t("projectSettings.section.experimental"), keywords: ["experimental", "flags", "beta", "preview", "contextual", "contextual drafting"] },
   ]
 
@@ -1216,7 +1218,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.integrationsDescription"),
       icon: Plug,
       hub: "integrations",
-      sectionIds: ["section-monday", "section-airtable"],
+      sectionIds: ["section-local-folder-sync", "section-monday", "section-airtable"],
     },
     {
       id: "experimental",
@@ -1330,6 +1332,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-git-sync",
       "section-terminology",
       "section-termbase-sharing",
+      "section-local-folder-sync",
       "section-monday",
       "section-airtable",
       "section-ai-metrics",
@@ -2894,6 +2897,32 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             orgId={org?.id ?? null}
             roleLevel={project?.syncRole?.level ?? null}
           />
+        )}
+
+        {searchGroupLabel("section-local-folder-sync")}
+        {id && sectionsToRender.some((s) => s.id === "section-local-folder-sync") && (
+          <div id="section-local-folder-sync">
+            <SettingsGroup label={t("projectSettings.section.localFolderSync")}>
+              <LocalFolderSyncCard
+                embedded
+                projectId={id}
+                projectName={project?.name}
+                username={session?.username ?? "local"}
+                sourceLanguage={sharedSettingsBlob?.sourceLanguage ?? project?.sourceLanguage ?? ""}
+                targetLanguage={sharedSettingsBlob?.targetLanguage ?? project?.targetLanguage ?? ""}
+                targetLanes={
+                  (project?.lanes ?? [])
+                    .filter((lane) => lane.role === "target")
+                    .map((lane) => ({
+                      lang: lane.language || sharedSettingsBlob?.targetLanguage || project?.targetLanguage || "target",
+                      laneParam: lane.legacyTag ?? "",
+                    }))
+                }
+                existingFiles={(project?.files ?? []).map((f) => ({ id: f.id, name: f.name }))}
+                getToken={getTokenForUpstreamPanel}
+              />
+            </SettingsGroup>
+          </div>
         )}
 
         {searchGroupLabel("section-monday")}

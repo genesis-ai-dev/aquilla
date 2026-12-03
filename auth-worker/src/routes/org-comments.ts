@@ -30,7 +30,12 @@ route.get("/:orgId/comments", authMiddleware, async (c) => {
   }
   const db = c.env.AQUILLA_PG
   const { results: projects } = await db.prepare(
-    "SELECT id, name, is_active FROM projects WHERE org_id = ? AND archived_at IS NULL",
+    // Empty projects contribute neither rows nor labels. Probe the comments project
+    // index before resolving roles. Frozen projects still need a visibility check
+    // because the response names the ones the viewer could otherwise read.
+    `SELECT p.id, p.name, p.is_active FROM projects p
+      WHERE p.org_id = ? AND p.archived_at IS NULL
+        AND (NOT p.is_active OR EXISTS (SELECT 1 FROM comments cm WHERE cm.project_id = p.id))`,
   ).bind(orgId).all<{ id: string; name: string; is_active: boolean }>()
   const roles = await resolveProjectRoles(c.env, viewer, projects.map(p => p.id))
   const readable = projects.filter(p => (roles.get(p.id)?.level ?? 0) >= ROLE.VIEWER)

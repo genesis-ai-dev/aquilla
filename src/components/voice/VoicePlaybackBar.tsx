@@ -29,7 +29,7 @@ import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
 import { resolveCastVoice } from "@/lib/audio/voices"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
-import { filmOverRun, layOutProgramme, playedProgramme, type BuildProgrammeOptions } from "@/lib/timeline/programme"
+import { filmOverRun, layOutProgramme, playedProgramme, type ProgrammeTrackOptions } from "@/lib/timeline/programme"
 import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { fmtClock } from "@/components/timeline/format"
 import type { CellData } from "@/hooks/useCells"
@@ -67,7 +67,7 @@ interface Props {
   /** AQU-2252: the file's added tracks and which are layers
    *  (`programmeTrackSlots`), so the length shown before anything plays is
    *  the one the timeline lays out. Absent, every added track sets lengths. */
-  programmeTracks?: Pick<BuildProgrammeOptions, "layerSlots" | "layerTrackSlots">
+  programmeTracks?: ProgrammeTrackOptions
   /** Status chips / stats nested under "now playing" so transport stays vertically centered. */
   below?: ReactNode
   /** AQU-1591: the active target-language lane. The bar plays this lane's takes
@@ -357,7 +357,7 @@ export function VoicePlaybackBar({
     return (
       <div
         data-testid="media-play-strip"
-        className="@container relative flex h-8 shrink-0 items-center border-t border-border bg-muted/30 px-2"
+        className="@container relative flex h-10 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
         <span className="hidden shrink-0 text-[11.5px] tabular-nums text-muted-foreground @md:inline" data-testid="transport-time">
           {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
@@ -367,17 +367,20 @@ export function VoicePlaybackBar({
             <SkipBack className="h-3.5 w-3.5" />
           </IconButton>
           <AppTooltip content={isPlaying ? t("common.pause") : t("audio.playbackBar.playAllSpace")}>
+            {/* AQU-2677 (ETEN 3.2): as big as the Station's Play
+                (StationTransport, station-play: 32 px, a 16 px filled icon),
+                so it is easy to spot; Previous and Next keep their size. */}
             <Button
               type="button"
-              size="icon-xs"
+              size="icon"
               variant="default"
               onClick={onPlayPause}
               disabled={!canPlay}
               aria-label={isPlaying ? t("common.pause") : t("audio.playbackBar.playAll")}
               data-testid="transport-play"
-              className="bg-foreground text-background hover:bg-foreground/90"
+              className="rounded-md bg-foreground text-background hover:bg-foreground/90"
             >
-              {isLoading ? <Spinner /> : isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              {isLoading ? <Spinner /> : isPlaying ? <Pause className="size-4" fill="currentColor" /> : <Play className="size-4" fill="currentColor" />}
             </Button>
           </AppTooltip>
           <IconButton small title={t("audio.playbackBar.nextLine")} disabled={!canPlay} onClick={() => stepLine(1)}>
@@ -528,7 +531,7 @@ function IconButton({
   title: string
   onClick: () => void
   disabled?: boolean
-  /** The media view's 32 px strip (28 until Sam's "ever so slightly" taller, Oct 28). */
+  /** 24 px buttons for the media view's strip (40 px tall since AQU-2677; Play there is 32 px, as big as the Station's). */
   small?: boolean
 }) {
   return (

@@ -118,13 +118,15 @@ export async function handleMigrateGroupsRequest(
   // no project attached, so there is no lane to grant.
   if (body.dryRun === true) {
     const teamIds = await idMap(db, 'groups')
-    let laneGrants = 0
+    const stmts: AquillaStatement[] = []
     for (const [teamUuid, pending] of membersByTeam(plan)) {
       const teamId = teamIds.get(teamUuid)
       if (teamId === undefined) continue
-      const row = await countTeamLaneAccessStmt(db, teamId, [...pending]).first<{ n: number }>()
-      laneGrants += Number(row?.n ?? 0)
+      stmts.push(countTeamLaneAccessStmt(db, teamId, [...pending]))
     }
+    const exec = db.batchPipelined ? db.batchPipelined.bind(db) : db.batch.bind(db)
+    const results = stmts.length > 0 ? await exec<{ n: number }>(stmts) : []
+    const laneGrants = results.reduce((sum, r) => sum + Number(r.results[0]?.n ?? 0), 0)
     return Response.json({
       dryRun: true,
       orgIdByUuid: Object.fromEntries(await idMap(db, 'organizations')),

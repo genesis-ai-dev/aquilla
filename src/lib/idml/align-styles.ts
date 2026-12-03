@@ -350,12 +350,12 @@ export function snapPlacementToWording(
     if (
       originalIndex < original.length
       && modelIndex < model.length
-      && isPlacementSpace(original[originalIndex]!)
-      && isPlacementSpace(model[modelIndex]!)
+      && isPlacementSpace(original[originalIndex])
+      && isPlacementSpace(model[modelIndex])
     ) {
       const spaceAt = originalIndex
-      while (originalIndex < original.length && isPlacementSpace(original[originalIndex]!)) originalIndex += 1
-      while (modelIndex < model.length && isPlacementSpace(model[modelIndex]!)) {
+      while (originalIndex < original.length && isPlacementSpace(original[originalIndex])) originalIndex += 1
+      while (modelIndex < model.length && isPlacementSpace(model[modelIndex])) {
         originAt[modelIndex] = spaceAt
         modelIndex += 1
       }
@@ -371,12 +371,12 @@ export function snapPlacementToWording(
       modelIndex += 1
       continue
     }
-    if (modelIndex < model.length && PLACEMENT_APOSTROPHE.has(model[modelIndex]!)) {
+    if (modelIndex < model.length && PLACEMENT_APOSTROPHE.has(model[modelIndex])) {
       originAt[modelIndex] = originalIndex
       modelIndex += 1
       continue
     }
-    if (originalIndex < original.length && PLACEMENT_APOSTROPHE.has(original[originalIndex]!)) {
+    if (originalIndex < original.length && PLACEMENT_APOSTROPHE.has(original[originalIndex])) {
       originalIndex += 1
       continue
     }
@@ -387,11 +387,11 @@ export function snapPlacementToWording(
   const snapped = new Map<number, string>()
   let start = 0
   for (let position = 0; position < indexes.length; position += 1) {
-    const end = bounds[position]!
+    const end = bounds[position]
     const from = originAt[start]
     const to = originAt[end]
     if (from === undefined || to === undefined || to < from) return undefined
-    snapped.set(indexes[position]!, original.slice(from, to))
+    snapped.set(indexes[position], original.slice(from, to))
     start = end
   }
   return snapped
@@ -403,8 +403,8 @@ function equivalentPlacementChar(
   originalIndex: number,
   modelIndex: number,
 ): boolean {
-  const left = original[originalIndex]!
-  const right = model[modelIndex]!
+  const left = original[originalIndex]
+  const right = model[modelIndex]
   if (left === right) return true
   if (PLACEMENT_APOSTROPHE.has(left) && PLACEMENT_APOSTROPHE.has(right)) return true
   if (PLACEMENT_DASH.has(left) && PLACEMENT_DASH.has(right)) return true

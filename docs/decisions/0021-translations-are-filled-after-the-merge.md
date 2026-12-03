@@ -78,8 +78,14 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
   workflow runs for it. The workflow starts `dev-deploy.yml` itself; anything
   else that should follow a merge to `dev` does not.
 - The backlog the baseline allows (2,000 to 5,500 strings a locale) is not
-  filled by this job. `--new` packets hold only what the baseline does not
-  allow.
+  filled by a run that a merge or the schedule starts. `--new` packets hold
+  only what the baseline does not allow. Since 2026-12-03 a run a person
+  dispatches with `backlog` translates it, for the locales that run names
+  (`scripts/lib/i18n-fill.ts::parseFillArgs`): the packet is written without
+  `--new`, and everything after that is the same job. Nothing dispatches it on
+  its own, because a locale's backlog is over a hundred model requests and
+  when to spend them is a person's decision. A string a backlog run could not
+  translate stays in the baseline, so only another backlog run retries it.
 - `i18n-fill.yml` is classified `infra` by
   `scripts/release-risk.mjs::classifyFiles` like any new workflow, until
   someone decides it is off the release line.

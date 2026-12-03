@@ -174,6 +174,19 @@ describe("Google login boundary", () => {
     expect((await post("finish",{code:pending.continuation,verifier,username:"alice"})).status).toBe(400)
   })
 
+  it("holds a Google sign-up username to the rules password sign-up enforces", async () => {
+    await env.AQUILLA_PG.prepare("INSERT INTO platform_admins (email) VALUES ('boss@example.com')").run()
+    const pending = await (await post("exchange", {code:await handoff(),verifier})).json() as {continuation:string}
+    // A zero-width space renders as "admin" and passes the uniqueness check;
+    // an admin's address as a username shadows that admin's sign-in.
+    for (const username of ["admin\u200b", "bo\u202ess", "boss@example.com"]) {
+      const refused = await post("finish",{code:pending.continuation,verifier,username})
+      expect([username, refused.status, await refused.json()]).toEqual([username, 409, {error:"identity_taken"}])
+    }
+    expect(await env.AQUILLA_PG.prepare("SELECT count(*)::int AS n FROM users").first()).toEqual({n:0})
+    expect((await post("finish",{code:pending.continuation,verifier,username:"Alice Müller"})).status).toBe(200)
+  })
+
   it.each([true,false])("persists explicit Google-signup sharing only for the newly authenticated account: %s", async allowed => {
     await seedUser(900,"other")
     const pending = await (await post("exchange",{code:await handoff(),verifier})).json() as {continuation:string}

@@ -87,6 +87,8 @@ export interface AgentContextPaneProps {
   scrollContainerRef?: RefObject<HTMLDivElement | null>
   onScroll?: UIEventHandler<HTMLDivElement>
   editable?: boolean
+  /** AQU-2675: why `editable` is false, shown on the AI-draft button. */
+  readOnlyReason?: string | null
   onCommitTarget?: (
     cellId: string,
     snapshot: TranslatedEditorCommit,
@@ -174,6 +176,7 @@ export function AgentContextRows({
   paired = false,
   sourceLanguage,
   editable = false,
+  readOnlyReason = null,
   onCommitTarget,
   isAnonymous = false,
   isCompletionConfigured = false,
@@ -338,6 +341,7 @@ export function AgentContextRows({
                     targetText={cell.target}
                     status={cell.status}
                     editable={canEditCell}
+                    readOnlyReason={heldByLabel ? t("agentWorkspace.editing", { name: heldByLabel }) : readOnlyReason}
                     isAnonymous={isAnonymous}
                     isCompletionConfigured={isCompletionConfigured}
                     isCompletionAvailable={isCompletionAvailable}

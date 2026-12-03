@@ -4,6 +4,7 @@ import { Workspace } from "../../helpers/page-objects/Workspace"
 import { ProjectSettings } from "../../helpers/page-objects/ProjectSettings"
 import { readFile } from "node:fs/promises"
 import { jwtFor, readSeededFileEvents } from "../../helpers/seed-project"
+import { playYouTubeFromFixture } from "../../helpers/youtube-player"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -15,6 +16,7 @@ const SAMPLE_MD = path.resolve(__dirname, "../../fixtures/sample.md")
 // switch needed), the same as a caption export imported with the video. A
 // second caption file, once the file has rows, stays a timeline-only track.
 test("YouTube picture imports without captions; its first captions become its rows", async ({ alice }) => {
+  await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
   await dash.goto()
   const projectName = `Picture only ${Date.now()}`
@@ -86,6 +88,7 @@ test("YouTube picture imports without captions; its first captions become its ro
 })
 
 test("YouTube original media generates captions through ASR and preserves source audio", async ({ alice }) => {
+  await playYouTubeFromFixture(alice)
   // The external ASR response is a fixture; import, R2, events and reload run live.
   const asrRequests: Array<{ projectId: string; input_audio: { data: string; format: string } }> = []
   await alice.route("**/api/v1/audio/transcriptions", async route => {
@@ -136,6 +139,7 @@ test("YouTube original media generates captions through ASR and preserves source
 })
 
 test("YouTube original media offers embedded captions before publication", async ({ alice }) => {
+  await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
   await dash.goto()
   const projectName = `YouTube embedded ${Date.now()}`
@@ -339,6 +343,8 @@ const youtubeCaptionExports = [
 
 for (const { format, text } of youtubeCaptionExports) {
   test(`alice imports YouTube ${format} captions, persists across reload, and downloads original`, async ({ alice }) => {
+  // YouTube's player is a fixture; import, R2, events, reload and download run live.
+  await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
   await dash.goto()
   const name = `YouTube ${Date.now()}`
@@ -390,7 +396,10 @@ for (const { format, text } of youtubeCaptionExports) {
   const videoEvents = events.filter((e) => e.kind === "file.video.set")
   expect(videoEvents).toHaveLength(1)
   expect(videoEvents[0].payload).toMatchObject({ coreMediaUrl: url })
-  expect(events.filter(e => e.kind === "source.cell.create")).toHaveLength(2)
+  const revisionEvents = events.filter((e) => e.kind === "file.revision")
+  expect(revisionEvents).toHaveLength(1)
+  expect(revisionEvents[0].payload).toMatchObject({ unitCount: 2 })
+  expect(events.filter((e) => e.kind === "source.cell.create")).toHaveLength(0)
 
   const downloadPromise = alice.waitForEvent("download")
   await ws.clickDownloadOriginal()

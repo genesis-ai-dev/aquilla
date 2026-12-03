@@ -296,6 +296,8 @@ export interface OutboxEventPayloads {
      * time. Null when no source counterpart exists (target-owned cell).
      */
     sourceEventId?: string | null
+    /** AQU-2459 Phase B: 122-bit source content hash observed at commit time. */
+    sourceContentHash?: string | null
     /**
      * AQU-177 / search-and-replace: when true, the cell-service projector
      * re-anchors prior validations to the new head rather than dropping them
@@ -471,6 +473,9 @@ export interface OutboxEventPayloads {
     asr?: { text: string; model: string }
     /** Provenance of an AI cleanup; new timings without it clear the mark. */
     transcriptAi?: { model: string; at: number; changes: number }
+    /** AQU-2733: these timings are a person's own words (a transcript they
+     *  corrected and saved). Absent on every other words write. */
+    byPerson?: boolean
     /** AQU-2327: a version saved from the Station (or made by its Remove
      *  noise) — what changed and the lines (cell ids) it went on, which the
      *  Station's History reads back ("Version 2 saved: a part deleted, audio
@@ -648,6 +653,9 @@ export interface OutboxEventPayloads {
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
     laneId?: string
+    /** AQU-2733: true when the recorder's app cast this vote for a fresh take
+     *  (AQU-490), not a person's verdict on the words. Absent = a person's. */
+    auto?: boolean
   }
   /**
    * Withdrawing a vote. `targetUsername` names WHOSE, for a maintainer
@@ -983,6 +991,8 @@ export interface OutboxEventPayloads {
   "target.cell.repin": {
     /** The (now-current) source row's event_id to pin the target to. */
     sourceEventId: string
+    /** AQU-2459 Phase B: the (now-current) source unit's 122-bit content hash. */
+    sourceContentHash?: string | null
     /** The target row's event_id as observed when the reviewer opened the
      *  review panel — the server no-ops if the head has since moved. */
     expectedTargetEventId: string

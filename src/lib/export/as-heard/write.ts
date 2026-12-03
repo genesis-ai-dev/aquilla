@@ -27,6 +27,8 @@ import type { BroadcastStamp } from "@/lib/export/audio-format"
 import type { AudioCodecs } from "@/lib/export/audio-format/m4a-writer"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { stripInternalIds } from "@/lib/export/internal-id-names"
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { AUDIO_NOT_EXPORTED_HEADER, AUDIO_SHARED_LINES_HEADER, audioManifestHeader } from "@/lib/export/exporters/csv-headers"
 import { cutMiddle, safeNamePart, utf8Bytes } from "@/lib/export/safe-names"
 import { DEFAULT_TARGET_TRACK_ID, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
 // AQU-2488 / AQU-2489 (Nov 9): what each file is called, typed and titled,
@@ -107,7 +109,11 @@ function characterFilePart(name: string): string {
 
 function csvCell(value: string | number | null | undefined): string {
   if (value == null) return ""
-  const text = String(value)
+  // AQU-2593: a cell that starts with a formula character (a typed track or
+  // character name, a file name that takes the typed language) gets the
+  // shared spreadsheet guard, the one rule every CSV the app writes follows;
+  // numbers pass as they are.
+  const text = typeof value === "string" ? neutralizeFormulaLeader(value) : String(value)
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
@@ -307,11 +313,8 @@ const seconds = (sec: number | null | undefined) => (sec == null || !Number.isFi
 export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout = {}): string {
   const inFiles = rows.filter((r) => r.file !== "")
   const trackColumn = layout.trackColumn ?? new Set(inFiles.map((r) => r.track)).size > 1
-  const header = [
-    "file", ...(trackColumn ? ["track"] : []), "line", "character", "start", "end", "start_seconds", "end_seconds",
-    "source_start", "source_end", "source_start_seconds", "source_end_seconds", "cell_id",
-    "reference", "piece", "take", "approved", "note", ...(layout.alsoLines ? ["also_lines"] : []),
-  ].join(",")
+  // AQU-2593 / q124: the header the import recognises as ours (csv-headers).
+  const header = audioManifestHeader({ trackColumn, alsoLines: layout.alsoLines }).join(",")
   const body = inFiles.map((r) =>
     [
       csvCell(r.file),
@@ -346,7 +349,7 @@ export function manifestCsv(rows: readonly ManifestRow[], layout: ManifestLayout
  * that file, and in that file's row (`also_lines`).
  */
 export function sharedLinesCsv(rows: readonly SharedLineRow[]): string {
-  const header = "line,cell_id,file,note"
+  const header = AUDIO_SHARED_LINES_HEADER.join(",")
   const body = rows.map((r) => [csvCell(r.line), csvCell(r.lineId), csvCell(r.file), csvCell(r.note)].join(","))
   return [header, ...body].join("\n") + "\n"
 }
@@ -363,7 +366,7 @@ export function hasNotExported(rows: readonly ManifestRow[]): boolean {
  * reason in plain words, rather than as a row with an empty file name.
  */
 export function notExportedCsv(rows: readonly ManifestRow[]): string {
-  const header = "line,character,reason,track,reference,take,cell_id"
+  const header = AUDIO_NOT_EXPORTED_HEADER.join(",")
   const body = rows
     .filter((r) => r.file === "")
     .sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))

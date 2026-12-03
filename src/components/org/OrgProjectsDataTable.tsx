@@ -669,7 +669,10 @@ export function OrgProjectsDataTable({
         accessorFn: (p) => missingLast(latestActivityAt(p) ?? undefined),
         sortUndefined: SORT_MISSING_LAST,
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgProjectsDataTable.updatedColumn")} />,
-        meta: { className: "sticky end-0 z-[1] w-[6.75rem] whitespace-nowrap bg-card", ...(embedded ? { hidden: true } : {}) },
+        // Opaque so cells scrolling sideways pass under it. A row with a note
+        // or menu open is washed on the <tr>, not on its cells as hover is,
+        // so the cell steps aside there or it shows as a white block.
+        meta: { className: "sticky end-0 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
         cell: ({ row }) => {
           const at = latestActivityAt(row.original)
           if (at == null) return <span className="text-muted-foreground">—</span>
@@ -738,7 +741,7 @@ export function OrgProjectsDataTable({
         })}
         // AQU-1070: archived rows read as greyed-out so a PM scanning the list
         // can tell a stood-down language from a live one without reading chips.
-        rowClassName={(p) => cn("group", p.archivedAt && "opacity-60")}
+        rowClassName={(p) => cn("group group/row", p.archivedAt && "opacity-60")}
         onRowClick={(p) => navigate(`/projects/${p.id}`)}
         rowLink={{ columnId: "name", to: (p) => `/projects/${p.id}` }}
         initialSorting={[{ id: !embedded && startSort.column === "validated" ? "translated" : startSort.column, desc: startSort.desc }]}
@@ -872,17 +875,19 @@ export function OrgProjectsDataTable({
                 "mx-0 min-w-0 w-full",
                 "[&_[data-slot=table-container]]:min-w-0 [&_[data-slot=table-container]]:overflow-visible",
               )
-            : cn(ADMIN_TABLE_PANEL_CLASS, "[&_[data-slot=table-container]]:overflow-visible")
+            : cn(
+                ADMIN_TABLE_PANEL_CLASS,
+                "[&_[data-slot=table-container]]:overflow-visible",
+                // A sticky header stops at the scrollport's content edge, not
+                // its padding edge, so the panel's top padding left a strip
+                // above the header that rows scrolled through. The header
+                // cells carry that inset instead (h-9 + the 0.5rem moved in).
+                "has-[thead]:pt-0 [&_thead_th]:h-11 [&_thead_th]:pt-4!",
+              )
         }
         tableClassName={embedded ? undefined : "min-w-[48rem] table-fixed"}
         dense
       />
-      {!embedded && projects.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-4 py-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><i aria-hidden className="h-2 w-3 rounded-sm bg-linear-to-b from-progress-text-translated from-50% to-progress-audio-recorded to-50%" />{t("org.orgProjectsDataTable.awaitingValidation")}</span>
-          <span className="inline-flex items-center gap-1.5"><i aria-hidden className="h-2 w-3 rounded-sm bg-linear-to-b from-progress-text-validated from-50% to-progress-audio-validated to-50%" />{t("org.orgHome.table.validatedHeaderLabel")}</span>
-        </div>
-      )}
       {assignTarget && assignProject && jwt && author != null && (
         <OrgLaneAssignModal
           projectId={assignTarget.projectId}

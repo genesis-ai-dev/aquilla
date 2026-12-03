@@ -737,6 +737,8 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
           timings,
           ...(asrHeard ? { asrText: asrHeard, asrModel: raw.model ?? "unknown" } : {}),
           transcriptAi: null,
+          // AQU-2733: the machine's words now.
+          transcriptByPerson: false,
         }, eventId)
       }).catch((err) => {
         console.warn("[transcribe] emitCellAudioAttach failed (timings not persisted):", err)

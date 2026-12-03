@@ -211,8 +211,10 @@ export function cutVoteRestoreStmt(
 ): AquillaStatement {
   return db
     .prepare(
-      `INSERT INTO cell_audio_validators (project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id)
-       SELECT r.project_id, r.file_id, r.cell_id, r.audio_id, r.username, r.decided_ts, r.lane_id
+      // AQU-2733: an archive written before `auto` existed has no such key;
+      // that vote is a person's.
+      `INSERT INTO cell_audio_validators (project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id, auto)
+       SELECT r.project_id, r.file_id, r.cell_id, r.audio_id, r.username, r.decided_ts, r.lane_id, COALESCE(r.auto, false)
          FROM ${NEWEST_ARCHIVE_SQL} arch
          JOIN cell_audio a
            ON a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?

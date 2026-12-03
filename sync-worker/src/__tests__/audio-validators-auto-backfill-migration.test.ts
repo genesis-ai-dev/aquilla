@@ -1,9 +1,9 @@
 // AQU-2733 — the one-time data fix (db/postgres/rollout/
 // aqu2733-validators-auto-backfill.sql) marks the recorder votes the app cast before
-// 0214 shipped as automatic.
+// 0217 shipped as automatic.
 //
 // WHY: a fresh recording gets its recorder's approval from the app (AQU-490).
-// From 0214 on the app says so on the vote (`auto: true`), but every take
+// From 0217 on the app says so on the vote (`auto: true`), but every take
 // recorded before that carries an unmarked vote, which the transcript check
 // counts as a person's approval. Those are the recordings Jade's team
 // reported (Patani Malay, Nov 23): correct takes with no "words differ" line
@@ -70,7 +70,7 @@ async function vote(td: TestDb, cell: string, audioId: string, username: string,
   )
 }
 
-/** A recording as the pre-0214 recorder made it: attach, then its own vote ms later. */
+/** A recording as the pre-0217 recorder made it: attach, then its own vote ms later. */
 async function recorded(
   td: TestDb,
   o: { cell: string; audioId: string; recorder: string; attachClientTs: number; voteClientTs: number; voteServerTs: number; attachExtra?: Record<string, unknown>; votePayload?: Record<string, unknown> },
@@ -151,7 +151,7 @@ describe("rollout aqu2733-validators-auto-backfill", () => {
     await recorded(td, { cell: "c16", audioId: "a16.webm", recorder: "jade", attachClientTs: 160_000, voteClientTs: 160_005, voteServerTs: 160_300, votePayload: { audioId: "a16.webm", surface: "selection" } })
     // 17. The recorder's own vote naming itself.
     await recorded(td, { cell: "c17", audioId: "a17.webm", recorder: "jade", attachClientTs: 170_000, voteClientTs: 170_005, voteServerTs: 170_300, votePayload: { audioId: "a17.webm", surface: "recorder" } })
-    // 10. Already marked by a 0214 client: stays marked.
+    // 10. Already marked by a 0217 client: stays marked.
     await take(td, "c10", "a10.webm", "jade")
     await vote(td, "c10", "a10.webm", "jade", 100_000, true)
 

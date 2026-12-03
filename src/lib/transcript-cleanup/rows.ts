@@ -25,7 +25,7 @@ export interface TranscriptRow {
   /** The take has at least one validation vote. Cleanup never touches it. */
   validated: boolean
   /** AQU-2733: the server's word on whose words the transcript is; absent
-   *  when unknown (written before migration 0214). */
+   *  when unknown (written before migration 0217). */
   byPerson?: boolean
 }
 

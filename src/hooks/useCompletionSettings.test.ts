@@ -68,6 +68,17 @@ describe("buildCompletionSettings — AQU-408 retrieval-tuning keys", () => {
     expect(merged.fewShotExampleFormat).toBe("source-and-target")
   })
 
+  // A project that never chose a level must keep the examples it has always
+  // had (cells that met the validation count), and a team's choice must
+  // survive a save of some other field.
+  it("defaults the example level to fully validated and carries a chosen one through saves", () => {
+    expect(buildCompletionSettings(undefined, {}).exampleValidation).toBe("fully-validated")
+    expect(buildCompletionSettings(base, { useOnlyValidatedExamples: false }).exampleValidation).toBe("fully-validated")
+    const chosen = buildCompletionSettings(base, { exampleValidation: "validated" })
+    expect(chosen.exampleValidation).toBe("validated")
+    expect(buildCompletionSettings(chosen, { top_k: 3 }).exampleValidation).toBe("validated")
+  })
+
   it("ignores legacy attempts to opt drafting into unreviewed examples", () => {
     const validatedOnlyBase: CompletionSettings = { ...base, useOnlyValidatedExamples: true }
     const merged = buildCompletionSettings(validatedOnlyBase, { useOnlyValidatedExamples: false })

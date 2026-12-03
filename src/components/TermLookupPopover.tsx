@@ -19,6 +19,7 @@ import type { Concept, TermMatchingSettings, TermRendering } from "@/lib/termino
 import { renderingStatusLabelKey } from "@/lib/terminology/types"
 import { conceptAnswersSourceSurface, conceptsForSourceSurface } from "@/lib/terminology/source-lookup"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PronunciationPlayButton } from "@/components/terminology/PronunciationPlayButton"
 
 // ────────────────────────────────────────────────────────────────────────────
 // Single rendering row within the popover
@@ -85,6 +86,22 @@ function ConceptPanel({ concept, onViewConcept }: ConceptPanelProps) {
       <p className="text-xs font-semibold tracking-wide text-foreground">
         {concept.sourceTerm}
       </p>
+
+      {/* How to say it. A subscribed termbase's clip is in another project's
+          storage, which this project's token cannot read, so only its
+          spelling is shown. */}
+      {(concept.pronunciation?.phonetic || (concept.pronunciation?.audioId && !concept.termbaseProjectId)) && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="term-lookup-pronunciation">
+          {concept.pronunciation.phonetic && (
+            <span className="text-xs text-muted-foreground" dir="auto">
+              {concept.pronunciation.phonetic}
+            </span>
+          )}
+          {concept.pronunciation.audioId && !concept.termbaseProjectId && (
+            <PronunciationPlayButton audioId={concept.pronunciation.audioId} term={concept.sourceTerm} />
+          )}
+        </div>
+      )}
 
       {/* Renderings list */}
       <div className="space-y-1.5">

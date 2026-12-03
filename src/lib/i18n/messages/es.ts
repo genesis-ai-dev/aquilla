@@ -5610,8 +5610,6 @@ export const es: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "Idioma del asistente",
   "projectSettings.ai.assistantLanguagePlaceholder": "p. ej., English, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "Idioma que el asistente de IA usa en las respuestas del chat. Independiente del idioma de la interfaz.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "Solo ejemplos aprobados",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "Al redactar siempre se recuperan traducciones del proyecto validadas por personas. Los borradores de máquina en bruto nunca entran al conjunto de ejemplos de confianza.",
   "projectSettings.ai.referenceExampleFormatLabel": "Formato de los ejemplos de referencia",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Origen + destino (predeterminado)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "Solo destino",

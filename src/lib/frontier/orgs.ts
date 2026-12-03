@@ -242,8 +242,26 @@ export async function acceptOrgInvite(jwt: string, token: string): Promise<Accep
     headers: authHeaders(jwt),
     body: JSON.stringify({ token }),
   });
-  if (!res.ok) throw new UserError(res.status, "", "org");
+  // The body is kept on the error: two unrelated refusals share 403 and only
+  // its `code` tells them apart (see orgInviteRefusalCode).
+  if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "org");
   return (await res.json()) as AcceptOrgInviteResult;
+}
+
+/**
+ * The server's `code` on a refused org-invite accept, or null when it sent none.
+ * `email_unverified` (AQU-1579) is the one that matters: the signed-in account
+ * IS the invited address but has never confirmed it, so the way out is to
+ * verify — not to sign in as someone else, which is what a bare 403 means.
+ */
+export function orgInviteRefusalCode(err: unknown): string | null {
+  if (!(err instanceof UserError) || !err.raw) return null
+  try {
+    const code = (JSON.parse(err.raw) as { code?: unknown }).code
+    return typeof code === "string" ? code : null
+  } catch {
+    return null
+  }
 }
 
 export interface ProjectAccessBreakdown {

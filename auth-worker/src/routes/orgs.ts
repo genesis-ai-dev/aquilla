@@ -73,6 +73,7 @@ import { getOrgAssignmentWorkload, getMyAssignmentsAcrossOrg } from "../services
 import { loadProjectVisibilityOverrides } from "../../../db/shared/visibility-floors"
 import { ViewerScope } from "../services/access-payload"
 import { sendOrgInviteEmail } from "../services/email"
+import { resolveInviteToken } from "../services/invite-ref"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
 import { getTeamMemberRole, setTeamMemberRole, TEAM_SCOPE_ROLES } from "../services/team-roles"
 import { orgReachProjectIds, revokeLiveSessionsWhereLost, teamProjectIds } from "../services/live-revocation"
@@ -1438,7 +1439,6 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
   const user = c.get("user")
   const orgId = parseInt(c.req.param("orgId"), 10)
   if (!Number.isFinite(orgId)) return c.json({ error: "invalid orgId" }, 400)
-  const token = c.req.param("token")
 
   const callerRole = await resolveOrgWriteRole(
     c,
@@ -1449,6 +1449,19 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
   )
   if (typeof callerRole !== "number") return callerRole
 
+  // The People list names an invite by its ref, not its token (services/invite-ref.ts).
+  const pending = await c.env.AQUILLA_PG.prepare(
+    "SELECT token FROM org_invites WHERE org_id = ? AND used_at IS NULL",
+  )
+    .bind(orgId)
+    .all<{ token: string }>()
+  const token = await resolveInviteToken(
+    (pending.results ?? []).map((r) => r.token),
+    c.req.param("token"),
+  )
+  // Nothing pending by that name: say so, so a cancel that removed nothing is not reported as done.
+  if (!token) return c.json({ ok: true, removed: false })
+
   const invite = await isAdminActor(c.env, user)
     ? await c.env.AQUILLA_PG.prepare(
         "SELECT role_level, email FROM org_invites WHERE token = ? AND org_id = ? AND used_at IS NULL",
@@ -1456,12 +1469,14 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
         .bind(token, orgId)
         .first<{ role_level: number; email: string | null }>()
     : null
-  await c.env.AQUILLA_PG.prepare(
+  const result = await c.env.AQUILLA_PG.prepare(
     `DELETE FROM org_invites WHERE token = ? AND org_id = ? AND used_at IS NULL`,
   )
     .bind(token, orgId)
     .run()
-  if (invite) {
+  const changes = result.meta?.changes
+  const removed = typeof changes === "number" ? changes > 0 : true
+  if (removed && invite) {
     await auditMembershipChange(c.env, user, {
       action: "org.invite.revoke",
       where: { scope: "org", orgId },
@@ -1470,7 +1485,7 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
       email: invite.email,
     })
   }
-  return c.json({ ok: true })
+  return c.json({ ok: true, removed })
 })
 
 orgs.post("/accept-invite", zValidator("json", acceptOrgInviteBody), async (c) => {

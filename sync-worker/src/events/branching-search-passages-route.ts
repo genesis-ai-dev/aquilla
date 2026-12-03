@@ -1,7 +1,7 @@
 // AD-13 branching-search PASSAGES route.
 //
 //   GET /api/v1/projects/:projectId/branching-search/passages
-//     ?q=<query>[&topK=N][&radius=N][&validatedOnly=true][&excludeCellId=<uuid>][&targetLang=<lane>]
+//     ?q=<query>[&topK=N][&radius=N][&validation=<level>][&excludeCellId=<uuid>][&targetLang=<lane>]
 //
 // Same retrieval as the flat `/branching-search` route, then expands each
 // top-K hit into a passage of ±radius cells from the same file via the
@@ -21,7 +21,7 @@
 import { verifyTokenForProject } from "../auth"
 import { canReadRequestedLane, visibleLanesForRead } from "./lane-read-wall"
 import { branchingSearch } from "../lib/branching-search/algorithm"
-import { loadCorpus } from "../lib/branching-search/corpus"
+import { corpusValidationFromQuery, loadCorpus } from "../lib/branching-search/corpus"
 import {
   applyBranchingSearchDefaults,
   loadBranchingSearchSettings,
@@ -101,7 +101,7 @@ export async function handleBranchingSearchPassagesRequest(
     }
   }
 
-  const validatedOnly = url.searchParams.get("validatedOnly") === "true"
+  const validation = corpusValidationFromQuery(url.searchParams)
   const excludeCellId = url.searchParams.get("excludeCellId") ?? undefined
   const targetLang = url.searchParams.get("targetLang") ?? ""
 
@@ -121,7 +121,7 @@ export async function handleBranchingSearchPassagesRequest(
   try {
     corpus = await loadCorpus(env, {
       projectId,
-      validatedOnly,
+      validation,
       excludeCellId,
       targetLang,
     })

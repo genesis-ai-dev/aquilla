@@ -953,6 +953,24 @@ describe("AQU-745 — portfolio project-name visibility floor", () => {
     expect(await portfolioNames("contributor")).toEqual(["Cebuano"])
   })
 
+  it("matches every authorized field on project, directory and empty reads", async () => {
+    await seedOrg()
+    const headers = authHeader(await jwtFor("contributor"))
+    const read = async (query: string) => {
+      const res = await app.request(`/api/v2/orgs/1/portfolio${query}`, { headers }, env)
+      expect(res.status).toBe(200)
+      return await res.json() as { projects: unknown[] }
+    }
+    const full = await read("")
+    expect(full.projects).toHaveLength(1)
+    for (const query of ["limit=1", "projectId=pc"]) {
+      expect(await read(`?fields=projects&${query}`)).toEqual({ projects: full.projects, nextCursor: null })
+    }
+    for (const query of ["projectId=pa", "q=missing"]) {
+      expect(await read(`?fields=projects&${query}`)).toEqual({ projects: [], nextCursor: null })
+    }
+  })
+
   it("a Maintainer still sees every project in the org (AQU-435 oversight)", async () => {
     await seedOrg()
     expect(await portfolioNames("maintainer")).toEqual(["Algerian", "Bambara", "Cebuano"])

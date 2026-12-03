@@ -1581,7 +1581,7 @@ async function fetchPortfolioLanes(
 ): Promise<{ lanes: Map<string, PortfolioLane[]>; sourceActivity: Map<string, number> }> {
   const byProject = new Map<string, PortfolioLane[]>()
   const sourceActivity = new Map<string, number>()
-  if (orgIds.length === 0) return { lanes: byProject, sourceActivity }
+  if (orgIds.length === 0 || projectIds?.length === 0) return { lanes: byProject, sourceActivity }
   const placeholders = orgIds.map(() => "?").join(", ")
   const projectFilter =
     projectIds != null && projectIds.length > 0
@@ -2073,8 +2073,8 @@ const PORTFOLIO_UNIT_COLUMNS = `
  * opting out at that scale the answer is a partial index on structural source
  * cells, not another join shape.
  */
-const portfolioCtes = (orgPredicate: string) => `
-     WITH policy AS (
+const portfolioCtes = (orgPredicate: string, candidates = "") => `
+     WITH ${candidates}policy AS (
        SELECT p.id AS project_id,
               COALESCE(ps.count_structural, os.count_structural) = 'false' AS excluded,
               -- AQU-490: how many validators a TAKE needs on this project, read
@@ -2475,6 +2475,7 @@ export async function listOrgPortfolioPage(
   viewer: { userId: number; isAdmin: boolean },
   page: PortfolioPageOpts | null,
   now: number = Date.now(),
+  projectId?: string,
 ): Promise<{ projects: OrgPortfolioRow[]; nextCursor: string | null }> {
   const uniqueOrgIds = [...new Set(orgIds)].filter((id) => Number.isInteger(id) && id > 0)
   if (uniqueOrgIds.length === 0) return { projects: [], nextCursor: null }
@@ -2482,6 +2483,10 @@ export async function listOrgPortfolioPage(
   const placeholders = uniqueOrgIds.map(() => "?").join(", ")
   const extraWhere: string[] = []
   const extraBinds: unknown[] = []
+  if (projectId !== undefined) {
+    extraWhere.push("p.id = ?")
+    extraBinds.push(projectId)
+  }
   if (page?.q) {
     extraWhere.push("strpos(lower(p.name), ?) > 0")
     extraBinds.push(page.q)
@@ -2495,6 +2500,14 @@ export async function listOrgPortfolioPage(
   const limitSql = page ? " LIMIT ?" : ""
   if (page) extraBinds.push(page.limit + 1)
 
+  const scoped = page != null || projectId !== undefined
+  const scope = `p.org_id IN (${placeholders}) AND p.archived_at IS NULL AND ${PORTFOLIO_VISIBILITY_PREDICATE}`
+  const scopeBinds = [...uniqueOrgIds, viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId]
+  const candidates = scoped
+    ? `candidates AS MATERIALIZED (SELECT p.id FROM projects p WHERE ${scope}${extraWhereSql} ORDER BY ${orderSql}${limitSql}), `
+    : ""
+  const aggregateScope = scoped ? "id IN (SELECT id FROM candidates)" : `org_id IN (${placeholders})`
+  const aggregateBinds = scoped ? [] : uniqueOrgIds
   // Perf (dashboard 15s timeout fix):
   //  - Languages come from lane rows (AQU-1595), not the generated
   //    source_language / target_language columns and not the settings blob.
@@ -2508,7 +2521,7 @@ export async function listOrgPortfolioPage(
   //  - pu (AQU-1097): plan-unit counts per project, same 1:1 MATERIALIZED
   //    shape as au, bounded to the same org set.
   const rows = await env.AQUILLA_PG.prepare(
-    `${portfolioCtes(`org_id IN (${placeholders})`)}
+    `${portfolioCtes(aggregateScope, candidates)}
      SELECT p.org_id AS org_id, p.id AS id, p.name AS name, p.deadline_at AS deadline_at,${PORTFOLIO_CELL_COLUMNS}
             MAX(f.last_edit_at)                     AS last_edit_at,
             MAX(p.created_by)                       AS created_by,
@@ -2516,21 +2529,13 @@ export async function listOrgPortfolioPage(
             COALESCE(MAX(au.validated_audio_cells), 0) AS validated_audio_cells,
             COALESCE(MAX(au.recorded_ms), 0)           AS recorded_ms,${PORTFOLIO_UNIT_COLUMNS}
        FROM projects p${PORTFOLIO_JOINS}
-      WHERE p.org_id IN (${placeholders}) AND p.archived_at IS NULL
-        AND ${PORTFOLIO_VISIBILITY_PREDICATE}
-        ${extraWhereSql}
+      WHERE ${scoped ? "p.id IN (SELECT id FROM candidates)" : scope}
       GROUP BY p.org_id, p.id, p.name
-      ORDER BY ${orderSql}
-      ${limitSql}`,
+      ORDER BY ${orderSql}`,
   ).bind(
-    // Org scopes in CTE order: the AQU-1083 policy, the audio scope inside it,
-    // the plan-unit counts (preceded by their AoE cutoff date), then the outer
-    // WHERE.
-    ...uniqueOrgIds, ...uniqueOrgIds,
-    aoeTodayIso(now), ...uniqueOrgIds,
-    ...uniqueOrgIds,
-    viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId,
-    ...extraBinds,
+    ...(scoped ? [...scopeBinds, ...extraBinds] : []),
+    ...aggregateBinds, ...aggregateBinds, aoeTodayIso(now), ...aggregateBinds,
+    ...(scoped ? [] : scopeBinds),
   ).all<PortfolioDbRow>()
 
   const list = rows.results ?? []
@@ -2540,7 +2545,7 @@ export async function listOrgPortfolioPage(
   const { lanes: lanesByProject, sourceActivity } = await fetchPortfolioLanes(
     env,
     uniqueOrgIds,
-    page ? pageRows.map((row) => row.id) : undefined,
+    scoped ? pageRows.map((row) => row.id) : undefined,
   )
   // AQU-1421: below Maintainer, with the read wall on, lane names and the text
   // totals that sum them come from the granted lanes only. Audio stays (a take

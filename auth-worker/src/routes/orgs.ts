@@ -508,6 +508,12 @@ orgs.get("/:orgId/portfolio", async (c) => {
   // different numbers, and neither one is an omitted field.
   const seesEveryLanguage =
     isAdmin || role >= READ_WALL_MAINTAINER || !laneReadWallEnabled(c.env.LANE_READ_WALL)
+  if (c.req.query("fields") === "projects") {
+    const { projects, nextCursor } = await listOrgPortfolioPage(
+      c.env, [orgId], { userId: user.id, isAdmin }, page, undefined, c.req.query("projectId"),
+    )
+    return c.json({ projects: projects.map(({ orgId: _orgId, ...project }) => project), nextCursor })
+  }
   const [{ projects, nextCursor }, activeLanguageCount] = await Promise.all([
     listOrgPortfolioPage(c.env, [orgId], { userId: user.id, isAdmin }, page),
     seesEveryLanguage

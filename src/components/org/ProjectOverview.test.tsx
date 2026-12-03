@@ -142,7 +142,7 @@ vi.mock("@/lib/frontier/portfolio", async (importActual) => ({
   // Media redesign slice 1: the real language-by-language measures
   // (portfolioMeasure, laneStartedPct, …), which the stubs below never touch.
   ...(await importActual<typeof import("@/lib/frontier/portfolio")>()),
-  getPortfolio,
+  getPortfolio: (...args: Parameters<typeof getPortfolio>) => getPortfolio(...args),
   // Real implementations — tests must not override these with wrong stubs
   // AQU-1566: audio is measured against the server's audio total (a dubbing
   // file's cue sheet), falling back to totalCells for an older server.

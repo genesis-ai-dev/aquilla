@@ -6,6 +6,9 @@ import type { McpToolResult } from './mcp-handlers'
 import type { ApiCredentialContext } from '../../../db/shared/api-credentials'
 
 export const MCP_ARTIFACT_MAX_BYTES = 512 * 1024
+/** create_upload_url bounds. Both values ride inside the URL's ticket. */
+export const UPLOAD_URL_MAX_NAME_CHARS = 255
+export const UPLOAD_URL_MAX_CONTENT_TYPE_CHARS = 255
 
 function result(payload: unknown, isError = false): McpToolResult {
   return {
@@ -72,6 +75,23 @@ export async function createUploadUrl(
   }
   const { projectId, name, contentType } = args as Record<string, string>
   if (args.kind !== 'source' && args.kind !== 'audio') return invalid('kind must be source or audio')
+  // The REST upload takes name and content type from HTTP headers, so neither
+  // can hold a line break or a control character there. A ticket carries them
+  // as signed claims, which can hold anything: a content type with a line
+  // break is stored, and then the artifact's download throws on every read
+  // when it becomes a response header. Hold both to what a header allows, and
+  // to a length that keeps the URL usable.
+  if (name.length > UPLOAD_URL_MAX_NAME_CHARS) {
+    return invalid(`name is too long: at most ${UPLOAD_URL_MAX_NAME_CHARS} characters`)
+  }
+  if (contentType.length > UPLOAD_URL_MAX_CONTENT_TYPE_CHARS) {
+    return invalid(`contentType is too long: at most ${UPLOAD_URL_MAX_CONTENT_TYPE_CHARS} characters`)
+  }
+  try {
+    new Headers({ 'content-type': contentType, 'x-artifact-name': name })
+  } catch {
+    return invalid('name and contentType must be valid HTTP header values')
+  }
   const authed = await authorizeArtifactCredential(env, cred, projectId, ROLE.CONTRIBUTOR, { writes: true })
   if (!authed.ok) return result(await authed.response.json(), true)
   const minted = await mintUploadUrl(env, cred, { projectId, name, kind: args.kind, contentType })

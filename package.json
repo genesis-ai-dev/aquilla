@@ -71,6 +71,8 @@
     "i18n:export": "tsx scripts/i18n-catalog.ts export",
     "i18n:import": "tsx scripts/i18n-catalog.ts import",
     "i18n:import-todo": "tsx scripts/i18n-catalog.ts import-todo",
+    "i18n:review": "tsx scripts/i18n-catalog.ts review",
+    "i18n:import-review": "tsx scripts/i18n-catalog.ts import-review",
     "i18n:baseline": "tsx scripts/i18n-catalog.ts baseline",
     "i18n:shots": "tsx scripts/i18n-shots.ts",
     "i18n:todo": "tsx scripts/i18n-todo.ts",

@@ -12,6 +12,7 @@
 import { v4 as uuid } from "uuid"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { Concept } from "./types"
+import { hasPronunciation } from "./pronunciation"
 import { t } from "@/lib/i18n/standalone"
 
 // ---------------------------------------------------------------------------
@@ -99,6 +100,7 @@ export function deleteConcept(project: ProjectRecord, id: string): ProjectRecord
  * - Notes are concatenated (survivor first, then others, separated by " | "), de-duped.
  * - Status: the survivor's status is preserved.
  * - Bible entity link (`externalIds`): the survivor's, else the first merged-away one.
+ * - Pronunciation: the survivor's, else the first merged-away one.
  * - Merged-away concepts (all in `mergeIds` except `survivorId`) are removed.
  * - `updatedAt` is set to now on the survivor.
  *
@@ -156,12 +158,16 @@ export function mergeConcepts(
   // concept carries. Merging duplicates must not drop the only link.
   const linkedFrom = [survivor, ...others].find((c) => c.externalIds?.acai)
 
+  // Likewise the pronunciation: the survivor's, else the first merged-away one.
+  const spokenFrom = [survivor, ...others].find((c) => hasPronunciation(c.pronunciation))
+
   const now = new Date().toISOString()
   const mergedSurvivor = {
     ...survivor,
     renderings: mergedRenderings,
     notes: mergedNotes,
     ...(linkedFrom ? { externalIds: linkedFrom.externalIds } : {}),
+    ...(spokenFrom ? { pronunciation: spokenFrom.pronunciation } : {}),
     updatedAt: now,
   }
 

@@ -4883,8 +4883,6 @@ export const zh_Hans: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "助理语言",
   "projectSettings.ai.assistantLanguagePlaceholder": "例如：English、Français、Español…",
   "projectSettings.ai.assistantLanguageDescription": "AI 助理在对话回复中使用的语言。与界面语言无关。",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "仅使用已核准的范例",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "草拟时一律只检索经人工验证的项目译文。未经处理的机器草稿绝不会进入受信任的范例集。",
   "projectSettings.ai.referenceExampleFormatLabel": "参考范例格式",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "来源＋目标（默认）",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "仅目标",

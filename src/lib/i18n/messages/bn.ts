@@ -5741,8 +5741,6 @@ export const bn: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "সহকারীর ভাষা",
   "projectSettings.ai.assistantLanguagePlaceholder": "যেমন ইংরেজি, ফরাসি, স্প্যানিশ…",
   "projectSettings.ai.assistantLanguageDescription": "চ্যাট উত্তরে এআই সহকারী যে ভাষা ব্যবহার করে। UI লোকেলের থেকে স্বাধীন।",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "শুধু অনুমোদিত উদাহরণ",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "খসড়া সবসময় মানুষ-যাচাই করা প্রকল্প অনুবাদ আনে। কাঁচা মেশিন খসড়া কখনো বিশ্বস্ত উদাহরণ ভাণ্ডারে ঢোকে না।",
   "projectSettings.ai.referenceExampleFormatLabel": "রেফারেন্স উদাহরণের ফরম্যাট",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "উৎস + লক্ষ্য (ডিফল্ট)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "শুধু লক্ষ্য",

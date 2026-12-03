@@ -5640,8 +5640,6 @@ export const hi: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "सहायक भाषा",
   "projectSettings.ai.assistantLanguagePlaceholder": "जैसे अंग्रेज़ी, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "वह भाषा जो एआई सहायक चैट उत्तरों में उपयोग करे। इंटरफ़ेस भाषा से स्वतंत्र।",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "केवल स्वीकृत उदाहरण",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "मसौदा हमेशा मानव-जाँचे परियोजना अनुवाद प्राप्त करता है। कच्चे मशीन मसौदे कभी विश्वसनीय उदाहरण पूल में नहीं आते।",
   "projectSettings.ai.referenceExampleFormatLabel": "संदर्भ उदाहरण प्रारूप",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "स्रोत + लक्ष्य (डिफ़ॉल्ट)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "केवल लक्ष्य",

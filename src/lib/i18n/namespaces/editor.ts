@@ -1204,6 +1204,8 @@ export const editor = defineNamespace({
     "editor.timeline.takeMenuSplitAtPlayhead": "Split at the playhead",
     "editor.timeline.takeMenuApprove": "Approve this take",
     "editor.timeline.takeMenuApprovePiece": "Approve this piece",
+    // AQU-2733: only the vote the app cast when you recorded it so far.
+    "editor.timeline.takeMenuApproveAuto": "Approved automatically — approve it yourself",
     "editor.timeline.takeMenuUnapprove": "Remove my approval",
     "editor.timeline.takeMenuRename": "Rename…",
     "editor.timeline.takeMenuDeleteTake": "Delete take",
@@ -1651,6 +1653,8 @@ export const editor = defineNamespace({
     "editor.station.approved": "Approved",
     "editor.station.version": "Version {n}",
     "editor.station.approve": "Approve",
+    "editor.station.approveAuto": "Approve it yourself",
+    "editor.station.approvedAuto": "Approved automatically",
     "editor.station.approveTip": "Approve the clip on {line} (A)",
     "editor.station.approveTakeTip": "Approve the take (A)",
     "editor.station.undoTip": "Undo your last change to this recording",
@@ -2588,6 +2592,9 @@ export const editor = defineNamespace({
 
     // — Audio validation (AQU-490): the same control, one vote per TAKE ——
     "editor.audioValidation.notValidatedTooltip": "Audio not validated — click to validate",
+    // AQU-2733: your only vote is the one the app cast when you recorded it.
+    "editor.audioValidation.autoValidatedTooltip": "Validated automatically when you recorded it — click to validate it yourself",
+    "editor.audioValidation.ariaAutoValidated": "Audio validated automatically — {ref}. Click to validate it yourself.",
     "editor.audioValidation.outOfScopeTooltip": "Outside your assigned files",
     "editor.audioValidation.unavailableTooltip": "Audio validation unavailable",
     // AQU-2585: a project rule names itself.
@@ -2607,6 +2614,8 @@ export const editor = defineNamespace({
       "Audio validated by others — {ref}. Click to add your validation.",
     "editor.audioValidation.ariaValidatedNoAction": "Audio validated — {ref}.",
     "editor.audioValidation.validateThisTake": "Validate this take",
+    "editor.audioValidation.validatedAutomatically": "Validated automatically",
+    "editor.audioValidation.validateItYourself": "Validate it yourself",
     "editor.audioValidation.validateThisPiece": "Validate this piece",
     "editor.audioValidation.ariaPiecesOneByOne":
       "You have validated {done} of {total} pieces — {ref}. Open the list to validate each piece.",
@@ -2892,6 +2901,11 @@ export const editor = defineNamespace({
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
+    // AQU-2736: a person's work stays on screen and is named as theirs.
+    "editor.bt.glossStaleWarning": "Corrected for an earlier version of the translation",
+    "editor.bt.correctedHeading": "Back-translation (by a translator)",
+    "editor.bt.correctedDescriptor": "Written or corrected by a translator. Automatic updates leave it alone.",
+    "editor.bt.confirmReplaceCorrected": "A translator wrote this back-translation. Replace it with a new AI back-translation?",
     "editor.bt.glossEditHint":
       "Your correction replaces the gloss for everyone on this project, and " +
       "teaches these word choices to the glosses of other cells. Clear the box " +
@@ -3682,6 +3696,17 @@ export const editor = defineNamespace({
       },
       "editor.station.approve": {
         description: "Button in the Station's heading that approves the open recording.",
+      },
+      "editor.station.approveAuto": {
+        description:
+          "The Station's Approve button when the only approval you have on the recording is the one the " +
+          "app gave automatically when you recorded it: pressing it makes the approval your own.",
+        maxLength: 24,
+      },
+      "editor.station.approvedAuto": {
+        description:
+          "A recording's state in the Station's heading when the only approval on it is the one the app gave " +
+          "automatically to the person who recorded it; it still waits for a person's approval. Follows a clock sign.",
       },
       "editor.station.approveTip": {
         description: "Tooltip of the Station's Approve button; A is its keyboard shortcut.",
@@ -8946,6 +8971,12 @@ export const editor = defineNamespace({
           "line) crosses it. Greyed out when the playhead is not on this take.",
         maxLength: 32,
       },
+      "editor.timeline.takeMenuApproveAuto": {
+        description:
+          "Item in a take's right-click menu when the only approval you have on the take is the one the app " +
+          "gave automatically when you recorded it: choosing it makes the approval your own (it does not remove it).",
+        maxLength: 60,
+      },
       "editor.timeline.takeMenuDeletePiece": {
         description:
           "Item in a take's right-click menu when the take has been cut: deletes only this " +
@@ -9916,6 +9947,18 @@ export const editor = defineNamespace({
           "they can spot themselves. Parenthesised, second person.",
         maxLength: 12,
       },
+      "editor.audioValidation.autoValidatedTooltip": {
+        description:
+          "AQU-2733. Tooltip on the audio validation control when the viewer's only vote on the " +
+          "recording is the one the app cast for them automatically when they recorded it. A click " +
+          "turns it into their own validation. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.ariaAutoValidated": {
+        description:
+          "AQU-2733. Screen-reader name of the audio validation button when the viewer's only vote is " +
+          "the automatic one from recording the take. A click makes it their own validation.",
+        placeholders: { ref: "The line's reference, e.g. 'GEN 1:1'." },
+      },
       "editor.audioValidation.notValidatedTooltip": {
         description:
           "Tooltip on the audio validation control when the line's recording has not " +
@@ -9966,6 +10009,17 @@ export const editor = defineNamespace({
         placeholders: {
           ref: "The cell's reference or fallback row number. Do not translate.",
         },
+      },
+      "editor.audioValidation.validatedAutomatically": {
+        description:
+          "AQU-2733. Under the recorder's name in the 'Audio validated by' list (shown to everyone) when their vote on the recording is the " +
+          "one the app cast for them automatically when they recorded it — not one a person gave. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.validateItYourself": {
+        description:
+          "AQU-2733. Small button beside your name in the 'Audio validated by' list when your vote is the automatic " +
+          "one: makes it your own validation. The word is 'validate', never 'approve'.",
+        maxLength: 24,
       },
       "editor.audioValidation.validateThisTake": {
         description:
@@ -11278,6 +11332,27 @@ export const editor = defineNamespace({
           "shown is a human correction rather than the computed gloss. A reader " +
           "who cannot tell the two apart cannot weigh either.",
         maxLength: 26,
+      },
+      "editor.bt.glossStaleWarning": {
+        description:
+          "AQU-2736. Amber note above a translator's correction of the statistical gloss when the " +
+          "translation has changed since the correction was written. The correction is still shown.",
+      },
+      "editor.bt.correctedHeading": {
+        description:
+          "AQU-2736. Heading of the back-translation section, in place of 'AI back-translation', once " +
+          "a translator has written or corrected the back-translation by hand.",
+        maxLength: 40,
+      },
+      "editor.bt.correctedDescriptor": {
+        description:
+          "AQU-2736. One line under the 'Back-translation (by a translator)' heading. Says a person " +
+          "wrote it and that automatic back-translation runs do not replace it.",
+      },
+      "editor.bt.confirmReplaceCorrected": {
+        description:
+          "AQU-2736. Browser confirm when someone presses Refresh or Regenerate on a back-translation " +
+          "a translator wrote by hand. OK replaces it with a new AI back-translation; Cancel keeps it.",
       },
       "editor.bt.glossEditHint": {
         description:

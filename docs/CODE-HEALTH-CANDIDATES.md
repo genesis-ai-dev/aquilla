@@ -4996,7 +4996,7 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   module *and* its spec go together in one commit. Cheap once that call is made — the
   deletion itself is mechanical and `pnpm build` proves it.
 
-#### `src/lib/frontier/team-seed.ts` — a cache with writers and no readers
+#### `src/lib/frontier/team-seed.ts` — a cache with writers and no readers — **DONE 2026-12-02**
 
 - **Found**: 2026-11-27 run.
 - **Friction**: `readTeamDetailSeed()` and `readTeamNameSeed()` have **zero callers** —
@@ -5014,6 +5014,19 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   `jwt|orgId|groupId`, so a grep for the key format is worth doing too), then a full
   `pnpm build` + `pnpm test` pass; ideally run the org-access e2e journeys, since the seed's
   original purpose was to avoid a loading flash on navigation.
+- **Done 2026-12-02**: whole module deleted plus the three `remember*()` call sites in
+  `teams.ts`. The dynamic-reader worry resolved more cleanly than the grep this entry
+  asked for: `names` and `details` are **module-private `const` Maps** — not
+  localStorage, not a global — so the only access path is the five exported functions.
+  With both readers and `clearTeamSeeds` proven callerless repo-wide, every surviving
+  write was unobservable *by construction*, so no key-format grep was needed.
+- **Correction to this entry**: it claimed `teams.ts` "has no spec of its own to lean
+  on". It does — `src/lib/frontier/teams.test.ts` — and it pins all three functions
+  whose `remember*()` calls were removed ("listTeams GETs the org groups endpoint",
+  "listTeamsPage sends q/limit/cursor/visibility and returns nextCursor", "getTeam GETs
+  the detail endpoint"), asserting URL, method and return value. All three passed
+  unmodified. Its import list also names the 11 live team functions and **not**
+  `setTeamProjectLanes`, which independently confirmed that function was dead.
 
 #### `src/lib/i18n/namespaces/org.ts` — i18n keys orphaned by PR #2221
 
@@ -5058,7 +5071,14 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   gone), and the 2026-11-18 run's rule applies — do not put a correct comment above code
   that contradicts it.
 
-#### 🔴 BLOCKING, NEEDS A HUMAN — `e2e/specs/orgs/teams.smoke.spec.ts` is orphaned and `dev`'s smoke suite is red
+#### ~~🔴 BLOCKING, NEEDS A HUMAN~~ — `e2e/specs/orgs/teams.smoke.spec.ts` — **RESOLVED, do not reopen**
+
+> **Closed 2026-11-30.** A human landed the test-side fix two days after this entry was
+> filed: commit `36c330be` *"test(e2e): the Teams smoke journeys follow the folders on
+> People & access (AQU-2778)"* removed `e2e/specs/orgs/teams.smoke.spec.ts` and re-pointed
+> the mobile-sidebar assertion at the People & access folder tree. Verified on
+> `origin/dev` `d87738ab`: the spec file no longer exists. Kept below as the record of
+> what the breakage was and of why this routine could not fix it itself.
 
 - **Found**: 2026-11-27 run, at the final gate. **Proved against clean `origin/dev` with a zero
   diff** (`git stash` → re-run → `git stash pop`), so it is in no way this run's doing.
@@ -5080,3 +5100,333 @@ shape is documented in `auth-worker/src/routes/orgs.ts`.
   human needs to open it in `Triage`** against AQU-2778's area. Also check
   `e2e/JOURNEYS.md` and `e2e/specs/partner-integrations/` for other `Teams`/`Members`
   assertions the same PR stranded.
+
+---
+
+## 2026-11-30 — type-tightening run: the `src/lib/idml` alignment cluster's redundant index assertions
+
+**Theme**: type tightening (routine theme 3) — "non-null assertions that a narrowing would
+prove". This run **completed** the slice the 2026-08-24 `!`-assertion entry queued and the
+2026-09-07 / 2026-09-11 runs chipped at, for the densest cluster left in the repo: the IDML
+style-alignment subsystem.
+
+**Files touched (4; 34 insertions / 34 deletions, every line a one-character change)**
+
+| File | `]!` → `]` | What the index reads are |
+| --- | --- | --- |
+| `src/lib/idml/force-align.ts` | 24 on 20 lines | `walls`/`ranges`/`slots`/`anchors`/`ends` loop-bounded reads, the `cost`/`step` 2-D DP matrices in `alignSentenceGroups`, `text[index]`/`text[index - 1]` string reads in `snapBoundaries`, and `numbers[0]` after `if (!numbers) return undefined` |
+| `src/lib/idml/align-styles.ts` | 10 | `original[originalIndex]`/`model[modelIndex]` string reads in `snapPlacementToWording` and `equivalentPlacementChar`, each already guarded by an explicit `index < length` in the *same* expression, plus `bounds[position]`/`indexes[position]` |
+| `src/lib/idml/segment-distribution.ts` | 3 | `filled[0]` after `if (filled.length !== 1) return false`, and `runs[start]`/`runs[end - 1]` inside the `while (start < end)` split loop |
+| `src/lib/idml/align-reimported-targets.ts` | 1 | `work[index]` after `if (index >= work.length) return` in the concurrency worker |
+
+Nothing else changed: no statements, no signatures, no exports, no comments.
+
+### Proof of preservation — this run has a stronger one than the usual green-to-green
+
+1. **No test file touched.** `git diff --stat` is the four files above plus this ledger.
+   `align-styles.test.ts`, `segment-distribution.test.ts` and
+   `align-reimported-targets.test.ts` are untouched and green; `force-align.ts` has no
+   colocated spec (it is exercised through `useCompletion.ts` and
+   `align-reimported-targets.ts`).
+2. **`tsc -b` is the per-site proof.** With `strict: true` but **no
+   `noUncheckedIndexedAccess`** in `tsconfig.app.json`, a plain `arr[i]` / `str[i]` already
+   types as non-optional, so each of these `!`s was a no-op. Removing all 38 at once and
+   getting `pnpm build` exit 0 proves every one of them individually — a site where the `!`
+   was load-bearing would have failed the build, exactly as
+   `src/lib/audio/whisper-worker.ts:186` did in the 2026-09-11 run. **Zero reverts needed
+   this run.**
+3. **NEW, and the strongest proof an edit in this routine has had: the shipped bundle is
+   byte-identical.** TypeScript's `!` emits no JavaScript, so this diff cannot reach runtime
+   — and that is measurable rather than argued. `find dist -type f | sort | xargs sha256sum
+   | sha256sum` over the 484-file `dist/` tree:
+   - with the diff: `9b1382db5cc93a22231a7ef80bfba1c7cbde8ab9c13d30870e8105d140d2e497`
+   - `git stash push -- src/lib/idml/`, rebuild from clean `dev`:
+     `9b1382db5cc93a22231a7ef80bfba1c7cbde8ab9c13d30870e8105d140d2e497`
+   Identical. Note how this *inverts* the 2026-10-21 entry's advice ("a differing chunk hash
+   is the expected outcome and carries no information") — that was right for a run that added
+   a local binding and a helper. For a **source-identical-emit** theme like `!` removal, the
+   hash is the whole proof, the same way it was the finding in the 2026-10-09 `eslint-disable`
+   run. **Recipe for next time**: the hash is only meaningful if you keep the two builds'
+   inputs otherwise identical — stash *only* the source paths you edited, do not touch
+   `node_modules`, and run the two builds back to back.
+
+### Methodology: the grep, and why `!` is unlike `any`
+
+The 2026-10-21 entry's rule ("enumerate `any` from the disable list, never from a regex")
+does **not** transfer: `@typescript-eslint/no-non-null-assertion` is **off** in this repo
+(baseline `pnpm lint` reports it only once, as an `Unused eslint-disable directive` in
+`e2e/specs/orgs/org-access-lifecycle.spec.ts:154`), so there is no disable list to read and a
+regex is the only enumeration available. The one that works is the 2026-08-24 entry's,
+widened slightly for dotted/negative indices:
+
+```
+grep -rEn "\w+\[[a-zA-Z0-9_+ .-]+\]!" src auth-worker/src sync-worker/src agent-worker/src worker \
+  --include=*.ts --include=*.tsx | grep -v "\.test\.\|\.spec\.\|__tests__"
+```
+
+Two guard-rails that made the bulk edit safe, and that the 2026-08-24 entry's warning about
+"bulk-edit transcription risk in dense assertion clusters" is really asking for:
+
+- **Substitute only `]!`, never the bare `!`.** That form cannot touch a property narrowing,
+  so the genuine assertions in the same files survived untouched and un-reviewed:
+  `cell.originalHtml!` (`force-align.ts:63`), `cell.translated!`
+  (`align-styles.ts:180`, `align-reimported-targets.ts:443`), `completion.valueHtml!`,
+  `paragraphStyleId!` (`align-styles.ts:474`, `merged-plain-align.ts:119`), `signal!`
+  (`idml-worker-client.ts:191`). Those narrow `T | undefined` through control flow TS cannot
+  re-derive locally — the same call the 2026-08-24 run made for `milestones.ts:401`'s
+  `fileId!`.
+- **Check for `]!=` first.** A naive `s/\]!/]/g` would eat the `!` of a `]!==` or `]!=`
+  comparison. Verified absent in all four files *before* running the substitution; the
+  verification is one grep and it is not optional.
+
+### What is left on this axis
+
+The grep above still returns ~24 files outside `src/lib/idml`, biggest first:
+`src/lib/timeline/video-sound.ts` (7), `src/lib/pericope/sections.ts` (5),
+`sync-worker/src/external/activity-route.ts` (4), `src/lib/timeline/split-recording-line.ts`
+(4), `src/lib/audio/transcribe-chunked.ts` (4),
+`auth-worker/src/lib/billing/pricing-model.ts` (4),
+`src/partner-integrations/biblica/study-notes.ts` (3), `src/lib/video/film-frame-rate.ts` (3),
+`src/components/overflow-menu-sections.ts` (3), `src/components/org/AssignWork.tsx` (3),
+`auth-worker/src/lib/billing/workspace-lifecycle.ts` (3), then a long tail of 1-2 each.
+A future run can take a coherent subsystem slice the way this one took `idml/` —
+`src/lib/timeline/*` (11 across two files) is the obvious next one, and
+`src/lib/video/hls-playlist.ts` + `film-frame-rate.ts` (5) a smaller alternative.
+**Two cautions this run did not have to face:**
+- The **worker packages are a separate test universe and separate tsconfigs** — a slice in
+  `sync-worker/src` or `auth-worker/src` needs that package's own `npm test` baselined and
+  re-run, and the bundle-hash proof above does not apply to them (no `vite build`).
+- `src/partner-integrations/biblica/` is partner-owned. Editing it is allowed (it is not a
+  frozen path) but the `scripts/make-public-copy.ts` filter and AQU-1286's seam rules apply,
+  so it is not a free slice.
+
+### Candidates this run found and could not fit
+
+#### `src/lib/prefs/person-prefs.ts:92` — the repo's last `any`, and it is load-bearing
+
+- **Found**: 2026-11-30 run, re-running the 2026-10-21 entry's disable-list enumeration.
+- **State**: that entry left non-test source `any`-free; **one has landed since**, with its
+  own directive: `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a
+  registry of mixed value types` above `const registry = new Map<string, PersonPref<any>>()`.
+- **Why deferred**: it is the honest shape for a heterogeneous registry keyed by string, and
+  the alternatives (an existential wrapper, or `PersonPref<unknown>` plus a cast at every
+  `get`) trade one erasure for several. Not a mechanical fix, and arguably not a fix at all.
+- **Proof needed**: whoever tries it should first decide whether the registry's *consumers*
+  can be typed, because that is where the `any` actually leaks. If the answer is no, close
+  this entry rather than carry it — and note that the invariant "non-test source is
+  `any`-free" is **not** guarded (the 2026-10-21 entry's closing note), which is why this
+  reappeared at all. Making `no-explicit-any` an error is an `eslint.config.js` change and
+  still worth a ticket.
+
+### Baseline and final gate — 2026-11-30 (`origin/dev` `d87738ab`)
+
+Run one gate at a time, per the 2026-11-25 note. Held again; nothing was OOM-killed.
+
+| Gate | Baseline | Final |
+| --- | --- | --- |
+| `pnpm lint` | exit 0 — 1100 problems (0 errors, 1100 warnings) | exit 0 — **1100 problems (0 errors)**, same per-rule histogram |
+| `pnpm build` | exit 0 | exit 0 |
+| `pnpm test` | exit 1 — `Test Files 1 failed \| 2678 passed \| 2 skipped (2681)`, `Tests 1 failed \| 32060 passed \| 1 expected fail \| 23 skipped (32085)`, 1132s | exit 1 — identical counts, same single test |
+| `pnpm test:e2e:smoke` | the documented pre-existing set below | exit 1 — guard 7 files / 70 tests passed; **s1 42 passed / 3 failed (11.4m), s2 30 passed (8.0m), s3 34 passed (6.3m)**; the 3 are that set |
+
+The one red is **pre-existing and NOT a full-suite flake** — it reproduces in isolation
+(`npx vitest run scripts/release-cut.test.ts` → 1 failed / 23 passed, 2.96s), which makes it
+a new shape for this ledger: every earlier pre-existing red here was an
+[#410](https://github.com/genesis-ai-dev/aquilla/issues/410)-family ordering flake.
+
+- `scripts/release-cut.test.ts > buildReleaseBranch against a scratch repo > fails loud when
+  the pick cannot commit, and leaves nothing in progress` — `expect(() =>
+  buildReleaseBranch(…)).toThrow()` receives `undefined`, i.e. the call **succeeded** where
+  the test expects a failure. The test arranges the failure by setting
+  `commit.gpgsign=true` plus `gpg.program=<a path that does not exist>` in a scratch repo
+  and expecting `git` to refuse the commit. On this container it does not refuse, so the
+  red is almost certainly **environmental** (git/gpg configuration of the sandbox image),
+  not a logic regression in `scripts/release-cut.ts`.
+- Frozen for this run either way (`scripts/` is not in this diff, and the file is a test).
+  **No Linear issue was filed**: this session still has no Linear MCP tooling (`save_issue`/
+  `get_issue` absent, re-checked), the same blocker the 2026-11-27 entry hit. A human should
+  decide whether this is worth a ticket at all — if it only fails in this sandbox image and
+  is green in CI, the right fix is a skip-unless-gpg-available guard in the spec, which this
+  routine may not write.
+
+### Sandbox notes — 2026-11-30
+
+The 2026-11-16/18/20/23/25 notes hold. Three refinements:
+
+- **`pnpm i` plain worked this run** — 10.1s, exit 0, `node_modules/.bin` fully linked. The
+  standing `--ignore-scripts` recipe (needed because `onnxruntime-node`'s postinstall used to
+  die with `read ECONNRESET`) was **not** required; the only output was the usual
+  `Ignored build scripts: @parcel/watcher, edgedriver, geckodriver, msgpackr-extract` warning.
+  Try plain `pnpm i` first now and keep `--ignore-scripts` as the fallback.
+- **Playwright revision gap unchanged from 2026-11-23/25**: `playwright-core` wants chromium
+  **1254** / chromium-headless-shell **1254** / ffmpeg **1013**; the image carries
+  1243/1243/1011. Same three symlinks under `/opt/pw-browsers/`. Still read the wanted
+  revisions out of `node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json`
+  rather than trusting any entry's numbers, this one included.
+- **Postgres is not running at session start** and `bash scripts/e2e-pg-native.sh` is still
+  the whole recipe (2026-11-06 step 2). `psql` is on `PATH`; nothing else was.
+
+### Smoke 2026-11-30: the standing red set held at 3, and the suite is 7 tests SMALLER
+
+The three s1 failures are precisely the set every entry since 2026-11-06 has recorded:
+all three parameterized variants of "alice imports YouTube \<fmt\> captions, persists across
+reload, and downloads original" in `e2e/specs/editor/import-and-edit.smoke.spec.ts`, each a
+15s `locator.click`/`locator.evaluate` timeout. **The line number moved `:339` → `:341`** —
+update the pointer when citing it; the file, the titles and the failure mode are unchanged.
+
+No A/B arm was run against clean `dev`, and deliberately so: the bundle-hash identity above
+is a **stronger** result than an A/B would be. An A/B shows two runs of a flaky suite
+agreeing; a byte-identical `dist/` shows the diff cannot reach the browser at all. If a
+future run on this theme sees a *new* smoke failure, that is a reason to doubt the hash
+comparison (did the stash cover every edited path?), not to doubt the theme.
+
+**The smoke suite shrank from 116 tests to 109** (prior runs: s1 42+3, s2 33, s3 38 = 116;
+this run: s1 42+3, s2 30, s3 34 = 109). Expected, not alarming: commit `36c330be` deleted
+`e2e/specs/orgs/teams.smoke.spec.ts` (10 tests) and re-pointed the Teams journeys onto the
+People & access folder tree, so some came back under other files. The s2/s3 split also
+reshards whenever the file set changes — **compare the s1 failure set across runs, never the
+per-shard pass counts**, which is the lesson the 2026-10-21 entry's "the suite is 102 tests
+now, not 101" note was already groping toward.
+### Dead client-API exports examined and deliberately kept — 2026-12-02
+
+The 2026-12-02 run deleted the four symbols that had a supersession story
+(`team-seed.ts`, `setTeamProjectLanes`, `getAdminTeams`, `createRemoteProject`).
+The same scan surfaced these two; each was read per-symbol and left, for reasons
+worth recording so a later run does not re-derive them.
+
+#### `src/lib/frontier/admin.ts` — `getAdminAgentSessions`/`getAdminAgentSession`
+
+- **Found**: 2026-12-02 run. (Both also appear, unexplained, in the earlier
+  "41 more zero-caller exports" note; this entry supersedes that mention.)
+- **Friction**: zero-caller client halves of a **live, fully-tested** server endpoint.
+  `auth-worker/src/__tests__/admin-agent-sessions.test.ts` exercises
+  `GET /api/v2/admin/agent-sessions` for auth, metadata-only listing, `limit`, and
+  cursor pagination. Deleting them also orphans `AdminAgentSession` (admin.ts:717)
+  and `AdminAgentSessionDetail` (admin.ts:736), which nothing else references.
+- **Why deferred**: this is the ledger's shape (c) — plausible forward-compat for an
+  admin-console tab not yet built, the `useSubscribedConcepts.ts` shape. A
+  zero-reference grep cannot distinguish that from debris, and the costs are
+  asymmetric: deleting the client half of a tested, live endpoint erases the only
+  in-repo signal that the endpoint is meant to be surfaced — the same mistake the
+  `updateMyDisplayName` entry above documents.
+- **Proof needed**: a human call on whether an admin agent-sessions view is still
+  planned. If not, the two functions, both interfaces, **and** the server route plus
+  its spec should go in one commit — not the client half alone.
+
+#### `src/lib/frontier/auth.ts` — `updateMyDisplayName` (still kept, re-confirmed)
+
+Re-confirmed zero-caller on 2026-12-02 and **again not deleted**, for the reason the
+entry above gives: it is the last evidence in the repo that AQU-2259 shipped. Nothing
+has changed — `src/pages/Signup.tsx` still collects no name. Do not delete it as part
+of a dead-code sweep; it goes when the product question is answered.
+
+### Doc drift left behind by the 2026-12-02 `createRemoteProject` deletion
+
+`createRemoteProject` was deleted this run (its only caller, onboarding's
+`ProjectStep.tsx`, went with the wizard in AQU-2300 — `src/components/onboarding/steps/`
+now holds only `PrivacyStep.tsx` and `WelcomeStep.tsx`, and `createCloudProject` is the
+live path for the same `POST /api/v2/projects`). Two docs still describe that flow as
+live and are now drift:
+
+- `docs/FEATURE-STORIES.csv:25` (OPT-05 "Onboarding Project Creation Step") — its
+  acceptance text and its `ProjectStep.tsx:11-168` pin both describe a deleted component,
+  and it is marked `Implemented`.
+- `docs/v3-audit/03-projects-orgs-membership.md:10` — "Onboarding/ProjectStep.tsx mirrors
+  this flow via createRemoteProject()".
+
+**Both were already stale before this run** (they cite a component deleted by AQU-2300,
+not by this commit), which is why fixing them was out of this run's theme. A doc-drift
+run should decide whether OPT-05 is a dropped story or one that needs re-pointing at
+`ProjectCreateDialog`/`createCloudProject` — that is a product question, not a grep.
+
+### Method note: "zero-caller export" is three different findings
+
+A repo-wide scan for exported names is the cheap version of this sweep and is worth
+re-running, but **mind the arithmetic**. Relaxed to "nothing outside its own file
+references it", the scan reports ~4,100 symbols in this repo, which is *not* a
+dead-code count. It conflates three shapes:
+
+1. genuinely dead code;
+2. over-exported in-file helpers — `db/shared/access-grants.ts loadProjectGrants` is
+   called at line 320 of its own file;
+3. union members a live exported union needs — `src/lib/sync/archive.ts
+   ArchiveForbidden` is a member of the exported `ArchiveResult`/`UnarchiveResult`.
+
+Only the **"exactly 1 occurrence repo-wide"** filter is a candidate list (123 symbols on
+2026-12-02), and even that needs the per-symbol read the two kept cases above show.
+Scan the full set of code dirs, too: a first pass that omitted `monitor-worker/`, `docs/`
+and root files would have mis-scored symbols referenced only from there.
+
+## Run record — 2026-12-02 (dead-code deletion in `src/lib/frontier`)
+
+Theme: dead client-API surface left by AQU-2778 (PR #2221) and AQU-2722. 4 files,
+111 deletions, 1 insertion (an orphaned `AUTH_BASE` import). No test, spec, page
+object or journey file touched; no frozen path in the diff.
+
+| Gate | Baseline | After change |
+| --- | --- | --- |
+| `pnpm lint` | exit 0 — **1111 problems (0 errors, 1111 warnings)** | exit 0 — **1111 problems (0 errors, 1111 warnings)**, identical |
+| `pnpm build` | exit 0 | exit 0 |
+| `pnpm test` | exit 1 — 1 failed / 32442 passed / 1 expected fail / 23 skipped (2703 files) | exit 1 — 2 failed / 32441 passed; the extra red is a full-suite-only flake, see below |
+| `pnpm test:e2e:smoke` | not run at baseline | **exit 0 — 3/3 shards, s1 45 + s2 30 + s3 34 = 109 passed** |
+
+Worker suites were **not** run: the diff touches only `src/`, no worker package.
+
+### The one pre-existing red, unchanged from 2026-11-30
+
+`scripts/release-cut.test.ts > buildReleaseBranch against a scratch repo > fails loud
+when the pick cannot commit, and leaves nothing in progress`. Still environmental
+(the spec arranges a failure via `commit.gpgsign=true` + a missing `gpg.program`, and
+git in this image does not refuse the commit). `scripts/` is not in this diff.
+
+### The extra red was a flake, proven two ways
+
+`src/components/timeline/MediaVideoPane.test.tsx > never shows an imported film's
+signed address when it will not load` — `Unable to find [data-testid=
+"video-pane-error-reason"]`, the #410-family async-render shape. Cleared by:
+(a) **140/140 pass in isolation** (`npx vitest run` on that file alone); (b) it cannot
+reach the diff — its only frontier import is `@/lib/frontier/types`, untouched, and the
+`frontier-audio://` strings in it are a URL scheme. Also ran the whole
+`src/lib/frontier/` directory: **27 files / 387 tests pass**.
+
+### Sandbox notes — 2026-12-02
+
+Earlier notes hold, with four corrections. The first is the big one.
+
+- **The "standing 3-red smoke set" was never a flake — it was missing dependencies.**
+  Every entry since 2026-11-06 recorded s1 as "42 passed / 3 failed", the three
+  parameterized "alice imports YouTube \<fmt\> captions" cases, treated as a permanent
+  environmental red. With the worker packages actually installed (below), **s1 reports
+  45 passed / 0 failed** — and 45 = 42 + 3. Those three tests pass. Do not carry the
+  3-red set forward; if smoke is red, diagnose it rather than matching it to that set.
+- **The four worker packages need their own `npm install`.** `pnpm i` at the root does
+  *not* populate `auth-worker/node_modules` etc., and the smoke stack boots real
+  workers, so the suite cannot start without them. Two failures in sequence, each
+  diagnosed only from `.e2e-logs-s*/`, never from the shard's own message:
+  `boot 3/8` died with `Cannot find package 'bcryptjs' imported from
+  auth-worker/src/utils/password.ts` (`mock-legacy-migration.log`), then `[sync] timed
+  out waiting for :9x88` (`sync.log`). Install `auth-worker`, `sync-worker`,
+  `agent-worker` and `monitor-worker` before the first smoke run.
+- **`npm install` in `sync-worker` and `agent-worker` rewrites their
+  `package-lock.json`.** Both are frozen paths for this routine. `git checkout --` the
+  two lockfiles after installing; `node_modules` is gitignored and survives.
+  (`auth-worker` and `monitor-worker` did not dirty theirs.) The routine's
+  frozen-path diff check is what catches this — an install is not automatically a
+  no-op on the tree.
+- **A failed smoke run leaks its wrangler/workerd processes.** After the two boot
+  failures above, 20+ orphans still held 9787/9888/9988, so the next run died with
+  `Address already in use (127.0.0.1:9888)` in `sync.log` — which looks exactly like
+  the dependency failure it had just fixed. `pkill -f wrangler; pkill -f workerd`
+  between smoke attempts, or a real fix gets misread as no progress.
+- Unchanged and still required: Postgres via `bash scripts/e2e-pg-native.sh` (it is not
+  running at session start, and e2e resets schemas through local `psql` because Docker
+  is unavailable); the three Playwright symlinks under `/opt/pw-browsers/`
+  (`playwright-core` wants chromium **1254** / headless-shell **1254** / ffmpeg
+  **1013**, image carries 1243/1243/1011 — read the wanted numbers from
+  `browsers.json`, not from this note). Plain `pnpm i` worked again (12.2s).
+- **Do not run `pnpm lint` and `pnpm build` concurrently.** The lint script caps the
+  heap at 12 GiB and `pnpm build` at 6 GiB; this box has 15 GiB, so the kernel
+  SIGKILLs one (`exit 137`, "Killed"). Run the gates sequentially. Also note a
+  `run_in_background` wrapper can report **exit 0 for an OOM-killed lint** when the
+  command is piped into `tee`/`echo` — read the recorded exit code, not the
+  notification's summary.

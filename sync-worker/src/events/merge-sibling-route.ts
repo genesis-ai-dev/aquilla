@@ -43,13 +43,19 @@ import {
 import { buildBulkEventInsertStmts, allocateSeqRange, buildSettleSeqRangeStmt, type SeqEventInsertRow } from './event-insert'
 import { deterministicMirrorEventId } from './link-sync'
 import { fullProgressRecomputeStmts } from './progress-projection'
+import {
+  loadProjectVirtualSourceFiles,
+  virtualSourcePinHash,
+  type ManifestR2Bucket,
+} from '../../../db/shared/virtual-source-store'
+import { buildVirtualFileProgressStmts } from './virtual-progress'
 import type { EventPayloads } from './types'
 import {
   ensureTargetLaneStmt,
   listProjectLanes,
   retryingLaneIdCollision,
 } from '../../../db/shared/lanes'
-import { grantNewLaneStmt } from '../../../db/shared/lane-grants'
+import { firstTargetLaneStmts } from '../../../db/shared/lane-grants'
 import { visibleTagsForMember } from '../../../db/shared/lane-visibility'
 import { laneDisplayName } from '../../../src/lib/lanes/lane-display'
 import {
@@ -149,6 +155,8 @@ export async function mergeSibling(
      * treated as if it did not exist: never folded, never named in a refusal.
      */
     readableDonorLaneIds?: ReadonlySet<string> | null
+    /** AQU-2459 Phase B: R2 bucket for virtual source files on the host project. */
+    r2?: ManifestR2Bucket
   },
 ): Promise<MergeSiblingResult> {
   const { hostProjectId, donorProjectId, lane } = args
@@ -202,11 +210,27 @@ export async function mergeSibling(
         .all<HostSourceRow>()
     ).results ?? []
 
-  const hostByCell = new Map<string, { fileId: string; eventId: string }>()
+  const hostByCell = new Map<string, { fileId: string; eventId: string; sourceContentHash?: string }>()
   for (const r of hostSourceRows) {
     // First source row per cell_id wins; the shared-cell_id invariant means
     // cell ids are unique per host anyway.
     if (!hostByCell.has(r.cell_id)) hostByCell.set(r.cell_id, { fileId: r.file_id, eventId: r.event_id })
+  }
+  const virtualHostFileIds = new Set<string>()
+  if (args.r2) {
+    const vFiles = await loadProjectVirtualSourceFiles(db, args.r2, hostProjectId)
+    for (const vf of vFiles) {
+      virtualHostFileIds.add(vf.head.fileId)
+      for (const s of vf.rows) {
+        if (!hostByCell.has(s.cell_id)) {
+          hostByCell.set(s.cell_id, {
+            fileId: vf.head.fileId,
+            eventId: s.event_id,
+            sourceContentHash: virtualSourcePinHash(s),
+          })
+        }
+      }
+    }
   }
 
   const skipped: MergeSkip[] = []
@@ -230,6 +254,7 @@ export async function mergeSibling(
       // AD-9 staleness pin: the merged translation was made against the host's
       // current source head (the parent we chain on).
       sourceEventId: host.eventId,
+      ...(host.sourceContentHash ? { sourceContentHash: host.sourceContentHash } : {}),
     }
     const base = {
       id: eventId,
@@ -293,13 +318,14 @@ export async function mergeSibling(
   // back, and the retry builds the lane statements again, so each attempt
   // carries a new id (AQU-2587: built once outside the retry, every attempt
   // reused the clashing id and the merge failed). Nothing is written twice.
-  // AQU-1781: the fold's lane is new to the host, so nobody holds a grant for
-  // it — under the read wall every host member below Maintainer would read an
-  // empty lane. The grant statement follows the lane statement in the same
-  // batch, keyed by the tag because the lane statement keeps an existing record.
+  // AQU-2355: the fold's lane is new to the host, and a lane created later
+  // reaches nobody below Maintainer — a Maintainer staffs it. Only a host with
+  // no target lane yet gives its members this first one; that statement
+  // follows the lane statement in the same batch, keyed by the tag because the
+  // lane statement keeps an existing record.
   const laneStmts = () => [
     ensureTargetLaneStmt(db, hostProjectId, lane),
-    grantNewLaneStmt(db, hostProjectId, { legacyTag: lane }, null),
+    ...firstTargetLaneStmts(db, hostProjectId, { legacyTag: lane }, null),
   ]
   const lead = await retryingLaneIdCollision(async () => {
     const head = laneStmts()
@@ -316,10 +342,19 @@ export async function mergeSibling(
   const touchedFiles = new Set<string>()
   for (const p of persisted) if (p.fileId) touchedFiles.add(p.fileId)
   for (const fileId of touchedFiles) {
-    await db.batch([
-      fileCountersRecomputeStmt(db, hostProjectId, fileId, now),
-      ...fullProgressRecomputeStmts(db, hostProjectId, fileId, now),
-    ])
+    if (virtualHostFileIds.has(fileId) && args.r2) {
+      const vStmts = await buildVirtualFileProgressStmts(db, args.r2, {
+        projectId: hostProjectId,
+        fileId,
+        updatedAt: now,
+      })
+      if (vStmts && vStmts.length > 0) await db.batch(vStmts)
+    } else {
+      await db.batch([
+        fileCountersRecomputeStmt(db, hostProjectId, fileId, now),
+        ...fullProgressRecomputeStmts(db, hostProjectId, fileId, now),
+      ])
+    }
   }
 
   return {
@@ -386,6 +421,8 @@ export interface MergeSiblingRouteEnv {
   SYNC_SECRET_KEY?: string
   /** AQU-730: "1" or "true" turns the lane read wall on. */
   LANE_READ_WALL?: string
+  /** AQU-2459 Phase B: R2 bucket holding revision manifests for virtual source files. */
+  SNAPSHOTS?: R2Bucket
 }
 
 export async function handleMergeSiblingRequest(
@@ -473,6 +510,7 @@ export async function handleMergeSiblingRequest(
       lane,
       donorLaneId: donorLaneId || undefined,
       readableDonorLaneIds,
+      r2: env.SNAPSHOTS,
     })
   } catch (err) {
     // AQU-1602: an unchoosable donor lane is the caller's to resolve, not a

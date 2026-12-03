@@ -1,4 +1,4 @@
-import { FRONTIER_BASE, AUTH_BASE } from "./auth";
+import { FRONTIER_BASE } from "./auth";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
 import { ROLE } from "@/lib/frontier/roles";
@@ -505,41 +505,4 @@ export async function revokeAllProjectAccess(
   }
   invalidateProjectRosters()
   return (await res.json()) as RevokeAllResult
-}
-
-export interface RemoteProjectCreateResult {
-  id: string
-  name: string
-  orgId: number | null
-  role: { level: number; name: string; source: string }
-}
-
-/**
- * POST /api/v2/projects — create a server-side project row in identity.
- * Mirrors the ProjectCreateDialog / main's @aquilla/api-client.createProject.
- * Throws on non-2xx so the caller can surface the error.
- */
-export async function createRemoteProject(
-  project: { id: string; name: string },
-  jwt: string,
-  orgId?: number,
-): Promise<RemoteProjectCreateResult> {
-  const res = await fetch(`${AUTH_BASE}/api/v2/projects`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${jwt}`,
-    },
-    body: JSON.stringify({
-      id: project.id,
-      name: project.name,
-      ...(orgId != null ? { orgId } : {}),
-    }),
-  });
-  await throwIfElevationRequired(res, "project");
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new UserError(res.status, text, "project");
-  }
-  return (await res.json()) as RemoteProjectCreateResult;
 }

@@ -139,7 +139,7 @@ describe("MediaPanelsMenu", () => {
   // AQU-2497 (review, Nov 9): after ⌥1 (or a reload that opened the left
   // panel) full screen has ended, but the film and the left panel are still
   // folded: the way back stays, in words that are true with two panels open.
-  it("once full screen has ended with some of what it folded still folded: Restore stays, and says so", () => {
+  it("once full screen has ended with some of what it hid still hidden: Restore stays, and says so", () => {
     const layout: DockLayout = {
       ...startDockLayout(),
       folded: { tl: false, ll: true, lr: false },
@@ -149,7 +149,7 @@ describe("MediaPanelsMenu", () => {
     draw(dock)
     // AQU-2497 (review, Nov 9): no Esc beside it: Esc restores only while one
     // region has the whole view.
-    expect(screen.getByTestId("panels-full-note")).toHaveTextContent(/^Some still foldedRestore$/)
+    expect(screen.getByTestId("panels-full-note")).toHaveTextContent(/^Some still hiddenRestore$/)
     expect(screen.getByTestId("panels-full-info")).toHaveTextContent(
       "Full screen hid the bottom left, the left panel (down to its icons). Restoring shows just those.",
     )

@@ -12,6 +12,7 @@ import { laneDisplayNameSql } from "../../../db/shared/lanes"
 import { laneReadWallEnabled, visibleLaneTags } from "../../../src/lib/lanes/read-wall"
 import type { Env } from "../types"
 import type { ScopePath, ScopeRef } from "./access-payload"
+import { inviteRef } from "./invite-ref"
 import type { LaneShape } from "./lane-shape"
 
 export interface DirectGrantee {
@@ -128,11 +129,6 @@ function asIso(value: string | Date | null): string | null {
   if (value == null) return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
-}
-
-async function inviteRef(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
-  return [...new Uint8Array(digest).slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("")
 }
 
 function parseLaneList(raw: string | null): string[] {

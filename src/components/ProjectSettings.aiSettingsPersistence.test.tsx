@@ -161,7 +161,7 @@ describe("ProjectSettings — AI Settings persistence (AQU-408)", () => {
   const draftingWrites = () =>
     patchSharedMock.mock.calls.map((c) => (c[0] as { draftingSettings?: Partial<CompletionSettings> }).draftingSettings)
 
-  it("persists Top K and context, each by itself, while retrieval stays on approved examples", async () => {
+  it("persists Top K, context and the example level, each by itself", async () => {
     renderSettings()
 
     const topK = screen.getByLabelText(/reference examples/i)
@@ -171,11 +171,15 @@ describe("ProjectSettings — AI Settings persistence (AQU-408)", () => {
     await pickSelectOption(/context window/i, /large — chapter/i)
     await waitFor(() => expect(draftingWrites()).toEqual([{ top_k: 17 }, { contextSize: "large" }]))
 
-    const approvedOnly = screen.getByRole("switch", { name: /validated examples only/i })
-    // Base UI Switch: checked + locked via data-* (not the native disabled prop).
-    expect(approvedOnly).toHaveAttribute("aria-checked", "true")
-    expect(approvedOnly).toHaveAttribute("data-disabled")
-    expect(approvedOnly).toHaveAttribute("data-checked")
+    // Which cells drafting may copy from: a project that never chose shows the
+    // strictest level (what it has always had), and choosing another is one
+    // write of that field alone.
+    expect(screen.getByRole("combobox", { name: /cells used as examples/i }))
+      .toHaveTextContent(/fully validated cells only/i)
+    await pickSelectOption(/cells used as examples/i, /^validated cells only/i)
+    await waitFor(() => expect(draftingWrites()).toEqual([
+      { top_k: 17 }, { contextSize: "large" }, { exampleValidation: "validated" },
+    ]))
 
     // AQU-2259: these are the team's settings, saved to the shared settings,
     // each merged into what is stored, so a field not touched is never reset.

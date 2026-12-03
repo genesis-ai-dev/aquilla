@@ -11,6 +11,7 @@ import {
   audioValidationTakes,
   canValidateTake,
   lineValidationTakes,
+  myTakeVote,
   takeVoteState,
 } from "./audio-validation-permissions"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
@@ -145,14 +146,14 @@ describe("taking back your own audio vote", () => {
     expect(take.canValidate).toBe(false)
     expect(take.canWithdraw).toBe(true)
     expect(takeVoteState(entry(["ana"], "ana"), strict, policy({ roleLevel: ROLE.REVIEWER }), "a"))
-      .toEqual({ canVote: true, voted: true })
+      .toEqual({ canVote: true, voted: true, auto: false })
   })
 
   it("refuses a Viewer or Commenter who still holds a vote from a higher role", () => {
     for (const roleLevel of [ROLE.VIEWER, ROLE.COMMENTER]) {
       const [take] = audioValidationTakes(entry(["ana"]), {}, policy({ roleLevel }), reason)
       expect(take.canWithdraw).toBe(false)
-      expect(takeVoteState(entry(["ana"]), {}, policy({ roleLevel }), "a")).toEqual({ canVote: false, voted: true })
+      expect(takeVoteState(entry(["ana"]), {}, policy({ roleLevel }), "a")).toEqual({ canVote: false, voted: true, auto: false })
     }
   })
 
@@ -162,8 +163,8 @@ describe("taking back your own audio vote", () => {
   })
 
   it("still offers a vote only to who may cast one, when there is none to take back", () => {
-    expect(takeVoteState(entry([]), strict, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: false, voted: false })
-    expect(takeVoteState(entry([]), {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false })
+    expect(takeVoteState(entry([]), strict, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: false, voted: false, auto: false })
+    expect(takeVoteState(entry([]), {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false, auto: false })
   })
 })
 
@@ -263,9 +264,9 @@ describe("takeVoteState", () => {
   )
 
   it("answers for the one piece asked about, never for its siblings", () => {
-    expect(takeVoteState(cut, {}, policy(), "p2")).toEqual({ canVote: true, voted: true })
-    expect(takeVoteState(cut, {}, policy(), "p1")).toEqual({ canVote: true, voted: false })
-    expect(takeVoteState(cut, {}, policy(), "p3")).toEqual({ canVote: true, voted: false })
+    expect(takeVoteState(cut, {}, policy(), "p2")).toEqual({ canVote: true, voted: true, auto: false })
+    expect(takeVoteState(cut, {}, policy(), "p1")).toEqual({ canVote: true, voted: false, auto: false })
+    expect(takeVoteState(cut, {}, policy(), "p3")).toEqual({ canVote: true, voted: false, auto: false })
   })
 
   it("refuses the person who recorded the take on every piece when self-validation is off", () => {
@@ -293,34 +294,34 @@ describe("takeVoteState", () => {
   it("says why a take refuses the vote, when asked for the reason", () => {
     const why = (r: string) => `why:${r}`
     expect(takeVoteState(cut, { allowSelfValidationAudio: false }, policy({ username: "bo" }), "p1", { reasonText: why }))
-      .toEqual({ canVote: false, voted: false, refusal: "why:self" })
+      .toEqual({ canVote: false, voted: false, auto: false, refusal: "why:self" })
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 0, validators: [] } }, { recording: "a" })
     expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a", { reasonText: why }))
-      .toEqual({ canVote: false, voted: false, refusal: "why:role" })
+      .toEqual({ canVote: false, voted: false, auto: false, refusal: "why:role" })
     expect(takeVoteState(whole, {}, policy(), "a", { reasonText: why, outOfScope: "Outside your assigned files" }))
-      .toEqual({ canVote: false, voted: false, refusal: "Outside your assigned files" })
+      .toEqual({ canVote: false, voted: false, auto: false, refusal: "Outside your assigned files" })
     // A take the line does not measure takes no vote and gives no reason.
     expect(takeVoteState(whole, {}, policy(), "nope", { reasonText: why, outOfScope: "Outside your assigned files" }))
-      .toEqual({ canVote: false, voted: false })
+      .toEqual({ canVote: false, voted: false, auto: false })
   })
 
   it("answers for a take never cut exactly as before", () => {
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 1, validators: ["ana"] } }, { recording: "a" })
-    expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true })
-    expect(takeVoteState(whole, {}, policy({ username: "cy" }), "a")).toEqual({ canVote: true, voted: false })
+    expect(takeVoteState(whole, {}, policy(), "a")).toEqual({ canVote: true, voted: true, auto: false })
+    expect(takeVoteState(whole, {}, policy({ username: "cy" }), "a")).toEqual({ canVote: true, voted: false, auto: false })
     // Below the project's minimum: no vote to cast, but your own may still be
     // taken back (AQU-2588; the server's unvalidate ignores the minimum).
-    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy({ username: "cy" }), "a")).toEqual({ canVote: false, voted: false })
-    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: true, voted: true })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy({ username: "cy" }), "a")).toEqual({ canVote: false, voted: false, auto: false })
+    expect(takeVoteState(whole, { validationRoleFloorAudio: "project_lead" }, policy(), "a")).toEqual({ canVote: true, voted: true, auto: false })
   })
 
   // AQU-2588: the timeline take menu's Approve, for a Viewer on a project
   // with no minimum. It used to read canVote: true.
   it("takes no vote from a Viewer or Commenter on a project with no minimum", () => {
     const whole = entry({ a: { audioId: "a", slot: "recording", validatorCount: 0, validators: [] } }, { recording: "a" })
-    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.VIEWER }), "a")).toEqual({ canVote: false, voted: false })
-    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.COMMENTER }), "a")).toEqual({ canVote: false, voted: false })
-    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false })
+    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.VIEWER }), "a")).toEqual({ canVote: false, voted: false, auto: false })
+    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.COMMENTER }), "a")).toEqual({ canVote: false, voted: false, auto: false })
+    expect(takeVoteState(whole, {}, policy({ roleLevel: ROLE.REVIEWER }), "a")).toEqual({ canVote: true, voted: false, auto: false })
   })
 })
 
@@ -476,6 +477,32 @@ describe("lineValidationTakes — takes on more than one track", () => {
   })
 })
 
+// AQU-2733 review: the recorder's automatic vote on a fresh take shows as
+// their approval, but a press must turn it into theirs, not take it away.
+describe("your automatic vote is not yet your own approval", () => {
+  const fresh = audioEntryFromCell({
+    attachments: { t: { slot: "recording", validatorCount: 1, validators: ["ana"], autoValidators: ["ana"], recordedBy: "ana" } },
+    selectedBySlot: { recording: "t" },
+    selectedAudioId: "t",
+  })
+
+  it("tells none, automatic and your own apart", () => {
+    expect(myTakeVote({ validators: [] }, "ana")).toBe("none")
+    expect(myTakeVote({ validators: ["ana"], autoValidators: ["ana"] }, "ana")).toBe("auto")
+    expect(myTakeVote({ validators: ["ana"] }, "ana")).toBe("mine")
+    expect(myTakeVote({ validators: ["ana", "bo"], autoValidators: ["bo"] }, "ana")).toBe("mine")
+  })
+
+  it("carries the automatic mark from the editor's cell to the control's take", () => {
+    expect(audioValidationTakes(fresh, {}, policy(), reason)[0].autoValidators).toEqual(["ana"])
+  })
+
+  it("the timeline menu still offers Approve on a take carrying only your automatic vote", () => {
+    expect(takeVoteState(fresh, {}, policy(), "t")).toEqual({ canVote: true, voted: false, auto: true })
+    expect(takeVoteState(fresh, {}, policy({ username: "bo" }), "t")).toEqual({ canVote: true, voted: false, auto: false })
+  })
+})
+
 // AQU-2585 (browser pass, Nov 27): a project rule that stops a person
 // validating audio said only "Audio validation unavailable". The reason names
 // the rule: the project's role floor, read from the same setting the check
@@ -517,7 +544,7 @@ describe("audioBlockedReason — names the project's rule", () => {
     } as CellAudioEntry
     for (const roleLevel of [ROLE.VIEWER, ROLE.COMMENTER]) {
       expect(takeVoteState(whole, {}, policy({ roleLevel }), "a", { reasonText: audioBlockedReason(t, {}) }))
-        .toEqual({ canVote: false, voted: false, refusal: "Only Reviewers and above can validate recordings in this project." })
+        .toEqual({ canVote: false, voted: false, auto: false, refusal: "Only Reviewers and above can validate recordings in this project." })
     }
   })
 

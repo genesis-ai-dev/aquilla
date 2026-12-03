@@ -5,6 +5,7 @@ import {
   classifyTargetStaleness,
   contentHashOf,
   diceSimilarity,
+  effectiveSourceContentHash,
   formatFilterStamp,
   optionsHash,
   parseFilterStamp,
@@ -69,6 +70,23 @@ describe("contentHashOf", () => {
   it("ignores the differences ICE matching already ignores", () => {
     expect(contentHashOf("It’s  a te­st ")).toBe(contentHashOf("It's a test"))
     expect(contentHashOf("It's a test")).not.toBe(contentHashOf("It's a text"))
+  })
+})
+
+describe("effectiveSourceContentHash", () => {
+  it("hashes a media line's wording when it has any, otherwise the value", () => {
+    const fileName = "clip.mp4"
+    const cases: Array<{ transcription: string | null | undefined; valueHash?: string; expected: string }> = [
+      { transcription: "Hello there.", expected: contentHashOf("Hello there.") },
+      // The stored hash of the file name never wins over real wording.
+      { transcription: "Hello there.", valueHash: contentHashOf(fileName), expected: contentHashOf("Hello there.") },
+      { transcription: "   ", expected: contentHashOf(fileName) },
+      { transcription: null, expected: contentHashOf(fileName) },
+      { transcription: undefined, valueHash: "stored-hash", expected: "stored-hash" },
+    ]
+    for (const c of cases) {
+      expect(effectiveSourceContentHash(fileName, c.transcription, c.valueHash)).toBe(c.expected)
+    }
   })
 })
 

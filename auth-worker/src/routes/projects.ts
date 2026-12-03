@@ -87,6 +87,7 @@ import { loadTeamsInOrg, TEAM_ATTACH_DEFAULT_ROLE, TEAM_CREATE_MIN_ROLE } from "
 import { loadLaneMateIds, selectMentionCandidates } from "../services/mention-candidates"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
 import { projectElevationDenial } from "../services/elevation-gate"
+import { resolveInviteToken } from "../services/invite-ref"
 import { lookupUserByUsernameOrEmail } from "../services/user-lookup"
 import { looksLikeEmail, maskEmail } from "../../../db/shared/mask-email"
 import { auditMembershipChange, isAdminActor, priorMembershipRole } from "../services/admin-audit"
@@ -2693,7 +2694,6 @@ projects.post(
 projects.delete("/:projectId/invites/:token", authMiddleware, async (c) => {
   const user = c.get("user")
   const projectId = c.req.param("projectId") as string
-  const token = c.req.param("token") as string
 
   const callerRole = await resolveProjectRole(c.env, user, projectId)
   if (!callerRole || callerRole.level < INVITE_MIN_ROLE) {
@@ -2701,6 +2701,18 @@ projects.delete("/:projectId/invites/:token", authMiddleware, async (c) => {
   }
   const unelevated = await projectElevationDenial(c, callerRole)
   if (unelevated) return unelevated
+
+  // The People list names an invite by its ref, not its token (services/invite-ref.ts).
+  const pending = await c.env.AQUILLA_PG.prepare(
+    "SELECT token FROM project_invites WHERE project_id = ? AND used_by IS NULL",
+  )
+    .bind(projectId)
+    .all<{ token: string }>()
+  const token = await resolveInviteToken(
+    (pending.results ?? []).map((r) => r.token),
+    c.req.param("token") as string,
+  )
+  if (!token) return c.json({ removed: false })
 
   const invite = await isAdminActor(c.env, user)
     ? await c.env.AQUILLA_PG.prepare(

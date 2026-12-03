@@ -31,11 +31,13 @@ import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { NoteOnClick } from "@/components/ui/info-note"
 import { TakeTextVerdict } from "./audio/TakeTextVerdict"
-import { transcriptVerdict } from "@/lib/audio/transcript-verdict"
+import { takeApproved, transcriptVerdict } from "@/lib/audio/transcript-verdict"
 import type { RecordingTextDrift } from "@/lib/audio/text-drift"
 import { TakeWaveform } from "./audio/TakeWaveform"
 import { TakeTimeReadout } from "./audio/TakeTimeReadout"
 import { CellTranscriptPreview } from "./CellTranscriptPreview"
+import { mayRetranscribeTake, takeTranscriptHumanCorrected } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { CellTranscribeBadge } from "./CellTranscribeBadge"
 import { DenoiseButton } from "./audio/DenoiseButton"
 import { useCellAudio, type UseCellAudioResult } from "@/hooks/useCellAudio"
@@ -307,6 +309,12 @@ function CellTakeBlockView({
 
   const handleTranscribe = useCallback(async () => {
     if (!selectedAudioId) return
+    // AQU-2733: a person's edit wins — replacing a transcript someone
+    // corrected by hand asks first; an untouched one re-runs straight away.
+    if (
+      !mayRetranscribeTake(attachment, timings as never, loadTranscriptCorrections(project.id), () =>
+        window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited")))
+    ) return
     // AQU-1619: the sequence (language by provenance, run, flush, poke the
     // owner's attachment read) lives in `transcribe-take.ts`, because the
     // source/target row's Retry runs exactly the same one. THIS take, on its
@@ -325,7 +333,7 @@ function CellTakeBlockView({
       ...(split ? { pieces: split } : {}),
       ...(onCommitted ? { onCommitted } : {}),
     })
-  }, [owner, selectedAudioId, attachment?.slot, session, project, targetLang, onCommitted, split])
+  }, [owner, selectedAudioId, attachment, timings, session, project, targetLang, onCommitted, split, t])
 
   // AQU-981: "Join into one recording" — a split take (cut, or uploaded in
   // parts) becomes one new take of its pieces, in order; the pieces stay.
@@ -484,7 +492,11 @@ function CellTakeBlockView({
   // The words heard against the words written. A source section speaks the
   // SOURCE language, so comparing it with the target text says nothing; its
   // transcript card shows as it always has.
-  const verdict = transcriptVerdict({ timings: timings as never, cellText })
+  const verdict = transcriptVerdict({
+    timings: timings as never,
+    cellText,
+    approved: takeApproved(split ?? [attachment]),
+  })
   const showVerdict = !isSection && !readOnlyTranscript
   const showTranscript = Boolean(timings && timings.length > 0) && (isSection || verdict.kind !== "match")
   const label = isSection
@@ -825,6 +837,9 @@ function CellTakeBlockView({
           cellId={owner.id}
           alignedToCellText={cellText != null && tokenizeWords(cellText).length === timings.length}
           editable={editable}
+          approved={verdict.kind === "approved"}
+          // AQU-2733 (Sam, Nov 27): the same test Transcribe again asks by.
+          corrected={takeTranscriptHumanCorrected(attachment, timings as never, loadTranscriptCorrections(project.id))}
           {...(readOnlyTranscript
             ? {}
             : { onRetranscribe: handleTranscribe, onCorrectTranscript: handleCorrectTranscript })}

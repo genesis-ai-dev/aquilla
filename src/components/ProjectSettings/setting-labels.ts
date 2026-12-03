@@ -60,6 +60,7 @@ export const DRAFTING_FIELD_LABELS = {
   temperature: "projectSettings.advancedLlm.temperatureName",
   top_k: "projectSettings.ai.topKLabel",
   contextSize: "projectSettings.ai.contextWindowLabel",
+  exampleValidation: "projectSettings.ai.exampleValidationLabel",
   main_chat_language: "projectSettings.ai.assistantLanguageName",
   fewShotExampleFormat: "projectSettings.ai.referenceExampleFormatLabel",
   completionBatchSize: "projectSettings.ai.completionBatchSizeLabel",

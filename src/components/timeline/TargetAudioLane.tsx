@@ -369,8 +369,9 @@ export interface TakeMenuActions {
    * Whether you may vote on this take, and whether you already have. AQU-2585:
    * `refusal` is why a take the line measures refuses your vote (the project's
    * rules, your assignment); the item is then greyed with it, not hidden.
+   * AQU-2733: `auto` is only your automatic vote so far.
    */
-  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; refusal?: string }
+  voteState?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean; refusal?: string }
   /**
    * AQU-2585: why Split here, Re-record, Rename, Delete take or the approval
    * cannot run for this person. Each refused item stays, greyed out, with its
@@ -2005,7 +2006,8 @@ function TargetAudioChip({
   const splitLabel = t(menuFromMore ? "editor.timeline.takeMenuSplitAtPlayhead" : "editor.timeline.takeMenuSplit")
   const voteLabel = vote
     // A piece is approved on its own (decision 7).
-    ? t(vote.voted ? "editor.timeline.takeMenuUnapprove" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")
+    // AQU-2733: only your automatic vote so far — the item makes it yours.
+    ? t(vote.voted ? "editor.timeline.takeMenuUnapprove" : vote.auto ? "editor.timeline.takeMenuApproveAuto" : isPiece ? "editor.timeline.takeMenuApprovePiece" : "editor.timeline.takeMenuApprove")
     : ""
   const renameLabel = t("editor.timeline.takeMenuRename")
   const deleteLabel = t(isPiece ? "editor.timeline.takeMenuDeletePiece" : "editor.timeline.takeMenuDeleteTake")

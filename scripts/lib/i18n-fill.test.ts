@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest"
 import { DEFAULT_LOCALE, LOCALES } from "../../src/lib/i18n/locales"
 import { CATALOGS } from "../../src/lib/i18n/messages/all"
+import { en, type MessageKey } from "../../src/lib/i18n/messages/en"
 import {
   BATCH_SIZE,
   LOCALE_BRIEFS,
@@ -11,6 +12,7 @@ import {
   keptKeys,
   keptLimit,
   leafIssue,
+  parseFillArgs,
   parseReply,
   priorArt,
   type ChatMessage,
@@ -226,6 +228,98 @@ describe("fillPacket", () => {
 
   it("refuses a locale it has no brief for", async () => {
     await expect(fillPacket(packet("en", { [SAVE]: "Save" }), {}, scripted().complete)).rejects.toThrow(/brief/)
+  })
+
+  describe("with several batches at once", () => {
+    // Three full batches of real strings, so every answer below is importable.
+    const leaves = (Object.keys(en) as MessageKey[]).filter((key) => typeof en[key] === "string").slice(0, BATCH_SIZE * 3)
+    const messages = Object.fromEntries(leaves.map((leaf) => [leaf, en[leaf] as string]))
+    const batchOf = (sent: ChatMessage[]) =>
+      (JSON.parse(sent[1].content) as { strings: Array<{ id: string; english: string }> }).strings
+
+    /** Answers every string, the first batch last, and counts the requests in flight. */
+    function slowestFirst() {
+      const flight = { now: 0, most: 0 }
+      const complete = async (sent: ChatMessage[]) => {
+        const strings = batchOf(sent)
+        flight.most = Math.max(flight.most, ++flight.now)
+        const batch = leaves.indexOf(strings[0].id as MessageKey) / BATCH_SIZE
+        await new Promise((done) => setTimeout(done, (3 - batch) * 10))
+        flight.now--
+        return JSON.stringify(Object.fromEntries(strings.map(({ id, english }) => [id, `Fr ${english.trim()}`])))
+      }
+      return { complete, flight }
+    }
+
+    it("sends them together and still reports every string in packet order", async () => {
+      const model = slowestFirst()
+      const progress: string[] = []
+
+      const result = await fillPacket(packet("fr", messages), CATALOGS.fr, model.complete, {
+        batchesAtOnce: 3,
+        onBatch: (done, total) => progress.push(`${done}/${total}`),
+      })
+
+      expect(model.flight.most).toBe(3)
+      expect(Object.keys(result.translated)).toEqual(leaves)
+      expect(result.failed).toEqual([])
+      expect(progress).toEqual(["1/3", "2/3", "3/3"])
+    })
+
+    it("sends one at a time unless asked for more", async () => {
+      const model = slowestFirst()
+
+      const result = await fillPacket(packet("fr", messages), CATALOGS.fr, model.complete)
+
+      expect(model.flight.most).toBe(1)
+      expect(Object.keys(result.translated)).toEqual(leaves)
+    })
+
+    it("loses only the batch whose request fails", async () => {
+      const model = slowestFirst()
+      const second = leaves.slice(BATCH_SIZE, BATCH_SIZE * 2)
+      const complete = async (sent: ChatMessage[]) => {
+        if (batchOf(sent)[0].id === second[0]) throw new Error("HTTP 529")
+        return model.complete(sent)
+      }
+
+      const result = await fillPacket(packet("fr", messages), CATALOGS.fr, complete, { batchesAtOnce: 3 })
+
+      expect(result.failed.map((entry) => entry.leaf)).toEqual(second)
+      expect(result.failed[0].issue).toMatch(/HTTP 529/)
+      expect(Object.keys(result.translated)).toEqual([...leaves.slice(0, BATCH_SIZE), ...leaves.slice(BATCH_SIZE * 2)])
+    })
+  })
+})
+
+describe("parseFillArgs", () => {
+  it("is the fill after a merge when given nothing", () => {
+    expect(parseFillArgs([])).toEqual({ locales: [], backlog: false, dryRun: false })
+  })
+
+  it("reads the backlog sweep, the locales it is for, and where the packets go", () => {
+    expect(parseFillArgs(["out", "--backlog", "--locale", "zh-Hant", "--locale", "zh-Hans", "--dry-run"])).toEqual({
+      dir: "out",
+      locales: ["zh-Hant", "zh-Hans"],
+      backlog: true,
+      dryRun: true,
+    })
+  })
+
+  it("names a locale once however often it is asked for", () => {
+    expect(parseFillArgs(["--locale", "fr", "--locale", "fr"]).locales).toEqual(["fr"])
+  })
+
+  it("stops on a locale the fill does not translate, and says which it does", () => {
+    expect(() => parseFillArgs(["--locale", "zh"])).toThrow(/"zh" is not a locale.*zh-Hans, zh-Hant/)
+    expect(() => parseFillArgs(["--locale", DEFAULT_LOCALE])).toThrow(/not a locale/)
+    expect(() => parseFillArgs(["--locale"])).toThrow(/needs a locale code/)
+    expect(() => parseFillArgs(["--locale", "--backlog"])).toThrow(/needs a locale code/)
+  })
+
+  it("stops on an option it does not know, so a typo cannot run as a different fill", () => {
+    expect(() => parseFillArgs(["--backlogs"])).toThrow(/unknown option --backlogs/)
+    expect(() => parseFillArgs(["out", "elsewhere"])).toThrow(/unexpected argument "elsewhere"/)
   })
 })
 

@@ -21,6 +21,7 @@ import {
 import { DEFAULT_APPROVED_EXAMPLE_COUNT } from "@/lib/completion/prompt-build"
 import { DEFAULT_COMPLETION_BATCH_SIZE } from "../../../db/shared/completion-batch"
 import {
+  DEFAULT_EXAMPLE_VALIDATION,
   DRAFTING_SETTINGS_FIELDS,
   readDraftingSettings,
   type DraftingSettings,
@@ -38,6 +39,7 @@ const DRAFTING_DEFAULTS: Required<DraftingSettings> = {
   top_k: DEFAULT_APPROVED_EXAMPLE_COUNT,
   contextSize: "medium",
   useOnlyValidatedExamples: true,
+  exampleValidation: DEFAULT_EXAMPLE_VALIDATION,
   main_chat_language: "",
   fewShotExampleFormat: "source-and-target",
   completionBatchSize: DEFAULT_COMPLETION_BATCH_SIZE,
@@ -64,6 +66,7 @@ export function draftingSettingsFrom(settings: Partial<CompletionSettings> | und
     top_k: full.top_k,
     contextSize: full.contextSize,
     useOnlyValidatedExamples: true,
+    exampleValidation: full.exampleValidation,
     main_chat_language: full.main_chat_language,
     fewShotExampleFormat: full.fewShotExampleFormat,
     completionBatchSize: full.completionBatchSize ?? DRAFTING_DEFAULTS.completionBatchSize,
@@ -75,9 +78,9 @@ export function draftingSettingsFrom(settings: Partial<CompletionSettings> | und
 
 /**
  * Do these values say anything the defaults don't? The endpoint only counts
- * for a custom provider (the platform provider ignores it), and "validated
- * examples only" is always on, so neither alone makes a browser's copy worth
- * uploading.
+ * for a custom provider (the platform provider ignores it), and the legacy
+ * "validated examples only" flag is always on, so neither alone makes a
+ * browser's copy worth uploading.
  */
 export function draftingDiffersFromDefaults(settings: DraftingSettings): boolean {
   for (const field of DRAFTING_SETTINGS_FIELDS) {

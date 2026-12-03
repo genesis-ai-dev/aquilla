@@ -21,6 +21,7 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
+import { DEFAULT_EXAMPLE_VALIDATION, type DraftingExampleValidation } from "../../db/shared/drafting-settings"
 import { OptionalMark } from "@/components/ui/field"
 import { Slider } from "@/components/ui/slider"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -109,6 +110,8 @@ import { ChecksRow, InstructionsRow } from "./ProjectSettings/AiGuidanceRows"
 import {
   resolveTimingLocked,
   createProjectLane,
+  fetchNewLaneGrantCandidates,
+  type NewLaneGrantPicks,
   renameProjectLane,
   setProjectLaneArchived,
   setProjectLaneDelivers,
@@ -247,7 +250,7 @@ interface SavedSettings {
   temperature: number
   top_k: number
   contextSize: ContextSize
-  useOnlyValidatedExamples: boolean
+  exampleValidation: DraftingExampleValidation
   main_chat_language: string
   fewShotExampleFormat: "source-and-target" | "target-only"
   completionBatchSize: number
@@ -316,7 +319,7 @@ function readSavedSettings(project: ProjectRecord): SavedSettings {
     temperature: project.completionSettings?.temperature ?? 0.3,
     top_k: project.completionSettings?.top_k ?? DEFAULT_APPROVED_EXAMPLE_COUNT,
     contextSize: project.completionSettings?.contextSize ?? "medium",
-    useOnlyValidatedExamples: true,
+    exampleValidation: project.completionSettings?.exampleValidation ?? DEFAULT_EXAMPLE_VALIDATION,
     main_chat_language: project.completionSettings?.main_chat_language ?? "",
     fewShotExampleFormat: project.completionSettings?.fewShotExampleFormat ?? "source-and-target",
     completionBatchSize: project.completionSettings?.completionBatchSize ?? MAX_BATCH_COMPLETIONS,
@@ -604,6 +607,8 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       allowDuplicateName?: boolean
       /** Media redesign: the add form's Delivers choice. */
       delivers?: LaneDelivers
+      /** AQU-2355: the people and teams ticked to get the new lane too. */
+      grants?: NewLaneGrantPicks
     },
   ) => {
     const jwt = session?.jwt
@@ -617,6 +622,13 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     if (result.kind === "malformed_code") return "malformed_code" as const
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
+
+  // AQU-2355: who the add form offers the new lane to.
+  const loadGrantCandidates = useCallback(async () => {
+    const jwt = session?.jwt
+    if (!jwt || !id) return null
+    return fetchNewLaneGrantCandidates(jwt, id)
+  }, [session?.jwt, id])
 
   // Media redesign slice 1: the "Delivers" choice on one language row.
   const setLaneDelivers = useCallback(async (laneId: string, delivers: LaneDelivers): Promise<LaneDeliversOutcome> => {
@@ -761,7 +773,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const canChangeShared = canEditShared && showsShared
   const {
     name, provider, endpoint, apiKey, model, maxTokens, temperature,
-    top_k: topK, contextSize, fewShotExampleFormat,
+    top_k: topK, contextSize, exampleValidation, fewShotExampleFormat,
     main_chat_language: mainChatLanguage, completionBatchSize, validationBatchSize,
     liveBacktranslation, backtranslationModel,
     autoSyncEnabled, autoSyncInterval, validationCount, validationCountAudio,
@@ -1658,6 +1670,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             laneRecords={isCloudProject ? sharedLanes ?? undefined : undefined}
             onRenameLane={isCloudProject ? renameLane : undefined}
             onCreateLane={isCloudProject ? createLane : undefined}
+            onLoadGrantCandidates={isCloudProject ? loadGrantCandidates : undefined}
             onSetLaneArchived={isCloudProject ? setLaneArchived : undefined}
             onSetLaneDelivers={isCloudProject ? setLaneDelivers : undefined}
             onLoadLaneLastChange={isCloudProject ? loadLaneLastChange : undefined}
@@ -2114,15 +2127,38 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                 }
               />
               <SettingsRow
-                label={<label htmlFor="validated-only">{t("projectSettings.ai.approvedExamplesOnlyLabel")}</label>}
-                description={t("projectSettings.ai.approvedExamplesOnlyDescription")}
+                saveId="draftingSettings.exampleValidation"
+                label={<label htmlFor="example-validation">{t("projectSettings.ai.exampleValidationLabel")}</label>}
+                description={t("projectSettings.ai.exampleValidationDescription")}
+                info={{
+                  label: t("projectSettings.ai.exampleValidationInfoAria"),
+                  content: t("projectSettings.ai.exampleValidationInfo"),
+                  testId: "settings-example-validation-info",
+                }}
                 control={
-                  <Switch
-                    id="validated-only"
-                    checked
-                    disabled
-                    aria-label={t("projectSettings.ai.approvedExamplesOnlyLabel")}
-                  />
+                  <Select
+                    items={{
+                      all: t("projectSettings.ai.exampleValidationAll"),
+                      validated: t("projectSettings.ai.exampleValidationValidated"),
+                      "fully-validated": t("projectSettings.ai.exampleValidationFullyValidated"),
+                    }}
+                    value={exampleValidation}
+                    onValueChange={(value) => {
+                      if (value && value !== exampleValidation) setDrafting("exampleValidation", value)
+                    }}
+                    disabled={!canChangeShared}
+                  >
+                    <SelectTrigger id="example-validation" aria-label={t("projectSettings.ai.exampleValidationLabel")} className="w-56 bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="all">{t("projectSettings.ai.exampleValidationAll")}</SelectItem>
+                        <SelectItem value="validated">{t("projectSettings.ai.exampleValidationValidated")}</SelectItem>
+                        <SelectItem value="fully-validated">{t("projectSettings.ai.exampleValidationFullyValidated")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 }
               />
               <SettingsRow

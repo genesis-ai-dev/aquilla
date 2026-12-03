@@ -86,6 +86,12 @@ export interface AudioAttachmentOut {
    */
   validatorDecidedTs?: Record<string, number>
   /**
+   * AQU-2733: which of `validators` is the recorder's vote the app cast for
+   * them when the take was made — not a person's verdict, so the transcript
+   * check does not count it. Absent: none (or a worker that predates it).
+   */
+  autoValidators?: string[]
+  /**
    * 'dub' is somebody's translation of this line. 'source' is the shared
    * programme audio an import attached — it sits SELECTED in the recording
    * slot on every cell of a media file, so "selected" alone can never mean "a
@@ -111,6 +117,10 @@ export interface AudioAttachmentOut {
   asrModel?: string | null
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null
+  /** AQU-2733: whose words the transcript is: true when a person saved
+   *  them, false when a transcription or an AI cleanup wrote them, absent when
+   *  unknown (written before migration 0217). */
+  transcriptByPerson?: boolean
 }
 
 /** AQU-1767: the piece group a take belongs to — its root's id. */

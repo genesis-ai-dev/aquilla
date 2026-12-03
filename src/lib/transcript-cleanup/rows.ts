@@ -24,6 +24,9 @@ export interface TranscriptRow {
   aiCleaned: boolean
   /** The take has at least one validation vote. Cleanup never touches it. */
   validated: boolean
+  /** AQU-2733: the server's word on whose words the transcript is; absent
+   *  when unknown (written before migration 0217). */
+  byPerson?: boolean
 }
 
 const loose = (s: string): string =>
@@ -63,6 +66,7 @@ export function transcriptRowOf(cell: CellData): TranscriptRow | null {
     transcript,
     aiCleaned: Boolean(attachment.transcriptAi),
     validated: (attachment.validatorCount ?? 0) > 0,
+    ...(attachment.transcriptByPerson != null ? { byPerson: attachment.transcriptByPerson } : {}),
   }
 }
 
@@ -72,11 +76,75 @@ export function transcriptRowOf(cell: CellData): TranscriptRow | null {
  * it is not an AI cleanup still waiting for review.
  */
 export function isHumanCorrected(row: TranscriptRow, learned: readonly CorrectionRule[]): boolean {
-  if (row.aiCleaned || !row.heard || !row.transcript) return false
+  if (row.aiCleaned || !row.transcript) return false
+  // AQU-2733 review (Nov 27): the server knows whose words these are. The
+  // comparison below depends on this device's learned word fixes, which are
+  // learned FROM corrections: a one-word fix teaches a rule, and the take it
+  // was made on then compared equal and read as untouched. It stays only for
+  // transcripts written before the server kept the mark.
+  if (row.byPerson !== undefined) return row.byPerson
+  if (!row.heard) return false
   // `sameWriting`, not a case- and punctuation-blind comparison: a person who
   // capitalised a name or added the full stops has corrected the transcript,
   // and that correction is exactly the orthography the next cleanup must copy.
   return !sameWriting(row.transcript, applyCorrections(row.heard, learned))
+}
+
+/**
+ * AQU-2733: did a person edit this take's transcript? The same test as a row's
+ * (`isHumanCorrected`), for a surface holding one take rather than a row —
+ * "Transcribe again" asks before it replaces that person's work.
+ */
+export function takeTranscriptHumanCorrected(
+  attachment: { asrText?: string | null; transcriptAi?: unknown; transcriptByPerson?: boolean } | null | undefined,
+  timings: ReadonlyArray<{ word: string }> | null | undefined,
+  learned: readonly CorrectionRule[],
+): boolean {
+  if (!attachment) return false
+  const transcript = (timings ?? []).map((t) => t.word).join(" ").trim()
+  return isHumanCorrected(
+    {
+      heard: attachment.asrText?.trim() || null,
+      transcript,
+      aiCleaned: Boolean(attachment.transcriptAi),
+      ...(attachment.transcriptByPerson != null ? { byPerson: attachment.transcriptByPerson } : {}),
+    } as TranscriptRow,
+    learned,
+  )
+}
+
+/**
+ * AQU-2733: may this take be transcribed again? A transcript a person
+ * corrected by hand is theirs, so `confirmReplace` is asked first; an untouched
+ * one re-runs straight away. Transcribe again and the row's Retry both ask
+ * this, so neither replaces a person's words unasked.
+ */
+export function mayRetranscribeTake(
+  attachment: { asrText?: string | null; transcriptAi?: unknown; transcriptByPerson?: boolean } | null | undefined,
+  timings: ReadonlyArray<{ word: string }> | null | undefined,
+  learned: readonly CorrectionRule[],
+  confirmReplace: () => boolean,
+): boolean {
+  return !takeTranscriptHumanCorrected(attachment, timings, learned) || confirmReplace()
+}
+
+/**
+ * AQU-2733 review: the cells a forced "Transcribe" over a selection should
+ * run on. A transcript a person corrected by hand is theirs, so when the
+ * selection holds any, `confirmReplace` is asked once with how many; declined,
+ * those cells are left out and the rest still run.
+ */
+export function sectionsToTranscribe(
+  cells: readonly CellData[],
+  learned: readonly CorrectionRule[],
+  confirmReplace: (count: number) => boolean,
+): CellData[] {
+  const edited = new Set(cells.filter((cell) => {
+    const row = transcriptRowOf(cell)
+    return row != null && isHumanCorrected(row, learned)
+  }))
+  if (edited.size === 0 || confirmReplace(edited.size)) return [...cells]
+  return cells.filter((cell) => !edited.has(cell))
 }
 
 const wordSet = (s: string): Set<string> => new Set(loose(s).split(" ").filter(Boolean))
@@ -96,7 +164,9 @@ export function pickCleanupPairs(
   const seen = new Set<string>()
   return rows
     .filter((r) => r !== target && r.isSourceSegment === target.isSourceSegment && r.cell.id !== target.cell.id)
-    .filter((r) => isHumanCorrected(r, learned) || (r.validated && !!r.heard && !sameWriting(r.heard, r.transcript)))
+    // An example needs both sides: a row with nothing heard is none (AQU-2733:
+    // a person's row from before the app kept what was heard).
+    .filter((r) => !!r.heard && (isHumanCorrected(r, learned) || (r.validated && !sameWriting(r.heard, r.transcript))))
     .map((r) => {
       let overlap = 0
       for (const w of wordSet(r.heard!)) if (words.has(w)) overlap++

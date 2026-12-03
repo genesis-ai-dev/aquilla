@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest"
-import { draftingSettingsProblem, readDraftingSettings } from "./drafting-settings"
+import {
+  DEFAULT_EXAMPLE_VALIDATION,
+  draftingSettingsProblem,
+  exampleValidationLevel,
+  readDraftingSettings,
+} from "./drafting-settings"
 import { validateSettingsKeyValue } from "./project-settings-keys"
 
 describe("draftingSettings (AQU-2259)", () => {
@@ -11,6 +16,21 @@ describe("draftingSettings (AQU-2259)", () => {
       completionBatchSize: 10, validationBatchSize: 0,
     })).toBeNull()
     expect(draftingSettingsProblem({})).toBeNull()
+  })
+
+  // Which cells drafting may copy from is a trust setting: a level nobody
+  // defined must be refused on write and read as "not set" (the strictest
+  // level), never as a wider one.
+  it("accepts the three example levels and refuses any other", () => {
+    for (const level of ["all", "validated", "fully-validated"]) {
+      expect(draftingSettingsProblem({ exampleValidation: level })).toBeNull()
+    }
+    expect(draftingSettingsProblem({ exampleValidation: "none" })).toMatch(/exampleValidation/)
+    expect(draftingSettingsProblem({ exampleValidation: true })).toMatch(/exampleValidation/)
+    expect(readDraftingSettings({ exampleValidation: "none", top_k: 7 })).toEqual({ top_k: 7 })
+    expect(exampleValidationLevel("validated")).toBe("validated")
+    expect(exampleValidationLevel("none")).toBeNull()
+    expect(DEFAULT_EXAMPLE_VALIDATION).toBe("fully-validated")
   })
 
   it("refuses any AI key by name", () => {

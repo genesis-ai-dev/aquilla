@@ -49,6 +49,7 @@ import { eventLaneTag } from '../../../src/lib/lanes/event-lane'
 import { visibleCellIdSql, visibleSourceSql } from './hidden-cells-scope'
 import { liveCellIdSql, liveSourceSql } from './tombstoned-cells-scope'
 import { coerceExternalIds } from '../../../src/lib/terminology/external-ids'
+import { coercePronunciation, hasPronunciation } from '../../../src/lib/terminology/pronunciation'
 import { buildRemovedCellArchiveStmt, buildRemovedCellRestoreStmts } from './removed-cell-archive'
 import {
   CUT_LEVEL_UNCHANGED_SQL,
@@ -77,6 +78,20 @@ function createExternalIdsJson(raw: unknown): string | null {
 function updateExternalIdsJson(raw: unknown): string | null {
   const ids = raw === undefined ? undefined : coerceExternalIds(raw)
   return ids === undefined ? null : JSON.stringify(ids)
+}
+
+// A concept's pronunciation, coerced for the same reason as the link above.
+
+/** term.create: the pronunciation as JSON, or NULL (absent, malformed or empty). */
+function createPronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return hasPronunciation(value) ? JSON.stringify(value) : null
+}
+
+/** term.update, for COALESCE: NULL leaves the column alone (absent or malformed); `{}` clears. */
+function updatePronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return value === undefined ? null : JSON.stringify(value)
 }
 
 // A single event row as it lives in Postgres. JSON.parse on `payload` is the
@@ -155,6 +170,7 @@ export function buildBulkTargetCellCommitStmt(
       payload.valueHtml ?? null,
       event.id,
       payload.sourceEventId ?? null,
+      payload.sourceContentHash ?? null,
       event.author,
       event.serverTs,
       countWords(value),
@@ -165,12 +181,12 @@ export function buildBulkTargetCellCommitStmt(
     )
   }
   const placeholders = Array(rows.length)
-    .fill(`(?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ${laneIdResolveSql('target')})`)
+    .fill(`(?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ${laneIdResolveSql('target')})`)
     .join(',\n')
   return db.prepare(
     `INSERT INTO cells (
       project_id, file_id, cell_id, side, value, value_html, type,
-      canonical_ref, anchor_cell_id, event_id, source_event_id,
+      canonical_ref, anchor_cell_id, event_id, source_event_id, source_content_hash,
       last_editor, last_edit_at, validated, word_count, content_hash, ai_drafted, lane_id
     ) VALUES ${placeholders}
     ON CONFLICT(project_id, file_id, cell_id, lane_id) DO UPDATE SET
@@ -178,6 +194,7 @@ export function buildBulkTargetCellCommitStmt(
       value_html = excluded.value_html,
       event_id = excluded.event_id,
       source_event_id = excluded.source_event_id,
+      source_content_hash = excluded.source_content_hash,
       last_editor = excluded.last_editor,
       last_edit_at = excluded.last_edit_at,
       word_count = excluded.word_count,
@@ -453,6 +470,10 @@ function fileCountersSql(scope: FileCountersScope): string {
             AND s.cell_id = c.cell_id
             AND s.side = 'source'
           WHERE f.project_id = ?${narrow}
+            -- AQU-2459 Phase B: virtual source files have zero source rows in
+            -- cells and maintain their counters from the R2 manifest via
+            -- virtual-progress.ts. Never let a SQL counter sweep zero them out.
+            AND f.source_virtual = FALSE
             -- AQU-1424: every FILTERed counter above is gated here once rather than
             -- one by one. Alias s IS the shared source row, so its hidden_at answers for
             -- the whole cell; c.hidden_at would let every target row of a parked cell
@@ -647,6 +668,7 @@ export function buildBulkSourceCellCreateStmt(
         transcription  = excluded.transcription,
         camera_state   = excluded.camera_state,
         metadata       = excluded.metadata,
+        tombstoned_at  = NULL,
         lane_id        = COALESCE(excluded.lane_id, cells.lane_id)`,
     )
     .bind(...binds)
@@ -764,6 +786,14 @@ export function buildEventProjectionStmts(
      * cut-vote-archive.ts) is not written again from today's rows.
      */
     rebuild?: boolean
+    /**
+     * AQU-2459 Phase B: when deleting a source cell belonging to a virtual
+     * source file (`files.source_virtual = TRUE`), mark `tombstoned_at` on the
+     * sparse Postgres overlay instead of hard-deleting the row — otherwise
+     * reading the file would fall back to the immutable R2 manifest and
+     * resurrect the deleted cell.
+     */
+    virtualSourceTombstone?: boolean
   },
 ): ProjectionTouches[] {
   // AQU-927: one un-rounded ms value would otherwise reject the whole batch.
@@ -905,6 +935,7 @@ export function buildEventProjectionStmts(
               transcription  = excluded.transcription,
               camera_state   = excluded.camera_state,
               metadata       = excluded.metadata,
+              tombstoned_at  = NULL,
               lane_id        = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
           )
           .bind(
@@ -1097,6 +1128,7 @@ export function buildEventProjectionStmts(
       if (event.kind === 'target.cell.commit') {
         const tp = p as EventPayloads['target.cell.commit']
         const sourceEventId = tp.sourceEventId ?? null
+        const sourceContentHash = tp.sourceContentHash ?? null
         // AQU-292: set ai_drafted=1 when the commit carries ai_suggestion, clear to 0
         // on any human commit (ai_suggestion absent). Human edit reclassifies the cell.
         const aiDrafted = tp.ai_suggestion ? 1 : 0
@@ -1125,23 +1157,25 @@ export function buildEventProjectionStmts(
               `INSERT INTO cells (
                 project_id, file_id, cell_id, side, value, value_html, type,
                 canonical_ref, anchor_cell_id, event_id, source_event_id,
+                source_content_hash,
                 last_editor, last_edit_at, validated, word_count, content_hash,
                 ai_drafted, ai_draft, lane_id
-              ) SELECT ?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ?, ${laneIdResolveSql('target')}${gateWhere}
+              ) SELECT ?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ${laneIdResolveSql('target')}${gateWhere}
               ON CONFLICT(project_id, file_id, cell_id, lane_id) DO UPDATE SET
-                value             = excluded.value,
-                value_html        = excluded.value_html,
-                event_id          = excluded.event_id,
-                source_event_id   = excluded.source_event_id,
-                last_editor       = excluded.last_editor,
-                last_edit_at      = excluded.last_edit_at,
-                word_count        = excluded.word_count,
-                content_hash      = excluded.content_hash,
-                validated         = 0,
-                endorsement_count = 0,
-                ai_drafted        = excluded.ai_drafted,
-                ai_draft          = excluded.ai_draft,
-                lane_id           = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
+                value               = excluded.value,
+                value_html          = excluded.value_html,
+                event_id            = excluded.event_id,
+                source_event_id     = excluded.source_event_id,
+                source_content_hash = excluded.source_content_hash,
+                last_editor         = excluded.last_editor,
+                last_edit_at        = excluded.last_edit_at,
+                word_count          = excluded.word_count,
+                content_hash        = excluded.content_hash,
+                validated           = 0,
+                endorsement_count   = 0,
+                ai_drafted          = excluded.ai_drafted,
+                ai_draft            = excluded.ai_draft,
+                lane_id             = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
             )
             .bind(
               event.projectId,
@@ -1151,6 +1185,7 @@ export function buildEventProjectionStmts(
               valueHtml,
               event.id,
               sourceEventId,
+              sourceContentHash,
               event.author,
               event.serverTs,
               wordCount,
@@ -1322,6 +1357,16 @@ export function buildEventProjectionStmts(
                 `UPDATE cell_audio SET transcript_ai = NULL
                   WHERE project_id = ? AND file_id = ? AND cell_id = ? AND role = 'source'
                     AND transcript_ai IS NOT NULL`,
+              )
+              .bind(event.projectId, event.fileId, event.cellId),
+          )
+          // AQU-2733: and the transcript's words are now a person's, so
+          // Transcribe again asks before replacing them.
+          stmts.push(
+            db
+              .prepare(
+                `UPDATE cell_audio SET transcript_by_person = true
+                  WHERE project_id = ? AND file_id = ? AND cell_id = ? AND role = 'source'`,
               )
               .bind(event.projectId, event.fileId, event.cellId),
           )
@@ -1560,22 +1605,46 @@ export function buildEventProjectionStmts(
 
       // LAST, deliberately: every statement above tests this row's head with
       // `HEAD_EXISTS`, and they run in batch order.
-      stmts.push(
-        db
-          .prepare(
-            `DELETE FROM cells
-             WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = ?
-               AND (side = 'source' OR ${targetLaneDualReadSql()})${gateAnd}`,
-          )
-          .bind(
-            event.projectId,
-            event.fileId,
-            event.cellId,
-            side,
-            ...targetLaneDualReadBinds(event.projectId, lane),
-            ...gateBinds,
-          ),
-      )
+      if (opts?.virtualSourceTombstone && side === 'source') {
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cells
+                  SET tombstoned_at = ?,
+                      event_id = ?,
+                      last_editor = ?,
+                      last_edit_at = ?
+                WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = 'source'${gateAnd}`,
+            )
+            .bind(
+              event.serverTs,
+              event.id,
+              event.author,
+              event.serverTs,
+              event.projectId,
+              event.fileId,
+              event.cellId,
+              ...gateBinds,
+            ),
+        )
+      } else {
+        stmts.push(
+          db
+            .prepare(
+              `DELETE FROM cells
+               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = ?
+                 AND (side = 'source' OR ${targetLaneDualReadSql()})${gateAnd}`,
+            )
+            .bind(
+              event.projectId,
+              event.fileId,
+              event.cellId,
+              side,
+              ...targetLaneDualReadBinds(event.projectId, lane),
+              ...gateBinds,
+            ),
+        )
+      }
 
       if (!opts?.deferFileCounters)
         stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
@@ -2163,9 +2232,9 @@ case 'cell.audio.attach': {
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type,
               voice_id, reference_audio_id, duration_ms, label, trim_start_ms, trim_end_ms,
-              timings_json, asr_text, asr_model, transcript_ai,
+              timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
               selected, deleted, event_id, created_ts, role, created_by, lane_id, piece_of
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
                       ${attachPieceOf ? attachPieceLaneSql() : audioLaneResolveSql()}, ?)
             ON CONFLICT(project_id, file_id, cell_id, audio_id) DO UPDATE SET
               slot               = excluded.slot,
@@ -2197,6 +2266,10 @@ case 'cell.audio.attach': {
               transcript_ai      = CASE WHEN excluded.transcript_ai IS NOT NULL THEN excluded.transcript_ai
                                         WHEN excluded.timings_json IS NOT NULL THEN NULL
                                         ELSE cell_audio.transcript_ai END,
+              -- AQU-2733: whose words these are. Decided by every attach that
+              -- writes words (bound NULL when it writes none), kept by the rest.
+              transcript_by_person = CASE WHEN excluded.timings_json IS NOT NULL THEN excluded.transcript_by_person
+                                          ELSE cell_audio.transcript_by_person END,
               selected           = ${wordsOnly ? 'cell_audio.selected' : '1'},
               deleted            = ${wordsOnly ? 'cell_audio.deleted' : '0'},
               event_id           = excluded.event_id,
@@ -2253,6 +2326,10 @@ case 'cell.audio.attach': {
             p.asr && typeof p.asr.text === 'string' ? p.asr.text : null,
             p.asr && typeof p.asr.model === 'string' ? p.asr.model : null,
             p.transcriptAi ? JSON.stringify(p.transcriptAi) : null,
+            // AQU-2733: a person's save says so; any other words are the
+            // machine's (an AI cleanup never counts as a person's, even if a
+            // client sent both). No words, no opinion.
+            p.timings ? (p.byPerson === true && !p.transcriptAi) : null,
             event.id,
             event.serverTs,
             // AQU-490: 'source' only when the attach says so — an import
@@ -2599,14 +2676,18 @@ case 'cell.audio.attach': {
           .prepare(
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type, voice_id,
-              reference_audio_id, duration_ms, timings_json, selected, deleted, event_id,
+              reference_audio_id, duration_ms, timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
+              selected, deleted, event_id,
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
               created_by, role, target_offset_ms, recordings_offset_ms, piece_of,
               gain_db, fade_in_ms, fade_out_ms,
               loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs
             )
+            -- AQU-2733 review: the words' provenance travels with them, so a
+            -- piece whose transcript a person corrected still reads corrected.
             SELECT a.project_id, a.file_id, a.cell_id, ?, a.slot, a.url, a.mime_type, a.voice_id,
-                   a.reference_audio_id, a.duration_ms, a.timings_json, a.selected, 0, ?,
+                   a.reference_audio_id, a.duration_ms, a.timings_json, a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person,
+                   a.selected, 0, ?,
                    ?, a.lane_id, ?, a.trim_end_ms, COALESCE(?, a.label), 0,
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,
                    COALESCE(a.piece_of, a.audio_id),
@@ -2992,15 +3073,21 @@ case 'cell.audio.attach': {
               // a fact about the take. NULL while the take itself is
               // un-backfilled (AQU-1616); the SET below fills it on the next
               // vote once the take has one.
+              //
+              // AQU-2733: `auto` is the vote's own marker, true only when the
+              // recorder's app cast it for a fresh take. A newer vote replaces
+              // it, so a clicked approval (no marker) clears it. Older clients
+              // never send it, so their votes count as a person's.
               `INSERT INTO cell_audio_validators (
-                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id
+                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id, auto
                ) VALUES (?, ?, ?, ?, ?, ?, (
                  SELECT lane_id FROM cell_audio
                   WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
-               ))
+               ), ?)
                ON CONFLICT(project_id, file_id, cell_id, audio_id, username)
                DO UPDATE SET decided_ts = excluded.decided_ts,
-                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id)
+                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id),
+                             auto = excluded.auto
                  WHERE excluded.decided_ts > cell_audio_validators.decided_ts`,
             )
             .bind(
@@ -3014,6 +3101,7 @@ case 'cell.audio.attach': {
               event.fileId,
               event.cellId,
               p.audioId,
+              p.auto === true,
             ),
         )
       } else {
@@ -3199,8 +3287,8 @@ case 'cell.audio.attach': {
             // is an idempotent no-op rather than a duplicate concept.
             `INSERT INTO concepts (
               concept_id, project_id, source_term, renderings, notes,
-              status, case_sensitive, match_options, external_ids, created_by, created_at, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
+              status, case_sensitive, match_options, external_ids, pronunciation, created_by, created_at, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
             ON CONFLICT(concept_id) DO NOTHING`,
           )
           .bind(
@@ -3214,6 +3302,7 @@ case 'cell.audio.attach': {
             p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             createExternalIdsJson(p.externalIds),
+            createPronunciationJson(p.pronunciation),
             event.author,
             event.serverTs,
             event.serverTs,
@@ -3249,6 +3338,7 @@ case 'cell.audio.attach': {
                case_sensitive = COALESCE(?, case_sensitive),
                match_options  = COALESCE(?::text::jsonb, match_options),
                external_ids   = COALESCE(?::text::jsonb, external_ids),
+               pronunciation  = COALESCE(?::text::jsonb, pronunciation),
                updated_at     = ?
              WHERE concept_id = ? AND project_id = ? AND deleted_at IS NULL`,
           )
@@ -3259,6 +3349,7 @@ case 'cell.audio.attach': {
             p.caseSensitive === undefined ? null : p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             updateExternalIdsJson(p.externalIds),
+            updatePronunciationJson(p.pronunciation),
             event.serverTs,
             p.conceptId,
             event.projectId,
@@ -4226,12 +4317,14 @@ case 'cell.audio.attach': {
         db
           .prepare(
             `UPDATE cells
-                SET source_event_id = ?
+                SET source_event_id = ?,
+                    source_content_hash = COALESCE(?, source_content_hash)
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = 'target'
                 AND event_id = ?`,
           )
           .bind(
             p.sourceEventId,
+            p.sourceContentHash ?? null,
             event.projectId,
             event.fileId,
             event.cellId,

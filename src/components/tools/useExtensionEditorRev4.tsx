@@ -49,6 +49,7 @@ import type { Concept, ConceptDraft, TermMatchingSettings } from "@/lib/terminol
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { ToolRev4Services } from "@/lib/tools/host-handlers-rev4"
 import type { ToolOrigin } from "../../../shared/tools/manifest"
+import { toolAudioTake, toolValidateLeavesAuto } from "@/lib/tools/tool-audio-votes"
 import { CLONE_REMOVED_MESSAGE, type ToolAudioTake, type ToolExample, type ToolSmartEdit, type ToolSourceActions, type ToolVoiceTake } from "../../../shared/tools/editor-api-rev4"
 import { ExtensionTermPopovers, type ExtensionTermRequest } from "./ExtensionTermPopovers"
 
@@ -216,10 +217,7 @@ export function useExtensionEditorRev4(args: ExtensionEditorRev4Args): Extension
           for (const cellId of args_.store.getCellIds()) {
             const line = lineTakes(withAudio(cellId))
             if (line.takes.length) {
-              takes[cellId] = line.takes.map((tk) => ({
-                audioId: tk.audioId, label: tk.label, slot: tk.slot ?? "recording", validators: [...tk.validators], validatorCount: tk.validatorCount,
-                isGenerated: tk.isGenerated, canValidate: tk.canValidate, blockedReason: tk.blockedReason ?? null, unrecorded: tk.unrecorded === true,
-              }))
+              takes[cellId] = line.takes.map(toolAudioTake)
             }
           }
         }
@@ -231,7 +229,11 @@ export function useExtensionEditorRev4(args: ExtensionEditorRev4Args): Extension
         if (!canPerform(kind, args_.project?.syncRole?.level ?? null)) throw Object.assign(new Error("your role cannot validate audio here"), { code: "permission_denied" })
         const cell = withAudio(cellId)
         if (!isInMemberScope(args_.myScopes, cell.fileId, args_.lane)) throw Object.assign(new Error("this cell is outside your assignment"), { code: "permission_denied" })
-        const owner = lineTakes(cell).ownerOf.get(audioId) ?? { fileId: cell.fileId, cellId: cell.id }
+        const line = lineTakes(cell)
+        // AQU-2733: a tool is not a person — its validate leaves the app's
+        // automatic vote automatic, and says nothing changed.
+        if (toolValidateLeavesAuto(line.takes.find((tk) => tk.audioId === audioId), args_.username, validated)) return false
+        const owner = line.ownerOf.get(audioId) ?? { fileId: cell.fileId, cellId: cell.id }
         const emit = validated ? emitCellAudioValidate : emitCellAudioUnvalidate
         await emit({ projectId: args_.project!.id, fileId: owner.fileId, cellId: owner.cellId, audioId, ...(args_.lane ? { targetLang: args_.lane } : {}), author: args_.username, surface: "cell" })
         await commitAudioValidation([owner.fileId])

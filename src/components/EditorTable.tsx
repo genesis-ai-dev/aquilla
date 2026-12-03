@@ -81,6 +81,7 @@ import {
   audioColumnFor, fileHasAudio, fileLastSeenWithAudio, rememberFileAudio, type AudioColumn,
 } from "@/lib/audio/file-has-audio"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import { applyRowOverlays } from "./editor-row-overlays"
 import type { ScoredPair } from "@/lib/search/dual-index"
 import { infractionSeverity, type TranslationRule, type RuleInfraction, type ProjectRecord, type ProjectTtsSettings, type OrderedBy, type FileType } from "@/lib/parsers/types"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
@@ -138,7 +139,7 @@ import {
 import { needsLiveBacktranslation } from "@/lib/completion/live-bt"
 import { useCellMorph } from "@/hooks/useCellMorph"
 import {
-  overlayBacktranslation,
+  sameTargetText,
   type BacktranslationActionSource,
   type BacktranslationRecord,
 } from "@/lib/completion/bt-record"
@@ -191,6 +192,9 @@ import { CellDetailDialog } from "./CellDetailDialog"
 import { CellMetadataTab, hasCellMetadata } from "./CellMetadataTab"
 import { displayFieldLabel, displayFieldValue, useCellDisplayFields } from "@/lib/store/cell-display-fields"
 import { activeWordRange, findActiveTimingIndex } from "@/lib/audio/timings"
+import { selectedTakeCheck, transcriptVerdict, verdictNeedsAttention } from "@/lib/audio/transcript-verdict"
+import { mayRetranscribeTake } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { isWordSeekClick, timingFromClick } from "@/lib/audio/seek-word-click"
 import { KaraokeReadText } from "./KaraokeReadText"
 import { resolveCurrentCellIndex } from "@/lib/editor/current-index"
@@ -251,7 +255,7 @@ import { TargetDraftActions, TargetReferenceActions } from "./cell/TargetCellAct
 import { TargetValidationControl } from "./cell/TargetValidationControl"
 import { AudioValidationControl } from "./cell/AudioValidationControl"
 import { CellAudioPlayControl } from "./cell/CellAudioPlayControl"
-import { audioBlockedReason, lineValidationTakes } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, lineValidationTakes, myTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { takePlayWindow } from "@/lib/audio/kept-window"
 import {
@@ -538,91 +542,9 @@ function clampIndex(index: number, length: number): number {
   return Math.max(0, Math.min(length - 1, index))
 }
 
-export function applyRowOverlays(
-  cell: CellData,
-  options: {
-    audioEntry?: CellAudioEntry
-    backtranslation?: BacktranslationRecord
-    projectId?: string | null
-    /** Legacy tag of the lane on screen. '' is the default lane. */
-    lane?: string
-  },
-): CellData {
-  let next = cell
-
-  if (options.audioEntry) {
-    const attachments: NonNullable<CellData["attachments"]> = {}
-    for (const [audioId, attachment] of Object.entries(options.audioEntry.attachments)) {
-      attachments[audioId] = {
-        url: attachment.url,
-        type: "audio",
-        ...(attachment.voiceId ? { voiceId: attachment.voiceId } : {}),
-        ...(attachment.referenceAudioId ? { referenceAudioId: attachment.referenceAudioId } : {}),
-        ...(attachment.durationMs != null ? { durationMs: attachment.durationMs } : {}),
-        // AQU-782: forward the trim window so the text-section Transcribe
-        // control windows an imported clip to just this section (mirrors
-        // mergeCellsWithAudio). Without it, transcribeCell saw no trim and
-        // fell through to whole-clip transcription for every section.
-        ...(attachment.trimStartMs != null ? { trimStartMs: attachment.trimStartMs } : {}),
-        ...(attachment.trimEndMs != null ? { trimEndMs: attachment.trimEndMs } : {}),
-        // The take's own place in each timing (`!= null`: a place of 0 is
-        // real), as mergeCellsWithAudio carries it. Missing here, the
-        // Recording tab read every take as sitting on its line's start: its
-        // Join put the joined take there (AQU-2491) and its trim's floor let
-        // a clip's sound start before 0:00 (AQU-2495). Browser pass, Nov 11.
-        ...(attachment.targetOffsetMs != null ? { targetOffsetMs: attachment.targetOffsetMs } : {}),
-        ...(attachment.recordingsOffsetMs != null ? { recordingsOffsetMs: attachment.recordingsOffsetMs } : {}),
-        // AQU-646/AQU-490: THE SECOND COPY OF THIS LIST.
-        //
-        // `mergeCellsWithAudio` rebuilds attachments field by field and so
-        // does this, and the editor's rows go through THIS one. Both are
-        // all-optional on both sides, so a field added to one and not the
-        // other is dropped silently with no type error — which is exactly
-        // what happened: the audio validation control drew an empty gutter on
-        // every line of a fully recorded file, because `role` never arrived
-        // and every take read as a source clip.
-        //
-        // `slot` and `selectedBySlot` were missing here for the same reason,
-        // which left an added-track take unreachable from the text view even
-        // after the rest of that blind spot was fixed.
-        ...(attachment.slot ? { slot: attachment.slot } : {}),
-        ...(attachment.label != null ? { label: attachment.label } : {}),
-        ...(attachment.validatorCount != null ? { validatorCount: attachment.validatorCount } : {}),
-        ...(attachment.validators ? { validators: attachment.validators } : {}),
-        // AQU-2296: WHEN each of them voted — the date under each name in
-        // "Audio validated by". Left off this list, the names arrived and the
-        // dates did not: the silent drop described above, one more time.
-        ...(attachment.validatorDecidedTs ? { validatorDecidedTs: attachment.validatorDecidedTs } : {}),
-        ...(attachment.role ? { role: attachment.role } : {}),
-        ...(attachment.recordedBy != null ? { recordedBy: attachment.recordedBy } : {}),
-        // AQU-1767: see mergeCellsWithAudio — the same list, the same rule.
-        ...(attachment.pieceOf ? { pieceOf: attachment.pieceOf } : {}),
-        // AQU-2495 (browser pass, Nov 11): and its volume and fades, so a
-        // write made from this copy (a Recording-tab trim's overlay) keeps
-        // the whole take.
-        ...(attachment.gainDb != null ? { gainDb: attachment.gainDb } : {}),
-        ...(attachment.fadeInMs != null ? { fadeInMs: attachment.fadeInMs } : {}),
-        ...(attachment.fadeOutMs != null ? { fadeOutMs: attachment.fadeOutMs } : {}),
-        // AQU-2664: the reading and the evened-out target, for the same reason.
-        ...(attachment.loudnessLufs != null ? { loudnessLufs: attachment.loudnessLufs } : {}),
-        ...(attachment.truePeakDb != null ? { truePeakDb: attachment.truePeakDb } : {}),
-        ...(attachment.loudnessFromMs != null ? { loudnessFromMs: attachment.loudnessFromMs } : {}),
-        ...(attachment.loudnessToMs != null ? { loudnessToMs: attachment.loudnessToMs } : {}),
-        ...(attachment.evenTargetLufs != null ? { evenTargetLufs: attachment.evenTargetLufs } : {}),
-      }
-    }
-    next = {
-      ...next,
-      attachments,
-      selectedBySlot: options.audioEntry.selectedBySlot,
-      selectedAudioId: options.audioEntry.selectedAudioId ?? undefined,
-      selectedGeneratedVoiceAudioId: options.audioEntry.selectedGeneratedVoiceAudioId ?? undefined,
-      audioTimings: options.audioEntry.audioTimings as NonNullable<CellData["audioTimings"]>,
-    }
-  }
-
-  return overlayBacktranslation(next, options.backtranslation, options.projectId, options.lane ?? "")
-}
+// The row overlay lives in its own module (editor-row-overlays.ts) so it can be
+// tested without loading this file; re-exported for its existing importers.
+export { applyRowOverlays }
 
 function areNumberArraysEqual(a: number[], b: number[]): boolean {
   if (a.length !== b.length) return false
@@ -4486,8 +4408,8 @@ function CellMenuAnchorSlot() {
  * an ordinary text file simply has no timings, and a permanently dead entry on
  * every text project is furniture rather than an explanation.
  *
- * Copy source text is always there. Someone who can change nothing else
- * still gets that one entry, because the cell text itself cannot be highlighted.
+ * Copy source text is always there, so someone who can change nothing else
+ * still gets that one entry.
  */
 function CellSourceMenu({
   children,
@@ -7561,6 +7483,7 @@ function EditorRow({
         cellId: cell.id,
         parentId,
         sourceEventId: cell.sourceEventId ?? null,
+        ...(cell.sourceContentHash ? { sourceContentHash: cell.sourceContentHash } : {}),
         value,
         valueHtml,
         author: username,
@@ -8768,26 +8691,24 @@ function EditorRow({
 
   // ── Compute attention signals for chevron + tab dots ──────────────────────
   const isBtStale = Boolean(
-    cell.backtranslation && cell.backtranslationForText !== visibleTranslated,
+    // Whitespace aside (AQU-2736), the same rule as the tab's own note.
+    cell.backtranslation && !sameTargetText(cell.backtranslationForText ?? "", visibleTranslated),
   )
   const openBacktranslationDetails = useCallback(() => {
     setExpansionTab("backtranslation")
     setExpanded(true)
   }, [])
-  const transcriptText = useMemo(() => {
-    if (!cellAudioTimings || cellAudioTimings.length === 0) return ""
-    return cellAudioTimings.map((t) => t.word).join(" ")
-  }, [cellAudioTimings])
-  const transcriptMatchesCellText = useMemo(() => {
-    if (!hasAudio || !transcriptText) return true
-    const norm = (s: string) =>
-      s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").trim().replace(/\s+/g, " ")
-    return norm(transcriptText) === norm(visibleTranslated)
-  }, [hasAudio, transcriptText, visibleTranslated])
-  const transcriptNeedsAttention =
-    hasAudio &&
-    Boolean(cellAudioTimings && cellAudioTimings.length > 0) &&
-    !transcriptMatchesCellText
+  // AQU-2733: the same verdict the take's own label reads (accents and
+  // apostrophes aside, and silent once a person approved the take), so the
+  // row's dot, the tab's dot and the label can never disagree. A split take
+  // is checked whole, every piece, as its label checks it.
+  const transcriptNeedsAttention = useMemo(() => {
+    if (!hasAudio) return false
+    const take = selectedTakeCheck(cell)
+    return verdictNeedsAttention(
+      transcriptVerdict({ timings: take.timings, cellText: visibleTranslated ?? "", approved: take.approved }),
+    )
+  }, [hasAudio, cell, visibleTranslated])
   const chevronAttentionDot: "red" | "amber" | "emerald" | "primary" | null =
     cellInfractions.length > 0
       ? hasMajorInfraction
@@ -9059,6 +8980,16 @@ function EditorRow({
   // lands the timings. Without a clip there is nothing to re-run.
   const handleRetryTranscribe = useCallback(() => {
     if (!rowAudioId) return
+    // AQU-2733: as Transcribe again does — a transcript a person corrected by
+    // hand is theirs, so replacing it asks first.
+    if (
+      !mayRetranscribeTake(
+        cell.attachments?.[rowAudioId],
+        cell.audioTimings?.[rowAudioId],
+        loadTranscriptCorrections(project.id),
+        () => window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited")),
+      )
+    ) return
     void transcribeTake({
       project,
       owner: cell,
@@ -9068,7 +8999,7 @@ function EditorRow({
       ...(activeLane ? { targetLang: activeLane } : {}),
       ...(onCellCommitted ? { onCommitted: onCellCommitted } : {}),
     })
-  }, [rowAudioId, project, cell, rowSession, activeLane, onCellCommitted])
+  }, [rowAudioId, project, cell, rowSession, activeLane, onCellCommitted, t])
 
   // Human references help people and DOM agents identify a cell.
   const namedRef = namedCellRef(cell)
@@ -9133,10 +9064,12 @@ function EditorRow({
     // pressed while it saves undoes this vote, not the step before it. The
     // step waits for the vote to land, and is dropped if it fails.
     let settle: (ok: boolean) => void = () => {}
+    // AQU-2733: Undo puts your automatic vote back as it was, automatic.
+    const wasAuto = myTakeVote(audioValidationLine.takes.find((take) => take.audioId === audioId), username) === "auto"
     recordStep(
       {
         kind: "vote.audio",
-        data: { cellId: owner.cellId, audioId, voted: validated },
+        data: { cellId: owner.cellId, audioId, voted: validated, ...(wasAuto ? { before: "auto" as const } : {}) },
         labelKey: validated ? "editor.history.stepValidateAudio" : "editor.history.stepUnvalidateAudio",
         fileId: cell.fileId,
       },
@@ -9619,14 +9552,16 @@ function EditorRow({
           ref={sourceColRef}
           className={cn(
             // The showcase node IS the text surface so it fills the whole
-            // source column. Text is not highlighted here; Copy source text
-            // in the right-click menu is how that text leaves the cell.
+            // source column. select-text: the app chrome turns text selection
+            // off everywhere (index.css), and highlighting source words is how
+            // a translator adds a term or asks AI about them. Without it the
+            // selection toolbar can never open.
             // AQU-1101: min-w-0 + break-words. `minmax(0,1fr)` floors the
             // TRACK, but a grid item keeps `min-width: auto` and would still
             // overflow its area on an unbreakable token; min-w-0 lets it
             // shrink and break-words (inherited by the text below) breaks the
             // token instead of blowing the column out.
-            "relative col-start-2 flex h-full min-h-[40px] min-w-0 flex-col break-words rounded-lg px-2 py-1.5 transition-[colors,opacity] md:col-auto",
+            "relative col-start-2 flex h-full min-h-[40px] min-w-0 flex-col break-words rounded-lg px-2 py-1.5 select-text transition-[colors,opacity] md:col-auto",
             // Match the target well — same muted fill + ring (not a darker
             // primary-tinted edit chrome).
             "focus-within:bg-muted focus-within:ring-1 focus-within:ring-ring/40 focus-within:ring-inset",
@@ -10909,6 +10844,7 @@ function EditorRow({
                   backtranslationError={backtranslationError}
                   statisticalGloss={glossReading.text}
                   glossCorrected={glossReading.corrected}
+                  glossStale={glossReading.stale === true}
                   alignmentOpen={btAlignmentOpen}
                   onAlignmentOpenChange={setBtAlignmentOpen}
                   alignmentModel={alignmentModelForExpansion}

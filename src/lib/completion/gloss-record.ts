@@ -40,6 +40,10 @@ export interface GlossRecord {
 export interface GlossReading {
   text: string
   corrected: boolean
+  /** AQU-2736: a person's correction written for an earlier version of the
+   *  text. Still shown — a person's work never silently vanishes — marked so
+   *  the reader knows the words it reads have changed since. */
+  stale?: boolean
 }
 
 export const EMPTY_GLOSS_READING: GlossReading = { text: "", corrected: false }
@@ -56,14 +60,15 @@ function collapseWs(s: string): string {
 }
 
 /**
- * The gloss to show for a cell: the contributor's correction when it still
- * describes the text on screen, the computed gloss otherwise.
+ * The gloss to show for a cell: the contributor's correction whenever there is
+ * one, the computed gloss otherwise.
  *
- * Deliberately falls back rather than showing a stale correction with a
- * warning. A gloss is a reading of specific words; once those words change it
- * is not a weaker reading of the new ones, it is a reading of something else.
- * The AI back-translation can afford "stale, refresh?" because regenerating it
- * costs a model call — recomputing a gloss costs nothing.
+ * AQU-2736 (Sam, 2026-11-23): a person's correction is never swapped for the
+ * machine's gloss behind their back. Once the words it read have changed — or
+ * when nothing proves it still reads them (a server row saved for an older
+ * version) — it is shown marked `stale`, the way the AI back-translation shows
+ * its own "earlier version" note. Clearing it is how a person goes back to the
+ * computed gloss.
  */
 export function resolveGloss(args: {
   record: GlossRecord | undefined
@@ -75,26 +80,15 @@ export function resolveGloss(args: {
   const corrected = record?.glossText.trim() ?? ""
   if (!corrected) return { text: computed, corrected: false }
 
-  const described = record?.forText
-    || (record?.targetEventId
-      && committedTargetEventId
-      && record.targetEventId === committedTargetEventId
-      ? visibleTranslated
-      : "")
-
-  if (described) {
-    return collapseWs(described) === collapseWs(visibleTranslated)
-      ? { text: corrected, corrected: true }
-      : { text: computed, corrected: false }
-  }
-
-  // Server row with no forText: trust the pin when both sides have one.
-  if (record?.targetEventId && committedTargetEventId) {
-    return record.targetEventId === committedTargetEventId
-      ? { text: corrected, corrected: true }
-      : { text: computed, corrected: false }
-  }
-  return { text: computed, corrected: false }
+  const pinMatches = Boolean(
+    record?.targetEventId && committedTargetEventId && record.targetEventId === committedTargetEventId,
+  )
+  const current = record?.forText
+    ? collapseWs(record.forText) === collapseWs(visibleTranslated)
+    : pinMatches
+  return current
+    ? { text: corrected, corrected: true }
+    : { text: corrected, corrected: true, stale: true }
 }
 
 export function glossLocalStorageKey(projectId: string, cellId: string, lane = ""): string {

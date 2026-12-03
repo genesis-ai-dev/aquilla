@@ -246,7 +246,7 @@ const closeMenu = () => {
  * not an explanation.
  */
 describe("EditorTable — the row's structural controls", () => {
-  it("copies the source text when nothing else is offered, and the cell text is not highlighted", async () => {
+  it("copies the source text when nothing else is offered", async () => {
     // A contributor on an untimed file can edit nothing. The menu still
     // exists, because Copy source text is how the words leave the cell.
     const write = vi.fn().mockResolvedValue(undefined)
@@ -258,7 +258,6 @@ describe("EditorTable — the row's structural controls", () => {
     renderTable({ project: projectAt(400) })
     await screen.findByText("First cue")
     const trigger = menuBtn("cue-a")
-    expect(trigger.className).not.toContain("select-text")
     fireEvent.contextMenu(trigger)
     const item = await screen.findByTestId("cell-menu-copy-source")
     expect(item).toHaveTextContent("Copy source text")
@@ -297,14 +296,17 @@ describe("EditorTable — the row's structural controls", () => {
   })
 
   it("opens from a right-click on the source cell", async () => {
-    // The source cell itself is a trigger. Its text is not selectable; the
-    // menu's Copy source text is the way out.
+    // The source cell itself is a trigger. Its text must stay selectable:
+    // the app chrome sets user-select: none on everything, and only the
+    // select-text class opts back in. Highlighting source words is the only
+    // way to reach "Add to terminology" and "Ask AI", so losing this class
+    // takes both away (it shipped that way from 2026-11-20 to 2026-12-02).
     renderTable({ sourceLineEditing: editing() })
     await screen.findByText("First cue")
     const trigger = menuBtn("cue-a")
     expect(trigger).toHaveAttribute("data-editor-cell-surface", "source")
     expect(trigger).toHaveAttribute("data-slot", "context-menu-trigger")
-    expect(trigger.className).not.toContain("select-text")
+    expect(trigger).toHaveClass("select-text")
     fireEvent.contextMenu(trigger)
     expect(await entry("insert-above")).toBeInTheDocument()
     expect(await screen.findByTestId("cell-menu-copy-source")).toBeInTheDocument()

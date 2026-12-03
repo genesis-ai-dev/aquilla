@@ -35,7 +35,7 @@ import {
   BT_COLUMN_CHANGED_EVENT, readBtColumnChoice, resolveBtColumnShown, writeBtColumnChoice,
   type BtColumnChoice,
 } from "@/lib/completion/bt-column-pref"
-import type { BacktranslationActionSource } from "@/lib/completion/bt-record"
+import { replacesHandCorrectedReading, type BacktranslationActionSource } from "@/lib/completion/bt-record"
 import type { CellData } from "@/hooks/useCells"
 import { cn } from "@/lib/utils"
 
@@ -457,7 +457,11 @@ export function BacktranslationRowCell(props: BacktranslationRowProps) {
   const canEdit = editable && Boolean(onSave) && hasTranslation
   const busy = state === "generating" || state === "waiting"
 
-  const generate = (source: BacktranslationActionSource) => onBacktranslate?.(subject, source)
+  // AQU-2736: replacing a reading a person wrote asks first, as in the tab.
+  const generate = (source: BacktranslationActionSource) => {
+    if (replacesHandCorrectedReading(cell, source) && !window.confirm(t("editor.bt.confirmReplaceCorrected"))) return
+    onBacktranslate?.(subject, source)
+  }
   const startEdit = () => {
     setDraft(cell.backtranslation ?? "")
     setEditing(true)

@@ -73,6 +73,7 @@ import { getOrgAssignmentWorkload, getMyAssignmentsAcrossOrg } from "../services
 import { loadProjectVisibilityOverrides } from "../../../db/shared/visibility-floors"
 import { ViewerScope } from "../services/access-payload"
 import { sendOrgInviteEmail } from "../services/email"
+import { resolveInviteToken } from "../services/invite-ref"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
 import { getTeamMemberRole, setTeamMemberRole, TEAM_SCOPE_ROLES } from "../services/team-roles"
 import { orgReachProjectIds, revokeLiveSessionsWhereLost, teamProjectIds } from "../services/live-revocation"
@@ -80,7 +81,9 @@ import {
   applyTeamMemberLaneGrants,
   applyTeamProjectLaneGrants,
   applyTeamRosterLaneChecks,
+  loadTeamProjectIds,
   reconcileMemberProjectLanes,
+  removeTeamLaneAccess,
   relevelTeamMemberLaneGrants,
   resolveTeamLaneSelection,
   saveTeamLaneSelection,
@@ -854,7 +857,12 @@ orgs.delete("/:orgId/groups/:groupId", async (c) => {
   const callerRole = await resolveTeamWriteRole(c, orgId)
   if (typeof callerRole !== "number") return callerRole
   if (!(await groupExistsInOrg(c.env, orgId, groupId))) return c.json({ error: "group not found" }, 404)
+  // AQU-2355: read who and where before the rows go, then take away exactly
+  // the lanes this team gave.
+  const deletedTeamProjects = await loadTeamProjectIds(c.env.AQUILLA_PG, groupId)
+  const deletedTeamMembers = await teamMemberIds(c.env, groupId)
   await deleteGroup(c.env, orgId, groupId)
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, deletedTeamProjects, deletedTeamMembers, user.id)
   await auditMembershipChange(c.env, user, {
     action: "team.delete",
     where: { scope: "team", orgId, groupId },
@@ -1011,6 +1019,9 @@ orgs.delete("/:orgId/groups/:groupId/members/:userId", async (c) => {
   if (typeof callerRole !== "number") return callerRole
   if (!(await groupExistsInOrg(c.env, orgId, groupId))) return c.json({ error: "group not found" }, 404)
   await removeGroupMember(c.env, groupId, targetUserId)
+  // AQU-2355 / AQU-2354: leaving a team removes exactly the lanes the team gave
+  // (rows a direct grant wrote stay, at their own level).
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, await loadTeamProjectIds(c.env.AQUILLA_PG, groupId), [targetUserId], user.id)
   await auditMembershipChange(c.env, user, {
     action: "team.member.remove",
     where: { scope: "team", orgId, groupId },
@@ -1428,7 +1439,6 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
   const user = c.get("user")
   const orgId = parseInt(c.req.param("orgId"), 10)
   if (!Number.isFinite(orgId)) return c.json({ error: "invalid orgId" }, 400)
-  const token = c.req.param("token")
 
   const callerRole = await resolveOrgWriteRole(
     c,
@@ -1439,6 +1449,19 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
   )
   if (typeof callerRole !== "number") return callerRole
 
+  // The People list names an invite by its ref, not its token (services/invite-ref.ts).
+  const pending = await c.env.AQUILLA_PG.prepare(
+    "SELECT token FROM org_invites WHERE org_id = ? AND used_at IS NULL",
+  )
+    .bind(orgId)
+    .all<{ token: string }>()
+  const token = await resolveInviteToken(
+    (pending.results ?? []).map((r) => r.token),
+    c.req.param("token"),
+  )
+  // Nothing pending by that name: say so, so a cancel that removed nothing is not reported as done.
+  if (!token) return c.json({ ok: true, removed: false })
+
   const invite = await isAdminActor(c.env, user)
     ? await c.env.AQUILLA_PG.prepare(
         "SELECT role_level, email FROM org_invites WHERE token = ? AND org_id = ? AND used_at IS NULL",
@@ -1446,12 +1469,14 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
         .bind(token, orgId)
         .first<{ role_level: number; email: string | null }>()
     : null
-  await c.env.AQUILLA_PG.prepare(
+  const result = await c.env.AQUILLA_PG.prepare(
     `DELETE FROM org_invites WHERE token = ? AND org_id = ? AND used_at IS NULL`,
   )
     .bind(token, orgId)
     .run()
-  if (invite) {
+  const changes = result.meta?.changes
+  const removed = typeof changes === "number" ? changes > 0 : true
+  if (removed && invite) {
     await auditMembershipChange(c.env, user, {
       action: "org.invite.revoke",
       where: { scope: "org", orgId },
@@ -1460,7 +1485,7 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
       email: invite.email,
     })
   }
-  return c.json({ ok: true })
+  return c.json({ ok: true, removed })
 })
 
 orgs.post("/accept-invite", zValidator("json", acceptOrgInviteBody), async (c) => {
@@ -1630,12 +1655,14 @@ orgs.delete("/:orgId/members/me", async (c) => {
     }
   }
 
+  const leftTeamProjects = await orgTeamProjectsOf(c.env, orgId, user.id)
   await c.env.AQUILLA_PG.batch([
     c.env.AQUILLA_PG.prepare("DELETE FROM org_members WHERE org_id = ? AND user_id = ?").bind(orgId, user.id),
     c.env.AQUILLA_PG.prepare(
       `DELETE FROM group_members WHERE user_id = ? AND group_id IN (SELECT id FROM groups WHERE org_id = ?)`,
     ).bind(user.id, orgId),
   ])
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, leftTeamProjects, [user.id], user.id)
   await auditMembershipChange(c.env, user, {
     action: "org.member.remove",
     where: { scope: "org", orgId },
@@ -1691,6 +1718,8 @@ orgs.delete("/:orgId/members/:userId", async (c) => {
       409,
     )
   }
+  // AQU-2355: read the projects their teams reach before the memberships go.
+  const removedTeamProjects = await orgTeamProjectsOf(c.env, orgId, targetUserId)
   // AQU-2321: read what this membership (and the teams it takes) opens before
   // the delete. The direct-grant projects above are notified below on their
   // own, so they are left out here to send each project one notice.
@@ -1718,6 +1747,9 @@ orgs.delete("/:orgId/members/:userId", async (c) => {
         WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
     ).bind(targetUserId, orgId),
   ])
+  // AQU-2355: the batch above cleared this org's projects. This takes the
+  // team-given rows on any project those teams reach outside it.
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, removedTeamProjects, [targetUserId], user.id)
   for (const project of grantedProjects.results ?? []) {
     const notifyPromise = notifySyncWorkerOfMemberRemoval(c.env, project.id, {
       userId: targetUserId,
@@ -1839,8 +1871,8 @@ orgs.post("/:orgId/groups/:groupId/projects", zValidator("json", attachBody), as
   const result = await attachGroupProject(c.env, orgId, groupId, projectId, roleLevel, user.id)
   if (result === "no-project") return c.json({ error: "project not found" }, 404)
   if (result === "cross-org") return c.json({ error: "project is not in this org" }, 409)
-  // AQU-1813: a named lane list freezes the attachment to those lanes. Omitting
-  // it keeps the living "every lane" attachment the Codex sync still sends.
+  // AQU-1813 / AQU-2355: the attachment lists its lanes. Omitting the list
+  // means every current lane; a lane created later is not added.
   await saveTeamLaneSelection(c.env.AQUILLA_PG, groupId, projectId, selection.selection)
   await applyTeamRosterLaneChecks(c.env.AQUILLA_PG, groupId, projectId, user.id)
   await auditMembershipChange(c.env, user, {
@@ -1928,5 +1960,27 @@ orgs.delete("/:orgId/groups/:groupId/projects/:projectId", async (c) => {
   })
   return c.json({ removed: true })
 })
+
+/** AQU-2355: the people on a team, read before the team is deleted. */
+async function teamMemberIds(env: Env, groupId: number): Promise<number[]> {
+  const { results } = await env.AQUILLA_PG.prepare("SELECT user_id FROM group_members WHERE group_id = ?")
+    .bind(groupId)
+    .all<{ user_id: number | string }>()
+  return (results ?? []).map((row) => Number(row.user_id))
+}
+
+/** AQU-2355: the projects a person reaches through this org's teams, read before they leave them. */
+async function orgTeamProjectsOf(env: Env, orgId: number, userId: number): Promise<string[]> {
+  const { results } = await env.AQUILLA_PG.prepare(
+    `SELECT DISTINCT gpg.project_id
+       FROM group_members gm
+       JOIN groups g ON g.id = gm.group_id AND g.org_id = ?
+       JOIN group_project_grants gpg ON gpg.group_id = gm.group_id
+      WHERE gm.user_id = ?`,
+  )
+    .bind(orgId, userId)
+    .all<{ project_id: string }>()
+  return (results ?? []).map((row) => row.project_id)
+}
 
 export default orgs

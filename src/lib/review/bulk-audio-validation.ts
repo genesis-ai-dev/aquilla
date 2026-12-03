@@ -11,6 +11,7 @@
 // signed off on its own.
 import { isInMemberScope, type MemberScope } from "@/lib/sync/member-scopes"
 import type { AudioValidationTake } from "@/components/cell/AudioValidationControl"
+import { myTakeVote } from "@/lib/audio/audio-validation-permissions"
 
 export interface BulkAudioCell {
   fileId: string
@@ -36,8 +37,10 @@ export function isBulkAudioValidatableByMe(
   // only deliberately and one at a time, never swept up by a bulk action.
   if (take.isGenerated) return false
   // Already mine — a second vote folds away server-side, but it would make the
-  // count the button promised disagree with the work it did.
-  if (take.validators.includes(username)) return false
+  // count the button promised disagree with the work it did. Your automatic
+  // vote on your own fresh take is not yours yet (AQU-2733): the batch
+  // replaces it with your approval.
+  if (myTakeVote(take, username) === "mine") return false
   return true
 }
 

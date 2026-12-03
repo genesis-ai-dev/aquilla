@@ -53,12 +53,17 @@ interface AudioRowRaw {
   /** AQU-2296: username → the server clock of that person's vote, as the
    *  route's `jsonb_object_agg(...)::text`. Absent on a hand-built row. */
   validator_decided_ts?: string | Record<string, unknown> | null
+  /** AQU-2733: which of `validators` is the recorder's automatic vote from
+   *  when the take was made. Absent on a hand-built row. */
+  auto_validators?: string[] | string | null
   /** AQU-1767: the take this row was cut from (its group's root), or null. */
   piece_of?: string | null
   /** 0186: what ASR heard, and the AI-cleanup provenance (JSON text). */
   asr_text?: string | null
   asr_model?: string | null
   transcript_ai?: string | null
+  /** AQU-2733: whose words the transcript is; NULL before 0214. */
+  transcript_by_person?: boolean | string | null
 }
 
 export interface AttachmentOut {
@@ -120,6 +125,12 @@ export interface AttachmentOut {
    */
   validatorDecidedTs: Record<string, number>
   /**
+   * AQU-2733: which of `validators` is the recorder's vote the app cast for
+   * them when the take was made, not one a person gave. Sent only when there
+   * is one. The transcript check leaves those out.
+   */
+  autoValidators?: string[]
+  /**
    * 'dub' — somebody's translation of this line. 'source' — the shared
    * programme audio an import attached, which sits SELECTED on every cell of a
    * media file and is therefore never counted, never validated, and never
@@ -148,6 +159,10 @@ export interface AttachmentOut {
   asrModel: string | null
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi: { model: string; at: number; changes: number } | null
+  /** AQU-2733: true when a person saved the transcript's words, false when a
+   *  transcription or an AI cleanup wrote them. Absent when unknown (written
+   *  before 0214). */
+  transcriptByPerson?: boolean
 }
 
 function parseTranscriptAi(raw: string | null | undefined): AttachmentOut["transcriptAi"] {
@@ -179,6 +194,12 @@ function normalizeValidators(raw: unknown): string[] {
   // Usernames cannot contain a comma or a quote, so a plain split is enough;
   // the quotes Postgres adds around awkward values are stripped anyway.
   return inner.split(",").map((v) => v.trim().replace(/^"|"$/g, "")).filter(Boolean)
+}
+
+/** AQU-2733: present only when somebody's vote is the automatic one. */
+function autoValidatorsOf(raw: unknown): { autoValidators?: string[] } {
+  const names = normalizeValidators(raw)
+  return names.length > 0 ? { autoValidators: names } : {}
 }
 
 /**
@@ -281,12 +302,14 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       validatorCount: Number(r.validator_count ?? 0) || 0,
       validators: normalizeValidators(r.validators),
       validatorDecidedTs: normalizeValidatorStamps(r.validator_decided_ts),
+      ...autoValidatorsOf(r.auto_validators),
       role: r.role === "source" ? "source" : "dub",
       recordedBy: r.created_by ?? null,
       pieceOf: r.piece_of ?? null,
       asrText: r.asr_text ?? null,
       asrModel: r.asr_model ?? null,
       transcriptAi: parseTranscriptAi(r.transcript_ai),
+      ...(r.transcript_by_person == null ? {} : { transcriptByPerson: r.transcript_by_person === true || r.transcript_by_person === 't' || r.transcript_by_person === 'true' }),
     }
     if (r.timings_json) {
       try {

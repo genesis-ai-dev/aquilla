@@ -1325,6 +1325,16 @@ export function buildEventProjectionStmts(
               )
               .bind(event.projectId, event.fileId, event.cellId),
           )
+          // AQU-2733: and the transcript's words are now a person's, so
+          // Transcribe again asks before replacing them.
+          stmts.push(
+            db
+              .prepare(
+                `UPDATE cell_audio SET transcript_by_person = true
+                  WHERE project_id = ? AND file_id = ? AND cell_id = ? AND role = 'source'`,
+              )
+              .bind(event.projectId, event.fileId, event.cellId),
+          )
           if (!opts?.deferFileCounters)
             stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
           return ['cells', 'files', 'cell_audio']
@@ -2163,9 +2173,9 @@ case 'cell.audio.attach': {
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type,
               voice_id, reference_audio_id, duration_ms, label, trim_start_ms, trim_end_ms,
-              timings_json, asr_text, asr_model, transcript_ai,
+              timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
               selected, deleted, event_id, created_ts, role, created_by, lane_id, piece_of
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
                       ${attachPieceOf ? attachPieceLaneSql() : audioLaneResolveSql()}, ?)
             ON CONFLICT(project_id, file_id, cell_id, audio_id) DO UPDATE SET
               slot               = excluded.slot,
@@ -2197,6 +2207,10 @@ case 'cell.audio.attach': {
               transcript_ai      = CASE WHEN excluded.transcript_ai IS NOT NULL THEN excluded.transcript_ai
                                         WHEN excluded.timings_json IS NOT NULL THEN NULL
                                         ELSE cell_audio.transcript_ai END,
+              -- AQU-2733: whose words these are. Decided by every attach that
+              -- writes words (bound NULL when it writes none), kept by the rest.
+              transcript_by_person = CASE WHEN excluded.timings_json IS NOT NULL THEN excluded.transcript_by_person
+                                          ELSE cell_audio.transcript_by_person END,
               selected           = ${wordsOnly ? 'cell_audio.selected' : '1'},
               deleted            = ${wordsOnly ? 'cell_audio.deleted' : '0'},
               event_id           = excluded.event_id,
@@ -2253,6 +2267,10 @@ case 'cell.audio.attach': {
             p.asr && typeof p.asr.text === 'string' ? p.asr.text : null,
             p.asr && typeof p.asr.model === 'string' ? p.asr.model : null,
             p.transcriptAi ? JSON.stringify(p.transcriptAi) : null,
+            // AQU-2733: a person's save says so; any other words are the
+            // machine's (an AI cleanup never counts as a person's, even if a
+            // client sent both). No words, no opinion.
+            p.timings ? (p.byPerson === true && !p.transcriptAi) : null,
             event.id,
             event.serverTs,
             // AQU-490: 'source' only when the attach says so — an import
@@ -2599,14 +2617,18 @@ case 'cell.audio.attach': {
           .prepare(
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type, voice_id,
-              reference_audio_id, duration_ms, timings_json, selected, deleted, event_id,
+              reference_audio_id, duration_ms, timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
+              selected, deleted, event_id,
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
               created_by, role, target_offset_ms, recordings_offset_ms, piece_of,
               gain_db, fade_in_ms, fade_out_ms,
               loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs
             )
+            -- AQU-2733 review: the words' provenance travels with them, so a
+            -- piece whose transcript a person corrected still reads corrected.
             SELECT a.project_id, a.file_id, a.cell_id, ?, a.slot, a.url, a.mime_type, a.voice_id,
-                   a.reference_audio_id, a.duration_ms, a.timings_json, a.selected, 0, ?,
+                   a.reference_audio_id, a.duration_ms, a.timings_json, a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person,
+                   a.selected, 0, ?,
                    ?, a.lane_id, ?, a.trim_end_ms, COALESCE(?, a.label), 0,
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,
                    COALESCE(a.piece_of, a.audio_id),
@@ -2992,15 +3014,21 @@ case 'cell.audio.attach': {
               // a fact about the take. NULL while the take itself is
               // un-backfilled (AQU-1616); the SET below fills it on the next
               // vote once the take has one.
+              //
+              // AQU-2733: `auto` is the vote's own marker, true only when the
+              // recorder's app cast it for a fresh take. A newer vote replaces
+              // it, so a clicked approval (no marker) clears it. Older clients
+              // never send it, so their votes count as a person's.
               `INSERT INTO cell_audio_validators (
-                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id
+                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id, auto
                ) VALUES (?, ?, ?, ?, ?, ?, (
                  SELECT lane_id FROM cell_audio
                   WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
-               ))
+               ), ?)
                ON CONFLICT(project_id, file_id, cell_id, audio_id, username)
                DO UPDATE SET decided_ts = excluded.decided_ts,
-                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id)
+                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id),
+                             auto = excluded.auto
                  WHERE excluded.decided_ts > cell_audio_validators.decided_ts`,
             )
             .bind(
@@ -3014,6 +3042,7 @@ case 'cell.audio.attach': {
               event.fileId,
               event.cellId,
               p.audioId,
+              p.auto === true,
             ),
         )
       } else {

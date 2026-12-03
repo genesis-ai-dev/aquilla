@@ -291,6 +291,8 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { sessionKey } from "@/lib/frontier/session-store"
 import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
+import { sectionsToTranscribe } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
 import { endTranscribeRunToast, lineWordsToast } from "@/lib/audio/transcribe-report"
 import { runLineWords, wordsOf, type LineWordsIdentity } from "@/lib/audio/line-words-run"
@@ -739,7 +741,8 @@ import { getBookName } from "@/lib/file-labeling/bible-book-names"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { visibleFootnoteEntriesFor } from "@/lib/footnotes/visible-entries"
 import { useExtensionEditorRev4 } from "./tools/useExtensionEditorRev4"
-import { audioBlockedReason, audioEntryFromCell, audioValidationScope, audioValidationTakes, takeVoteState } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, audioEntryFromCell, audioValidationScope, audioValidationTakes, myTakeVote, takeVoteState, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { audioVoteStepData, sendAudioVote } from "@/lib/history/audio-vote-step"
 import { clearSelection, getSelectedIds, setSelection } from "@/lib/audio/selection"
 import { useFileMilestones } from "@/hooks/useFileMilestones"
 import {
@@ -8873,10 +8876,11 @@ export function ProjectWorkspace() {
   /**
    * The statistical gloss the BT tab shows for a cell.
    *
-   * Two sources, in order: a contributor's saved correction when one still
-   * describes the text on screen (AQU-1408 §1), otherwise the corpus-derived
-   * gloss computed here on demand. `corrected` says which, because the reader
-   * is being asked to trust one of them.
+   * Two sources, in order: a contributor's saved correction (AQU-1408 §1) —
+   * marked `stale` once it no longer describes the text on screen (AQU-2736),
+   * never dropped — otherwise the corpus-derived gloss computed here on
+   * demand. `corrected` says which, because the reader is being asked to
+   * trust one of them.
    */
   const getStatisticalBt = useCallback((translatedText: string, cellId: string): GlossReading => {
     if (!translatedText.trim()) return { text: "", corrected: false }
@@ -11696,7 +11700,7 @@ export function ProjectWorkspace() {
         ? findLineWordsRun({ projectId: line.projectId, fileId: line.fileId, cellId: line.cellId, audioId: line.audioId, lo, hi })
         : null
       const plan = planLineSplit({ line, pieces, cell: cellWithAudio(line.cellId), kept: kept?.line ? wordsOf(kept.line) : null, ...(given ? { given } : {}) })
-      const result = await splitRecordingLine({ line, pieces: plan.pieces, author: currentUsername, ...(plan.heard ? { heard: plan.heard } : {}) })
+      const result = await splitRecordingLine({ line, pieces: plan.pieces, author: currentUsername, ...(plan.heard ? { heard: plan.heard } : {}), ...(plan.byPerson ? { byPerson: true } : {}) })
       if (!result) return false
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       revalidateCells()
@@ -13746,7 +13750,9 @@ export function ProjectWorkspace() {
         { roleLevel: project?.syncRole?.level ?? null, username: currentUsername },
         () => "",
       )) {
-        if (take.canValidate && !take.isGenerated && !take.validators.includes(currentUsername)) {
+        // AQU-2733: your automatic vote is not your approval yet; the run
+        // replaces it, so it counts.
+        if (take.canValidate && !take.isGenerated && myTakeVote(take, currentUsername) !== "mine") {
           count++
         }
       }
@@ -14227,7 +14233,7 @@ export function ProjectWorkspace() {
       // set of files precisely for that.
       const cells = audioCueCells
         ?? mergeCellsWithAudio(getActiveCells(), audioValidationByCellId)
-      const targets: Array<{ fileId: string; cellId: string; audioId: string }> = []
+      const targets: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
       for (const cell of cells) {
         if (!isInMemberScope(myScopes, cell.fileId, activeLane)) continue
         for (const take of audioValidationTakes(
@@ -14241,8 +14247,11 @@ export function ProjectWorkspace() {
           // choose to sign off one at a time rather than sweep up in a batch.
           if (!take.canValidate) continue
           if (take.isGenerated) continue
-          if (take.validators.includes(currentUsername)) continue
-          targets.push({ fileId: cell.fileId, cellId: cell.id, audioId: take.audioId })
+          // AQU-2733: a take carrying only your automatic vote is not yet
+          // approved by you — the run replaces it with your own.
+          const mine = myTakeVote(take, currentUsername)
+          if (mine === "mine") continue
+          targets.push({ fileId: cell.fileId, cellId: cell.id, audioId: take.audioId, mine })
         }
       }
       if (targets.length === 0) return
@@ -14277,7 +14286,7 @@ export function ProjectWorkspace() {
                 })
                 recordStep({
                   kind: "vote.audio",
-                  data: { cellId: target.cellId, audioId: target.audioId, voted: true },
+                  data: audioVoteStepData(target.cellId, target.audioId, true, target.mine),
                   labelKey: "editor.history.stepValidateAudio",
                   fileId: activeFileId,
                 })
@@ -15184,10 +15193,11 @@ export function ProjectWorkspace() {
       // Recorded as the vote starts, so an Undo pressed while it saves undoes
       // this vote; dropped if the vote fails.
       let settle: (ok: boolean) => void = () => {}
+      // AQU-2733: Undo puts your automatic vote back as it was, automatic.
       recordStep(
         {
           kind: "vote.audio",
-          data: { cellId, audioId, voted: validated },
+          data: audioVoteStepData(cellId, audioId, validated, myTakeVote(cur.att, currentUsername)),
           labelKey: validated ? "editor.history.stepValidateAudio" : "editor.history.stepUnvalidateAudio",
           fileId: activeFileId,
           fileName: activeFileNameRef.current,
@@ -15885,13 +15895,18 @@ export function ProjectWorkspace() {
       // Resolved, then de-duplicated by id: two subtitles performed by ONE
       // heard line would otherwise transcribe the same take twice, racing each
       // other for the same attachment.
-      const cells = [
+      const selected = [
         ...new Map(cellIds.flatMap((id) => takeCellsFor(id)).map((c) => [c.id, c])).values(),
       ]
+      // AQU-2733: a person's edit wins. Replacing transcripts someone
+      // corrected by hand asks once, naming how many; declined, those are
+      // left as they are and the rest still run.
+      const cells = sectionsToTranscribe(
+        selected,
+        loadTranscriptCorrections(project.id),
+        (count) => window.confirm(t("workspace.transcriptPreview.confirmReplaceEditedMany", { count })),
+      )
       if (cells.length === 0) return
-      // EVERY FILE THE RUN ACTUALLY TOUCHED, not just the one on screen. The
-      // takes live in the cue sibling, so notifying only the active file leaves
-      // the timeline showing pre-transcription state until a reload.
       // The run flushes and pokes every file it touched (the takes may live in
       // the cue sibling). AQU-2375: quiet as before unless a row failed, then
       // it says how many and offers to retry them.
@@ -15904,7 +15919,7 @@ export function ProjectWorkspace() {
         quiet: true,
       })
     },
-    [activeFileId, project, takeCellsFor, runTranscriptionReported],
+    [activeFileId, project, takeCellsFor, runTranscriptionReported, t],
   )
 
   // AQU-646 round 8: the text table's add/remove controls. Live only in the
@@ -18880,14 +18895,15 @@ export function ProjectWorkspace() {
         },
         readAudioVote: (cellId, audioId) => {
           const att = readAtt(cellId, audioId)
-          return att ? (att.validators ?? []).includes(currentUsername) : null
+          return att ? myTakeVote(att, currentUsername) : null
         },
-        setAudioVote: async (cellId, audioId, voted) => {
+        setAudioVote: async (cellId, audioId, to) => {
           if (!project?.id) return
           const owner = resolveTakeCellRef.current(cellId)
           if (!owner) return
-          const emit = voted ? emitCellAudioValidate : emitCellAudioUnvalidate
-          await emit({
+          // AQU-2733: an Undo that brings back your automatic vote brings it
+          // back automatic, as it was (sendAudioVote).
+          await sendAudioVote(to, {
             projectId: project.id,
             fileId: owner.fileId,
             cellId,
@@ -18895,7 +18911,7 @@ export function ProjectWorkspace() {
             ...(activeLane ? { targetLang: activeLane } : {}),
             author: currentUsername,
             surface: "cell",
-          })
+          }, { validate: emitCellAudioValidate, unvalidate: emitCellAudioUnvalidate })
           await commitAudioValidation([owner.fileId], { getTokenForFile: getTokenForProjectFile })
         },
         readSettings: (keys) => readProjectSettingsFor(project?.id ?? null, keys),

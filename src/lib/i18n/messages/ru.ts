@@ -6585,7 +6585,6 @@ export const ru: Catalog = {
   "workspace.transcribeBadge.failed": "Расшифровка не удалась",
   "workspace.transcribeBadge.doneTooltip": "Расшифровано {words} за {secs} с",
   "workspace.transcriptPreview.transcribeAgain": "Расшифровать снова",
-  "workspace.transcriptPreview.useWhatWasHeard": "Использовать услышанное",
   "workspace.transcriptPreview.useAsText": "Использовать как текст",
   "workspace.errorBoundary.reload": "Перезагрузить",
   "workspace.updateNotice.reloading": "Обновление {app}…",

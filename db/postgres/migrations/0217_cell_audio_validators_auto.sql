@@ -27,7 +27,15 @@
 -- read it. Nullable with no default (metadata-only): NULL is a transcript
 -- written before this ships, which the app judges as it did before.
 --
--- Numbered 0214: dev ends at 0213.
+-- Numbered 0217. It landed on dev as 0214 beside
+-- 0214_team_attachments_list_their_lanes.sql: the two PRs merged twelve
+-- minutes apart on Dec 3 2026, each checked against a dev that ended at 0213.
+-- By the time anyone saw it, dev and production had both applied this file
+-- under the 0214 name. Both statements are IF NOT EXISTS, so applying it again
+-- under this name changes nothing, and it stays on the migration gate's
+-- additive list. The ledger keeps a row for the old name, which
+-- `neon:status` reports as "ledger row has no matching file"; that line is
+-- informational.
 
 ALTER TABLE cell_audio_validators ADD COLUMN IF NOT EXISTS auto BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE cell_audio ADD COLUMN IF NOT EXISTS transcript_by_person BOOLEAN;

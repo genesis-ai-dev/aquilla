@@ -259,6 +259,20 @@ export function canSetTrackVolume(roleLevel: number | null | undefined): boolean
 }
 
 /**
+ * The kind whose floor an event is held to. A `file.track.set` whose patch
+ * sets only `volumeDb` is held to `cell.audio.gain`'s (the fader); every other
+ * event to its own kind's. Mirrors the server's `trackPatchRoleFloor`, so the
+ * app never refuses a volume move the server would take (AQU-2798, Dec 1: a
+ * contributor's film slider was refused here before it was ever sent).
+ */
+export function floorKindFor(kind: string, payload: unknown): string {
+  if (kind !== "file.track.set") return kind
+  const patch = typeof payload === "object" && payload !== null ? (payload as { patch?: unknown }).patch : undefined
+  const keys = typeof patch === "object" && patch !== null && !Array.isArray(patch) ? Object.keys(patch) : []
+  return keys.length > 0 && keys.every((k) => k === "volumeDb") ? "cell.audio.gain" : kind
+}
+
+/**
  * AQU-1000 — CLIENT MIRROR of the server's foreign-comment floors.
  *
  * `REQUIRED_ROLE` above is only half the comment policy. Every comment

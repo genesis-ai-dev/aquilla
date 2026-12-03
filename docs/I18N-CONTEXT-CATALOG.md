@@ -437,7 +437,73 @@ pnpm i18n:coverage
 
 Or run the fill yourself with a model key (the variables are at the top of
 `scripts/i18n-fill.ts`): `pnpm i18n:fill`, or `pnpm i18n:fill --dry-run` to read the filled
-packets without importing them.
+packets without importing them. `--locale <code>` (repeatable) narrows a run to the locales
+it names.
+
+#### A review by a fluent speaker
+
+`pnpm i18n:todo` lists only what is still English, so it cannot show a reviewer a
+translation that is wrong. The review file does: every string of one locale with its
+English, what the locale ships now, and the context note. A project lead runs two commands;
+the reviewer needs a spreadsheet and nothing else.
+
+1. **Export.** `pnpm i18n:review zh-Hant` writes `i18n-review/zh-Hant.review.csv`
+   (gitignored), one row per string in catalog order. A counted string is one row per plural
+   form the language has (`search.resultCount#one`). The `status` column says `translated`,
+   `untranslated` (the cell is empty and the app shows English) or `stale` (the English was
+   reworded after the translation was made).
+2. **Send the file to the reviewer.** It opens in Excel, Numbers and Google Sheets. The
+   reviewer types over the `translation` column, correcting a wrong cell or filling an empty
+   one, and saves it as CSV again ("CSV UTF-8" in Excel). Filtering on `status` finds the
+   empty and stale rows.
+3. **Import and open a pull request.** On a branch from current `dev`, run
+   `pnpm i18n:import-review zh-Hant <file>`. It lists every row it did not import, by key,
+   with the reason, then writes the catalog, the source hashes and the baseline through the
+   same merge as `pnpm i18n:import`. The pull request holds those generated files and nothing
+   else, like the one the fill job opens. Send the refused rows back to the reviewer.
+
+What the reviewer must not change:
+
+- **The `key` column**, the `ref` column and the header row. A row whose key the import does
+  not know is skipped. `english`, `status` and `context` are there to read, and an edit to
+  them changes nothing in the app.
+- **Anything in braces.** The app replaces `{count}` with a value, so it has to appear in
+  the translation exactly as it does in the English, wherever the grammar wants it. A row
+  that renames, drops or adds one is refused. One form of a counted string may leave
+  `{count}` out.
+- **An apostrophe in front of `+`, `-`, `=` or `@`** at the start of a cell. It stops the
+  spreadsheet from running the cell as a formula, and the import takes it off.
+
+What the import does with a row (`scripts/lib/i18n-review.ts::planReviewImport`):
+
+- Only a cell the reviewer changed is imported. `ref` records the row as it was exported, so
+  a translation that the fill job or another review updated in the meantime stays as it
+  ships. A file that comes back late cannot put old text back.
+- An emptied cell deletes nothing, and a cell typed as the English is not a translation.
+  Both are listed and skipped.
+- A correction made against English that has since been reworded is refused. Export again
+  and review that row against the new English.
+- Line endings and the space at either end of a cell are not changes. A translation takes
+  the English's own leading and trailing space, as the fill writes it.
+- The file is CSV with a byte-order mark, which is what makes Excel read and save it as
+  UTF-8. A file saved in another encoding is refused whole. Semicolons or tabs between the
+  columns are read too.
+
+### Translating the backlog
+
+The baseline was written with every string that was untranslated on the day, and the fill
+after a merge leaves those alone. `--backlog` is the sweep that translates them: the packet
+is written without `--new`, so it is everything a locale still shows in English or has out
+of date, and the rest of the run is the same.
+
+```bash
+gh workflow run i18n-fill.yml -f backlog=true -f locales="zh-Hant zh-Hans"   # on dev, lands as a pull request
+pnpm i18n:fill --backlog --locale zh-Hant --locale zh-Hans                  # the same, here, with a model key
+```
+
+Leave the locales out for every locale. A locale's backlog is over a hundred model requests,
+so nothing starts this run but a person. A string it could not translate stays in the
+baseline, where the nightly retry does not look: run the backlog again for it.
 
 A packet is seeded with English, and the importer treats a value still equal to English as
 skipped, so a packet you didn't fill is a no-op. Translate each locale on its own terms; the
@@ -461,7 +527,8 @@ Chinese).
 New and reworded strings are translated within minutes of reaching `dev`. Release cuts start
 hourly, so a release usually carries its own strings translated; one cut between a merge and
 its fill ships those strings in English until the next release. The backlog in the baseline
-shrinks whenever someone runs a sweep: `pnpm
+shrinks whenever someone runs a sweep, by hand or with `--backlog` ("Translating the
+backlog", above): `pnpm
 i18n:todo --locale <code>` lists every string a locale still shows in English, with the English
 and the context note. That file is also the answer when a partner asks which strings still
 need translating.

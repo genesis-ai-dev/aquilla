@@ -51,6 +51,7 @@ vi.mock("@/lib/posthog", () => ({
 import type { AudioAttachmentOut, CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
 import { playingInSlot } from "@/lib/history/take-steps"
+import * as historyModule from "@/lib/history/history"
 import { lineStore, type TestLine, LINE_WORDS } from "@/test-utils/line-store"
 import { createHealthCardNamer } from "@/lib/health/health-card-rows"
 
@@ -838,6 +839,29 @@ describe("SelectionBar — Validate recordings", () => {
     vi.restoreAllMocks()
   })
 
+  // AQU-2733 review 5: Undo of a selection's approve (or withdrawal) of your
+  // automatic vote brings it back automatic, so the step must say it was.
+  it("records that your vote was automatic in the selection's history step", async () => {
+    selectBoth()
+    const record = vi.spyOn(historyModule, "recordGroup")
+    const auto = { validatorCount: 1, validators: ["alice"], autoValidators: ["alice"], recordedBy: "alice" }
+    const { unmount } = renderBar(makeProject(ROLE.REVIEWER), CELLS, [], "", { audioByCellId: audioMap(auto) })
+    fireEvent.click(screen.getByRole("button", { name: /^validate audio/i }))
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+    expect(record.mock.calls[0][1]).toEqual([expect.objectContaining({
+      kind: "vote.audio", data: { cellId: "cell-1", audioId: "take-1", voted: true, before: "auto" },
+    })])
+    unmount()
+    record.mockClear()
+    renderBar(makeProject(ROLE.REVIEWER), CELLS, [], "", { audioByCellId: audioMap(auto) })
+    fireEvent.click(screen.getByRole("button", { name: /remove my audio validations/i }))
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+    expect(record.mock.calls[0][1]).toEqual([expect.objectContaining({
+      kind: "vote.audio", data: { cellId: "cell-1", audioId: "take-1", voted: false, before: "auto" },
+    })])
+    vi.restoreAllMocks()
+  })
+
   it("withdraws my vote and says how many it took back", async () => {
     selectBoth()
     renderBar(makeProject(ROLE.REVIEWER), CELLS, [], "", {
@@ -1488,6 +1512,57 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
 
     const [ctx] = vi.mocked(startQueue).mock.calls[0]
     expect(ctx.snapshot).toBe(true)
+    expect(ctx.only).toBeUndefined()
+    expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-3"])
+  })
+
+  // Sam, Nov 27 (AQU-2798): with Split into milestones on, following the
+  // recordings, the milestone is a window onto the film's clock. A run of
+  // chosen lines inside it plays each line where it sits there, film or not:
+  // a run of the milestone's lines, never the chosen lines laid back to back
+  // from the milestone's start.
+  it("inside a milestone's window, plays the chosen lines where they sit, with no film too", async () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-3"]))
+    const audio = audioMapFor(["cell-1", "cell-3"])
+    const lines = mergeCellsWithAudio(THREE, audio)
+    renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+      audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: lines,
+      programmeTracks: { layerSlots: [], layerTrackSlots: [], originSec: 750 },
+    })
+    expect(playButton().textContent).toContain("2")
+
+    await userEvent.setup().click(playButton())
+
+    const [ctx] = vi.mocked(startQueue).mock.calls[0]
+    expect(ctx.cells).toBe(lines)
+    expect([...(ctx.only ?? [])].sort()).toEqual(["cell-1", "cell-3"])
+  })
+
+  it("the first milestone (its window starts at 0:00) does the same", async () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-3"]))
+    const audio = audioMapFor(["cell-1", "cell-3"])
+    const lines = mergeCellsWithAudio(THREE, audio)
+    renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+      audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: lines,
+      programmeTracks: { layerSlots: [], layerTrackSlots: [], originSec: 0 },
+    })
+    await userEvent.setup().click(playButton())
+    const [ctx] = vi.mocked(startQueue).mock.calls[0]
+    expect(ctx.cells).toBe(lines)
+    expect([...(ctx.only ?? [])].sort()).toEqual(["cell-1", "cell-3"])
+  })
+
+  it("a chosen line outside the milestone's lines is never dropped: they play on their own", async () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-3"]))
+    const audio = audioMapFor(["cell-1", "cell-3"])
+    const lines = mergeCellsWithAudio(THREE, audio).slice(0, 2)
+    renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+      audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: lines,
+      programmeTracks: { layerSlots: [], layerTrackSlots: [], originSec: 750 },
+    })
+    expect(playButton().textContent).toContain("2")
+    await userEvent.setup().click(playButton())
+    const [ctx] = vi.mocked(startQueue).mock.calls[0]
     expect(ctx.only).toBeUndefined()
     expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-3"])
   })

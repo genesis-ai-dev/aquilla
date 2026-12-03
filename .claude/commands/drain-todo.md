@@ -57,23 +57,26 @@ Follow `.claude/commands/issue.md` Steps 1 to 2.5 for this issue:
   `cd sync-worker && npm test` if you changed those workers.
 - Commit with `AQU-###` in the message.
 - Reconcile the spec in the `aquilla-specs` checkout as a regression-guard acceptance criterion. Commit
-  there with `AQU-###`, staging only your files. If no spec change is needed, say so in the Linear comment
-  and name the section you checked.
+  there with `AQU-###`, staging only your files. Commit only: Step 6 says when to push it. If no spec
+  change is needed, say so in the Linear comment and name the section you checked.
 
-When verified and committed, move the issue to `Fixed` and comment what changed and exactly how it was
-verified. **Do not deploy and do not advance past `Fixed`.** Never claim `Fixed` if a verification gate
-was bypassed.
+When verified, committed, **pushed and its PR is open (Step 6)**, move the issue to `Fixed` and comment
+what changed and exactly how it was verified. Check first that `git ls-remote --heads origin <branch>`
+prints the branch: a fix that exists only in this run's container is not `Fixed`. **Do not deploy and do
+not advance past `Fixed`.** Never claim `Fixed` if a verification gate was bypassed.
 
 ## Step 5 — If you cannot finish: hand off, never strand
 
 `Dispatched` means a live run is working **right now**. Do not leave a stalled issue there. Follow
 `issue.md` Step 2, item 6:
 
-1. Push the branch if it has commits.
+1. Push the branch if it has commits (Step 6 says how). If the push is refused, the patch you attached
+   to the issue is the branch: name it and its base commit in the handoff comment.
 2. Post a handoff comment: what you tried, what you ruled out, the blocker, concrete next steps, the branch.
 3. Set the status:
    - work remains, nothing external blocks it → `Todo` (the next run resumes from the branch);
-   - an environment or access blocker (no Docker, no prod DB, missing credentials) → `Blocked`, quoting it;
+   - an environment or access blocker (no Docker, no prod DB, missing credentials, a pre-push gate that
+     fails the same way on a clean `origin/dev`) → `Blocked`, quoting it;
    - mistaken, already satisfied, or needs a human decision → `Triage`, with a one-line reason.
 
 ## Step 6 — Branch and PR (one issue = one branch = one PR)
@@ -85,6 +88,30 @@ was bypassed.
   agent branch. The `agent-integration-*` scheme
   is retired: do not create, reuse or extend those branches, and leave any open ones to the dev team.
   Never force-push, rewrite history, or push directly to `main` or `dev`.
+- **Save the work before you push, every time.** A commit that exists only in this run's container is
+  lost when the container is reclaimed, and a refused push used to mean exactly that (AQU-2546).
+  Before the first `git push`:
+  1. Run `git format-patch origin/dev --stdout > AQU-###.patch` and attach the file to the Linear issue,
+     in a comment that gives the base commit (`git rev-parse origin/dev`). If the attachment fails, paste
+     the patch into the comment in a fenced block. `git am AQU-###.patch` on that base recovers the work.
+  2. Do the same in the `aquilla-specs` checkout if you committed there. **Push the spec commit only
+     after the app branch is on `origin`.** A pushed spec for an unpushed fix describes behaviour the
+     app does not have.
+- **Get the container ready for the pre-push gate.** `git push` runs `pnpm test:e2e:affected`, which
+  needs a Postgres and the Chromium build that Playwright is pinned to:
+  - Postgres: with no Docker daemon, `eval "$(bash scripts/e2e-pg-native.sh)"` (`AGENTS.md`, testing
+    rule 9).
+  - Chromium: `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers pnpm exec playwright install chromium`. If
+    the download is refused and the image ships an older build, follow
+    `docs/CODE-HEALTH-CANDIDATES.md` → "Container-setup delta 2026-10-05", with the revision the
+    error message names.
+- **Push with the gate on.** Never `git push --no-verify`, and never go around the hook another way.
+  If the gate fails:
+  1. Run the failing spec on a clean `origin/dev` checkout in the same container.
+  2. It passes there → your change broke it. Fix it and push again.
+  3. It fails the same way there → the gate cannot pass here for any commit. Stop: follow Step 5 with
+     status `Blocked`, quoting the failing test and both results. Report the gate failure in one
+     `Triage` issue (search first, and add your evidence to an open one instead of filing a second).
 - Open exactly one PR into `dev`, titled `AQU-### — <issue title>`. If a PR already exists, push to its
   branch and update its description. Keep the diff scoped to this issue; surface unrelated problems in the
   run summary or a new Linear issue (created in `Triage`).

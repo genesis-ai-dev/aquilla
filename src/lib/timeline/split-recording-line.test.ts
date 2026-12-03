@@ -16,7 +16,7 @@ vi.mock("@/lib/sync/events-emit", () => {
 })
 
 import {
-  piecesFromCuts, shareTextByWordTimes, splitRecordingLine, textsForPieces, textsForSplit, writeLineWords, type RecordingLine,
+  piecesFromCuts, planLineSplit, shareTextByWordTimes, splitRecordingLine, textsForPieces, textsForSplit, writeLineWords, type RecordingLine,
 } from "./split-recording-line"
 
 const whole: RecordingLine = {
@@ -275,5 +275,45 @@ describe("lines split by their words keep the words' times and what was heard", 
     await writeLineWords({ line: whole, text: "In the beginning. Ruth went.", author: "lee", heard })
     expect((calls[0].input.timings as unknown[]).length).toBe(5)
     expect(calls[0].input.asr).toEqual({ text: "In the beginning. Root went.", model: "whisper-large-v3" })
+  })
+})
+
+// AQU-2733 review (Nov 28): whose words a line's transcript is goes with its
+// words through a split and its Undo/Redo. A line a person corrected stays
+// theirs; one the transcription wrote stays the machine's.
+describe("a person's transcript through a split (AQU-2733)", () => {
+  it("Undo and Redo write the words back as a person's when they were", async () => {
+    await writeLineWords({ line: whole, text: "Namo Elimelech.", author: "lee", words: { timings: [], byPerson: true } })
+    expect(calls[0].input).toMatchObject({ byPerson: true })
+    calls.length = 0
+    await writeLineWords({ line: whole, text: "namo elimelek", author: "lee", words: { timings: [] } })
+    expect(calls[0].input).not.toHaveProperty("byPerson")
+  })
+
+  it("a split shares a person's text out as theirs, on the first line and every new one", async () => {
+    const pieces = piecesFromCuts(whole, [20_000]).map((p, i) => ({ ...p, text: ["Namo", "Elimelech."][i] }))
+    await splitRecordingLine({ line: whole, pieces, author: "lee", mintId: () => "n1", byPerson: true })
+    const attaches = calls.filter((c) => c.kind === "attach")
+    expect(attaches).toHaveLength(2)
+    for (const a of attaches) expect(a.input).toMatchObject({ byPerson: true })
+  })
+
+  it("the plan says so when the line's own text, a person's, is shared out", () => {
+    const words = [{ word: "Namo", t0: 1, t1: 2, start: 0, end: 4 }, { word: "Elimelech.", t0: 25, t1: 26, start: 5, end: 15 }]
+    const cell = (byPerson: boolean | undefined) => ({
+      transcription: "Namo Elimelech.",
+      audioTimings: { [whole.audioId]: words },
+      attachments: { [whole.audioId]: { url: whole.url, ...(byPerson === undefined ? {} : { transcriptByPerson: byPerson }) } },
+    }) as never
+    const plan = planLineSplit({ line: whole, pieces: piecesFromCuts(whole, [20_000]), cell: cell(true), kept: null })
+    expect(plan.byPerson).toBe(true)
+    expect(plan.before.byPerson).toBe(true)
+    expect(planLineSplit({ line: whole, pieces: piecesFromCuts(whole, [20_000]), cell: cell(false), kept: null }).byPerson).toBeUndefined()
+  })
+
+  it("and a split of the machine's words marks none", async () => {
+    const pieces = piecesFromCuts(whole, [20_000]).map((p, i) => ({ ...p, text: ["namo", "elimelek"][i] }))
+    await splitRecordingLine({ line: whole, pieces, author: "lee", mintId: () => "n1" })
+    for (const a of calls.filter((c) => c.kind === "attach")) expect(a.input).not.toHaveProperty("byPerson")
   })
 })

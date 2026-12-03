@@ -132,6 +132,26 @@ describe('create_upload_url', () => {
     expect(bucket.store.get(rows[0].r2_key)!.body).toEqual(bytes)
   })
 
+  // Pen test, input validation (2026-12-02): REST takes these from headers, so
+  // they cannot hold a line break there. A ticket's claims can, and a stored
+  // content type with one made the artifact's download throw on every read.
+  it('refuses a name or content type that could not be an HTTP header value, or is too long', async () => {
+    for (const args of [
+      { contentType: 'text/plain\r\nx-evil: 1' },
+      { name: 'a\nb.txt' },
+      { name: 'a\u0000b.txt' },
+      { name: 'n'.repeat(256) },
+      { contentType: `text/plain; x=${'c'.repeat(256)}` },
+    ]) {
+      const { isError, payload } = await callMcp(token, 'create_upload_url', {
+        projectId: PROJECT, name: 'lexicon.xml', kind: 'source', contentType: 'application/xml', ...args,
+      })
+      expect(isError, JSON.stringify(args)).toBe(true)
+      expect(payload.error.code).toBe('validation_failed')
+    }
+    expect(await tdb.rows('artifacts')).toHaveLength(0)
+  })
+
   it('takes name and type from the ticket, not from headers on the PUT', async () => {
     const url = await mintUrl()
     const res = (await handleUploadTicketRequest(new Request(url, {

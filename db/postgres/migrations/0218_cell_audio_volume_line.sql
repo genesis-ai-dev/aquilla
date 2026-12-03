@@ -1,4 +1,4 @@
--- 0214_cell_audio_volume_line.sql — AQU-2668: a take's volume becomes a line,
+-- 0218_cell_audio_volume_line.sql — AQU-2668: a take's volume becomes a line,
 -- like Pro Tools' clip-gain line or REAPER's take envelope (Sam, Nov 19).
 --
 --   cell_audio.gain_points_json   the line: JSON points [{"atMs":…,"db":…}],

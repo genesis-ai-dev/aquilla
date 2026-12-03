@@ -437,6 +437,12 @@ export interface EventPayloads {
      */
     sourceEventId?: string | null
     /**
+     * AQU-2459 Phase B: 122-bit content hash (`contentHashOf`) of the source
+     * unit observed at commit time. Stored on `cells.source_content_hash` so
+     * staleness works directly against virtual manifests (including revert-to-fresh).
+     */
+    sourceContentHash?: string | null
+    /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
      * path (useCompletion → commitCompletedCell). Human edits omit this field
@@ -670,6 +676,13 @@ export interface EventPayloads {
      * value: the transcript is no longer the AI's.
      */
     transcriptAi?: { model: string; at: number; changes: number }
+    /**
+     * AQU-2733: these `timings` are a person's own words (a transcript they
+     * corrected and saved), not a transcription's. Kept in
+     * `cell_audio.transcript_by_person`; an attach with words and without it
+     * makes the transcript the machine's again.
+     */
+    byPerson?: boolean
     /**
      * AQU-2327: a version saved from the Station (or made by its Remove noise):
      * which kinds of change it holds, each once ('deleted', 'inserted',
@@ -968,6 +981,9 @@ export interface EventPayloads {
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
     laneId?: string
+    /** AQU-2733: true when the recorder's app cast this vote for a fresh take
+     *  (AQU-490), not a person's verdict on the words. Absent = a person's. */
+    auto?: boolean
   }
   'cell.audio.unvalidate': {
     audioId: string
@@ -1092,6 +1108,8 @@ export interface EventPayloads {
     counts: { equal: number; changed: number; moved: number; inserted: number; deleted: number }
     /** import | reimport | adopt | drive | git | dcs | langquest */
     origin: string
+    /** AQU-2459 Phase B: true when source cells live solely in the R2 manifest (zero Postgres source rows). */
+    sourceVirtual?: boolean
   }
 
   // ── Comments (non-chain-mutating) ──────────────────────────────────────
@@ -1523,6 +1541,8 @@ export interface EventPayloads {
   'target.cell.repin': {
     /** The (now-current) source row's event_id to pin the target to. */
     sourceEventId: string
+    /** AQU-2459 Phase B: the (now-current) source unit's 122-bit contentHash. */
+    sourceContentHash?: string | null
     /** The target row's event_id as observed by the reviewer when they
      *  opened the review panel. The UPDATE's WHERE clause requires
      *  cells.event_id to still equal this — if a translator re-committed

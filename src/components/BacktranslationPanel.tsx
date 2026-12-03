@@ -31,7 +31,9 @@ import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { CellData } from "@/hooks/useCells"
 import { InterlinearAlignmentPanel } from "@/components/InterlinearAlignmentPanel"
-import { readingsDisagree, type BacktranslationActionSource } from "@/lib/completion/bt-record"
+import {
+  readingsDisagree, replacesHandCorrectedReading, sameTargetText, type BacktranslationActionSource,
+} from "@/lib/completion/bt-record"
 import type { AlignmentModel, AlignmentSeed } from "@/lib/completion/interlinear"
 import type { MorphWord } from "@/lib/sync/morph-read"
 
@@ -46,6 +48,9 @@ export interface BacktranslationPanelProps {
   /** AQU-1408 §1: true when `statisticalGloss` is a saved human correction
    *  rather than the corpus-derived computation. */
   glossCorrected?: boolean
+  /** AQU-2736: the correction was written for an earlier version of the
+   *  text. Still shown, with a note saying so. */
+  glossStale?: boolean
   alignmentOpen: boolean
   onAlignmentOpenChange: (open: boolean) => void
   alignmentModel: AlignmentModel | null
@@ -75,6 +80,7 @@ export function BacktranslationPanel({
   backtranslationError,
   statisticalGloss,
   glossCorrected,
+  glossStale = false,
   alignmentOpen,
   onAlignmentOpenChange,
   alignmentModel,
@@ -98,12 +104,22 @@ export function BacktranslationPanel({
 
   const hasTranslation = visibleTranslated.trim().length > 0
   const reading = cell.backtranslation?.trim() ?? ""
-  const readingStale = Boolean(reading && cell.backtranslationForText !== visibleTranslated)
+  // Whitespace aside (AQU-2736): a re-spaced translation says the same thing.
+  const readingStale = Boolean(reading && !sameTargetText(cell.backtranslationForText ?? "", visibleTranslated))
   const originCorrected = cell.backtranslationPolished === false
   const gloss = statisticalGloss.trim()
-  const disagree = Boolean(reading && !readingStale && readingsDisagree(reading, gloss))
+  // AQU-2736: "Statistical gloss differs" is about the machine's gloss. A
+  // person's correction is not one, so it never earns the note.
+  const disagree = Boolean(reading && !readingStale && !glossCorrected && readingsDisagree(reading, gloss))
 
   const subject = readingCell(cell, visibleTranslated)
+  const handHeading = Boolean(reading) && originCorrected
+
+  // AQU-2736 (Sam, 2026-11-23): replacing a reading a person wrote asks first.
+  const backtranslate = (source: BacktranslationActionSource) => {
+    if (replacesHandCorrectedReading(cell, source) && !window.confirm(t("editor.bt.confirmReplaceCorrected"))) return
+    onBacktranslate?.(subject, source)
+  }
 
   const startEdit = useCallback(() => {
     setEditValue(cell.backtranslation ?? "")
@@ -168,7 +184,7 @@ export function BacktranslationPanel({
             aria-hidden
             className={cn(
               "absolute inset-y-0 left-0 w-[3px] rounded-md",
-              glossCorrected ? "bg-emerald-500/55" : "bg-muted-foreground/30",
+              glossStale ? "bg-amber-500/70" : glossCorrected ? "bg-emerald-500/55" : "bg-muted-foreground/30",
             )}
           />
           <div className="flex items-start justify-between gap-2">
@@ -249,7 +265,17 @@ export function BacktranslationPanel({
               </div>
             </div>
           ) : gloss ? (
-            <p className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+            <>
+              {/* AQU-2736: the same note the AI reading shows when its text
+                  moved on — the correction stays, marked, never swapped out. */}
+              {glossStale && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  {t("editor.bt.glossStaleWarning")}
+                </p>
+              )}
+              <p className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+            </>
           ) : (
             <p className="mt-1.5 text-[11px] italic text-muted-foreground">
               {t("editor.bt.glossNotEnoughPairs")}
@@ -287,9 +313,11 @@ export function BacktranslationPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col">
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-medium text-foreground">{t("editor.bt.aiHeading")}</span>
+            {/* AQU-2736: once a person rewrote the reading it is theirs, not
+                the AI's, and its heading says so. */}
+            <span className="text-xs font-medium text-foreground">{t(handHeading ? "editor.bt.correctedHeading" : "editor.bt.aiHeading")}</span>
             <InfoNote
-              label={t("common.aboutAria", { name: t("editor.bt.aiHeading") })}
+              label={t("common.aboutAria", { name: t(handHeading ? "editor.bt.correctedHeading" : "editor.bt.aiHeading") })}
               className="text-muted-foreground/50"
               iconClassName="h-3 w-3"
             >
@@ -297,7 +325,7 @@ export function BacktranslationPanel({
             </InfoNote>
           </div>
           <p className="text-[10px] leading-relaxed text-muted-foreground">
-            {t("editor.bt.aiDescriptor")}
+            {t(handHeading ? "editor.bt.correctedDescriptor" : "editor.bt.aiDescriptor")}
           </p>
         </div>
         {reading && !editing && (
@@ -313,7 +341,7 @@ export function BacktranslationPanel({
                   variant="ghost"
                   size="icon-xs"
                   disabled={!isBacktranslationConfigured || isBacktranslating}
-                  onClick={() => onBacktranslate?.(subject, "regenerate")}
+                  onClick={() => backtranslate("regenerate")}
                   aria-label={t("editor.bt.regenerateAria")}
                   className="rounded-full text-muted-foreground hover:text-foreground"
                 >
@@ -370,7 +398,7 @@ export function BacktranslationPanel({
                   type="button"
                   variant="ghost"
                   size="xs"
-                  onClick={() => onBacktranslate?.(subject, "refresh")}
+                  onClick={() => backtranslate("refresh")}
                   disabled={!isBacktranslationConfigured || isBacktranslating}
                   className="h-auto shrink-0 gap-1 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-500/25 dark:text-amber-200"
                 >
@@ -422,14 +450,6 @@ export function BacktranslationPanel({
                 )}
               />
               <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium">
-                {/* AQU-1408: the section heading above already says "AI
-                    back-translation", so the origin badge only earns its space
-                    when it contradicts that — i.e. a human rewrote the reading. */}
-                {originCorrected && (
-                  <span className="text-emerald-700 dark:text-emerald-400">
-                    {t("editor.bt.originCorrected")}
-                  </span>
-                )}
                 {!readingStale && (
                   <span className="inline-flex items-center gap-1 text-emerald-700/80 dark:text-emerald-400/80">
                     <Check className="h-3 w-3" />

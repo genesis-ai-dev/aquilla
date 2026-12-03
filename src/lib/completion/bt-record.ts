@@ -70,6 +70,61 @@ export function readingsDisagree(aiReading: string, statisticalGloss: string): b
   return a !== b
 }
 
+/**
+ * AQU-2736: would this action replace a reading a person wrote? Refresh and
+ * Regenerate ask first when it would; nothing else replaces one (live runs
+ * skip it, see live-bt.ts).
+ */
+export function replacesHandCorrectedReading(
+  cell: { backtranslation?: string; backtranslationPolished?: boolean },
+  source: BacktranslationActionSource,
+): boolean {
+  return (source === "refresh" || source === "regenerate")
+    && Boolean(cell.backtranslation?.trim())
+    && cell.backtranslationPolished === false
+}
+
+/**
+ * AQU-2736: what a tool's back-translation run (the extension bridge's
+ * `backtranslation.run`) does for one line. A reading a translator wrote or
+ * corrected by hand is never replaced by a tool: there is no one to ask, so it
+ * is skipped. Otherwise: regenerate a reading the editor holds, read back a
+ * line with none. The cached record is newer than the cell view when both
+ * exist.
+ */
+export function toolBacktranslationRun(args: {
+  cell: { backtranslation?: string; backtranslationPolished?: boolean }
+  record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
+}): "read-back" | "regenerate" | "skip" {
+  if (holdsTranslatorReading(args)) return "skip"
+  return args.record ? "regenerate" : "read-back"
+}
+
+/**
+ * AQU-2736 review: what a tool's `backtranslation.save` does for one line. A
+ * tool is not a translator: what it saves is stored as machine text
+ * (`polished: true`, headed as the AI's), and it never replaces a reading a
+ * translator wrote or corrected by hand — that is skipped, as a run is.
+ */
+export function toolBacktranslationSave(args: {
+  cell: { backtranslation?: string; backtranslationPolished?: boolean }
+  record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
+}): { polished: true } | "skip" {
+  return holdsTranslatorReading(args) ? "skip" : { polished: true }
+}
+
+/** The line's reading is a translator's. The cached record is newer than the
+ *  cell view when both exist. */
+function holdsTranslatorReading(args: {
+  cell: { backtranslation?: string; backtranslationPolished?: boolean }
+  record: Pick<BacktranslationRecord, "btText" | "polished"> | undefined
+}): boolean {
+  const reading = args.record
+    ? { backtranslation: args.record.btText, backtranslationPolished: args.record.polished }
+    : args.cell
+  return replacesHandCorrectedReading(reading, "regenerate")
+}
+
 export function isBacktranslationStale(args: {
   record: BacktranslationRecord | undefined
   committedTranslated: string

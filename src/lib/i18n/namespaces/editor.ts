@@ -295,6 +295,9 @@ export const editor = defineNamespace({
     "editor.media.choose": "Choose media file",
     "editor.media.adding": "Adding media to this file…",
     "editor.media.urlLabel": "Media URL",
+    // D#13: not Link a film's placeholder. This field becomes Source audio, and
+    // a YouTube link is refused here.
+    "editor.media.urlPlaceholder": "A direct link to an audio or video file (not YouTube)",
     "editor.media.attach": "Attach",
     "editor.media.urlHint":
       "Or paste a direct media URL — the clip streams from its source; only " +
@@ -557,6 +560,8 @@ export const editor = defineNamespace({
     // — Column names, reused wherever the two sides are named ——————————
     "editor.column.source": "Source",
     "editor.column.target": "Target",
+    "editor.column.resizeSplit": "Resize the Source and Target columns",
+    "editor.column.splitValue": "Source {source}%, Target {target}%",
 
     // — View-settings popover ————————————————————————————————————————
     "editor.view.settings": "Editor settings",
@@ -1101,8 +1106,12 @@ export const editor = defineNamespace({
     // AQU-646 stage 6: one menu for everything that attaches material to the
     // file already open, as distinct from Import, which mints a new file.
     "editor.timeline.sourcesMenu": "Sources",
-    "editor.timeline.sourcesTip": "Film and sources",
-    "editor.timeline.sourcesMenuAria": "Attach material to this file",
+    // D#7: why a Sources row is greyed, behind its (i).
+    "editor.timeline.sourcesFilmLeadOnly": "Only a Project Lead or above can link or change the film.",
+    "editor.timeline.sourcesCuesMaintainerOnly": "Only a Maintainer or above can import Source cues.",
+    "editor.timeline.sourcesSubtitlesMaintainerOnly": "Only a Maintainer or above can extract subtitles.",
+    "editor.timeline.sourcesSubtitlesAlreadyIn": "This file's subtitles are already imported.",
+    "editor.timeline.sourcesCharactersMaintainerOnly": "Only a Maintainer or above can import characters.",
     "editor.timeline.checkMenu": "Check",
     "editor.timeline.checkMenuLinking": "Linking",
     "editor.timeline.checkMenuAria": "Check this file's pairings and characters",
@@ -1142,8 +1151,6 @@ export const editor = defineNamespace({
       "Follows source keeps every line where the source puts it, with its pauses. Follows " +
       "recordings plays the lines back to back at their recordings' length. Only a project " +
       "lead or above can change this file's timing.",
-    "editor.timeline.timingLockedFilm":
-      "This file's lines are timed to the film, so it always follows its source.",
     "editor.timeline.standInInfoAria": "Why some lines show no times",
     "editor.timeline.standInInfo":
       "A line with no times of its own and no recording yet still takes room on the timeline, " +
@@ -1197,6 +1204,8 @@ export const editor = defineNamespace({
     "editor.timeline.takeMenuSplitAtPlayhead": "Split at the playhead",
     "editor.timeline.takeMenuApprove": "Approve this take",
     "editor.timeline.takeMenuApprovePiece": "Approve this piece",
+    // AQU-2733: only the vote the app cast when you recorded it so far.
+    "editor.timeline.takeMenuApproveAuto": "Approved automatically — approve it yourself",
     "editor.timeline.takeMenuUnapprove": "Remove my approval",
     "editor.timeline.takeMenuRename": "Rename…",
     "editor.timeline.takeMenuDeleteTake": "Delete take",
@@ -1439,9 +1448,12 @@ export const editor = defineNamespace({
     "editor.history.stepEditSource": "Edit the source text",
     "editor.history.stepChangeSetting": "Change: {setting}",
     "editor.history.stepUnknown": "A change made in a newer version of Aquilla",
-    "editor.timeline.videoHiddenNote":
-      "The linked film is hidden here. It plays to the source's times, and this file now follows its " +
-      "recordings.",
+    "editor.timeline.filmTrack": "Film",
+    "editor.timeline.filmStripAria": "The film, {name}",
+    "editor.timeline.filmHeld": "held {sec} s",
+    "editor.timeline.filmCut": "cut {sec} s",
+    "editor.timeline.filmFolderPictureSub": "picture",
+    "editor.timeline.filmFolderCuesSub": "heard lines",
     "editor.timeline.bluetoothPill": "Bluetooth",
     "editor.timeline.bluetoothPillInfo": "About playing through Bluetooth",
     "editor.timeline.outputLatencyNote":
@@ -1499,7 +1511,6 @@ export const editor = defineNamespace({
     // AQU-646: the video pane, the pairing overlay, and the small lane
     // affordances. Keyed 2026-08-20 — these surfaces were authored inline
     // while the dubbing workflow was being designed.
-    "editor.timeline.videoPaneTitle": "Film",
     // The media view's Text panel: its tab, and its name in the Panels menu.
     // (AQU-1119 named it, as a heading over the dialogue table.) It says
     // "Text" and not "Source text" because SOURCE and TARGET are the two
@@ -1510,9 +1521,26 @@ export const editor = defineNamespace({
     "editor.timeline.textPaneTitle": "Text",
     "editor.timeline.videoPaneLinked": "Linked film",
     "editor.timeline.videoPaneStart": "Click to start the picture",
+    // AQU-2253 (review, Nov 13): in place of the line above when the film has
+    // loaded nothing new for a minute; playback has been paused.
+    "editor.timeline.videoPaneNotArriving": "The film isn't arriving. Check the connection, then press Play.",
     "editor.timeline.videoPanePicture": "picture",
     "editor.timeline.videoPaneBar": "bar",
     "editor.timeline.videoPaneErrorTitle": "This film could not be loaded",
+    // Import map X-D-youtube-film-card: the reason under the title, in place of
+    // the raw address. The YouTube ones follow the iframe player's error codes.
+    "editor.timeline.videoPaneErrorYouTube":
+      "YouTube didn't play this video here. Check that it plays on YouTube and that you're online, then retry.",
+    "editor.timeline.videoPaneErrorYouTubeMissing":
+      "YouTube says this video is private, removed, or doesn't exist.",
+    "editor.timeline.videoPaneErrorYouTubeNoEmbed":
+      "The video's owner doesn't let it play on other sites. They can allow it in YouTube Studio.",
+    "editor.timeline.videoPaneErrorYouTubeBadLink": "This link doesn't point to a YouTube video.",
+    "editor.timeline.videoPaneErrorUpload":
+      "The film uploaded with this file didn't play. Check that you're online, then retry.",
+    "editor.timeline.videoPaneErrorLink":
+      "The film at {host} didn't play. Check that the link still works.",
+    "editor.timeline.videoPaneOpenOnYouTube": "Open on YouTube",
     // No `videoPaneRetry` or `videoPaneChangeVideo` here: the pane's two
     // buttons reuse `common.retry` and `editor.timeline.changeVideo`. Minting a
     // second key for a word the catalog already carries gives a translator two
@@ -1563,17 +1591,35 @@ export const editor = defineNamespace({
     // The link-video dialog and the chip strip's field labels.
     "editor.timeline.linkVideoTitleChange": "Change the linked film",
     "editor.timeline.linkVideoTitleNew": "Link a film",
-    // AQU-2259: it used to say the video always plays muted. It is muted only
-    // while the file's uploaded recording is what plays (MediaVideoPane).
-    "editor.timeline.linkVideoDescription":
-      "Paste the address of the film this file was dubbed from. It plays beside the text, in step " +
-      "with the timeline. When the file has an uploaded recording, you hear that recording and the " +
-      "film is muted; a film on YouTube keeps its own sound until you pick the recording from its " +
-      "Sound menu.",
+    // D#17 (import map, Nov 2): one short line, the rest behind a click (i).
+    // The film's sound: a linked film plays with its own sound; with an
+    // uploaded recording beside it, that recording is what plays and the film
+    // is muted, in both timings (MediaVideoPane, `recordingDrivesPlayback`),
+    // except that a YouTube film keeps its own sound until the recording is
+    // picked from its Sound menu.
+    // AQU-2253 (browser pass, Nov 9): the last sentence said that following the
+    // recordings the film plays with its own sound. Since the review's film
+    // fix 1 that is wrong beside an uploaded recording, which plays there too.
+    "editor.timeline.linkVideoLead": "Paste the address of the film this file was dubbed from.",
+    "editor.timeline.linkVideoMoreLabel": "About linking a film",
+    "editor.timeline.linkVideoMore":
+      "It plays beside the text, in step with the timeline, with its own sound. A YouTube link or " +
+      "a direct link to a video file both work. When the file also has an uploaded recording of its " +
+      "source, you hear that recording and the film is muted, whether the file follows its source " +
+      "or its recordings; a film on YouTube keeps its own sound until you pick the recording from " +
+      "its Sound menu.",
+    // D#13: not the empty-file card's placeholder, which takes a different link.
+    "editor.timeline.linkVideoPlaceholder": "A YouTube link, or a link to a video file",
     "editor.timeline.linkVideoAddressLabel": "Film address",
     "editor.timeline.linkVideoInvalid":
       "That doesn't look like a web address. It should start with http:// or https://.",
     "editor.timeline.linkVideoClear": "Clear film",
+    // Import map D#14: an imported film is shown by its name, never by its
+    // internal upload address.
+    "editor.timeline.linkVideoImported":
+      "This file's film is {name}, imported with it. To use a linked film instead, enter its address.",
+    "editor.timeline.linkVideoImportedClear":
+      "Clearing the film takes away its picture only. Its sound stays as the file's Source audio.",
     "editor.timeline.chipHeadingSubtitle": "Subtitle",
     "editor.timeline.chipSpeaker": "Speaker",
     "editor.timeline.chipCamera": "Camera",
@@ -1608,6 +1654,8 @@ export const editor = defineNamespace({
     "editor.station.approved": "Approved",
     "editor.station.version": "Version {n}",
     "editor.station.approve": "Approve",
+    "editor.station.approveAuto": "Approve it yourself",
+    "editor.station.approvedAuto": "Approved automatically",
     "editor.station.approveTip": "Approve the clip on {line} (A)",
     "editor.station.approveTakeTip": "Approve the take (A)",
     "editor.station.undoTip": "Undo your last change to this recording",
@@ -1777,13 +1825,13 @@ export const editor = defineNamespace({
     "editor.dock.film": "Film",
     "editor.dock.bottomLeft": "Bottom left",
     "editor.dock.bottomRight": "Bottom right",
-    "editor.dock.fullScreenTip": "Full screen: fold everything else ({keys})",
+    "editor.dock.fullScreenTip": "Full screen: hide everything else ({keys})",
     "editor.dock.restoreTip": "Restore the other panels ({keys})",
     "editor.dock.restore": "Restore the other panels",
     "editor.dock.restoreShort": "Restore",
-    "editor.dock.foldAreaTip": "Fold this area ({keys}). Nothing is left behind; the Panels button brings it back.",
-    "editor.dock.foldTimelineTip": "Fold the timeline ({keys}). Nothing is left behind; the Panels button brings it back.",
-    "editor.dock.foldTimeline": "Fold the timeline",
+    "editor.dock.foldAreaTip": "Hide this area ({keys}). Nothing is left behind; the Panels button brings it back.",
+    "editor.dock.foldTimelineTip": "Hide timeline ({keys}). Nothing is left behind; the Panels button brings it back.",
+    "editor.dock.foldTimeline": "Hide timeline",
     "editor.dock.moreTip": "Move this panel, or more",
     "editor.dock.timelineMoreTip": "Timeline settings",
     // Sentence case mid-sentence (Sam, Oct 27): "Move to bottom left".
@@ -1800,17 +1848,16 @@ export const editor = defineNamespace({
     "editor.dock.panels": "Panels",
     "editor.dock.panelsTip": "Panels · {keys}",
     "editor.dock.whereTimeline": "Across the top",
-    "editor.dock.stateFolded": "folded",
+    "editor.dock.stateFolded": "hidden",
     "editor.dock.stateBehind": "a tab behind {panel}",
     "editor.dock.stateFull": "full screen",
-    "editor.dock.filmHiddenByTiming": "Hidden while the file follows its recordings",
-    "editor.dock.fullNote": "Full screen folded {folded}. Restoring unfolds just those.",
+    "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
     "editor.dock.foldedBottomRight": "the bottom right",
-    "editor.dock.foldedLeftPanel": "the left panel",
+    "editor.dock.foldedLeftPanel": "the left panel (down to its icons)",
     "editor.dock.resetLayout": "Reset layout",
     "editor.dock.resetInfoAria": "About your layout",
     "editor.dock.rememberedNote": "Remembered for you, for this file. Your teammates keep their own arrangement of {file}.",
@@ -1822,14 +1869,14 @@ export const editor = defineNamespace({
       "Reset layout returns to the starting layout for a scripture book: the timeline tall above the text.",
     "editor.dock.startPlain":
       "Reset layout returns to the starting layout: the timeline above the film and the text, at their usual sizes.",
-    "editor.dock.keysHint": "Panels {panels} · Full screen {full} · Fold {fold} · Restore {restore}",
+    "editor.dock.keysHint": "Panels {panels} · Full screen {full} · Hide {fold} · Restore {restore}",
     "editor.dock.statusTip": "Status: click for the details",
     "editor.dock.statusTitle": "{file} · status",
     "editor.dock.lastSaved": "Last saved {when}",
     "editor.dock.statusCloseNote": "Esc or a click elsewhere closes this.",
     "editor.dock.filmChange": "Change or clear the film…",
-    "editor.dock.filmHide": "Fold the film",
-    "editor.dock.filmShow": "Show the film panel",
+    "editor.dock.filmHide": "Hide film",
+    "editor.dock.filmShow": "Show film",
     "editor.timeline.folderExpandAria": "Show the tracks in {name}",
     "editor.timeline.folderCollapseAria": "Hide the tracks in {name}",
     "editor.timeline.trackMenuAria": "Track options for {name}",
@@ -1943,7 +1990,8 @@ export const editor = defineNamespace({
     "editor.timeline.menuStopLinking": "Stop linking",
     "editor.timeline.menuCheckCharacters": "Check characters",
     "editor.timeline.menuFilm": "Film",
-    "editor.timeline.menuAudioCues": "Audio cues",
+    // Sam, Oct 30: the cues are the "Source cues", here and on the timeline.
+    "editor.timeline.menuAudioCues": "Source cues",
     "editor.timeline.badgeCharactersSubtitle": "{count} subtitle",
     "editor.timeline.badgeCharactersHeard": "{count} heard",
     "editor.timeline.badgeCharactersBoth": "{subtitle} + {heard}",
@@ -2115,21 +2163,28 @@ export const editor = defineNamespace({
     // between languages. The `{placeholder}` names say what each hole holds.
 
     // — Import audio VTT dialog ————————————————————————————————
-    "editor.timeline.audioVttTitleReplace": "Replace the audio VTT",
-    "editor.timeline.audioVttTitleNew": "Import an audio VTT",
+    // AQU-2253 (browser pass, Nov 9): the dialog's title and its Remove button
+    // name the track as the Sources menu and the toasts do, "Source cues" (Sam,
+    // Oct 30). "Audio VTT" stays where it names the file you pick.
+    "editor.timeline.audioVttTitleReplace": "Replace the Source cues",
+    "editor.timeline.audioVttTitleNew": "Import Source cues",
     "editor.timeline.audioVttDescription":
-      "The cues become a read-only Source audio track on this file's timeline — " +
+      "The cues become a read-only Source cues track on this file's timeline — " +
       "the transcript of what is said in the film, on the film's own timings. The " +
       "dialogue table below is untouched: no rows are added to \"{fileName}\", and " +
       "nothing here is translated or exported.",
     "editor.timeline.audioVttDescriptionReplacing":
-      "The audio track this file has now will be replaced.",
-    "editor.timeline.audioVttCueSummary": "{count} cues, {span}",
-    "editor.timeline.audioVttRepairedShortForm":
-      "{count} short-form timestamps read as minutes and seconds.",
-    "editor.timeline.audioVttStrippedTags": "Formatting removed from {count} cues.",
-    "editor.timeline.audioVttDroppedCues":
-      "{count} lines carried no usable text and were skipped.",
+      "The Source cues track this file has now will be replaced.",
+    "editor.timeline.audioVttCueSummary": plural({ one: "{count} cue, {span}", other: "{count} cues, {span}" }),
+    "editor.timeline.audioVttRepairedShortForm": plural({
+      one: "{count} short-form timestamp read as minutes and seconds.",
+      other: "{count} short-form timestamps read as minutes and seconds.",
+    }),
+    "editor.timeline.audioVttStrippedTags": plural({ one: "Formatting removed from {count} cue.", other: "Formatting removed from {count} cues." }),
+    "editor.timeline.audioVttDroppedCues": plural({
+      one: "{count} line carried no usable text and was skipped.",
+      other: "{count} lines carried no usable text and were skipped.",
+    }),
     "editor.timeline.audioVttChoose": "Choose audio VTT",
     "editor.timeline.audioVttPickHint":
       "The episode's audio VTT — usually the one marked AUDIO_ONLY.",
@@ -2148,7 +2203,7 @@ export const editor = defineNamespace({
       one: "{count} recording",
       other: "{count} recordings",
     }),
-    "editor.timeline.audioVttRetimeShift": "{count} shift by up to {seconds} seconds",
+    "editor.timeline.audioVttRetimeShift": plural({ one: "{count} shifts by up to {seconds} seconds", other: "{count} shift by up to {seconds} seconds" }),
     "editor.timeline.audioVttCreates": plural({
       one: "{count} new cue will be added.",
       other: "{count} new cues will be added.",
@@ -2169,7 +2224,7 @@ export const editor = defineNamespace({
       "{lead} and will no longer be reachable. The audio itself is kept, but " +
       "nothing in the app would show it.",
     "editor.timeline.audioVttRemoveLead":
-      "Take the Source audio track off \"{fileName}\"? The {count} cues and every " +
+      "Take the Source cues track off \"{fileName}\"? The {count} cues and every " +
       "subtitle pairing go with it.",
     "editor.timeline.audioVttRemoveTakesLead": plural({
       one: "{count} recording sits on those cues",
@@ -2182,16 +2237,48 @@ export const editor = defineNamespace({
       "The track goes to Recently deleted, so a project lead can put it back — or " +
       "you can import an audio VTT again afterwards.",
     "editor.timeline.audioVttRemoveGo": "Remove the cues",
-    "editor.timeline.audioVttRemove": "Remove audio cues",
+    "editor.timeline.audioVttRemove": "Remove the Source cues",
     "editor.timeline.audioVttImport": "Import cues",
     "editor.timeline.audioVttNothingToUpdate": "Nothing to update",
-    "editor.timeline.audioVttUpdateCues": "Update {count} cues",
-    "editor.timeline.audioVttImportCues": "Import {count} cues",
+    "editor.timeline.audioVttUpdateCues": plural({ one: "Update {count} cue", other: "Update {count} cues" }),
+    "editor.timeline.audioVttImportCues": plural({ one: "Import {count} cue", other: "Import {count} cues" }),
     "editor.timeline.audioVttNoCues":
       "This doesn't look like an audio VTT — no timed cues found.",
+    // The audio VTT import and removal toasts (were hard-coded English). The
+    // finished import counts heard lines, never pairings: pairing is
+    // many-to-many (import map X-avtt-paired-count).
+    "editor.timeline.audioCuesImporting": plural({
+      one: "Importing {count} heard line…",
+      other: "Importing {count} heard lines…",
+    }),
+    "editor.timeline.audioCuesPairing": "Pairing the heard lines with the subtitle lines…",
+    "editor.timeline.audioCuesPairingProgress": "Pairing the heard lines with the subtitle lines… {percent}%",
+    "editor.timeline.audioCuesSavingPairs": "Saving the pairings…",
+    "editor.timeline.audioCuesImported": plural({
+      one: "Imported {count} heard line.",
+      other: "Imported {count} heard lines.",
+    }),
+    "editor.timeline.audioCuesFoundLines": plural({
+      one: "{count} of them found its subtitle line.",
+      other: "{count} of them found their subtitle lines.",
+    }),
+    "editor.timeline.audioCuesPairingStopped":
+      "The heard lines are in, but pairing them with the subtitle lines didn't finish. You can pair them by hand.",
+    "editor.timeline.audioCuesImportOffline": "Heard lines can't be imported while offline.",
+    "editor.timeline.audioCuesImportFailed": "Couldn't import the heard lines.",
+    "editor.timeline.audioCuesImportFailedReason": "Couldn't import the heard lines: {reason}",
+    "editor.timeline.audioCuesReplacedNotTidied":
+      "The new heard lines are in, but the ones they replaced couldn't be tidied away.",
+    "editor.timeline.audioCuesRemoving": "Removing the Source cues…",
+    "editor.timeline.audioCuesRemoved":
+      "Removed the Source cues. A Project Lead can bring them back from Recently deleted.",
+    "editor.timeline.audioCuesRemoveOffline": "The Source cues can't be removed while offline.",
+    "editor.timeline.audioCuesRemoveFailed": "Couldn't remove the Source cues.",
+    "editor.timeline.audioCuesRemoveFailedReason": "Couldn't remove the Source cues: {reason}",
     "editor.timeline.importFileEmpty": "That file is empty.",
-    "editor.timeline.importTooLargeText":
-      "\"{fileName}\" is larger than the 10 MB limit for text imports.",
+    // Import map M-caption-rules: one limit behind every door, the one Upload
+    // files has (caption-file-limit.ts).
+    "editor.timeline.importTooLarge": "\"{fileName}\" is larger than the {limit} limit for imports.",
     // One key, three call sites: the answer to "are you sure?" is the same
     // sentence in the audio-VTT removal and in both character clears.
     "editor.timeline.keepThem": "Keep them",
@@ -2203,25 +2290,23 @@ export const editor = defineNamespace({
     "editor.timeline.subtitleSourceChoose": "Choose subtitle file",
     "editor.timeline.subtitleSourcePickHint":
       "The .vtt, .srt or .sbv file that came with the clip.",
-    "editor.timeline.subtitleSourceCueSummary": "{count} cues, {span}",
+    "editor.timeline.subtitleSourceCueSummary": plural({ one: "{count} cue, {span}", other: "{count} cues, {span}" }),
     "editor.timeline.subtitleSourceCueSummaryUntimed":
       "{count} cues, none of them timed.",
     "editor.timeline.subtitleSourceRepairedShortForm":
       "{count} short-form timestamps read as minutes and seconds.",
-    "editor.timeline.subtitleSourceDroppedCues":
-      "{count} lines carried no usable text and were skipped.",
     "editor.timeline.subtitleSourceUntimedCues":
       "{count} cues carry no timing and won't appear on the timeline.",
     "editor.timeline.subtitleSourceImport": "Extract cues",
-    "editor.timeline.subtitleSourceImportCues": "Extract {count} cues",
-    "editor.timeline.subtitleSourceDone": "Extracted {count} cues into \"{fileName}\".",
+    "editor.timeline.subtitleSourceImportCues": plural({ one: "Extract {count} cue", other: "Extract {count} cues" }),
+    "editor.timeline.subtitleSourceDone": plural({ one: "Extracted {count} cue into \"{fileName}\".", other: "Extracted {count} cues into \"{fileName}\"." }),
     "editor.timeline.subtitleSourceFailed": "Couldn't extract those subtitles: {reason}",
 
     // — Import characters dialog ——————————————————————————————
     "editor.timeline.charactersTitle": "Characters",
     "editor.timeline.charactersImportTitle": "Import characters",
-    "editor.timeline.charactersSubtitleLines": "{count} subtitle lines",
-    "editor.timeline.charactersHeardLines": "{count} heard lines",
+    "editor.timeline.charactersSubtitleLines": plural({ one: "{count} subtitle line", other: "{count} subtitle lines" }),
+    "editor.timeline.charactersHeardLines": plural({ one: "{count} heard line", other: "{count} heard lines" }),
     "editor.timeline.charactersBothSides": "{subtitle} and {audio}",
     "editor.timeline.charactersImportedSummary":
       "{summary} carry a character. Import a sheet to replace a side, or clear one " +
@@ -2249,8 +2334,8 @@ export const editor = defineNamespace({
     "editor.timeline.charactersMismatch":
       "{lead} — starting at row {row}. That normally means the spreadsheet belongs " +
       "to a different episode. Nothing has been changed.",
-    "editor.timeline.charactersAssignedLeadAudio": "{count} heard lines get a character",
-    "editor.timeline.charactersAssignedLeadSubtitle": "{count} lines get a character",
+    "editor.timeline.charactersAssignedLeadAudio": plural({ one: "{count} heard line gets a character", other: "{count} heard lines get a character" }),
+    "editor.timeline.charactersAssignedLeadSubtitle": plural({ one: "{count} line gets a character", other: "{count} lines get a character" }),
     "editor.timeline.charactersAssignedSummary":
       "{lead}, {people} people in all. Camera state comes across with them.",
     "editor.timeline.charactersBlankRows":
@@ -2291,11 +2376,9 @@ export const editor = defineNamespace({
     "editor.timeline.charactersClearAudioNone": "They show no character at all.",
     "editor.timeline.charactersClearSubtitles": "Clear subtitles",
     "editor.timeline.charactersClearHeardLines": "Clear heard lines",
-    "editor.timeline.charactersAssignCount": "Assign {count} characters",
+    "editor.timeline.charactersAssignCount": plural({ one: "Assign {count} character", other: "Assign {count} characters" }),
     "editor.timeline.charactersAssign": "Assign characters",
     "editor.timeline.charactersNoRows": "That spreadsheet has no rows.",
-    "editor.timeline.importTooLargeSheet":
-      "\"{fileName}\" is larger than the 10 MB limit for imports.",
 
     // — Character-check drawer (where the two sheets disagree) ——————
     "editor.timeline.characterCheckSpeakerSettled":
@@ -2510,8 +2593,15 @@ export const editor = defineNamespace({
 
     // — Audio validation (AQU-490): the same control, one vote per TAKE ——
     "editor.audioValidation.notValidatedTooltip": "Audio not validated — click to validate",
+    // AQU-2733: your only vote is the one the app cast when you recorded it.
+    "editor.audioValidation.autoValidatedTooltip": "Validated automatically when you recorded it — click to validate it yourself",
+    "editor.audioValidation.ariaAutoValidated": "Audio validated automatically — {ref}. Click to validate it yourself.",
     "editor.audioValidation.outOfScopeTooltip": "Outside your assigned files",
     "editor.audioValidation.unavailableTooltip": "Audio validation unavailable",
+    // AQU-2585: a project rule names itself.
+    "editor.audioValidation.roleFloorTooltip": "Only {role} and above can validate recordings in this project.",
+    "editor.audioValidation.namedValidatorsOnlyTooltip":
+      "Only the people named in this project's settings can validate recordings.",
     "editor.audioValidation.noAudioTooltip": "No audio to validate",
     "editor.audioValidation.ariaNoAudio": "No audio to validate — {ref}.",
     "editor.audioValidation.checkingTooltip": "Checking for audio…",
@@ -2525,6 +2615,8 @@ export const editor = defineNamespace({
       "Audio validated by others — {ref}. Click to add your validation.",
     "editor.audioValidation.ariaValidatedNoAction": "Audio validated — {ref}.",
     "editor.audioValidation.validateThisTake": "Validate this take",
+    "editor.audioValidation.validatedAutomatically": "Validated automatically",
+    "editor.audioValidation.validateItYourself": "Validate it yourself",
     "editor.audioValidation.validateThisPiece": "Validate this piece",
     "editor.audioValidation.ariaPiecesOneByOne":
       "You have validated {done} of {total} pieces — {ref}. Open the list to validate each piece.",
@@ -2810,6 +2902,11 @@ export const editor = defineNamespace({
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
+    // AQU-2736: a person's work stays on screen and is named as theirs.
+    "editor.bt.glossStaleWarning": "Corrected for an earlier version of the translation",
+    "editor.bt.correctedHeading": "Back-translation (by a translator)",
+    "editor.bt.correctedDescriptor": "Written or corrected by a translator. Automatic updates leave it alone.",
+    "editor.bt.confirmReplaceCorrected": "A translator wrote this back-translation. Replace it with a new AI back-translation?",
     "editor.bt.glossEditHint":
       "Your correction replaces the gloss for everyone on this project, and " +
       "teaches these word choices to the glosses of other cells. Clear the box " +
@@ -3121,6 +3218,55 @@ export const editor = defineNamespace({
     "editor.repetition.conflictApplyToRest": "Do the same for the rest of this run",
     "editor.repetition.conflictApplyToRestHelp": "Uses the first or last row's translation, or skips, for every other disagreement in this run.",
     "editor.repetition.conflictConfirm": "Use this choice",
+    // AQU-2426: importing and splitting recordings.
+    "editor.splitLines.notSplitYet": "Not split into lines yet",
+    "editor.splitLines.transcribe": "Transcribe…",
+    "editor.splitLines.splitAtPauses": "Split at pauses",
+    "editor.splitLines.whyNot": "Why you can't transcribe here",
+    "editor.splitLines.menuItem": "Split into lines…",
+    "editor.splitLines.clipDetails": "Source recording · {length}",
+    "editor.splitLines.clipMenuLabel": "More for this recording",
+    "editor.splitLines.title": "Split {name} into lines",
+    "editor.splitLines.description": "Each part becomes its own line. Nothing changes until you press Split.",
+    "editor.splitLines.where": "Where to split",
+    "editor.splitLines.atPauses": "At pauses",
+    "editor.splitLines.atPausesHint": "Free, and no AI. It cuts wherever the speaker stops.",
+    "editor.splitLines.atSentences": "At sentences, with words",
+    "editor.splitLines.atSentencesCost": "Transcribes it first: {requests}, {time}, {model}.",
+    "editor.splitLines.atSentencesOnDevice": "Transcribes it first, on this device.",
+    "editor.splitLines.requestCount": plural({ one: "{count} request", other: "about {count} requests" }),
+    "editor.splitLines.aboutLower": "about {length}",
+    "editor.splitLines.atSentencesDone": plural({ one: "Transcribed: {count} sentence found.", other: "Transcribed: {count} sentences found." }),
+    "editor.splitLines.atSentencesWhat": "Finds where each sentence ends from its words and writes them into each line.",
+    "editor.splitLines.whatInfo": "About At sentences, with words",
+    "editor.splitLines.lineCount": plural({ one: "{count} line", other: "{count} lines" }),
+    "editor.splitLines.lineRange": "{min} to {max} seconds each",
+    "editor.splitLines.eachWithWords": "each with its words",
+    "editor.splitLines.clickToHear": "Click a part to hear it.",
+    "editor.splitLines.previewLabel": "Where the recording will be split",
+    "editor.splitLines.partLabel": "Part {number}, {start} to {end}",
+    "editor.splitLines.splitInto": plural({ one: "Split into {count} line", other: "Split into {count} lines" }),
+    "editor.splitLines.transcribePreview": "Transcribe and preview",
+    "editor.splitLines.cutsAfterWords": "The cuts show here once the words are in. If you cancel then, the words stay on the line.",
+    "editor.splitLines.keepsLine": "A translation or takes already on this line stay on the first new line.",
+    "editor.splitLines.reading": "Reading the recording…",
+    "editor.splitLines.transcribing": "Transcribing…",
+    "editor.splitLines.waiting": "Waiting at the transcription limit; it carries on by itself.",
+    "editor.splitLines.noPauses": "No pauses were found, so it stays one line.",
+    "editor.splitLines.readFailed": "Couldn't read this recording: {reason}",
+    "editor.splitLines.cannotRead": "This recording isn't stored in the project, so it can't be split here.",
+    "editor.splitLines.done": plural({ one: "Split {name} into {count} line.", other: "Split {name} into {count} lines." }),
+    "editor.splitLines.undo": "Undo",
+    "editor.splitLines.failed": "Couldn't split {name}. {reason}",
+    "editor.splitLines.importTranscribing": "Transcribing {name} to find its lines…",
+    "editor.splitLines.importDone": plural({ one: "Transcribed {name}: {count} line.", other: "Transcribed {name} into {count} lines." }),
+    "editor.splitLines.importNoWords": "No words were found in {name}, so it stays one line.",
+    "editor.splitLines.importFailed": "Couldn't transcribe {name}, so it stays one line. {reason}",
+    "editor.splitLines.textStayed": "Its text is still on the first line: there were no word times to share it out by.",
+    "editor.splitLines.textStayedNoMatch": "Its text is still on the first line: it was changed too much after its words were timed to be shared out by those times.",
+    "editor.splitLines.undoWaits": "Undo will run as soon as the split has finished saving.",
+    "editor.splitLines.noPermission": "You don\u2019t have permission to split lines here.",
+    "editor.history.stepSplitLines": "Split into lines",
   },
   context: {
     _context: {
@@ -3551,6 +3697,17 @@ export const editor = defineNamespace({
       },
       "editor.station.approve": {
         description: "Button in the Station's heading that approves the open recording.",
+      },
+      "editor.station.approveAuto": {
+        description:
+          "The Station's Approve button when the only approval you have on the recording is the one the " +
+          "app gave automatically when you recorded it: pressing it makes the approval your own.",
+        maxLength: 24,
+      },
+      "editor.station.approvedAuto": {
+        description:
+          "A recording's state in the Station's heading when the only approval on it is the one the app gave " +
+          "automatically to the person who recorded it; it still waits for a person's approval. Follows a clock sign.",
       },
       "editor.station.approveTip": {
         description: "Tooltip of the Station's Approve button; A is its keyboard shortcut.",
@@ -4125,44 +4282,44 @@ export const editor = defineNamespace({
       "editor.dock.fullScreenTip": {
         description:
           "Tooltip and screen-reader name of a panel's full-screen button: it " +
-          "folds every other panel (and the left sidebar) so this one fills the " +
+          "hides every other panel (and the left sidebar) so this one fills the " +
           "media view. Not browser full screen — the window does not change.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.restoreTip": {
         description:
           "Tooltip and screen-reader name of that same button while its panel is " +
-          "full screen: it unfolds exactly the panels full screen folded.",
+          "full screen: it shows again exactly the panels full screen hid.",
         placeholders: { keys: "The key that does the same, 'Esc'. Never translate." },
       },
       "editor.dock.restore": {
         description:
           "Screen-reader name of the Restore button in the Panels menu, which " +
-          "unfolds the panels full screen folded, putting the media view back " +
+          "shows again the panels full screen hid, putting the media view back " +
           "as it was.",
       },
       "editor.dock.foldAreaTip": {
         description:
-          "Tooltip and screen-reader name of an area's fold button (a minus " +
+          "Tooltip and screen-reader name of an area's hide button (a minus " +
           "sign): the area disappears completely, and the Panels button at the " +
           "top right of the media view brings it back.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.foldTimelineTip": {
         description:
-          "Tooltip and screen-reader name of the timeline's fold button (a minus " +
+          "Tooltip and screen-reader name of the timeline's hide button (a minus " +
           "sign beside 'Tracks'): the timeline disappears completely, and the " +
           "Panels button brings it back.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.foldTimeline": {
-        description: "Menu item in the timeline's ⋯ menu that folds the timeline away completely.",
+        description: "Menu item in the timeline's ⋯ menu that hides the timeline completely. Its twin in the Panels menu shows it again.",
       },
       "editor.dock.moreTip": {
         description:
           "Tooltip and screen-reader name of the ⋯ button on a panel's strip, " +
           "which opens a menu to move the panel to the other area, make it full " +
-          "screen or fold it.",
+          "screen or hide it.",
       },
       "editor.dock.timelineMoreTip": {
         description:
@@ -4223,7 +4380,7 @@ export const editor = defineNamespace({
       "editor.dock.panels": {
         description:
           "Label of the button at the top right of the media view that lists its " +
-          "panels, shows any that are folded, and resets the layout — and the heading " +
+          "panels, shows any that are hidden, and resets the layout — and the heading " +
           "over the list of panels in its menu (shown in capitals there).",
         maxLength: 14,
       },
@@ -4234,12 +4391,12 @@ export const editor = defineNamespace({
       "editor.dock.whereTimeline": {
         description:
           "Where the timeline is, in the hover text of its row in the Panels menu: it " +
-          "always runs across the top of the media view and never moves (it can only be folded).",
+          "always runs across the top of the media view and never moves (it can only be hidden).",
       },
       "editor.dock.stateFolded": {
         description:
           "Lower-case word joined after a place with ' · ' in a Panels menu row's tooltip " +
-          "(e.g. 'Bottom left · folded'): the panel is folded away.",
+          "(e.g. 'Bottom left · hidden'): the panel is hidden.",
       },
       "editor.dock.stateBehind": {
         description:
@@ -4250,13 +4407,7 @@ export const editor = defineNamespace({
       "editor.dock.stateFull": {
         description:
           "Lower-case words joined after a place with ' · ' in a Panels menu row's tooltip: " +
-          "this panel is full screen, everything else folded.",
-      },
-      "editor.dock.filmHiddenByTiming": {
-        description:
-          "Where the film is, in the Panels menu and the film button's menu, while " +
-          "the file follows its recordings — which hides the film, because the " +
-          "re-flowed audio no longer follows the original footage.",
+          "this panel is full screen, everything else hidden.",
       },
       "editor.dock.fullOn": {
         description:
@@ -4266,33 +4417,34 @@ export const editor = defineNamespace({
       },
       "editor.dock.restoreShort": {
         description:
-          "The Restore button on that line: unfolds what full screen folded. Its screen-reader " +
+          "The Restore button on that line: shows again what full screen hid. Its screen-reader " +
           "name is editor.dock.restore. Short.",
         maxLength: 12,
       },
       "editor.dock.fullNote": {
         description:
           "Opened by the (i) on the full-screen line in the Panels menu, beneath that line: what " +
-          "full screen folded, and that restoring unfolds only those.",
+          "full screen hid, and that restoring shows only those.",
         placeholders: {
           folded:
             "A comma-separated list built from 'the timeline', 'the bottom left', " +
-            "'the bottom right' and 'the left panel'.",
+            "'the bottom right' and 'the left panel (down to its icons)'.",
         },
       },
       "editor.dock.foldedTimeline": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote).",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote).",
       },
       "editor.dock.foldedBottomLeft": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote): the bottom-left area.",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote): the bottom-left area.",
       },
       "editor.dock.foldedBottomRight": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote): the bottom-right area.",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote): the bottom-right area.",
       },
       "editor.dock.foldedLeftPanel": {
         description:
-          "One entry in the list of what full screen folded (see editor.dock.fullNote): " +
-          "the app's left sidebar (files, search, voices…), folded to its icons.",
+          "One entry in the list of what full screen hid (see editor.dock.fullNote): " +
+          "the app's left sidebar (files, search, voices…). Full screen does not hide it " +
+          "completely, it narrows it to its column of icons, so the entry says so in brackets.",
       },
       "editor.dock.resetLayout": {
         description:
@@ -4302,7 +4454,7 @@ export const editor = defineNamespace({
       "editor.dock.fullInfoAria": {
         description:
           "Screen-reader name of the small (i) button on the full-screen line in the Panels menu, " +
-          "which opens what full screen folded (editor.dock.fullNote) beneath the line.",
+          "which opens what full screen hid (editor.dock.fullNote) beneath the line.",
       },
       "editor.dock.resetInfoAria": {
         description:
@@ -4332,7 +4484,7 @@ export const editor = defineNamespace({
         placeholders: {
           panels: "Shortcut, e.g. ⌘\\. Never translate.",
           full: "Shortcut, e.g. ⌘⇧F. Never translate.",
-          fold: "Shortcut, e.g. ⌘⇧H. Never translate.",
+          fold: "Shortcut for Hide, e.g. ⌘⇧H. Never translate.",
           restore: "Shortcut, 'Esc'. Never translate.",
         },
       },
@@ -4356,10 +4508,12 @@ export const editor = defineNamespace({
         description: "Item in the film button's menu that opens the dialog to change or clear the linked video.",
       },
       "editor.dock.filmHide": {
-        description: "Item in the film button's menu that folds the film's panel away.",
+        description: "Item in the film button's menu that hides the film's panel. Its twin is editor.dock.filmShow.",
       },
       "editor.dock.filmShow": {
-        description: "Item in the film button's menu that brings the folded film panel back.",
+        description:
+          "Item in the film button's menu that shows the hidden film panel again. Its twin is editor.dock.filmHide. " +
+          "Also the caption of the recording window's button that brings the film back beside the recorder.",
       },
       "editor.timeline.folderExpandAria": {
         description:
@@ -4390,7 +4544,7 @@ export const editor = defineNamespace({
       },
       "editor.timeline.badgeImportedCount": {
         description:
-          "State badge on the Sources menu's 'Audio cues' row, saying how many " +
+          "State badge on the Sources menu's 'Source cues' row, saying how many " +
           "cues the file already carries. Lower-case, no period — it sits beside " +
           "the row's label as a status, not a sentence.",
         placeholders: {
@@ -5206,6 +5360,23 @@ export const editor = defineNamespace({
           "Status line replacing the drop zone while the chosen media is being " +
           "attached, beside a spinner. Present-participle status text.",
       },
+      "editor.timeline.linkVideoMoreLabel": {
+        description:
+          "Screen-reader name of the (i) button beside the Link a film dialog's one-line " +
+          "description. Clicking it opens the rest of the explanation in place, under the line.",
+      },
+      "editor.timeline.linkVideoPlaceholder": {
+        description:
+          "Grey example text inside the Link a film dialog's address field, shown while it is " +
+          "empty. Says what kind of address the field takes: a YouTube link or a direct link to " +
+          "a video file.",
+      },
+      "editor.media.urlPlaceholder": {
+        description:
+          "Grey example text inside the address field on an empty file's media card, shown while " +
+          "it is empty. This field takes a direct link to an audio or video file, which becomes the " +
+          "file's source recording; a YouTube link does not work here, so it says so.",
+      },
       "editor.media.urlLabel": {
         description:
           "Screen-reader name of the text field for pasting a direct link to an " +
@@ -5566,7 +5737,10 @@ export const editor = defineNamespace({
         description: "Sources menu row for the film (video) linked to this file; its badge says Linked or Not linked.",
       },
       "editor.timeline.menuAudioCues": {
-        description: "Sources menu row for the file's audio cues (imported from an audio VTT); its badge says how many.",
+        description:
+          "Sources menu row for the file's source cues: the timed transcript of what is said in the film, " +
+          "imported from an audio VTT. The same name as the timeline row that shows those cues, so say it " +
+          "the same way in both places. Its badge says how many.",
       },
       "editor.timeline.badgeCharactersSubtitle": {
         description: "Badge on the Characters row: how many characters came from the subtitles. Short; 'subtitle' qualifies the count.",
@@ -6383,6 +6557,23 @@ export const editor = defineNamespace({
           "search filter that looks only at translated text, as the badge marking a search " +
           "hit as target-language, and interpolated into other strings. Must pair " +
           "contrastively with editor.column.source.",
+      },
+      "editor.column.resizeSplit": {
+        description:
+          "Screen-reader name of the drag handle on the line between the editing table's " +
+          "Source and Target columns; dragging it widens one column and narrows the other. " +
+          "Imperative. Source and Target should match editor.column.source and editor.column.target.",
+      },
+      "editor.column.splitValue": {
+        description:
+          "What a screen reader announces as the position of the drag handle between the Source " +
+          "and Target columns: each column's share of the table's width. {source} and {target} " +
+          "are whole numbers; keep the percent sign as your language writes it. Source and Target " +
+          "should match editor.column.source and editor.column.target.",
+        placeholders: {
+          source: "The Source column's share of the width, a whole number from 0 to 100.",
+          target: "The Target column's share of the width, a whole number from 0 to 100.",
+        },
       },
       "editor.view.settings": {
         description:
@@ -8322,6 +8513,60 @@ export const editor = defineNamespace({
           "playback; when off the user scrolls freely. 'Playhead' is the audio/video " +
           "term for the current-position marker.",
       },
+      "editor.timeline.videoPaneErrorLink": {
+        description:
+          "Reason on the Film panel's error card when a film linked by its web address won't " +
+          "play. Replaces the raw address the card used to print.",
+        placeholders: { host: "The web site the film is on, e.g. 'cdn.example.com'. Never translate it." },
+      },
+      "editor.timeline.audioCuesImporting": {
+        description: "Toast while an audio VTT's heard lines (the lines actually spoken in the film) are being imported.",
+        placeholders: { count: "How many heard lines the file has." },
+      },
+      "editor.timeline.audioCuesPairingProgress": {
+        description: "Toast while the imported heard lines are paired with the file's subtitle lines.",
+        placeholders: { percent: "How much of the pairing is done, a whole number from 0 to 100." },
+      },
+      "editor.timeline.audioCuesImported": {
+        description:
+          "First sentence of the toast when an audio VTT import finishes. A second sentence " +
+          "(editor.timeline.audioCuesFoundLines) may follow it.",
+        placeholders: { count: "How many heard lines were imported." },
+      },
+      "editor.timeline.audioCuesFoundLines": {
+        description:
+          "Second sentence of the finished import's toast: how many of the imported heard lines " +
+          "were paired with a subtitle line. 'them' is the heard lines of the first sentence.",
+        placeholders: { count: "How many heard lines were paired with at least one subtitle line." },
+      },
+      "editor.timeline.audioCuesImportFailedReason": {
+        description: "Toast when an audio VTT import fails, followed by the reason.",
+        placeholders: { reason: "The reason it failed, already worded. Never translate it." },
+      },
+      "editor.timeline.audioCuesRemoveFailedReason": {
+        description: "Toast when removing the Source cues fails, followed by the reason.",
+        placeholders: { reason: "The reason it failed, already worded. Never translate it." },
+      },
+      "editor.timeline.importTooLarge": {
+        description:
+          "Error in the Source cues, Subtitles and Characters dialogs when the picked file is " +
+          "over the import size limit.",
+        placeholders: {
+          fileName: "The picked file's name, e.g. 'episode-101.vtt'. Never translate it.",
+          limit: "The size limit, already formatted, e.g. '95.0 MB'. Never translate it.",
+        },
+      },
+      "editor.timeline.linkVideoImported": {
+        description:
+          "In the Change film dialog of a file whose film was imported with it (a video uploaded through Import), above the address field. Names the film; the field is for a link to use instead.",
+        placeholders: {
+          name: "The file's name, which is the imported film's name. Do not translate.",
+        },
+      },
+      "editor.timeline.linkVideoImportedClear": {
+        description:
+          "Under the address field of the Change film dialog, for an imported film: what the Clear film button does. 'Source audio' is the name of a timeline row.",
+      },
       "editor.timeline.changeVideo": {
         description:
           "The same toolbar button when a video is already attached; it replaces the " +
@@ -8385,12 +8630,13 @@ export const editor = defineNamespace({
           "middle dot separates the two — keep the two-word shape.",
         maxLength: 22,
       },
-      "editor.timeline.sourcesMenuAria": {
+      "editor.timeline.sourcesMenu": {
         description:
-          "Accessible name of the timeline's Sources menu button, whose visible " +
-          "label is just 'Sources'. Names what the menu does: it attaches material " +
-          "— a film, the heard lines, a character sheet — to the file already open, " +
-          "as opposed to the Import button, which creates a new file.",
+          "The timeline's Sources menu: its heading inside the menu, and also the hover text and " +
+          "screen-reader name of the icon-only top-bar button that opens it. The menu holds the " +
+          "linked film first, then the file's other sources (heard lines, subtitles, character " +
+          "sheets). One word, the same in all three places.",
+        maxLength: 24,
       },
       "editor.timeline.checkMenuAria": {
         description:
@@ -8524,12 +8770,6 @@ export const editor = defineNamespace({
           "choice ('Follows source' / 'Follows recordings') with no label of its own.",
         maxLength: 20,
       },
-      "editor.timeline.sourcesTip": {
-        description:
-          "Hover text of the top bar's Sources button, which is only an icon: its menu holds the " +
-          "linked film first, then the file's other sources (audio lines, character sheets, subtitles).",
-        maxLength: 40,
-      },
       "editor.timeline.timingMenuAria": {
         description:
           "Accessible name of the Timing dropdown's button. {mode} is the current choice " +
@@ -8548,12 +8788,6 @@ export const editor = defineNamespace({
         description:
           "The same (i) tooltip for someone below project lead, who sees the timing as " +
           "plain text: the two choices in brief, then who can change it.",
-      },
-      "editor.timeline.timingLockedFilm": {
-        description:
-          "Tooltip of the (i) beside 'Timing: Follows source' on a file whose lines are " +
-          "timed to a film (a linked video, or an audio cue file): why it cannot follow its " +
-          "recordings.",
       },
       "editor.timeline.standInInfoAria": {
         description:
@@ -8737,6 +8971,12 @@ export const editor = defineNamespace({
           "right-clicking: cuts the take in two where the playhead (the timeline's position " +
           "line) crosses it. Greyed out when the playhead is not on this take.",
         maxLength: 32,
+      },
+      "editor.timeline.takeMenuApproveAuto": {
+        description:
+          "Item in a take's right-click menu when the only approval you have on the take is the one the app " +
+          "gave automatically when you recorded it: choosing it makes the approval your own (it does not remove it).",
+        maxLength: 60,
       },
       "editor.timeline.takeMenuDeletePiece": {
         description:
@@ -8966,12 +9206,48 @@ export const editor = defineNamespace({
       "editor.history.stepEditSource": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the source text of a line was edited (one editing session). A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnknown": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel) when the step was made on another of the person's devices running a newer version of the app, so this version has no name for it.", maxLength: 60 },
       "editor.history.stepChangeSetting": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): one project setting was changed. {setting} is the setting's own name as Project settings shows it, for example 'Who can export'.", placeholders: { setting: "The name of the setting that was changed." }, maxLength: 60 },
-      "editor.timeline.videoHiddenNote": {
+      "editor.timeline.filmTrack": {
         description:
-          "Note replacing the linked video player when the file is in free-timing " +
-          "mode. The video can only play on the original recording's clock, and this " +
-          "view no longer lays clips out on that clock, so showing it would drift " +
-          "against the audio. Explains an absence — not an error.",
+          "The name of the row pinned at the top of the media view's timeline whenever a film " +
+          "(a linked film) is open: a strip of the film's frames on its own clock. Under it, " +
+          "in smaller text, the film's file name.",
+      },
+      "editor.timeline.filmStripAria": {
+        description:
+          "Screen-reader name of the film strip on the timeline's Film row. Clicking the strip " +
+          "moves the playhead, and the film, to that moment.",
+        placeholders: { name: "The film's name, e.g. 'showcase-film.webm'." },
+      },
+      "editor.timeline.filmHeld": {
+        description:
+          "Small white mark over a film imported as a file, on the timeline's Film row, while " +
+          "the file follows its recordings: this line's recording runs longer than the line's " +
+          "own stretch of film, so the film's last frame is held still for this long. Lower case.",
+        placeholders: { sec: "Seconds, with one decimal, e.g. '1.7'." },
+        maxLength: 18,
+      },
+      "editor.timeline.filmFolderPictureSub": {
+        description:
+          "Small grey second line under 'Film' in the timeline's left column, for a film imported " +
+          "as a file. The film sits in a folder named after the file, beside its 'Source audio' " +
+          "row ('original speech'), and this row is only its picture. Lower case, one or two words.",
+        maxLength: 24,
+      },
+      "editor.timeline.filmFolderCuesSub": {
+        description:
+          "Small grey second line under 'Source cues' in the timeline's left column, inside the " +
+          "folder of a film imported as a file. The row shows the lines heard in the film, from " +
+          "its audio cue file (a transcript of the film's own speech). Lower case, one or two words.",
+        maxLength: 24,
+      },
+      "editor.timeline.filmCut": {
+        description:
+          "Small white mark at the right edge of a piece of a film imported as a file, on the " +
+          "timeline's Film row, while the file follows its recordings: this line's recording " +
+          "is shorter than the line's own stretch of film, so this much of the stretch is cut " +
+          "away (as its original sound is). Lower case.",
+        placeholders: { sec: "Seconds, with one decimal, e.g. '0.4'." },
+        maxLength: 18,
       },
       "editor.timeline.bluetoothPill": {
         description:
@@ -9673,6 +9949,18 @@ export const editor = defineNamespace({
           "they can spot themselves. Parenthesised, second person.",
         maxLength: 12,
       },
+      "editor.audioValidation.autoValidatedTooltip": {
+        description:
+          "AQU-2733. Tooltip on the audio validation control when the viewer's only vote on the " +
+          "recording is the one the app cast for them automatically when they recorded it. A click " +
+          "turns it into their own validation. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.ariaAutoValidated": {
+        description:
+          "AQU-2733. Screen-reader name of the audio validation button when the viewer's only vote is " +
+          "the automatic one from recording the take. A click makes it their own validation.",
+        placeholders: { ref: "The line's reference, e.g. 'GEN 1:1'." },
+      },
       "editor.audioValidation.notValidatedTooltip": {
         description:
           "Tooltip on the audio validation control when the line's recording has not " +
@@ -9686,8 +9974,27 @@ export const editor = defineNamespace({
       },
       "editor.audioValidation.unavailableTooltip": {
         description:
-          "Tooltip when the viewer's role or the project's named-validator list does " +
-          "not let them validate recordings at all.",
+          "Fallback reason when a project rule does not let the viewer validate " +
+          "recordings and the rule cannot be named (an unknown role floor).",
+      },
+      "editor.audioValidation.roleFloorTooltip": {
+        description:
+          "Why the viewer cannot validate a recording: the project lets only this role " +
+          "and the roles above it validate audio. Shown in the audio validation control " +
+          "and behind the (i) of a greyed 'Approve this take' in a take's menu. One short " +
+          "sentence. The word is 'validate', never 'approve'. {role} is already a plural " +
+          "role noun, so the sentence takes a plural verb.",
+        placeholders: {
+          role: "Plural name of the lowest role that may validate audio in this project, " +
+            "e.g. \"Project Leads\" or \"Maintainers\", as common.role.* is translated.",
+        },
+      },
+      "editor.audioValidation.namedValidatorsOnlyTooltip": {
+        description:
+          "Why the viewer cannot validate a recording: the project's settings name the " +
+          "people who may validate audio, and the viewer is not one of them. Shown in the " +
+          "audio validation control and behind the (i) of a greyed 'Approve this take' in " +
+          "a take's menu. The word is 'validate', never 'approve'.",
       },
       "editor.audioValidation.ariaValidatedByOthers": {
         description:
@@ -9704,6 +10011,17 @@ export const editor = defineNamespace({
         placeholders: {
           ref: "The cell's reference or fallback row number. Do not translate.",
         },
+      },
+      "editor.audioValidation.validatedAutomatically": {
+        description:
+          "AQU-2733. Under the recorder's name in the 'Audio validated by' list (shown to everyone) when their vote on the recording is the " +
+          "one the app cast for them automatically when they recorded it — not one a person gave. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.validateItYourself": {
+        description:
+          "AQU-2733. Small button beside your name in the 'Audio validated by' list when your vote is the automatic " +
+          "one: makes it your own validation. The word is 'validate', never 'approve'.",
+        maxLength: 24,
       },
       "editor.audioValidation.validateThisTake": {
         description:
@@ -11017,6 +11335,27 @@ export const editor = defineNamespace({
           "who cannot tell the two apart cannot weigh either.",
         maxLength: 26,
       },
+      "editor.bt.glossStaleWarning": {
+        description:
+          "AQU-2736. Amber note above a translator's correction of the statistical gloss when the " +
+          "translation has changed since the correction was written. The correction is still shown.",
+      },
+      "editor.bt.correctedHeading": {
+        description:
+          "AQU-2736. Heading of the back-translation section, in place of 'AI back-translation', once " +
+          "a translator has written or corrected the back-translation by hand.",
+        maxLength: 40,
+      },
+      "editor.bt.correctedDescriptor": {
+        description:
+          "AQU-2736. One line under the 'Back-translation (by a translator)' heading. Says a person " +
+          "wrote it and that automatic back-translation runs do not replace it.",
+      },
+      "editor.bt.confirmReplaceCorrected": {
+        description:
+          "AQU-2736. Browser confirm when someone presses Refresh or Regenerate on a back-translation " +
+          "a translator wrote by hand. OK replaces it with a new AI back-translation; Cancel keeps it.",
+      },
       "editor.bt.glossEditHint": {
         description:
           "AQU-1408. Small print under the gloss edit box. Three points, in order: " +
@@ -11777,7 +12116,8 @@ export const editor = defineNamespace({
         description:
           "Explanatory paragraph under the title of the 'import an audio VTT' " +
           "dialog. Says what the import adds (a read-only track of the film's " +
-          "spoken dialogue) and, just as importantly, what it does NOT touch.",
+          "spoken dialogue, named 'Source cues' on the timeline) and, just as " +
+          "importantly, what it does NOT touch.",
         placeholders: {
           fileName: "Name of the text file the track attaches to, e.g. 'ep101.vtt'. Content — never translate it.",
         },
@@ -11895,10 +12235,10 @@ export const editor = defineNamespace({
       },
       "editor.timeline.audioVttRemoveLead": {
         description:
-          "The question asked by the second step of removing the audio track, " +
-          "naming the file and what goes with the track.",
+          "The question asked by the second step of removing the Source cues track " +
+          "(the timeline row of the film's cues), naming the file and what goes with the track.",
         placeholders: {
-          fileName: "Name of the text file losing its audio track. Content — never translate it.",
+          fileName: "Name of the text file losing its Source cues track. Content — never translate it.",
           count: "Number of cues that would be removed.",
         },
       },
@@ -11928,16 +12268,10 @@ export const editor = defineNamespace({
           "track for the first time.",
         placeholders: { count: "Number of cues that will be imported." },
       },
-      "editor.timeline.importTooLargeText": {
-        description:
-          "Inline refusal shown in the dialog when the picked text file is over " +
-          "the size limit. '10 MB' is a unit and a number; keep it as it is.",
-        placeholders: { fileName: "Name of the file the user picked. Content — never translate it." },
-      },
       "editor.timeline.subtitleSourceDescription": {
         description:
           "Explanatory line under the Extract subtitles dialog's title: where the " +
-          "cues come from (a sidecar file that shipped with the clip) and which " +
+          "cues come from (the subtitle file that came with the clip) and which " +
           "file they will land on.",
         placeholders: {
           fileName: "Name of the time-ordered file the cues will be written to, e.g. 'survival-ep1'. Content — never translate it.",
@@ -11963,12 +12297,6 @@ export const editor = defineNamespace({
           "Note under the file summary: some timestamps were written in a short " +
           "form and were read as minutes and seconds rather than hours and minutes.",
         placeholders: { count: "Number of timestamps that were read that way." },
-      },
-      "editor.timeline.subtitleSourceDroppedCues": {
-        description:
-          "Note under the file summary: some lines looked like a cue but had no " +
-          "text under them, so nothing was imported for them.",
-        placeholders: { count: "Number of lines skipped." },
       },
       "editor.timeline.subtitleSourceUntimedCues": {
         description:
@@ -12187,12 +12515,6 @@ export const editor = defineNamespace({
           "accepted, naming how many lines it will write to.",
         placeholders: { count: "Number of lines that will be given a character." },
       },
-      "editor.timeline.importTooLargeSheet": {
-        description:
-          "Inline refusal shown in the dialog when the picked spreadsheet is over " +
-          "the size limit. '10 MB' is a unit and a number; keep it as it is.",
-        placeholders: { fileName: "Name of the file the user picked. Content — never translate it." },
-      },
       "editor.timeline.characterCheckSpeakerSettled": {
         description:
           "Small note on a half-decided row of the character-check drawer: the " +
@@ -12296,6 +12618,55 @@ export const editor = defineNamespace({
           "with no speech anywhere near them. Clicking it lists them.",
         placeholders: { count: "Number of subtitle lines with no nearby speech." },
       },
+      // AQU-2426: importing and splitting recordings.
+      "editor.splitLines.notSplitYet": { description: "Short notice on a recording over a minute long that is still one line, in the Text view and inside its clip on the timeline. 'Lines' are the file's rows.", maxLength: 40 },
+      "editor.splitLines.transcribe": { description: "Small button beside 'Not split into lines yet': transcribe the recording and split it at sentences; a dialog shows the cost first.", maxLength: 20 },
+      "editor.splitLines.splitAtPauses": { description: "Small button beside 'Not split into lines yet': split the recording into lines at its pauses straight away (free, can be undone).", maxLength: 24 },
+      "editor.splitLines.whyNot": { description: "Accessible label of the (i) beside a greyed 'Transcribe…' (screen readers only); a click opens the reason." },
+      "editor.splitLines.menuItem": { description: "Menu item on a source recording (its clip's ⋯ menu on the timeline, and its line's ⋮ menu in the Text view): open the dialog that splits it into several lines.", maxLength: 32 },
+      "editor.splitLines.clipDetails": { description: "First, greyed line of a source recording clip's ⋯ menu: what the clip is and how long.", placeholders: { length: "The clip's length, e.g. '0:40'." } },
+      "editor.splitLines.clipMenuLabel": { description: "Accessible name of the ⋯ button on a source recording clip on the timeline (screen readers only)." },
+      "editor.splitLines.title": { description: "Title of the Split into lines dialog.", placeholders: { name: "The recording's name, e.g. 'Ruth 1 intro.m4a'." } },
+      "editor.splitLines.description": { description: "Description under the Split into lines dialog's title." },
+      "editor.splitLines.where": { description: "Label above the two choices of where to split a recording.", maxLength: 32 },
+      "editor.splitLines.atPauses": { description: "Choice in the Split into lines dialog: cut the recording wherever the speaker stops.", maxLength: 32 },
+      "editor.splitLines.atPausesHint": { description: "One line under the 'At pauses' choice." },
+      "editor.splitLines.atSentences": { description: "Choice in the Split into lines dialog: transcribe the recording first, then cut it at sentence ends and give each line its words.", maxLength: 40 },
+      "editor.splitLines.atSentencesCost": { description: "One line under the 'At sentences, with words' choice: what it costs, e.g. 'Transcribes it first: 1 request, about 10 seconds, Whisper.'", placeholders: { requests: "e.g. '1 request'.", time: "e.g. 'about 10 seconds'.", model: "A model name." } },
+      "editor.splitLines.atSentencesOnDevice": { description: "One line under 'At sentences, with words' when transcription runs in the browser on this device." },
+      "editor.splitLines.requestCount": { description: "How many transcription requests, inside editor.splitLines.atSentencesCost. More than one is an estimate, so it says 'about'. Lower case.", placeholders: { count: "A number." } },
+      "editor.splitLines.aboutLower": { description: "Roughly how long, inside editor.splitLines.atSentencesCost, e.g. 'about 10 seconds'. Lower case.", placeholders: { length: "e.g. '10 seconds'." } },
+      "editor.splitLines.atSentencesDone": { description: "Line under 'At sentences, with words' once the recording is transcribed.", placeholders: { count: "A number." } },
+      "editor.splitLines.atSentencesWhat": { description: "What 'At sentences, with words' does, shown by its (i) when it isn't available." },
+      "editor.splitLines.whatInfo": { description: "Accessible label of the (i) beside a greyed 'At sentences, with words' (screen readers only)." },
+      "editor.splitLines.lineCount": { description: "How many lines the split will make, above the preview.", placeholders: { count: "A number." } },
+      "editor.splitLines.lineRange": { description: "After the line count above the preview: the shortest and longest line, e.g. '2 to 7 seconds each'.", placeholders: { min: "Seconds.", max: "Seconds." } },
+      "editor.splitLines.eachWithWords": { description: "After the line count above the preview when the split comes from transcribed words." },
+      "editor.splitLines.clickToHear": { description: "Note under the split preview: a click on a numbered part plays it." },
+      "editor.splitLines.previewLabel": { description: "Accessible name of the split preview (screen readers only)." },
+      "editor.splitLines.partLabel": { description: "Accessible name of one part in the split preview (screen readers only).", placeholders: { number: "The part's number.", start: "Its start, e.g. '0:05'.", end: "Its end." } },
+      "editor.splitLines.splitInto": { description: "Primary button of the Split into lines dialog.", placeholders: { count: "A number." }, maxLength: 32 },
+      "editor.splitLines.transcribePreview": { description: "Primary button of the Split into lines dialog when 'At sentences, with words' is chosen and the recording isn't transcribed yet.", maxLength: 32 },
+      "editor.splitLines.cutsAfterWords": { description: "Note in the Split into lines dialog before transcribing." },
+      "editor.splitLines.keepsLine": { description: "Note above the Split into lines dialog's buttons when the line already has a translation or takes." },
+      "editor.splitLines.reading": { description: "Shown in the Split into lines dialog while the recording is read to find its pauses." },
+      "editor.splitLines.transcribing": { description: "Shown in the Split into lines dialog while the recording is transcribed." },
+      "editor.splitLines.waiting": { description: "Shown while a transcription waits at the hourly limit." },
+      "editor.splitLines.noPauses": { description: "Shown in the Split into lines dialog when the recording has no pause to split at." },
+      "editor.splitLines.readFailed": { description: "Shown in the Split into lines dialog when the recording could not be read.", placeholders: { reason: "The error, in a few words." } },
+      "editor.splitLines.cannotRead": { description: "Shown when a linked (streamed) recording is asked to split." },
+      "editor.splitLines.done": { description: "Toast after a recording was split into lines; it offers Undo.", placeholders: { name: "The recording's name.", count: "How many lines." } },
+      "editor.splitLines.undo": { description: "Button on the toast after a split: undo it.", maxLength: 16 },
+      "editor.splitLines.failed": { description: "Toast when a split could not be written.", placeholders: { name: "The recording's name.", reason: "The error." } },
+      "editor.splitLines.importTranscribing": { description: "Toast while a recording just imported with 'Import and transcribe…' is transcribed.", placeholders: { name: "The recording's name." } },
+      "editor.splitLines.importDone": { description: "Toast after a recording imported with 'Import and transcribe…' was transcribed and split into lines; it offers Undo.", placeholders: { name: "The recording's name.", count: "How many lines." } },
+      "editor.splitLines.importNoWords": { description: "Toast when a recording imported with 'Import and transcribe…' has no words to find.", placeholders: { name: "The recording's name." } },
+      "editor.splitLines.importFailed": { description: "Toast when transcribing a just-imported recording failed. It can be transcribed later from its notice.", placeholders: { name: "The recording's name.", reason: "The error." } },
+      "editor.splitLines.textStayed": { description: "Line under the 'Split … into N lines' toast when the recording already had a transcript that could not be divided between the new lines, because it has no per-word times. The whole transcript stays on the first new line." },
+      "editor.splitLines.textStayedNoMatch": { description: "Line under the 'Split … into N lines' toast when the recording's transcript has per-word times, but the text was edited so much since they were found that they can't say where its words are. The whole transcript stays on the first new line." },
+      "editor.splitLines.undoWaits": { description: "Toast when Undo is pressed on the split toast while the new lines are still being saved. Undo then runs by itself once they are." },
+      "editor.splitLines.noPermission": { description: "The reason given, after 'Couldn't split …' or 'Couldn't transcribe …', when the person's role is too low to split a recording into lines in this project." },
+      "editor.history.stepSplitLines": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a source recording was split into several lines. A short verb phrase.", maxLength: 40 },
     },
   },
   surfaces: [

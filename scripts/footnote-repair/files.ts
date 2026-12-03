@@ -1,0 +1,17 @@
+export const SCAN_FILES = {
+  live: "live.json",
+  live2: "live2.json",
+  lanes: "lanes.json",
+  events: "ev.json",
+  hitsRaw: "hits_raw.json",
+  hits: "hits.csv",
+  refs: "refs.json",
+  hist: "hist.json",
+  orgTotals: "org_totals.csv",
+  projectTotals: "project_totals.csv",
+  plan: "plan.json",
+  snapshot: "before-snapshot.json",
+  humanReview: "human-review.csv",
+  reviewList: "review-list.csv",
+  results: "results.csv",
+} as const

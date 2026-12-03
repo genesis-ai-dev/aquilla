@@ -187,9 +187,10 @@ describe("ProjectSettings — the team's drafting settings (AQU-2259)", () => {
 })
 
 // AQU-2259: "User → Username" was a person's own setting, so it moved to
-// Preferences; its old place keeps a note pointing there until it expires.
+// Preferences. AQU-2265: the note left in its old place expired at the end of
+// November 2026, so General has no User card at all now.
 describe("ProjectSettings — the username moved to Preferences (AQU-2259)", () => {
-  it("leaves a note in the old place instead of the field", async () => {
+  it("shows neither the username field nor a note in its old place", async () => {
     render(
       <MemoryRouter initialEntries={[`/project/${PROJECT_ID}/settings/general`]}>
         <Routes>
@@ -197,11 +198,11 @@ describe("ProjectSettings — the username moved to Preferences (AQU-2259)", () 
         </Routes>
       </MemoryRouter>,
     )
-    expect(await screen.findByText(/This setting moved to Preferences → General/)).toBeInTheDocument()
+    // The General pane is up...
+    expect(await screen.findByLabelText(/project name/i)).toBeInTheDocument()
+    // ...without the old field, the card that held it, or a link to its new home.
     expect(screen.queryByPlaceholderText("local")).toBeNull()
-    expect(screen.getByRole("link", { name: /go to it/i })).toHaveAttribute(
-      "href",
-      "/preferences?highlight=pref-author-name",
-    )
+    expect(document.getElementById("section-user")).toBeNull()
+    expect(screen.queryByRole("link", { name: /go to it/i })).toBeNull()
   })
 })

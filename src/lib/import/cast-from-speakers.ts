@@ -43,6 +43,8 @@ const SCRIPTURE_REFERENCE_LABEL = /^[1-3]?\s*[A-Z]{2,3}\s+\d+:\d+[a-z]?(?:\s*[-�
  *  references ("GEN 1:1", "1JN 2:3-5" — see `SCRIPTURE_REFERENCE_LABEL`). */
 const NON_SPEAKER_LABEL: readonly RegExp[] = [
   /^\d+([.,:]\d+)*$/,
+  // Verse bridges and part-verses from scripture projects: "1-2", "12a", "3b-4a".
+  /^\d+[a-z]?(\s*[-–—,]\s*\d+[a-z]?)+$|^\d+[a-z]$/i,
   /^(clip|cue|segment|section|cell|line|track|part|chunk|take|item|row)[\s_-]*\d+$/i,
   /\.(wav|mp3|m4a|aac|ogg|opus|flac|webm|mp4|mov|mkv|vtt|srt|txt|json)$/i,
   SCRIPTURE_REFERENCE_LABEL,

@@ -50,8 +50,10 @@
 
 import { v4 as uuid } from "uuid"
 import type { Concept, TermRendering, RenderingStatus } from "./types"
+import { isOurExportHeader, neutralizeFormulaLeader, restoreFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { GLOSSARY_CSV_HEADER } from "@/lib/export/exporters/csv-headers"
 
-const HEADER = "sourceTerm,rendering,status,notes"
+const HEADER = GLOSSARY_CSV_HEADER.join(",")
 
 /** Delimiters we sniff for, in preference order on a tie. */
 const DELIMITERS = [",", "\t", ";", "|"] as const
@@ -95,6 +97,10 @@ export function importConceptsCsv(text: string): Concept[] {
 
   const layout = detectLayout(rows[0])
   const dataRows = layout ? rows.slice(1) : rows
+  // q124: the export's guard apostrophe is dropped only from a file of ours,
+  // known by our header row; anyone else's leading apostrophe is their text.
+  const ours = isOurExportHeader(rows[0])
+  const restore = (text: string): string => (ours ? restoreFormulaLeader(text) : text)
 
   // Accumulate renderings per sourceTerm (case-insensitive key → canonical term).
   const order: string[] = [] // insertion order for stable output
@@ -106,10 +112,13 @@ export function importConceptsCsv(text: string): Concept[] {
   for (const cols of dataRows) {
     const cell = (index: number | undefined): string =>
       index === undefined ? "" : (cols[index] ?? "").trim()
+    // AQU-2593: the export guards a value that starts with a formula character
+    // with an apostrophe; drop it again, so the glossary reads back exactly.
+    const value = (index: number | undefined): string => restore(cell(index))
 
-    const sourceTerm = layout ? cell(layout.source) : cell(0)
+    const sourceTerm = layout ? value(layout.source) : value(0)
     if (!sourceTerm) continue
-    const notes = layout ? cell(layout.notes) : cell(3)
+    const notes = layout ? value(layout.notes) : value(3)
 
     const key = sourceTerm.toLowerCase()
     if (!byKey.has(key)) {
@@ -126,14 +135,14 @@ export function importConceptsCsv(text: string): Concept[] {
       const rowStatus = layout.status === undefined ? undefined : parseStatus(cell(layout.status))
       for (const col of layout.renderings) {
         const status = col.status ?? rowStatus ?? "preferred"
-        for (const rendering of splitMultiValue(cell(col.index), delimiter)) {
+        for (const rendering of splitMultiValue(cell(col.index), delimiter, restore)) {
           entry.renderings.push({ rendering, status })
         }
       }
     } else {
       // Positional fallback — one rendering per row, no multi-value splitting,
       // exactly as before header detection existed.
-      const rendering = cell(1)
+      const rendering = value(1)
       if (rendering) entry.renderings.push({ rendering, status: parseStatus(cell(2)) })
     }
   }
@@ -314,7 +323,11 @@ function detectLayout(header: string[]): Layout | null {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function csvCell(value: string): string {
+function csvCell(raw: string): string {
+  // AQU-2593: a term, rendering or note that starts with =, +, -, @, tab or CR
+  // would open as a live formula in a spreadsheet; the shared guard puts an
+  // apostrophe in front, and importConceptsCsv takes it off again.
+  const value = neutralizeFormulaLeader(raw)
   // Quote if contains comma, quote, or newline.
   if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`
   return value
@@ -417,11 +430,13 @@ function parseDelimited(text: string, delimiter: string): string[][] {
 }
 
 /** Split one cell into several renderings on `;`, `|` or a newline. */
-function splitMultiValue(value: string, delimiter: string): string[] {
+function splitMultiValue(value: string, delimiter: string, restore: (text: string) => string): string[] {
   let parts = [value]
   for (const separator of MULTI_VALUE_SEPARATORS) {
     if (separator === delimiter) continue
     parts = parts.flatMap((part) => part.split(separator))
   }
-  return parts.map((part) => part.trim()).filter(Boolean)
+  // AQU-2593: each rendering drops the export's guard apostrophe (in a file of
+  // ours, q124) after the trim, so a rendering that starts with a tab keeps it.
+  return parts.map((part) => restore(part.trim())).filter(Boolean)
 }

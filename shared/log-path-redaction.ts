@@ -1,6 +1,6 @@
 // Redact bearer credentials out of URL paths before they reach a log sink.
 //
-// [Pen test] Auth & session mgmt (2026-10-05, OPS-42). Eight API routes carry a
+// [Pen test] Auth & session mgmt (2026-10-05, OPS-42). Eight auth-worker routes carry a
 // live credential (D5) as a *path segment* rather than in a header or body:
 // project and org invite tokens, and AQU-626 project access-link tokens. Both
 // workers copy `url.pathname` verbatim into two sinks:
@@ -80,6 +80,26 @@ export const CREDENTIAL_PATH_SHAPES: readonly CredentialPathShape[] = [
     // DELETE /api/v2/projects/:projectId/invites/:token
     name: "invite-revoke token",
     pattern: new RegExp(`^(${MOUNT}/api/v[12]/(?:orgs|projects)/[^/]+/invites/)[^/]+$`),
+    replacement: `$1${REDACTED_SEGMENT}`,
+  },
+  // [Pen test] API security & data exposure (2026-12-03). sync-worker matches
+  // its paths with regexes, not declared `:token` parameters, so the drift
+  // guard (which reads auth-worker's Hono routes) never saw these two.
+  {
+    // /checking/:token and /checking/:token/(join|content|events|revoke|audio).
+    // The token is the whole guest capability for 30 days, and with no PIN it
+    // needs nothing else. A mistyped PIN 401s on /join, and a recording that
+    // streams for over 5s is a SUCCESSFUL slow request: both logged it.
+    name: "guest checking-link token",
+    pattern: new RegExp(`^(${MOUNT}/checking/)[^/]+((?:/[^/]+)?)$`),
+    replacement: `$1${REDACTED_SEGMENT}$2`,
+  },
+  {
+    // PUT /api/v1/external/uploads/:ticket. A signed upload URL: the ticket is
+    // a JWT that stands in for the credential until it is spent, and its
+    // readable claims name the credential id, project and file name.
+    name: "artifact upload ticket",
+    pattern: new RegExp(`^(${MOUNT}/api/v1/external/uploads/)[^/]+$`),
     replacement: `$1${REDACTED_SEGMENT}`,
   },
 ]

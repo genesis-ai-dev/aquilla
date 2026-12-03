@@ -15,19 +15,8 @@ import {
 } from "@/lib/plan/plan-status"
 import { progressPercent } from "./progress-percent"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
-
-const HEADER = [
-  "Unit",
-  "Status",
-  "Target date",
-  "Marked done",
-  "Marked done by",
-  "Translated %",
-  "Validated %",
-  "Audio recorded %",
-  "Audio validated %",
-  "Last activity",
-] as const
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
+import { PLAN_CSV_HEADER as HEADER } from "@/lib/export/exporters/csv-headers"
 
 /**
  * Human-readable status, worded exactly as the board's English group headings
@@ -51,7 +40,10 @@ const STATUS_TEXT: Record<PlanUnitStatus, string> = {
   not_started: "Not started",
 }
 
-function escapeCell(value: string): string {
+function escapeCell(raw: string): string {
+  // AQU-2593: a unit label or a "done by" name that starts with a formula
+  // character gets the shared spreadsheet guard before it is quoted.
+  const value = neutralizeFormulaLeader(raw)
   return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 }
 

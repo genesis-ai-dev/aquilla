@@ -20,7 +20,8 @@ import { getCqrsOutboxBridge } from "./cqrs-bridge"
 import { injectOptimisticAudioVote } from "@/lib/audio/audio-attachments-bus"
 import { noteLocalTakeChange } from "@/lib/audio/local-take-changes"
 import { canAttachSourceAudio, canImportSourceFiles, canPerform, floorKindFor, importDenialFloor, requiredRoleFor, ROLE, SOURCE_AUDIO_ATTACH_FLOOR } from "./role-policy"
-import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import { hasPronunciation } from "@/lib/terminology/pronunciation"
 import {
   OUTBOX_SCHEMA_VERSION,
   type OutboxEventKind,
@@ -2682,6 +2683,8 @@ export interface TermCreateInput {
   match?: TermMatchOptions
   /** AQU-1693: the Bible entity the concept names. */
   externalIds?: ConceptExternalIds
+  /** How to say the source term. */
+  pronunciation?: ConceptPronunciation
   author: string
   clientTs?: number
 }
@@ -2702,6 +2705,7 @@ export async function emitTermCreate(input: TermCreateInput): Promise<string> {
       ...(input.caseSensitive ? { caseSensitive: true } : {}),
       ...(input.match ? { match: input.match } : {}),
       ...(input.externalIds?.acai ? { externalIds: input.externalIds } : {}),
+      ...(hasPronunciation(input.pronunciation) ? { pronunciation: input.pronunciation } : {}),
     },
     clientTs: input.clientTs,
   })
@@ -2719,6 +2723,8 @@ export interface TermUpdateInput {
   match?: TermMatchOptions
   /** AQU-1693: replaces the links; `{}` unlinks (an absent key leaves them alone). */
   externalIds?: ConceptExternalIds
+  /** Replaces the pronunciation; `{}` clears it (an absent key leaves it alone). */
+  pronunciation?: ConceptPronunciation
   author: string
   clientTs?: number
 }
@@ -2743,6 +2749,7 @@ export async function emitTermUpdate(input: TermUpdateInput): Promise<string> {
       ...(input.caseSensitive !== undefined ? { caseSensitive: input.caseSensitive } : {}),
       ...(input.match !== undefined ? { match: input.match } : {}),
       ...(input.externalIds !== undefined ? { externalIds: input.externalIds } : {}),
+      ...(input.pronunciation !== undefined ? { pronunciation: input.pronunciation } : {}),
     },
     clientTs: input.clientTs,
   })

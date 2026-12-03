@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
 import { TermLookupPopover } from "./TermLookupPopover"
 import type { Concept } from "@/lib/terminology/types"
+import { TermAudioContext } from "@/components/terminology/term-audio-context"
 
 function makeConcept(overrides: Partial<Concept> = {}): Concept {
   return {
@@ -179,6 +180,39 @@ describe("TermLookupPopover", () => {
     expect(actions).toHaveLength(1)
     fireEvent.click(actions[0]!)
     expect(onViewConcept).toHaveBeenCalledWith("own")
+  })
+
+  // ── Pronunciation ─────────────────────────────────────────────────────────
+
+  it("offers the pronunciation where a voice actor meets the term, but no Play for another project's clip", () => {
+    // A subscribed termbase's clip is in the owning project's storage, which
+    // this project's token cannot read: a Play button there would always fail.
+    const pronunciation = { phonetic: "SPIR-it", audioId: "0198abc1-2345-7def-89ab-0123456789ab.wav" }
+    const concepts: Concept[] = [
+      makeConcept({ id: "own", pronunciation }),
+      makeConcept({ id: "upstream", termbaseProjectId: "org-termbase", pronunciation }),
+    ]
+    render(
+      <TermAudioContext.Provider value={{ projectId: "p1", getToken: async () => "jwt" }}>
+        <TermLookupPopover sourceTerm="spirit" concepts={concepts}>
+          <span>spirit</span>
+        </TermLookupPopover>
+      </TermAudioContext.Provider>,
+    )
+    fireEvent.click(screen.getByText("spirit"))
+
+    expect(screen.getAllByText("SPIR-it")).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: "Play the pronunciation of spirit" })).toHaveLength(1)
+  })
+
+  it("shows no pronunciation row for a term that has none", () => {
+    render(
+      <TermLookupPopover sourceTerm="spirit" concepts={CONCEPTS}>
+        <span>spirit</span>
+      </TermLookupPopover>,
+    )
+    fireEvent.click(screen.getByText("spirit"))
+    expect(screen.queryByTestId("term-lookup-pronunciation")).toBeNull()
   })
 
   // ── Notes displayed ────────────────────────────────────────────────────────

@@ -137,12 +137,12 @@ type PortfolioProject = import("@/lib/frontier/portfolio").PortfolioProject
 
 // deadlineStatus stub — we control it per test via module-level variable
 let _deadlineStatusResult: "overdue" | "soon" | "ok" | null = null
-const getPortfolio = vi.fn((_jwt: string, _orgId: number): Promise<PortfolioProject[]> => Promise.resolve([]))
+const getPortfolio = vi.fn((_jwt: string, _orgId: number, _projectId?: string): Promise<PortfolioProject[]> => Promise.resolve([]))
 vi.mock("@/lib/frontier/portfolio", async (importActual) => ({
   // Media redesign slice 1: the real language-by-language measures
   // (portfolioMeasure, laneStartedPct, …), which the stubs below never touch.
   ...(await importActual<typeof import("@/lib/frontier/portfolio")>()),
-  getPortfolio: (jwt: string, orgId: number) => getPortfolio(jwt, orgId),
+  getPortfolio,
   // Real implementations — tests must not override these with wrong stubs
   // AQU-1566: audio is measured against the server's audio total (a dubbing
   // file's cue sheet), falling back to totalCells for an older server.

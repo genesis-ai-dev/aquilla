@@ -595,6 +595,7 @@ import { deleteFootnote, spliceFootnoteText } from "@/lib/footnotes/splice"
 import { useFileFontSizes, useFileFontSizeExplicit, setFileViewPref, clearFileFontSize } from "@/lib/store/file-view-prefs"
 import { useShowHiddenCells, setShowHiddenCells } from "@/lib/store/show-hidden-cells-pref"
 import { EditorScrollProvider } from "@/context/EditorScrollContext"
+import { TermAudioContext } from "@/components/terminology/term-audio-context"
 import { ScrollToGroupHandler } from "@/components/ScrollToGroupHandler"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { ForecastProvider } from "@/context/ForecastContext"
@@ -2104,6 +2105,12 @@ export function ProjectWorkspace() {
       callbacks: { onRole: onSyncTokenRole, onUnauthorized: onSyncTokenUnauthorized },
     }),
     [projectId, onSyncTokenRole, onSyncTokenUnauthorized],
+  )
+
+  // Pronunciation clips in the term popover: the project and its token.
+  const termAudio = useMemo(
+    () => (projectId ? { projectId, getToken: getTokenForRouteProject } : null),
+    [projectId, getTokenForRouteProject],
   )
 
   const originalSourceIds = useOriginalSourceFlags(project?.id, project?.files ?? [], getTokenForFile)
@@ -20876,6 +20883,7 @@ export function ProjectWorkspace() {
   }
 
   return (
+    <TermAudioContext.Provider value={termAudio}>
     <EditorScrollProvider>
       {/* ScrollToGroupHandler must live inside EditorScrollProvider so it can call useEditorScroll */}
       <ScrollToGroupHandler cellStore={cellStore} storeVersion={cellStoreVersion} editorRef={editorRef} />
@@ -23741,6 +23749,7 @@ export function ProjectWorkspace() {
         />
       )}
     </EditorScrollProvider>
+    </TermAudioContext.Provider>
   )
 }
 

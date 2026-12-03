@@ -10,7 +10,8 @@
 // function needs to know terminology moved off the settings blob.
 
 import { syncWorkerHttpOrigin } from './sync-worker-url'
-import type { Concept, ConceptExternalIds, TermRendering, TermMatchOptions } from '@/lib/terminology/types'
+import type { Concept, ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from '@/lib/terminology/types'
+import { hasPronunciation } from '@/lib/terminology/pronunciation'
 
 export class ConceptsReadError extends Error {
   status: number
@@ -34,6 +35,8 @@ interface ConceptRowWire {
   matchOptions: TermMatchOptions | null
   /** AQU-1693. Absent from a sync-worker older than the column. */
   externalIds?: ConceptExternalIds | null
+  /** Absent from a sync-worker older than the column. */
+  pronunciation?: ConceptPronunciation | null
   createdBy: string | null
   createdAt: number
   updatedAt: number
@@ -63,6 +66,7 @@ function toConcept(row: ConceptRowWire): Concept {
     ...(row.caseSensitive ? { caseSensitive: true } : {}),
     ...(row.matchOptions ? { match: row.matchOptions } : {}),
     ...(row.externalIds?.acai ? { externalIds: { acai: row.externalIds.acai } } : {}),
+    ...(hasPronunciation(row.pronunciation) ? { pronunciation: row.pronunciation } : {}),
   }
 }
 

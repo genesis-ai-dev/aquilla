@@ -490,6 +490,28 @@ describe("TimelineEditor", () => {
     expect(screen.getByRole("menuitem", { name: /Characters/ })).not.toHaveAttribute("data-disabled")
   })
 
+  // 2026-12-03: people could not find the Film row behind the icon-only
+  // Sources button, so a file with no film says "Link film" in the bar.
+  it("shows a labelled Link film button only while the file has no film and the user may link one", () => {
+    const onRequestLinkVideo = vi.fn()
+    const props = { fileId: "f2", editable: true, cells: [], onRetimeSubtitle: () => {}, onRequestLinkVideo }
+    const { rerender } = render(<TimelineEditor {...props} coreMediaUrl={null} />)
+    const button = screen.getByTestId("tl-link-film")
+    expect(button).toHaveTextContent("Link film")
+    fireEvent.click(button)
+    expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
+
+    // Already linked: Change lives in Sources, the bar stays lean.
+    rerender(<TimelineEditor {...props} coreMediaUrl="https://cdn/v.mp4" />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    // Not theirs to link: no button that cannot do anything.
+    rerender(<TimelineEditor {...props} coreMediaUrl={null} canLinkVideo={false} />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    // The project hides film and sources (a book project): neither shows.
+    rerender(<TimelineEditor {...props} coreMediaUrl={null} showSources={false} />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+  })
+
   // ── AQU-646: playhead follows the audio queue; clicks navigate playback ──
 
   // The shared imported clip, seeded with the FILE id — that seeding is what

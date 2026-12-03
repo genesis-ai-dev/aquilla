@@ -3457,7 +3457,6 @@
   "org.memberLaneScopeEditor.editScopesAriaLabel": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.memberLaneScopeEditor.grantAllButton": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.memberLaneScopeEditor.grantAllHint": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
-  "org.memberLaneScopeEditor.grantGapWarning": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.memberLaneScopeEditor.grantsLegend": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.memberLaneScopeEditor.laneCodePlaceholder": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.memberLaneScopeEditor.laneNoAccess": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],

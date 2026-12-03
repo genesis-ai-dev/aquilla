@@ -10,6 +10,7 @@
 // from `prev` to `next`. Every write lands in the outbox like any other event.
 import type { Concept, TermMatchOptions, TermRendering } from "./types"
 import { sameExternalIds } from "./external-ids"
+import { hasPronunciation, samePronunciation } from "./pronunciation"
 import { noteTermWriteQueued } from "./unsent-term-writes"
 import {
   emitTermApprove,
@@ -88,6 +89,7 @@ export async function emitConceptDelta({ projectId, author, prev, next }: Concep
           ...(c.caseSensitive ? { caseSensitive: true } : {}),
           ...(c.match ? { match: c.match } : {}),
           ...(c.externalIds?.acai ? { externalIds: c.externalIds } : {}),
+          ...(hasPronunciation(c.pronunciation) ? { pronunciation: c.pronunciation } : {}),
           author,
         }),
       )
@@ -123,6 +125,12 @@ export async function emitConceptDelta({ projectId, author, prev, next }: Concep
       // An edit that leaves the link alone sends no key, so a stale snapshot
       // never overwrites a link someone else set.
       update.externalIds = c.externalIds?.acai ? c.externalIds : {}
+      changed = true
+    }
+    if (!samePronunciation(c.pronunciation, was.pronunciation)) {
+      // `{}` clears, as with the link above. Sent only when it changed, so an
+      // edit elsewhere on the concept never rewrites a clip someone just saved.
+      update.pronunciation = hasPronunciation(c.pronunciation) ? c.pronunciation : {}
       changed = true
     }
     if (changed) queued(await emitTermUpdate(update))

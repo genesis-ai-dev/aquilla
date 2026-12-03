@@ -582,6 +582,27 @@ export const terminology = defineNamespace({
     "terminology.bibleLink.empty": "No person, place or group in this book matches.",
     "terminology.bibleLink.loadFailed": "Bible data did not load. Try again when you are online.",
     "terminology.bibleLink.hint": "Voices and Who's Who use this entry's preferred rendering as the name.",
+    // ── PronunciationSection.tsx / PronunciationPlayButton.tsx: how to say a
+    // term, on the term detail page and in the editor's term popover ────────
+    "terminology.pronunciation.heading": "Pronunciation",
+    "terminology.pronunciation.hint": "Record or upload how this term is said, so anyone reading it aloud can hear it first.",
+    "terminology.pronunciation.phoneticAria": "Phonetic spelling",
+    "terminology.pronunciation.phoneticPlaceholder": "Phonetic spelling, for example eks-uh-JEE-sis",
+    "terminology.pronunciation.play": "Play",
+    "terminology.pronunciation.stop": "Stop",
+    "terminology.pronunciation.playAria": "Play the pronunciation of {term}",
+    "terminology.pronunciation.stopAria": "Stop the pronunciation of {term}",
+    "terminology.pronunciation.playFailed": "The recording did not play. Try again.",
+    "terminology.pronunciation.record": "Record",
+    "terminology.pronunciation.recordAgain": "Record again",
+    "terminology.pronunciation.stopRecording": "Stop and save",
+    "terminology.pronunciation.upload": "Upload a file",
+    "terminology.pronunciation.remove": "Remove recording",
+    "terminology.pronunciation.saving": "Saving the recording",
+    "terminology.pronunciation.tooLarge": "This recording is too large. Keep it under one minute, or 5 MB.",
+    "terminology.pronunciation.notAudio": "This file is not audio. Choose a sound file.",
+    "terminology.pronunciation.saveFailed": "The recording was not saved. Try again.",
+    "terminology.pronunciation.micFailed": "The microphone did not start. Allow microphone access and try again.",
   },
   context: {
     _context: {
@@ -1308,6 +1329,22 @@ export const terminology = defineNamespace({
           "Help text under the section heading. Voices and Who's Who are names of Bible " +
           "data features (who speaks in a verse; who a word refers to); translate them " +
           "the way the rest of the app does.",
+      },
+      "terminology.pronunciation.phoneticAria": {
+        description:
+          "Accessible name of the text box where someone types how a term is said, " +
+          "spelled out by sound (not in the International Phonetic Alphabet).",
+      },
+      "terminology.pronunciation.playAria": {
+        description:
+          "Accessible name of the button that plays a recording of how a term is said.",
+        placeholders: { term: "The term itself, in the project's source language." },
+      },
+      "terminology.pronunciation.stopAria": {
+        description:
+          "Accessible name of the button that stops a recording of how a term is said, " +
+          "shown while it plays.",
+        placeholders: { term: "The term itself, in the project's source language." },
       },
     },
   },

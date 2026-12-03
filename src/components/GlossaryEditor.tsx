@@ -28,7 +28,8 @@ import { useTerminologyViolations } from "@/hooks/useTerminologyViolations"
 
 /** Stable identity so the memo below holds when a workspace project has none. */
 const EMPTY_SERVER_CONCEPTS: Concept[] = []
-import type { Concept, ConceptExternalIds, TermMatchOptions, TermRendering } from "@/lib/terminology/types"
+import type { Concept, ConceptExternalIds, ConceptPronunciation, TermMatchOptions, TermRendering } from "@/lib/terminology/types"
+import { TermAudioContext } from "@/components/terminology/term-audio-context"
 import type { TerminologyCandidatesPage } from "@/lib/terminology/project-scan"
 import { isBibleEntityLinkAvailable } from "@/lib/bible-data/experiment"
 import { cellVerses } from "@/lib/bible-data/voice-index"
@@ -564,6 +565,16 @@ export function GlossaryEditor({
     },
     [guard, persist],
   )
+  // How the source term is said. Rides the same delta, which sends
+  // `pronunciation` only when it changed.
+  const onPronunciationChange = useCallback(
+    (cid: string, pronunciation: ConceptPronunciation | undefined) => {
+      const p = guard()
+      if (p) void persist(updateConcept(p, cid, { pronunciation }))
+    },
+    [guard, persist],
+  )
+  const termAudio = useMemo(() => (id ? { projectId: id, getToken } : null), [id, getToken])
   // The picker is offered only with this device's Bible data experiment and
   // the project's Bible data switch; it lists the book the term first occurs in.
   const bibleLinkAvailable = isBibleEntityLinkAvailable(project)
@@ -770,46 +781,49 @@ export function GlossaryEditor({
 
   if (selectedConcept) {
     return (
-      <TerminologyTermDetail
-        concept={selectedConcept}
-        cells={occurrences.cells}
-        examplesLoading={occurrences.isLoading && occurrences.cells.length === 0}
-        loadError={occurrences.error}
-        occurrenceTotal={occurrences.total}
-        enforcedTotal={occurrences.enforced}
-        infringedTotal={occurrences.infringed}
-        discoveredForms={occurrences.forms}
-        scanComplete={occurrences.scanComplete}
-        hasMore={occurrences.hasMore}
-        onLoadMore={occurrences.loadMore}
-        canEdit={canEditCells}
-        projectId={id!}
-        activeLane={activeLane}
-        username={authorNameFor(frontierSession?.username, project?.username, localAuthorName)}
-        onClose={handleCloseDetails}
-        onCellCommitted={occurrences.revalidate}
-        onOptimisticEdit={occurrences.applyOptimisticTargetEdit}
-        onScanSuggestions={handleScanSuggestions}
-        suggestions={predictedSuggestions}
-        suggestionsLoading={suggestionsLoading}
-        canManageTermbase={canManage}
-        onPromoteRendering={handlePromoteRendering}
-        // The detail view owns add/status/remove for renderings; it hands us
-        // the whole next list, which `persist` turns into one term.* event.
-        onRenderingsChange={(conceptId, renderings) =>
-          onEditRenderings(conceptId, () => renderings)
-        }
-        termMatching={project?.termMatching}
-        onMatchChange={onMatchChange}
-        onCaseSensitiveChange={onCaseSensitiveChange}
-        onSetUpAffixes={() => navigate(`/project/${id}/settings/ai`)}
-        bibleLink={bibleLinkAvailable ? { defaultBook: bibleLinkBook } : undefined}
-        onExternalIdsChange={onExternalIdsChange}
-        files={projectFiles}
-        onJumpToCell={({ cellId, fileId }) => {
-          navigate(`/project/${id}/editor/file/${encodeURIComponent(fileId)}?cellId=${encodeURIComponent(cellId)}`)
-        }}
-      />
+      <TermAudioContext.Provider value={termAudio}>
+        <TerminologyTermDetail
+          concept={selectedConcept}
+          cells={occurrences.cells}
+          examplesLoading={occurrences.isLoading && occurrences.cells.length === 0}
+          loadError={occurrences.error}
+          occurrenceTotal={occurrences.total}
+          enforcedTotal={occurrences.enforced}
+          infringedTotal={occurrences.infringed}
+          discoveredForms={occurrences.forms}
+          scanComplete={occurrences.scanComplete}
+          hasMore={occurrences.hasMore}
+          onLoadMore={occurrences.loadMore}
+          canEdit={canEditCells}
+          projectId={id!}
+          activeLane={activeLane}
+          username={authorNameFor(frontierSession?.username, project?.username, localAuthorName)}
+          onClose={handleCloseDetails}
+          onCellCommitted={occurrences.revalidate}
+          onOptimisticEdit={occurrences.applyOptimisticTargetEdit}
+          onScanSuggestions={handleScanSuggestions}
+          suggestions={predictedSuggestions}
+          suggestionsLoading={suggestionsLoading}
+          canManageTermbase={canManage}
+          onPromoteRendering={handlePromoteRendering}
+          // The detail view owns add/status/remove for renderings; it hands us
+          // the whole next list, which `persist` turns into one term.* event.
+          onRenderingsChange={(conceptId, renderings) =>
+            onEditRenderings(conceptId, () => renderings)
+          }
+          termMatching={project?.termMatching}
+          onMatchChange={onMatchChange}
+          onCaseSensitiveChange={onCaseSensitiveChange}
+          onSetUpAffixes={() => navigate(`/project/${id}/settings/ai`)}
+          bibleLink={bibleLinkAvailable ? { defaultBook: bibleLinkBook } : undefined}
+          onExternalIdsChange={onExternalIdsChange}
+          onPronunciationChange={onPronunciationChange}
+          files={projectFiles}
+          onJumpToCell={({ cellId, fileId }) => {
+            navigate(`/project/${id}/editor/file/${encodeURIComponent(fileId)}?cellId=${encodeURIComponent(cellId)}`)
+          }}
+        />
+      </TermAudioContext.Provider>
     )
   }
 

@@ -49,6 +49,13 @@ export async function revokeOrgInvite(jwt: string, orgId: number, token: string)
   )
   await throwIfElevationRequired(res, "invite")
   if (!res.ok) throw new UserError(res.status, await readError(res))
+  // `removed: false` — nothing pending by that name (already used, or cancelled
+  // elsewhere). Say so rather than report a cancel that did nothing. A server
+  // that predates the field answers a bare `{ ok: true }`, which stays a success.
+  const body = (await res.json().catch(() => null)) as { removed?: boolean } | null
+  if (body?.removed === false) {
+    throw new UserError(409, "this invitation was already used or cancelled", "invite")
+  }
 }
 
 export interface CreateAccessLinkRequest {

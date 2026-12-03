@@ -316,7 +316,7 @@ describe("non-admin callers see the same responses and no audit rows", () => {
     expect(mint.status).toBe(200)
     const del = await call("owner", "DELETE", "/api/v2/orgs/1/invites/tok-org-1")
     expect(del.status).toBe(200)
-    expect(await del.json()).toEqual({ ok: true })
+    expect(await del.json()).toEqual({ ok: true, removed: true })
     expect(await auditRows()).toHaveLength(0)
   })
 

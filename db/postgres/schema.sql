@@ -1403,6 +1403,8 @@ CREATE TABLE concepts (
     match_options  JSONB,
     -- AQU-1693 (0166): {"acai": "<ACAI entity id>"}; NULL or {} = not linked.
     external_ids   JSONB,
+    -- 0214: {"phonetic": "...", "audioId": "..."}; NULL or {} = none.
+    pronunciation  JSONB,
     created_by     TEXT,
     created_at     BIGINT NOT NULL,
     updated_at     BIGINT NOT NULL,

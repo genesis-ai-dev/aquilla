@@ -255,6 +255,8 @@ export interface LineWordsMeta {
   timings?: WordTiming[]
   asr?: { text: string; model: string }
   transcriptAi?: { model: string; at: number; changes: number }
+  /** AQU-2733: the words are a person's (they corrected the transcript). */
+  byPerson?: boolean
 }
 
 /** What a split will write, worked out from the line as it is now. */
@@ -267,6 +269,9 @@ export interface SplitPlan {
   stayed: TextStayed
   /** The line's words before the split, for Undo. */
   before: { text: string } & LineWordsMeta
+  /** AQU-2733: the pieces' texts are a person's words (the line's own,
+   *  shared out), so the split writes them as theirs. */
+  byPerson?: boolean
 }
 
 /**
@@ -301,6 +306,7 @@ export function planLineSplit(args: {
     ...(timingsBefore ? { timings: timingsBefore } : {}),
     ...(att?.asrText && att.asrModel ? { asr: { text: att.asrText, model: att.asrModel } } : {}),
     ...(att?.transcriptAi ? { transcriptAi: att.transcriptAi } : {}),
+    ...(att?.transcriptByPerson ? { byPerson: true } : {}),
   }
   // A split at pauses on a line that already has its words: each new line
   // gets the text in its own stretch, never the first line all of it (from a
@@ -319,6 +325,9 @@ export function planLineSplit(args: {
   return {
     pieces: args.pieces.map((p, i) => ({ ...p, text: texts[i] ?? "" })),
     ...(heard ? { heard } : {}),
+    // AQU-2733: the line's own text is shared out, so whoever wrote it wrote
+    // the new lines' words too.
+    ...(before.byPerson ? { byPerson: true } : {}),
     stayed: false,
     before,
   }
@@ -350,6 +359,7 @@ const metaOf = (w: LineWordsMeta): LineWordsMeta => ({
   ...(w.timings ? { timings: w.timings } : {}),
   ...(w.asr ? { asr: w.asr } : {}),
   ...(w.transcriptAi ? { transcriptAi: w.transcriptAi } : {}),
+  ...(w.byPerson ? { byPerson: true } : {}),
 })
 
 /**
@@ -476,11 +486,13 @@ export async function writeLineWords(args: {
   /** AQU-2426 (browser pass, Nov 9): exactly these words instead (Undo and
    *  Redo of a split put back what the line had). */
   words?: LineWordsMeta
+  /** AQU-2733: `text` is a person's words. */
+  byPerson?: boolean
 }): Promise<LineWordsMeta> {
   const { line } = args
   const words: LineWordsMeta = args.words
     ? metaOf(args.words)
-    : heardFor(args.text, args.stretch ?? null, args.stretch?.lo ?? 0, args.heard)
+    : { ...heardFor(args.text, args.stretch ?? null, args.stretch?.lo ?? 0, args.heard), ...(args.byPerson ? { byPerson: true } : {}) }
   await emitCellAudioAttach({
     projectId: line.projectId,
     fileId: line.fileId,
@@ -509,8 +521,11 @@ export async function splitRecordingLine(args: {
   mintId?: () => string
   /** The words the pieces' texts were made from, seconds from the line's start. */
   heard?: LineHeard
+  /** AQU-2733: the pieces' texts are a person's words (SplitPlan.byPerson). */
+  byPerson?: boolean
 }): Promise<SplitResult | null> {
   const { line, pieces, author, heard } = args
+  const mine = args.byPerson ? { byPerson: true } : {}
   if (pieces.length < 2) return null
   const { lo } = lineWindow(line)
   const mint = args.mintId ?? uuidv7
@@ -537,7 +552,7 @@ export async function splitRecordingLine(args: {
   if (first.text !== undefined) {
     // The words land on the line's own source text, as transcription writes them
     // ("" clears words the whole line had kept, when none fall in this piece).
-    firstWords = await writeLineWords({ line, text: first.text, author, heard, stretch: { trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs, lo } })
+    firstWords = await writeLineWords({ line, text: first.text, author, heard, stretch: { trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs, lo }, ...mine })
   }
 
   const created: SplitResult["created"] = []
@@ -567,7 +582,7 @@ export async function splitRecordingLine(args: {
       cellId,
       trimStartMs: piece.trimStartMs,
       trimEndMs: piece.trimEndMs,
-      ...(piece.text ? { transcription: piece.text, ...heardFor(piece.text, piece, lo, heard) } : {}),
+      ...(piece.text ? { transcription: piece.text, ...heardFor(piece.text, piece, lo, heard), ...mine } : {}),
       surface: "timeline",
     })
     created.push({ cellId, eventId })

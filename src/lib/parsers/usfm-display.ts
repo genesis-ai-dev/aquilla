@@ -212,6 +212,39 @@ function noteParts(body: string): UsfmNotePart[] {
   return parts
 }
 
+/** How deep paired character markers may nest before further openers stop
+ *  adding roles. Real text nests two or three deep. Every text run reads the
+ *  whole stack, so without a bound a cell of nothing but unclosed `\w ` openers
+ *  costs the square of its length: 60 KB took four seconds, in the sync-worker
+ *  on an Agent API import and in each collaborator's editor on render. Openers
+ *  past the bound are counted so their end markers still pair off. */
+const MAX_CHAR_DEPTH = 32
+
+interface EndMarkerPositions {
+  /** Offsets of this end marker in the raw string, ascending. */
+  at: number[]
+  /** First entry of `at` not yet behind the caller. */
+  next: number
+}
+
+/** Every end marker a note can close with (`\f*`, `\+x*`, `\fe2*` …), by
+ *  where it occurs. A note opener used to look for its end marker with an
+ *  `indexOf` of its own, so a cell of unterminated `\f ` openers scanned the
+ *  rest of the string once per opener. A marker token holds no backslash, so
+ *  no token can start inside another and this scan sees every occurrence
+ *  `indexOf` would. */
+function indexEndMarkers(raw: string): Map<string, EndMarkerPositions> {
+  const found = new Map<string, EndMarkerPositions>()
+  const re = /\\\+?[a-zA-Z]+\d*\*/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(raw)) !== null) {
+    const entry = found.get(m[0])
+    if (entry) entry.at.push(m.index)
+    else found.set(m[0], { at: [m.index], next: 0 })
+  }
+  return found
+}
+
 /**
  * Segment raw USFM cell text for display. Returns null when the text contains
  * no backslash at all, so callers can keep their zero-cost plain-text path.
@@ -229,10 +262,26 @@ export function segmentUsfmForDisplay(raw: string): UsfmDisplaySegment[] | null 
   // The table cell open on this row, if any, and how many the row has had.
   let tableRole: string | null = null
   let tableCells = 0
+  // Unclosed openers past MAX_CHAR_DEPTH: counted, not stacked (see there).
+  let overflowDepth = 0
+  // `activeRoles()` for the stack as it stands; dropped whenever it changes.
+  let rolesCache: { roles: readonly string[]; marks: readonly UsfmInlineMark[] } | null = null
+  let endMarkers: Map<string, EndMarkerPositions> | null = null
+
+  /** First `closeToken` at or after `from`, or -1: `raw.indexOf(closeToken,
+   *  from)`, answered from one scan of the whole string. Callers ask with a
+   *  `from` that only grows, so each list is walked once. */
+  const findClose = (closeToken: string, from: number): number => {
+    endMarkers ??= indexEndMarkers(raw)
+    const entry = endMarkers.get(closeToken)
+    if (!entry) return -1
+    while (entry.next < entry.at.length && entry.at[entry.next] < from) entry.next += 1
+    return entry.next < entry.at.length ? entry.at[entry.next] : -1
+  }
 
   /** The open roles that still apply. `\no` (role "normal") cancels
    *  everything outside it, so only the roles after the innermost \no count. */
-  const activeRoles = (): readonly string[] => {
+  const computeRoles = (): readonly string[] => {
     if (charStack.length === 0) return tableRole ? [tableRole] : NO_ROLES
     const reset = charStack.lastIndexOf("normal")
     const open = reset === -1 ? charStack : charStack.slice(reset + 1)
@@ -262,14 +311,17 @@ export function segmentUsfmForDisplay(raw: string): UsfmDisplaySegment[] | null 
       }
     }
     if (end > from) {
-      const roles = activeRoles()
+      if (rolesCache === null) {
+        const roles = computeRoles()
+        rolesCache = { roles, marks: activeMarks(roles) }
+      }
       segments.push({
         kind: "text",
         text: raw.slice(from, end),
         rawStart: from,
         rawEnd: end,
-        marks: activeMarks(roles),
-        roles,
+        marks: rolesCache.marks,
+        roles: rolesCache.roles,
         ...(attributes ? { attributes } : {}),
       })
     }
@@ -294,7 +346,7 @@ export function segmentUsfmForDisplay(raw: string): UsfmDisplaySegment[] | null 
     const noteKind = NOTE_KINDS[base]
     if (noteKind && !isEnd) {
       const closeToken = "\\" + token.slice(1) + "*"
-      const close = raw.indexOf(closeToken, start + token.length)
+      const close = findClose(closeToken, start + token.length)
       if (close !== -1) {
         pushText(cursor, start)
         const rawEnd = close + closeToken.length
@@ -314,7 +366,10 @@ export function segmentUsfmForDisplay(raw: string): UsfmDisplaySegment[] | null 
     const spec = classifyMarker(base)
     pushText(cursor, start)
     const name = token.slice(1)
-    if (!isEnd && TABLE_CELL_RE.test(name)) tableRole = `${TABLE_ROLE_PREFIX}${name}:${++tableCells}`
+    if (!isEnd && TABLE_CELL_RE.test(name)) {
+      tableRole = `${TABLE_ROLE_PREFIX}${name}:${++tableCells}`
+      rolesCache = null
+    }
 
     // The single space/newline after an opening marker separates markup from
     // content — it belongs to the markup, not the text.
@@ -328,13 +383,18 @@ export function segmentUsfmForDisplay(raw: string): UsfmDisplaySegment[] | null 
     }
 
     if (isEnd) {
-      if (charStack.length > 0) charStack.pop()
+      if (overflowDepth > 0) overflowDepth -= 1
+      else if (charStack.length > 0) {
+        charStack.pop()
+        rolesCache = null
+      }
     } else if (spec && spec.structural) {
       // Structural line marker inside a verse (\p, \q2, \b, \li …) → break.
       const levelMatch = token.match(/(\d+)\*?$/)
       const level = levelMatch ? parseInt(levelMatch[1], 10) : 1
       tableRole = null
       tableCells = 0
+      rolesCache = null
       segments.push({
         kind: "break",
         indent: INDENTED_BREAK_BASES.has(base) ? level : 0,
@@ -343,7 +403,11 @@ export function segmentUsfmForDisplay(raw: string): UsfmDisplaySegment[] | null 
         rawEnd: after,
       })
     } else if (spec?.paired) {
-      charStack.push(spec.role)
+      if (charStack.length >= MAX_CHAR_DEPTH) overflowDepth += 1
+      else {
+        charStack.push(spec.role)
+        rolesCache = null
+      }
     }
     // Non-structural unpaired markers (\fr, \ft outside a note — shouldn't
     // happen, plus unknown markers): token dropped, content kept.

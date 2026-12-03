@@ -42,20 +42,38 @@ export function usfmContentOnly(raw: string): UsfmContentOnlyResult {
     return { text: raw.replace(USFM_NO_BREAK_SPACE_RE, " "), notes: [] }
   }
 
-  let text = ""
+  // The text is gathered in pieces and joined once. Appending to one string,
+  // and trimming that whole string again at every break, cost the square of
+  // the input on text with many breaks. `trimStart`/`trimEnd` strip exactly
+  // what `\s` matches.
+  const pieces: string[] = []
+  let endsWithNewline = false
   const notes: UsfmNoteSegment[] = []
   for (const seg of segments) {
     if (seg.kind === "text") {
       // The segmenter consumes the single space after an opening marker; any
       // newline that preceded a structural marker is folded into the break.
-      text += text.endsWith("\n") ? seg.text.replace(/^\s+/, "") : seg.text
+      const piece: string = endsWithNewline ? seg.text.trimStart() : seg.text
+      if (piece === "") continue
+      pieces.push(piece)
+      endsWithNewline = piece.endsWith("\n")
     } else if (seg.kind === "break") {
-      text = text.replace(/\s+$/, "") + "\n"
+      while (pieces.length > 0) {
+        const trimmed = pieces[pieces.length - 1].trimEnd()
+        if (trimmed !== "") {
+          pieces[pieces.length - 1] = trimmed
+          break
+        }
+        pieces.pop()
+      }
+      pieces.push("\n")
+      endsWithNewline = true
     } else {
       notes.push({ ...seg, text: seg.text.replace(USFM_NO_BREAK_SPACE_RE, " ") })
     }
   }
 
+  let text = pieces.join("")
   text = text
     .replace(USFM_NO_BREAK_SPACE_RE, " ")
     .replace(/\r\n?/g, "\n")

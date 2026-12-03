@@ -1,12 +1,10 @@
 /**
  * AQU-1408 §1 — which gloss a cell shows, and when a correction stops applying.
  *
- * The rule under test is the one a translator feels: a correction is a reading
- * of particular words. Once those words change it is not a weaker reading of
- * the new ones, it is a reading of something else — so the cell falls back to
- * the freshly computed gloss rather than showing stale text with a warning.
- * (The AI back-translation does warn-and-offer-refresh instead, because
- * regenerating it costs a model call; recomputing a gloss costs nothing.)
+ * AQU-2736 (Sam, 2026-11-23): a person's correction never silently vanishes.
+ * Once the words it read change — or nothing proves it still reads them — it
+ * stays on screen marked as written for an earlier version, the way the AI
+ * back-translation shows its own stale note.
  */
 import { describe, expect, it } from "vitest"
 import { resolveGloss, glossRecordFromHydrationRow, type GlossRecord } from "./gloss-record"
@@ -47,12 +45,12 @@ describe("resolveGloss", () => {
     })).toEqual({ text: "house of-him", corrected: true })
   })
 
-  it("falls back to the computed gloss once the translation has changed", () => {
+  it("keeps showing the correction once the translation has changed, marked as for an earlier version", () => {
     expect(resolveGloss({
       record: record(),
       computed: "the house belonging to him",
       visibleTranslated: "sa maison",
-    })).toEqual({ text: "the house belonging to him", corrected: false })
+    })).toEqual({ text: "house of-him", corrected: true, stale: true })
   })
 
   it("treats an empty correction as a withdrawal, not as a correction to nothing", () => {
@@ -74,23 +72,23 @@ describe("resolveGloss", () => {
     })).toEqual({ text: "house of-him", corrected: true })
   })
 
-  it("falls back for a server row pinned to a superseded commit", () => {
+  it("keeps a server row pinned to a superseded commit, marked as for an earlier version", () => {
     expect(resolveGloss({
       record: record({ forText: "" }),
       computed: "house of him",
       visibleTranslated: "maison de lui",
       committedTargetEventId: "evt-2",
-    })).toEqual({ text: "house of him", corrected: false })
+    })).toEqual({ text: "house of-him", corrected: true, stale: true })
   })
 
-  // Neither pin nor forText: the honest answer is "we cannot show this as a
-  // correction of what is on screen", not an optimistic guess.
-  it("falls back when there is no evidence the correction describes this text", () => {
+  // Neither pin nor forText: not shown as a correction of what is on screen,
+  // and not hidden either.
+  it("marks it as for an earlier version when nothing shows it describes this text", () => {
     expect(resolveGloss({
       record: record({ forText: "", targetEventId: "" }),
       computed: "house of him",
       visibleTranslated: "maison de lui",
-    })).toEqual({ text: "house of him", corrected: false })
+    })).toEqual({ text: "house of-him", corrected: true, stale: true })
   })
 })
 
@@ -167,13 +165,13 @@ describe("read-route row → cache record → resolved gloss", () => {
     })).toEqual({ text: "house of-him", corrected: true })
   })
 
-  it("falls back for a hydrated correction of a commit that has been superseded", () => {
+  it("keeps a hydrated correction of a superseded commit, marked as for an earlier version", () => {
     expect(resolveGloss({
       record: cache.get("c2"),
       computed: "house big",
       visibleTranslated: "maison grande",
       committedTargetEventId: "evt-newer",
-    })).toEqual({ text: "house big", corrected: false })
+    })).toEqual({ text: "big dwelling", corrected: true, stale: true })
   })
 
   it("reads a hydrated empty gloss as a withdrawal, restoring the computed one", () => {

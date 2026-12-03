@@ -231,6 +231,18 @@ export function mixElement(
   level: ClipLevels | null,
   opts?: { unlessAsleep?: boolean },
 ): boolean {
+  const routed = routeElement(el, trackKey, level, opts)
+  if (routed) forgetUnrouted(el)
+  else noteUnrouted(el, trackKey)
+  return routed
+}
+
+function routeElement(
+  el: HTMLMediaElement,
+  trackKey: string,
+  level: ClipLevels | null,
+  opts?: { unlessAsleep?: boolean },
+): boolean {
   const existing = routes.get(el)
   if (existing) {
     existing.level = level
@@ -381,7 +393,84 @@ const partsOf = (l: ClipLevels): readonly ClipLevel[] => (isParts(l) ? l : [l])
 
 function unmixedVolumeNow(el: HTMLMediaElement, u: Unmixed): number {
   // Never above 1: a player can turn its take down, not raise it.
-  return Math.max(0, Math.min(1, u.main * Math.min(1, levelAt(el.currentTime, u.level))))
+  return Math.max(0, Math.min(1, u.main * Math.min(1, levelAt(el.currentTime, u.level)) * unroutedTrackLevel(el)))
+}
+
+// ── AQU-2798 (bot walk, Dec 1): a track's volume on a player outside the mixer ──
+// A track's fader turns its gain node in the mixer, and a player outside the
+// mixer (a stream: an imported film's Source audio from the sync server, a
+// take not on this device) never passes through one, so the fader did
+// nothing to it: the film row's slider at −∞ left the film's sound at full.
+// Such a player remembers the track it would have gone to, and its own
+// `volume` carries that track's level too, as far as a volume goes: down,
+// never above as recorded. At −∞ it is also muted, because iPhone and iPad
+// ignore a player's volume; the mixer un-mutes only a player it muted.
+
+/** The track each player outside the mixer would have gone to. */
+const unroutedTrack = new WeakMap<HTMLMediaElement, string>()
+/** The players outside the mixer, to turn when their track's fader moves. */
+const unroutedLive = new Set<WeakRef<HTMLMediaElement>>()
+const unroutedRef = new WeakMap<HTMLMediaElement, WeakRef<HTMLMediaElement>>()
+/** Players the mixer muted because their track is at −∞. */
+const mutedForTrack = new WeakSet<HTMLMediaElement>()
+
+function noteUnrouted(el: HTMLMediaElement, trackKey: string): void {
+  unroutedTrack.set(el, trackKey)
+  if (typeof WeakRef === "function" && !unroutedRef.has(el)) {
+    const ref = new WeakRef(el)
+    unroutedRef.set(el, ref)
+    unroutedLive.add(ref)
+  }
+  applyTrackSilence(el)
+}
+
+function forgetUnrouted(el: HTMLMediaElement): void {
+  unroutedTrack.delete(el)
+  const ref = unroutedRef.get(el)
+  if (ref) unroutedLive.delete(ref)
+  unroutedRef.delete(el)
+  if (mutedForTrack.has(el)) {
+    mutedForTrack.delete(el)
+    applyMuted(el)
+  }
+}
+
+function trackSilent(trackKey: string): boolean {
+  return (trackDb.get(trackKey) ?? 0) === -Infinity
+}
+
+/** The track's level for a player outside the mixer, 0–1 (a player can't go above 1). */
+function unroutedTrackLevel(el: HTMLMediaElement): number {
+  const key = unroutedTrack.get(el)
+  if (key == null) return 1
+  const db = trackDb.get(key) ?? 0
+  if (db === -Infinity) return 0
+  const v = Math.pow(10, db / 20)
+  return Number.isFinite(v) ? Math.min(1, v) : 1
+}
+
+/** Mute a player outside the mixer while its track is at −∞; un-mute only one this muted. */
+function applyTrackSilence(el: HTMLMediaElement): void {
+  if (routes.has(el)) return
+  const key = unroutedTrack.get(el)
+  const silent = key != null && trackSilent(key)
+  if (silent) {
+    if (!el.muted) mutedForTrack.add(el)
+    el.muted = true
+  } else if (mutedForTrack.has(el)) {
+    mutedForTrack.delete(el)
+    el.muted = false
+    applyMuted(el)
+  }
+}
+
+/** A player outside the mixer at the level it should be at now. */
+function reapplyUnrouted(el: HTMLMediaElement): void {
+  if (routes.has(el)) return
+  const u = unmixed.get(el)
+  el.volume = u ? unmixedVolumeNow(el, u) : Math.max(0, Math.min(1, (directMain.get(el) ?? masterVolume) * unroutedTrackLevel(el)))
+  applyMuted(el)
+  applyTrackSilence(el)
 }
 
 /** Inside a fade at clip second `pos` — or one step short of one, so the
@@ -432,7 +521,8 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevels | null, main
     const had = unmixed.get(el)
     if (had) stopStepping(had)
     unmixed.delete(el)
-    el.volume = main
+    el.volume = Math.max(0, Math.min(1, main * unroutedTrackLevel(el)))
+    applyTrackSilence(el)
     return
   }
   const had = unmixed.get(el)
@@ -522,8 +612,9 @@ export function setPlayerVolume(el: HTMLMediaElement, mainVolume: number): void 
   directMain.set(el, main)
   const u = unmixed.get(el)
   if (u) u.main = main
-  el.volume = u ? unmixedVolumeNow(el, u) : main
+  el.volume = u ? unmixedVolumeNow(el, u) : Math.max(0, Math.min(1, main * unroutedTrackLevel(el)))
   applyMuted(el)
+  applyTrackSilence(el)
 }
 
 // ── AQU-2494 (review, Nov 9): mute, for a player straight to the output ─────
@@ -543,7 +634,7 @@ const directMain = new WeakMap<HTMLMediaElement, number>()
 function applyMuted(el: HTMLMediaElement): void {
   const track = trackMuted.get(el)
   if (track == null) return
-  el.muted = track || (!routes.has(el) && (directMain.get(el) ?? masterVolume) <= 0)
+  el.muted = track || (!routes.has(el) && ((directMain.get(el) ?? masterVolume) <= 0 || mutedForTrack.has(el)))
 }
 
 /** Mute or un-mute a player for its track. A player straight to the output
@@ -581,6 +672,11 @@ export function setTrackGainDb(trackKey: string, db: number): void {
   trackDb.set(trackKey, db)
   const n = graph?.tracks.get(trackKey)
   if (n && graph) n.gain.setValueAtTime(Math.pow(10, db / 20), graph.ctx.currentTime)
+  for (const ref of [...unroutedLive]) {
+    const el = ref.deref()
+    if (!el) { unroutedLive.delete(ref); continue }
+    if (unroutedTrack.get(el) === trackKey) reapplyUnrouted(el)
+  }
 }
 
 /** A track's volume as the mixer holds it, dB (0 when never set). */
@@ -600,6 +696,7 @@ export function __resetMixerForTests(): void {
   graph = null
   masterVolume = 1
   trackDb.clear()
+  unroutedLive.clear()
   waking = null
   wouldNotWake = null
 }

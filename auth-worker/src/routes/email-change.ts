@@ -13,7 +13,15 @@ import {
   hasActiveElevation,
 } from "../middleware/platform-admin"
 import { checkDevAccess } from "../services/dev-access"
-import { countRecentEvents, recordAuthEvent } from "../utils/rate-limit"
+import {
+  countRecentEvents,
+  recordAuthEvent,
+  userIdentifier,
+  EMAIL_CHANGE_DAY_MINUTES,
+  EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY,
+  EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY,
+} from "../utils/rate-limit"
+import { sha256Hex } from "../../../db/shared/api-credentials"
 import { evictUserSessions } from "../lib/session-cache"
 
 function sixDigitCode(): string {
@@ -92,6 +100,10 @@ async function guard(
     return "destination_dev_access_required"
   return null
 }
+const wrongCodesToday = (db: Parameters<typeof countRecentEvents>[0], userId: number) =>
+  countRecentEvents(db, "email_change_confirm", userIdentifier(userId), {
+    onlyFailures: true, windowMinutes: EMAIL_CHANGE_DAY_MINUTES,
+  })
 const requestSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(1).max(1024).optional(),
@@ -116,6 +128,18 @@ routes.post("/request", zValidator("json", requestSchema), async (c) => {
   if (!password || !(await verifyPassword(password, old.password_hash)).isValid)
     return c.json({ error: "incorrect_password" }, 401)
   if (!c.env.EMAIL) return c.json({ error: "email_delivery_unavailable" }, 503)
+  // Day-long caps (utils/rate-limit.ts): no new code once this account has
+  // spent its wrong guesses, and a bounded number of mails to one address
+  // whichever accounts ask.
+  const destination = `email-change:${await sha256Hex(email)}`
+  if (
+    (await wrongCodesToday(c.env.AQUILLA_PG, old.id)) >= EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY ||
+    (await countRecentEvents(c.env.AQUILLA_PG, "email_change_destination", destination, {
+      onlyFailures: false, windowMinutes: EMAIL_CHANGE_DAY_MINUTES,
+    })) >= EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY
+  )
+    return c.json({ error: "rate_limited" }, 429)
+  await recordAuthEvent(c.env.AQUILLA_PG, "email_change_destination", destination, true)
   const token = sixDigitCode()
   const hash = await codeHash(c.env.SECRET_KEY, old.id, token)
   const saved = await c.env.AQUILLA_PG.prepare(
@@ -166,6 +190,8 @@ routes.post(
   async (c) => {
     const old = await account(c)
     if (!old) return c.json({ error: "session_expired" }, 401)
+    if ((await wrongCodesToday(c.env.AQUILLA_PG, old.id)) >= EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY)
+      return c.json({ error: "rate_limited" }, 429)
     const hash = await codeHash(c.env.SECRET_KEY, old.id, c.req.valid("json").token)
     const pending = await c.env.AQUILLA_PG.prepare(
       `UPDATE email_change_requests SET confirmation_attempts=confirmation_attempts+1
@@ -174,7 +200,11 @@ routes.post(
     )
       .bind(old.id)
       .first<{ new_email: string; token_hash: string }>()
-    if (!pending || pending.token_hash !== hash) return c.json({ error: "invalid_or_expired_code" }, 400)
+    if (!pending || pending.token_hash !== hash) {
+      // Only a guess that was actually compared counts toward the day's cap.
+      if (pending) await recordAuthEvent(c.env.AQUILLA_PG, "email_change_confirm", userIdentifier(old.id), false)
+      return c.json({ error: "invalid_or_expired_code" }, 400)
+    }
     const refusal = await guard(c, old, pending.new_email)
     if (refusal) return c.json({ error: refusal }, 403)
     try {
@@ -198,6 +228,8 @@ routes.post(
     verification AS (DELETE FROM email_verification_tokens WHERE user_id IN(SELECT id FROM changed)),
     elevation AS (DELETE FROM admin_elevations WHERE user_id IN(SELECT id FROM changed)),
     credentials AS (UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id IN(SELECT id::text FROM changed)),
+    device_grants AS (DELETE FROM agent_authorizations WHERE status='approved' AND user_id IN(SELECT id::text FROM changed)),
+    oauth_codes AS (DELETE FROM mcp_oauth_codes WHERE status='issued' AND user_id IN(SELECT id::text FROM changed)),
     audit AS (INSERT INTO activity_logs(user_id,activity_type,description) SELECT id,'email_changed','Verified account email change' FROM changed)
     SELECT id FROM changed`,
       )

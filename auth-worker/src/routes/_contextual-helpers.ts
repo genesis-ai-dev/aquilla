@@ -9,6 +9,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status"
 import type { AquillaDb } from "../../../db/shim/postgres"
 import type { AuthHonoEnv } from "../middleware/auth"
 import { resolveProjectRole } from "../services/project-permissions"
+import { roleWithoutUnelevatedAdmin } from "../services/elevation-gate"
 import {
   AUTOPILOT_DISABLED_MESSAGE,
   isAutopilotReleased,
@@ -59,6 +60,67 @@ export async function requireRole(
     return { ok: false, res: c.json(body, status) }
   }
   return { ok: true, level: role.level }
+}
+
+/**
+ * OPS-60 (OPSEC review 2026-11-30): the WRITE gate for all four contextual /
+ * team routers, and the reason this file has two gates instead of one.
+ *
+ * `requireRole` above resolves through `resolveProjectRole`, which contributes
+ * `{ source: "platform", level: 700 }` for every platform operator. Every
+ * floor these routers use is below that — CONTRIBUTOR (400), PROJECT_LEAD
+ * (500), MAINTAINER (600) — so an un-elevated admin JWT cleared all thirteen
+ * of their writes on every project on the platform: starting and continuing
+ * paid Autopilot runs, reviewing (or discarding) staged drafts, steering runs,
+ * answering the pipeline's blocking decisions, re-cutting a file's
+ * segmentation, and speaking in the tenant's team channel.
+ *
+ * So: strip platform power unless the session is elevated, then re-apply the
+ * route's own floor to what genuinely remains — the OPS-53 / OPS-56 / OPS-58
+ * shape. An operator who genuinely holds the floor on the project is
+ * unaffected, and `roleWithoutUnelevatedAdmin` (not `projectElevationDenial`)
+ * is what makes that true: `source === "platform"` also describes an operator
+ * who is a real Maintainer of this project's own org.
+ *
+ * The genuine floor is checked FIRST, so an ordinary contributor's refusal
+ * stays byte-identical to the pre-OPS-60 wording and only an operator
+ * resting on platform power ever sees the elevation message.
+ *
+ * The READS deliberately keep using `requireRole`: AQU-2003 priced
+ * un-elevated platform access as read-only on our own content rather than
+ * refused, and 11-09, 11-16 and 11-23 left their reads open on the same
+ * grounds.
+ */
+export async function requireWriteRole(
+  c: Context<AuthHonoEnv>,
+  projectId: string,
+  floor: number,
+  /** Spliced into the 403 as "elevation required to ${action} with …". */
+  action: string,
+): Promise<{ ok: true; level: number } | { ok: false; res: Response }> {
+  const user = c.get("user")
+  const role = await resolveProjectRole(c.env, user, projectId)
+  if (!role || role.level < floor) {
+    const { body, status } = errorJson(
+      "permission_denied",
+      "you do not have sufficient access on this project",
+      403,
+    )
+    return { ok: false, res: c.json(body, status) }
+  }
+  const effective = await roleWithoutUnelevatedAdmin(c, user, projectId, role)
+  if (!effective || effective.level < floor) {
+    const { body, status } = errorJson(
+      "permission_denied",
+      `elevation required to ${action} with platform-admin access`,
+      403,
+    )
+    return { ok: false, res: c.json(body, status) }
+  }
+  // The DE-ESCALATED level, deliberately: callers feed `gate.level` to the
+  // lane read wall and into `role_snapshot`, and both should record what the
+  // caller genuinely holds rather than the platform contribution.
+  return { ok: true, level: effective.level }
 }
 
 /**

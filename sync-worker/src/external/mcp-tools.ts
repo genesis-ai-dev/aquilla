@@ -108,9 +108,13 @@ const TOOL_SPECS: McpToolSpec[] = [
   {
     name: 'list_projects',
     description:
-      'List up to 100 projects the credential owner can access (via project membership, ' +
+      'List the projects the credential owner can access (via project membership, ' +
       'project creation, or org membership), further narrowed to the credential org/project ' +
-      'scope. Archived projects are excluded. Each item has { id, name, org_id, role_source } ' +
+      'scope. Archived projects are excluded. Returns { projects, total, nextCursor }: total ' +
+      'is how many projects the owner can see in all, not just this page; a non-null ' +
+      'nextCursor means there are more — pass it back as cursor (limit default 100, max 500). ' +
+      'Always report total when telling the user how many projects they have. ' +
+      'Each item has { id, name, org_id, role_source } ' +
       'where role_source hints how access is granted (creator|member|org). Use before ' +
       'get_project / search_project to find a project id. Optional orgId restricts the list ' +
       'to one org (get ids from list_orgs) — naming an org outside the credential\'s scope ' +
@@ -122,6 +126,8 @@ const TOOL_SPECS: McpToolSpec[] = [
           type: 'string',
           description: 'Restrict to one org (from list_orgs). Omit for every accessible project.',
         },
+        limit: { type: 'number', description: 'Page size, 1–500 (default 100).' },
+        cursor: { type: 'string', description: 'Opaque nextCursor from the previous page.' },
       },
       additionalProperties: false,
     },

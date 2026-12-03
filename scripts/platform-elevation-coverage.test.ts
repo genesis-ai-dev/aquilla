@@ -353,6 +353,29 @@ const DECISION_SYMBOLS = [
 type LedgerState = "decides" | "delegates" | "undecided"
 
 /**
+ * OPS-60: modules recorded as `delegates` that nonetheless resolve a role
+ * directly, because the resolve asks about a THIRD PARTY rather than about the
+ * caller. Each entry pins the function the resolve must stay inside and how
+ * many call sites there may be, so a second one — which could be a caller gate
+ * sidestepping the shared helper — fails the assertion instead of inheriting
+ * this exemption.
+ */
+const TARGET_LOOKUPS: Record<string, { fn: string; resolver: string; calls: number }> = {
+  // `resolveAssignee` answers "can this username be ASKED a question on this
+  // project", not "may the caller write" — any level will do, deliberately,
+  // because a VIEWER who knows the language is exactly the expert a handoff
+  // wants. The caller's own authority is `requireWriteRole` in the helper.
+  //
+  // Recorded as an OPS-60 residual: because `resolveProjectRole` contributes
+  // 700 for every platform operator, this lookup answers truthy for an
+  // operator on EVERY project, so any operator can always be named as the
+  // expert on any tenant's handoff. That is an un-elevated platform
+  // contribution reaching a product decision, but it grants the operator
+  // nothing they could not already read, so it is reported, not patched.
+  "team-handoffs.ts": { fn: "resolveAssignee", resolver: "resolveProjectRole", calls: 1 },
+}
+
+/**
  * One recorded state per route module. Paths are relative to
  * auth-worker/src/routes. Keep the comments: they are the decision, and the
  * next pass reads them before re-deciding anything.
@@ -360,6 +383,7 @@ type LedgerState = "decides" | "delegates" | "undecided"
 const LEDGER: Record<string, LedgerState> = {
   // ── decides (20) ───────────────────────────────────────────────────────
   "_integration-helpers.ts": "decides", // OPS-49, for all three routers below
+  "_contextual-helpers.ts": "decides", // OPS-60, for all five contextual/team routers below
   "access-links.ts": "decides",
   "agent-connect.ts": "decides",
   "changeset-approvals.ts": "decides", // OPS-47
@@ -386,14 +410,32 @@ const LEDGER: Record<string, LedgerState> = {
   "langquest.ts": "delegates",
   "monday.ts": "delegates",
 
-  // ── undecided (32) — the open queue, not a clean bill ──────────────────
+  // ── delegates to _contextual-helpers' requireWriteRole (5) — OPS-60 ────
+  // The four below were absent from this ledger until OPS-60: they resolve no
+  // role of their own, so the census could not see that their floors were
+  // satisfied by platform power through the shared helper. team-handoffs.ts
+  // WAS listed (undecided) only because it also resolves a role directly —
+  // for the assignee, not the caller; see TARGET_LOOKUPS.
+  "contextual.ts": "delegates", // 7 writes: runs, run actions, steering, react-check, draft review, segmentation PUT + generate
+  "contextual-bible-check.ts": "delegates", // 1 write, metered into agent_cost_meter
+  "contextual-decisions.ts": "delegates", // 2 writes: decision actions + the profile-slot answer floor
+  "team.ts": "delegates", // 1 write: POST /team/messages
+  "team-handoffs.ts": "delegates", // 2 writes: raise + assign/answer/resume
+
+  // ── undecided (29) — the open queue, not a clean bill ──────────────────
   // OPS-48's ranked remainder, with its write counts. source-linking.ts was
   // the head of this list and is now decided (OPS-51), then
   // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56), then
   // knowledge.ts (OPS-58 — which turned out to be SIX writes across two
   // routers, not OPS-48's "2": the project router and the org router each
-  // carry upload/delete/reindex). team-handoffs.ts is the head.
-  "team-handoffs.ts": "undecided", // OPS-48: 1 write
+  // carry upload/delete/reindex), then team-handoffs.ts — which OPS-60
+  // resolved not on its own but by gating the shared helper behind it,
+  // taking its 1 ranked write and twelve more the ledger could not see.
+  //
+  // `project-settings.ts` is the new head (1 write). Read its OPS-48 row with
+  // suspicion: every count in this block was wrong when a pass finally opened
+  // the file — OPS-58 found 6 writes where "2" was recorded, and OPS-60 found
+  // 13 where the four invisible routers were recorded as nothing at all.
   "project-settings.ts": "undecided", // OPS-48: 1 write
   "ai-smart-edits.ts": "undecided", // OPS-48: 1 write
   "ai-interventions.ts": "undecided", // OPS-48: 1 write
@@ -401,7 +443,6 @@ const LEDGER: Record<string, LedgerState> = {
   // The rest: reads, AI proxies and helpers OPS-48 did not rank as writes.
   // Unread by this series as elevation surfaces — which is the state this
   // ledger exists to keep visible, not a judgment that they are fine.
-  "_contextual-helpers.ts": "undecided",
   "access-audit.ts": "undecided",
   "agent-memory.ts": "undecided",
   "agent-sessions.ts": "undecided",
@@ -444,16 +485,55 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
    * mint core does) and would otherwise fall out of the ledger entirely while
    * being the very path OPS-44 closed.
    */
-  const reaches = (src: string): boolean =>
+  const reachesDirectly = (src: string): boolean =>
     PLATFORM_WINNABLE_RESOLVERS.some((r) => new RegExp(`\\b${r}\\s*\\(`).test(src)) ||
     /\b(orgGuard|projectGuard)\s*\(/.test(src) ||
     DECISION_SYMBOLS.some((d) => new RegExp(`\\b${d}\\s*\\(`).test(src))
 
+  /**
+   * OPS-60: the `_`-prefixed helper modules a module pulls its gates from.
+   *
+   * WHY THIS ARM EXISTS. OPS-50 found that this census could not see a
+   * DECISION once AQU-804 moved it into a shared guard. The mirror of that
+   * blind spot was still open: it could not see REACH either. Four route
+   * modules — contextual.ts, contextual-bible-check.ts,
+   * contextual-decisions.ts and team.ts — resolve no role of their own and
+   * named no decision symbol, so `reachesDirectly` was false for all four and
+   * they were absent from the ledger entirely. Their thirteen writes were
+   * nonetheless satisfied by platform power alone, through
+   * `_contextual-helpers.ts`'s `requireRole`, and the ledger counted that
+   * helper as ONE undecided row while four of its five callers were invisible.
+   * The denominator this series has been quoting was 55; it was 59.
+   *
+   * Only `_`-prefixed modules are followed, which is this repo's own
+   * convention for "an internal helper module, not a router of its own"
+   * (`_contextual-helpers.ts`, `_integration-helpers.ts` both say so in their
+   * headers). Following every local import instead would pull in
+   * knowledge-internal.ts, which imports `handleUpload` from knowledge.ts for
+   * the bytes and re-resolves its own role through
+   * `resolveProjectRoleShared` WITHOUT passing `adminEmails` — so it reaches
+   * no platform-winnable role, and listing it would be a false positive.
+   */
+  const helperImportsOf = (name: string): string[] => {
+    const src = sources.get(name) ?? ""
+    const dir = path.posix.dirname(name)
+    const out: string[] = []
+    for (const m of src.matchAll(/from\s+"(\.\/[^"]+)"/g)) {
+      const target = `${path.posix.normalize(path.posix.join(dir, m[1]))}.ts`
+      if (sources.has(target) && path.posix.basename(target).startsWith("_")) out.push(target)
+    }
+    return out
+  }
+
+  const reaches = (name: string, seen: Set<string> = new Set()): boolean => {
+    if (seen.has(name)) return false
+    seen.add(name)
+    if (reachesDirectly(sources.get(name) ?? "")) return true
+    return helperImportsOf(name).some((dep) => reaches(dep, seen))
+  }
+
   it("every route module that reaches platform-winnable power has a recorded state", () => {
-    const found = [...sources]
-      .filter(([, src]) => reaches(src))
-      .map(([name]) => name)
-      .sort()
+    const found = [...sources.keys()].filter((name) => reaches(name)).sort()
     // Fails in BOTH directions on purpose: a new module that reaches a
     // platform-winnable role must be added with a state, and a module that
     // stops reaching one must be removed rather than left as a stale row.
@@ -484,6 +564,19 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
       const own = PLATFORM_WINNABLE_RESOLVERS.filter((r) =>
         new RegExp(`\\b${r}\\s*\\(`).test(src),
       )
+      // OPS-60: a documented third-party lookup is not a caller gate. The
+      // exemption is narrow on purpose — the resolver must be the recorded
+      // one, its helper must still exist, and the call count must match.
+      const allowed = TARGET_LOOKUPS[name]
+      if (allowed && own.length === 1 && own[0] === allowed.resolver) {
+        expect(src, `${name}: ${allowed.fn} is gone`).toContain(`function ${allowed.fn}(`)
+        const calls = (src.match(new RegExp(`\\b${allowed.resolver}\\s*\\(`, "g")) ?? []).length
+        expect(
+          `${name}: ${calls} ${allowed.resolver} call(s)`,
+          `a new ${allowed.resolver} call appeared in ${name} — if it gates the CALLER it belongs behind requireWriteRole, not under the ${allowed.fn} exemption`,
+        ).toBe(`${name}: ${allowed.calls} ${allowed.resolver} call(s)`)
+        continue
+      }
       expect(`${name}: ${own.length ? `UNGATED ${own.join(",")}` : "delegates"}`).toBe(
         `${name}: delegates`,
       )
@@ -504,6 +597,60 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
         `${name}: undecided`,
       )
     }
+  })
+
+  /**
+   * OPS-60: the read/write split inside the five routers that delegate to
+   * `_contextual-helpers.ts`.
+   *
+   * The ledger states above record that these modules delegate; they cannot
+   * record WHICH helper each call site reached, and the helper exports two —
+   * `requireRole` (reads: platform power still passes, AQU-2003) and
+   * `requireWriteRole` (writes: platform power is stripped unless elevated).
+   * Three of the thirteen writes OPS-60 gated are not reachable in the
+   * behavioural suite without a model round-trip (`POST /contextual/runs`,
+   * `/react-check`, `/segmentation/generate`), so this is what keeps those
+   * three closed, and what fails when a NEW write is added on the read gate.
+   *
+   * A changed count is not necessarily a bug — a new read legitimately moves
+   * `reads`. It is a prompt to say which gate the new call site wanted, in a
+   * file whose whole finding was thirteen writes behind a read gate.
+   */
+  const CONTEXTUAL_GATES: Record<string, { reads: number; writes: number }> = {
+    "contextual.ts": { reads: 6, writes: 7 },
+    "contextual-bible-check.ts": { reads: 0, writes: 1 },
+    "contextual-decisions.ts": { reads: 1, writes: 2 },
+    "team.ts": { reads: 2, writes: 1 },
+    "team-handoffs.ts": { reads: 1, writes: 2 },
+  }
+
+  it("the contextual/team routers keep OPS-60's read/write gate split", () => {
+    const count = (src: string, symbol: string) =>
+      (src.match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+    const actual: Record<string, { reads: number; writes: number }> = {}
+    for (const name of Object.keys(CONTEXTUAL_GATES)) {
+      const src = sources.get(name)
+      expect(src, `${name} is pinned but not on disk`).toBeDefined()
+      actual[name] = {
+        reads: count(src as string, "requireRole"),
+        writes: count(src as string, "requireWriteRole"),
+      }
+    }
+    expect(actual).toEqual(CONTEXTUAL_GATES)
+
+    // The helper is the only place either gate may be defined, so a router
+    // cannot quietly grow a local copy of `requireRole` the way knowledge.ts
+    // had one before OPS-58 folded it in.
+    for (const name of Object.keys(CONTEXTUAL_GATES)) {
+      const src = sources.get(name) as string
+      expect(`${name}: ${/function\s+require(Write)?Role\s*\(/.test(src) ? "LOCAL COPY" : "imports the gate"}`)
+        .toBe(`${name}: imports the gate`)
+    }
+
+    // And the write gate must actually strip platform power.
+    const helper = sources.get("_contextual-helpers.ts") as string
+    expect(helper).toContain("roleWithoutUnelevatedAdmin(")
+    expect(helper).toContain("elevation required to ")
   })
 
   it("the count is what the review series last reported", () => {
@@ -531,8 +678,14 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // 11-26: AQU-2322 adds org-access-lanes.ts, deciding on arrival
     // (projectElevationDenial after the visibility gate); 23 of 54.
     // AQU-2323: the person inspector checks roster elevation as well; 24 of 55.
+    // 11-30: OPS-60 promotes _contextual-helpers.ts to deciding and records
+    // its five callers as delegating. FOUR of those five were never in this
+    // ledger at all — they resolve no role of their own, so the census was
+    // blind to them while their thirteen writes rested on platform power (see
+    // `helperImportsOf`). So the denominator moves 55 → 59 and the covered
+    // count 24 → 30: +1 deciding, +5 delegating, −2 undecided.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 21, delegates: 3, undecided: 31 })
+      .toEqual({ decides: 22, delegates: 8, undecided: 29 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

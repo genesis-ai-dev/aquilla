@@ -236,4 +236,25 @@ describe("Back-translation column: a row's cell", () => {
     fireEvent.click(within(screen.getByTestId("bt-cell")).getByRole("button", { name: "Try again" }))
     expect(onBacktranslate).toHaveBeenLastCalledWith(expect.anything(), "read-back")
   })
+  // AQU-2736: Update on a reading a translator wrote asks first; Cancel keeps
+  // it. An AI reading updates without asking.
+  it("asks before an update replaces a translator's reading, and keeps it on Cancel", () => {
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal("confirm", confirm)
+    const onBacktranslate = vi.fn()
+    const { bt, rerender } = show({ onBacktranslate, stale: true, cell: cell({ backtranslation: "house of him", backtranslationPolished: false }) })
+    fireEvent.click(within(bt).getByRole("button", { name: "Update this back-translation" }))
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("A translator wrote this back-translation. Replace it with a new AI back-translation?")
+    expect(onBacktranslate).not.toHaveBeenCalled()
+
+    confirm.mockReturnValue(true)
+    fireEvent.click(within(bt).getByRole("button", { name: "Update this back-translation" }))
+    expect(onBacktranslate).toHaveBeenLastCalledWith(expect.anything(), "refresh")
+
+    confirm.mockClear()
+    rerender(<Harness cfg={config()} row={{ onBacktranslate, stale: true, cell: cell({ backtranslation: "house of him", backtranslationPolished: true }) }} />)
+    fireEvent.click(within(screen.getByTestId("bt-cell")).getByRole("button", { name: "Update this back-translation" }))
+    expect(confirm).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
 })

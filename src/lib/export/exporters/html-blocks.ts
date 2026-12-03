@@ -24,10 +24,16 @@
 
 import type { UsfmInlineMark, UsfmNotePart } from "@/lib/parsers/usfm-display"
 import { segmentUsfmForDisplay, TABLE_ROLE_PREFIX } from "@/lib/parsers/usfm-display"
+import { t } from "@/lib/i18n/standalone"
+import { detectStrongTextDirection } from "@/lib/text-direction"
+
+/** AQU-2799: looks USFM has no mark for, which a line's HTML can carry
+ *  (the Word and PDF exports from lines read them). */
+export type InlineDecor = "underline" | "strike" | "subscript"
 
 /** One inline piece of a rendered line. */
 export type InlineRun =
-  | { kind: "text"; text: string; marks: readonly UsfmInlineMark[]; roles: readonly string[]; attributes?: string }
+  | { kind: "text"; text: string; marks: readonly UsfmInlineMark[]; roles: readonly string[]; attributes?: string; decor?: readonly InlineDecor[] }
   | { kind: "note"; noteKind: "footnote" | "endnote" | "xref"; ref: string; text: string; parts?: readonly UsfmNotePart[] }
 
 /** One rendered line of a cell — a break marker inside the cell ends a line. */
@@ -210,8 +216,15 @@ function rubyGloss(attributes: string | undefined): string | null {
   return attributes.includes("=") ? null : attributes
 }
 
+const DECOR_WRAPPERS: Record<InlineDecor, { open: string; close: string }> = {
+  underline: { open: "<u>", close: "</u>" },
+  strike: { open: "<s>", close: "</s>" },
+  subscript: { open: "<sub>", close: "</sub>" },
+}
+
 function textRunHtml(run: InlineRun & { kind: "text" }): string {
   let html = escapeHtml(run.text)
+  for (const d of run.decor ?? []) html = `${DECOR_WRAPPERS[d].open}${html}${DECOR_WRAPPERS[d].close}`
   for (const mark of [...run.marks].reverse()) {
     const wrapper = MARK_WRAPPERS[mark]
     html = `${wrapper.open}${html}${wrapper.close}`
@@ -376,16 +389,22 @@ export function createNoteCollector(sectionId: string): NoteCollector {
     },
     listHtml() {
       if (entries.length === 0) return ""
+      // AQU-2680 re-check finding 2: the app's words, not fixed English (the
+      // page has no catalog in the target language), and each note in its own
+      // direction, so an Arabic or Hebrew note reads right to left.
+      const title = escapeHtml(t("importExport.htmlPage.notes"))
+      const back = escapeHtml(t("importExport.htmlPage.backToText"))
       const items = entries.map((entry) => {
         const kind = entry.note.noteKind === "xref" ? "xref" : "footnote"
         const ref = entry.note.ref ? `<span class="note-ref">${escapeHtml(entry.note.ref)}</span> ` : ""
+        const dir = detectStrongTextDirection(entry.note.text) === "rtl" ? ` dir="rtl"` : ""
         return (
-          `<li class="note ${kind}" id="${entry.id}">` +
-          `<a class="note-back" href="#${entry.id}-ref" aria-label="Back to text">${escapeHtml(entry.label)}</a> ` +
+          `<li class="note ${kind}" id="${entry.id}"${dir}>` +
+          `<a class="note-back" href="#${entry.id}-ref" aria-label="${back}">${escapeHtml(entry.label)}</a> ` +
           `${ref}<span class="note-text">${noteTextHtml(entry.note)}</span></li>`
         )
       })
-      return `<aside class="notes" aria-label="Notes">\n<h3 class="notes-title">Notes</h3>\n<ul>\n${items.join("\n")}\n</ul>\n</aside>`
+      return `<aside class="notes" aria-label="${title}">\n<h3 class="notes-title">${title}</h3>\n<ul>\n${items.join("\n")}\n</ul>\n</aside>`
     },
   }
 }

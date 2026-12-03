@@ -31,7 +31,14 @@ const CHANGED: StepOutcome = { kind: "skipped", reason: "changed" }
 export interface TextValue { value: string; valueHtml?: string }
 export interface TextCommitData { cellId: string; lane: string; side: "target" | "source"; before: TextValue; after: TextValue }
 export interface TextVoteData { cellId: string; lane: string; voted: boolean; editEventId: string }
-export interface AudioVoteData { cellId: string; audioId: string; voted: boolean }
+/** Your vote on a take: none, the automatic one the app cast when you
+ *  recorded it (AQU-2733), or one you gave. */
+export type AudioVoteState = "none" | "auto" | "mine"
+/** `voted`: the step left your own vote (true) or none (false). `before`:
+ *  "auto" when the step replaced or withdrew your automatic vote, so Undo puts
+ *  it back automatic rather than as an approval you never gave (AQU-2733).
+ *  Absent: the opposite of `voted`, as before. */
+export interface AudioVoteData { cellId: string; audioId: string; voted: boolean; before?: "auto" }
 export interface SettingsChange {
   key: string
   /** One field of an object setting, when only that field changed. */
@@ -51,9 +58,10 @@ export interface EditStepContext {
   /** The translation head your vote is about, and whether you have voted on it. */
   readTextVote(cellId: string, lane: string): { editEventId: string | null; voted: boolean } | null
   setTextVote(cellId: string, lane: string, editEventId: string, voted: boolean): Promise<void>
-  /** Whether you have voted on a take (null when the take is gone). */
-  readAudioVote(cellId: string, audioId: string): boolean | null
-  setAudioVote(cellId: string, audioId: string, voted: boolean): Promise<void>
+  /** Your vote on a take (null when the take is gone). */
+  readAudioVote(cellId: string, audioId: string): AudioVoteState | null
+  /** Sets your vote: "auto" re-sends it with the automatic mark. */
+  setAudioVote(cellId: string, audioId: string, to: AudioVoteState): Promise<void>
   /** The current value of each project setting named. */
   readSettings(keys: readonly string[]): Record<string, unknown> | null
   writeSettings(patch: Record<string, unknown>, opts?: SettingsWriteOptions): Promise<void>
@@ -79,13 +87,15 @@ export function editStepHandlers(ctx: EditStepContext): Record<string, StepHandl
     await ctx.setTextVote(d.cellId, d.lane, d.editEventId, !from)
     return DONE
   }
-  const audioVoteFlip = async (d: AudioVoteData, from: boolean): Promise<StepOutcome> => {
+  const audioVoteMove = async (d: AudioVoteData, from: AudioVoteState, to: AudioVoteState): Promise<StepOutcome> => {
     const now = ctx.readAudioVote(d.cellId, d.audioId)
     if (now == null) return GONE
     if (now !== from) return CHANGED
-    await ctx.setAudioVote(d.cellId, d.audioId, !from)
+    await ctx.setAudioVote(d.cellId, d.audioId, to)
     return DONE
   }
+  const audioVoteAfter = (d: AudioVoteData): AudioVoteState => (d.voted ? "mine" : "none")
+  const audioVoteBefore = (d: AudioVoteData): AudioVoteState => d.before ?? (d.voted ? "none" : "mine")
 
   return {
     "text.commit": {
@@ -97,8 +107,8 @@ export function editStepHandlers(ctx: EditStepContext): Record<string, StepHandl
       redo: (d: TextVoteData) => textVoteFlip(d, !d.voted),
     } as StepHandler<never>,
     "vote.audio": {
-      undo: (d: AudioVoteData) => audioVoteFlip(d, d.voted),
-      redo: (d: AudioVoteData) => audioVoteFlip(d, !d.voted),
+      undo: (d: AudioVoteData) => audioVoteMove(d, audioVoteAfter(d), audioVoteBefore(d)),
+      redo: (d: AudioVoteData) => audioVoteMove(d, audioVoteBefore(d), audioVoteAfter(d)),
     } as StepHandler<never>,
     ...settingsProjectHandler(ctx),
   }

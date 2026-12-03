@@ -9,6 +9,17 @@
  *     interface's word list (AQU-2261, src/lib/i18n/retired-terms.ts), naming
  *     the word to write instead.
  *
+ *     These are rules about a branch's own English, so this is the command a
+ *     pull request runs (CI's lint job). It does not fail on a string that is
+ *     not translated yet: it says how many are waiting, and the fill job
+ *     translates them once the branch is on dev (AQU-2792).
+ *
+ *   pnpm i18n:coverage
+ *     The translation ratchet (AQU-2740): fails on a gap the baseline does not
+ *     allow, and on a baseline entry that is no longer a gap. The fill job
+ *     (`pnpm i18n:fill`, .github/workflows/i18n-fill.yml) runs it after it has
+ *     translated; it is also the command that answers "is dev fully translated".
+ *
  *   pnpm i18n:export [outDir]              (default: i18n-export/)
  *     Write the files a translator or the translation agent needs:
  *       en.context.json      — the context sidecar, in the AQU-832 interchange shape
@@ -45,6 +56,17 @@
  *     Import every `<locale>.todo.json` packet in `dir` — the second half of
  *     `pnpm i18n:todo --new`. Same merge as `import`, once per locale.
  *
+ *   pnpm i18n:review <locale> [outFile]    (default: i18n-review/<locale>.review.csv)
+ *     Write the file a fluent speaker corrects in a spreadsheet: every leaf of
+ *     that locale with its English, what the locale ships now, a status
+ *     (translated / untranslated / stale) and the context note.
+ *
+ *   pnpm i18n:import-review <locale> <file>
+ *     Read that file back. Only the rows the reviewer changed are imported, and
+ *     only those that pass the placeholder check the fill uses; every row that
+ *     is not imported is listed by key with the reason. The accepted rows go
+ *     through the same merge as `import`. The rules are in scripts/lib/i18n-review.ts.
+ *
  *   pnpm i18n:baseline [--rebuild | --allow <key>… [--locale <code>…]]
  *     Maintain `src/lib/i18n/translation-baseline.json`, the keys each locale is
  *     still allowed to show in English (AQU-2740, src/lib/i18n/coverage.ts).
@@ -53,7 +75,7 @@
  *     a format). `--rebuild` allows every current gap — the one way to grow the
  *     baseline wholesale, so it belongs in a commit of its own that says why.
  *
- * `check` fails on a gap the baseline does not allow, and on a baseline entry
+ * `coverage` fails on a gap the baseline does not allow, and on a baseline entry
  * that is no longer a gap, so the baseline only shrinks.
  *
  * See docs/I18N-CONTEXT-CATALOG.md.
@@ -89,6 +111,15 @@ import { DEFAULT_LOCALE, LOCALES, isSupportedLocale } from "../src/lib/i18n/loca
 import { CATALOGS, unknownCatalogKeys } from "../src/lib/i18n/messages/all"
 import { retiredTermIssues } from "../src/lib/i18n/retired-terms"
 import type { MessageKey } from "../src/lib/i18n/messages/en"
+import {
+  decodeReviewFile,
+  parseReviewCsv,
+  planReviewImport,
+  renderReviewCsv,
+  reviewImportJson,
+  reviewReportLines,
+  reviewRows,
+} from "./lib/i18n-review"
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const DEFAULT_OUT_DIR = "i18n-export"
@@ -96,6 +127,7 @@ const MESSAGES_DIR = join(REPO_ROOT, "src/lib/i18n/messages")
 const SOURCE_HASHES_PATH = join(REPO_ROOT, "src/lib/i18n/source-hashes.json")
 const BASELINE_PATH = join(REPO_ROOT, "src/lib/i18n/translation-baseline.json")
 const DEFAULT_TODO_DIR = "i18n-todo"
+const DEFAULT_REVIEW_DIR = "i18n-review"
 /** How many violations `check` lists before summarizing the rest. */
 const LIST_LIMIT = 40
 
@@ -123,15 +155,32 @@ function runCheck(): void {
     )
     for (const issue of retired) console.error(`  • ${issue}`)
   }
-  const coverage = coverageIssues()
-  if (coverage.length > 0) {
-    if (issues.length > 0 || retired.length > 0) console.error("")
-    for (const line of coverage) console.error(line)
-  }
-  if (issues.length > 0 || retired.length > 0 || coverage.length > 0) process.exit(1)
+  if (issues.length > 0 || retired.length > 0) process.exit(1)
   console.log(
-    `i18n-catalog: context complete — ${MESSAGE_KEYS.length} message key(s) covered, ` +
-      `no retired words, every locale translated outside the baseline.`,
+    `i18n-catalog: context complete — ${MESSAGE_KEYS.length} message key(s) covered, no retired words.`,
+  )
+  // AQU-2792: a translation gap is reported here and failed nowhere on a pull
+  // request. While it failed, one branch that merged without its translations
+  // turned this check red on every other open branch.
+  const waiting = coverageViolations(allLocaleGaps(CATALOGS, loadSourceHashes()), loadBaseline())
+  if (waiting.length > 0) {
+    const keys = new Set(waiting.map((v) => v.key))
+    console.log(
+      `i18n-catalog: ${keys.size} English message(s) are waiting for a translation ` +
+        `(${waiting.length} locale gap(s)). The fill job translates them once they are on dev ` +
+        `(docs/I18N-CONTEXT-CATALOG.md → "Translation coverage"). Nothing to do on this branch.`,
+    )
+  }
+}
+
+function runCoverage(): void {
+  const lines = coverageIssues()
+  if (lines.length > 0) {
+    for (const line of lines) console.error(line)
+    process.exit(1)
+  }
+  console.log(
+    `i18n-catalog: every locale is translated outside the baseline, and the baseline holds only current gaps.`,
   )
 }
 
@@ -149,8 +198,8 @@ function coverageIssues(): string[] {
     const keys = new Set(violations.map((v) => v.key))
     lines.push(
       `i18n-catalog: ${keys.size} English message(s) are not translated in every locale ` +
-        `(${violations.length} locale gap(s)). New or reworded English ships with its ` +
-        `translations (docs/I18N-CONTEXT-CATALOG.md → "Translating a branch's new strings"):\n`,
+        `(${violations.length} locale gap(s)). The fill job translates new or reworded English ` +
+        `after each merge to dev (docs/I18N-CONTEXT-CATALOG.md → "Translation coverage"):\n`,
     )
     const byKey = new Map<string, string[]>()
     for (const v of violations) {
@@ -161,7 +210,8 @@ function coverageIssues(): string[] {
     }
     if (byKey.size > LIST_LIMIT) lines.push(`  … and ${byKey.size - LIST_LIMIT} more key(s)`)
     lines.push(
-      `\n  Fix: pnpm i18n:todo --new, translate the values in i18n-todo/<locale>.todo.json, ` +
+      `\n  Fix: run the fill (gh workflow run i18n-fill.yml, or pnpm i18n:fill with a model key). ` +
+        `By hand: pnpm i18n:todo --new, translate the values in i18n-todo/<locale>.todo.json, ` +
         `then pnpm i18n:import-todo.` +
         `\n  A string that must read the same in every language: pnpm i18n:baseline --allow <key>.`,
     )
@@ -232,14 +282,25 @@ function runImport(
   opts: { replace?: boolean; quiet?: boolean } = {},
 ): void {
   if (!locale || !file) fail("usage: i18n:import <locale> <translated.json> [--replace]")
+  importJson(targetLocale(locale), readFileSync(resolve(process.cwd(), file), "utf8"), opts)
+}
+
+/** A locale whose catalog is generated: one the app ships, other than English. */
+function targetLocale(locale: string): string {
   if (!isSupportedLocale(locale)) {
     fail(`unknown locale "${locale}" — add it to src/lib/i18n/locales.ts first`)
   }
   if (locale === DEFAULT_LOCALE) {
     fail(`"${DEFAULT_LOCALE}" is the base catalog and is authored, not generated`)
   }
+  return locale
+}
 
-  const json = readFileSync(resolve(process.cwd(), file), "utf8")
+/**
+ * Merge one translated document into `locale` and write what an import
+ * writes: the catalog module, the source hashes, the pruned baseline.
+ */
+function importJson(locale: string, json: string, opts: { replace?: boolean; quiet?: boolean } = {}): void {
   const allHashes = loadSourceHashes()
   const outcome = importCatalog(
     json,
@@ -314,6 +375,43 @@ function runImportTodo(dirArg?: string): void {
   for (const locale of packets) runImport(locale, join(dir, `${locale}.todo.json`), { quiet: true })
 }
 
+function runReview(localeArg?: string, outFileArg?: string): void {
+  if (!localeArg) fail("usage: i18n:review <locale> [outFile]")
+  const locale = targetLocale(localeArg)
+  const outFile = outFileArg ?? join(DEFAULT_REVIEW_DIR, `${locale}.review.csv`)
+  const rows = reviewRows(locale, CATALOGS[locale] ?? {}, loadSourceHashes()[locale] ?? {})
+  const target = resolve(REPO_ROOT, outFile)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, renderReviewCsv(locale, rows), "utf8")
+
+  const count = (status: string) => rows.filter((row) => row.status === status).length
+  console.log(
+    `i18n-catalog: wrote ${outFile} — ${rows.length} row(s): ${count("translated")} translated, ` +
+      `${count("untranslated")} untranslated, ${count("stale")} stale (the English changed after it was translated).`,
+  )
+  console.log("\nThe reviewer edits the translation column and nothing else. When the file is back:")
+  console.log(`  pnpm i18n:import-review ${locale} <file>`)
+}
+
+function runImportReview(localeArg?: string, file?: string): void {
+  if (!localeArg || !file) fail("usage: i18n:import-review <locale> <reviewed.csv>")
+  const locale = targetLocale(localeArg)
+  let plan
+  try {
+    const text = decodeReviewFile(readFileSync(resolve(process.cwd(), file)))
+    plan = planReviewImport(locale, parseReviewCsv(text, locale), CATALOGS[locale] ?? {})
+  } catch (err) {
+    fail(`${file}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  for (const line of reviewReportLines(locale, plan)) console.log(line)
+  console.log("")
+  if (Object.keys(plan.accepted).length === 0) {
+    console.log("i18n-catalog: nothing to import — no file was written.")
+    return
+  }
+  importJson(locale, reviewImportJson(plan), { quiet: true })
+}
+
 function runBaseline(args: string[]): void {
   const gaps = allLocaleGaps(CATALOGS, loadSourceHashes())
   const before = loadBaseline()
@@ -354,6 +452,9 @@ switch (command) {
   case "check":
     runCheck()
     break
+  case "coverage":
+    runCoverage()
+    break
   case "export":
     runExport(rest[0])
     break
@@ -366,9 +467,15 @@ switch (command) {
   case "import-todo":
     runImportTodo(rest[0])
     break
+  case "review":
+    runReview(rest[0], rest[1])
+    break
+  case "import-review":
+    runImportReview(rest[0], rest[1])
+    break
   case "baseline":
     runBaseline(rest)
     break
   default:
-    fail(`unknown command "${command ?? ""}" — expected check | export | import | import-todo | baseline`)
+    fail(`unknown command "${command ?? ""}" — expected check | coverage | export | import | import-todo | review | import-review | baseline`)
 }

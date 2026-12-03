@@ -117,8 +117,8 @@ export async function buildAdapters(): Promise<Record<string, FormatAdapter>> {
       export: async (b) => toBytes(exportCsv(toCells(parseCsvBilingual(text(b))))),
     },
     tsv: {
-      parse: async (b) => toSegments(parseCsvBilingual(text(b))),
-      export: async (b) => toBytes(exportTsv(toCells(parseCsvBilingual(text(b))))),
+      parse: async (b) => toSegments(parseCsvBilingual(text(b), true)),
+      export: async (b) => toBytes(exportTsv(toCells(parseCsvBilingual(text(b), true)))),
     },
     txt: {
       parse: async (b) => toSegments(extractPlaintextStrings(text(b))),

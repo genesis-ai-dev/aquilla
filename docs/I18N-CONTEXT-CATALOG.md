@@ -327,7 +327,8 @@ apart, and only one of its two failure modes still blocks `pnpm test`.
    - otherwise it needs an entry of its own; see **When a per-key entry is required, not
      just allowed** above.
 3. Document any `{placeholder}` the string uses.
-4. Translate it into every locale — see **Translating a branch's new strings** below.
+4. Leave the locale catalogs alone. The fill job translates the string into every locale
+   once the branch is on `dev` — see **Translation coverage** below.
 5. Run `pnpm i18n:check` (or just `pnpm test`).
 
 **This is enforced, not advisory.** `catalogContextIssues()` runs in
@@ -378,35 +379,139 @@ So the catalogs now have the same kind of ratchet as `eslint-suppressions.json`:
   translation was made against English that has since changed). Rewording a string counts
   the same as adding one, because a translator has to see it.
 - **It only shrinks.** `pnpm i18n:import` and `i18n:import-todo` prune the entries they fill,
-  so a backlog sweep needs no extra step. A baseline entry that is no longer a gap fails the
-  check (`pnpm i18n:baseline` prunes it), so nothing can quietly slip back to English. Growing
-  it takes an explicit command (below) and shows up in review.
+  so a backlog sweep needs no extra step. A baseline entry that is no longer a gap fails
+  `pnpm i18n:coverage` (`pnpm i18n:baseline` prunes it, and the fill job runs that), so
+  nothing can quietly slip back to English. Growing it takes an explicit command (below).
 
 Keys are checked whole. A plural key with a current translation passes even if a locale's
 extra plural category is missing; `selectPluralForm` falls back within the key, and `pnpm
 i18n:todo` still lists the leaf.
 
-`pnpm i18n:check` (CI's lint job, on every PR to `dev`) and `src/lib/i18n/coverage.test.ts`
-(`pnpm test`) both run the comparison. The failure names each key, its locales, and the fix.
+`pnpm i18n:coverage` runs the comparison. The failure names each key, its locales, and the
+fix.
 
-### Translating a branch's new strings
+### Who translates: the fill job (AQU-2792)
+
+For its first day the ratchet was a check on every pull request: `pnpm i18n:check` and
+`coverage.test.ts` failed a branch that added English without all 18 translations. In 17
+hours it failed 21 `lint` jobs, about 16 of them on pull requests that had not added the
+strings. One pull request merged without its translations and every open one went red. It
+also put 18 catalogs, the hash sidecar and the baseline into every feature diff, which is
+where the catalog merge conflicts came from.
+
+So a pull request no longer translates, and no pull request check reads translation
+coverage (`docs/decisions/0021-translations-are-filled-after-the-merge.md`):
+
+- **A branch adds English and its context notes.** `pnpm i18n:check` (CI's lint job) still
+  fails on a missing context note, a retired word, or a catalog key English lacks. It prints
+  how many strings are waiting for a translation and passes.
+- **`.github/workflows/i18n-fill.yml` translates after the merge.** A push to `dev` that
+  changes English starts it within seconds. It runs `pnpm i18n:fill`: `pnpm i18n:todo --new`
+  writes the packets, a model translates them, `pnpm i18n:import-todo` writes the catalogs.
+  The result lands as one pull request that holds only generated catalog files and merges
+  itself when the required preview build has passed. A nightly run retries what a failed
+  run left.
+- **`pnpm i18n:coverage` is the last step of that job**, so the job is red while any string
+  outside the baseline is still English.
+
+What the model's answer must pass before it is imported is in
+`scripts/lib/i18n-fill.ts`: every `{placeholder}` kept and none invented, the locale's own
+script, and no more than a few strings handed back unchanged. A string that fails twice is
+left in English, listed in the pull request, and tried again by the next run. A string the
+model returns unchanged (a product name, a format) is recorded in the baseline for that
+locale, and the pull request lists it under "Kept in English".
+
+The translations land as unreviewed machine drafts, the same as every catalog today. A
+native-speaker review replaces them through the same import.
+
+### Translating by hand
+
+Still possible, and what a review or a backlog sweep does:
 
 ```bash
-pnpm i18n:todo --new        # i18n-todo/<locale>.todo.json: only what this branch added or reworded
+pnpm i18n:todo --new        # i18n-todo/<locale>.todo.json: what the baseline does not allow
 # fill every value in each packet, using <locale>.todo.notes.json for context
 pnpm i18n:import-todo       # imports every packet; prunes nothing it did not fill
-pnpm i18n:check
+pnpm i18n:coverage
 ```
 
-A packet is seeded with English, and the importer treats a value still equal to English as
-skipped. A packet you didn't fill is a no-op, and the check keeps failing until it's done.
-Translate each locale on its own terms; the variety notes at the top of
-`src/lib/i18n/locales.ts` and `docs/swarm/I18N-TRANSLATION-PROVENANCE.md` say what each
-locale's catalog is written in. Do not derive one locale from another (Malay from Indonesian,
-Traditional from Simplified Chinese).
+Or run the fill yourself with a model key (the variables are at the top of
+`scripts/i18n-fill.ts`): `pnpm i18n:fill`, or `pnpm i18n:fill --dry-run` to read the filled
+packets without importing them. `--locale <code>` (repeatable) narrows a run to the locales
+it names.
 
-The machine translations land as unreviewed drafts, the same as every catalog today. A
-native-speaker review replaces them through the same import.
+#### A review by a fluent speaker
+
+`pnpm i18n:todo` lists only what is still English, so it cannot show a reviewer a
+translation that is wrong. The review file does: every string of one locale with its
+English, what the locale ships now, and the context note. A project lead runs two commands;
+the reviewer needs a spreadsheet and nothing else.
+
+1. **Export.** `pnpm i18n:review zh-Hant` writes `i18n-review/zh-Hant.review.csv`
+   (gitignored), one row per string in catalog order. A counted string is one row per plural
+   form the language has (`search.resultCount#one`). The `status` column says `translated`,
+   `untranslated` (the cell is empty and the app shows English) or `stale` (the English was
+   reworded after the translation was made).
+2. **Send the file to the reviewer.** It opens in Excel, Numbers and Google Sheets. The
+   reviewer types over the `translation` column, correcting a wrong cell or filling an empty
+   one, and saves it as CSV again ("CSV UTF-8" in Excel). Filtering on `status` finds the
+   empty and stale rows.
+3. **Import and open a pull request.** On a branch from current `dev`, run
+   `pnpm i18n:import-review zh-Hant <file>`. It lists every row it did not import, by key,
+   with the reason, then writes the catalog, the source hashes and the baseline through the
+   same merge as `pnpm i18n:import`. The pull request holds those generated files and nothing
+   else, like the one the fill job opens. Send the refused rows back to the reviewer.
+
+What the reviewer must not change:
+
+- **The `key` column**, the `ref` column and the header row. A row whose key the import does
+  not know is skipped. `english`, `status` and `context` are there to read, and an edit to
+  them changes nothing in the app.
+- **Anything in braces.** The app replaces `{count}` with a value, so it has to appear in
+  the translation exactly as it does in the English, wherever the grammar wants it. A row
+  that renames, drops or adds one is refused. One form of a counted string may leave
+  `{count}` out.
+- **An apostrophe in front of `+`, `-`, `=` or `@`** at the start of a cell. It stops the
+  spreadsheet from running the cell as a formula, and the import takes it off.
+
+What the import does with a row (`scripts/lib/i18n-review.ts::planReviewImport`):
+
+- Only a cell the reviewer changed is imported. `ref` records the row as it was exported, so
+  a translation that the fill job or another review updated in the meantime stays as it
+  ships. A file that comes back late cannot put old text back.
+- An emptied cell deletes nothing, and a cell typed as the English is not a translation.
+  Both are listed and skipped.
+- A correction made against English that has since been reworded is refused. Export again
+  and review that row against the new English.
+- Line endings and the space at either end of a cell are not changes. A translation takes
+  the English's own leading and trailing space, as the fill writes it.
+- The file is CSV with a byte-order mark, which is what makes Excel read and save it as
+  UTF-8. A file saved in another encoding is refused whole. Semicolons or tabs between the
+  columns are read too.
+
+### Translating the backlog
+
+The baseline was written with every string that was untranslated on the day, and the fill
+after a merge leaves those alone. `--backlog` is the sweep that translates them: the packet
+is written without `--new`, so it is everything a locale still shows in English or has out
+of date, and the rest of the run is the same.
+
+```bash
+gh workflow run i18n-fill.yml -f backlog=true -f locales="zh-Hant zh-Hans"   # on dev, lands as a pull request
+pnpm i18n:fill --backlog --locale zh-Hant --locale zh-Hans                  # the same, here, with a model key
+```
+
+Leave the locales out for every locale. A locale's backlog is over a hundred model requests,
+so nothing starts this run but a person. A string it could not translate stays in the
+baseline, where the nightly retry does not look: run the backlog again for it.
+
+A packet is seeded with English, and the importer treats a value still equal to English as
+skipped, so a packet you didn't fill is a no-op. Translate each locale on its own terms; the
+variety notes at the top of `src/lib/i18n/locales.ts` and
+`docs/swarm/I18N-TRANSLATION-PROVENANCE.md` say what each locale's catalog is written in,
+and `scripts/lib/i18n-fill.ts::LOCALE_BRIEFS` is the same statement as the model reads it.
+Do not derive one locale from another (Malay from Indonesian, Traditional from Simplified
+Chinese).
 
 ### When the baseline may grow
 
@@ -414,14 +519,16 @@ native-speaker review replaces them through the same import.
   partner's brief keeps in English): `pnpm i18n:baseline --allow <key>… [--locale <code>…]`.
   Nothing else can record "deliberately English", because the importer drops a value equal
   to English.
-- **A wholesale reset**: `pnpm i18n:baseline --rebuild` allows every current gap. It exists
-  for an emergency (a branch must land before its translations can) and belongs in a commit
-  of its own that says why. Never use it to make a check pass.
+- **A wholesale reset**: `pnpm i18n:baseline --rebuild` allows every current gap. It belongs
+  in a commit of its own that says why. Never use it to make a check pass.
 
 ### How often each locale is updated
 
-Every release carries its own strings translated in every locale, because a PR can't merge
-until they are. The backlog in the baseline shrinks whenever someone runs a sweep: `pnpm
+New and reworded strings are translated within minutes of reaching `dev`. Release cuts start
+hourly, so a release usually carries its own strings translated; one cut between a merge and
+its fill ships those strings in English until the next release. The backlog in the baseline
+shrinks whenever someone runs a sweep, by hand or with `--backlog` ("Translating the
+backlog", above): `pnpm
 i18n:todo --locale <code>` lists every string a locale still shows in English, with the English
 and the context note. That file is also the answer when a partner asks which strings still
 need translating.
@@ -451,6 +558,8 @@ messages/<locale>.ts  ◀──pnpm i18n:import──  translated.json  ◀─�
 
 ```bash
 pnpm i18n:check                                   # lint the sidecar
+pnpm i18n:coverage                                # is every locale translated outside the baseline
+pnpm i18n:fill                                    # translate what is not, with a model
 pnpm i18n:export [outDir]                         # default: i18n-export/ (gitignored)
 pnpm i18n:import th i18n-export/th.translated.json # regenerates messages/th.ts
 ```

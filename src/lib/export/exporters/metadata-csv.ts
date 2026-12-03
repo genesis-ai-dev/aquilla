@@ -17,6 +17,7 @@ import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { assignedCastVoiceId } from "@/lib/audio/voices"
 import { neutralizeFormulaLeader } from "./csv-safety"
+import { METADATA_CSV_HEADER } from "./csv-headers"
 
 function csvField(value: string): string {
   const safe = neutralizeFormulaLeader(value)
@@ -57,7 +58,7 @@ export function exportMetadataCsv(
   cells: CellData[],
   ttsSettings?: ProjectTtsSettings,
 ): Blob {
-  const header = "cell_ref,voice,camera_state"
+  const header = METADATA_CSV_HEADER.join(",")
 
   const rows = cells.map((c) => {
     const ref = c.group || c.id

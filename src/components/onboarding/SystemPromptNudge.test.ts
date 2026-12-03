@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { shouldShowSystemPromptNudge } from "./SystemPromptNudge"
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/completion/completion-service"
 import type { ProjectRecord } from "@/lib/parsers/types"
+import { ROLE } from "@/lib/frontier/roles"
 
 const TWO_DAYS_AGO = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
 
@@ -14,6 +15,8 @@ function project(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
     name: "P",
     createdAt: TWO_DAYS_AGO,
     files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: TWO_DAYS_AGO, cellCount: 3 }],
+    // AQU-2675: only someone who may edit the instructions is nudged.
+    syncRole: { level: ROLE.MAINTAINER, name: "maintainer", source: "server", fetchedAt: TWO_DAYS_AGO },
     ...overrides,
   } as unknown as ProjectRecord
 }

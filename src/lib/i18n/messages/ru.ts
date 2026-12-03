@@ -4999,8 +4999,6 @@ export const ru: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "Язык ассистента",
   "projectSettings.ai.assistantLanguagePlaceholder": "например, English, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "Язык, на котором ИИ-ассистент отвечает в чате. Не зависит от языка интерфейса.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "Только утверждённые примеры",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "При создании черновиков всегда используются переводы проекта, подтверждённые человеком. Необработанные машинные черновики никогда не попадают в доверенный набор примеров.",
   "projectSettings.ai.referenceExampleFormatLabel": "Формат примеров-образцов",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Источник + перевод (по умолчанию)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "Только перевод",

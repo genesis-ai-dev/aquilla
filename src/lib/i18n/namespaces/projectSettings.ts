@@ -566,10 +566,19 @@ export const projectSettings = defineNamespace({
     "projectSettings.ai.assistantLanguagePlaceholder": "e.g. English, Français, Español…",
     "projectSettings.ai.assistantLanguageDescription":
       "For everyone on this project who hasn't chosen their own in Preferences. Left empty, the assistant answers in the language each person writes in.",
-    "projectSettings.ai.approvedExamplesOnlyLabel": "Validated examples only",
-    "projectSettings.ai.approvedExamplesOnlyDescription":
-      "Drafting always retrieves human-validated project translations. Raw machine " +
-      "drafts never enter the trusted example pool.",
+    "projectSettings.ai.exampleValidationLabel": "Cells used as examples",
+    "projectSettings.ai.exampleValidationDescription":
+      "Which of this project's translations AI drafting may retrieve as examples.",
+    "projectSettings.ai.exampleValidationAll": "All translated cells",
+    "projectSettings.ai.exampleValidationValidated": "Validated cells only",
+    "projectSettings.ai.exampleValidationFullyValidated": "Fully validated cells only (default)",
+    "projectSettings.ai.exampleValidationInfoAria": "About the cells used as examples",
+    "projectSettings.ai.exampleValidationInfo":
+      "\"Fully validated cells only\" is for projects that require more than one validation " +
+      "for a cell: a cell is used only after it has every validation the project requires. " +
+      "\"Validated cells only\" uses a cell after its first validation. When the project " +
+      "requires one validation, the two are the same. \"All translated cells\" also uses " +
+      "translations nobody has reviewed, AI drafts included.",
     "projectSettings.ai.referenceExampleFormatLabel": "Reference example format",
     "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Source + target (default)",
     "projectSettings.ai.referenceExampleFormatTargetOnly": "Target only",
@@ -1721,6 +1730,17 @@ export const projectSettings = defineNamespace({
         placeholders: {
           name: "The project's name — not translated.",
         },
+      },
+      "projectSettings.ai.exampleValidationInfoAria": {
+        description:
+          "Accessible name of the (i) beside 'Cells used as examples' in Project settings; " +
+          "the (i) explains the three choices, above all 'Fully validated cells only'.",
+      },
+      "projectSettings.ai.exampleValidationInfo": {
+        description:
+          "The explanation the (i) beside 'Cells used as examples' opens. The three quoted names are the " +
+          "options of that menu and must match their translations. 'Validation' is a reviewer approving a " +
+          "cell's translation; a project can require several before a cell counts as validated.",
       },
       "projectSettings.timeline.lockInfoAria": {
         description:

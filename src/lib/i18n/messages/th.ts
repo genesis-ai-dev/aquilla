@@ -4868,8 +4868,6 @@ export const th: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "ภาษาผู้ช่วย",
   "projectSettings.ai.assistantLanguagePlaceholder": "เช่น English, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "ภาษาที่ผู้ช่วย AI ใช้ตอบในแชท ไม่ขึ้นกับภาษาของอินเทอร์เฟซ",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "เฉพาะตัวอย่างที่อนุมัติแล้ว",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "การร่างคำแปลจะดึงเฉพาะคำแปลของโปรเจกต์ที่มนุษย์ตรวจสอบแล้วเสมอ ฉบับร่างดิบจากเครื่องจะไม่เข้าสู่กลุ่มตัวอย่างที่เชื่อถือได้",
   "projectSettings.ai.referenceExampleFormatLabel": "รูปแบบตัวอย่างอ้างอิง",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "ต้นฉบับ + ฉบับแปล (ค่าเริ่มต้น)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "ฉบับแปลเท่านั้น",

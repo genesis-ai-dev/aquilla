@@ -5728,8 +5728,6 @@ export const sw: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "Lugha ya msaidizi",
   "projectSettings.ai.assistantLanguagePlaceholder": "k.m. English, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "Lugha ambayo msaidizi wa AI hutumia katika majibu ya mazungumzo. Haitegemei lugha ya kiolesura.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "Mifano iliyoidhinishwa pekee",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "Kuandaa rasimu huleta kila wakati tafsiri za mradi zilizothibitishwa na binadamu. Rasimu ghafi za mashine haziingii kamwe katika hifadhi ya mifano inayoaminika.",
   "projectSettings.ai.referenceExampleFormatLabel": "Muundo wa mfano wa marejeleo",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Chanzo + lengo (chaguo-msingi)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "Lengo pekee",

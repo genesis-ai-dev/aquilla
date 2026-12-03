@@ -4876,8 +4876,6 @@ export const ar: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "لغة المساعد",
   "projectSettings.ai.assistantLanguagePlaceholder": "مثلاً: English، Français، Español…",
   "projectSettings.ai.assistantLanguageDescription": "اللغة التي يستخدمها مساعد الذكاء الاصطناعي في ردود الدردشة. مستقلة عن لغة واجهة المستخدم.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "أمثلة موافَق عليها فقط",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "توليد المسودات يسترجع دائمًا ترجمات المشروع التي تحقّق منها بشر. لا تدخل المسودات الآلية الخام أبدًا إلى مجموعة الأمثلة الموثوقة.",
   "projectSettings.ai.referenceExampleFormatLabel": "تنسيق الأمثلة المرجعية",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "المصدر + الهدف (افتراضي)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "الهدف فقط",

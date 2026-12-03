@@ -14,6 +14,10 @@
 import { targetLaneDualReadBinds, targetLaneDualReadSql } from "../../events/lane-id-sql"
 import { loadProjectVirtualSourceFiles } from "../../../../db/shared/virtual-source-store"
 import type { CorpusCell } from "./algorithm"
+import {
+  exampleValidationLevel,
+  type DraftingExampleValidation,
+} from "../../../../db/shared/drafting-settings"
 
 export interface CorpusLoaderEnv {
   AQUILLA_PG?: AquillaDb
@@ -46,8 +50,15 @@ export async function resolveUpstreamProjectId(
 
 export interface LoadCorpusArgs {
   projectId: string
-  /** If provided, restricts the corpus to the cells of `t.validated = 1`. */
-  validatedOnly?: boolean
+  /**
+   * Restricts the corpus by the target's validation (the project's
+   * `draftingSettings.exampleValidation`). Absent = no restriction at all,
+   * untranslated cells included.
+   *   all              cells with a translation
+   *   validated        cells with at least one validation of the current text
+   *   fully-validated  cells that met the project's validation count
+   */
+  validation?: DraftingExampleValidation
   /** If provided, excludes this cellId from the corpus (e.g., the cell the
    *  copilot is currently completing — we don't want it to retrieve itself). */
   excludeCellId?: string
@@ -114,8 +125,21 @@ export async function loadCorpus(
     args.projectId,
   ]
 
-  if (args.validatedOnly) {
+  if (args.validation === "fully-validated") {
     parts.push("AND t.validated = 1")
+  } else if (args.validation === "validated") {
+    // Any validator of the CURRENT chain head, the same rows `cells.validated`
+    // is counted from (reprojectValidatedStmts). `t.validated = 1` keeps this
+    // a superset of "fully-validated" whatever the validator rows say.
+    parts.push(
+      "AND (t.validated = 1 OR EXISTS (" +
+        "SELECT 1 FROM cell_validators v" +
+        " WHERE v.project_id = t.project_id AND v.file_id = t.file_id" +
+        " AND v.cell_id = t.cell_id AND v.lane_id = t.lane_id" +
+        " AND v.event_id = t.event_id))",
+    )
+  } else if (args.validation === "all") {
+    parts.push("AND COALESCE(t.value, '') <> ''")
   }
   if (args.excludeCellId) {
     parts.push("AND s.cell_id != ?")
@@ -170,7 +194,13 @@ export async function loadCorpus(
       const vFileIds = vFiles.map((vf) => vf.head.fileId)
       const ph = vFileIds.map(() => "?").join(", ")
       const tRes = await env.AQUILLA_PG.prepare(
-        `SELECT file_id, cell_id, COALESCE(value, '') AS value, COALESCE(validated, 0) AS validated
+        `SELECT file_id, cell_id, COALESCE(value, '') AS value, COALESCE(validated, 0) AS validated,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM cell_validators v
+                   WHERE v.project_id = cells.project_id AND v.file_id = cells.file_id
+                     AND v.cell_id = cells.cell_id AND v.lane_id = cells.lane_id
+                     AND v.event_id = cells.event_id
+                ) THEN 1 ELSE 0 END AS head_validated
            FROM cells
           WHERE project_id = ? AND side = 'target'
             AND ${targetLaneDualReadSql("cells")}
@@ -181,14 +211,28 @@ export async function loadCorpus(
           ...targetLaneDualReadBinds(args.projectId, args.targetLang ?? ""),
           ...vFileIds,
         )
-        .all<{ file_id: string; cell_id: string; value: string; validated: number }>()
-      const tByCell = new Map<string, { value: string; validated: number }>()
+        .all<{ file_id: string; cell_id: string; value: string; validated: number; head_validated: number }>()
+      // `level`: the strictest `validation` level the target passes, the same
+      // three tests the SQL above applies to stored source cells.
+      const tByCell = new Map<string, { value: string; validated: number; level: DraftingExampleValidation | null }>()
       for (const t of tRes.results ?? []) {
-        tByCell.set(`${t.file_id}\0${t.cell_id}`, { value: t.value, validated: Number(t.validated) })
-        // Linked-target projects may pair across files by cell_id.
-        if (!tByCell.has(`\0${t.cell_id}`)) {
-          tByCell.set(`\0${t.cell_id}`, { value: t.value, validated: Number(t.validated) })
+        const validated = Number(t.validated)
+        const entry = {
+          value: t.value,
+          validated,
+          level: validated === 1
+            ? "fully-validated" as const
+            : Number(t.head_validated) === 1 ? "validated" as const
+            : t.value !== "" ? "all" as const : null,
         }
+        tByCell.set(`${t.file_id}\0${t.cell_id}`, entry)
+        // Linked-target projects may pair across files by cell_id.
+        if (!tByCell.has(`\0${t.cell_id}`)) tByCell.set(`\0${t.cell_id}`, entry)
+      }
+      const passes: Record<DraftingExampleValidation, readonly (DraftingExampleValidation | null)[]> = {
+        "fully-validated": ["fully-validated"],
+        validated: ["fully-validated", "validated"],
+        all: ["fully-validated", "validated", "all"],
       }
       for (const vf of vFiles) {
         if (maxEventId === null || vf.head.revisionEventId > maxEventId) {
@@ -200,7 +244,7 @@ export async function loadCorpus(
           if (seenKeys.has(k)) continue
           const t = tByCell.get(k) ?? (upstreamProjectId ? tByCell.get(`\0${s.cell_id}`) : undefined)
           const validated = (t?.validated ?? 0) === 1
-          if (args.validatedOnly && !validated) continue
+          if (args.validation && !passes[args.validation].includes(t?.level ?? null)) continue
           seenKeys.add(k)
           cells.push({
             cellId: s.cell_id,
@@ -224,4 +268,17 @@ export async function loadCorpus(
     upstreamProjectId,
     corpusEventMax: maxEventId,
   }
+}
+
+/**
+ * The corpus restriction a search request asks for. `validation=<level>` is
+ * the current form; `validatedOnly=true` is what clients sent before the
+ * setting had three levels, and means what it always did (fully validated).
+ */
+export function corpusValidationFromQuery(
+  params: URLSearchParams,
+): DraftingExampleValidation | undefined {
+  const level = exampleValidationLevel(params.get("validation"))
+  if (level) return level
+  return params.get("validatedOnly") === "true" ? "fully-validated" : undefined
 }

@@ -4961,8 +4961,6 @@ export const id: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "Bahasa asisten",
   "projectSettings.ai.assistantLanguagePlaceholder": "mis. English, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "Bahasa yang dipakai asisten AI dalam jawaban obrolan. Terpisah dari bahasa antarmuka.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "Hanya contoh yang disetujui",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "Pendrafan selalu mengambil terjemahan proyek yang tervalidasi manusia. Draf mesin mentah tidak pernah masuk ke kumpulan contoh tepercaya.",
   "projectSettings.ai.referenceExampleFormatLabel": "Format contoh rujukan",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Sumber + target (bawaan)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "Hanya target",

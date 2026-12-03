@@ -1,14 +1,16 @@
-name: Delta sync (audio + users)
+name: Delta sync (groups + users + audio)
 
 # Scheduled delta import of legacy-Codex projects from GitLab → Neon + R2.
-# Content (orgs/teams/projects/cells) is NO LONGER migrated here — that's
-# owned by the migrate daemon running continuously on the Linux box
-# (scripts/migrate-daemon/), live since 2026-09-09. See docs/MIGRATE-DAEMON.md.
-# This workflow still runs the two passes below, both delta (per-project
-# HEAD-sha compared against the state persisted in R2, so unchanged projects
-# are skipped without cloning):
-#   1. USERS — D1 identity + GitLab org/team/project access.
-#   2. AUDIO — every take copied R2→R2 (CopyObject, no egress) + cell_audio events.
+# Content (projects/cells) is NO LONGER migrated here — that's owned by the
+# migrate daemon running continuously on Hetzner (scripts/migrate-daemon/),
+# live since 2026-09-09. See docs/MIGRATE-DAEMON.md.
+# This workflow runs the three passes below:
+#   1. GROUPS — GitLab group tree → Aquilla orgs, teams, memberships, and lane
+#      grants (must run before users so new subgroups exist as teams when
+#      migrate-users imports their members, and so the daemon does not block
+#      new subgroup projects as unmapped).
+#   2. USERS — D1 identity + GitLab org/team/project access.
+#   3. AUDIO — every take copied R2→R2 (CopyObject, no egress) + cell_audio events.
 # Idempotent end to end; safe to re-run.
 #
 # Lock coexistence: the migrate daemon holds a continuous R2 run lock while
@@ -105,10 +107,27 @@ jobs:
             --endpoint-url "$R2_ENDPOINT" || echo "no prior state — full sweep"
           echo "state entries: $(grep -c audioFastSha .migrate-state.json 2>/dev/null || echo 0) audio"
 
-      # 1) USERS: atomically import every safe D1-only identity together with
+      # 1) GROUPS: upsert the GitLab group tree into Neon orgs/teams/members so
+      #    new subgroups get Aquilla teams before migrate-users runs and before
+      #    the Hetzner migrate daemon blocks their projects as unmapped.
+      - name: Group and team structure delta
+        id: groups
+        timeout-minutes: 15
+        env:
+          FRONTIER_USERNAME: ${{ secrets.FRONTIER_USERNAME }}
+          FRONTIER_PASSWORD: ${{ secrets.FRONTIER_PASSWORD }}
+          FRONTIER_TOKEN: ${{ secrets.FRONTIER_TOKEN }}
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          SYNC_SECRET_KEY: ${{ secrets.SYNC_SECRET_KEY }}
+        run: |
+          set -o pipefail
+          npx tsx scripts/migrate-groups.ts --apply 2>&1 | tee groups.log
+
+      # 2) USERS: atomically import every safe D1-only identity together with
       #    its GitLab-derived org/team/project access.
       - name: User identity and access delta
         id: users
+        if: always()
         timeout-minutes: 30
         env:
           FRONTIER_USERNAME: ${{ secrets.FRONTIER_USERNAME }}
@@ -166,11 +185,23 @@ jobs:
         if: always()
         id: report
         env:
+          GROUPS_OUTCOME: ${{ steps.groups.outcome }}
           USERS_OUTCOME: ${{ steps.users.outcome }}
         run: |
-          u=users.log; a=audio.log
+          g=groups.log; u=users.log; a=audio.log
+          [ -f "$g" ] || echo "groups.log missing — group pass did not produce output" > "$g"
           [ -f "$u" ] || echo "users.log missing — user pass did not produce output" > "$u"
           [ -f "$a" ] || echo "audio.log missing — audio pass did not produce output" > "$a"
+
+          # ── groups ──
+          g_upserted=$(grep -E '^✓ Upserted to Neon' "$g" | tail -1 || true)
+          g_lanes=$(grep -E 'lane-access rows written:' "$g" | tail -1 | sed -E 's/^[[:space:]]+//' || true)
+          if [ -n "$g_upserted" ]; then
+            g_counts="${g_upserted#✓ }${g_lanes:+ · ${g_lanes}}"
+          else
+            g_counts="no summary — the group pass did not complete (see the step log)"
+          fi
+          g_outcome="${GROUPS_OUTCOME:-unknown}"
 
           # ── users ──
           # migrate-users.ts ends with ONE JSON line carrying every count.
@@ -202,16 +233,22 @@ jobs:
           a_lfsmiss=$(grep -oE "lfs-miss [0-9]+" "$a" | awk '{s+=$2} END{print s+0}')
           a_errors=$(grep -cE "✗ " "$a" || true)
 
-          # A failing users step MUST reach the headline. It did not before, so
-          # the report read "✅ ok" through 60 consecutive nights of the users
-          # pass dying on an expired token (AQU-1344).
+          # A failing groups or users step MUST reach the headline. It did not
+          # before, so the report read "✅ ok" through 60 consecutive nights of
+          # the users pass dying on an expired token (AQU-1344).
           errors=$((a_errors))
           problems=""
-          [ "$u_outcome" != "success" ] && problems="users failed"
+          [ "$g_outcome" != "success" ] && problems="groups failed"
+          [ "$u_outcome" != "success" ] && problems="${problems:+${problems}, }users failed"
           [ "$errors" -gt 0 ] && problems="${problems:+${problems}, }${errors} audio errors"
           status="✅ ok"; [ -n "$problems" ] && status="⚠️ ${problems}"
           {
             echo "## Delta sync — ${status}"
+            echo ""
+            echo "### Groups (GitLab orgs/teams)"
+            echo "outcome: **${g_outcome}**"
+            echo ""
+            echo "${g_counts}"
             echo ""
             echo "### Users (D1 identity + GitLab access)"
             echo "outcome: **${u_outcome}**"
@@ -232,6 +269,8 @@ jobs:
             echo "a_applied=${a_applied}"
             echo "a_copied=${a_copied}"
             echo "errors=${errors}"
+            echo "g_outcome=${g_outcome}"
+            echo "g_counts=${g_counts}"
             echo "u_outcome=${u_outcome}"
             echo "u_counts=${u_counts}"
           } >> "$GITHUB_OUTPUT"
@@ -254,6 +293,8 @@ jobs:
           R_AAPPLIED: ${{ steps.report.outputs.a_applied }}
           R_ACOPIED: ${{ steps.report.outputs.a_copied }}
           R_ERRORS: ${{ steps.report.outputs.errors }}
+          R_GOUTCOME: ${{ steps.report.outputs.g_outcome }}
+          R_GCOUNTS: ${{ steps.report.outputs.g_counts }}
           R_UOUTCOME: ${{ steps.report.outputs.u_outcome }}
           R_UCOUNTS: ${{ steps.report.outputs.u_counts }}
         run: |
@@ -261,8 +302,8 @@ jobs:
             echo "::warning title=Delta sync report not posted::DISCORD_AUDIO_SYNC_WEBHOOK_URL secret is not set, so this run reported to nobody. Set it in Settings → Secrets and variables → Actions."
             exit 0
           fi
-          msg=$(printf '**Delta sync** — %s\nUsers (%s): %s\nAudio: %s · %s takes copied\naudio errors: %s\n<%s>' \
-            "$R_STATUS" "$R_UOUTCOME" "$R_UCOUNTS" "$R_AAPPLIED" "$R_ACOPIED" "$R_ERRORS" "$RUN_URL")
+          msg=$(printf '**Delta sync** — %s\nGroups (%s): %s\nUsers (%s): %s\nAudio: %s · %s takes copied\naudio errors: %s\n<%s>' \
+            "$R_STATUS" "$R_GOUTCOME" "$R_GCOUNTS" "$R_UOUTCOME" "$R_UCOUNTS" "$R_AAPPLIED" "$R_ACOPIED" "$R_ERRORS" "$RUN_URL")
           curl -fsS -H "Content-Type: application/json" \
             -d "$(jq -n --arg c "$msg" '{content:$c}')" \
             "$WEBHOOK" || echo "::warning title=Delta sync report not posted::the Discord webhook call failed; the run itself is unaffected"

@@ -1,7 +1,7 @@
 /**
  * The fill: translate what dev's English has that a locale does not (AQU-2792).
  *
- *   pnpm i18n:fill [dir] [--locale <code>]… [--dry-run]      (default dir: i18n-todo/)
+ *   pnpm i18n:fill [dir] [--locale <code>]… [--backlog] [--dry-run]   (default dir: i18n-todo/)
  *
  * A pull request adds English and its context notes and nothing else. Once it
  * is on dev, .github/workflows/i18n-fill.yml runs this, and it does what an
@@ -33,6 +33,21 @@
  *   I18N_FILL_MODEL      the model id at that endpoint
  *
  * `--dry-run` stops after step 2 and leaves the filled packets in `dir` to read.
+ *
+ * `--locale` narrows the run to the locales it names, and only their catalogs
+ * are written.
+ *
+ * `--backlog` is the sweep. The baseline was written with every string that
+ * was untranslated on the day (2,000 to 5,000 a locale), and step 1 leaves
+ * those out, so the fill after a merge never translates them. With `--backlog`
+ * step 1 runs without `--new` and the packet is everything the locale still
+ * shows in English or has out of date. The rest is the same run: the same
+ * checks, the same import, and the baseline pruned of what was filled. A
+ * backlog packet is over a hundred requests a locale, so they go several at a
+ * time. Nothing starts a backlog run but a person: `gh workflow run
+ * i18n-fill.yml -f backlog=true -f locales="zh-Hant zh-Hans"`, or this command.
+ * A string a backlog run could not translate stays in the baseline, so only
+ * the next backlog run tries it again.
  */
 import { spawnSync } from "node:child_process"
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
@@ -41,12 +56,28 @@ import { fileURLToPath } from "node:url"
 import { CATALOG_SOURCE_ROOT } from "../src/lib/i18n/catalog-export"
 import { DEFAULT_LOCALE, isSupportedLocale } from "../src/lib/i18n/locales"
 import { CATALOGS } from "../src/lib/i18n/messages/all"
-import { fillPacket, keptKeys, type ChatMessage, type FillResult, type Packet } from "./lib/i18n-fill"
+import {
+  fillPacket,
+  keptKeys,
+  parseFillArgs,
+  type ChatMessage,
+  type FillArgs,
+  type FillResult,
+  type Packet,
+} from "./lib/i18n-fill"
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const DEFAULT_DIR = "i18n-todo"
 /** Locales translated at once. Each is its own sequence of requests. */
 const LOCALES_AT_ONCE = 4
+/**
+ * Requests in flight for one locale during a backlog run, so at most
+ * LOCALES_AT_ONCE times this many in all. One at a time, a 5,000-string packet
+ * is 125 requests end to end and outlasts the workflow.
+ */
+const BACKLOG_BATCHES_AT_ONCE = 4
+/** A packet of more batches than this says how far it has got. */
+const PROGRESS_EVERY = 10
 const REQUEST_TIMEOUT_MS = 240_000
 
 function fail(message: string): never {
@@ -93,6 +124,9 @@ function modelFromEnv(): (messages: ChatMessage[]) => Promise<string> {
   }
 }
 
+const PACKET_FILE = /^(.+)\.todo(?:\.notes)?\.json$/
+
+/** The packets in `dir` that have work in them, for `only` (every locale when it is empty). */
 function readPackets(dir: string, only: string[]): Packet[] {
   return readdirSync(dir)
     .filter((name) => name.endsWith(".todo.json"))
@@ -105,6 +139,21 @@ function readPackets(dir: string, only: string[]): Packet[] {
       const notes = JSON.parse(readFileSync(join(dir, `${locale}.todo.notes.json`), "utf8")) as Record<string, string>
       return { locale, messages: file[CATALOG_SOURCE_ROOT] ?? {}, notes }
     })
+    // Without --new, i18n:todo writes a packet for a locale with nothing left.
+    .filter((packet) => Object.keys(packet.messages).length > 0)
+}
+
+/**
+ * Remove every packet file in `dir` but those of `keep`. `import-todo` imports
+ * whatever packets the directory holds and rewrites each one's catalog, so the
+ * directory must hold the locales this run translates and no other.
+ */
+function keepOnlyPackets(dir: string, keep: Packet[]): void {
+  const locales = new Set(keep.map((packet) => packet.locale))
+  for (const name of readdirSync(dir)) {
+    const locale = PACKET_FILE.exec(name)?.[1]
+    if (locale !== undefined && !locales.has(locale)) rmSync(join(dir, name))
+  }
 }
 
 async function inGroups<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
@@ -122,13 +171,20 @@ async function inGroups<T, R>(items: T[], size: number, work: (item: T) => Promi
 }
 
 /** The run in words: the step summary, and the body of the pull request the workflow opens. */
-function summarize(results: FillResult[], packets: Packet[], model: string): string {
+function summarize(results: FillResult[], packets: Packet[], model: string, backlog: boolean): string {
   const total = (pick: (r: FillResult) => number) => results.reduce((sum, r) => sum + pick(r), 0)
   const translated = total((r) => Object.keys(r.translated).length)
   const lines = [
     `Translated ${translated} string(s) across ${results.length} locale(s) with \`${model}\`. ` +
       `These are unreviewed machine translations, like the rest of each catalog.`,
     "",
+    ...(backlog
+      ? [
+          "This was a backlog run: it translated the strings the translation baseline still allowed in English, " +
+            "and revised the translations whose English has changed since, for the locales below.",
+          "",
+        ]
+      : []),
     "| Locale | Translated | Kept in English | Not translated |",
     "| --- | ---: | ---: | ---: |",
     ...results.map((r) => `| ${r.locale} | ${Object.keys(r.translated).length} | ${r.kept.length} | ${r.failed.length} |`),
@@ -143,29 +199,38 @@ function summarize(results: FillResult[], packets: Packet[], model: string): str
   }
   const failed = results.flatMap((r) => r.failed.map((f) => `- ${r.locale} \`${f.leaf}\`: ${f.issue}`))
   if (failed.length > 0) {
-    lines.push("", "**Not translated** (left in English; the next run tries again):", "", ...failed.slice(0, 200))
+    lines.push(
+      "",
+      backlog
+        ? "**Not translated** (left as they were; the next backlog run tries again):"
+        : "**Not translated** (left in English; the next run tries again):",
+      "",
+      ...failed.slice(0, 200),
+    )
     if (failed.length > 200) lines.push(`- … and ${failed.length - 200} more`)
   }
   return lines.join("\n") + "\n"
 }
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2)
-  const dryRun = args.includes("--dry-run")
-  const only: string[] = []
-  const positional: string[] = []
-  for (let at = 0; at < args.length; at++) {
-    if (args[at] === "--locale") only.push(args[++at] ?? fail("--locale needs a locale code"))
-    else if (!args[at].startsWith("--")) positional.push(args[at])
+  let parsed: FillArgs
+  try {
+    parsed = parseFillArgs(process.argv.slice(2))
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
   }
-  const dir = resolve(REPO_ROOT, positional[0] ?? DEFAULT_DIR)
+  const { backlog, dryRun, locales: only } = parsed
+  const dir = resolve(REPO_ROOT, parsed.dir ?? DEFAULT_DIR)
 
   // A packet left by an earlier run would be imported again with whatever it held.
   mkdirSync(dir, { recursive: true })
-  for (const name of readdirSync(dir)) if (/\.todo(\.notes)?\.json$/.test(name)) rmSync(join(dir, name))
-  run("i18n-todo.ts", [dir, "--new"])
+  for (const name of readdirSync(dir)) if (PACKET_FILE.test(name)) rmSync(join(dir, name))
+  // --new is what the baseline does not allow. Without it the packet is the
+  // locale's whole backlog, which is what --backlog asks for.
+  run("i18n-todo.ts", backlog ? [dir] : [dir, "--new"])
 
   const packets = readPackets(dir, only)
+  keepOnlyPackets(dir, packets)
   const summaryPath = join(dir, "fill-summary.md")
   if (packets.length === 0) {
     console.log("i18n-fill: nothing to translate.")
@@ -173,11 +238,22 @@ async function main(): Promise<void> {
     writeFileSync(summaryPath, "Nothing to translate. The translation baseline was pruned of entries that are no longer gaps.\n", "utf8")
     return
   }
+  if (backlog) {
+    const leaves = packets.reduce((sum, packet) => sum + Object.keys(packet.messages).length, 0)
+    console.log(`i18n-fill: backlog run. ${leaves} string(s) across ${packets.map((packet) => packet.locale).join(", ")}.`)
+  }
 
   const complete = modelFromEnv()
   const model = process.env.I18N_FILL_MODEL?.trim() ?? ""
   const results = await inGroups(packets, LOCALES_AT_ONCE, async (packet) => {
-    const result = await fillPacket(packet, CATALOGS[packet.locale] ?? {}, complete)
+    const result = await fillPacket(packet, CATALOGS[packet.locale] ?? {}, complete, {
+      batchesAtOnce: backlog ? BACKLOG_BATCHES_AT_ONCE : 1,
+      onBatch: (done, total) => {
+        if (total > PROGRESS_EVERY && (done % PROGRESS_EVERY === 0 || done === total)) {
+          console.log(`i18n-fill: ${packet.locale} — ${done} of ${total} requests answered`)
+        }
+      },
+    })
     console.log(
       `i18n-fill: ${packet.locale} — ${Object.keys(result.translated).length} translated, ` +
         `${result.kept.length} kept in English, ${result.failed.length} not translated`,
@@ -194,7 +270,7 @@ async function main(): Promise<void> {
     )
   })
 
-  const summary = summarize(results, packets, model)
+  const summary = summarize(results, packets, model, backlog)
   writeFileSync(summaryPath, summary, "utf8")
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, "utf8")
   console.log(`\n${summary}`)
@@ -214,7 +290,14 @@ async function main(): Promise<void> {
   run("i18n-catalog.ts", ["baseline"])
 
   const left = results.reduce((sum, r) => sum + r.failed.length, 0)
-  if (left > 0) console.log(`\ni18n-fill: ${left} string(s) were not translated. pnpm i18n:coverage lists what is left.`)
+  if (left > 0) {
+    console.log(
+      `\ni18n-fill: ${left} string(s) were not translated. ` +
+        (backlog
+          ? "They are still in the baseline: pnpm i18n:todo --locale <code> lists what a locale has left."
+          : "pnpm i18n:coverage lists what is left."),
+    )
+  }
 }
 
 await main()

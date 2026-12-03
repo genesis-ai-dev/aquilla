@@ -16,6 +16,7 @@ import type { CellUnit } from "./core-types"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import type { CameraState } from "@/lib/sync/cells-read-types"
+import type { DraftingExampleValidation } from "../../../db/shared/drafting-settings"
 
 /**
  * AQU-997: `"codex"` and `"source"` were reaching the client from the wire long
@@ -1319,6 +1320,13 @@ export interface CompletionSettings {
    * Spec key: `useOnlyValidatedExamples`. Effective value: true.
    */
   useOnlyValidatedExamples?: boolean
+
+  /**
+   * Which translated cells drafting retrieves as examples: any translated
+   * cell, cells with at least one validation, or (the default) cells that met
+   * the project's validation count. Spec key: `exampleValidation`.
+   */
+  exampleValidation?: DraftingExampleValidation
 
   /**
    * Language the AI assistant uses in chat responses, independent of the

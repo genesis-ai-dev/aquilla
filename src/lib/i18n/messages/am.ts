@@ -5735,8 +5735,6 @@ export const am: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "የረዳት ቋንቋ",
   "projectSettings.ai.assistantLanguagePlaceholder": "ለምሳሌ English፣ Français፣ Español…",
   "projectSettings.ai.assistantLanguageDescription": "የAI ረዳቱ በውይይት ምላሾች የሚጠቀመው ቋንቋ። ከUI ቋንቋው ነጻ ነው።",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "የጸደቁ ምሳሌዎች ብቻ",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "ረቂቅ ማዘጋጀት ሁልጊዜ በሰው የተረጋገጡ የፕሮጀክት ትርጉሞችን ይመልሳል። ጥሬ የማሽን ረቂቆች ወደ የታመነው ምሳሌ ክምችት ፈጽሞ አይገቡም።",
   "projectSettings.ai.referenceExampleFormatLabel": "የማጣቀሻ ምሳሌ ቅርጸት",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "ምንጭ + ዒላማ (ነባሪ)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "ዒላማ ብቻ",

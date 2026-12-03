@@ -4866,8 +4866,6 @@ export const my: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "လက်ထောက် ဘာသာစကား",
   "projectSettings.ai.assistantLanguagePlaceholder": "ဥပမာ - English, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "AI လက်ထောက်က ချက်တင်အဖြေများတွင် အသုံးပြုသည့် ဘာသာစကား။ UI ဘာသာစကား ဆက်တင်နှင့် သီးခြားဖြစ်သည်။",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "လက်ခံပြီးသား ဥပမာများသာ",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "မူကြမ်းရေးသားစဉ် လူသားစိစစ်အတည်ပြုပြီးသော ပရောဂျက်ဘာသာပြန်ချက်များကိုသာ အမြဲထုတ်ယူသည်။ စက်ရေးမူကြမ်းအလွတ်များ ယုံကြည်ရသော ဥပမာစုစည်းရာသို့ ဘယ်တော့မှ မဝင်ရောက်ပါ။",
   "projectSettings.ai.referenceExampleFormatLabel": "ရည်ညွှန်းဥပမာပုံစံ",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "မူရင်း + ဘာသာပြန် (ပုံမှန်)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "ဘာသာပြန်သာ",

@@ -5730,8 +5730,6 @@ export const ha: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "Harshen mataimaki",
   "projectSettings.ai.assistantLanguagePlaceholder": "misali Turanci, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "Harshen da mataimakin AI yake amfani da shi a amsoshin hira. Ba shi da alaƙa da harshen allo.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "Misalan da aka amince kawai",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "Daftari koyaushe yana ɗaukar fassarorin aiki da mutum ya tabbatar. Daftarorin na'ura marasa bita ba sa shiga tarkacen misalan da aka amince.",
   "projectSettings.ai.referenceExampleFormatLabel": "Tsarin misalin nuni",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Asali + manufa (na al'ada)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "Manufa kawai",

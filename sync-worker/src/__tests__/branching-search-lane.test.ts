@@ -132,7 +132,7 @@ describe("hashQueryParams lane (AQU-1025)", () => {
   const base = {
     q: QUERY,
     topK: 5,
-    validatedOnly: true,
+    validation: "fully-validated",
     excludeCellId: null as string | null,
   }
 

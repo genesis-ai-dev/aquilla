@@ -822,6 +822,9 @@ CREATE TABLE files (
     -- AQU-2459: head of the file's revision chain (migration 0197). NULL =
     -- legacy materialized file; set once the revisions route adopts it.
     head_revision_n INTEGER,
+    -- AQU-2459 Phase B (migration 0216): TRUE when source cells live solely in
+    -- the head R2 revision manifest rather than as N rows in `cells`.
+    source_virtual BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (id, project_id)
 );
 
@@ -837,6 +840,9 @@ CREATE TABLE cells (
     anchor_cell_id    TEXT,
     event_id          TEXT NOT NULL,
     source_event_id   TEXT,
+    -- AQU-2459 Phase B (migration 0216): 122-bit content hash of the source
+    -- unit this target cell was committed or repinned against.
+    source_content_hash TEXT,
     last_editor       TEXT,
     last_edit_at      BIGINT NOT NULL,
     validated         INTEGER NOT NULL DEFAULT 0,
@@ -1071,10 +1077,10 @@ CREATE TABLE cell_audio_validators (
     -- every row that predates the backfill (AQU-1616); not part of the PK,
     -- because (take, person) is already unique without it.
     lane_id    TEXT,
-    -- AQU-2733 (migration 0214): the app cast this vote by itself for the
+    -- AQU-2733 (migration 0217): the app cast this vote by itself for the
     -- recorder of a fresh take; not a person's verdict on the words, so the
     -- transcript check does not count it. A later vote replaces the row.
-    -- Votes cast before 0214 shipped are marked by the one-time data fix
+    -- Votes cast before 0217 shipped are marked by the one-time data fix
     -- db/postgres/rollout/aqu2733-validators-auto-backfill.sql.
     auto       BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id, username)
@@ -1112,9 +1118,9 @@ CREATE TABLE cell_audio (
     asr_text           TEXT,
     asr_model          TEXT,
     transcript_ai      TEXT,
-    -- AQU-2733 (migration 0214): whose words the transcript is. true: a
+    -- AQU-2733 (migration 0217): whose words the transcript is. true: a
     -- person saved them; false: a transcription or an AI cleanup wrote them;
-    -- NULL: written before 0214 (the app falls back to comparing with what
+    -- NULL: written before 0217 (the app falls back to comparing with what
     -- ASR heard). Every attach that writes words sets it; one without words
     -- (a trim) leaves it.
     transcript_by_person BOOLEAN,
@@ -1436,6 +1442,10 @@ CREATE TABLE assignment_cells (
     assignment_id TEXT NOT NULL,
     file_id       TEXT NOT NULL,
     cell_id       TEXT NOT NULL,
+    -- AQU-2459 Phase B: grouping columns carried for virtual source files.
+    canonical_ref TEXT,
+    start_ms      INTEGER,
+    type          TEXT,
     PRIMARY KEY (assignment_id, file_id, cell_id)
 );
 

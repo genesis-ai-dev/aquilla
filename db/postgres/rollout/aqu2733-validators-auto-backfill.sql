@@ -1,10 +1,10 @@
 -- aqu2733-validators-auto-backfill.sql — AQU-2733 rollout: mark the recorder
--- votes the app cast before migration 0214 shipped as automatic.
+-- votes the app cast before migration 0217 shipped as automatic.
 --
 -- Deliberately NOT a migration. It is a one-time data fix (an UPDATE over
 -- existing rows), not a schema change, so the automatic migration step does
 -- not run it and the migration gate's additive list does not cover it.
--- Someone with database access runs it once per environment, AFTER 0214 is
+-- Someone with database access runs it once per environment, AFTER 0217 is
 -- applied and the sync worker that writes `auto` has deployed (otherwise votes
 -- cast in between by the old worker are missed). Dry run first (below), look
 -- at the count, then run the UPDATE:
@@ -12,7 +12,7 @@
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/rollout/aqu2733-validators-auto-backfill.sql
 --
 -- A fresh recording gets its recorder's approval from the app (AQU-490,
--- AudioRecordingModal). From 0214 on the app says so on the vote
+-- AudioRecordingModal). From 0217 on the app says so on the vote
 -- (`cell.audio.validate` payload `auto: true`, kept in
 -- `cell_audio_validators.auto`) and the transcript check ("N words differ")
 -- leaves it out. Every vote stored before that reads `auto = false`, so on

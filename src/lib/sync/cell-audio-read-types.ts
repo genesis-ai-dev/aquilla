@@ -119,7 +119,7 @@ export interface AudioAttachmentOut {
   transcriptAi?: { model: string; at: number; changes: number } | null
   /** AQU-2733: whose words the transcript is: true when a person saved
    *  them, false when a transcription or an AI cleanup wrote them, absent when
-   *  unknown (written before migration 0214). */
+   *  unknown (written before migration 0217). */
   transcriptByPerson?: boolean
 }
 

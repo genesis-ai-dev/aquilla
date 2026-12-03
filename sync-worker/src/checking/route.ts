@@ -7,6 +7,9 @@ import { verifyTokenForProject } from "../auth"
 import { handleAudioRequest, type AudioEnv } from "../audio"
 import { handleEventsWriteRequest, type EventsRouteEnv } from "../events/route"
 import { resolveCommentFloors } from "../events/comment-floors"
+import { checkProjectMembershipDetailed } from "../events/membership"
+import { targetVisibilityClause, visibleLanesForRead } from "../events/lane-read-wall"
+import { visibleTagsForMember } from "../../../db/shared/lane-visibility"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../../../auth-worker/src/utils/password"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"
 import { loadProjectVirtualSourceFiles, loadVirtualSourceFile } from "../../../db/shared/virtual-source-store"
@@ -37,6 +40,26 @@ async function canShare(db: AquillaDb, projectId: string, userId: number): Promi
     .bind(projectId, userId, userId, userId).first()
   return !!row
 }
+/**
+ * [Pen test 2026-12-03] The lane read wall, for a link. A Project Lead (500)
+ * may share a link but sits below the wall's Maintainer floor, so a lead
+ * granted one lane could select any passages, join their own link as a guest,
+ * and read the text and every lane's recordings the wall hides from them in
+ * the app. A link therefore shows what its CREATOR may read today: their
+ * role and lane grants are re-read on each guest request, like canShare, so
+ * links made before this check and grants removed since are both covered.
+ * `null` = every lane (wall off, or Maintainer and above); a list is the
+ * granted lane ids, and an empty one leaves source text and source audio.
+ */
+async function creatorLaneIds(env: CheckingEnv, db: AquillaDb, link: Link): Promise<readonly string[] | null> {
+  const creator = Number(link.created_by)
+  const { roleLevel } = await checkProjectMembershipDetailed(db, link.project_id, creator)
+  const { visible } = await visibleTagsForMember(db, env.LANE_READ_WALL, link.project_id, creator, roleLevel ?? 0)
+  return visible === null ? null : [...visible]
+}
+/** A take with no lane_id yet is the '' lane's, as in cell-audio-read-route.ts. */
+const AUDIO_LANE_SQL = `COALESCE(a.lane_id, (SELECT id FROM public.lanes
+  WHERE project_id = a.project_id AND role = 'target' AND legacy_tag = ''))`
 async function takeBudget(db: AquillaDb, token: string, kind: "join" | "feedback", max: number) {
   // Column names come exclusively from this closed union, never a request.
   const window = Math.floor(Date.now() / (15 * 60_000))
@@ -88,8 +111,13 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       if (!auth.ok) return dead()
       if (auth.claims.role < 500 || !await canShare(db, pid, auth.claims.userId)) return jsonError("Project Lead access required.", 403)
       if (request.method === "GET") {
+        // A link's token is the capability to read it. A lane-walled lead is
+        // listed only the links they made (each bounded by their own grants),
+        // not a Maintainer's link over lanes they were never granted.
+        const walled = visibleLanesForRead(env.LANE_READ_WALL, auth.claims) !== null
         const rows = await db.prepare(`SELECT token, title, role, expires_at AS "expiresAt", revoked_at AS "revokedAt"
-          FROM checking_links WHERE project_id = ? ORDER BY created_at DESC LIMIT 100`).bind(pid).all()
+          FROM checking_links WHERE project_id = ? ${walled ? "AND created_by = ?" : ""}
+          ORDER BY created_at DESC LIMIT 100`).bind(pid, ...(walled ? [auth.claims.userId] : [])).all()
         return Response.json({ links: rows.results ?? [] })
       }
       if (!parsed?.success) return jsonError("Invalid request")
@@ -138,11 +166,19 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       const parsed = joinCheckingSchema.safeParse(await body())
       if (!parsed.success) return jsonError("Enter your name and the PIN, if supplied.")
       if (link.locked_until && Number(link.locked_until) > Date.now()) return dead()
-      if (link.pin_hash && !await verifyPasswordWerkzeugScrypt(parsed.data.pin ?? "", link.pin_hash)) {
-        await db.prepare(`UPDATE checking_links SET failed_attempts = failed_attempts + 1,
-          locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN ? ELSE locked_until END WHERE token = ?`)
-          .bind(Date.now() + 15 * 60_000, link.token).run()
-        return dead()
+      if (link.pin_hash) {
+        // Charge the guess BEFORE checking it, in one statement that also
+        // re-reads the lock. The lock used to be judged from the row read at
+        // the top of the request and the failure counted only after the slow
+        // hash, so guesses sent together all got through: the whole join
+        // budget (50 per window) instead of five, which finds a four-digit PIN
+        // in about a day. A correct PIN clears the charge just below.
+        const now = Date.now()
+        const charged = await db.prepare(`UPDATE checking_links SET failed_attempts = failed_attempts + 1,
+          locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN ? ELSE locked_until END
+          WHERE token = ? AND (locked_until IS NULL OR locked_until <= ?) RETURNING token`)
+          .bind(now + 15 * 60_000, link.token, now).first()
+        if (!charged || !await verifyPasswordWerkzeugScrypt(parsed.data.pin ?? "", link.pin_hash)) return dead()
       }
       await db.prepare("UPDATE checking_links SET failed_attempts = 0, locked_until = NULL WHERE token = ?").bind(link.token).run()
       const now = Math.floor(Date.now() / 1000)
@@ -158,6 +194,9 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
     const units = unitsFor(link)
     const username = `${guest.name} (guest ${guest.guestId.slice(0, 8)})`
     if (route[2] === "content" && request.method === "GET") {
+      const laneIds = await creatorLaneIds(env, db, link)
+      const textWall = targetVisibilityClause({ laneIds, sideExpr: "c.side", laneIdExpr: "c.lane_id" })
+      const audioWall = targetVisibilityClause({ laneIds, sideExpr: "a.role", laneIdExpr: AUDIO_LANE_SQL })
       const rows = await db.prepare(`SELECT u.ordinality, c.file_id AS "fileId", c.cell_id AS "cellId", f.name AS "fileName",
         c.canonical_ref AS label, c.value AS text, c.side, c.type,
         -- Importers record paragraph starts on the shared source row only.
@@ -166,8 +205,8 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
         FROM jsonb_array_elements(?::text::jsonb) WITH ORDINALITY AS u(unit, ordinality)
         JOIN cells c ON c.project_id = ? AND c.file_id = u.unit->>'fileId' AND c.cell_id = u.unit->>'cellId'
         JOIN files f ON f.project_id = c.project_id AND f.id = c.file_id AND f.deleted_at IS NULL
-        WHERE ${wireLegacyTagSql("c")} = '' AND c.tombstoned_at IS NULL ORDER BY u.ordinality, c.side DESC`)
-        .bind(JSON.stringify(units), link.project_id).all<{
+        WHERE ${wireLegacyTagSql("c")} = '' AND c.tombstoned_at IS NULL ${textWall?.sql ?? ""} ORDER BY u.ordinality, c.side DESC`)
+        .bind(JSON.stringify(units), link.project_id, ...(textWall?.binds ?? [])).all<{
           ordinality: number | string; fileId: string; cellId: string; fileName: string
           label: string | null; text: string; side: string; type: string | null; paragraphStart: boolean
         }>()
@@ -214,8 +253,8 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
         FROM cell_audio a JOIN jsonb_to_recordset(?::text::jsonb) AS u("fileId" text, "cellId" text)
           ON a.file_id = u."fileId" AND a.cell_id = u."cellId"
         JOIN files f ON f.id = a.file_id AND f.project_id = a.project_id AND f.deleted_at IS NULL
-        WHERE a.project_id = ? AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording'`)
-        .bind(JSON.stringify(units), link.project_id).all()
+        WHERE a.project_id = ? AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' ${audioWall?.sql ?? ""}`)
+        .bind(JSON.stringify(units), link.project_id, ...(audioWall?.binds ?? [])).all()
       return Response.json({ rows: outRows, audio: audio.results ?? [] })
     }
     if (route[2] === "audio" && request.method === "GET") {
@@ -223,10 +262,12 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       const cellId = url.searchParams.get("cellId") ?? ""
       const audioId = url.searchParams.get("audioId") ?? ""
       if (!inCheckingScope(units, fileId, cellId)) return dead()
+      const audioWall = targetVisibilityClause({
+        laneIds: await creatorLaneIds(env, db, link), sideExpr: "a.role", laneIdExpr: AUDIO_LANE_SQL })
       const row = await db.prepare(`SELECT a.url FROM cell_audio a JOIN files f ON f.id = a.file_id AND f.project_id = a.project_id
         WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
-          AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' AND f.deleted_at IS NULL`)
-        .bind(link.project_id, fileId, cellId, audioId).first<{ url: string }>()
+          AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' AND f.deleted_at IS NULL ${audioWall?.sql ?? ""}`)
+        .bind(link.project_id, fileId, cellId, audioId, ...(audioWall?.binds ?? [])).first<{ url: string }>()
       const objectId = row?.url.match(/^frontier-audio:\/\/([^/]+)$/)?.[1]
       if (!objectId) return jsonError("Recording unavailable.", 404)
       const headers = new Headers(request.headers)

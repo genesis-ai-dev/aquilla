@@ -227,17 +227,17 @@ CREATE TABLE group_project_grants (
     role_level INTEGER NOT NULL,
     granted_by BIGINT,
     granted_at TIMESTAMPTZ DEFAULT now(),
-    -- AQU-1813: false = this attachment still means every target lane, including
-    -- one created later (Codex attaches before the content sweep builds lanes).
-    -- true = group_project_lanes is the whole set, and a lane created later
-    -- stays off until someone edits the attachment.
-    lanes_explicit BOOLEAN NOT NULL DEFAULT false,
+    -- AQU-1813 / AQU-2355 (0214): always true. group_project_lanes is the
+    -- whole set of lanes the attachment covers, and a lane created later stays
+    -- off until someone adds it. (false meant "every lane, forever"; 0214
+    -- converted those rows to the lanes they covered.)
+    lanes_explicit BOOLEAN NOT NULL DEFAULT true,
     PRIMARY KEY (group_id, project_id)
 );
 
--- The lanes checked on an explicit team attachment (AQU-1813). Empty when
--- lanes_explicit is false. All checks the lanes that exist at that moment;
--- it does not keep watching for new ones.
+-- The lanes a team attachment covers (AQU-1813, AQU-2355). Attaching with
+-- "all" stores the lanes that exist at that moment; it does not keep watching
+-- for new ones.
 CREATE TABLE IF NOT EXISTS group_project_lanes (
     group_id   BIGINT NOT NULL,
     project_id TEXT NOT NULL,
@@ -822,7 +822,7 @@ CREATE TABLE files (
     -- AQU-2459: head of the file's revision chain (migration 0197). NULL =
     -- legacy materialized file; set once the revisions route adopts it.
     head_revision_n INTEGER,
-    -- AQU-2459 Phase B (migration 0214): TRUE when source cells live solely in
+    -- AQU-2459 Phase B (migration 0216): TRUE when source cells live solely in
     -- the head R2 revision manifest rather than as N rows in `cells`.
     source_virtual BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (id, project_id)
@@ -840,7 +840,7 @@ CREATE TABLE cells (
     anchor_cell_id    TEXT,
     event_id          TEXT NOT NULL,
     source_event_id   TEXT,
-    -- AQU-2459 Phase B (migration 0214): 122-bit content hash of the source
+    -- AQU-2459 Phase B (migration 0216): 122-bit content hash of the source
     -- unit this target cell was committed or repinned against.
     source_content_hash TEXT,
     last_editor       TEXT,
@@ -1077,6 +1077,12 @@ CREATE TABLE cell_audio_validators (
     -- every row that predates the backfill (AQU-1616); not part of the PK,
     -- because (take, person) is already unique without it.
     lane_id    TEXT,
+    -- AQU-2733 (migration 0214): the app cast this vote by itself for the
+    -- recorder of a fresh take; not a person's verdict on the words, so the
+    -- transcript check does not count it. A later vote replaces the row.
+    -- Votes cast before 0214 shipped are marked by the one-time data fix
+    -- db/postgres/rollout/aqu2733-validators-auto-backfill.sql.
+    auto       BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id, username)
 );
 
@@ -1112,6 +1118,12 @@ CREATE TABLE cell_audio (
     asr_text           TEXT,
     asr_model          TEXT,
     transcript_ai      TEXT,
+    -- AQU-2733 (migration 0214): whose words the transcript is. true: a
+    -- person saved them; false: a transcription or an AI cleanup wrote them;
+    -- NULL: written before 0214 (the app falls back to comparing with what
+    -- ASR heard). Every attach that writes words sets it; one without words
+    -- (a trim) leaves it.
+    transcript_by_person BOOLEAN,
     selected           INTEGER NOT NULL DEFAULT 0,
     deleted            INTEGER NOT NULL DEFAULT 0,
     event_id           TEXT NOT NULL,
@@ -1770,6 +1782,11 @@ CREATE TABLE IF NOT EXISTS project_member_lane_roles (
     role_level INTEGER NOT NULL,
     granted_by BIGINT,
     granted_at TIMESTAMPTZ DEFAULT now(),
+    -- 0215 (AQU-2355): the team this row exists because of. NULL = a direct
+    -- grant (and every row written before 0215). Removing someone from that
+    -- team, or unlinking the team from the lane, removes the row unless another
+    -- of their teams still covers the lane.
+    team_group_id BIGINT,
     PRIMARY KEY (project_id, user_id, lane)
 );
 CREATE INDEX IF NOT EXISTS idx_pmlr_project_user

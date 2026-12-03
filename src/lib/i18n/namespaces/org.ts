@@ -1328,7 +1328,6 @@ export const org = defineNamespace({
     "org.memberLaneScopeEditor.editScopesAriaLabel":
       "Edit {username}'s language lane scopes on this project",
     "org.memberLaneScopeEditor.scopesHeading": "{username}'s scopes",
-    "org.memberLaneScopeEditor.unscopedFullAccess": "Unscoped — full access",
     "org.memberLaneScopeEditor.languagesLegend": "Language lanes they can work in",
     "org.memberLaneScopeEditor.mainLanguageFallback": "Main language",
     "org.memberLaneScopeEditor.unknownLane": "{lane} (not a language lane in this project)",
@@ -1340,8 +1339,10 @@ export const org = defineNamespace({
     // so the inspector reports the grants rather than claiming "full access".
     "org.memberLaneScopeEditor.grantsLegend": "Language lanes they can read",
     "org.memberLaneScopeEditor.laneNoAccess": "no access",
-    "org.memberLaneScopeEditor.grantGapWarning":
-      "This member is unscoped, but doesn't have a grant for every language lane. The language lanes marked “no access” read as empty for them.",
+    // AQU-2355: "unscoped" described the retired "every lane, forever" meaning.
+    "org.memberLaneScopeEditor.laneGapWarning":
+      "This member has no grant on some language lanes. The language lanes marked " +
+      "“no access” read as empty for them.",
     "org.memberLaneScopeEditor.grantAllButton": "Grant all current language lanes",
     "org.memberLaneScopeEditor.grantAllHint": "Takes effect for them within 15 minutes, or on their next sign-in.",
     "org.memberLaneScopeEditor.visibleByRole":
@@ -1624,7 +1625,6 @@ export const org = defineNamespace({
     "org.orgProjectsDataTable.noSearchMatch": "No projects match your search.",
     // AQU-1097: the plan rollup. Never says "books" — a unit is a book, an
     // episode or a document depending on the project.
-    "org.orgProjectsDataTable.awaitingValidation": "Awaiting validation",
     "org.orgProjectsDataTable.unitsColumn": "Done",
     "org.orgProjectsDataTable.unitsDoneValue": "{done} of {total}",
     "org.orgProjectsDataTable.unitsDoneAria": "{done} of {total} units marked done",
@@ -3501,9 +3501,6 @@ export const org = defineNamespace({
           "on the project overview, marking that language lane as archived (retired). It " +
           "describes the lane, so where the word must agree with a noun it agrees with " +
           "the word used for a language lane.",
-      },
-      "org.orgProjectsDataTable.awaitingValidation": {
-        description: "Legend for translated text or recorded audio still awaiting validation.",
       },
       "org.orgProjectsDataTable.unitsColumn": {
         description:

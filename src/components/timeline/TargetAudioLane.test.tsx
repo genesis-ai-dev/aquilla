@@ -1263,6 +1263,19 @@ describe("TargetAudioLane — empty-slot record button (SUB-51)", () => {
     expect(screen.getByTestId("tl-target-empty-c9-record")).toBeInTheDocument()
   })
 
+  it("is left off for a role the take menu refuses Re-record (AQU-2585)", () => {
+    render(
+      <TargetAudioLane
+        {...base}
+        items={[]}
+        emptyCells={[emptyCell("c9")]}
+        onOpenRecording={vi.fn()}
+        takeMenu={{ refusals: { reRecord: "Viewers cannot perform this action — you need at least Contributor access." } }}
+      />,
+    )
+    expect(screen.queryByTestId("tl-target-empty-c9-record")).not.toBeInTheDocument()
+  })
+
   it("opens the recorder on that cell and selects it, without seeking", () => {
     const onOpenRecording = vi.fn()
     const onSelect = vi.fn()
@@ -1323,6 +1336,25 @@ describe("TargetAudioLane — empty-slot record button (SUB-51)", () => {
       expect(am["workspace.targetAudioLane.slotMenuRecord"]).toBe(verb)
       expect(am["workspace.targetAudioLane.slotMenu"]).toContain(verb)
       expect(am["workspace.targetAudioLane.slotMenuPicked"]).toContain(verb)
+    })
+
+    // AQU-2585, on this slot: a role the take menu refuses Re-record and
+    // Regenerate (both save a take) is offered neither the mic nor Make
+    // speech: a Commenter's every run would be refused.
+    describe("for a role that may not save a take (AQU-2585)", () => {
+      const NEED = "Commenters cannot perform this action — you need at least Contributor access."
+      const REFUSED = { refusals: { reRecord: NEED, regenerate: NEED } }
+      it("offers nothing: no mic, no Make speech, no menu", () => {
+        render(<TargetAudioLane {...wired({ takeMenu: REFUSED })} />)
+        expect(screen.queryByTestId("tl-target-empty-c9-record")).toBeNull()
+        expect(screen.queryByTestId("tl-target-empty-c9-menu")).toBeNull()
+        expect(screen.queryByTestId("tl-target-empty-c9")?.querySelectorAll("button") ?? []).toHaveLength(0)
+      })
+
+      it("offers nothing on a line with no words", () => {
+        render(<TargetAudioLane {...wired({ takeMenu: REFUSED, emptyCells: [emptyCell("c9", 30, 36)] })} />)
+        expect(screen.queryByTestId("tl-target-empty-c9")?.querySelectorAll("button") ?? []).toHaveLength(0)
+      })
     })
 
     it("draws no ghost clip", () => {

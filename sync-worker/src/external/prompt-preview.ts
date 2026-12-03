@@ -62,6 +62,7 @@ import { stripTrailingBareMarkers } from "../../../src/lib/completion/strip-trai
 import { targetLaneDualReadBinds, targetLaneDualReadSql } from "../events/lane-id-sql"
 import { branchingSearch } from "../lib/branching-search/algorithm"
 import { loadCorpus } from "../lib/branching-search/corpus"
+import { DEFAULT_EXAMPLE_VALIDATION, exampleValidationLevel } from "../../../db/shared/drafting-settings"
 import {
   applyBranchingSearchDefaults,
   loadBranchingSearchSettings,
@@ -560,7 +561,12 @@ export async function buildPromptPreview(
     })
     const corpus = await loadCorpus(
       { AQUILLA_PG: db, SNAPSHOTS: args.r2 },
-      { projectId, validatedOnly: true, excludeCellId: cellId, targetLang },
+      {
+        projectId,
+        validation: exampleValidationLevel(completion.exampleValidation) ?? DEFAULT_EXAMPLE_VALIDATION,
+        excludeCellId: cellId,
+        targetLang,
+      },
     )
     corpusSize = corpus.cells.length
     upstreamProjectId = corpus.upstreamProjectId

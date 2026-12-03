@@ -445,6 +445,8 @@ import { forbiddenBannerMessage, forbiddenReasonCopy } from "@/lib/sync/forbidde
 import { useForbiddenOutboxRecords } from "@/hooks/useForbiddenOutboxRecords"
 import { useRefusedFileEvents } from "@/hooks/useRefusedFileEvents"
 import { invalidateCellHistory } from "@/lib/sync/history-invalidation"
+import { useLocalFolderSync } from "@/lib/local-folder-sync/useLocalFolderSync"
+import type { SyncTargetLane } from "@/lib/local-folder-sync/engine"
 import { runDiarization, findFileClip, type DiarizationPhase } from "@/lib/diarization/run-diarization"
 import { assignedCastVoiceId, castNameOf, findVoice, getVoiceLibrary, newVoiceId, resolveCastVoice, VOICE_PALETTE } from "@/lib/audio/voices"
 import { lineTake, lineVoiceActionFor, lineVoicePending, type LineVoiceAction } from "@/lib/audio/line-voice"
@@ -2382,6 +2384,42 @@ export function ProjectWorkspace() {
   })
 
   const validationCount = project ? readValidationCount(project) : 1
+
+  // Live Local Folder Sync (Desktop Tauri watcher + Web File System Access API):
+  // watches any folder linked to this project for source changes -> virtual
+  // revisions and writes back translated exports on target commits/validations.
+  const localFolderTargetLanes = useMemo<SyncTargetLane[]>(() => {
+    if (laneRows.length > 0) {
+      return laneRows.map((row) => ({
+        lang: row.language || activeTargetLanguage || "target",
+        laneParam: row.legacyTag ?? "",
+      }))
+    }
+    return activeTargetLanguage ? [{ lang: activeTargetLanguage, laneParam: "" }] : []
+  }, [laneRows, activeTargetLanguage])
+
+  const localFolderExistingFiles = useMemo(
+    () => (project?.files ?? []).map((f) => ({ id: f.id, name: f.name })),
+    [project?.files],
+  )
+
+  const localFolderSync = useLocalFolderSync({
+    projectId: project?.id ?? null,
+    projectName: project?.name,
+    username: currentUsername,
+    sourceLanguage: project?.sourceLanguage ?? "",
+    targetLanguage: activeTargetLanguage ?? "",
+    targetLanes: localFolderTargetLanes,
+    existingFiles: localFolderExistingFiles,
+    requiredValidations: validationCount,
+    getToken: getTokenForFile,
+    onSourcesSynced: () => {
+      refresh()
+    },
+    runWatcher: true,
+  })
+  const localFolderNotifyTargetRef = useRef(localFolderSync.notifyTargetActivity)
+  localFolderNotifyTargetRef.current = localFolderSync.notifyTargetActivity
   /**
    * AQU-1422: may this person park cells in this project at all, and have they
    * asked to see the parked ones?
@@ -10393,6 +10431,13 @@ export function ProjectWorkspace() {
                 // only race them to the same answer.
                 if (!msg.progressPushed) invalidateFileProgress(pid, msg.file, activeLaneRef.current)
                 else if (isOwnWriteEcho(msg, currentUsername)) expectPushedFileProgress(pid, msg.file)
+                if (
+                  msg.kind?.startsWith("target.cell.") ||
+                  msg.kind === "cell.validate" ||
+                  msg.kind === "cell.unvalidate"
+                ) {
+                  localFolderNotifyTargetRef.current(msg.file)
+                }
               }
               // target.cell.commit is also Autopilot's durable review
               // boundary. Reconcile proposals for the exact mounted scope

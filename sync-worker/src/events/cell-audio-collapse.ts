@@ -62,7 +62,7 @@ interface AudioRowRaw {
   asr_text?: string | null
   asr_model?: string | null
   transcript_ai?: string | null
-  /** AQU-2733: whose words the transcript is; NULL before 0214. */
+  /** AQU-2733: whose words the transcript is; NULL before 0217. */
   transcript_by_person?: boolean | string | null
 }
 
@@ -161,7 +161,7 @@ export interface AttachmentOut {
   transcriptAi: { model: string; at: number; changes: number } | null
   /** AQU-2733: true when a person saved the transcript's words, false when a
    *  transcription or an AI cleanup wrote them. Absent when unknown (written
-   *  before 0214). */
+   *  before 0217). */
   transcriptByPerson?: boolean
 }
 

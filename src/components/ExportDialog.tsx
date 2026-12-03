@@ -24,7 +24,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 import { ExtensionExports } from "@/components/tools/ExtensionExports"
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ComponentType } from "react"
 import { flushSync } from "react-dom"
-import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
+import { Download, AlertTriangle, CheckCircle2, ChevronRight, Headphones } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatNumber } from "@/lib/i18n/format"
 import {
@@ -827,6 +827,7 @@ export function ExportDialog({
       setLineAudioFormat(remembered.lineAudioFormat)
       setMonoLoudness(remembered.monoLoudness)
       setEpisodeNoOverlap(remembered.episodeNoOverlap)
+      setEpisodePreview(null)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
@@ -866,8 +867,28 @@ export function ExportDialog({
   const exportToastRef = useRef<string | null>(null)
   // The full-episode export is the one that writes hundreds of megabytes over
   // several minutes, so it asks first, and can be stopped once it is running.
-  const [episodeConfirmOpen, setEpisodeConfirmOpen] = useState(false)
+  // What the confirm step is about to start. The build costs the same either
+  // way, so a preview is confirmed exactly as a download is (AQU-2811).
+  const [episodeConfirm, setEpisodeConfirm] = useState<{ preview: boolean } | null>(null)
+  /**
+   * AQU-2811: the stitched episode, built and held so it can be PLAYED before
+   * anyone commits to a 300 MB download (Living on the Edge, 2026-12-01 —
+   * their first clue that the mix had overlapping speech was opening the
+   * downloaded file). Downloading from the player costs nothing more: it is
+   * this same blob, not another build.
+   */
+  const [episodePreview, setEpisodePreview] = useState<{ url: string; blob: Blob; name: string } | null>(null)
   const [episodeRunning, setEpisodeRunning] = useState(false)
+  /** Hand the object URL back when it is replaced or the dialog goes away;
+   *  an un-revoked URL over a 300 MB blob holds the whole thing in memory. */
+  useEffect(() => () => { if (episodePreview) URL.revokeObjectURL(episodePreview.url) }, [episodePreview])
+  /**
+   * A built episode describes the layout it was built with, so changing the
+   * layout throws it away rather than leaving someone listening to the synced
+   * mix while the box now says not to overlap. The same for a fresh opening:
+   * the file's takes may have moved on since.
+   */
+  useEffect(() => { setEpisodePreview(null) }, [episodeNoOverlap, activeFileId])
   const exportAbortRef = useRef<AbortController | null>(null)
 
   // Keep the base name in sync when the active file changes (e.g. dialog reopened on a new file).
@@ -1624,11 +1645,17 @@ export function ExportDialog({
        audioCues?: boolean
       /** The person has said yes to the full-episode export's confirm step. */
       confirmed?: boolean
+      /**
+       * AQU-2811: build the full episode and hold it to be played here rather
+       * than downloading it. Same build, same confirm step — only the last
+       * step differs.
+       */
+      preview?: boolean
     },
   ) {
     if (!activeFileId) return
     if ((overrideFormat ?? format) === "audio-episode" && !opts?.confirmed && episodeEstimate.clips > 0) {
-      setEpisodeConfirmOpen(true)
+      setEpisodeConfirm({ preview: opts?.preview === true })
       return
     }
     // The primary "Download <file>" button passes the native format explicitly
@@ -1955,7 +1982,14 @@ export function ExportDialog({
           return
         }
         const safe = buildExportStem(false) // AQU-437: user-chosen stem
-        downloadBlob(result.blob, episode ? `${safe}_full-episode.wav` : `${safe}_audio-by-character.zip`)
+        const builtName = episode ? `${safe}_full-episode.wav` : `${safe}_audio-by-character.zip`
+        const previewing = episode && opts?.preview === true
+        if (previewing) {
+          // Replaces any earlier preview; the effect above revokes that one's URL.
+          setEpisodePreview({ url: URL.createObjectURL(result.blob), blob: result.blob, name: builtName })
+        } else {
+          downloadBlob(result.blob, builtName)
+        }
         // Say what did NOT make it, in words. An unplaceable take is not a
         // failure to read the audio — it is a line with no time on it, and the
         // fix is in the file rather than in the export.
@@ -1968,10 +2002,13 @@ export function ExportDialog({
             `${result.untimed} recording${result.untimed === 1 ? " has" : "s have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
           )
         }
+        const episodeDone = previewing
+          ? t("importExport.status.previewedEpisodeAudio")
+          : t("importExport.status.exportedEpisodeAudio")
         const doneMsg = episode
           ? notes.length
-            ? `${t("importExport.status.exportedEpisodeAudio")} — ${notes.join("; ")}.`
-            : t("importExport.status.exportedEpisodeAudio")
+            ? `${episodeDone} — ${notes.join("; ")}.`
+            : episodeDone
           : notes.length
             ? `Exported audio by character — ${notes.join("; ")}.`
             : `Exported ${result.characters} character track${result.characters === 1 ? "" : "s"}.`
@@ -2663,6 +2700,48 @@ export function ExportDialog({
     </label>
   )
 
+  /**
+   * AQU-2811: the built episode, to hear before committing to the download.
+   *
+   * A plain `<audio controls>` over the blob. Not the app's own player: this
+   * is the EXPORTED FILE, and the point is to hear what the production house
+   * will hear rather than what the timeline plays — a preview assembled any
+   * other way could sound right while the WAV does not.
+   *
+   * Downloading from here is the same blob, so a file that sounds right is
+   * saved without being built a second time.
+   */
+  const renderEpisodePreview = () =>
+    episodePreview && (
+      <div className="flex flex-col gap-1.5 rounded-lg border bg-background/70 p-2" data-testid="export-episode-preview">
+        <p className="text-xs font-medium">{t("importExport.dialog.episodePreviewTitle")}</p>
+        {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+        <audio
+          controls
+          preload="metadata"
+          src={episodePreview.url}
+          className="w-full"
+          data-testid="export-episode-preview-audio"
+        />
+        <p className="truncate font-mono text-[11px] text-muted-foreground" title={episodePreview.name}>
+          {episodePreview.name}
+        </p>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            className="flex-1 justify-center"
+            onClick={() => downloadBlob(episodePreview.blob, episodePreview.name)}
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {t("importExport.dialog.episodePreviewDownload")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setEpisodePreview(null)}>
+            {t("importExport.dialog.episodePreviewDiscard")}
+          </Button>
+        </div>
+      </div>
+    )
+
   /** What the full-episode export will hand over, said before it is asked for. */
   const renderEpisodeEstimate = () =>
     episodeEstimateText && (
@@ -2983,6 +3062,7 @@ export function ExportDialog({
               <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />
               {audioMode === "audio-episode" && renderEpisodeNoOverlapOption()}
               {audioMode === "audio-episode" && renderEpisodeEstimate()}
+              {audioMode === "audio-episode" && renderEpisodePreview()}
               {/* The preview belongs WITH the button that acts on it. */}
               {audioMode === "audio-chapter" ? renderChapterPreview() : renderCharacterPreview()}
               {renderUnvalidatedAudioNote()}
@@ -3000,6 +3080,23 @@ export function ExportDialog({
                 {isBusy ? <Spinner aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
                 {t("importExport.dialog.exportAudio")}
               </Button>
+              {/* AQU-2811: the same build, played here instead of saved. Under
+                  the export button rather than beside it — downloading is
+                  still what most people came for, and this is the second
+                  thought ("let me hear it first"), not a competing one. */}
+              {audioMode === "audio-episode" && (
+                <Button
+                  variant="outline"
+                  className="w-full justify-center"
+                  data-testid="export-episode-listen"
+                  onClick={() => handleExport("audio-episode", { preview: true })}
+                  disabled={!activeFileId || isBusy || recordedTakes === 0}
+                  aria-busy={isBusy}
+                >
+                  <Headphones className="h-4 w-4" aria-hidden="true" />
+                  {t("importExport.dialog.episodeListenButton")}
+                </Button>
+              )}
               </div>
             </details>
 
@@ -3750,7 +3847,7 @@ export function ExportDialog({
           )}
         </DialogFooter>
       </DialogContent>
-      <AlertDialog open={episodeConfirmOpen} onOpenChange={setEpisodeConfirmOpen}>
+      <AlertDialog open={episodeConfirm != null} onOpenChange={(next) => { if (!next) setEpisodeConfirm(null) }}>
         <AlertDialogContent data-testid="export-episode-confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("importExport.dialog.episodeConfirmTitle")}</AlertDialogTitle>
@@ -3762,8 +3859,9 @@ export function ExportDialog({
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                setEpisodeConfirmOpen(false)
-                void handleExport("audio-episode", { confirmed: true })
+                const preview = episodeConfirm?.preview === true
+                setEpisodeConfirm(null)
+                void handleExport("audio-episode", { confirmed: true, preview })
               }}
             >
               {t("importExport.dialog.episodeConfirmStart")}

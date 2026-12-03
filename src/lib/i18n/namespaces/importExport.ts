@@ -742,6 +742,13 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioEpisodeModeHint":
       "One mono file, as long as the episode, with every character's lines at their own place on " +
       "the timeline and silence in between. Starts at 0:00, so it lines up with the film.",
+    "importExport.dialog.episodeListenButton": "Listen first",
+    "importExport.dialog.episodePreviewTitle": "The full episode, as it will be exported",
+    "importExport.dialog.episodePreviewDownload": "Download this file",
+    "importExport.dialog.episodePreviewDiscard": "Discard",
+    "importExport.status.previewedEpisodeAudio":
+      "The full episode is ready to play. Download it from here when it sounds right — it will " +
+      "not have to be built again.",
     "importExport.dialog.episodeNoOverlapLabel": "Never let two lines speak at once",
     "importExport.dialog.episodeNoOverlapHint":
       "A translated line often runs longer than the line it replaces, so it can play over the " +
@@ -2970,6 +2977,30 @@ export const importExport = defineNamespace({
           clips: "Number of verse recordings that will be included.",
           chapters: "Number of chapter files the export will produce.",
         },
+      },
+      "importExport.dialog.episodeListenButton": {
+        description:
+          "Button beside the full-episode audio export: build the stitched file and play it here " +
+          "instead of downloading it, so the person can hear the whole episode before saving it.",
+        maxLength: 24,
+      },
+      "importExport.dialog.episodePreviewTitle": {
+        description: "Heading over the player that appears once a full-episode preview has been built.",
+      },
+      "importExport.dialog.episodePreviewDownload": {
+        description:
+          "Button on the full-episode preview player: save the file that was just built, without " +
+          "building it a second time.",
+        maxLength: 28,
+      },
+      "importExport.dialog.episodePreviewDiscard": {
+        description: "Button on the full-episode preview player: throw the built file away without saving it.",
+        maxLength: 16,
+      },
+      "importExport.status.previewedEpisodeAudio": {
+        description:
+          "Status message after a full-episode preview finishes building: it can be played here, " +
+          "and downloading it from the player costs nothing more.",
       },
       "importExport.dialog.episodeNoOverlapLabel": {
         description:

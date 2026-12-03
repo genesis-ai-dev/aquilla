@@ -360,6 +360,96 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     })
   })
 
+  // AQU-2811 item 2: the client's first clue that the mix had overlapping
+  // speech was opening the downloaded file. Hearing the stitched episode
+  // before committing to a 300 MB download is the cheapest version of that
+  // check, and downloading what you just heard must not rebuild it.
+  describe("hearing the full episode before downloading it", () => {
+    const built = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" })
+
+    const openEpisode = () => {
+      render(<ExportDialog {...dubbing} />)
+      const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
+      if (!card.open) fireEvent.click(card.querySelector("summary")!)
+      fireEvent.click(screen.getByRole("radio", { name: /^Full episode/ }))
+    }
+
+    const listen = async () => {
+      fireEvent.click(screen.getByTestId("export-episode-listen"))
+      // Same build cost as the download, so the same confirm step.
+      fireEvent.click(await screen.findByRole("button", { name: "Start export" }))
+      await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(1))
+      return screen.findByTestId("export-episode-preview")
+    }
+
+    beforeEach(() => {
+      mockByCharacter.mockResolvedValue({ blob: built, skipped: 0, clips: 2, characters: 1, untimed: 0 })
+    })
+
+    it("offers Listen first only on Full episode", () => {
+      openEpisode()
+      expect(screen.getByTestId("export-episode-listen")).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("radio", { name: /^By character/ }))
+      expect(screen.queryByTestId("export-episode-listen")).not.toBeInTheDocument()
+    })
+
+    it("plays the built file instead of downloading it", async () => {
+      openEpisode()
+      const preview = await listen()
+      // The EXPORTED FILE is what plays — the point is to hear what the
+      // production house will hear, not what the timeline plays.
+      const player = within(preview).getByTestId("export-episode-preview-audio")
+      expect(player).toHaveAttribute("src", expect.stringContaining("blob:"))
+      // The name it will be saved under is on the player, so a download later
+      // in a folder of episodes is recognisable.
+      expect(within(preview).getByTitle(/_full-episode\.wav$/)).toBeInTheDocument()
+      // Nothing saved yet: that is the whole difference.
+      expect(mockDownload).not.toHaveBeenCalled()
+      expect(screen.getByText(/ready to play/i)).toBeInTheDocument()
+    })
+
+    it("downloads what was just heard without building it again", async () => {
+      openEpisode()
+      const preview = await listen()
+      fireEvent.click(within(preview).getByRole("button", { name: /Download this file/i }))
+      expect(mockDownload).toHaveBeenCalledWith(built, expect.stringMatching(/_full-episode\.wav$/), analytics)
+      // One build, one file.
+      expect(mockByCharacter).toHaveBeenCalledTimes(1)
+    })
+
+    it("builds the preview the same way the download would be built", async () => {
+      openEpisode()
+      await userEvent.click(screen.getByTestId("export-episode-no-overlap"))
+      await listen()
+      expect(mockByCharacter.mock.calls[0]![0]).toMatchObject({ singleTrack: true, noOverlap: true })
+    })
+
+    it("throws the preview away when the layout it was built with changes", async () => {
+      // Otherwise someone listens to the synced mix while the box in front of
+      // them says not to overlap.
+      openEpisode()
+      await listen()
+      await userEvent.click(screen.getByTestId("export-episode-no-overlap"))
+      await waitFor(() => expect(screen.queryByTestId("export-episode-preview")).not.toBeInTheDocument())
+    })
+
+    it("discards it on request", async () => {
+      openEpisode()
+      const preview = await listen()
+      fireEvent.click(within(preview).getByRole("button", { name: "Discard" }))
+      expect(screen.queryByTestId("export-episode-preview")).not.toBeInTheDocument()
+      expect(mockDownload).not.toHaveBeenCalled()
+    })
+
+    it("still downloads straight away when Export audio is the button pressed", async () => {
+      openEpisode()
+      fireEvent.click(screen.getByRole("button", { name: /Export audio/i }))
+      fireEvent.click(await screen.findByRole("button", { name: "Start export" }))
+      await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(1))
+      expect(screen.queryByTestId("export-episode-preview")).not.toBeInTheDocument()
+    })
+  })
+
   it("keeps By character a zip of separate tracks", async () => {
     render(<ExportDialog {...dubbing} />)
     const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement

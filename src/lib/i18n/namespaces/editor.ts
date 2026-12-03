@@ -1852,7 +1852,7 @@ export const editor = defineNamespace({
     "editor.dock.stateFull": "full screen",
     "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
-    "editor.dock.stillFolded": "Some still folded",
+    "editor.dock.stillFolded": "Some still hidden",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
@@ -4418,9 +4418,9 @@ export const editor = defineNamespace({
       "editor.dock.stillFolded": {
         description:
           "In place of editor.dock.fullOn, the same short line at the top of the Panels menu " +
-          "once full screen has ended but some of what it folded is still folded (one panel was " +
+          "once full screen has ended but some of what it hid is still hidden (one panel was " +
           "shown again by hand, or the page was reloaded). Beside the same Restore button; its (i) " +
-          "opens editor.dock.fullNote, which lists what is still folded.",
+          "opens editor.dock.fullNote, which lists what is still hidden.",
         maxLength: 24,
       },
       "editor.dock.restoreShort": {

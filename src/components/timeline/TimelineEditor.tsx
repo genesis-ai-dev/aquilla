@@ -373,7 +373,7 @@ export interface TimelineEditorProps {
   onEditInStation?(cellId: string, audioId: string): void
   /** AQU-2327: a plain click chose a take (the Station follows it while it shows). */
   onTakeChosen?(cellId: string, audioId: string): void
-  voteStateFor?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  voteStateFor?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean; refusal?: string }
   /** AQU-2585: why the take menu's Split here, Re-record, Rename, Delete take
    *  or approval cannot run for this person; each is greyed out with it.
    *  Absent: they all run. */

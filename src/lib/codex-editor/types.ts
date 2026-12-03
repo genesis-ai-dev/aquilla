@@ -156,6 +156,9 @@ export interface CodexCellAttachment {
    * same reason the two above are; absent draws the name with no date line.
    */
   validatorDecidedTs?: Record<string, number>;
+  /** AQU-2733: which of `validators` is the recorder's automatic vote from
+   *  when the take was made (see AudioAttachmentOut). */
+  autoValidators?: string[];
   role?: "dub" | "source";
   recordedBy?: string | null;
   /** AQU-1767: the take this one was cut from (its piece group's root). */
@@ -165,6 +168,10 @@ export interface CodexCellAttachment {
   asrModel?: string | null;
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null;
+  /** AQU-2733: whose words the transcript is: true when a person saved
+   *  them, false when a transcription or an AI cleanup wrote them, absent when
+   *  unknown (written before migration 0214). */
+  transcriptByPerson?: boolean;
   /** AQU-646 round 8: the take's permanent display name ("Take 3", or a
    *  rename). Carried so the Recording tab can head an added-track take with
    *  its own name rather than its track id. */

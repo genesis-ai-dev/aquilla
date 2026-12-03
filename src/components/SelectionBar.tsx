@@ -36,7 +36,8 @@ import { filmOverRun, type ProgrammeTrackOptions } from "@/lib/timeline/programm
 import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
-import { audioEntryFromCell, audioValidationTakes } from "@/lib/audio/audio-validation-permissions"
+import { audioEntryFromCell, audioValidationTakes, myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { audioVoteStepData } from "@/lib/history/audio-vote-step"
 import type { LinkedTake } from "@/lib/audio/linked-takes"
 import { canPerform } from "@/lib/sync/role-policy"
 import { isBulkValidationEligible } from "@/lib/review/review-eligibility"
@@ -548,8 +549,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
    * would eventually disagree about the same take.
    */
   const { audioTakeTargets, audioRemoveTargets, audioHasAnyTake } = useMemo(() => {
-    const give: Array<{ fileId: string; cellId: string; audioId: string }> = []
-    const back: Array<{ fileId: string; cellId: string; audioId: string }> = []
+    // `mine`: your vote as it stands — when it is the automatic one
+    // (AQU-2733), Undo puts that back as it was (audioVoteStepData).
+    const give: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
+    const back: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
     if (!audioByCellId && !linkedTakesByCell) return { audioTakeTargets: give, audioRemoveTargets: back, audioHasAnyTake: false }
     let anyTake = false
     // A heard line performing two selected lines is one take, voted once.
@@ -569,7 +572,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         if (seen.has(key)) continue
         seen.add(key)
         anyTake = true
-        const target = { fileId: owner.fileId, cellId: owner.id, audioId: take.audioId }
+        const target = { fileId: owner.fileId, cellId: owner.id, audioId: take.audioId, mine: myTakeVote(take, username) }
         if (isBulkAudioValidatableByMe(row, take, username, myScopes, activeLane)) give.push(target)
         if (isBulkAudioUnvalidatableByMe(row, take, username, myScopes, activeLane)) back.push(target)
       }
@@ -632,7 +635,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         { labelKey: "editor.history.stepValidateAudioMany", labelParams: { count: audioTakeTargets.length }, fileId: selectedCells[0]?.fileId ?? null },
         audioTakeTargets.map((target) => ({
           kind: "vote.audio",
-          data: { cellId: target.cellId, audioId: target.audioId, voted: true },
+          data: audioVoteStepData(target.cellId, target.audioId, true, target.mine),
           labelKey: "editor.history.stepValidateAudio",
           fileId: selectedCells[0]?.fileId ?? null,
         })),
@@ -676,7 +679,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         { labelKey: "editor.history.stepUnvalidateAudioMany", labelParams: { count: audioRemoveTargets.length }, fileId: selectedCells[0]?.fileId ?? null },
         audioRemoveTargets.map((target) => ({
           kind: "vote.audio",
-          data: { cellId: target.cellId, audioId: target.audioId, voted: false },
+          data: audioVoteStepData(target.cellId, target.audioId, false, target.mine),
           labelKey: "editor.history.stepUnvalidateAudio",
           fileId: selectedCells[0]?.fileId ?? null,
         })),

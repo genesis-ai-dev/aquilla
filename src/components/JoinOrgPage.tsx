@@ -9,6 +9,7 @@ import { CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { AuthPage, AuthPanel } from "@/components/auth/AuthPage"
 import {
   acceptOrgInvite,
+  orgInviteRefusalCode,
   previewOrgInvite,
   type OrgInvitePreview,
 } from "@/lib/frontier/orgs"
@@ -18,6 +19,7 @@ import { FrontierLoginForm } from "@/components/git-import/FrontierLoginForm"
 import { FrontierSignupForm } from "@/components/git-import/FrontierSignupForm"
 import { FrontierForgotPasswordForm } from "@/components/git-import/FrontierForgotPasswordForm"
 import { UserError } from "@/lib/errors/user-error"
+import { EmailUnverifiedNotice } from "@/components/JoinPage"
 import { INVITE_REDEEMED } from "@/lib/event-names"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
@@ -72,6 +74,8 @@ function OrgInvitation({ token }: { token?: string }) {
   const { session, loading: sessionLoading } = useFrontierSession()
   const [phase, setPhase] = useState<Phase>("initial")
   const [error, setError] = useState<string | null>(null)
+  // The account is the invited one but has not confirmed its address (AQU-1579).
+  const [emailUnverified, setEmailUnverified] = useState(false)
   const [orgName, setOrgName] = useState<string | null>(null)
   const [authMode, setAuthMode] = useState<AuthMode>("login")
   // AQU-1345: the identifier sign-up refused, carried into the sign-in form.
@@ -139,6 +143,7 @@ function OrgInvitation({ token }: { token?: string }) {
     if (!token) return
     setPhase("redeeming")
     setError(null)
+    setEmailUnverified(false)
     try {
       const result = await acceptOrgInvite(jwt, token)
       analytics.capture(INVITE_REDEEMED, { invite_kind: "org", org_id: result.orgId })
@@ -147,7 +152,12 @@ function OrgInvitation({ token }: { token?: string }) {
       setTimeout(() => navigate(orgHomePath(result.orgId)), 1200)
     } catch (err) {
       const status = err instanceof UserError ? err.status : undefined
-      if (status === 403) {
+      if (status === 403 && orgInviteRefusalCode(err) === "email_unverified") {
+        // Same status as a wrong-account refusal, opposite situation: this is
+        // the right account, so offer the verification link instead of telling
+        // the person to sign in as someone else.
+        setEmailUnverified(true)
+      } else if (status === 403) {
         setError("This invite was sent to a different email address. Log in with the invited account.")
       } else if (status === 410) {
         setError("This invite link has expired or was already used. Ask the org owner for a fresh one.")
@@ -188,7 +198,15 @@ function OrgInvitation({ token }: { token?: string }) {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">{error}</p>
+          {emailUnverified && session?.jwt ? (
+            <EmailUnverifiedNotice
+              jwt={session.jwt}
+              accountEmail={session.email ?? null}
+              onAccept={() => session.jwt && void accept(session.jwt)}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">{error}</p>
+          )}
           <Button variant="outline" onClick={() => navigate("/")}>{t("error.notFound.goHome")}</Button>
         </CardContent>
       </JoinOrgShell>

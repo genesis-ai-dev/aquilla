@@ -3,7 +3,8 @@
 //   GET /api/v1/projects/:projectId/branching-search
 //     ?q=<query text>
 //     [&topK=<n>]                — overrides project_settings.topK; capped at MAX_TOP_K
-//     [&validatedOnly=true]      — AI copilot filter: only return cells with a validated target
+//     [&validation=<level>]      — AI copilot filter: all | validated | fully-validated
+//                                  (corpus.ts; legacy `validatedOnly=true` = fully-validated)
 //     [&excludeCellId=<uuid>]    — don't return this cell (the one the copilot is completing)
 //     [&targetLang=<lane>]       — AQU-1025: scope the target JOIN to this lane
 //                                  tag (`""` / omitted = default lane)
@@ -32,7 +33,7 @@
 import { verifyTokenForProject } from "../auth"
 import { canReadRequestedLane, visibleLanesForRead } from "./lane-read-wall"
 import { branchingSearch } from "../lib/branching-search/algorithm"
-import { loadCorpus, resolveUpstreamProjectId } from "../lib/branching-search/corpus"
+import { corpusValidationFromQuery, loadCorpus, resolveUpstreamProjectId } from "../lib/branching-search/corpus"
 import {
   applyBranchingSearchDefaults,
   loadBranchingSearchSettings,
@@ -131,7 +132,7 @@ export async function handleBranchingSearchRequest(
     }
   }
 
-  const validatedOnly = url.searchParams.get("validatedOnly") === "true"
+  const validation = corpusValidationFromQuery(url.searchParams)
   const excludeCellId = url.searchParams.get("excludeCellId") ?? undefined
   // AQU-1025: lane tag, not the Settings display name. Missing param → ""
   // so pre-lanes clients keep the default-lane corpus.
@@ -168,7 +169,7 @@ export async function handleBranchingSearchRequest(
         const queryHash = await hashQueryParams({
           q,
           topK: settings.topK,
-          validatedOnly,
+          validation,
           excludeCellId: excludeCellId ?? null,
           targetLang,
         })
@@ -188,7 +189,7 @@ export async function handleBranchingSearchRequest(
   try {
     corpus = await loadCorpus(env, {
       projectId,
-      validatedOnly,
+      validation,
       excludeCellId,
       targetLang,
     })

@@ -5722,8 +5722,6 @@ export const ur: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "معاون کی زبان",
   "projectSettings.ai.assistantLanguagePlaceholder": "مثلاً English، Français، Español…",
   "projectSettings.ai.assistantLanguageDescription": "زبان جو اے آئی معاون گفتگو کے جوابوں میں استعمال کرتا ہے۔ UI زبان سے الگ۔",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "صرف منظور مثالیں",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "مسودہ ہمیشہ انسانی تصدیق شدہ منصوبہ ترجمے لاتا ہے۔ خام مشینی مسودے بھروسہ مثال پول میں نہیں آتے۔",
   "projectSettings.ai.referenceExampleFormatLabel": "حوالہ مثال فارمیٹ",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "ماخذ + ہدف (طے شدہ)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "صرف ہدف",

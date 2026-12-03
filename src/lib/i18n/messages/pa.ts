@@ -5726,8 +5726,6 @@ export const pa: Catalog = {
   "projectSettings.ai.assistantLanguageLabel": "ਸਹਾਇਕ ਭਾਸ਼ਾ",
   "projectSettings.ai.assistantLanguagePlaceholder": "ਜਿਵੇਂ ਅੰਗਰੇਜ਼ੀ, Français, Español…",
   "projectSettings.ai.assistantLanguageDescription": "ਉਹ ਭਾਸ਼ਾ ਜੋ AI ਸਹਾਇਕ ਗੱਲਬਾਤ ਜਵਾਬਾਂ ਵਿੱਚ ਵਰਤਦਾ ਹੈ. ਇੰਟਰਫੇਸ ਲੋਕੇਲ ਤੋਂ ਸੁਤੰਤਰ.",
-  "projectSettings.ai.approvedExamplesOnlyLabel": "ਸਿਰਫ਼ ਮਨਜ਼ੂਰ ਉਦਾਹਰਨ",
-  "projectSettings.ai.approvedExamplesOnlyDescription": "ਖਰੜਾ ਹਮੇਸ਼ਾ ਮਨੁੱਖ-ਤਸਦੀਕ ਪ੍ਰੋਜੈਕਟ ਅਨੁਵਾਦ ਲੈਂਦਾ ਹੈ. ਕੱਚੇ ਮਸ਼ੀਨ ਖਰੜੇ ਭਰੋਸੇਯੋਗ ਉਦਾਹਰਨ ਭੰਡਾਰ ਵਿੱਚ ਕਦੇ ਨਹੀਂ ਆਉਂਦੇ.",
   "projectSettings.ai.referenceExampleFormatLabel": "ਹਵਾਲਾ ਉਦਾਹਰਨ ਫਾਰਮੈਟ",
   "projectSettings.ai.referenceExampleFormatSourceAndTarget": "ਸਰੋਤ + ਟੀਚਾ (ਮੂਲ)",
   "projectSettings.ai.referenceExampleFormatTargetOnly": "ਸਿਰਫ਼ ਟੀਚਾ",

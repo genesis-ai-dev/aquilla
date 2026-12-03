@@ -21,6 +21,7 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
+import { DEFAULT_EXAMPLE_VALIDATION, type DraftingExampleValidation } from "../../db/shared/drafting-settings"
 import { OptionalMark } from "@/components/ui/field"
 import { Slider } from "@/components/ui/slider"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -249,7 +250,7 @@ interface SavedSettings {
   temperature: number
   top_k: number
   contextSize: ContextSize
-  useOnlyValidatedExamples: boolean
+  exampleValidation: DraftingExampleValidation
   main_chat_language: string
   fewShotExampleFormat: "source-and-target" | "target-only"
   completionBatchSize: number
@@ -318,7 +319,7 @@ function readSavedSettings(project: ProjectRecord): SavedSettings {
     temperature: project.completionSettings?.temperature ?? 0.3,
     top_k: project.completionSettings?.top_k ?? DEFAULT_APPROVED_EXAMPLE_COUNT,
     contextSize: project.completionSettings?.contextSize ?? "medium",
-    useOnlyValidatedExamples: true,
+    exampleValidation: project.completionSettings?.exampleValidation ?? DEFAULT_EXAMPLE_VALIDATION,
     main_chat_language: project.completionSettings?.main_chat_language ?? "",
     fewShotExampleFormat: project.completionSettings?.fewShotExampleFormat ?? "source-and-target",
     completionBatchSize: project.completionSettings?.completionBatchSize ?? MAX_BATCH_COMPLETIONS,
@@ -772,7 +773,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const canChangeShared = canEditShared && showsShared
   const {
     name, provider, endpoint, apiKey, model, maxTokens, temperature,
-    top_k: topK, contextSize, fewShotExampleFormat,
+    top_k: topK, contextSize, exampleValidation, fewShotExampleFormat,
     main_chat_language: mainChatLanguage, completionBatchSize, validationBatchSize,
     liveBacktranslation, backtranslationModel,
     autoSyncEnabled, autoSyncInterval, validationCount, validationCountAudio,
@@ -2122,15 +2123,38 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                 }
               />
               <SettingsRow
-                label={<label htmlFor="validated-only">{t("projectSettings.ai.approvedExamplesOnlyLabel")}</label>}
-                description={t("projectSettings.ai.approvedExamplesOnlyDescription")}
+                saveId="draftingSettings.exampleValidation"
+                label={<label htmlFor="example-validation">{t("projectSettings.ai.exampleValidationLabel")}</label>}
+                description={t("projectSettings.ai.exampleValidationDescription")}
+                info={{
+                  label: t("projectSettings.ai.exampleValidationInfoAria"),
+                  content: t("projectSettings.ai.exampleValidationInfo"),
+                  testId: "settings-example-validation-info",
+                }}
                 control={
-                  <Switch
-                    id="validated-only"
-                    checked
-                    disabled
-                    aria-label={t("projectSettings.ai.approvedExamplesOnlyLabel")}
-                  />
+                  <Select
+                    items={{
+                      all: t("projectSettings.ai.exampleValidationAll"),
+                      validated: t("projectSettings.ai.exampleValidationValidated"),
+                      "fully-validated": t("projectSettings.ai.exampleValidationFullyValidated"),
+                    }}
+                    value={exampleValidation}
+                    onValueChange={(value) => {
+                      if (value && value !== exampleValidation) setDrafting("exampleValidation", value)
+                    }}
+                    disabled={!canChangeShared}
+                  >
+                    <SelectTrigger id="example-validation" aria-label={t("projectSettings.ai.exampleValidationLabel")} className="w-56 bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="all">{t("projectSettings.ai.exampleValidationAll")}</SelectItem>
+                        <SelectItem value="validated">{t("projectSettings.ai.exampleValidationValidated")}</SelectItem>
+                        <SelectItem value="fully-validated">{t("projectSettings.ai.exampleValidationFullyValidated")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 }
               />
               <SettingsRow

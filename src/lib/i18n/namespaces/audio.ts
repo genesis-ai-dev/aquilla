@@ -697,6 +697,15 @@ export const audio = defineNamespace({
     "audio.elevenLabs.connectButton": "Connect",
     "audio.elevenLabs.keyStaysOnDevice": "Stays on this device",
     "audio.elevenLabs.getKey": "Get a key",
+    "audio.elevenLabs.permissionsSummary": "Which permissions the key needs",
+    "audio.elevenLabs.permissionsIntro":
+      "When you create the key, ElevenLabs asks which permissions to give it. These are the ones " +
+      "this app uses — a key without one simply can't do that part.",
+    "audio.elevenLabs.permissionTts": "to speak a line",
+    "audio.elevenLabs.permissionSts": "to change a take into a character's voice",
+    "audio.elevenLabs.permissionVoices": "to list your voices, and to add one from the library or clone one",
+    "audio.elevenLabs.permissionModels": "to offer the models your account can use",
+    "audio.elevenLabs.permissionUser": "to show how many characters you have left (optional)",
     "audio.elevenLabs.disconnect": "Disconnect",
     "audio.elevenLabs.accountUnavailable": "Couldn't check your ElevenLabs account.",
     "audio.elevenLabs.checkingAccount": "Checking your account\u2026",

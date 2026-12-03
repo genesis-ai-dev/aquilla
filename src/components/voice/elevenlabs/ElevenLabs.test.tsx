@@ -102,6 +102,36 @@ describe("ElevenLabsConnectCard", () => {
     expect(screen.getByLabelText("ElevenLabs API key")).toBeInTheDocument()
   })
 
+  // AQU-2811 (Living on the Edge, 2026-12-01): ElevenLabs keys are scoped, and
+  // a key missing a permission fails only the call that needs it — at the
+  // moment someone presses Make speech, with a vendor 401 for an explanation.
+  // So what to tick sits beside the field they paste into.
+  it("lists the permissions the key needs, beside the field, and only before connecting", async () => {
+    const { ELEVENLABS_KEY_PERMISSIONS } = await import("./ElevenLabsConnectCard")
+    render(<ElevenLabsConnectCard projectId="p1" session={session} />)
+    const permissions = screen.getByTestId("elevenlabs-key-permissions")
+    // Folded shut: a working key never needs it, and open it would be the
+    // tallest thing in a rail panel.
+    expect(permissions).not.toHaveAttribute("open")
+    expect(within(permissions).getByText("Which permissions the key needs")).toBeInTheDocument()
+    // Every upstream the worker calls is accounted for, under ElevenLabs' own
+    // labels — they have to be matched against what is on their screen.
+    for (const perm of ELEVENLABS_KEY_PERMISSIONS) {
+      expect(within(permissions).getByText(perm.name)).toBeInTheDocument()
+    }
+    expect(ELEVENLABS_KEY_PERMISSIONS.map((p) => p.name)).toEqual([
+      "Text to Speech", "Speech to Speech", "Voices", "Models", "User",
+    ])
+    // A key that cannot read the account still connects, so that one says so
+    // rather than reading as a requirement.
+    expect(within(permissions).getByText(/characters you have left \(optional\)/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText("ElevenLabs API key"), { target: { value: "sk_good" } })
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }))
+    await screen.findByTestId("elevenlabs-connected")
+    expect(screen.queryByTestId("elevenlabs-key-permissions")).toBeNull()
+  })
+
   it("keeps a rejected key off the device and says why under the input", async () => {
     const { ElevenLabsError } = await import("@/lib/audio/elevenlabs/errors")
     fetchElevenLabsAccount.mockRejectedValue(new ElevenLabsError("invalid key", "rejected"))

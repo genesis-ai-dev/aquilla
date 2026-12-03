@@ -16,6 +16,7 @@ import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import { cn } from "@/lib/utils"
 import { categorizeAiError } from "@/lib/audio/ai-error"
 import { setElevenLabsKey } from "@/lib/audio/elevenlabs/key"
@@ -28,6 +29,32 @@ import {
 } from "./useElevenLabsAccount"
 
 export const ELEVENLABS_KEYS_URL = "https://elevenlabs.io/app/settings/api-keys"
+
+/**
+ * WHAT TO TICK WHEN THE KEY IS CREATED. (AQU-2811)
+ *
+ * ElevenLabs keys are scoped: the create dialog asks which permissions to
+ * grant, and a key missing one fails only the call that needs it — at the
+ * moment someone presses Make speech, with a vendor 401 for an explanation.
+ * Living on the Edge needed help getting past exactly this (2026-12-01), so
+ * the list is beside the field they paste into rather than in a doc.
+ *
+ * One entry per upstream the worker actually calls
+ * (`sync-worker/src/elevenlabs-api.ts`, whose header lists the routes).
+ * `name` is ElevenLabs' own label in their dialog and is deliberately NOT
+ * translated — it has to be matched against what is on their screen.
+ */
+export const ELEVENLABS_KEY_PERMISSIONS: readonly { name: string; reasonKey: MessageKey }[] = [
+  // i18n-exempt: these are ElevenLabs' own permission labels, matched on screen
+  { name: "Text to Speech", reasonKey: "audio.elevenLabs.permissionTts" },
+  { name: "Speech to Speech", reasonKey: "audio.elevenLabs.permissionSts" },
+  { name: "Voices", reasonKey: "audio.elevenLabs.permissionVoices" },
+  { name: "Models", reasonKey: "audio.elevenLabs.permissionModels" },
+  // Last, and marked optional in its own line: a key that cannot read the
+  // account still connects — `ConnectedLine` then says "Connected" in place of
+  // a quota — so listing it as a requirement would be wrong.
+  { name: "User", reasonKey: "audio.elevenLabs.permissionUser" },
+]
 
 /** Reads the account itself. For surfaces that need nothing else (Project settings). */
 export function ElevenLabsConnectCard(props: ElevenLabsAccountScope & { className?: string }) {
@@ -96,6 +123,23 @@ function ConnectRow({ projectId, fileId, session, className }: ElevenLabsAccount
         </Button>
       </div>
       {error && <p className="select-text break-words text-xs text-destructive" role="alert">{error}</p>}
+      {/* Folded shut: someone who already has a working key never needs it,
+          and it would otherwise be the tallest thing in a rail panel. */}
+      <details className="text-[11px] text-muted-foreground" data-testid="elevenlabs-key-permissions">
+        <summary className="cursor-pointer select-none underline-offset-2 hover:text-foreground hover:underline">
+          {t("audio.elevenLabs.permissionsSummary")}
+        </summary>
+        <p className="mt-1 leading-relaxed">{t("audio.elevenLabs.permissionsIntro")}</p>
+        <ul className="mt-1 space-y-0.5">
+          {ELEVENLABS_KEY_PERMISSIONS.map((perm) => (
+            <li key={perm.name}>
+              <span className="font-medium text-foreground">{perm.name}</span>
+              {" — "}
+              {t(perm.reasonKey)}
+            </li>
+          ))}
+        </ul>
+      </details>
       <p className="text-[11px] text-muted-foreground">
         {t("audio.elevenLabs.keyStaysOnDevice")}
         {" · "}

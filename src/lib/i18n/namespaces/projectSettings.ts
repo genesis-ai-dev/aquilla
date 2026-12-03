@@ -653,6 +653,11 @@ export const projectSettings = defineNamespace({
       "Sent directly to Google; never uploaded to Aquilla.",
     "projectSettings.voice.elevenLabsHelp":
       "Your own ElevenLabs key, for ElevenLabs voices. It stays on this device for you only and is never shared with the project.",
+    // AQU-2811: ElevenLabs is an integration, and lives with the others now.
+    "projectSettings.elevenLabs.sectionDescription":
+      "Speak lines with ElevenLabs voices, change a take into a character's voice, and clone a " +
+      "voice. Connect with your own key — it is yours, not the project's.",
+    "projectSettings.elevenLabs.connectionLabel": "Connection",
     // AQU-1758: the Voice Studio (the Audio view) is gone; the library and the
     // cast are in Media's Voices tab.
     "projectSettings.voice.voicesNote": "The voice library and cast assignments are in the Voices tab of the Media view.",

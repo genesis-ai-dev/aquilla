@@ -1057,7 +1057,10 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     { id: "section-draft-context", label: t("projectSettings.section.draftContext"), keywords: ["draft context", "preceding cells", "left context", "paragraph drafting", "context budget"] },
     { id: "section-advanced-llm", label: t("projectSettings.section.advancedLlm"), keywords: ["provider", "endpoint", "api key", "model", "ai model", "advanced", "llm", "temperature", "max tokens", "health penalty", "frontier", "openai", "custom", "back-translation model"] },
     // AQU-1758: the Voice Studio is the Voices tab now; its old name still finds it.
-    { id: "section-voice", label: t("projectSettings.section.voice"), keywords: ["tts", "voices", "cast", "voice studio", "audio", "gemini", "elevenlabs", "api key", "tts key"] },
+    // AQU-2811: "elevenlabs" is no longer one of this section's keywords — the
+    // connection moved to its own Integrations section, and leaving the word
+    // here would have sent a search for it to a card that no longer holds it.
+    { id: "section-voice", label: t("projectSettings.section.voice"), keywords: ["tts", "voices", "cast", "voice studio", "audio", "gemini", "api key", "tts key"] },
     { id: "section-local-models", label: t("projectSettings.section.localModels"), keywords: ["whisper", "mms", "transcription", "model", "download", "offline", "local ai", "local models", "on-device"] },
     { id: "section-validation", label: t("projectSettings.section.validation"), keywords: ["validation count", "approvals", "audio validation"] },
     { id: "section-decay", label: t("projectSettings.decay.summary"), keywords: ["health", "decay", "decay threshold", "half life", "retrieval support", "max hops", "attention threshold"] },
@@ -1069,6 +1072,12 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     { id: "section-terminology", label: t("projectSettings.section.terminology"), keywords: ["terminology", "termbase", "glossary", "concepts", "matching", "prefix", "prefixes", "suffix", "suffixes", "affix", "affixes", "marks", "vowel points", "forms"] },
     { id: "section-termbase-sharing", label: t("projectSettings.section.termbaseSharing"), keywords: ["term base", "termbase", "publish", "subscribe", "org", "shared", "glossary"], visible: SHOW_TERMBASE_SHARING_IN_SETTINGS },
     { id: "section-ai-metrics", label: t("projectSettings.section.aiMetrics"), keywords: ["post-edit", "edit distance", "ai metrics", "magnitude", "levenshtein", "ned", "biblica"] },
+    // AQU-2811: the user's own ElevenLabs connection. An INTEGRATION, and
+    // filed as one — it used to be reachable only from the Voices rail's "Add
+    // a voice" panel and a row buried in the Voice section, and Living on the
+    // Edge needed help finding it (2026-12-01). Not cloud-only: the key is per
+    // user and device, and a local project speaks with it just the same.
+    { id: "section-elevenlabs", label: "ElevenLabs", keywords: ["elevenlabs", "eleven labs", "integration", "api key", "tts key", "voice key", "connect", "disconnect", "characters", "quota", "permissions"] },
     // Monday.com board sync — cloud (synced) projects only: the link lives on
     // the server against the project's org connection.
     { id: "section-monday", label: t("projectSettings.section.monday"), keywords: ["monday", "integration", "board", "push", "progress sync", "project management"], visible: isCloudProject },
@@ -1224,7 +1233,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.integrationsDescription"),
       icon: Plug,
       hub: "integrations",
-      sectionIds: ["section-monday", "section-airtable"],
+      sectionIds: ["section-elevenlabs", "section-monday", "section-airtable"],
     },
     {
       id: "experimental",
@@ -1337,6 +1346,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-git-sync",
       "section-terminology",
       "section-termbase-sharing",
+      "section-elevenlabs",
       "section-monday",
       "section-airtable",
       "section-ai-metrics",
@@ -2547,16 +2557,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                   help={t("projectSettings.voice.geminiKeyHelp")}
                 />
               </SettingsRow>
-              {/* AQU-2299: the user's own ElevenLabs key, per user + device
-                  (never project settings) — the same key row / connected line
-                  New voice shows. */}
-              <SettingsRow
-                label="ElevenLabs"
-                description={t("projectSettings.voice.elevenLabsHelp")}
-                block
-              >
-                <ElevenLabsConnectCard projectId={id} session={session} />
-              </SettingsRow>
               <SettingsRow
                 label={t("common.voices")}
                 description={t("projectSettings.voice.voicesNote")}
@@ -2910,6 +2910,26 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             orgId={org?.id ?? null}
             roleLevel={project?.syncRole?.level ?? null}
           />
+        )}
+
+        {/* AQU-2299: the user's own ElevenLabs key, per user + device (never
+            project settings) — the same key row / connected line the Voices
+            rail shows. AQU-2811 moved it here from the Voice section, where
+            it sat under two TTS keys that ARE project settings. */}
+        {searchGroupLabel("section-elevenlabs")}
+        {id && sectionsToRender.some((s) => s.id === "section-elevenlabs") && (
+          <div id="section-elevenlabs">
+            {/* i18n-exempt: brand name */}
+            <SettingsGroup label="ElevenLabs" description={t("projectSettings.elevenLabs.sectionDescription")}>
+              <SettingsRow
+                label={t("projectSettings.elevenLabs.connectionLabel")}
+                description={t("projectSettings.voice.elevenLabsHelp")}
+                block
+              >
+                <ElevenLabsConnectCard projectId={id} session={session} />
+              </SettingsRow>
+            </SettingsGroup>
+          </div>
         )}
 
         {searchGroupLabel("section-monday")}

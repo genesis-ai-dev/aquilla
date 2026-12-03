@@ -10,8 +10,16 @@
 // speech clip is selected on the timeline it shows the clip inspector in the
 // roster's place; "New voice" opens the Add a voice panel; and Make speech is
 // one button above the roster. Each has a back arrow to the roster.
+//
+// AQU-2811: WHERE THE RAIL GOES WHEN A CLIP STOPS BEING SELECTED. Pressing the
+// inspector's own back arrow is a deliberate move to the roster and still goes
+// there. Everything else — clicking off on the timeline, or the take being
+// removed from under the panel — lands on the Make speech overview where this
+// file has one, because that is the workflow the clip was opened out of
+// (Living on the Edge, 2026-12-01: deselecting left them on a panel saying the
+// clip was no longer on the line, with a back arrow as the only way out).
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { AudioLines } from "lucide-react"
 import { VoiceLibraryPanel } from "../VoiceLibraryPanel"
 import { Button } from "@/components/ui/button"
@@ -93,6 +101,33 @@ export function VoiceSidebar({
     }
   }, [targetLanguage, locale])
   const [view, setView] = useState<"cast" | "add" | "speech">("cast")
+  /**
+   * AQU-2811: a selection naming a take the line no longer has is not a clip.
+   *
+   * `clip` is held by the workspace as `{cellId, audioId}` and outlives the
+   * take it names, so a removed or re-selected take left the inspector
+   * rendering its own "this clip is no longer on the line" state — the stale
+   * panel. Treated as no clip at all, so the rail falls back the same way
+   * deselecting does. NOT while the line is busy: a regenerate follows the
+   * line to its new take, and closing the panel mid-flight would pull it out
+   * from under someone watching it.
+   */
+  const clipLive = clip != null && fileId != null && (clip.busy || clip.cell.attachments?.[clip.audioId] != null)
+  /** Set by the inspector's back arrow, so it alone still reaches the roster. */
+  const backFromClipRef = useRef(false)
+  const hadClipRef = useRef(false)
+  useEffect(() => {
+    if (hadClipRef.current && !clipLive) {
+      if (!backFromClipRef.current && makeSpeech) setView("speech")
+      backFromClipRef.current = false
+    }
+    hadClipRef.current = clipLive
+  }, [clipLive, makeSpeech])
+  // A stale selection is dropped at the source too, so the timeline stops
+  // drawing a clip as selected that the rail has already let go of.
+  useEffect(() => {
+    if (clip != null && fileId != null && !clipLive) clip.onClose()
+  }, [clip, fileId, clipLive])
   const [createRequest, setCreateRequest] = useState<{ mode: MakeVoiceMode; seq: number } | null>(null)
   const canEdit = canManageVoices(project.syncRole?.level ?? null, leadsManageVoices ?? project.projectLeadsManageVoices === true)
   const laneVoices = tts.voices
@@ -183,7 +218,7 @@ export function VoiceSidebar({
       />,
     )
   }
-  if (clip && fileId) {
+  if (clip && clipLive) {
     return frame(
       <ClipInspector
         key={`${clip.cell.id}:${clip.audioId}`}
@@ -198,7 +233,7 @@ export function VoiceSidebar({
         language={targetLanguage}
         canEdit={canEdit}
         busy={clip.busy}
-        onBack={clip.onClose}
+        onBack={() => { backFromClipRef.current = true; clip.onClose() }}
         onSaveSettings={tts.saveTts}
         loadTake={clip.loadTake}
         onRegenerate={clip.onRegenerate}

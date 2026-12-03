@@ -44,8 +44,7 @@
 import { verifyTokenForProject } from "../auth"
 import { isUndefinedColumn, laneRelevantHeadSeq } from "./link-sync"
 import { computeUpstreamStaleCellIds, resolveConsumedTargetLane } from "./inherited-staleness"
-import { contentHashOf } from "../../../db/shared/file-revision"
-import { loadVirtualSourceFile } from "../../../db/shared/virtual-source-store"
+import { loadVirtualSourceFile, virtualSourcePinHash } from "../../../db/shared/virtual-source-store"
 
 export interface StaleSourceEnv {
   AQUILLA_PG?: AquillaDb
@@ -189,11 +188,9 @@ export async function handleStaleSourceRequest(
         const effectiveSource =
           src.transcription && src.transcription.trim() !== "" ? src.transcription : src.value
         if (t.source_content_hash) {
-          const currentHash =
-            src.transcription && src.transcription.trim() !== ""
-              ? contentHashOf(effectiveSource)
-              : src.revision_content_hash
-          if (t.source_content_hash !== currentHash) staleSet.add(t.cell_id)
+          // Same function every writer of the pin uses, so the two sides are
+          // always computed from the same text.
+          if (t.source_content_hash !== virtualSourcePinHash(src)) staleSet.add(t.cell_id)
         } else if (t.source_event_id && t.source_event_id !== src.event_id) {
           legacyCheck.push({
             cellId: t.cell_id,

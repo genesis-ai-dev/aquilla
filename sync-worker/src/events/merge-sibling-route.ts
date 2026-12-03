@@ -43,7 +43,11 @@ import {
 import { buildBulkEventInsertStmts, allocateSeqRange, buildSettleSeqRangeStmt, type SeqEventInsertRow } from './event-insert'
 import { deterministicMirrorEventId } from './link-sync'
 import { fullProgressRecomputeStmts } from './progress-projection'
-import { loadProjectVirtualSourceFiles, type ManifestR2Bucket } from '../../../db/shared/virtual-source-store'
+import {
+  loadProjectVirtualSourceFiles,
+  virtualSourcePinHash,
+  type ManifestR2Bucket,
+} from '../../../db/shared/virtual-source-store'
 import { buildVirtualFileProgressStmts } from './virtual-progress'
 import type { EventPayloads } from './types'
 import {
@@ -222,7 +226,7 @@ export async function mergeSibling(
           hostByCell.set(s.cell_id, {
             fileId: vf.head.fileId,
             eventId: s.event_id,
-            sourceContentHash: s.revision_content_hash,
+            sourceContentHash: virtualSourcePinHash(s),
           })
         }
       }

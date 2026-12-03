@@ -54,7 +54,7 @@ import {
 } from './event-insert'
 import { fullProgressRecomputeStmts } from './progress-projection'
 import { buildVirtualFileProgressStmts } from './virtual-progress'
-import { loadVirtualSourceFile } from '../../../db/shared/virtual-source-store'
+import { loadVirtualSourceFile, virtualSourcePinHash } from '../../../db/shared/virtual-source-store'
 import { withLongOperationTimeout } from '../../../db/shim/postgres'
 import { notifyProjectDoFileProgressChanged } from '../project-progress-broadcast'
 import {
@@ -1081,7 +1081,7 @@ export async function handleBulkImportRequest(
       for (const row of vFile.rows) {
         if (row.tombstoned_at != null) continue
         sourceParentByCell.set(row.cell_id, row.event_id)
-        if (row.revision_content_hash) sourceHashByCell.set(row.cell_id, row.revision_content_hash)
+        sourceHashByCell.set(row.cell_id, virtualSourcePinHash(row))
       }
     }
   }

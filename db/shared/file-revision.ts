@@ -187,6 +187,27 @@ export function contentHashOf(text: string): string {
   return uuidV5(normalizeSourceText(text), CONTENT_NS)
 }
 
+/**
+ * The hash a translation is pinned to (`cells.source_content_hash`) and later
+ * checked against: the hash of the text a translator actually works from. An
+ * imported media line keeps its file name in `value` and its wording in
+ * `transcription` (AQU-646), so the wording is hashed whenever there is any.
+ *
+ * Every writer of the pin and the stale check call this one function. Hashing
+ * `value` on one side and the wording on the other flags every translated
+ * media line as stale the moment it is saved.
+ *
+ * `valueHash` is the unit's stored hash of `value`, for callers that have it.
+ */
+export function effectiveSourceContentHash(
+  value: string,
+  transcription: string | null | undefined,
+  valueHash?: string | null,
+): string {
+  if (transcription && transcription.trim() !== "") return contentHashOf(transcription)
+  return valueHash || contentHashOf(value)
+}
+
 // ---------------------------------------------------------------------------
 // Units, manifests, ids
 // ---------------------------------------------------------------------------

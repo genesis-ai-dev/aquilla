@@ -89,6 +89,7 @@ import { coloOrderCache, setColoOrderCacheForTests } from "./cells-order-cache"
 import {
   getVirtualFileHead,
   loadVirtualSourceFile,
+  virtualSourcePinHash,
   type VirtualSourceRow,
 } from "../../../db/shared/virtual-source-store"
 
@@ -267,7 +268,7 @@ function mapVirtualSourceRow(row: VirtualSourceRow): CellRowOut {
     cameraState: row.camera_state,
     metadata: row.metadata,
     laneId: row.lane_id,
-    sourceContentHash: row.revision_content_hash,
+    sourceContentHash: virtualSourcePinHash(row),
     ...(row.hidden_at != null ? { hidden: true as const } : {}),
   }
 }

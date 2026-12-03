@@ -13,7 +13,7 @@
 // byte-identity test in events-route.test.ts guards against drift meanwhile).
 
 import type { AiDraftProvenance } from "./types"
-import type { VirtualSourceRow } from "../../../db/shared/virtual-source-store"
+import { virtualSourcePinHash, type VirtualSourceRow } from "../../../db/shared/virtual-source-store"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"
 import { cellMetadataWireSql } from "../../../db/shared/cell-metadata-sql"
 
@@ -197,7 +197,7 @@ export function mapVirtualSourceRowToOut(row: VirtualSourceRow): CellRowOut {
     cameraState: row.camera_state,
     metadata: row.metadata,
     laneId: row.lane_id,
-    sourceContentHash: row.revision_content_hash,
+    sourceContentHash: virtualSourcePinHash(row),
     ...(row.hidden_at != null ? { hidden: true as const } : {}),
   }
 }

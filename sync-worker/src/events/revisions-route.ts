@@ -536,7 +536,8 @@ interface WriteArgs {
 /**
  * Manifest to R2 first, then one batch: the event row, the index row + head,
  * the cells (Phase A only), the counters. A failed batch removes the manifest
- * object so a retry starts clean.
+ * object so a retry starts clean. Once the batch has committed, the manifest is
+ * never removed, whatever the follow-up work does.
  */
 async function writeRevision(
   db: AquillaDb,
@@ -626,82 +627,101 @@ async function writeRevision(
     const longDb = withLongOperationTimeout(db, 'import-finalize')
     if (longDb.batchPipelined) await longDb.batchPipelined(stmts)
     else await longDb.batch(stmts)
-
-    // AQU-2459 Phase B: if an existing virtual file has active range-scoped
-    // assignments, refresh their `assignment_cells` rows from the new manifest
-    // so added/removed/renamed units stay in sync with `assignment_member_cells`.
-    if (args.sourceVirtual && args.manifest.revisionN > 1) {
-      const activeScopes = await db
-        .prepare(
-          `SELECT s.assignment_id, s.chapter
-             FROM assignment_scopes s
-             JOIN assignments a ON a.assignment_id = s.assignment_id
-            WHERE a.project_id = ? AND s.file_id = ?
-              AND a.unassigned_at IS NULL AND a.completed_at IS NULL`,
-        )
-        .bind(args.projectId, args.fileId)
-        .all<{ assignment_id: string; chapter: string }>()
-        .catch(() => ({ results: [] as Array<{ assignment_id: string; chapter: string }> }))
-      if ((activeScopes.results ?? []).length > 0) {
-        const vf = await loadVirtualSourceFile(db, env.SNAPSHOTS, args.projectId, args.fileId)
-        if (vf) {
-          const { keys } = resolveVirtualPlanKeys(vf.rows)
-          const byAssignment = new Map<string, Set<string>>()
-          for (const row of activeScopes.results ?? []) {
-            let chapters = byAssignment.get(row.assignment_id)
-            if (!chapters) {
-              chapters = new Set<string>()
-              byAssignment.set(row.assignment_id, chapters)
-            }
-            chapters.add(row.chapter)
-          }
-          const refreshStmts: AquillaStatement[] = []
-          for (const [assignmentId, chapters] of byAssignment) {
-            const matched = chapters.has('')
-              ? vf.rows
-              : vf.rows.filter((r) => chapters.has(keys.get(r.cell_id)?.sectionKey ?? ''))
-            refreshStmts.push(
-              db
-                .prepare(`DELETE FROM assignment_cells WHERE assignment_id = ? AND file_id = ?`)
-                .bind(assignmentId, args.fileId),
-            )
-            for (let i = 0; i < matched.length; i += 500) {
-              const chunk = matched.slice(i, i + 500)
-              const vals = chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')
-              const b: unknown[] = []
-              for (const r of chunk) {
-                b.push(assignmentId, args.fileId, r.cell_id, r.canonical_ref, r.start_ms, r.type)
-              }
-              refreshStmts.push(
-                db
-                  .prepare(
-                    `INSERT INTO assignment_cells (assignment_id, file_id, cell_id, canonical_ref, start_ms, type)
-                     VALUES ${vals} ON CONFLICT DO NOTHING`,
-                  )
-                  .bind(...b),
-              )
-            }
-            refreshStmts.push(
-              db
-                .prepare(
-                  `UPDATE assignments SET cells_total =
-                     (SELECT COUNT(*) FROM assignment_cells WHERE assignment_id = ?)
-                   WHERE assignment_id = ?`,
-                )
-                .bind(assignmentId, assignmentId),
-            )
-          }
-          if (refreshStmts.length > 0) await db.batch(refreshStmts)
-        }
-      }
-    }
-
-    return { ok: true }
   } catch (err) {
     await env.SNAPSHOTS.delete(manifestKey).catch(() => undefined)
     console.error(`[revisions] write failed for ${args.projectId}/${args.fileId} r${args.manifest.revisionN}:`, err)
     return { ok: false, reason: 'revision write failed' }
   }
+
+  // The revision is committed from here on, and for a virtual file its manifest
+  // is the only copy of that revision's source. Nothing below may remove it, so
+  // the assignment refresh runs outside the `try` above: when it fails, the
+  // assignment rows stay as the previous revision left them and the error is
+  // logged, but the head manifest is kept.
+  if (args.sourceVirtual && args.manifest.revisionN > 1) {
+    try {
+      await refreshVirtualAssignmentCells(db, env, args.projectId, args.fileId)
+    } catch (err) {
+      console.error(
+        `[revisions] assignment refresh failed for ${args.projectId}/${args.fileId} r${args.manifest.revisionN} (the revision is committed):`,
+        err,
+      )
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * AQU-2459 Phase B: if an existing virtual file has active range-scoped
+ * assignments, refresh their `assignment_cells` rows from the new manifest
+ * so added/removed/renamed units stay in sync with `assignment_member_cells`.
+ * Runs after the revision is committed; the caller decides what a failure means.
+ */
+async function refreshVirtualAssignmentCells(
+  db: AquillaDb,
+  env: RevisionsRouteEnv,
+  projectId: string,
+  fileId: string,
+): Promise<void> {
+  const activeScopes = await db
+    .prepare(
+      `SELECT s.assignment_id, s.chapter
+         FROM assignment_scopes s
+         JOIN assignments a ON a.assignment_id = s.assignment_id
+        WHERE a.project_id = ? AND s.file_id = ?
+          AND a.unassigned_at IS NULL AND a.completed_at IS NULL`,
+    )
+    .bind(projectId, fileId)
+    .all<{ assignment_id: string; chapter: string }>()
+    .catch(() => ({ results: [] as Array<{ assignment_id: string; chapter: string }> }))
+  if ((activeScopes.results ?? []).length === 0) return
+  const vf = await loadVirtualSourceFile(db, env.SNAPSHOTS, projectId, fileId)
+  if (!vf) return
+  const { keys } = resolveVirtualPlanKeys(vf.rows)
+  const byAssignment = new Map<string, Set<string>>()
+  for (const row of activeScopes.results ?? []) {
+    let chapters = byAssignment.get(row.assignment_id)
+    if (!chapters) {
+      chapters = new Set<string>()
+      byAssignment.set(row.assignment_id, chapters)
+    }
+    chapters.add(row.chapter)
+  }
+  const refreshStmts: AquillaStatement[] = []
+  for (const [assignmentId, chapters] of byAssignment) {
+    const matched = chapters.has('')
+      ? vf.rows
+      : vf.rows.filter((r) => chapters.has(keys.get(r.cell_id)?.sectionKey ?? ''))
+    refreshStmts.push(
+      db.prepare(`DELETE FROM assignment_cells WHERE assignment_id = ? AND file_id = ?`).bind(assignmentId, fileId),
+    )
+    for (let i = 0; i < matched.length; i += 500) {
+      const chunk = matched.slice(i, i + 500)
+      const vals = chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')
+      const b: unknown[] = []
+      for (const r of chunk) {
+        b.push(assignmentId, fileId, r.cell_id, r.canonical_ref, r.start_ms, r.type)
+      }
+      refreshStmts.push(
+        db
+          .prepare(
+            `INSERT INTO assignment_cells (assignment_id, file_id, cell_id, canonical_ref, start_ms, type)
+             VALUES ${vals} ON CONFLICT DO NOTHING`,
+          )
+          .bind(...b),
+      )
+    }
+    refreshStmts.push(
+      db
+        .prepare(
+          `UPDATE assignments SET cells_total =
+             (SELECT COUNT(*) FROM assignment_cells WHERE assignment_id = ?)
+           WHERE assignment_id = ?`,
+        )
+        .bind(assignmentId, assignmentId),
+    )
+  }
+  if (refreshStmts.length > 0) await db.batch(refreshStmts)
 }
 
 function parseBody(text: string): { ok: true; body: RevisionRequestBody } | { ok: false; reason: string } {

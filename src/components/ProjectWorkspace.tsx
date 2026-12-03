@@ -694,7 +694,7 @@ import { buildAlignmentModel, type AlignmentModel } from "@/lib/completion/inter
 import { resolveBtTargetEventId } from "@/lib/completion/bt-auto"
 import { createLiveBtQueue, needsLiveBacktranslation, type LiveBtQueue } from "@/lib/completion/live-bt"
 import type { EditorBacktranslationConfig } from "@/components/backtranslation/BacktranslationColumn"
-import { readDraftingSettings } from "../../db/shared/drafting-settings"
+import { DEFAULT_EXAMPLE_VALIDATION, readDraftingSettings } from "../../db/shared/drafting-settings"
 // FRO-192: assignment work-pickup UI
 import { AssignModal as AssignModalImpl } from "./AssignModal"
 import { ProjectAssignedToMe as ProjectAssignedToMeImpl } from "./ProjectAssignedToMe"
@@ -7496,6 +7496,10 @@ export function ProjectWorkspace() {
   // A failed request yields no examples rather than falling back to an
   // unreviewed local corpus. The draft may proceed zero-shot, but the trust
   // boundary around approved retrieval remains intact.
+  //
+  // Which cells count as examples is the team's `exampleValidation` drafting
+  // setting; unset, it is cells that met the project's validation count.
+  const exampleValidation = project?.completionSettings?.exampleValidation ?? DEFAULT_EXAMPLE_VALIDATION
   const branchingSearch = useCallback(
     async (
       query: string,
@@ -7513,7 +7517,7 @@ export function ProjectWorkspace() {
           query,
           jwt,
           topK: limit,
-          validatedOnly: true,
+          validation: exampleValidation,
           excludeCellId: excludeId,
           targetLang: activeLane,
         })
@@ -7523,7 +7527,7 @@ export function ProjectWorkspace() {
         return []
       }
     },
-    [project?.id, activeFileId, getTokenForFile, activeLane],
+    [project?.id, activeFileId, getTokenForFile, activeLane, exampleValidation],
   )
 
   const branchingSearchPassages = useCallback(
@@ -7544,7 +7548,7 @@ export function ProjectWorkspace() {
           jwt,
           topK: hits,
           radius,
-          validatedOnly: true,
+          validation: exampleValidation,
           targetLang: activeLane,
         })
         // Map server `Passage` → existing `PassageHit` shape. Drops
@@ -7564,7 +7568,7 @@ export function ProjectWorkspace() {
         return []
       }
     },
-    [project?.id, activeFileId, getTokenForFile, activeLane],
+    [project?.id, activeFileId, getTokenForFile, activeLane, exampleValidation],
   )
 
   const commitCompletedCell = useCallback(async (cell: CellData, text: string, author: string, rawProvenance: AiDraftProvenance) => {

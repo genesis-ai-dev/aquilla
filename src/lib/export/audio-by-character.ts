@@ -54,6 +54,20 @@ export interface CharacterClip {
    *  character's track stops. */
   endSec: number | null
   /**
+   * Where the line sits in the document, counted over the cells as they are
+   * read. (AQU-2811)
+   *
+   * Only a TIE-BREAK, and only for the unsynced episode mix: two lines cued at
+   * the same second have to be laid down in a defined order, and "whichever
+   * character the grouping happened to reach first" is not one. A clip shared
+   * by several cells keeps the earliest, which is the cell that also gave it
+   * its `startSec`.
+   */
+  documentIndex: number
+  /** The attachment's own length, when it knows it. Lets the unsynced episode
+   *  estimate say how long the file will run before anything is decoded. */
+  durationMs?: number | null
+  /**
    * This cell's window into the clip, in ms (2026-08-27).
    *
    * Carried because the mix must contain what the timeline PLAYS: `startSec`
@@ -187,7 +201,7 @@ export function groupAudioByCharacter(
   const order: string[] = []
   const byKey = new Map<string, CharacterGroup>()
 
-  for (const cell of cells) {
+  for (const [documentIndex, cell] of cells.entries()) {
     const audioId = bestAudioId(cell)
     if (!audioId) continue
     const attachment = cell.attachments?.[audioId]
@@ -227,11 +241,8 @@ export function groupAudioByCharacter(
     // AQU-981: a range uploaded as one file gives each line it covers a take
     // of its own over the SAME url, so the clip is known by the bytes it plays
     // as well as by its id.
-    const existing = group.clips.find(
-      (c) =>
-        (c.audioId === audioId || c.url === attachment.url) &&
-        (c.trimStartMs ?? null) === trimStartMs &&
-        (c.trimEndMs ?? null) === trimEndMs,
+    const existing = group.clips.find((c) =>
+      sameClipSlice(c, { audioId, url: attachment.url, trimStartMs, trimEndMs }),
     )
     // WHERE THE TAKE SITS, NOT WHERE ITS LINE STARTS. (AQU-646 stage 4)
     //
@@ -269,9 +280,79 @@ export function groupAudioByCharacter(
       }
       continue
     }
-    group.clips.push({ cellId: cell.id, audioId, url: attachment.url, startSec, endSec, trimStartMs, trimEndMs, ...levelFields(attachment) })
+    group.clips.push({
+      cellId: cell.id, audioId, url: attachment.url, startSec, endSec, trimStartMs, trimEndMs,
+      documentIndex, durationMs: attachment.durationMs ?? null,
+      ...levelFields(attachment),
+    })
   }
   return order.map((k) => byKey.get(k)!)
+}
+
+/** The fields that say WHICH AUDIO, PLAYED HOW — enough to tell two cells
+ *  sharing one clip from two cells playing different slices of it. */
+interface ClipSlice {
+  audioId: string
+  url: string
+  trimStartMs?: number | null
+  trimEndMs?: number | null
+}
+
+/**
+ * Are these two clips the same audio playing the same slice?
+ *
+ * AQU-981 / 2026-08-27, extracted here (AQU-2811) because the rule is needed
+ * twice: within a character while grouping, and again ACROSS characters when
+ * the whole episode collapses onto one track. The id alone is not enough — a
+ * range uploaded as one file gives every line it covers a take of its own over
+ * the same url — and the id alone is too much: an imported media file is
+ * attached to many cues under one id with a different trim window each, and
+ * those are genuinely different audio.
+ */
+export function sameClipSlice(a: ClipSlice, b: ClipSlice): boolean {
+  return (
+    (a.audioId === b.audioId || a.url === b.url) &&
+    (a.trimStartMs ?? null) === (b.trimStartMs ?? null) &&
+    (a.trimEndMs ?? null) === (b.trimEndMs ?? null)
+  )
+}
+
+/**
+ * ONE CLIP, ONE PLACE — across characters, not just within one. (AQU-2811)
+ *
+ * `groupAudioByCharacter` already collapses a shared clip inside a character's
+ * own track, which is all the per-character zip needs: each track is written
+ * on its own, so a clip reaching two characters is one clip on each of two
+ * separate files. The full-episode mix flattens those tracks onto ONE, and
+ * there the same two copies land on top of each other at the same second and
+ * SUM — the client hears the line spoken twice over itself (Living on the
+ * Edge, 2026-12-01).
+ *
+ * That happens whenever a "Voice together" clip, or a range uploaded as one
+ * file, covers cells cast to different characters: the clip carries no slice
+ * to tell them apart, so every covering cell plays the whole thing. Collapsing
+ * on the flattened list fixes it for the mix without touching the per-track
+ * deliverable, and it keeps the merge rule the grouping already used — the
+ * earliest covering cue is where it starts, the latest is where its window
+ * ends.
+ */
+export function mergeSharedClips(clips: readonly CharacterClip[]): CharacterClip[] {
+  const out: CharacterClip[] = []
+  for (const clip of clips) {
+    const existing = out.find((c) => sameClipSlice(c, clip))
+    if (!existing) {
+      out.push({ ...clip })
+      continue
+    }
+    if (clip.startSec != null && (existing.startSec == null || clip.startSec < existing.startSec)) {
+      existing.startSec = clip.startSec
+      existing.documentIndex = clip.documentIndex
+    }
+    if (clip.endSec != null && (existing.endSec == null || clip.endSec > existing.endSec)) {
+      existing.endSec = clip.endSec
+    }
+  }
+  return out
 }
 
 /**
@@ -401,6 +482,49 @@ export function trackDurationSec(
   return end > 0 ? end + TRACK_TAIL_PAD_SEC : 0
 }
 
+/** The two things the unsynced mix needs of a take: where its cue put it, and
+ *  how long it actually runs. */
+export interface SequenceableClip {
+  startSec: number
+  lengthSec: number
+  /** Tie-break for two takes cued at the same second. */
+  documentIndex?: number
+}
+
+/**
+ * Push each take later until nothing overlaps anything. (AQU-2811)
+ *
+ * THE UNSYNCED DELIVERABLE. The episode mix lays every take at its own cue and
+ * sums what collides, because that is what a synced dub is: the dubbed line
+ * belongs where the English line was, and two characters speaking together is
+ * real in this material (AQU-2650). But a translated line is routinely LONGER
+ * than the line it replaces, so a take that overruns its slot plays over the
+ * start of the next one — and a client who only wants clean audio, with no
+ * obligation to the English timing, hears two voices talking over each other
+ * (Living on the Edge, 2026-12-01: Arabic "Real God", one of them at ~1:49).
+ *
+ * So: keep each take at its cue where it fits, and where it does not, start it
+ * the moment the take before it ends. Lines that never collided do not move at
+ * all, which is why this is preferred over gluing every take end to end — the
+ * pauses the episode was paced with survive, and only an actual overrun costs
+ * anything. An overrun cascades: pushing one line can push the next, and the
+ * next.
+ *
+ * Ordered by cue, then by document position, so the result does not depend on
+ * which character the grouping reached first.
+ */
+export function sequenceWithoutOverlap<T extends SequenceableClip>(clips: readonly T[]): T[] {
+  const ordered = [...clips].sort(
+    (a, b) => a.startSec - b.startSec || (a.documentIndex ?? 0) - (b.documentIndex ?? 0),
+  )
+  let cursor = 0
+  return ordered.map((clip) => {
+    const startSec = Math.max(clip.startSec, cursor)
+    cursor = startSec + clip.lengthSec
+    return { ...clip, startSec }
+  })
+}
+
 /**
  * Lay takes onto one silent track at their own timeline positions.
  *
@@ -496,6 +620,16 @@ export interface ExportAudioArgs {
    * land on one track, and the blob that comes back is that WAV, not a zip.
    */
   singleTrack?: boolean
+  /**
+   * Never let two takes sound at once: push a line later rather than mix it
+   * into the one before (AQU-2811, `sequenceWithoutOverlap`).
+   *
+   * Only meaningful with `singleTrack`. The per-character zip is stems for a
+   * mixing desk, and moving a take off its cue there would hand someone tracks
+   * that no longer line up with each other or with the film — the thing the
+   * whole deliverable exists to do.
+   */
+  noOverlap?: boolean
   /** Stops the export between takes. The promise rejects with the signal's
    *  AbortError, and nothing is downloaded. */
   signal?: AbortSignal
@@ -527,13 +661,30 @@ export function estimateEpisodeExport(
   cells: CellData[],
   settings: ProjectTtsSettings | undefined,
   resolveName?: ResolveCharacterName,
+  opts?: { noOverlap?: boolean },
 ): EpisodeExportEstimate {
-  const clips = groupAudioByCharacter(cells, settings, resolveName)
-    .flatMap((g) => g.clips)
+  const clips = mergeSharedClips(groupAudioByCharacter(cells, settings, resolveName).flatMap((g) => g.clips))
     .filter((c) => c.startSec != null)
-  const durationSec = trackDurationSec(
-    clips.map((c) => ({ startSec: c.startSec!, lengthSec: 0, endSec: c.endSec })),
-  )
+  // The synced mix is as long as the last CUE, which needs nothing decoded.
+  // The unsynced one is as long as the lines laid out end to end wherever they
+  // collide (AQU-2811), so it has to know how long each take runs: the
+  // attachment's own length where it has one, else the cue window it was
+  // recorded against. An estimate either way — this is the number shown to
+  // someone deciding whether to wait for a 300 MB download.
+  const durationSec = opts?.noOverlap
+    ? trackDurationSec(
+        sequenceWithoutOverlap(
+          clips.map((c) => ({
+            startSec: c.startSec!,
+            lengthSec:
+              c.durationMs != null
+                ? c.durationMs / 1000
+                : Math.max(0, (c.endSec ?? c.startSec!) - c.startSec!),
+            documentIndex: c.documentIndex,
+          })),
+        ).map((c) => ({ ...c, endSec: null })),
+      )
+    : trackDurationSec(clips.map((c) => ({ startSec: c.startSec!, lengthSec: 0, endSec: c.endSec })))
   return {
     clips: clips.length,
     durationSec,
@@ -547,8 +698,9 @@ export async function exportAudioByCharacter(
 ): Promise<{ blob: Blob; skipped: number; clips: number; characters: number; untimed: number }> {
   const byCharacter = groupAudioByCharacter(args.cells, args.settings, args.resolveName)
   const groups: CharacterGroup[] = args.singleTrack
-    ? [{ key: "episode", name: "episode", clips: byCharacter.flatMap((g) => g.clips) }]
+    ? [{ key: "episode", name: "episode", clips: mergeSharedClips(byCharacter.flatMap((g) => g.clips)) }]
     : byCharacter
+  const noOverlap = args.singleTrack === true && args.noOverlap === true
   let episode: Blob | null = null
   const zip = new JSZip()
   const usedNames = new Map<string, number>()
@@ -564,7 +716,7 @@ export async function exportAudioByCharacter(
   const pcmByClip = new Map<string, Promise<Float32Array | null>>()
 
   for (const group of groups) {
-    const placed: { pcm: Float32Array; startSec: number; endSec: number | null; raised?: boolean }[] = []
+    const placed: { pcm: Float32Array; startSec: number; endSec: number | null; documentIndex: number; raised?: boolean }[] = []
     for (const clip of group.clips) {
       args.signal?.throwIfAborted()
       // An untimed line cannot be placed, so it is counted and reported — the
@@ -624,7 +776,7 @@ export async function exportAudioByCharacter(
           const kept = win.isFull ? pcm : pcm.subarray(win.start, win.end)
           // AQU-2327: its volume and fades, as the timeline plays them.
           const audible = applyClipLevelPcm(kept, TARGET_RATE, clip)
-          placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...(exportGainDb(clip) > 0 ? { raised: true } : {}) })
+          placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, documentIndex: clip.documentIndex, ...(exportGainDb(clip) > 0 ? { raised: true } : {}) })
         }
       } catch (err) {
         console.warn(`[audio-by-character] skipping clip ${clip.audioId} (${clip.cellId}):`, err)
@@ -634,14 +786,23 @@ export async function exportAudioByCharacter(
       args.onProgress?.(done, totalClips)
     }
     if (placed.length === 0) continue // no placeable, decodable audio
+    // The unsynced mix: nothing sounds over anything, and the file stops after
+    // the last line rather than at the last CUE — a cue window reaching past
+    // its own audio is a promise to the English timing, and this deliverable
+    // has stopped making it (AQU-2811).
+    const laid = noOverlap
+      ? sequenceWithoutOverlap(
+          placed.map((c) => ({ ...c, lengthSec: c.pcm.length / TARGET_RATE, endSec: null })),
+        )
+      : placed
     // ONE CHARACTER AT A TIME, and released before the next. A forty-minute
     // track is ~115M samples; holding every character's at once is how this
     // falls over on a real episode. The Blob may be backed by disk, the
     // Int16Array cannot be.
     const durationSec = trackDurationSec(
-      placed.map((c) => ({ startSec: c.startSec, lengthSec: c.pcm.length / TARGET_RATE, endSec: c.endSec })),
+      laid.map((c) => ({ startSec: c.startSec, lengthSec: c.pcm.length / TARGET_RATE, endSec: c.endSec })),
     )
-    const track = placeClips(placed, durationSec, TARGET_RATE)
+    const track = placeClips(laid, durationSec, TARGET_RATE)
     if (track.length === 0) continue
     const wav = encodeWavPcm16Chunks([track], TARGET_RATE)
     if (args.singleTrack) {

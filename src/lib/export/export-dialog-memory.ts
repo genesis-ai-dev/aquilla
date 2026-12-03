@@ -46,6 +46,9 @@ export interface ExportDialogMemory {
   /** Sam, question 93: an audio export's mono loudness — as heard, or as a
    *  single-channel meter reads it (export/mono-loudness.ts). */
   monoLoudness: "heard" | "meter"
+  /** AQU-2811: the full-episode WAV laid out so nothing sounds over anything,
+   *  for a dub that owes the English nothing but clean audio. */
+  episodeNoOverlap: boolean
 }
 
 export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
@@ -59,6 +62,7 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   includeChapterHeadings: false,
   lineAudioFormat: "original",
   monoLoudness: "heard",
+  episodeNoOverlap: false,
 }
 
 interface Entry {
@@ -114,6 +118,7 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     includeChapterHeadings: bool(v.includeChapterHeadings, false),
     lineAudioFormat: oneOf(v.lineAudioFormat, LINE_AUDIO_FORMATS, DEFAULT_EXPORT_MEMORY.lineAudioFormat),
     monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
+    episodeNoOverlap: bool(v.episodeNoOverlap, DEFAULT_EXPORT_MEMORY.episodeNoOverlap),
   }
 }
 

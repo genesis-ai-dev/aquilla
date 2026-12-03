@@ -290,6 +290,76 @@ describe("the dubbing audio card offers the chapter stitch", () => {
     expect(screen.queryByText(/failed/i)).not.toBeInTheDocument()
   })
 
+  // AQU-2811 (Living on the Edge, 2026-12-01): their Arabic episode came out
+  // with two voices briefly talking over each other, because a translated line
+  // runs longer than the English it replaces and the synced mix sums the
+  // overrun. They do not need the dub in step with the film — only clean audio
+  // — so the card offers the unsynced layout, and the SYNCED one stays the
+  // default for everyone cutting a dub back against picture.
+  describe("the unsynced full-episode layout", () => {
+    const openEpisode = () => {
+      render(<ExportDialog {...dubbing} />)
+      const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
+      if (!card.open) fireEvent.click(card.querySelector("summary")!)
+      fireEvent.click(screen.getByRole("radio", { name: /^Full episode/ }))
+    }
+
+    const runExport = async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Export audio/i }))
+      fireEvent.click(await screen.findByRole("button", { name: "Start export" }))
+      await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(1))
+      return mockByCharacter.mock.calls[0]![0]
+    }
+
+    beforeEach(() => {
+      mockByCharacter.mockResolvedValue({
+        blob: new Blob([new Uint8Array([1])], { type: "audio/wav" }),
+        skipped: 0, clips: 2, characters: 1, untimed: 0,
+      })
+    })
+
+    it("offers the choice only on Full episode, and leaves it off", () => {
+      openEpisode()
+      expect(screen.getByTestId("export-episode-no-overlap")).toHaveAttribute("aria-checked", "false")
+      // By character is stems for a mixing desk: moving a take off its cue
+      // there hands someone tracks that no longer line up with the film.
+      fireEvent.click(screen.getByRole("radio", { name: /^By character/ }))
+      expect(screen.queryByTestId("export-episode-no-overlap")).not.toBeInTheDocument()
+    })
+
+    it("exports the synced mix while the box is unchecked", async () => {
+      openEpisode()
+      expect(await runExport()).toMatchObject({ singleTrack: true, noOverlap: false })
+    })
+
+    it("asks the export not to overlap once the box is checked, and remembers it", async () => {
+      openEpisode()
+      const box = screen.getByTestId("export-episode-no-overlap")
+      await userEvent.click(box)
+      expect(box).toHaveAttribute("aria-checked", "true")
+      // Remembered per user and project: a team dubbing a whole series picks
+      // this once, not once an episode.
+      await waitFor(() => {
+        const stored = JSON.parse(localStorage.getItem("aq.exportdlg.v1")!) as {
+          projectId: string
+          state: { episodeNoOverlap: boolean }
+        }[]
+        expect(stored.find((e) => e.projectId === "p1")!.state.episodeNoOverlap).toBe(true)
+      })
+      expect(await runExport()).toMatchObject({ singleTrack: true, noOverlap: true })
+    })
+
+    it("never asks By character not to overlap", async () => {
+      render(<ExportDialog {...dubbing} />)
+      const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement
+      if (!card.open) fireEvent.click(card.querySelector("summary")!)
+      fireEvent.click(screen.getByRole("radio", { name: /^By character/ }))
+      fireEvent.click(screen.getByRole("button", { name: /Export audio/i }))
+      await waitFor(() => expect(mockByCharacter).toHaveBeenCalledTimes(1))
+      expect(mockByCharacter.mock.calls[0]![0]).toMatchObject({ singleTrack: false, noOverlap: false })
+    })
+  })
+
   it("keeps By character a zip of separate tracks", async () => {
     render(<ExportDialog {...dubbing} />)
     const card = screen.getByTestId("export-audio-card") as HTMLDetailsElement

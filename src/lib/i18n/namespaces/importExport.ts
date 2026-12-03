@@ -742,6 +742,12 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioEpisodeModeHint":
       "One mono file, as long as the episode, with every character's lines at their own place on " +
       "the timeline and silence in between. Starts at 0:00, so it lines up with the film.",
+    "importExport.dialog.episodeNoOverlapLabel": "Never let two lines speak at once",
+    "importExport.dialog.episodeNoOverlapHint":
+      "A translated line often runs longer than the line it replaces, so it can play over the " +
+      "start of the next one. Turn this on and a line that overruns pushes the next one later " +
+      "instead of mixing into it. Lines that already fit do not move, so the episode keeps its " +
+      "pacing — but it no longer stays in step with the film.",
     "importExport.status.preparingEpisodeExport": "Preparing the full-episode file…",
     "importExport.status.buildingEpisodeFile": "Building the episode file…",
     "importExport.status.exportedEpisodeAudio": "Exported the full episode as one audio file.",
@@ -2964,6 +2970,19 @@ export const importExport = defineNamespace({
           clips: "Number of verse recordings that will be included.",
           chapters: "Number of chapter files the export will produce.",
         },
+      },
+      "importExport.dialog.episodeNoOverlapLabel": {
+        description:
+          "Checkbox on the full-episode audio export: lay the lines out so no two are ever heard " +
+          "together, for a dub that does not need to stay in step with the original film.",
+        maxLength: 48,
+      },
+      "importExport.dialog.episodeNoOverlapHint": {
+        description:
+          "Hint under the 'Never let two lines speak at once' checkbox: why lines overlap at all " +
+          "(a translated line runs longer than the one it replaces), what turning it on does " +
+          "(an overrunning line pushes the next one later rather than mixing into it), and what " +
+          "it costs (the file no longer matches the film's timing).",
       },
       "importExport.dialog.episodeEstimate": {
         description:

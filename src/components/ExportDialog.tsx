@@ -776,6 +776,10 @@ export function ExportDialog({
    *  folder, and a chapter stitch share a card and a button rather than
    *  competing as separate entries in the format list. */
   const [audioMode, setAudioMode] = useState<AudioMode>("audio-by-character")
+  /** AQU-2811: lay the episode out so nothing is ever heard over anything.
+   *  Full episode only — see `noOverlap` on `ExportAudioArgs` for why the
+   *  per-character stems must never move off their cues. */
+  const [episodeNoOverlap, setEpisodeNoOverlap] = useState<ExportDialogMemory["episodeNoOverlap"]>(false)
 
   // Re-derive defaults when the dialog opens on a (possibly different) file.
   //
@@ -822,6 +826,7 @@ export function ExportDialog({
       setIncludeChapterHeadings(remembered.includeChapterHeadings)
       setLineAudioFormat(remembered.lineAudioFormat)
       setMonoLoudness(remembered.monoLoudness)
+      setEpisodeNoOverlap(remembered.episodeNoOverlap)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
@@ -1087,6 +1092,7 @@ export function ExportDialog({
       includeChapterHeadings,
       lineAudioFormat,
       monoLoudness,
+      episodeNoOverlap,
     })
   }, [
     open,
@@ -1102,6 +1108,7 @@ export function ExportDialog({
     includeChapterHeadings,
     lineAudioFormat,
     monoLoudness,
+    episodeNoOverlap,
   ])
 
   /**
@@ -1501,8 +1508,11 @@ export function ExportDialog({
   )
 
   const episodeEstimate = useMemo(
-    () => estimateEpisodeExport(audioExportCells, ttsSettings, resolveCharacterName),
-    [audioExportCells, ttsSettings, resolveCharacterName],
+    // The estimate has to describe the file this button will actually write,
+    // so the layout choice is part of it: the unsynced file runs to the last
+    // LINE, which an overrun makes longer than the last cue (AQU-2811).
+    () => estimateEpisodeExport(audioExportCells, ttsSettings, resolveCharacterName, { noOverlap: episodeNoOverlap }),
+    [audioExportCells, ttsSettings, resolveCharacterName, episodeNoOverlap],
   )
   /** "One file, about 52 minutes long (300 MB). Preparing it usually takes about 5 minutes." */
   const episodeEstimateText =
@@ -1881,6 +1891,7 @@ export function ExportDialog({
         const result = await exportAudioByCharacter({
           cells: audioExportCells,
           singleTrack: episode,
+          noOverlap: episode && episodeNoOverlap,
           signal: abort?.signal,
           resolveName: resolveCharacterName,
           settings: ttsSettings,
@@ -2628,6 +2639,30 @@ export function ExportDialog({
    * export audio: inside the Audio card for a dubbing file, under the format
    * list everywhere else.
    */
+  /**
+   * AQU-2811: does this episode owe the English timing anything?
+   *
+   * OFF by default, and deliberately. Full episode is a synced dub (AQU-2650)
+   * — every line where the English line was, two characters mixed where they
+   * genuinely speak together — and that is the right file for anyone cutting
+   * the dub back against the picture. Living on the Edge are not: they hand one
+   * WAV per episode to a production house and want clean audio, so for them
+   * the summing is the defect.
+   */
+  const renderEpisodeNoOverlapOption = () => (
+    <label className="flex items-start gap-2 text-xs text-muted-foreground">
+      <Checkbox
+        data-testid="export-episode-no-overlap"
+        checked={episodeNoOverlap}
+        onCheckedChange={(c) => setEpisodeNoOverlap(c === true)}
+      />
+      <span className="flex flex-col gap-0.5">
+        <span className="text-foreground">{t("importExport.dialog.episodeNoOverlapLabel")}</span>
+        <span>{t("importExport.dialog.episodeNoOverlapHint")}</span>
+      </span>
+    </label>
+  )
+
   /** What the full-episode export will hand over, said before it is asked for. */
   const renderEpisodeEstimate = () =>
     episodeEstimateText && (
@@ -2946,6 +2981,7 @@ export function ExportDialog({
               </RadioGroup>
               {audioMode === "audio-by-line" && renderLineFormatOption()}
               <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />
+              {audioMode === "audio-episode" && renderEpisodeNoOverlapOption()}
               {audioMode === "audio-episode" && renderEpisodeEstimate()}
               {/* The preview belongs WITH the button that acts on it. */}
               {audioMode === "audio-chapter" ? renderChapterPreview() : renderCharacterPreview()}

@@ -5524,6 +5524,22 @@ export function TimelineEditor({
   // bar has no room for live in the corner ⋯ (`timelineSettings`).
   const topTools = (
     <>
+      {/* 2026-12-03 (Ryder: "I simply cannot figure out how to link a video"):
+          while the file has no film, linking one is a labelled button in the
+          bar, not only an icon-only Sources menu's row. The row stays, for
+          its linked / not-linked state. */}
+      {showSources && onRequestLinkVideo && canLinkVideo && !coreMediaUrl && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 gap-1.5 px-2"
+          data-testid="tl-link-film"
+          onClick={onRequestLinkVideo}
+        >
+          <Film className="h-3.5 w-3.5" aria-hidden />
+          {t("importExport.youtube.linkVideo")}
+        </Button>
+      )}
       {/* AQU-646 stage 6: ONE menu for everything that attaches material to
           the file already open — the film, the heard lines, the cast — as
           distinct from the Import button, which mints a NEW file. Three

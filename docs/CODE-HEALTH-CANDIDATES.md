@@ -5430,3 +5430,65 @@ Earlier notes hold, with four corrections. The first is the big one.
   `run_in_background` wrapper can report **exit 0 for an OOM-killed lint** when the
   command is piped into `tee`/`echo` — read the recorded exit code, not the
   notification's summary.
+
+## Run record — 2026-12-04 (complexity: nested-ternary key pickers → lookup tables)
+
+Shipped: the three nested-ternary message-key pickers that were long enough for a
+named table to be the clearer spelling — `src/pages/GoogleLoginReturn.tsx` (9 arms →
+`RETURN_ERROR_KEY`), `src/components/history/useHistoryReporter.ts` (6 arms →
+`SKIPPED_KEY`, typed `Record<Exclude<SkipReason, "approved">, MessageKey>` so a new
+`SkipReason` is a build error rather than a silent "it changed"), and
+`src/lib/tools/builder-model.ts` (5 arms → `PHASE_STEP`). Left alone deliberately: the
+3-arm status→key ternaries in `src/components/bible-document/ExportPreviewPane.tsx:101`,
+`src/components/document-preview/DocumentPreviewSidebar.tsx:38` and
+`src/components/voice/inspector/MakeSpeechPanel.tsx:269` — at three arms a table is not
+clearer than the ternary, so converting them would be taste, not a named smell. Also
+left alone: `src/partner-integrations/biblica/BiblicaPanel.tsx:206` (partner-owned
+folder).
+
+### `src/lib/audio/ai-error.ts` — the `return { category, title, body, raw }` boilerplate is BLOCKED by a source-text guard
+
+- **Found**: 2026-12-04 run. Attempted, proven unshippable, and fully reverted before
+  the gates — this entry exists so the next run does not spend the same hour.
+- **Friction**: `categorizeAiError` is a 364-line ordered if-ladder whose correctness
+  *is* its branch order (the file header spends 30 lines saying so). 31 of its branches
+  end in the identical six-line literal `return { category: "…", title: t("…"), body:
+  …, raw }`, which buries the conditions and their order under boilerplate. Collapsing
+  them to one local `actionable(category, titleKey, body)` helper is a mechanical,
+  order-preserving change: it cut 163 lines for 46, touched no condition, and
+  `pnpm typecheck` passed.
+- **Why it cannot ship**: `src/lib/errors/localized-error-text.test.ts` is a
+  **source-text guard** — it `readFileSync`s `ai-error.ts` and asserts on its literal
+  spelling: `codeMatches(source, /body:\s*raw\b/g)` must have length exactly 7, and
+  `source` must contain `body: HOSTED_TTS_NOT_CONFIGURED_BODY` and three sibling
+  constants. Those assertions are the AQU-510 contract that the English-on-purpose
+  exclusions cannot widen silently, and they are enforced by grepping the text, so
+  *any* rewording of those 11 call sites fails the suite. The test file is a frozen
+  path for this routine, so there is no green-to-green proof available. A partial
+  collapse that spared the 11 guarded branches was rejected on purpose: it would leave
+  two spellings for one thing, chosen by a regex rather than by meaning.
+- **Proof it would need**: a human change that moves the AQU-510 contract off the
+  source text and onto behaviour (e.g. assert the set of categories whose `body`
+  equals their `raw`, by calling `categorizeAiError`, instead of grepping for `body:
+  raw`) — which is a test change, hence out of this routine entirely. After that, the
+  helper collapse is a clean code-health run on its own.
+- **General lesson, worth applying before any theme-2 or theme-3 edit**: 40+ test files
+  in `src/` call `readFileSync` on *source* files. Before refactoring file `X`, run
+  `grep -rln "readFileSync" --include=*.test.ts --include=*.test.tsx src scripts |
+  xargs grep -l "<basename of X>"`. A green colocated test says nothing about whether a
+  guard elsewhere pins your file's text.
+
+### `src/components/station/StationPanel.tsx` — the keyboard-shortcut ladder (~496-525)
+
+- **Found**: 2026-12-04 run, surveying else-if ladders.
+- **Friction**: 13 `else if` rungs dispatching single keystrokes, each assigning to a
+  shared mutable `handled` flag that later code reads — so it is a ladder *and* a state
+  machine, not the pure key→action map it looks like. A `Record<string, (ed) => void>`
+  table is the obvious shape and would be wrong without also modelling `handled`.
+- **Why deferred**: untangling `handled` from the dispatch is a real refactor inside an
+  872-line component, and the rungs are not uniform (some return early, some fall
+  through to let the browser handle the key, several are gated on `editable`/`tooLong`).
+  Well over a mechanical conversion.
+- **Proof needed**: the colocated `StationPanel` test does not exercise the keymap
+  rung-by-rung, so this needs either a keyboard characterization test first (out of
+  scope here) or a human-supervised manual pass over every shortcut.

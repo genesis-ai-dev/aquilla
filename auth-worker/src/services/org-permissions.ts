@@ -1,5 +1,7 @@
 // Organization-permission helpers for the codex-web identity/project backend.
 
+import { mediaDefaultsFromOrgSettings } from "../../../db/shared/media-setting-defaults"
+import { isSourceTextTier } from "../../../db/shared/source-text-floor"
 import type { Env, AuthUser } from "../types"
 import { langquestStateByProject, type ProjectLangQuestState } from "../lib/langquest/connections"
 import { ORG_WIDE_ACCESS_FLOOR, resolveProjectRole, resolveProjectRoles } from "./project-permissions"
@@ -2885,9 +2887,13 @@ async function loadOrgSettingsBlob(env: Env, orgId: number): Promise<Record<stri
   )
     .bind(orgId)
     .first<OrgSettingsRowShape>()
-  if (!row) return {}
+  return parseOrgSettings(row?.settings)
+}
+
+function parseOrgSettings(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {}
   try {
-    const parsed = JSON.parse(row.settings)
+    const parsed = JSON.parse(raw)
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>
     }
@@ -2981,7 +2987,11 @@ export const DEFAULT_COUNT_STRUCTURAL_CELLS = true
 
 export async function getOrgCountStructuralCells(env: Env, orgId: number): Promise<boolean> {
   const settings = await loadOrgSettingsBlob(env, orgId)
-  const raw = (settings as Record<string, unknown>)?.countStructuralCells
+  return countStructuralCellsFromSettings(settings)
+}
+
+function countStructuralCellsFromSettings(settings: Record<string, unknown>): boolean {
+  const raw = settings.countStructuralCells
   return typeof raw === "boolean" ? raw : DEFAULT_COUNT_STRUCTURAL_CELLS
 }
 
@@ -3006,30 +3016,6 @@ export async function getTermbaseEditMinRoleForProject(
     .first<{ org_id: number | null }>()
   if (!project?.org_id) return DEFAULT_TERMBASE_EDIT_MIN_ROLE
   return getTermbaseEditMinRole(env, project.org_id)
-}
-
-/**
- * AQU-1083: the org default a project inherits when it has no answer of its
- * own. Null for a project with no org — there is no default to inherit, which
- * the caller renders as the built-in "count them".
- *
- * This rides on the project's SETTINGS response rather than its project
- * record, deliberately: an open editor re-reads its settings on a remote
- * change frame and on window focus, and never re-reads the project record at
- * all. Putting it here is what lets an org-level flip reach a workspace that
- * is already open.
- */
-export async function getOrgCountStructuralCellsForProject(
-  env: Env,
-  projectId: string,
-): Promise<boolean | null> {
-  const project = await env.AQUILLA_PG.prepare(
-    "SELECT org_id FROM projects WHERE id = ?",
-  )
-    .bind(projectId)
-    .first<{ org_id: number | null }>()
-  if (!project?.org_id) return null
-  return getOrgCountStructuralCells(env, project.org_id)
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -3380,20 +3366,19 @@ export async function getProjectOrgPolicy(
   projectId: string,
   /** The project's own settings blob, when the caller already holds it. */
   projectSettings?: Readonly<Record<string, unknown>>,
-): Promise<{ orgPolicy: ProjectOrgPolicy; visibility: ProjectVisibilityFloors }> {
-  const project = await env.AQUILLA_PG.prepare("SELECT org_id FROM projects WHERE id = ?")
-    .bind(projectId)
-    .first<{ org_id: number | null }>()
-  const orgId = project?.org_id ?? null
-  const [settings, own] = await Promise.all([
-    orgId != null ? loadOrgSettingsBlob(env, orgId) : Promise.resolve({} as Record<string, unknown>),
-    projectSettings
-      ? {
-          rosterViewMinRole: parseProjectVisibilityFloor(projectSettings.rosterViewMinRole),
-          memberProgressViewMinRole: parseProjectVisibilityFloor(projectSettings.memberProgressViewMinRole),
-        }
-      : loadProjectVisibilityOverride(env.AQUILLA_PG, projectId),
-  ])
+) {
+  const row = await env.AQUILLA_PG.prepare(
+    `SELECT p.org_id, os.settings FROM projects p
+       LEFT JOIN org_settings os ON os.org_id = p.org_id
+      WHERE p.id = ?`,
+  ).bind(projectId).first<{ org_id: number | null; settings: string | null }>()
+  const settings = parseOrgSettings(row?.settings)
+  const own = projectSettings
+    ? {
+        rosterViewMinRole: parseProjectVisibilityFloor(projectSettings.rosterViewMinRole),
+        memberProgressViewMinRole: parseProjectVisibilityFloor(projectSettings.memberProgressViewMinRole),
+      }
+    : await loadProjectVisibilityOverride(env.AQUILLA_PG, projectId)
   const org: VisibilityFloors = {
     rosterViewMinRole: extractRoleFloor(settings, "rosterViewMinRole", DEFAULT_ROSTER_VIEW_MIN_ROLE),
     memberProgressViewMinRole: extractRoleFloor(
@@ -3402,6 +3387,9 @@ export async function getProjectOrgPolicy(
   }
   const exportRaw = settings.exportMinRole
   return {
+    orgCountStructuralCells: row?.org_id == null ? null : countStructuralCellsFromSettings(settings),
+    orgMediaDefaults: mediaDefaultsFromOrgSettings(settings),
+    orgSourceTextFloor: isSourceTextTier(settings.sourceTextFloor) ? settings.sourceTextFloor : null,
     orgPolicy: {
       ...org,
       allowSelfAssignment: settings.allowSelfAssignment === true,

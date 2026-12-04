@@ -170,6 +170,19 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
 }
 
 export function OrgHome() {
+  const orgContext = useActiveOrg()
+  const sessionState = useFrontierSession()
+  // A directory page, its cursor and pending invitations belong to one
+  // authenticated scope. Drop them together before painting another scope.
+  const memberIds = orgContext.orgs.map(org => org.id).sort((a, b) => a - b)
+  const scope = JSON.stringify([sessionState.session?.jwt, memberIds])
+  return <OrgHomeDashboard key={scope} orgContext={orgContext} sessionState={sessionState} />
+}
+
+function OrgHomeDashboard({ orgContext, sessionState }: {
+  orgContext: ReturnType<typeof useActiveOrg>
+  sessionState: ReturnType<typeof useFrontierSession>
+}) {
   const { t } = useI18n()
   const orgSummaryColumns = useOrgSummaryColumns()
   const {
@@ -184,8 +197,8 @@ export function OrgHome() {
     refresh,
     refreshAccessibleProjects,
     retryOrgLoad,
-  } = useActiveOrg()
-  const { session, loading: sessionLoading } = useFrontierSession()
+  } = orgContext
+  const { session, loading: sessionLoading } = sessionState
   const navigate = useNavigate()
   const location = useLocation()
   // AQU-864: this component is mounted at `/orgs/all`. The landing guard must
@@ -221,6 +234,7 @@ export function OrgHome() {
   // first-load state from it prevents a post-render effect from painting an
   // empty portfolio as real data before its request has even started.
   const [resolvedPortfolioScopeKey, setResolvedPortfolioScopeKey] = useState<string | null>(null)
+  const [summaryAttempt, setSummaryAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // AQU-864: the no-organization empty state needs a working action; without a
   // real org there is nothing to create a project in, so the offer is the org.
@@ -234,7 +248,10 @@ export function OrgHome() {
     () => new Map(accessibleProjects.map((project) => [project.id, project.pm ?? null])),
     [accessibleProjects],
   )
+  const [directoryAttempt, setDirectoryAttempt] = useState(0)
   const directory = useProjectDirectory({
+    requireFreshPage: true,
+    refreshKey: directoryAttempt,
     jwt,
     enabled: Boolean(jwt) && !orgLoading && directoryOrgIds.length > 0 &&
       (!isAllOrgsRoute || orgs.length > 1 || (!accessibleProjectsLoading && showsPortfolio)),
@@ -275,7 +292,7 @@ export function OrgHome() {
         if (!cancelled) setResolvedPortfolioScopeKey(portfolioScopeKey)
       })
     return () => { cancelled = true }
-  }, [jwt, orgs.length, portfolioOrgIds, portfolioScopeKey])
+  }, [jwt, orgs.length, portfolioOrgIds, portfolioScopeKey, summaryAttempt])
 
   // AQU-326: received-invites surface. Org-independent (matched by email).
   useEffect(() => {
@@ -386,9 +403,8 @@ export function OrgHome() {
     }
   }
 
-  if (portfolioScopeKey != null && resolvedPortfolioScopeKey !== portfolioScopeKey) {
-    return <OrgHomeLoadingShell label={t("org.orgHome.loadingDashboard")} />
-  }
+  const summaryReady = portfolioScopeKey != null && resolvedPortfolioScopeKey === portfolioScopeKey
+  const showSummary = summaryReady && !error && aggregates != null
 
   // Rollup stats. Computed on the server from the same visible projects the
   // unpaged portfolio used to send down, so the tiles do not depend on which
@@ -485,10 +501,7 @@ export function OrgHome() {
       main={
         <Page size="wide">
           <PageHeader title={workspaceLabel} inset={false} />
-          {error ? (
-            <p className="text-sm text-destructive">{error}</p>
-          ) : (
-            <div className="space-y-6">
+          <div className="space-y-6">
               {/* AQU-326: received invites — the user has been invited but
                   hasn't accepted yet. Without this, an invite whose email/link
                   never arrived is undiscoverable in-app. */}
@@ -525,21 +538,30 @@ export function OrgHome() {
                 </Section>
               )}
 
+              {showOrgRollup && summaryReady && error && (
+                  <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
+                    {error}
+                    <Button size="sm" onClick={() => {
+                      setResolvedPortfolioScopeKey(null)
+                      setSummaryAttempt(n => n + 1)
+                    }}>{t("common.retry")}</Button>
+                  </div>
+              )}
               {showOrgRollup && (
-              <div className={STAT_TILE_GRID}>
+              <div className={STAT_TILE_GRID} aria-busy={!summaryReady}>
                 <StatTile label={t("org.orgHome.organizations")} value={orgs.length} />
-                <StatTile label={t("nav.projects")} value={rollup.projectCount} />
-                <StatTile label={t("org.orgHome.avgTranslated")} value={`${progressPercentOfFraction(avgTranslatedPct)}%`} />
-                <StatTile label={t("org.orgHome.avgValidated")} value={`${progressPercentOfFraction(avgValidatedPct)}%`} />
-                <StatTile label={t("org.orgHome.stalled")} value={stalledCount} />
+                <StatTile label={t("nav.projects")} value={showSummary ? rollup.projectCount : "—"} />
+                <StatTile label={t("org.orgHome.avgTranslated")} value={showSummary ? `${progressPercentOfFraction(avgTranslatedPct)}%` : "—"} />
+                <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? `${progressPercentOfFraction(avgValidatedPct)}%` : "—"} />
+                <StatTile label={t("org.orgHome.stalled")} value={showSummary ? stalledCount : "—"} />
                 <StatTile
                   label={t("org.orgHome.overdue")}
                   value={
-                    <span className={overdueCount > 0 ? "text-destructive" : undefined}>
-                      {overdueCount}
+                    <span className={showSummary && overdueCount > 0 ? "text-destructive" : undefined}>
+                      {showSummary ? overdueCount : "—"}
                     </span>
                   }
-                  className={attentionCount > 0 ? "border-amber-500/40" : undefined}
+                  className={showSummary && attentionCount > 0 ? "border-amber-500/40" : undefined}
                 />
               </div>
               )}
@@ -567,7 +589,7 @@ export function OrgHome() {
                       shared with you". Announce it above whatever member
                       projects the portfolio did load — hiding those would
                       overstate the failure — and offer an in-place retry. */}
-                  {accessibleProjectsError ? (
+                  {(accessibleProjectsError || directory.error) ? (
                     <EmptyState
                       data-testid="project-directory-error"
                       variant="inline"
@@ -576,13 +598,16 @@ export function OrgHome() {
                       title={t("org.orgHome.projectDirectoryError.title")}
                       description={t("org.orgHome.projectDirectoryError.description")}
                       action={
-                        <Button size="sm" onClick={() => { void refreshAccessibleProjects() }}>
+                        <Button size="sm" onClick={() => {
+                          if (accessibleProjectsError) void refreshAccessibleProjects()
+                          if (directory.error) setDirectoryAttempt(n => n + 1)
+                        }}>
                           {t("common.retry")}
                         </Button>
                       }
                     />
                   ) : null}
-                    {accessibleProjectsError && tableProjects.length === 0 ? null : (
+                    {(accessibleProjectsError || directory.error) && tableProjects.length === 0 ? null : (
                     <div
                       data-testid="projects-scroll"
                       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -665,7 +690,7 @@ export function OrgHome() {
                     )}
                 </Section>
 
-                {showOrgRollup && (
+                {showOrgRollup && showSummary && (
                 <Section
                   data-testid="organizations-panel"
                   title={t("org.orgHome.organizations")}
@@ -724,8 +749,7 @@ export function OrgHome() {
                 </Section>
                 )}
               </div>
-            </div>
-          )}
+          </div>
         </Page>
       }
     />

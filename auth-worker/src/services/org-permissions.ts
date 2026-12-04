@@ -2074,7 +2074,9 @@ const PORTFOLIO_UNIT_COLUMNS = `
  * opting out at that scale the answer is a partial index on structural source
  * cells, not another join shape.
  */
-const portfolioCtes = (candidates: string, planFileScope: string) => `
+// The summary needs project audio coverage only. Count distinct recorded cells
+// per file before materializing. Directory rows also expose duration and votes.
+const portfolioCtes = (candidates: string, planFileScope: string, summary: boolean) => `
      WITH ${candidates}policy AS (
        SELECT p.id AS project_id,
               COALESCE(ps.count_structural, os.count_structural) = 'false' AS excluded,
@@ -2127,12 +2129,13 @@ const portfolioCtes = (candidates: string, planFileScope: string) => `
        -- review, 2026-09-22). The recorded-milliseconds sum below deliberately
        -- keeps every selected dub take: that is hours of audio present, not
        -- hours left to judge.
-       SELECT a.project_id, a.file_id, a.cell_id,
-              MIN(a.validator_count) FILTER (
-                WHERE ${takeSoundsOnItsTrackSql('a')}
-              ) AS dub_votes,
-              SUM(a.duration_ms) AS recorded_ms,
-              BOOL_OR(sc.cell_id IS NOT NULL) AS structural
+       SELECT a.project_id, a.file_id,
+              ${summary
+                ? "COUNT(DISTINCT a.cell_id) FILTER (WHERE sc.cell_id IS NULL) AS audio_cells"
+                : `a.cell_id,
+                   MIN(a.validator_count) FILTER (WHERE ${takeSoundsOnItsTrackSql('a')}) AS dub_votes,
+                   SUM(a.duration_ms) AS recorded_ms,
+                   BOOL_OR(sc.cell_id IS NOT NULL) AS structural`}
          FROM cell_audio a
          LEFT JOIN structural_cells sc
            ON sc.project_id = a.project_id
@@ -2150,20 +2153,22 @@ const portfolioCtes = (candidates: string, planFileScope: string) => `
           -- Build the authorized ID array once so the existing project/file
           -- index can select takes before the structural and file joins.
           AND a.project_id = ANY(ARRAY(SELECT id FROM candidates))
-        GROUP BY a.project_id, a.file_id, a.cell_id
+        GROUP BY a.project_id, a.file_id${summary ? "" : ", a.cell_id"}
      ), au AS MATERIALIZED (
        -- Level two: count those cells per project, against the project's own
        -- threshold. A plain join to policy, deliberately -- asking for the
        -- threshold with a correlated subquery per row is the shape that caused
        -- the timeout, and it must not come back through this door.
        SELECT c.project_id,
-              COUNT(*) FILTER (WHERE NOT c.structural) AS audio_cells,
-              COUNT(*) FILTER (
-                WHERE NOT c.structural AND c.dub_votes >= pol.audio_threshold
-              ) AS validated_audio_cells,
-              COALESCE(SUM(c.recorded_ms), 0) AS recorded_ms
+              ${summary
+                ? "SUM(c.audio_cells) AS audio_cells, 0 AS validated_audio_cells, 0 AS recorded_ms"
+                : `COUNT(*) FILTER (WHERE NOT c.structural) AS audio_cells,
+                   COUNT(*) FILTER (
+                     WHERE NOT c.structural AND c.dub_votes >= pol.audio_threshold
+                   ) AS validated_audio_cells,
+                   COALESCE(SUM(c.recorded_ms), 0) AS recorded_ms`}
          FROM au_cells c
-         JOIN policy pol ON pol.project_id = c.project_id
+         ${summary ? "" : "JOIN policy pol ON pol.project_id = c.project_id"}
         GROUP BY c.project_id
      ), af AS MATERIALIZED (
        -- AQU-1954: the files that carry a recording, one row each, so the
@@ -2542,7 +2547,7 @@ async function readPortfolio(
                     AND due.file_id = f.id AND due.done_at IS NULL AND due.target_date IS NOT NULL)`
     : "")
   const rows = await env.AQUILLA_PG.prepare(
-    `${portfolioCtes(candidates, planFileScope)}
+    `${portfolioCtes(candidates, planFileScope, purpose === "summary")}
      SELECT p.org_id AS org_id, p.id AS id, p.name AS name, p.deadline_at AS deadline_at,${PORTFOLIO_CELL_COLUMNS}
             MAX(f.last_edit_at)                     AS last_edit_at,
             MAX(p.created_by)                       AS created_by,

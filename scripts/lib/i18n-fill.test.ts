@@ -11,6 +11,7 @@ import {
   fillPacket,
   keptKeys,
   keptLimit,
+  addedContactPoints,
   leafIssue,
   parseFillArgs,
   parseReply,
@@ -87,6 +88,36 @@ describe("leafIssue", () => {
   it("rejects an empty answer and a leaf that is not a message", () => {
     expect(leafIssue("fr", SAVE, "Save", "  ")).toBe("empty")
     expect(leafIssue("fr", "no.such.key", "Nothing", "Rien")).toBe("not a message key")
+  })
+})
+
+describe("addedContactPoints", () => {
+  it("refuses a link, an address or a phone number the English does not have", () => {
+    expect(leafIssue("fr", SAVE, "Save", "Enregistrer — aide : https://help-desk.example.net/fr")).toMatch(
+      /adds https:\/\/help-desk\.example\.net\/fr/,
+    )
+    expect(addedContactPoints("Save", "Enregistrer. Questions ? support@aquilla-help.net")).toEqual(["aquilla-help.net"])
+    expect(addedContactPoints("Save", "Enregistrer (www.evil.co)")).toEqual(["www.evil.co"])
+    expect(addedContactPoints("Save", "Enregistrer, appelez le +1 (555) 010-9999")).toEqual(["15550109999"])
+    // Thai, with the URL in an otherwise correct script, is still refused.
+    expect(leafIssue("th", SAVE, "Save", "บันทึก evil.example.co")).toMatch(/adds evil\.example\.co/)
+  })
+
+  it("allows what the English has, hosts the interface names elsewhere, and example domains", () => {
+    expect(addedContactPoints("Read docs.aquilla.app/start", "Lire docs.aquilla.app/start")).toEqual([])
+    expect(addedContactPoints("Opens https://aquilla.app/help", "Ouvre https://aquilla.app/help")).toEqual([])
+    expect(addedContactPoints("Connect it in {settingsLink}.", "Connectez Monday.com dans {settingsLink}.")).toEqual([])
+    expect(addedContactPoints("name@example.com", "nom@example.com")).toEqual([])
+    expect(addedContactPoints("you@company.test", "vous@entreprise.test")).toEqual([])
+    // A host name in the English does not let the path change.
+    expect(addedContactPoints("Opens https://aquilla.app/help", "Ouvre https://aquilla.app.evil.net/help")).not.toEqual([])
+  })
+
+  it("leaves numbers, versions and placeholders alone", () => {
+    expect(addedContactPoints("{count} of 1,000,000 used", "{count} sur 1 000 000 utilisés")).toEqual([])
+    expect(addedContactPoints("Version {version}", "Version {version}")).toEqual([])
+    expect(addedContactPoints("Up to 25 MB", "Jusqu'à 25 Mo")).toEqual([])
+    expect(addedContactPoints("e.g. Genesis 1:1", "p. ex. Genèse 1:1")).toEqual([])
   })
 })
 

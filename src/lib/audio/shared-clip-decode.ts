@@ -30,6 +30,8 @@
 // does a chunk that fails to decode.
 
 import { bytesRangeReader, planMp3Chunks } from "./mp3-chunks"
+import { fitsDecodeBudget, sniffAudioShape } from "./decode-budget"
+import { t } from "@/lib/i18n/standalone"
 
 /** Rate the PCM comes back at — Whisper's, and what `shared-clip-pcm.ts` holds. */
 export const WHISPER_SAMPLE_RATE = 16_000
@@ -60,6 +62,8 @@ export interface SharedClipDecodeDeps {
   /** Hand the main thread back between chunks so a long decode cannot block
    *  paint. Injected by tests to keep them synchronous. */
   yieldToEventLoop?: () => Promise<void>
+  /** AQU-2835: this device's decode budget (decode-budget.ts), for tests. */
+  budgetBytes?: number
 }
 
 /**
@@ -77,7 +81,22 @@ export async function decodeSharedClipPcm(
   deps: SharedClipDecodeDeps = {},
 ): Promise<Float32Array> {
   const chunked = await decodeLongMp3To16kMono(bytes, deps)
-  return chunked ?? decodeWhole(bytes)
+  if (chunked) return chunked
+  // AQU-2835: the whole decode only where it fits this device's memory (a
+  // film's sound on an iPad crashed the tab); otherwise a plain refusal.
+  const shape = sniffAudioShape(bytes)
+  if (!fitsDecodeBudget({ seconds: shape?.seconds ?? null, rate: WHISPER_SAMPLE_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length }, deps.budgetBytes)) {
+    throw new DecodeTooLargeError()
+  }
+  return decodeWhole(bytes)
+}
+
+/** AQU-2835: a recording too long to decode whole in this device's memory. */
+export class DecodeTooLargeError extends Error {
+  constructor() {
+    super(t("editor.transcribe.tooLongForDevice"))
+    this.name = "DecodeTooLargeError"
+  }
 }
 
 /**

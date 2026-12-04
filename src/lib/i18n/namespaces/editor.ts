@@ -1643,6 +1643,16 @@ export const editor = defineNamespace({
     "editor.station.empty": "Pick a recording on the timeline, or choose Edit in the Station from a take’s ⋯ menu.",
     "editor.station.loading": "Loading the recording…",
     "editor.station.loadFailed": "This recording couldn’t be loaded.",
+    // AQU-2835: the Station opens recordings up to 10 minutes long, and only
+    // what this device can hold in memory (a phone or an iPad holds less).
+    // AQU-2835: transcription refuses a recording (often a film's sound) too
+    // long to decode whole in this device's memory. MP3s are read in parts.
+    "editor.transcribe.tooLongForDevice": "This recording is too long to transcribe on this device.",
+    // AQU-2835: Join refuses pieces whose recording is too long to decode in
+    // this device's memory (a phone or an iPad holds less).
+    "editor.join.tooLong": "These recordings are too long to join on this device.",
+    "editor.station.tooLongToOpen": "This recording is too long to open in the Station on this device. The Station opens recordings up to 10 minutes long.",
+    "editor.station.tooLongToInsert": "That recording is too long to insert here. The Station works with recordings up to 10 minutes long.",
     "editor.station.gone": "This recording is no longer here.",
     "editor.station.nameOnLine": "{take} · {line}",
     "editor.station.lineNumber": "line {n}",

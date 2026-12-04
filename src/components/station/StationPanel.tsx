@@ -23,11 +23,11 @@ import { cutSinceStationStep, movedSinceStationStep, newestStationStep } from "@
 import { levelsShown, STATION_PICKS } from "@/lib/station/picks"
 import { setStationUi } from "@/lib/station/ui"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
-import { decodeToMono48k } from "@/lib/audio/decode-mono"
+import { decodeToMono48k, TARGET_RATE } from "@/lib/audio/decode-mono"
 import { draftKey, readDraft } from "@/lib/station/drafts"
 import { mapWindow, type EditOp } from "@/lib/station/edit-list"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
-import { loadStationPcm, pcmKey, putStationPcm } from "@/lib/station/load"
+import { assertStationCanOpen, loadStationPcm, pcmKey, putStationPcm, STATION_MAX_SEC, StationTooLongError } from "@/lib/station/load"
 import { renderSegments } from "@/lib/station/render"
 import { formatStationTime } from "@/lib/station/time"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
@@ -257,7 +257,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     setInsertOpen(false)
     void loadStationPcm({ url: c.url, projectId: host.project.id, fileId: c.fileId, getSyncToken: host.getSyncToken })
       .then((pcm) => edRef.current.insertAudio(pcmKey(c.url), pcm, { kind: "take", url: c.url, fileId: c.fileId, label: c.label }))
-      .catch(() => setMessage(t("editor.station.loadFailed")))
+      .catch((e: unknown) => setMessage(t(e instanceof StationTooLongError ? "editor.station.tooLongToInsert" : "editor.station.loadFailed")))
   }
   const insertFile = (file: File) => {
     setInsertOpen(false)
@@ -266,8 +266,23 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     const cacheId = `station-insert-${Date.now().toString(36)}`
     void file
       .arrayBuffer()
-      .then((ab) => decodeToMono48k(new Uint8Array(ab)))
+      .then((ab) => {
+        // AQU-2835: the same limits as opening a recording.
+        const bytes = new Uint8Array(ab)
+        try {
+          assertStationCanOpen(bytes)
+        } catch {
+          setMessage(t("editor.station.tooLongToInsert"))
+          return null
+        }
+        return decodeToMono48k(bytes)
+      })
       .then((data) => {
+        if (!data) return
+        if (data.length / TARGET_RATE > STATION_MAX_SEC) {
+          setMessage(t("editor.station.tooLongToInsert"))
+          return
+        }
         void audioCachePutBlob(cacheId, ext, file)
         const pcm = putStationPcm(cacheId, data)
         edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: t("editor.station.fileLabel", { name }) })
@@ -606,7 +621,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         </p>
       ) : null}
       {ed.status === "error" ? (
-        <StationNote>{t("editor.station.loadFailed")}</StationNote>
+        <StationNote>{t(ed.loadError === "tooLong" ? "editor.station.tooLongToOpen" : "editor.station.loadFailed")}</StationNote>
       ) : (
         <>
           <StationLane

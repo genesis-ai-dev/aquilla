@@ -7,6 +7,7 @@
 // URL scheme stored on cell attachments stays `frontier-audio://<id>.<ext>`
 // for backwards compatibility with existing recordings.
 
+import { noteUploadSpeed } from "@/lib/net/upload-speed"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
@@ -174,6 +175,7 @@ export async function uploadCellAudio(args: UploadCellAudioArgs): Promise<AudioU
   for (let attempt = 0; attempt < AUDIO_UPLOAD_ATTEMPTS; attempt++) {
     if (args.signal?.aborted) throw new Error("audio upload cancelled")
     let res: Response | null = null
+    const startedAt = Date.now()
     try {
       res = await fetchFn(audioEndpoint(projectId, fileId, audioId, ext), {
         method: "PUT",
@@ -192,6 +194,8 @@ export async function uploadCellAudio(args: UploadCellAudioArgs): Promise<AudioU
     }
     if (res) {
       if (res.ok) {
+        // AQU-2836: a take's upload is a measure of the link, for Save data.
+        noteUploadSpeed(blob.size, Date.now() - startedAt)
         return {
           audioId,
           ext,

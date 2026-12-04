@@ -24,6 +24,7 @@
 // (the `artifacts.sha256` column), and hashing in JS is not free.
 
 import { Sha256Stream } from "@/lib/hash/sha256-stream"
+import { waitForOnline } from "@/lib/net/online"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import type { AudioUploadResult, SyncTokenForFile } from "@/lib/audio/upload"
 // `upload.ts` reaches this module through a dynamic import, so this direction
@@ -40,7 +41,7 @@ export const MAX_AUDIO_PARTS = 10_000
 
 // Budget sized against the acceptance criterion "interrupt the network for
 // 30 s, restore it, and the upload resumes": the backoff alone spans ~31 s, and
-// `waitForOnline` below usually makes the wait end the moment the connection is
+// `waitForOnline` usually makes the wait end the moment the connection is
 // actually back rather than on the next scheduled retry.
 const PART_ATTEMPTS = 6
 const PART_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000] as const
@@ -48,32 +49,8 @@ const PART_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000] as const
 /** Cap on how long a single retry will sit waiting for the network to return. */
 const MAX_OFFLINE_WAIT_MS = 60_000
 
-/**
- * Resolve as soon as the browser reports it is back online (or after `capMs`,
- * or if the upload is cancelled). A no-op when the environment has no
- * connectivity signal or already reports itself online, so the caller's
- * ordinary backoff is what governs then.
- */
-async function waitForOnline(signal: AbortSignal | undefined, capMs: number): Promise<void> {
-  const nav = globalThis.navigator as (Navigator & { onLine?: boolean }) | undefined
-  const target = globalThis as unknown as EventTarget
-  if (!nav || typeof nav.onLine !== "boolean" || nav.onLine) return
-  if (typeof target.addEventListener !== "function") return
-  await new Promise<void>((resolve) => {
-    let settled = false
-    const finish = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      target.removeEventListener("online", finish)
-      signal?.removeEventListener("abort", finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, capMs)
-    target.addEventListener("online", finish)
-    signal?.addEventListener("abort", finish)
-  })
-}
+// `waitForOnline` lives in src/lib/net/online.ts (AQU-2836), shared with
+// every job that pauses offline instead of failing.
 
 export interface MultipartUploadProgress {
   uploadedBytes: number

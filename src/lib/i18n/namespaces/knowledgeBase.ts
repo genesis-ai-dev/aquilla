@@ -18,6 +18,9 @@ export const knowledgeBase = defineNamespace({
     "knowledgeBase.uploadTruncated":
       "Uploaded {name}, but it is very long: only its first 2 million characters were read.",
     "knowledgeBase.uploadError": "Could not upload {name}. Try again.",
+    // AQU-2836: the upload stalled (nothing moved for 30 s) or ran past 10 minutes.
+    "knowledgeBase.uploadTooSlow":
+      "The connection is too slow for this file right now. Try again on a better connection.",
     "knowledgeBase.docxTooLarge":
       "This Word file is larger than {limit}, so it can't be added. Split it or save a smaller copy.",
     // AQU-1763: "up to 25 MB" was the only limit shown, but it is just the

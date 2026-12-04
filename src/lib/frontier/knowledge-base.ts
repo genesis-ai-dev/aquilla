@@ -1,7 +1,7 @@
 import { AUTH_BASE } from "@/lib/frontier/auth"
 import { activeLocale, t } from "@/lib/i18n/standalone"
 import { formatFileSize } from "@/lib/i18n/format"
-import { fetchWithTimeout } from "@/lib/frontier/orgs"
+import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 
@@ -158,14 +158,31 @@ function scopePath(scope: KnowledgeScope): string {
     : `/api/v2/orgs/${encodeURIComponent(String(scope.id))}/knowledge`
 }
 
-async function request(scope: KnowledgeScope, jwt: string, suffix = "", init: RequestInit = {}) {
+/**
+ * AQU-2836: reads and small writes keep the 15 s limit; a read is retried after
+ * 1 and 3 s on a dropped connection or a busy server.
+ */
+const READ_LIMITS: FetchTimeoutOptions = { totalMs: 15_000, retryDelaysMs: [1_000, 3_000] }
+
+/**
+ * AQU-2836 (review top 10 #6): an upload is timed on its progress, never by a
+ * fixed 15 s, which carried only about 2 MB on a 1 Mbit/s hotspot. It fails
+ * only when nothing moves for 30 s, or after 10 minutes in all. It is not
+ * retried: the server makes a new document per request, so a retry after a
+ * reply lost on the way back would add a second copy (see the server note on
+ * idempotency in AQU-2836).
+ */
+const UPLOAD_LIMITS: FetchTimeoutOptions = { stallMs: 30_000, totalMs: 10 * 60_000 }
+
+async function request(scope: KnowledgeScope, jwt: string, suffix = "", init: RequestInit = {}, limits?: FetchTimeoutOptions) {
+  const method = (init.method ?? "GET").toUpperCase()
   const response = await fetchWithTimeout(`${AUTH_BASE}${scopePath(scope)}${suffix}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${jwt}`,
       ...init.headers,
     },
-  })
+  }, limits ?? (method === "GET" ? READ_LIMITS : 15_000))
   if (!response.ok) throw new KnowledgeBaseApiError(response.status, await readServerMessage(response))
   return response
 }
@@ -219,11 +236,18 @@ export async function uploadKnowledgeDocument(
   if (file.name.toLowerCase().endsWith(".docx") && file.size > MAX_DOCX_BYTES) {
     throw new KnowledgeBaseReadError(docxTooLargeMessage())
   }
-  const response = await request(scope, jwt, "", {
-    method: "POST",
-    headers: { "x-doc-name": encodeURIComponent(file.name) },
-    body: file.name.toLowerCase().endsWith(".pdf") ? await pdfUploadBody(file) : file,
-  })
+  let response: Response
+  try {
+    response = await request(scope, jwt, "", {
+      method: "POST",
+      headers: { "x-doc-name": encodeURIComponent(file.name) },
+      body: file.name.toLowerCase().endsWith(".pdf") ? await pdfUploadBody(file) : file,
+    }, UPLOAD_LIMITS)
+  } catch (err) {
+    // The fallback: the upload stalled or ran out of time. Say so plainly.
+    if (err instanceof RequestTimeoutError) throw new KnowledgeBaseReadError(t("knowledgeBase.uploadTooSlow"), { cause: err })
+    throw err
+  }
   const body = (await response.json()) as { doc: KnowledgeDocument; textTruncated?: boolean }
   return { doc: body.doc, textTruncated: body.textTruncated === true }
 }

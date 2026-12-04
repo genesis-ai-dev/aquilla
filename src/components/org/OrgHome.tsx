@@ -204,7 +204,12 @@ export function OrgHome() {
     () => [...new Set([...orgs, ...guestOrgs].map((org) => org.id))].sort((a, b) => a - b),
     [orgs, guestOrgs],
   )
-  const portfolioScopeKey = !jwt || orgLoading || accessibleProjectsLoading
+  const landing = isAllOrgsRoute
+    ? resolveAllOrgsLanding({ orgs, accessibleProjects, orgsError, accessibleProjectsError })
+    : null
+  // A one-membership redirect is only known once foreign project grants settle.
+  const showsPortfolio = !isAllOrgsRoute || landing?.kind === "portfolio"
+  const portfolioScopeKey = !jwt || orgLoading || accessibleProjectsLoading || !showsPortfolio
     ? null
     : `all:${portfolioOrgIds.join(",")}`
 
@@ -231,7 +236,8 @@ export function OrgHome() {
   )
   const directory = useProjectDirectory({
     jwt,
-    enabled: Boolean(jwt) && !orgLoading && directoryOrgIds.length > 0,
+    enabled: Boolean(jwt) && !orgLoading && directoryOrgIds.length > 0 &&
+      (!isAllOrgsRoute || orgs.length > 1 || (!accessibleProjectsLoading && showsPortfolio)),
     query: projectQuery,
     orgIds: directoryOrgIds,
   })
@@ -242,7 +248,7 @@ export function OrgHome() {
       setResolvedPortfolioScopeKey(null)
       return
     }
-    if (orgLoading) return
+    if (portfolioScopeKey == null) return
     if (orgs.length === 0) {
       setError(null)
       setAggregates({ ...emptyPortfolioAggregate(), orgs: [] })
@@ -269,7 +275,7 @@ export function OrgHome() {
         if (!cancelled) setResolvedPortfolioScopeKey(portfolioScopeKey)
       })
     return () => { cancelled = true }
-  }, [jwt, orgLoading, orgs, portfolioOrgIds, portfolioScopeKey])
+  }, [jwt, orgs.length, portfolioOrgIds, portfolioScopeKey])
 
   // AQU-326: received-invites surface. Org-independent (matched by email).
   useEffect(() => {
@@ -312,8 +318,7 @@ export function OrgHome() {
   // no membership. Below that it used to render the all-orgs dashboard with
   // nothing in scope — 0/0/0 stats and no way forward. Send the caller to
   // the surface that does list what they can reach instead of stranding them.
-  if (isAllOrgsRoute) {
-    const landing = resolveAllOrgsLanding({ orgs, accessibleProjects, orgsError, accessibleProjectsError })
+  if (landing) {
     if (landing.kind === "org") {
       return <Navigate to={orgHomePath(landing.orgId)} replace />
     }

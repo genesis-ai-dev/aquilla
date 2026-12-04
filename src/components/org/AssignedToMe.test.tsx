@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
+import { getPortfolio } from "@/lib/frontier/portfolio"
 import { OrgProvider } from "@/context/OrgContext"
 import { fmtDeadlineDate } from "@/lib/format-date"
 import { expectClickNote } from "@/test-utils/tooltip"
@@ -197,7 +198,7 @@ describe("AssignedToMe", () => {
   // the specs below wait on one node and then probe others, but every value
   // they probe is painted by the same commit as the awaited one — the rows,
   // the lane labels and the deadline all come from the single `setResult` the
-  // inbox makes after `Promise.all([assignments, portfolio])`, and nothing is
+  // inbox makes after the assignments and lane labels resolve, and nothing is
   // pending afterwards to move them. They assert a settled state, not a
   // one-render window, so a single read of it is sound and no change is needed.
   it("aggregates the caller's open assignments across projects with progress", async () => {
@@ -304,6 +305,7 @@ describe("AssignedToMe", () => {
     mockGetMy.mockResolvedValue([])
     renderInbox()
     await waitFor(() => expect(screen.getByText("You have no open assignments.")).toBeInTheDocument())
+    expect(getPortfolio).not.toHaveBeenCalled()
   })
 
   it("surfaces a failed org-level read as an error (no silent empty state)", async () => {

@@ -1656,8 +1656,8 @@ export const editor = defineNamespace({
     // AQU-2835: Join refuses pieces whose recording is too long to decode in
     // this device's memory (a phone or an iPad holds less).
     "editor.join.tooLong": "These recordings are too long to join on this device.",
-    "editor.station.tooLongToOpen": "This recording is too long to open in the Station on this device. The Station opens recordings up to 10 minutes long.",
-    "editor.station.tooLongToInsert": "That recording is too long to insert here. The Station works with recordings up to 10 minutes long.",
+    "editor.station.tooLongToOpen": "This recording is too long to open in the Station on this device. Open it on a computer.",
+    "editor.station.tooLongToInsert": "That recording is too long to insert on this device. Insert it on a computer.",
     "editor.station.gone": "This recording is no longer here.",
     "editor.station.nameOnLine": "{take} · {line}",
     "editor.station.lineNumber": "line {n}",

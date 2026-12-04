@@ -23,11 +23,11 @@ import { cutSinceStationStep, movedSinceStationStep, newestStationStep } from "@
 import { levelsShown, STATION_PICKS } from "@/lib/station/picks"
 import { setStationUi } from "@/lib/station/ui"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
-import { decodeToMono48k, TARGET_RATE } from "@/lib/audio/decode-mono"
+import { decodeToMono48k } from "@/lib/audio/decode-mono"
 import { draftKey, readDraft } from "@/lib/station/drafts"
 import { mapWindow, type EditOp } from "@/lib/station/edit-list"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
-import { assertStationCanOpen, loadStationPcm, pcmKey, putStationPcm, STATION_MAX_SEC, StationTooLongError } from "@/lib/station/load"
+import { assertStationCanOpen, loadStationPcm, pcmKey, putStationPcm, StationTooLongError } from "@/lib/station/load"
 import { renderSegments } from "@/lib/station/render"
 import { formatStationTime } from "@/lib/station/time"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
@@ -267,7 +267,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     void file
       .arrayBuffer()
       .then((ab) => {
-        // AQU-2835: the same limits as opening a recording.
+        // AQU-2835: the same limit as opening a recording (this device's
+        // memory, on a phone or an iPad).
         const bytes = new Uint8Array(ab)
         try {
           assertStationCanOpen(bytes)
@@ -279,10 +280,6 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       })
       .then((data) => {
         if (!data) return
-        if (data.length / TARGET_RATE > STATION_MAX_SEC) {
-          setMessage(t("editor.station.tooLongToInsert"))
-          return
-        }
         void audioCachePutBlob(cacheId, ext, file)
         const pcm = putStationPcm(cacheId, data)
         edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: t("editor.station.fileLabel", { name }) })

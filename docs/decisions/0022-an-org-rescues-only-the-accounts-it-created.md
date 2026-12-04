@@ -60,7 +60,9 @@ organizations.
   "forgot password" already gives them.
 - Password reset must keep working on a database migration 0219 has not
   reached, so the reset route reads the link's origin apart from its claim and
-  treats a failed read as "not a setup link".
+  treats a missing `origin` column as "an ordinary link". Any other failed
+  read refuses the reset, because the origin decides whether the rescue check
+  runs.
 
 ## Not covered yet
 

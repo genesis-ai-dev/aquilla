@@ -305,6 +305,34 @@ describe("POST /api/v2/orgs/:orgId/accounts/:userId/rescue — the org rescues a
     expect((await login("nia", "nias-new-password-3")).status).toBe(200)
   })
 
+  it("refuses the reset when the link's origin cannot be read", async () => {
+    // The origin decides whether a rescue link is checked again. If a failed
+    // read counted as "ordinary link", a database blip would skip that check.
+    const { id } = await createNia()
+    const { link } = (await (await rescue("wendi", id)).json()) as { link: string }
+    await env.AQUILLA_PG.prepare("INSERT INTO org_members (org_id, user_id, role_level, granted_by) VALUES (2, ?, 400, ?)").bind(id, ZED).run()
+    const { token, username } = linkParts(link)
+    const flaky = {
+      ...env,
+      AQUILLA_PG: new Proxy(env.AQUILLA_PG, {
+        get(target, prop) {
+          if (prop !== "prepare") return Reflect.get(target, prop, target)
+          return (sql: string) => {
+            if (sql.startsWith("SELECT origin FROM password_reset_tokens")) throw new Error("connection terminated")
+            return target.prepare(sql)
+          }
+        },
+      }),
+    }
+    const res = await app.request(
+      "/api/v2/auth/password-reset/reset",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, username, new_password: "rescuers-password-2" }) },
+      flaky,
+    )
+    expect(res.status).toBe(503)
+    expect((await login("nia", "rescuers-password-2")).status).toBe(401)
+  })
+
   it("refuses a rescue link at redemption once the account has left the organization that created it", async () => {
     const { id } = await createNia()
     const { link } = (await (await rescue("wendi", id)).json()) as { link: string }

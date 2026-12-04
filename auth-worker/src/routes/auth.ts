@@ -1570,15 +1570,25 @@ auth.post(
         await securityAttempt(c)
       }
       // Links minted for an org-created account (routes/org-accounts.ts) carry
-      // an origin. Read apart from the claim below, and a failed read means
-      // "an ordinary reset link", so a database that migration 0219 has not
-      // reached still resets passwords (it cannot hold either kind anyway).
-      const linkOrigin = (await c.env.AQUILLA_PG.prepare(
-        "SELECT origin FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?",
-      )
-        .bind(user.id, await sha256Hex(token))
-        .first<{ origin: string | null }>()
-        .catch(() => null))?.origin ?? null
+      // an origin. Read apart from the claim below so a database that
+      // migration 0219 has not reached still resets passwords: there the
+      // column is missing and no link of either kind can exist. Any other
+      // failed read refuses the reset, because the origin decides whether the
+      // rescue check below runs.
+      let linkOrigin: string | null = null
+      try {
+        linkOrigin = (await c.env.AQUILLA_PG.prepare(
+          "SELECT origin FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?",
+        )
+          .bind(user.id, await sha256Hex(token))
+          .first<{ origin: string | null }>())?.origin ?? null
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (!/column "?origin"? does not exist/i.test(message)) {
+          console.error("[password-reset] link origin read failed; refusing the reset:", err)
+          return c.json({ error: "Password reset is temporarily unavailable. Please try again." }, 503)
+        }
+      }
       // A rescue link was also shown to the person who asked for it. It stays
       // usable only while the account is still that organization's alone:
       // asked again here because the account may have gained access elsewhere

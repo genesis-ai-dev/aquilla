@@ -49,7 +49,11 @@ const sent: Array<{ kind: string; input: Record<string, unknown> }> = []
 
 vi.mock("@/lib/sync/events-emit", () => {
   const log = (kind: string, input: Record<string, unknown>) => { sent.push({ kind, input }) }
-  return {
+  // AQU-2837: the split builds its events and queues them in one batch; the
+  // batch lands each one as its emitter would.
+  const build = (kind: string) => (input: Record<string, unknown>) => ({ kind, input })
+  const byKind: Record<string, (i: never) => Promise<unknown>> = {}
+  const emitters = {
     emitCellRetime: async (i: { cellId: string; startMs: number; endMs: number }) => {
       log("retime", i)
       const l = server.get(i.cellId)
@@ -80,6 +84,25 @@ vi.mock("@/lib/sync/events-emit", () => {
       return `ev-${i.cellId}`
     },
     emitSourceCellReorder: async (i: Record<string, unknown>) => { log("reorder", i) },
+  }
+  Object.assign(byKind, {
+    retime: emitters.emitCellRetime, trim: emitters.emitCellAudioTrim, attach: emitters.emitCellAudioAttach,
+    create: emitters.emitSourceCellCreate, reorder: emitters.emitSourceCellReorder,
+  })
+  return {
+    ...emitters,
+    cellRetimeEvent: build("retime"),
+    cellAudioTrimEvent: build("trim"),
+    cellAudioAttachEvent: build("attach"),
+    sourceCellCreateEvent: build("create"),
+    sourceCellReorderEvent: build("reorder"),
+    afterCellAudioAttach: () => {},
+    afterCellAudioTrim: () => {},
+    enqueueEvents: async (events: Array<{ kind: string; input: Record<string, unknown> }>) => {
+      const out: Array<{ eventId: string }> = []
+      for (const e of events) out.push({ eventId: String(await byKind[e.kind]!(e.input as never) ?? "ev") })
+      return out
+    },
   }
 })
 

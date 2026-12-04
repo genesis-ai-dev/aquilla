@@ -511,6 +511,12 @@ orgs.get("/:orgId/portfolio", async (c) => {
   // different numbers, and neither one is an omitted field.
   const seesEveryLanguage =
     isAdmin || role >= READ_WALL_MAINTAINER || !laneReadWallEnabled(c.env.LANE_READ_WALL)
+  if (c.req.query("fields") === "projects") {
+    const { projects, nextCursor } = await listOrgPortfolioPage(
+      c.env, [orgId], { userId: user.id, isAdmin }, page, undefined, c.req.query("projectId"),
+    )
+    return c.json({ projects: projects.map(({ orgId: _orgId, ...project }) => project), nextCursor })
+  }
   const [{ projects, nextCursor }, activeLanguageCount] = await Promise.all([
     listOrgPortfolioPage(c.env, [orgId], { userId: user.id, isAdmin }, page),
     seesEveryLanguage
@@ -561,8 +567,9 @@ orgs.get("/:orgId/members/:userId/access", async (c) => {
     return c.json({ error: "org role >= maintainer required" }, 403)
   }
   const access = await getMemberEffectiveAccess(c.env, orgId, targetUserId)
-  if (role >= ROLE.OWNER || Number(user.id) === targetUserId) return c.json(access)
+  if (role >= ROLE.OWNER || Number(user.id) === targetUserId || access.projects.length === 0) return c.json(access)
   const vs = new ViewerScope(c.env, user)
+  await vs.preloadOrgProjects(orgId, access.projects.map((project) => project.projectId))
   const projects = []
   for (const project of access.projects) {
     if (await vs.canSeeProject(project.projectId, orgId)) projects.push(project)

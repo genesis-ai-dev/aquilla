@@ -788,22 +788,13 @@ auth.post("/logout", authMiddleware, async (c) => {
 //                       exportMinRole pattern in org-settings.ts if you need to
 //                       implement this path.
 //
-// PASSWORD changes are NOT offered here — see SWARM-TODO below.
+// PASSWORD changes are NOT offered here — see the note below.
 //
-// SWARM-TODO (password-reset policy): Decide whether self-serve password reset
-// (the existing /password-reset/request email-token flow) is sufficient, or
-// whether org Maintainer/Owner should be able to trigger a reset on behalf of
-// a subordinate user. If the latter, add a POST /api/v2/orgs/:orgId/members/:userId/reset-password
-// route gated at org MAINTAINER (600). Leave this decision to Ryder — do not
-// build it without sign-off.
-//
-// SWARM-TODO (admin credential reset): There is no route today for an org
-// Maintainer/Owner to reset a subordinate user's password. The email-token flow
-// (POST /api/v2/auth/password-reset/request) is self-serve only (requires the
-// user's email inbox). An org-managed reset path is a deliberate product
-// decision: if the programme manager needs to issue a new password to a
-// translator who has lost email access, a new admin route is needed. Track
-// separately.
+// An org-managed reset exists for accounts the organization itself created:
+// POST /api/v2/orgs/:orgId/accounts/:userId/rescue (routes/org-accounts.ts)
+// mints a set-password link for the org's Owner, or for the Maintainer who
+// created the account. Accounts people registered themselves have only the
+// self-serve email flow below.
 
 /** AQU-2259: the longest display name PATCH /auth/me accepts, after trimming. */
 const DISPLAY_NAME_MAX_LENGTH = 80
@@ -845,7 +836,7 @@ auth.patch("/me", authMiddleware, zValidator("json", patchMeSchema), async (c) =
 
   // AQU-436: password self-change is not offered here.
   // Use POST /api/v2/auth/password-reset/request (email-token flow).
-  // See SWARM-TODO above for the org-managed reset path.
+  // See the note above for the org-managed reset path.
   if (body.password !== undefined || body.new_password !== undefined) {
     return c.json(
       {
@@ -1577,6 +1568,17 @@ auth.post(
         c.set("user",recoveryUser)
         await securityAttempt(c)
       }
+      // The first link of an org-created account (routes/org-accounts.ts) is
+      // only ever mailed, so redeeming it proves the mailbox. No other link
+      // does: a rescue link may have been handed over by a person. Read apart
+      // from the claim below, and a failed read means "not a setup link", so
+      // a database that migration 0219 has not reached still resets passwords.
+      const setupLink = await c.env.AQUILLA_PG.prepare(
+        "SELECT 1 AS ok FROM password_reset_tokens WHERE user_id = ? AND token_hash = ? AND origin = 'account_setup'",
+      )
+        .bind(user.id, await sha256Hex(token))
+        .first<{ ok: number }>()
+        .catch(() => null)
       const passwordHash = await hashPasswordWerkzeugScrypt(new_password)
       // AQU-2536: claim once and commit all recovery effects together. A
       // competing request waits on the same token rows, then claims nothing.
@@ -1624,6 +1626,14 @@ auth.post(
       })
       if (!changed) return c.json({ error: "Invalid or expired token" }, 400)
       evictUserSessions(user.id)
+      if (setupLink) {
+        await c.env.AQUILLA_PG.prepare(
+          "UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = ?",
+        )
+          .bind(user.id)
+          .run()
+          .catch((err: unknown) => console.warn("[org-accounts] verify-on-setup failed (non-fatal):", err))
+      }
 
       return c.json({ message: "Password reset successful" })
     } catch (error) {

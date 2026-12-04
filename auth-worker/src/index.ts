@@ -82,6 +82,7 @@ import usersRoutes from "./routes/users"
 import meRoutes from "./routes/me"
 import accessRoutes from "./routes/access"
 import orgAccessRoutes from "./routes/org-access"
+import orgAccountsRoutes from "./routes/org-accounts"
 import orgAccessLaneRoutes from "./routes/org-access-lanes"
 import orgAccessPersonRoutes from "./routes/org-access-person"
 import accessAuditRoutes from "./routes/access-audit"
@@ -331,6 +332,7 @@ app.route("/api/v2/users", usersRoutes)
 app.route("/api/v2/users", accessRoutes)
 app.route("/api/v2/me", meRoutes)
 app.route("/api/v2/orgs", orgAccessRoutes)
+app.route("/api/v2/orgs", orgAccountsRoutes)
 app.route("/api/v2/orgs", orgAccessLaneRoutes)
 app.route("/api/v2/orgs", orgAccessPersonRoutes)
 app.route("/api/v2/orgs", accessAuditRoutes)

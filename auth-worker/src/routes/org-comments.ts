@@ -1,4 +1,5 @@
 // Organization membership opens the page. Project roles scope every page of data.
+import { loadVirtualSourceFile } from "../../../db/shared/virtual-source-store"
 import { Hono } from "hono"
 import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
@@ -10,7 +11,7 @@ import type { CommentRecord } from "../../../src/lib/sync/comments-read-types"
 const route = new Hono<AuthHonoEnv>()
 const cursorSchema = z.tuple([z.number().int().nonnegative(), z.string().min(1), z.string().min(1)])
 const pageSize = 200
-type Row = CommentRecord & { projectName: string; fileName: string | null }
+type Row = CommentRecord & { projectName: string; fileName: string | null; virtualSource: boolean | null }
 
 route.get("/:orgId/comments", authMiddleware, async (c) => {
   const orgId = Number(c.req.param("orgId"))
@@ -50,7 +51,7 @@ route.get("/:orgId/comments", authMiddleware, async (c) => {
             cm.body, cm.resolved <> 0 AS resolved, cm.author_id AS "authorId", cm.author_label AS "authorLabel",
             cm.created_at AS "createdAt", cm.updated_at AS "updatedAt", cm.deleted_at AS "deletedAt",
             cm.created_for_translated AS "createdForTranslated", cell.canonical_ref AS "cellRef",
-            p.name AS "projectName", f.name AS "fileName"
+            p.name AS "projectName", f.name AS "fileName", f.source_virtual AS "virtualSource"
        FROM comments cm JOIN projects p ON p.id = cm.project_id
        LEFT JOIN files f ON f.id = cm.file_id AND f.project_id = p.id AND f.deleted_at IS NULL
        LEFT JOIN LATERAL (SELECT canonical_ref FROM cells
@@ -62,8 +63,24 @@ route.get("/:orgId/comments", authMiddleware, async (c) => {
         ${cursor ? "AND (cm.created_at, cm.project_id, cm.comment_id) > (?, ?, ?)" : ""}
       ORDER BY cm.created_at, cm.project_id, cm.comment_id LIMIT ?`,
   ).bind(orgId, ...ids, ...(cursor ?? []), pageSize + 1).all<Row>()
+  const page = results.slice(0, pageSize)
+  // Only authorized rows in this page can name a manifest to read. Group by
+  // files.id (the primary key) so several comments share the same load.
+  if (c.env.SNAPSHOTS) {
+    const byFile = new Map<string, Row[]>()
+    for (const row of page) {
+      if (!row.virtualSource || row.cellRef != null || !row.cellId || !row.fileId) continue
+      const rows = byFile.get(row.fileId)
+      if (rows) rows.push(row)
+      else byFile.set(row.fileId, [row])
+    }
+    for (const [fileId, rows] of byFile) {
+      const file = await loadVirtualSourceFile(db, c.env.SNAPSHOTS, rows[0].projectId, fileId)
+      for (const row of rows) row.cellRef = file?.byCellId.get(row.cellId!)?.canonical_ref ?? null
+    }
+  }
   const labels = new Map<string, { id: string; name: string; files: Map<string, string> }>()
-  const comments = results.slice(0, pageSize).map(({ projectName, fileName, ...row }) => {
+  const comments = page.map(({ projectName, fileName, virtualSource: _virtualSource, ...row }) => {
     const project = labels.get(row.projectId) ?? { id: row.projectId, name: projectName, files: new Map<string, string>() }
     if (row.fileId && fileName) project.files.set(row.fileId, fileName)
     labels.set(project.id, project)

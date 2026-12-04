@@ -17,6 +17,7 @@
 import { verifyTokenForProject } from '../auth'
 import { readBlobConcepts } from './migrate-concepts'
 import { coerceExternalIds } from '../../../src/lib/terminology/external-ids'
+import { coercePronunciation, hasPronunciation } from '../../../src/lib/terminology/pronunciation'
 
 export interface ConceptsReadEnv {
   AQUILLA_PG?: AquillaDb
@@ -35,6 +36,7 @@ interface ConceptRowRaw {
   case_sensitive: number
   match_options: unknown
   external_ids: unknown
+  pronunciation: unknown
   created_by: string | null
   created_at: number
   updated_at: number
@@ -61,6 +63,12 @@ export interface ConceptExternalIdsOut {
   acai: string
 }
 
+/** Mirrors `ConceptPronunciation` in src/lib/terminology/model.ts. */
+export interface ConceptPronunciationOut {
+  phonetic?: string
+  audioId?: string
+}
+
 export interface ConceptRowOut {
   conceptId: string
   projectId: string
@@ -72,6 +80,8 @@ export interface ConceptRowOut {
   matchOptions: TermMatchOptionsOut | null
   /** The Bible entity the concept names; null when not linked. */
   externalIds: ConceptExternalIdsOut | null
+  /** How to say the source term; null when the concept has neither a spelling nor a clip. */
+  pronunciation: ConceptPronunciationOut | null
   createdBy: string | null
   createdAt: number
   updatedAt: number
@@ -147,6 +157,12 @@ function parseExternalIds(raw: unknown): ConceptExternalIdsOut | null {
   return acai ? { acai } : null
 }
 
+/** `pronunciation` as stored, or null: a malformed value, or the `{}` a clear stores. */
+function parsePronunciation(raw: unknown): ConceptPronunciationOut | null {
+  const value = coercePronunciation(raw)
+  return value && hasPronunciation(value) ? value : null
+}
+
 function toOut(row: ConceptRowRaw): ConceptRowOut {
   const status = row.status === 'active' || row.status === 'deprecated' ? row.status : 'draft'
   return {
@@ -159,6 +175,7 @@ function toOut(row: ConceptRowRaw): ConceptRowOut {
     caseSensitive: row.case_sensitive === 1,
     matchOptions: parseMatchOptions(row.match_options),
     externalIds: parseExternalIds(row.external_ids),
+    pronunciation: parsePronunciation(row.pronunciation),
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -202,7 +219,7 @@ export async function handleConceptsReadRequest(
   const parts: string[] = [
     'SELECT',
     '  concept_id, project_id, source_term, renderings, notes,',
-    '  status, case_sensitive, match_options, external_ids, created_by, created_at, updated_at, deleted_at',
+    '  status, case_sensitive, match_options, external_ids, pronunciation, created_by, created_at, updated_at, deleted_at',
     'FROM concepts',
     'WHERE project_id = ?',
   ]

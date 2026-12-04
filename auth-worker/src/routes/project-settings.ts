@@ -71,11 +71,11 @@ import { pushDirtyLinksAfterResponse } from "../lib/integrations/push"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { leadMaySaveTtsSettings, incomingRewritesHiddenVoices } from "../../../src/lib/lanes/voice-wall"
 import { ROLE, type AuthUser } from "../types"
+import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 import { ROLE_NAMES, resolveProjectRole } from "../services/project-permissions"
 import { roleRequiredBody, type RoleRequiredBody } from "../lib/role-denial"
 import {
   getTermbaseEditMinRoleForProject,
-  getOrgCountStructuralCellsForProject,
   getLanguageEditMinRoleForProject,
   getProjectOrgPolicy,
   type ProjectOrgPolicy,
@@ -113,8 +113,9 @@ import {
 } from "../../../src/lib/lanes/read-wall"
 import { lanesForScopeVisibility } from "../../../src/lib/lanes/scope-ids"
 import { loadTargetLaneIdentities, visibleTagsForMember } from "../../../db/shared/lane-visibility"
-import { grantNewLane } from "../../../db/shared/lane-grants"
+import { grantFirstTargetLane } from "../../../db/shared/lane-grants"
 import { grantCreatedLaneToActor } from "../services/lane-grants"
+import { applyNewLaneGrants, loadNewLaneGrantCandidates, unofferedPicks } from "../services/new-lane-grants"
 import { markProjectSyncLinksDirty } from "../../../db/shared/progress-sync-dirty"
 import type { AquillaDb } from "../../../db/shim/postgres"
 import { laneLanguage } from "../../../src/lib/lanes/lane-display"
@@ -129,8 +130,8 @@ import {
 import { loadOrgValidationDefaults } from "../../../db/shared/validation-threshold"
 import { ttsSettingsCapProblem } from "../../../db/shared/tts-settings-caps"
 import { castNameFromCellMetadata, copyCastsOntoSplitPieces, splitPieceBelongsTo, type SplitCastSource } from "../../../src/lib/audio/split-cast"
-import { mediaDefaultsFromOrgSettings, type MediaDefaults } from "../../../db/shared/media-setting-defaults"
-import { isSourceTextTier, type SourceTextTier } from "../../../db/shared/source-text-floor"
+import type { MediaDefaults } from "../../../db/shared/media-setting-defaults"
+import type { SourceTextTier } from "../../../db/shared/source-text-floor"
 import { readLegacyServerInstructions } from "../../../db/shared/load-translation-instructions"
 import { storedTranslationInstructions } from "../../../db/shared/translation-instructions"
 
@@ -247,8 +248,7 @@ async function withOrgDefaults(
   orgSourceTextFloor: SourceTextTier | null
   legacyProjectBriefText: string
 }> {
-  const [orgCountStructuralCells, orgThresholds, policy, orgMediaDefaults, orgSourceTextFloor, legacyProjectBriefText] = await Promise.all([
-    getOrgCountStructuralCellsForProject(env, projectId),
+  const [orgThresholds, policy, legacyProjectBriefText] = await Promise.all([
     // AQU-1771: the org's validation defaults, null when it set none. Read
     // here for the same reason as countStructuralCells: a project member who
     // is not in the org cannot read the org settings route.
@@ -257,9 +257,6 @@ async function withOrgDefaults(
     // need, for the same reason — plus the visibility floors this project
     // actually enforces, its own stricter values included.
     getProjectOrgPolicy(env, projectId, response.settings),
-    // AQU-1768: and its media defaults, for the same reason.
-    loadOrgMediaDefaults(env, projectId),
-    loadOrgSourceTextFloor(env, projectId),
     // AQU-2342: the agent's legacy free-text brief, a migrate-on-read source of
     // the project instructions the browser cannot read itself. Only while the
     // project has stored no instructions — after that no reader uses it.
@@ -267,7 +264,7 @@ async function withOrgDefaults(
       ? readLegacyServerInstructions(env.AQUILLA_PG, projectId)
       : Promise.resolve(""),
   ])
-  const { visibility } = policy
+  const { visibility, orgCountStructuralCells, orgMediaDefaults, orgSourceTextFloor } = policy
   return {
     ...response,
     orgCountStructuralCells,
@@ -294,55 +291,6 @@ async function withOrgDefaults(
     orgMediaDefaults,
     orgSourceTextFloor,
     legacyProjectBriefText,
-  }
-}
-
-/**
- * AQU-2647: the source-text floor the project's org set. Null when it set
- * none, the value is not a rung this build knows, or the project has no org.
- * A failed read reports none, so the floor stays the built-in Maintainer.
- */
-async function loadOrgSourceTextFloor(
-  env: AuthHonoEnv["Bindings"],
-  projectId: string,
-): Promise<SourceTextTier | null> {
-  try {
-    const row = await env.AQUILLA_PG.prepare(
-      `SELECT os.settings
-         FROM projects p
-         JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.id = ?`,
-    ).bind(projectId).first<{ settings: string | null }>()
-    const parsed: unknown = row?.settings ? JSON.parse(row.settings) : null
-    const tier = parsed && typeof parsed === "object"
-      ? (parsed as { sourceTextFloor?: unknown }).sourceTextFloor
-      : undefined
-    return isSourceTextTier(tier) ? tier : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * AQU-1768: the media defaults the project's org set (valid values only;
- * empty when it set none or the project has no org). Best-effort: a failed
- * read reports none, so the page shows each control's built-in default rather
- * than failing the settings response.
- */
-async function loadOrgMediaDefaults(
-  env: AuthHonoEnv["Bindings"],
-  projectId: string,
-): Promise<MediaDefaults> {
-  try {
-    const row = await env.AQUILLA_PG.prepare(
-      `SELECT os.settings
-         FROM projects p
-         JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.id = ?`,
-    ).bind(projectId).first<{ settings: string | null }>()
-    return mediaDefaultsFromOrgSettings(row?.settings ? JSON.parse(row.settings) : null)
-  } catch {
-    return {}
   }
 }
 
@@ -913,6 +861,19 @@ const createLaneSchema = z.object({
    * sends each language's choice; absent (every other caller) is Text.
    */
   delivers: z.enum(LANE_DELIVERS).optional(),
+  /**
+   * AQU-2355: who else gets the new lane. A lane created later reaches nobody
+   * below Maintainer on its own; the create step offers the people and teams
+   * on the project's other lanes (GET …/lanes/grant-candidates) and sends the
+   * ones ticked. Each person gets the role they hold on those lanes; each team
+   * is linked to the lane. Anyone not on that list is refused.
+   */
+  grants: z
+    .object({
+      userIds: z.array(z.number().int()).max(500).optional(),
+      teamIds: z.array(z.number().int()).max(200).optional(),
+    })
+    .optional(),
 })
 
 const archiveLaneSchema = z.object({
@@ -995,6 +956,22 @@ async function pushMondayAfterLaneChange(
 // stays in step so events, the external API, and older clients still resolve
 // a lane by its legacy tag. The id is never shown. A duplicate display name
 // is refused; the database does not have a unique constraint on name.
+// AQU-2355: the people and teams on this project's other lanes, for the
+// create-lane step to offer (unticked). Same floor as creating a lane. A caller
+// below Maintainer is offered only people and teams on lanes they can read.
+projectSettings.get("/:projectId/lanes/grant-candidates", authMiddleware, async (c) => {
+  const user = c.get("user")
+  const projectId = c.req.param("projectId") as string
+  const denied = await denyLanguageWrite(c.env, user, projectId)
+  if (denied) return c.json(denied, 403)
+  const role = await resolveProjectRole(c.env, user, projectId)
+  const candidates = await loadNewLaneGrantCandidates(c.env.AQUILLA_PG, projectId, {
+    id: user.id,
+    roleLevel: role?.level ?? 0,
+  })
+  return c.json(candidates)
+})
+
 projectSettings.post(
   "/:projectId/lanes",
   authMiddleware,
@@ -1005,6 +982,18 @@ projectSettings.post(
     const denied = await denyLanguageWrite(c.env, user, projectId)
     if (denied) return c.json(denied, 403)
     const body = c.req.valid("json")
+    // AQU-2355: the picks are checked against the offer before anything is
+    // written, so a refused pick leaves no lane behind.
+    const callerRole = (await resolveProjectRole(c.env, user, projectId))?.level ?? 0
+    const picks = body.grants ?? {}
+    const offered =
+      (picks.userIds?.length ?? 0) + (picks.teamIds?.length ?? 0) > 0
+        ? await loadNewLaneGrantCandidates(c.env.AQUILLA_PG, projectId, { id: user.id, roleLevel: callerRole })
+        : null
+    if (offered) {
+      const problem = unofferedPicks(offered, picks)
+      if (problem) return c.json({ error: problem }, 400)
+    }
     const current = await loadProjectSettings(c.env.AQUILLA_PG, projectId)
     // Only a real `legacy_tag ''` row is the old default. A missing row must
     // not borrow settings.targetLanguage — that would tag the new lane with
@@ -1046,13 +1035,17 @@ projectSettings.post(
       const error = created.problem === "duplicate" ? "duplicate_name" : created.problem
       return c.json({ error }, status)
     }
-    // AQU-1781: under the read wall a member below Maintainer sees only the
-    // lanes they hold a grant for, so a lane nobody is granted is invisible to
-    // every unscoped contributor while the inspector still calls them
-    // "Unscoped — full access". Grant it in the same request that creates it.
+    // AQU-2355: a lane grant grants only the lanes it lists. Under the read
+    // wall the new lane reaches Maintainers and Owners by role, its creator,
+    // and the people and teams picked in this step — nobody else. A project's
+    // FIRST target lane still goes to the members it already has, who could
+    // not have held a grant for a lane that did not exist.
     try {
-      await grantNewLane(c.env.AQUILLA_PG, projectId, { laneId: created.laneId }, user.id)
+      await grantFirstTargetLane(c.env.AQUILLA_PG, projectId, { laneId: created.laneId }, user.id)
       await grantCreatedLaneToActor(c.env.AQUILLA_PG, projectId, created.laneId, user.id)
+      if (offered) {
+        await applyNewLaneGrants(c.env.AQUILLA_PG, projectId, created.laneId, offered, picks, user.id)
+      }
     } catch (e) {
       // [Pen test] never echo driver text (can name tables/columns) to the client.
       console.error("[project-settings] write failed:", e)
@@ -1242,6 +1235,7 @@ async function splitsReadyToCopy(
   projectId: string,
   fileId: string,
   splits: readonly { cellId: string; sameKindAsFirst: readonly string[] }[],
+  r2?: ManifestR2Bucket,
 ): Promise<SplitCastSource[] | null> {
   const parentOf = new Map<string, string>()
   for (const split of splits) {
@@ -1264,6 +1258,16 @@ async function splitsReadyToCopy(
       .bind(projectId, fileId, ...ids)
       .all<{ cell_id: string; metadata: unknown }>()
     for (const row of rows.results ?? []) found.set(row.cell_id, row.metadata)
+    if (r2 && found.size < wanted.size) {
+      const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
+      if (vFile) {
+        for (const id of ids) {
+          if (found.has(id)) continue
+          const vRow = vFile.byCellId.get(id)
+          if (vRow && vRow.tombstoned_at == null) found.set(id, vRow.metadata)
+        }
+      }
+    }
   }
   for (const [pieceId, parentId] of parentOf) {
     if (!splitPieceBelongsTo(found.get(pieceId), parentId)) return null
@@ -1295,7 +1299,7 @@ projectSettings.post(
       return c.json({ error: "role >= project lead required" }, 403)
     }
     const { fileId, splits } = c.req.valid("json")
-    const ready = await splitsReadyToCopy(c.env.AQUILLA_PG, projectId, fileId, splits)
+    const ready = await splitsReadyToCopy(c.env.AQUILLA_PG, projectId, fileId, splits, c.env.SNAPSHOTS)
     if (!ready) return c.json({ error: "not a split piece" }, 422)
     for (let attempt = 0; attempt < 2; attempt++) {
       const current = await loadProjectSettings(c.env.AQUILLA_PG, projectId)

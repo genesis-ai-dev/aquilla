@@ -698,6 +698,13 @@ export const audio = defineNamespace({
     "audio.elevenLabs.keyStaysOnDevice": "Stays on this device",
     "audio.elevenLabs.getKey": "Get a key",
     "audio.elevenLabs.disconnect": "Disconnect",
+    "audio.elevenLabs.restrictedKeyNeeds": "A restricted key needs:",
+    "audio.elevenLabs.permissionOptional": "optional",
+    "audio.elevenLabs.permission.textToSpeech": "Reads lines aloud and plays voice previews.",
+    "audio.elevenLabs.permission.speechToSpeech": "Re-voices a recording with Change voice.",
+    "audio.elevenLabs.permission.voices": "Lists your voices, searches the voice library, adds library voices and clones voices.",
+    "audio.elevenLabs.permission.models": "Lists the speech models you can pick.",
+    "audio.elevenLabs.permission.user": "Shows the characters you have left and whether your plan can clone. Without it the key still works.",
     "audio.elevenLabs.accountUnavailable": "Couldn't check your ElevenLabs account.",
     "audio.elevenLabs.checkingAccount": "Checking your account\u2026",
     "audio.elevenLabs.charactersLeft": "{left} characters left",
@@ -903,9 +910,9 @@ export const audio = defineNamespace({
     "audio.consent.whisper.short":
       "After you save a recording, this device transcribes it automatically. The spoken words then light up in the cell as the recording plays. Recordings never leave this device.",
     "audio.consent.whisper.learnMore":
-      "A transcript preview under the cell shows whether the recording matches your text, sounds a " +
-      "little different (you can adopt what was heard), or that you edited after " +
-      "recording.\n\n{modifier}+click a word in the cell itself — not the transcript preview — to " +
+      "A transcript preview under the cell shows whether the recording matches your text, differs " +
+      "from it (on a line with no text yet, you can use the transcript as the text), or that you " +
+      "edited after recording.\n\n{modifier}+click a word in the cell itself — not the transcript preview — to " +
       "jump playback there. A plain click in the cell still places the cursor.\n\nManage or remove " +
       "this model later in Preferences → On-device AI models.",
     "audio.consent.mms.short":
@@ -3294,6 +3301,27 @@ export const audio = defineNamespace({
       },
       "audio.elevenLabs.disconnect": {
         description: "Small text button at the end of the connected ElevenLabs line that removes the saved key from this device.",
+      },
+      "audio.elevenLabs.restrictedKeyNeeds": {
+        description: "Muted lead-in under the ElevenLabs API key input, followed by small chips naming the permissions a restricted ElevenLabs key must have (e.g. 'Text to Speech', 'Voices: Write'). The chip names are ElevenLabs' own English labels and are not translated.",
+      },
+      "audio.elevenLabs.permissionOptional": {
+        description: "Small word after one ElevenLabs permission chip ('User: Read') saying the key works without it. Lowercase, very short.",
+      },
+      "audio.elevenLabs.permission.textToSpeech": {
+        description: "Tooltip on the 'Text to Speech' ElevenLabs permission chip under the API key input: what Aquilla uses that permission for.",
+      },
+      "audio.elevenLabs.permission.speechToSpeech": {
+        description: "Tooltip on the 'Speech to Speech' ElevenLabs permission chip: Aquilla's Change voice re-voices an existing recording in another voice.",
+      },
+      "audio.elevenLabs.permission.voices": {
+        description: "Tooltip on the 'Voices: Write' ElevenLabs permission chip: what Aquilla does with the user's ElevenLabs voices and ElevenLabs' public voice library. ElevenLabs is a brand name.",
+      },
+      "audio.elevenLabs.permission.models": {
+        description: "Tooltip on the 'Models' ElevenLabs permission chip: Aquilla lists ElevenLabs' text-to-speech models in a picker.",
+      },
+      "audio.elevenLabs.permission.user": {
+        description: "Tooltip on the optional 'User: Read' ElevenLabs permission chip: it only lets Aquilla show the account's remaining character quota and whether the plan allows voice cloning.",
       },
       "audio.elevenLabs.accountUnavailable": {
         description: "Shown on the connected ElevenLabs line (after 'ElevenLabs \u00b7 ') when the account lookup failed for a reason we cannot name (e.g. offline). A Retry button follows.",

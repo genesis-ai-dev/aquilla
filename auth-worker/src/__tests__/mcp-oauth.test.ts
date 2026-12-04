@@ -381,7 +381,7 @@ describe("OAuth organization grants across real consumers (AQU-1529)", () => {
     const cred = (await validateApiCredential(env.AQUILLA_PG, token, undefined, RESOURCE))!
     expect(cred.orgIds).toEqual(["10", "11"])
     expect((await listOrgsForCredential(env.AQUILLA_PG, cred)).map((org) => org.id)).toEqual(["10", "11"])
-    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).map((project) => project.id).sort()).toEqual(["beta", "p"])
+    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).projects.map((project) => project.id).sort()).toEqual(["beta", "p"])
     for (const project of ["p", "beta"]) {
       expect((await scopeCredentialToProject(env, cred, project)).ok).toBe(true)
       await expect(assertCredentialScope(env.AQUILLA_PG, cred, project)).resolves.toBeDefined()
@@ -409,7 +409,7 @@ describe("OAuth organization grants across real consumers (AQU-1529)", () => {
     expect(cred.orgIds).toEqual(["10"])
     expect((await scopeCredentialToProject(env, cred, "beta")).ok).toBe(false)
     await expect(assertCredentialScope(env.AQUILLA_PG, cred, "beta")).rejects.toMatchObject({ code: "scope_denied" })
-    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).map((project) => project.id)).toEqual(["p"])
+    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).projects.map((project) => project.id)).toEqual(["p"])
   })
 
   // [Pen test] Auth & session mgmt (2026-10-05, OPS-43). The test above covers

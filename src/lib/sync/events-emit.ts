@@ -17,9 +17,11 @@
 import { v7 as uuidv7 } from "uuid"
 import { enqueueOutboxEvent, enqueueOutboxEvents, type EnqueueBatchOptions } from "./outbox"
 import { getCqrsOutboxBridge } from "./cqrs-bridge"
+import { injectOptimisticAudioVote } from "@/lib/audio/audio-attachments-bus"
 import { noteLocalTakeChange } from "@/lib/audio/local-take-changes"
 import { canAttachSourceAudio, canImportSourceFiles, canPerform, floorKindFor, importDenialFloor, requiredRoleFor, ROLE, SOURCE_AUDIO_ATTACH_FLOOR } from "./role-policy"
-import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import { hasPronunciation } from "@/lib/terminology/pronunciation"
 import {
   OUTBOX_SCHEMA_VERSION,
   type OutboxEventKind,
@@ -361,6 +363,8 @@ export interface CellCommitInput {
   parentId: string | null
   /** AD-9 staleness pin: source row's `event_id`. Null for target-owned cells. */
   sourceEventId?: string | null
+  /** AQU-2459 Phase B: 122-bit source content hash observed at commit time. */
+  sourceContentHash?: string | null
   /**
    * AQU-538 / AQU-1902: the target lane this commit addresses — REQUIRED. `''`
    * names only a legacy project's default lane row (or a project with no target
@@ -438,6 +442,9 @@ function targetCellCommitEventInput(
       ...(input.valueHtml !== undefined ? { valueHtml: input.valueHtml } : {}),
       ...(input.sourceEventId !== undefined
         ? { sourceEventId: input.sourceEventId }
+        : {}),
+      ...(input.sourceContentHash !== undefined
+        ? { sourceContentHash: input.sourceContentHash }
         : {}),
       ...targetLaneFields(input),
       ...(input.aiSuggestion ? { ai_suggestion: true } : {}),
@@ -842,6 +849,8 @@ export interface CellAudioAttachInput {
    *  Only the transcription path sends it; the server keeps it through corrections. */
   asr?: { text: string; model: string }
   /** Provenance of an AI cleanup. New timings without it clear the server's mark. */
+  /** AQU-2733: these timings are a person's own words (a transcript save). */
+  byPerson?: boolean
   transcriptAi?: { model: string; at: number; changes: number }
   /** AQU-2327: a Station version's changes and lines, for its History row. */
   versionChanges?: VersionChanges
@@ -919,6 +928,7 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
       ...(input.pieceOf !== undefined ? { pieceOf: input.pieceOf } : {}),
       ...(input.asr !== undefined ? { asr: input.asr } : {}),
       ...(input.transcriptAi !== undefined ? { transcriptAi: input.transcriptAi } : {}),
+      ...(input.byPerson ? { byPerson: true } : {}),
       ...(input.versionChanges !== undefined ? { versionChanges: input.versionChanges } : {}),
       ...targetLaneFields(input),
     },
@@ -1653,8 +1663,9 @@ export interface CellAudioValidateInput {
   source?: TelemetrySource
   /**
    * AQU-1572: the recorder's own vote for a fresh take
-   * (`shouldAutoValidateFreshRecording`), not a listener's review. Telemetry
-   * only, never on the wire; reported as `auto: true`.
+   * (`shouldAutoValidateFreshRecording`), not a listener's review. Reported
+   * as `auto: true` in telemetry, and (AQU-2733) sent on the vote itself so
+   * the transcript check does not count it as a person's approval.
    */
   auto?: boolean
   /** AQU-1572: where in the app it was done ("cell", "selection", "batch"…). Telemetry only, never on the wire. */
@@ -1666,16 +1677,19 @@ export interface CellAudioValidateInput {
 /** Emit a `cell.audio.validate` — one person's vote on one take. */
 export async function emitCellAudioValidate(input: CellAudioValidateInput): Promise<string> {
   const analytics = posthog.scope(undefined, input.author)
-  const { eventId } = await enqueueEvent({
+  const sent = enqueueEvent({
     kind: "cell.audio.validate",
     projectId: input.projectId,
     fileId: input.fileId,
     cellId: input.cellId,
     parentId: null,
     author: input.author,
-    payload: { audioId: input.audioId, ...targetLaneFields(input) },
+    payload: { audioId: input.audioId, ...targetLaneFields(input), ...(input.auto ? { auto: true } : {}) },
     clientTs: input.clientTs,
   })
+  // AQU-2733: on the take at once, offline too — "N words differ" reads it.
+  injectOptimisticAudioVote(input.fileId, input.cellId, input.audioId, input.author, input.auto ? "auto" : "mine", sent.then((r) => r.eventId))
+  const { eventId } = await sent
   captureCellValidation(true, { // AQU-1572
     medium: "audio",
     projectId: input.projectId,
@@ -1702,7 +1716,7 @@ export interface CellAudioUnvalidateInput extends CellAudioValidateInput {
 /** Mirror of `emitCellAudioValidate` for withdrawing a vote. */
 export async function emitCellAudioUnvalidate(input: CellAudioUnvalidateInput): Promise<string> {
   const analytics = posthog.scope(undefined, input.author)
-  const { eventId } = await enqueueEvent({
+  const sent = enqueueEvent({
     kind: "cell.audio.unvalidate",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1716,6 +1730,8 @@ export async function emitCellAudioUnvalidate(input: CellAudioUnvalidateInput): 
     },
     clientTs: input.clientTs,
   })
+  injectOptimisticAudioVote(input.fileId, input.cellId, input.audioId, input.targetUsername || input.author, "none", sent.then((r) => r.eventId))
+  const { eventId } = await sent
   captureCellValidation(false, { // AQU-1572
     medium: "audio",
     projectId: input.projectId,
@@ -2587,6 +2603,8 @@ export interface TargetCellRepinInput {
   cellId: string
   /** The (now-current) source row's event_id to pin the target to. */
   sourceEventId: string
+  /** AQU-2459 Phase B: the (now-current) source unit's 122-bit content hash. */
+  sourceContentHash?: string | null
   /** The target row's event_id as observed when the reviewer opened the
    *  review panel. The server no-ops the update if the head has since
    *  moved (a translator re-committed) — the fresher pin wins. */
@@ -2622,6 +2640,7 @@ export async function emitTargetCellRepin(input: TargetCellRepinInput): Promise<
     author: input.author,
     payload: {
       sourceEventId: input.sourceEventId,
+      ...(input.sourceContentHash !== undefined ? { sourceContentHash: input.sourceContentHash } : {}),
       expectedTargetEventId: input.expectedTargetEventId,
       ...targetLaneFields(input),
     },
@@ -2664,6 +2683,8 @@ export interface TermCreateInput {
   match?: TermMatchOptions
   /** AQU-1693: the Bible entity the concept names. */
   externalIds?: ConceptExternalIds
+  /** How to say the source term. */
+  pronunciation?: ConceptPronunciation
   author: string
   clientTs?: number
 }
@@ -2684,6 +2705,7 @@ export async function emitTermCreate(input: TermCreateInput): Promise<string> {
       ...(input.caseSensitive ? { caseSensitive: true } : {}),
       ...(input.match ? { match: input.match } : {}),
       ...(input.externalIds?.acai ? { externalIds: input.externalIds } : {}),
+      ...(hasPronunciation(input.pronunciation) ? { pronunciation: input.pronunciation } : {}),
     },
     clientTs: input.clientTs,
   })
@@ -2701,6 +2723,8 @@ export interface TermUpdateInput {
   match?: TermMatchOptions
   /** AQU-1693: replaces the links; `{}` unlinks (an absent key leaves them alone). */
   externalIds?: ConceptExternalIds
+  /** Replaces the pronunciation; `{}` clears it (an absent key leaves it alone). */
+  pronunciation?: ConceptPronunciation
   author: string
   clientTs?: number
 }
@@ -2725,6 +2749,7 @@ export async function emitTermUpdate(input: TermUpdateInput): Promise<string> {
       ...(input.caseSensitive !== undefined ? { caseSensitive: input.caseSensitive } : {}),
       ...(input.match !== undefined ? { match: input.match } : {}),
       ...(input.externalIds !== undefined ? { externalIds: input.externalIds } : {}),
+      ...(input.pronunciation !== undefined ? { pronunciation: input.pronunciation } : {}),
     },
     clientTs: input.clientTs,
   })

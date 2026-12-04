@@ -120,13 +120,15 @@ describe("cell-audio projection", () => {
     expect(a[13]).toBe(JSON.stringify([{ word: "hi", t0: 0, t1: 0.5, start: 0, end: 2 }]))
     // 0186: asr_text, asr_model, transcript_ai — unset on a plain attach.
     expect(a.slice(14, 17)).toEqual([null, null, null])
-    expect(a[17]).toBe("evt-audio-1") // event_id
-    expect(a[18]).toBe(100) // created_ts = serverTs
-    expect(a[19]).toBe("dub") // role — nothing said 'source'
+    // AQU-2733: transcript_by_person — words with no person's mark are the machine's.
+    expect(a[17]).toBe(false)
+    expect(a[18]).toBe("evt-audio-1") // event_id
+    expect(a[19]).toBe(100) // created_ts = serverTs
+    expect(a[20]).toBe("dub") // role — nothing said 'source'
     // AQU-1591: lane_id's resolve subquery binds (project, role, role, tag).
-    expect(a.slice(21, 25)).toEqual(["p1", "dub", "dub", ""])
+    expect(a.slice(22, 26)).toEqual(["p1", "dub", "dub", ""])
     // AQU-1767: piece_of, last — null unless the attach is a piece being born.
-    expect(a.slice(25)).toEqual([null])
+    expect(a.slice(26)).toEqual([null])
   })
 
   it("attach: binds NULL for optional fields the payload omits", () => {
@@ -256,6 +258,10 @@ describe("cell-audio projection", () => {
     const clear = recorded.find((s) => s.sql.startsWith("UPDATE cell_audio SET transcript_ai = NULL"))
     expect(clear?.sql).toContain("role = 'source'")
     expect(clear?.args).toEqual(["p1", "f1", "c1"])
+    // AQU-2733 review (Nov 28): and the words are now a person's.
+    const mine = recorded.find((s) => s.sql.startsWith("UPDATE cell_audio SET transcript_by_person = true"))
+    expect(mine?.sql).toContain("role = 'source'")
+    expect(mine?.args).toEqual(["p1", "f1", "c1"])
   })
 
   // 2026-08-14: this test used to assert the OPPOSITE — that trims stayed a

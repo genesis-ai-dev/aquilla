@@ -104,6 +104,14 @@ export async function handleCellAudioReadRequest(
                    WHERE project_id = a.project_id AND role = 'target' AND legacy_tag = ''))`,
   })
 
+  // AQU-2733: `auto_validators` — the votes the recorder's app cast by
+  // itself on a fresh take (AudioRecordingModal, AQU-490's fresh-take rule).
+  // The vote says so itself (`auto: true` on the event) and the projection
+  // keeps it in `cell_audio_validators.auto`; a later vote by the same person
+  // replaces the row, so a clicked approval clears it. Rows stored before the
+  // marker existed read false and count as a person's. A person's approval
+  // beats the transcript check; the machine's does not.
+  //
   // AQU-490: the votes come back in the SAME statement, aggregated in a
   // lateral rather than joined. A plain join to cell_audio_validators would
   // return one row per (take, validator) and every take with two validators
@@ -122,13 +130,15 @@ export async function handleCellAudioReadRequest(
             a.trim_end_ms, a.target_offset_ms, a.recordings_offset_ms, a.gain_db, a.fade_in_ms,
             a.fade_out_ms, a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs, a.timings_json, a.selected,
             a.created_ts, a.validator_count, a.role, a.created_by, a.piece_of,
-            a.asr_text, a.asr_model, a.transcript_ai,
+            a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person,
             COALESCE(v.names, ARRAY[]::text[]) AS validators,
-            v.decided_ts AS validator_decided_ts
+            v.decided_ts AS validator_decided_ts,
+            COALESCE(v.auto_names, ARRAY[]::text[]) AS auto_validators
        FROM cell_audio a
        LEFT JOIN LATERAL (
          SELECT ARRAY_AGG(cav.username ORDER BY cav.decided_ts DESC) AS names,
-                jsonb_object_agg(cav.username, cav.decided_ts)::text AS decided_ts
+                jsonb_object_agg(cav.username, cav.decided_ts)::text AS decided_ts,
+                ARRAY_AGG(cav.username) FILTER (WHERE cav.auto) AS auto_names
            FROM cell_audio_validators cav
           WHERE cav.project_id = a.project_id AND cav.file_id = a.file_id
             AND cav.cell_id = a.cell_id AND cav.audio_id = a.audio_id

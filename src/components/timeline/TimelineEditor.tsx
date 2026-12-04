@@ -53,6 +53,7 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useTakeDeselected } from "./useTakeDeselected"
 import { useHistoryView } from "@/lib/history/useHistory"
 import { stepLabel } from "@/lib/history/step-label"
 import { beforeHistoryMove, redoLast, undoLast, type HistoryResult } from "@/lib/history/history"
@@ -373,7 +374,11 @@ export interface TimelineEditorProps {
   onEditInStation?(cellId: string, audioId: string): void
   /** AQU-2327: a plain click chose a take (the Station follows it while it shows). */
   onTakeChosen?(cellId: string, audioId: string): void
-  voteStateFor?(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  /** AQU-2811: the selected take was dropped (a click off it, onto another
+   *  line or a cue, or its track hidden). The Voices rail leaves the clip
+   *  inspector for Make speech. */
+  onTakeDeselected?(): void
+  voteStateFor?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean; refusal?: string }
   /** AQU-2585: why the take menu's Split here, Re-record, Rename, Delete take
    *  or approval cannot run for this person; each is greyed out with it.
    *  Absent: they all run. */
@@ -1380,6 +1385,7 @@ export function TimelineEditor({
   onVoteTake,
   onEditInStation,
   onTakeChosen,
+  onTakeDeselected,
   voteStateFor,
   takeMenuRefusals,
   onHistoryResult,
@@ -2988,6 +2994,7 @@ export function TimelineEditor({
   // not over it: S does nothing.
   const takeSel = selectedTake && selectedTake.cellId === selectedId ? selectedTake : null
   const takeSelCellFor = (slot: string) => (takeSel?.slot === slot ? takeSel.cellId : null)
+  useTakeDeselected(takeSel != null, onTakeDeselected)
   function selectedTakeCutAtPlayhead(): { cellId: string; audioId: string; atMs: number } | null {
     if (!takeSel) return null
     const sec = clock.displaySec()
@@ -5524,6 +5531,22 @@ export function TimelineEditor({
   // bar has no room for live in the corner ⋯ (`timelineSettings`).
   const topTools = (
     <>
+      {/* 2026-12-03 (Ryder: "I simply cannot figure out how to link a video"):
+          while the file has no film, linking one is a labelled button in the
+          bar, not only an icon-only Sources menu's row. The row stays, for
+          its linked / not-linked state. */}
+      {showSources && onRequestLinkVideo && canLinkVideo && !coreMediaUrl && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 gap-1.5 px-2"
+          data-testid="tl-link-film"
+          onClick={onRequestLinkVideo}
+        >
+          <Film className="h-3.5 w-3.5" aria-hidden />
+          {t("importExport.youtube.linkVideo")}
+        </Button>
+      )}
       {/* AQU-646 stage 6: ONE menu for everything that attaches material to
           the file already open — the film, the heard lines, the cast — as
           distinct from the Import button, which mints a NEW file. Three

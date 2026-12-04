@@ -80,6 +80,8 @@ import type { MediaTextSource, MediaTextSourceOption } from "@/lib/import/media-
 import { SdbhPanel } from "@/components/import/SdbhPanel"
 import { assertSourceUploadByteLength } from "@/lib/sync/source-upload"
 import { PreviewPanel, type ImportUploadProgress, type PreviewConfirmOptions } from "@/components/import/PreviewPanel"
+import { MediaUploadProgress } from "@/components/import/MediaUploadProgress"
+import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { UsfmStructureFindings } from "@/components/import/UsfmStructureFindings"
 import { formatBytesProgress } from "@/lib/format-bytes"
 import type { CellUnit, FileReference, ProjectTtsSettings } from "@/lib/parsers/types"
@@ -2581,6 +2583,10 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
   const [error, setError] = useState<string | null>(null)
   const [phase, setPhase] = useState<string>("")
   const [progress, setProgress] = useState<ImportUploadProgress | null>(null)
+  // AQU-2837: a big recording's or film's upload (bytes, speed, time left,
+  // waiting for the connection), and the Cancel that stops it.
+  const [mediaUpload, setMediaUpload] = useState<MultipartUploadProgress | null>(null)
+  const commitAbortRef = useRef<AbortController | null>(null)
   const parseAbortRef = useRef<AbortController | null>(null)
   const [mediaReview, setMediaReview] = useState<{
     id: string
@@ -3006,8 +3012,12 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
     ) => {
       setImporting(true)
       setProgress(null)
+      setMediaUpload(null)
       setPhase("")
       onCommitProgress?.(null)
+      commitAbortRef.current?.abort()
+      const commitAbort = new AbortController()
+      commitAbortRef.current = commitAbort
       onCommitError?.(null)
       const checkpoint = finalizationCheckpointRef.current
       if (checkpoint?.files === list) {
@@ -3082,6 +3092,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             } : {}),
             mediaTextSource: mediaSources?.get(file),
             ...(mediaModes?.get(file) ? { mediaMode: mediaModes.get(file) } : {}),
+            signal: commitAbort.signal,
+            onMediaUpload: (p) => setMediaUpload(p),
             origins: originsRef.current ?? undefined,
             getToken,
             alignReimportedIdml,
@@ -3112,6 +3124,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             },
           }, preparedByFile?.get(file))
           bytesBefore += file.size || 0
+          setMediaUpload(null)
           allRefs.push(...refs)
           allSpeakerPairs.push(...speakerPairs)
           if (skipped) allSkipped.push(...skipped)
@@ -3173,7 +3186,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             setError(handoffMessage)
             onCommitError?.(handoffMessage)
           }
-        } else {
+        } else if (!commitAbort.signal.aborted) {
+          // AQU-2837: Cancel (during a big upload) is not an error to show.
           setError(message)
           // AQU-430 (fix): also surface to the parent — during the preview screen
           // this UploadPanel is unmounted, so its local error would never show.
@@ -3185,6 +3199,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         originsRef.current = null
         setImporting(false)
         setProgress(null)
+        setMediaUpload(null)
+        if (commitAbortRef.current === commitAbort) commitAbortRef.current = null
         onCommitProgress?.(null)
         setPhase("")
         onCommitPhase?.("")
@@ -3314,7 +3330,9 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       {importing ? (
         <div className="w-full max-w-sm text-center">
           <p className="text-sm font-medium">{phase || t("importExport.action.importing")}</p>
-          {progress && progress.total > 0 ? (
+          {mediaUpload ? (
+            <MediaUploadProgress progress={mediaUpload} onCancel={() => commitAbortRef.current?.abort()} />
+          ) : progress && progress.total > 0 ? (
             <>
               <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div

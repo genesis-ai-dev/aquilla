@@ -15,7 +15,7 @@ import { readCapped } from "./read-capped"
 import { audioIdSeededWith, buildAudioId } from "../../../db/shared/audio-id"
 // Type-only: the implementation is reached by dynamic import below, so
 // there is no cycle between the two modules.
-import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
+import type { MultipartRequest, MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 
 const AUDIO_URL_SCHEME = "frontier-audio"
 
@@ -148,6 +148,9 @@ export interface UploadCellAudioArgs {
   /** Multipart path only: per-part progress, for the upload UI on a large
    *  file. The single-PUT path reports nothing (it is one request). */
   onProgress?: (progress: MultipartUploadProgress) => void
+  /** Multipart path only (AQU-2837): the request with a stall limit and
+   *  byte progress (part-request.ts). */
+  request?: MultipartRequest
 }
 
 const AUDIO_UPLOAD_ATTEMPTS = 3

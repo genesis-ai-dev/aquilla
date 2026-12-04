@@ -578,6 +578,16 @@ export const importExport = defineNamespace({
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
     "importExport.upload.uploadingFile": "Uploading {fileName}…",
+    // AQU-2837: a big recording's or film's upload, under its progress bar.
+    "importExport.upload.mediaSent": "{sent} of {total}",
+    "importExport.upload.mediaRate": "{rate}/s",
+    "importExport.upload.mediaMinutesLeft": plural({
+      one: "about {count} minute left",
+      other: "about {count} minutes left",
+    }),
+    "importExport.upload.mediaUnderAMinute": "less than a minute left",
+    "importExport.upload.waitingForConnection": "Waiting for connection…",
+    "importExport.upload.mediaResumed": "Carrying on from where the last upload of this file stopped.",
     "importExport.upload.aligningIdmlStyles": "Aligning styles in {fileName}… {count}/{total}",
     "importExport.upload.notAttempted": "not attempted after an earlier file failed",
     "importExport.upload.castAssignmentsLabel": "Cast assignments",
@@ -2544,6 +2554,18 @@ export const importExport = defineNamespace({
       "importExport.upload.uploadingFile": {
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
+      },
+      "importExport.upload.mediaSent": {
+        description: "Under a big recording's or film's upload bar: how much of the file has been sent.",
+        placeholders: { sent: "Amount sent, already formatted with its unit (e.g. 512.0 MB).", total: "The file's size, already formatted with its unit." },
+      },
+      "importExport.upload.mediaRate": {
+        description: "Under a big recording's or film's upload bar: how fast it is uploading, per second.",
+        placeholders: { rate: "Amount per second, already formatted with its unit (e.g. 0.6 MB)." },
+      },
+      "importExport.upload.mediaMinutesLeft": {
+        description: "Under a big recording's or film's upload bar: roughly how long the upload has left.",
+        placeholders: { count: "Whole minutes left." },
       },
       "importExport.upload.aligningIdmlStyles": {
         description:

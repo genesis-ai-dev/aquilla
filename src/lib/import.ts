@@ -29,6 +29,8 @@ import { mediaFileTooLargeMessage } from "./audio/media-limit"
 import { buildAudioId, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "./audio/upload"
 import { analyseSpeechInFile } from "./audio/speech-analysis"
 import { tileSegments } from "./timeline/tile-segments"
+import type { MultipartUploadProgress } from "./audio/multipart-upload"
+import { weakNetworkPartRequest } from "./audio/part-request"
 import { recordMediaImportSeed, buildMediaSeedCells } from "./audio/auto-transcribe"
 import { createMediaCueSpecs } from "./import/media-cues"
 import { youTubeVideoId } from "./video/youtube"
@@ -609,6 +611,9 @@ export interface ImportContext {
    * (the workspace consumes the seed this leaves). Default "whole".
    */
   mediaMode?: "whole" | "transcribe"
+  /** AQU-2837: a big recording's or film's upload, part by part: bytes sent,
+   *  speed, time left, and whether it is waiting for the connection. */
+  onMediaUpload?: (progress: MultipartUploadProgress) => void
 }
 
 type PrepareImportContext = Pick<
@@ -2272,6 +2277,8 @@ export function createMediaFileCommit(
       artifactName: file.name,
       getSyncToken: (_p, f) => ctx.getToken(f),
       signal: ctx.signal,
+      ...(ctx.onMediaUpload ? { onProgress: ctx.onMediaUpload } : {}),
+      request: weakNetworkPartRequest,
     })
     return { durationMs, specs, cells, upload }
   }

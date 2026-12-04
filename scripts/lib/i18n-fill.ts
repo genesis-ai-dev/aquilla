@@ -196,6 +196,62 @@ const placeholdersIn = (text: string): string[] => [...new Set([...text.matchAll
 
 const withoutPlaceholders = (text: string) => text.replace(/\{[^{}]*\}/g, " ")
 
+/**
+ * A web address and a host name (`example.org`, which is also how an email
+ * address is caught: its domain), and a run of seven or more digits (a phone
+ * number). Lower-cased; a number by its digits alone, so `+1 (555) 010-9999`
+ * and `15550109999` are the same thing.
+ */
+const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'{}]+/gi
+const HOST_PATTERN = /\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}\b/gi
+const PHONE_PATTERN = /\+?\d[\d\s().-]{5,}\d/g
+
+function contactPoints(text: string): string[] {
+  const found: string[] = []
+  for (const m of text.matchAll(URL_PATTERN)) found.push(m[0].toLowerCase())
+  for (const m of text.matchAll(HOST_PATTERN)) found.push(m[0].toLowerCase())
+  for (const m of text.matchAll(PHONE_PATTERN)) {
+    const digits = m[0].replace(/\D/g, "")
+    if (digits.length >= 7) found.push(digits)
+  }
+  return found
+}
+
+/** Reserved for examples (RFC 2606), so a localized placeholder may use them. */
+const EXAMPLE_HOST = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/
+
+let englishHosts: Set<string> | undefined
+
+/** Every host name the English interface mentions anywhere (monday.com, aquilla.app). */
+function hostsInEnglish(): Set<string> {
+  if (englishHosts) return englishHosts
+  englishHosts = new Set()
+  for (const value of Object.values(en) as MessageValue[]) {
+    for (const m of flat(value).matchAll(HOST_PATTERN)) englishHosts.add(m[0].toLowerCase())
+  }
+  return englishHosts
+}
+
+/**
+ * The links, host names and phone numbers a translation has that its English
+ * does not. The fill lands with no person reading it (i18n-fill.yml merges it
+ * and the release line carries it), so a model or provider that answers
+ * "Saved. Questions? Write to help@example.net" would put that address in
+ * front of every user of the locale. A translation has no reason to add one.
+ * Allowed: what the string's own English has, a host the English interface
+ * names elsewhere, and the reserved example domains a placeholder uses.
+ */
+export function addedContactPoints(english: string, value: string): string[] {
+  const source = withoutPlaceholders(english).toLowerCase()
+  const sourceDigits = source.replace(/\D/g, "")
+  return [...new Set(contactPoints(withoutPlaceholders(value)))].filter((point) => {
+    if (/^\d+$/.test(point)) return !sourceDigits.includes(point)
+    if (source.includes(point)) return false
+    if (point.includes("://")) return true
+    return !EXAMPLE_HOST.test(point) && !hostsInEnglish().has(point)
+  })
+}
+
 /** Every placeholder the English side of `key` can supply, plus its count variable. */
 function allowedPlaceholders(key: MessageKey): Set<string> {
   const plural = pluralMessageFor(key)
@@ -225,6 +281,8 @@ export function leafIssue(locale: string, leaf: string, english: string, value: 
     const dropped = placeholdersIn(english).filter((name) => !used.has(name))
     if (dropped.length > 0) return `drops {${dropped.join("}, {")}}`
   }
+  const contact = addedContactPoints(english, value)
+  if (contact.length > 0) return `adds ${contact.join(", ")}, which the English does not have`
   const script = LOCALE_SCRIPT[locale]
   if (script && /\p{L}/u.test(withoutPlaceholders(english)) && !script.test(withoutPlaceholders(value))) {
     return `is not written in the script of this language`

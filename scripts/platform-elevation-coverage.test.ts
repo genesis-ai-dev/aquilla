@@ -422,7 +422,7 @@ const LEDGER: Record<string, LedgerState> = {
   "team.ts": "delegates", // 1 write: POST /team/messages
   "team-handoffs.ts": "delegates", // 2 writes: raise + assign/answer/resume
 
-  // ── undecided (29) — the open queue, not a clean bill ──────────────────
+  // ── undecided (30) — the open queue, not a clean bill ──────────────────
   // OPS-48's ranked remainder, with its write counts. source-linking.ts was
   // the head of this list and is now decided (OPS-51), then
   // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56), then
@@ -460,6 +460,7 @@ const LEDGER: Record<string, LedgerState> = {
   "import-classify.ts": "undecided",
   "import-recording-names.ts": "undecided", // #1763 (AQU-2302): resolves project + org roles, decides nothing
   "import-sandbox.ts": "undecided",
+  "org-comments.ts": "undecided", // Read-only. Org and project roles can include platform power.
   "scene-briefs.ts": "undecided",
   "style-rules.ts": "undecided",
   "tools-build.ts": "undecided",
@@ -684,8 +685,9 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // blind to them while their thirteen writes rested on platform power (see
     // `helperImportsOf`). So the denominator moves 55 → 59 and the covered
     // count 24 → 30: +1 deciding, +5 delegating, −2 undecided.
+    // AQU-2741 adds a read-only org comments route with no separate elevation decision.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 22, delegates: 8, undecided: 29 })
+      .toEqual({ decides: 22, delegates: 8, undecided: 30 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

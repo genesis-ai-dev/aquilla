@@ -674,7 +674,7 @@ export function ProjectOverview() {
   const loadRow = useCallback(async () => {
     if (!jwt || portfolioOrgId == null) return
     try {
-      const list = await getPortfolio(jwt, portfolioOrgId)
+      const list = await getPortfolio(jwt, portfolioOrgId, id)
       setAudio(list.find((p) => p.id === id) ?? null)
     } catch {
       setAudio(null)

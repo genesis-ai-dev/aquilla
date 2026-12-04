@@ -3314,6 +3314,17 @@ export const editor = defineNamespace({
       // entry — a placeholder and an accessibility name; the rest of that batch
       // inherits the namespace description above.
       // AQU-1391. Both carry a placeholder, so both need their own entry.
+      // AQU-2835: count-governed, with a placeholder, so it needs its own entry.
+      "editor.evenOut.tooSlow": {
+        description:
+          "A notice after Even out loudness, when some takes could not be " +
+          "downloaded because the connection stalled or dropped. Those takes keep " +
+          "their own volume. Plain and calm: the person did nothing wrong, and " +
+          "trying again on a better connection fixes it.",
+        placeholders: {
+          count: "How many takes could not be measured. 1 or more.",
+        },
+      },
       "editor.repetition.badge": {
         description:
           "A compact badge on a source row saying its source text is not unique " +

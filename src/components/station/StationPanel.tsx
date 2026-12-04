@@ -34,6 +34,7 @@ import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { isApplePlatform } from "@/lib/platform"
 import { versionOfId } from "@/lib/station/version"
 import { saveStationVersion, type VersionPlacement } from "@/lib/station/save"
+import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
 import {
   clearStationMessage,
   openInStation,
@@ -201,6 +202,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   const [hovering, setHovering] = useState(false)
   const [insertOpen, setInsertOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  // AQU-2836: Save's Cancel, while the recording uploads.
+  const saveAbort = useRef<AbortController | null>(null)
   const [saveMenu, setSaveMenu] = useState(false)
   const changedText = useChangedText()
   const unsaved = ed.ops.length > 0
@@ -342,6 +345,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     setSaving(true)
     setSaveMenu(false)
     ed.pause()
+    const abort = new AbortController()
+    saveAbort.current = abort
     try {
       const samples = renderSegments(ed.placed, ed.lookup, ed.pcm.rate)
       const L = samples.length / ed.pcm.rate
@@ -418,6 +423,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         // Item 30: what changed and where it went, for its History row.
         changes: { kinds: versionKinds(ed.ops), usedOn: targets.map((p) => p.cell.id) },
         mode: how.mode,
+        signal: abort.signal,
       })
       const n = versionOf(take) + 1
       ed.clearDraft()
@@ -433,8 +439,17 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       const openIdx = targets.findIndex((p) => p.cell.id === target.cellId)
       openInStation({ fileId: take.fileId, cellId: target.cellId, audioId: res.audioIds[Math.max(0, openIdx)] }, { message: text })
     } catch (e) {
-      setMessage(t("editor.station.saveFailed", { message: e instanceof Error ? e.message : String(e) }))
+      // AQU-2836: the draft is untouched on any failure; say so. A dropped or
+      // stalled connection, or Cancel, needs no technical reason after it.
+      setMessage(
+        abort.signal.aborted
+          ? t("editor.station.notSavedKept")
+          : isNetworkFailure(e)
+            ? t("editor.station.notSavedConnection")
+            : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) }),
+      )
     } finally {
+      if (saveAbort.current === abort) saveAbort.current = null
       setSaving(false)
     }
   }
@@ -577,6 +592,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
                   saving={saving}
                   locked={recording}
                   onSave={(how) => void save(how)}
+                  onCancelSave={() => saveAbort.current?.abort()}
                   menuOpen={saveMenu}
                   onMenuOpen={setSaveMenu}
                 />

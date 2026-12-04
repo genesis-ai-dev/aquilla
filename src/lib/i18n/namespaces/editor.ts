@@ -1787,6 +1787,10 @@ export const editor = defineNamespace({
     "editor.station.saved": "Saved as version {n}, used on {line}. The original recording is kept.",
     "editor.station.savedEverywhere": "Saved as version {n}, used everywhere ({lines}). The original recording is kept.",
     "editor.station.saveFailed": "The new version couldn’t be saved: {message}",
+    // AQU-2836: Save failed or was cancelled; the edits (the draft) are untouched.
+    "editor.station.notSavedKept": "Not saved, your edits are kept.",
+    "editor.station.notSavedConnection": "Not saved, your edits are kept. The connection is too slow or gone: save again when it's back.",
+    "editor.station.notSavedReason": "Not saved, your edits are kept. {message}",
     "editor.station.notAudio": "“{name}” isn’t an audio file the browser can read.",
     "editor.station.insertLost": "Not saved: audio you inserted is no longer on this device, so it would be saved as silence. Select the silent stretch and delete it: that clears it and keeps your later edits.",
     "editor.station.insertFailed": "Not saved: audio you inserted couldn't be loaded, so it would be saved as silence. Try again, or select the silent stretch and delete it: that clears it and keeps your later edits.",
@@ -4124,6 +4128,12 @@ export const editor = defineNamespace({
         description: "Message when saving a new version fails; nothing was changed.",
         placeholders: {
           message: "The reason.",
+        },
+      },
+      "editor.station.notSavedReason": {
+        description: "Message when Save in the Station fails; the unsaved edits are still there to save again.",
+        placeholders: {
+          message: "The reason, as the app or server gave it.",
         },
       },
       "editor.station.notAudio": {

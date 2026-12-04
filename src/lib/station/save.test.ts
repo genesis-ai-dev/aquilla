@@ -87,6 +87,28 @@ describe("Save as new version", () => {
     await vi.waitFor(() => expect(overlays.trim.some((o) => o.audioId === res.audioIds[0] && typeof o.loudnessLufs === "number")).toBe(true))
   })
 
+  // AQU-2836: the upload is stall-timed with retries of seconds, and Cancel
+  // pressed as it finishes attaches nothing.
+  it("uploads with a stall-timed fetch and second-long retries, and a cancelled save attaches nothing", async () => {
+    const { uploadCellAudio, deleteCellAudio } = await import("@/lib/audio/upload")
+    const abort = new AbortController()
+    vi.mocked(uploadCellAudio).mockImplementationOnce(async (a) => {
+      abort.abort()
+      return { audioId: a.audioId, ext: "wav", url: `frontier-audio://${a.audioId}.wav`, sizeBytes: 1 }
+    })
+    await expect(saveStationVersion({
+      projectId: "p", samples: new Float32Array(4800), rate: 48000,
+      placements: [base], author: "ana", getSyncToken: async () => "jwt", where: { fileId: "f" },
+      signal: abort.signal,
+    })).rejects.toThrow("cancelled")
+    const args = vi.mocked(uploadCellAudio).mock.calls.at(-1)![0]
+    expect(args.signal).toBe(abort.signal)
+    expect(args.retryDelaysMs).toEqual([2_000, 5_000])
+    expect(typeof args.fetchFn).toBe("function")
+    expect(calls.attach).toHaveLength(0)
+    expect(deleteCellAudio).toHaveBeenCalled()
+  })
+
   // Re-check S3: the save never waits for the meter; it measures after.
   it("finishes without waiting for the meter, which runs after it", async () => {
     let open: () => void = () => {}

@@ -24,6 +24,7 @@
 // The orchestrator takes an injected decode/fetch so tests can supply fakes;
 // production wires real Web Audio + sync-worker fetch.
 
+import { pushOverruns, type EpisodeLayout } from "@/lib/export/episode-overrun"
 import { applyClipLevelPcm, exportGainDb, guardPeak, levelFields } from "@/lib/export/clip-level"
 import JSZip from "jszip"
 import { resolvePcmWindow } from "@/lib/audio/pcm-window"
@@ -496,6 +497,10 @@ export interface ExportAudioArgs {
    * land on one track, and the blob that comes back is that WAV, not a zip.
    */
   singleTrack?: boolean
+  /** AQU-2811, single track only: "no-overlap" moves a line later when the
+   *  take before it is still speaking (episode-overrun.ts) instead of summing
+   *  the two. Absent or "timed": every line at its own time. */
+  episodeLayout?: EpisodeLayout
   /** Stops the export between takes. The promise rejects with the signal's
    *  AbortError, and nothing is downloaded. */
   signal?: AbortSignal
@@ -634,14 +639,16 @@ export async function exportAudioByCharacter(
       args.onProgress?.(done, totalClips)
     }
     if (placed.length === 0) continue // no placeable, decodable audio
+    const laidOut =
+      args.singleTrack && args.episodeLayout === "no-overlap" ? pushOverruns(placed, TARGET_RATE) : placed
     // ONE CHARACTER AT A TIME, and released before the next. A forty-minute
     // track is ~115M samples; holding every character's at once is how this
     // falls over on a real episode. The Blob may be backed by disk, the
     // Int16Array cannot be.
     const durationSec = trackDurationSec(
-      placed.map((c) => ({ startSec: c.startSec, lengthSec: c.pcm.length / TARGET_RATE, endSec: c.endSec })),
+      laidOut.map((c) => ({ startSec: c.startSec, lengthSec: c.pcm.length / TARGET_RATE, endSec: c.endSec })),
     )
-    const track = placeClips(placed, durationSec, TARGET_RATE)
+    const track = placeClips(laidOut, durationSec, TARGET_RATE)
     if (track.length === 0) continue
     const wav = encodeWavPcm16Chunks([track], TARGET_RATE)
     if (args.singleTrack) {

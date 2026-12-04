@@ -60,6 +60,26 @@ const addRecording = () =>
   fireEvent.change(fileInput(), { target: { files: [new File([new Uint8Array([1])], "maria.wav", { type: "audio/wav" })] } })
 
 describe("ElevenLabsConnectCard", () => {
+  // AQU-2811: the permissions a restricted key needs sit under the key field,
+  // named as ElevenLabs' key page names them, and go once a key is connected.
+  it("lists the permissions a restricted key needs under the key field", async () => {
+    render(<ElevenLabsConnectCard projectId="p1" session={session} />)
+    const list = screen.getByTestId("elevenlabs-key-permissions")
+    const chips = within(list).getAllByRole("listitem").map((li) => li.textContent)
+    expect(chips).toEqual([
+      "Text to Speech",
+      "Speech to Speech",
+      "Voices: Write",
+      "Models",
+      "User: Read (optional)",
+    ])
+    expect(within(list).getByText("Text to Speech")).toHaveAttribute("title", "Reads lines aloud and plays voice previews.")
+
+    act(() => setElevenLabsKey("sk_full"))
+    await screen.findByTestId("elevenlabs-connected")
+    expect(screen.queryByTestId("elevenlabs-key-permissions")).toBeNull()
+  })
+
   // A restricted key without `user_read` connects on the voice list (the
   // worker's check); the line must not show a made-up "0 characters left".
   it("connects a restricted key and says Connected in place of a quota", async () => {

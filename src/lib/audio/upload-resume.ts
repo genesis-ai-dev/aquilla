@@ -6,8 +6,14 @@
 // are cleared after 7 days). So what the upload needs to carry on is kept
 // here, in IndexedDB: the upload id, the part size, each acknowledged part's
 // etag, and the file it came from (name, size, last modified). Picking the
-// same file again for the same file in the project finds the record and
-// sends only the parts still missing.
+// same file again in the same project finds the record and sends only the
+// parts still missing.
+//
+// The record is keyed on the project and the picked file alone, never on the
+// project file it was going into: an import makes a new project file for each
+// pick, so a key with that file's id never matched again. The record says
+// which project file it was (`fileId`), and an import picking the same file
+// carries on into that one (import.ts `createMediaFileCommit`).
 //
 // The server can't list an upload's parts (the Workers R2 binding has no
 // listParts), so this record is the only list there is. A record the server
@@ -26,6 +32,7 @@ export interface UploadResumeRecord {
   /** `uploadResumeKey(...)`. */
   key: string
   projectId: string
+  /** The project file the upload goes into: a resumed import reuses it. */
   fileId: string
   /** The object's name, kept so the parts land under the same one. */
   audioId: string
@@ -38,6 +45,9 @@ export interface UploadResumeRecord {
   size: number
   lastModified: number
   savedAt: number
+  /** What the caller says the upload is part of (an import's lines); a pick
+   *  with a different tag doesn't carry on from this record. */
+  tag?: string
 }
 
 export interface UploadResumeStore {
@@ -60,18 +70,47 @@ export function pickedFileIdentity(blob: Blob): PickedFileIdentity | null {
   return { name: f.name, size: blob.size, lastModified: f.lastModified }
 }
 
-export function uploadResumeKey(projectId: string, fileId: string, ext: string, file: PickedFileIdentity): string {
-  return [projectId, fileId, ext, file.name, file.size, file.lastModified].join("\u0000")
+/** The project plus the picked file (name, size, last modified). */
+export function uploadResumeKey(projectId: string, file: PickedFileIdentity): string {
+  return [projectId, file.name, file.size, file.lastModified].join("\u0000")
 }
 
-/** A record the next pick of this file can carry on from. */
-export function resumableRecord(rec: UploadResumeRecord | null, now: number, size: number, ext: string): UploadResumeRecord | null {
+/** A record the next pick of this file can carry on from. With `tag`, only a
+ *  record saved with the same tag. */
+export function resumableRecord(rec: UploadResumeRecord | null, now: number, size: number, ext: string, tag?: string): UploadResumeRecord | null {
   if (!rec) return null
   if (now - rec.savedAt > UPLOAD_RESUME_MAX_AGE_MS) return null
   if (rec.size !== size || rec.ext !== ext || !(rec.partSize > 0)) return null
+  if (tag !== undefined && rec.tag !== tag) return null
   // Only an unbroken run 1…n can be carried on.
   if (!rec.parts.every((p, i) => p.partNumber === i + 1 && typeof p.etag === "string" && p.etag)) return null
   return rec
+}
+
+/**
+ * The unfinished upload an earlier pick of this file left in this project, to
+ * carry on from; null when there is none to carry on. A record that can't be
+ * carried on (too old, a different file, a different tag) is dropped here, so
+ * the pick starts over cleanly.
+ */
+export async function findUploadResume(
+  projectId: string,
+  file: PickedFileIdentity,
+  ext: string,
+  opts: { tag?: string; store?: UploadResumeStore | null; now?: number } = {},
+): Promise<UploadResumeRecord | null> {
+  const store = opts.store === undefined ? idbUploadResumeStore : opts.store
+  if (!store) return null
+  const key = uploadResumeKey(projectId, file)
+  const found = await store.get(key)
+  const kept = resumableRecord(found, opts.now ?? Date.now(), file.size, ext, opts.tag)
+  if (found && !kept) await store.delete(key)
+  return kept
+}
+
+/** Drop the record for this pick (its project file is gone): the next pick starts over. */
+export async function forgetUploadResume(projectId: string, file: PickedFileIdentity, store: UploadResumeStore | null = idbUploadResumeStore): Promise<void> {
+  await store?.delete(uploadResumeKey(projectId, file))
 }
 
 interface ResumeDB extends DBSchema {

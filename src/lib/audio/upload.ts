@@ -150,6 +150,8 @@ export interface UploadCellAudioArgs {
   /** Multipart path only (AQU-2837): the request with a stall limit and
    *  byte progress (part-request.ts). */
   request?: MultipartRequest
+  /** Multipart path only (AQU-2837): see `UploadCellAudioMultipartArgs.resumeTag`. */
+  resumeTag?: string
 }
 
 const AUDIO_UPLOAD_ATTEMPTS = 3

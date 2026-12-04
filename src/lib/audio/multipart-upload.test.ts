@@ -399,7 +399,7 @@ describe("uploadCellAudioMultipart on a weak connection (AQU-2837)", () => {
     const store = memoryUploadResumeStore()
     const file = tenFile()
     await store.put({
-      key: uploadResumeKey("p1", "f1", "mp4", { name: file.name, size: file.size, lastModified: file.lastModified }),
+      key: uploadResumeKey("p1", { name: file.name, size: file.size, lastModified: file.lastModified }),
       projectId: "p1", fileId: "f1", audioId: "audio-old", ext: "mp4", uploadId: "gone", partSize: 4,
       parts: [{ partNumber: 1, etag: "etag-old" }], name: file.name, size: 10, lastModified: file.lastModified, savedAt: Date.now(),
     })
@@ -424,5 +424,39 @@ describe("uploadCellAudioMultipart on a weak connection (AQU-2837)", () => {
     expect(resumableRecord(rec, 7 * 24 * 60 * 60 * 1000, 10, "mp4")).toBeNull()
     expect(resumableRecord(rec, 1000, 11, "mp4")).toBeNull()
     expect(resumableRecord({ ...rec, parts: [{ partNumber: 2, etag: "e2" }] }, 1000, 10, "mp4")).toBeNull()
+  })
+
+  it("carries on only into the project file the kept upload was going into, with the same tag", async () => {
+    const file = tenFile()
+    const kept = {
+      key: uploadResumeKey("p1", file),
+      projectId: "p1", fileId: "f-other", audioId: "audio-old", ext: "mp4", uploadId: "up-old", partSize: 4,
+      parts: [{ partNumber: 1, etag: "etag-old" }], name: file.name, size: 10, lastModified: file.lastModified, savedAt: Date.now(),
+      tag: "lines-a",
+    }
+    // Another project file: its parts are under that file, so not carried on.
+    const store = memoryUploadResumeStore()
+    await store.put(kept)
+    const a = makeServer()
+    await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn: a.fetchFn, resumeStore: store, resumeTag: "lines-a" })
+    expect(a.calls.filter((c) => c.phase === "create")).toHaveLength(1)
+    // The same project file, other lines: not carried on.
+    await store.put({ ...kept, fileId: "f1" })
+    const b = makeServer()
+    await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn: b.fetchFn, resumeStore: store, resumeTag: "lines-b" })
+    expect(b.calls.filter((c) => c.phase === "create")).toHaveLength(1)
+    // The same file and lines: carried on.
+    await store.put({ ...kept, fileId: "f1" })
+    const c = makeServer()
+    await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn: c.fetchFn, resumeStore: store, resumeTag: "lines-a" })
+    expect(c.calls.filter((x) => x.phase === "create")).toHaveLength(0)
+    expect(c.calls.filter((x) => x.phase === "part").map((x) => x.partNumber)).toEqual(["2", "3"])
+  })
+
+  it("a kept upload is keyed on the project and the picked file, not the project file", () => {
+    const picked = { name: "Episode 1.mp4", size: 10, lastModified: 5 }
+    expect(uploadResumeKey("p1", picked)).toBe(uploadResumeKey("p1", { ...picked }))
+    expect(uploadResumeKey("p1", picked)).not.toBe(uploadResumeKey("p2", picked))
+    expect(uploadResumeKey("p1", picked)).not.toBe(uploadResumeKey("p1", { ...picked, lastModified: 6 }))
   })
 })

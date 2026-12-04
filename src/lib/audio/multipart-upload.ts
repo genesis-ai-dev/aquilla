@@ -127,6 +127,9 @@ export interface UploadCellAudioMultipartArgs {
   request?: MultipartRequest
   /** AQU-2837: where an unfinished upload is kept; null keeps nothing. */
   resumeStore?: UploadResumeStore | null
+  /** AQU-2837: what this upload is part of; kept with the record, and only
+   *  an upload with the same tag carries on from it. */
+  resumeTag?: string
   /** Tests: the hasher (default: a Worker, else the page). */
   makeHasher?: () => PartHasher
   /** Tests: the wait while the connection is gone. */
@@ -250,11 +253,14 @@ async function uploadOnce(
   // --- what an earlier pick of this file left (AQU-2837) ---
   const store = args.resumeStore === undefined ? idbUploadResumeStore : args.resumeStore
   const picked = pickedFileIdentity(blob)
-  const resumeKey = store && picked ? uploadResumeKey(projectId, fileId, ext, picked) : null
+  const resumeKey = store && picked ? uploadResumeKey(projectId, picked) : null
   let kept: UploadResumeRecord | null = null
   if (store && resumeKey) {
     const found = await store.get(resumeKey)
-    kept = mayResume ? resumableRecord(found, now(), blob.size, ext) : null
+    // Its parts are under the project file it was going into: only an
+    // upload into that same file carries on (an import reuses it).
+    const same = found?.fileId === fileId ? found : null
+    kept = mayResume ? resumableRecord(same, now(), blob.size, ext, args.resumeTag) : null
     if (found && !kept) await store.delete(resumeKey)
   }
   const audioId = kept?.audioId ?? args.audioId
@@ -409,6 +415,7 @@ async function uploadOnce(
         key: resumeKey, projectId, fileId, audioId, ext, uploadId, partSize,
         parts: kept ? [...kept.parts] : [],
         name: picked.name, size: picked.size, lastModified: picked.lastModified, savedAt: now(),
+        ...(args.resumeTag !== undefined ? { tag: args.resumeTag } : {}),
       }
     : null
   // Saved in order, one at a time; a failed save only costs the resume.

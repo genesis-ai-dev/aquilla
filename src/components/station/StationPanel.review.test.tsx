@@ -22,6 +22,10 @@ vi.mock("./StationRecorder", () => ({
   StationRecordBar: () => null,
 }))
 vi.mock("@/lib/station/load", () => ({
+  // AQU-2835: the loader's limit and its refusal, as the real module has them.
+  STATION_MAX_SEC: 600,
+  StationTooLongError: class StationTooLongError extends Error {},
+  assertStationCanOpen: () => {},
   // Five seconds of a ramp, so every sample says where it came from.
   loadStationPcm: async ({ url }: { url: string }) => {
     if (mocks.unreachable.has(url)) throw new Error("offline")

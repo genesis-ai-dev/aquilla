@@ -11,6 +11,10 @@ import type { StationHost, StationTake } from "./station-host"
 import type { StationTarget } from "@/lib/station/target"
 
 vi.mock("@/lib/station/load", () => ({
+  // AQU-2835: the loader's limit and its refusal, as the real module has them.
+  STATION_MAX_SEC: 600,
+  StationTooLongError: class StationTooLongError extends Error {},
+  assertStationCanOpen: () => {},
   loadStationPcm: async () => ({ data: new Float32Array(48_000 * 120), rate: 48_000, duration: 120, peak: 1 }),
   putStationPcm: (_id: string, p: unknown) => p,
   pcmKey: (u: string) => u,

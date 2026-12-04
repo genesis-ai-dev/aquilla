@@ -12,6 +12,10 @@ import { StationHeader, StationPanel, approvalState, versionKinds, versionOf } f
 import type { StationHost, StationTake } from "./station-host"
 
 vi.mock("@/lib/station/load", () => ({
+  // AQU-2835: the loader's limit and its refusal, as the real module has them.
+  STATION_MAX_SEC: 600,
+  StationTooLongError: class StationTooLongError extends Error {},
+  assertStationCanOpen: () => {},
   loadStationPcm: () => new Promise(() => {}),
   pcmKey: (u: string) => u,
 }))

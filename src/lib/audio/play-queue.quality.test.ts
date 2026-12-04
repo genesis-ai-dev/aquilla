@@ -18,7 +18,8 @@ vi.mock("./upload", async () => {
       `https://stream.test/${a.audioId}.${a.ext}?t=tok`,
   }
 })
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => null,
   audioCachePut: async () => undefined,
 }))

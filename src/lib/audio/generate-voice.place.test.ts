@@ -67,7 +67,7 @@ describe("AQU-2491: a generated voice sits on its line's start, whatever place t
       normalizeVoiceForProvider: (voice: { id: string }) => voice,
     }))
     vi.doMock("./opus-encode", () => ({ canEncodeOpus: () => false, encodeMonoToWebmOpus: vi.fn() }))
-    vi.doMock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+    vi.doMock("./bytes-cache", async () => ({ ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub, audioCachePutBlob: vi.fn(async () => {}) }))
     vi.doMock("./lossless-sibling", () => ({ uploadLosslessSiblingBestEffort: vi.fn() }))
     vi.doMock("./upload", () => ({
       buildAudioId: () => "base-id",

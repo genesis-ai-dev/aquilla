@@ -6,7 +6,9 @@ vi.mock("@/lib/audio/upload", () => ({
   uploadCellAudio: vi.fn(async (a: { audioId: string }) => ({ audioId: a.audioId, ext: "wav", url: `frontier-audio://${a.audioId}.wav` })),
   deleteCellAudio: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 const overlays = vi.hoisted(() => ({ trim: [] as Array<Record<string, unknown>> }))
 vi.mock("@/lib/audio/audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: vi.fn(),

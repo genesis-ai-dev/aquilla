@@ -19,7 +19,9 @@ vi.mock("./audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: (...a: unknown[]) => injectOptimisticAudioAttachment(...a),
   notifyAudioAttachmentsChanged: vi.fn(),
 }))
-vi.mock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
 vi.mock("@/lib/import", () => ({ probeDurationMsSafe: vi.fn(async () => 2400) }))
 vi.mock("./upload", async (orig) => ({

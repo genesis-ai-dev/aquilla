@@ -11,10 +11,10 @@ import { StationSave } from "./StationEdits"
 import { StationHeader, StationPanel, approvalState, versionKinds, versionOf } from "./StationPanel"
 import type { StationHost, StationTake } from "./station-host"
 
-vi.mock("@/lib/station/load", () => ({
-  // AQU-2835: the loader's limit and its refusal, as the real module has them.
-  STATION_MAX_SEC: 600,
-  StationTooLongError: class StationTooLongError extends Error {},
+vi.mock("@/lib/station/load", async (orig) => ({
+  // AQU-2835: every export the real loader has (its limits, its refusal), with
+  // the loading itself replaced below.
+  ...(await orig<typeof import("@/lib/station/load")>()),
   assertStationCanOpen: () => {},
   loadStationPcm: () => new Promise(() => {}),
   pcmKey: (u: string) => u,

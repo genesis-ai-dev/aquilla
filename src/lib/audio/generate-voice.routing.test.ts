@@ -410,7 +410,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("./decode-mono", () => ({
       decodeToMono48k: vi.fn(async () => new Float32Array(480)), TARGET_RATE: 48000,
     }))
-    vi.doMock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+    vi.doMock("./bytes-cache", async () => ({ ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub, audioCachePutBlob: vi.fn(async () => {}) }))
     vi.doMock("./lossless-sibling", () => ({ uploadLosslessSiblingBestEffort: sibling }))
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({

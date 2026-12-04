@@ -4,6 +4,7 @@
 
 import { __resetAudioCacheMemo } from "./bytes-cache"
 import { purgeEgressExportCache } from "@/lib/egress/export-cache"
+import { purgeIdbFs } from "@/lib/fs/idb-fs"
 import { markOpfsUnavailable } from "@/lib/storage/opfs-availability"
 
 export async function purgeAudioCachesOnSignOut(options: { strict?: boolean } = {}): Promise<void> {
@@ -11,6 +12,9 @@ export async function purgeAudioCachesOnSignOut(options: { strict?: boolean } = 
   // could read) — purge it BEFORE the OPFS guard so it clears even where OPFS
   // is unavailable. Strict callers must know when these bytes survive.
   await purgeEgressExportCache({ strict: options.strict === true })
+  // AQU-2835: where OPFS can't be written from the page (Safari below 26) the
+  // audio bytes and peaks live in IndexedDB instead; they go too.
+  await purgeIdbFs({ strict: options.strict === true })
   if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) {
     __resetAudioCacheMemo()
     return

@@ -19,8 +19,8 @@
 // CONSTRAINT: ~200 MB cap. A typical recording is 100–800 KB; 200 MB holds
 // ~250–2000 recordings without noticeable disk impact.
 
-import { createOpfsFs, type OpfsFs } from "@/lib/fs/opfs-fs"
-import { markOpfsUnavailable } from "@/lib/storage/opfs-availability"
+import type { OpfsFs } from "@/lib/fs/opfs-fs"
+import { openDeviceFs } from "@/lib/fs/device-fs"
 
 // Smooth-playback round: the budget adapts to what the browser actually
 // grants. 200 MB was a fixed courtesy constant; browsers typically grant an
@@ -80,18 +80,12 @@ let rootFsCache: OpfsFs | null = null
 // cache" — audio still works, just without persistent byte caching.
 async function rootFs(): Promise<OpfsFs | null> {
   if (rootFsCache) return rootFsCache
-  try {
-    const handle = await navigator.storage?.getDirectory?.()
-    if (!handle) {
-      markOpfsUnavailable()
-      return null
-    }
-    rootFsCache = createOpfsFs(handle)
-    return rootFsCache
-  } catch {
-    markOpfsUnavailable()
-    return null
-  }
+  // AQU-2835: OPFS where the page can write it, else IndexedDB (Safari below
+  // 26), else no cache (device-fs.ts).
+  const opened = await openDeviceFs()
+  if (!opened) return null
+  rootFsCache = opened.fs
+  return rootFsCache
 }
 
 /** @internal — test seam; replaces the OPFS root without touching navigator. */

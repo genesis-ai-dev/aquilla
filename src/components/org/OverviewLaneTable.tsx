@@ -588,7 +588,7 @@ export function OverviewLaneTable({
               />
             }
           >
-            {t("org.overviewLaneTable.addLanguageAction")}
+            {t("org.overviewLaneTable.manageLanguagesAction")}
           </Button>
         ) : null
       }

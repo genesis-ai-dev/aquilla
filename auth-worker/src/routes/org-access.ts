@@ -17,7 +17,6 @@ import {
   ViewerScope,
   nameGranters,
   toNamedGrant,
-  visibleTo,
   type NamedGrant,
   type NamedGrantRow,
   type ScopeRef,
@@ -38,7 +37,7 @@ import { loadGrantTarget, loadGrantWorld, withLaneView } from "../services/grant
 import { removalCheck, type PlaceGrantability } from "../../../src/lib/access/grant-rules"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
 import { getOrgMemberRole } from "../services/org-permissions"
-import { resolveProjectRole } from "../services/project-permissions"
+import type { ResolvedRole } from "../services/project-permissions"
 import { previewRemoval, type GrantRef, type RemovalPreview } from "../services/removal-preview"
 import { INVITE_MIN_ROLE, ROLE, type Env } from "../types"
 
@@ -53,27 +52,29 @@ export interface OrgAccessPayload {
 type Row = NamedGrantRow & { user_id: number | string; user_name: string; user_email: string | null }
 
 async function loadOrgGrants(env: Env, orgId: number): Promise<(PlaceGrant & NamedGrant)[]> {
-  // SWARM-TODO(AQU-1352): scans the whole view then filters by org; add an
-  // org-scoped predicate pushdown if this shows up in Hyperdrive timings.
+  // Keep the grant lookup correlated to each scope. Without the OFFSET 0
+  // boundary Postgres can flatten the view and scan unrelated project grants.
   const { results } = await env.AQUILLA_PG.prepare(
-    `SELECT x.*, o.name AS org_name,
-            u.username AS user_name, u.email AS user_email FROM (
-       SELECT g.user_id, g.scope_type, g.scope_id, g.role_level, g.source, g.via_team_id,
-              g.granted_by, g.granted_at,
-              COALESCE(CASE WHEN g.scope_type = 'org' THEN g.scope_id::BIGINT END,
-                       p.org_id, t.org_id) AS org_id,
-              t.id AS team_id, t.name AS team_name, p.name AS project_name
-         FROM access_grants g
-         LEFT JOIN projects p ON g.scope_type = 'project' AND p.id = g.scope_id
-         LEFT JOIN groups t ON t.id = COALESCE(g.via_team_id,
-              CASE WHEN g.scope_type = 'team' THEN g.scope_id::BIGINT END)
-        WHERE (g.scope_type <> 'project' OR p.archived_at IS NULL)
-     ) x
-     JOIN users u ON u.id = x.user_id
-     LEFT JOIN organizations o ON o.id = x.org_id
-     WHERE x.org_id = ?`,
+    `WITH scopes AS (
+       SELECT 'org' AS kind, id::text AS id, id AS org_id, NULL::text AS project_name
+         FROM organizations WHERE id = ?
+       UNION ALL
+       SELECT 'team', id::text, org_id, NULL FROM groups WHERE org_id = ?
+       UNION ALL
+       SELECT 'project', id, org_id, name FROM projects WHERE org_id = ? AND archived_at IS NULL
+     )
+     SELECT g.*, s.org_id, o.name AS org_name, s.project_name,
+            t.id AS team_id, t.name AS team_name, u.username AS user_name, u.email AS user_email
+       FROM scopes s
+       JOIN LATERAL (
+         SELECT * FROM access_grants WHERE scope_type = s.kind AND scope_id = s.id OFFSET 0
+       ) g ON TRUE
+       JOIN users u ON u.id = g.user_id
+       JOIN organizations o ON o.id = s.org_id
+       LEFT JOIN groups t ON t.id = COALESCE(g.via_team_id,
+         CASE WHEN g.scope_type = 'team' THEN g.scope_id::bigint END)`,
   )
-    .bind(orgId)
+    .bind(orgId, orgId, orgId)
     .all<Row>()
   return (results ?? []).map((r) => ({
     ...toNamedGrant(r),
@@ -95,6 +96,7 @@ async function keepListableInvites(
   orgId: number,
   isElevated: () => Promise<boolean>,
   extras: PlaceExtras,
+  roles: ReadonlyMap<string, ResolvedRole | null>,
 ): Promise<void> {
   if (extras.orgInvites.length > 0) {
     const membership = (await getOrgMemberRole(env, orgId, vs.viewer.id)) ?? 0
@@ -103,7 +105,7 @@ async function keepListableInvites(
     if (!ownsOrg) extras.orgInvites = []
   }
   for (const projectId of [...extras.projectInvites.keys()]) {
-    const role = await resolveProjectRole(env, vs.viewer, projectId)
+    const role = roles.get(projectId)
     const leads = role != null && role.level >= INVITE_MIN_ROLE
       && (role.source !== "platform" || (await isElevated()))
     if (!leads) extras.projectInvites.delete(projectId)
@@ -131,7 +133,10 @@ export async function buildOrgAccess(
       .bind(orgId).all<{ user_id: number | string; last_active_at: string | Date | null }>(),
   ])
 
-  const seesOrg = await vs.canSeeOrg(orgId)
+  const [seesOrg, roles] = await Promise.all([
+    vs.canSeeOrg(orgId),
+    vs.preloadOrgProjects(orgId, projectsRes.results.map((project) => project.id)),
+  ])
   const visibleProjects = new Set<string>()
   for (const p of projectsRes.results ?? []) {
     if (await vs.canSeeProject(p.id, orgId)) visibleProjects.add(p.id)
@@ -139,15 +144,14 @@ export async function buildOrgAccess(
   if (!seesOrg && visibleProjects.size === 0) return { ok: false, status: 403, error: "no access to this roster" }
 
   const extras = await loadPlaceExtras(env, orgId, String(vs.viewer.id))
-  await keepListableInvites(env, vs, orgId, isElevated, extras)
-  const visible: typeof grants = []
-  for (const g of grants) if (await visibleTo(vs, g)) visible.push(g)
+  await keepListableInvites(env, vs, orgId, isElevated, extras, roles)
+  const visible = grants.filter(g => g.scopeType === "project" ? visibleProjects.has(g.scopeId) : seesOrg)
   // A team the viewer belongs to is a place they can see even without the org
   // roster. Its own grants stay; every other team stays out of the payload.
   const treeGrants = [...visible]
   if (!seesOrg) {
     for (const g of grants) {
-      if (g.scopeType === "team" && extras.viewerTeamIds.has(g.scopeId) && !visible.includes(g)) treeGrants.push(g)
+      if (g.scopeType === "team" && extras.viewerTeamIds.has(g.scopeId)) treeGrants.push(g)
     }
   }
 

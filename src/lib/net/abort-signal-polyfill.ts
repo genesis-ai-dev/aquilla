@@ -54,7 +54,7 @@ export function polyfillAny(signals: Iterable<AbortSignal>): AbortSignal {
 
 /** Fill in whichever of the two statics `target` lacks. Returns what was added. */
 export function installAbortSignalPolyfill(
-  target: AbortSignalStatics | undefined = (globalThis as { AbortSignal?: AbortSignalStatics }).AbortSignal,
+  target: AbortSignalStatics | undefined = (globalThis as unknown as { AbortSignal?: AbortSignalStatics }).AbortSignal,
 ): Array<"timeout" | "any"> {
   if (!target) return []
   const added: Array<"timeout" | "any"> = []

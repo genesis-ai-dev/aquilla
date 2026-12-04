@@ -54,8 +54,9 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
    The job that translates holds a read-only token and hands its change over as
    a patch; a second job on a fresh runner, which installs nothing, checks the
    patch again and is the only one with a token that can push and merge.
-7. `pnpm i18n:coverage` is the workflow's last step. The job is red while any
-   string outside the baseline is still English.
+7. `pnpm i18n:coverage` is the fill job's last step. The job is red while any
+   string outside the baseline is still English, and what did translate still
+   lands: the land job waits on every step before coverage, not on coverage.
 
 ## Consequences
 

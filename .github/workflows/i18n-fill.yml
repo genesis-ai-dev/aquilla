@@ -83,6 +83,7 @@ jobs:
     outputs:
       changed: ${{ steps.changes.outputs.changed }}
       sha: ${{ steps.changes.outputs.sha }}
+      landable: ${{ steps.landable.outputs.landable }}
     env:
       # The dispatch inputs reach the steps as environment values, never as
       # script text: `locales` is typed by a person.
@@ -165,6 +166,13 @@ jobs:
           path: ${{ runner.temp }}/fill/
           retention-days: 7
           if-no-files-found: error
+      # Set only when every step above passed. The coverage step below can
+      # still turn this job red (a string the model could not translate), and
+      # what did translate lands anyway, as it did before the split.
+      - name: Mark the patch landable
+        id: landable
+        if: steps.changes.outputs.changed == 'true'
+        run: echo "landable=true" >> "$GITHUB_OUTPUT"
 
       # Last, and on every run: red while any string outside the baseline is
       # still English, whether this run had work or not.
@@ -179,7 +187,9 @@ jobs:
   # token is a path to production.
   land:
     needs: fill
-    if: needs.fill.outputs.changed == 'true'
+    # Not skipped when only the coverage step failed: `landable` is set after
+    # the translate, path, test and upload steps all passed.
+    if: ${{ !cancelled() && needs.fill.outputs.landable == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

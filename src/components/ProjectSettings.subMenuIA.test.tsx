@@ -698,3 +698,15 @@ it("AQU-804: Integrations shows Airtable beside Monday, with the project's organ
   renderAt(`/project/${PROJECT_ID}/settings/integrations`)
   expect(screen.getByTestId("airtable-project-org")).toHaveTextContent("7")
 })
+
+vi.mock("@/components/voice/elevenlabs/ElevenLabsConnectCard", () => ({
+  ElevenLabsConnectCard: ({ projectId }: { projectId?: string }) => (
+    <div data-testid="elevenlabs-connect-card">{projectId}</div>
+  ),
+}))
+it("AQU-2811: Integrations offers the ElevenLabs key connect card", () => {
+  renderAt(`/project/${PROJECT_ID}/settings/integrations`)
+  const card = screen.getByTestId("elevenlabs-connect-card")
+  expect(card).toHaveTextContent(PROJECT_ID)
+  expect(card.closest("#section-elevenlabs")).not.toBeNull()
+})

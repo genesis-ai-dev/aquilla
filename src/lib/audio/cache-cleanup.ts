@@ -5,6 +5,7 @@
 import { __resetAudioCacheMemo } from "./bytes-cache"
 import { purgeEgressExportCache } from "@/lib/egress/export-cache"
 import { purgeIdbFs } from "@/lib/fs/idb-fs"
+import { purgeFilmFrameStore } from "@/lib/timeline/film-frame-store"
 import { markOpfsUnavailable } from "@/lib/storage/opfs-availability"
 
 export async function purgeAudioCachesOnSignOut(options: { strict?: boolean } = {}): Promise<void> {
@@ -15,6 +16,8 @@ export async function purgeAudioCachesOnSignOut(options: { strict?: boolean } = 
   // AQU-2835: where OPFS can't be written from the page (Safari below 26) the
   // audio bytes and peaks live in IndexedDB instead; they go too.
   await purgeIdbFs({ strict: options.strict === true })
+  // AQU-2837: the film track's kept frames are pictures of the films.
+  await purgeFilmFrameStore({ strict: options.strict === true })
   if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) {
     __resetAudioCacheMemo()
     return

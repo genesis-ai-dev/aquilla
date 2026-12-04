@@ -2198,6 +2198,12 @@ export function TimelineEditor({
     // re-engagement was not, which is why the track looked half-fixed.
     if (queueRunning || videoPlaying) setFollowReleased(false)
   }, [queueRunning, videoPlaying])
+  // AQU-2837: no film frames are fetched while anything plays; the Film panel
+  // and the takes have the connection to themselves.
+  const pauseFilmFrames = filmFrames.setPaused
+  useEffect(() => {
+    pauseFilmFrames(queueRunning || videoPlaying)
+  }, [pauseFilmFrames, queueRunning, videoPlaying])
 
   // Where the open milestone's stretch of film starts, in seconds and pixels.
   // Read by the scroll and wheel handlers, which close over older renders.

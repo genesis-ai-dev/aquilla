@@ -140,6 +140,7 @@ function xhrFetch(
   signal: AbortSignal,
   onMove: () => void,
   onUploadProgress?: (sent: number, total: number) => void,
+  onUploadMoved?: (sent: number) => void,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -148,8 +149,11 @@ function xhrFetch(
     new Headers(init.headers).forEach((value, key) => xhr.setRequestHeader(key, value))
     xhr.upload.onprogress = (e) => {
       onMove()
+      onUploadMoved?.(e.loaded)
       onUploadProgress?.(e.loaded, e.total)
     }
+    // The body has gone; the server's own work starts here.
+    xhr.upload.onload = (e) => onUploadMoved?.(e.loaded)
     xhr.onprogress = onMove
     xhr.onload = () => {
       // Response refuses a body with these statuses.
@@ -268,12 +272,21 @@ async function attempt(url: string, init: RequestInit, opts: FetchTimeoutOptions
   const viaXhr = stallMs != null && init.body != null && !opts.fetchFn && (opts.useXhr ?? xhrAvailable)
   onMove()
   const startedAt = Date.now()
+  // AQU-2836: when the upload's last byte went, by its progress events. The
+  // link is timed on the upload alone: the wait for the server's answer is the
+  // server's work, and a slow server on a good link is not a slow link.
+  let uploaded: { bytes: number; at: number } | null = null
+  const onUploadMoved = (bytes: number) => {
+    if (bytes > 0) uploaded = { bytes, at: Date.now() }
+  }
   try {
     const res = viaXhr
-      ? await xhrFetch(url, init, controller.signal, onMove, opts.onUploadProgress)
+      ? await xhrFetch(url, init, controller.signal, onMove, opts.onUploadProgress, onUploadMoved)
       : await (opts.fetchFn ?? fetch)(url, { ...init, signal: controller.signal })
-    // AQU-2836: a big upload is a measure of the link, for Save data.
-    if (sent > 0 && res.ok) noteUploadSpeed(sent, Date.now() - startedAt)
+    // A big upload is a measure of the link, for Save data. Without progress
+    // events (plain fetch) there is no upload-only time, so nothing is noted.
+    const up = uploaded as { bytes: number; at: number } | null
+    if (sent > 0 && res.ok && up) noteUploadSpeed(up.bytes, up.at - startedAt)
     if (stallMs == null || viaXhr) {
       // A plain limit covers the wait for the answer to start, as it always did.
       done()

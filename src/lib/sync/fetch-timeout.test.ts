@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fetchWithTimeout, isNetworkFailure, RequestTimeoutError } from "./fetch-timeout"
+import { resetUploadSpeedForTests, slowUploadSeen } from "@/lib/net/upload-speed"
 
 /** A fetch that answers with `respond()` unless its signal aborts first. */
 function fakeFetch(respond: (call: number) => Promise<Response> | Response) {
@@ -129,5 +130,83 @@ describe("fetchWithTimeout (AQU-2836)", () => {
     expect(isNetworkFailure(new TypeError("Load failed"))).toBe(true)
     expect(isNetworkFailure(new RequestTimeoutError("stall", 5_000))).toBe(true)
     expect(isNetworkFailure(new Error("audio upload failed (403): no"))).toBe(false)
+  })
+})
+
+/** An XHR stand-in: the upload takes `uploadMs` (one progress event halfway,
+ *  one at the end), then the server answers after `serverMs`. */
+function fakeXhr(uploadMs: number, serverMs: number) {
+  return class {
+    status = 0
+    statusText = ""
+    response: Blob | null = null
+    responseType = ""
+    upload: { onprogress: ((e: ProgressEvent) => void) | null; onload: ((e: ProgressEvent) => void) | null } = {
+      onprogress: null,
+      onload: null,
+    }
+    onprogress: (() => void) | null = null
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onabort: (() => void) | null = null
+    open() {}
+    setRequestHeader() {}
+    getAllResponseHeaders() {
+      return ""
+    }
+    abort() {
+      this.onabort?.()
+    }
+    send(body: Blob) {
+      const total = body.size
+      const ev = (loaded: number) => ({ loaded, total }) as ProgressEvent
+      setTimeout(() => this.upload.onprogress?.(ev(total / 2)), uploadMs / 2)
+      setTimeout(() => {
+        this.upload.onprogress?.(ev(total))
+        this.upload.onload?.(ev(total))
+      }, uploadMs)
+      setTimeout(() => {
+        this.status = 200
+        this.statusText = "OK"
+        this.response = new Blob(["ok"])
+        this.onload?.()
+      }, uploadMs + serverMs)
+    }
+  }
+}
+
+describe("fetchWithTimeout: the Save data upload meter (AQU-2836)", () => {
+  const MB = 1024 * 1024
+  const realXhr = globalThis.XMLHttpRequest
+  beforeEach(() => resetUploadSpeedForTests())
+  afterEach(() => {
+    globalThis.XMLHttpRequest = realXhr
+    resetUploadSpeedForTests()
+  })
+
+  it("a quick upload with a slow server answer is not a slow link", async () => {
+    // 1 MB in 1 s is 8 Mbit/s; the server then takes 30 s to answer.
+    globalThis.XMLHttpRequest = fakeXhr(1_000, 30_000) as unknown as typeof XMLHttpRequest
+    const p = fetchWithTimeout("/up", { method: "POST", body: new Blob([new Uint8Array(MB)]) }, { stallMs: 60_000, totalMs: 120_000, useXhr: true })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect((await p).ok).toBe(true)
+    expect(slowUploadSeen()).toBe(false)
+  })
+
+  it("a slow upload is a slow link, however fast the server answers", async () => {
+    // 1 MB in 20 s is about 0.4 Mbit/s.
+    globalThis.XMLHttpRequest = fakeXhr(20_000, 10) as unknown as typeof XMLHttpRequest
+    const p = fetchWithTimeout("/up", { method: "POST", body: new Blob([new Uint8Array(MB)]) }, { stallMs: 60_000, totalMs: 120_000, useXhr: true })
+    await vi.advanceTimersByTimeAsync(21_000)
+    expect((await p).ok).toBe(true)
+    expect(slowUploadSeen()).toBe(true)
+  })
+
+  it("an upload with no progress events (plain fetch) is not measured", async () => {
+    const fetchFn = fakeFetch(() => new Promise((r) => setTimeout(() => r(new Response("ok")), 30_000)))
+    const p = fetchWithTimeout("/up", { method: "POST", body: new Blob([new Uint8Array(MB)]) }, { totalMs: 120_000, fetchFn })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect((await p).ok).toBe(true)
+    expect(slowUploadSeen()).toBe(false)
   })
 })

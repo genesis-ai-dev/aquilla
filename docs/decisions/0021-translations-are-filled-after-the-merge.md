@@ -36,7 +36,9 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
    them and imports the answers through the same importer a person uses.
 4. A model's answer is imported only if it passes
    `scripts/lib/i18n-fill.ts::leafIssue`: every placeholder kept and none
-   invented, and the locale's own script. A string that fails twice stays in
+   invented, the locale's own script, and no link, host name or phone number
+   the English does not have (`scripts/lib/i18n-fill.ts::addedContactPoints`;
+   nobody reads the fill before users do). A string that fails twice stays in
    English and is tried again by the next run.
 5. A string the model returns unchanged is recorded in the baseline for that
    locale, because the importer drops a value equal to English
@@ -46,7 +48,12 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
 6. The result lands as one pull request the workflow opens and merges itself,
    and only when every file in it passes
    `scripts/release-plan.mjs::isLocaleCatalogOnly`. That is the trust record
-   0014 already gives a catalog-only commit.
+   0014 already gives a catalog-only commit. A catalog is a TypeScript module,
+   so the path is not enough on its own: each file must also be exactly what
+   the importer writes (`scripts/locale-catalog-shape.mjs::catalogFileIssue`).
+   The job that translates holds a read-only token and hands its change over as
+   a patch; a second job on a fresh runner, which installs nothing, checks the
+   patch again and is the only one with a token that can push and merge.
 7. `pnpm i18n:coverage` is the workflow's last step. The job is red while any
    string outside the baseline is still English.
 

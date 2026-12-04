@@ -58,6 +58,13 @@ organizations.
 - A member who joins a second organization with such an account can no longer
   be rescued by hand: only the mailed link remains, which is no more than
   "forgot password" already gives them.
+- An Owner can create an account under an address that is not theirs and
+  take it with a rescue link before its holder ever opens the mail. That is
+  no more than registration already allows: an account's address counts for
+  nothing until it is verified (`auth-worker/src/services/user-lookup.ts`),
+  and a rescue link never verifies it. The rescuer's copy is kept for
+  unverified accounts on purpose: a member whose mail never arrived is the
+  case rescue exists for.
 - Password reset must keep working on a database migration 0219 has not
   reached, so the reset route reads the link's origin apart from its claim and
   treats a missing `origin` column as "an ordinary link". Any other failed

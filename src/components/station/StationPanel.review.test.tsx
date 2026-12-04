@@ -21,10 +21,10 @@ vi.mock("./StationRecorder", () => ({
   useStationRecorder: () => ({ ...mocks.rec, recording: mocks.rec.phase.kind === "recording", count: null, elapsedMs: 0, start() {}, stop() {}, keep() {}, again() {}, drop() {} }),
   StationRecordBar: () => null,
 }))
-vi.mock("@/lib/station/load", () => ({
-  // AQU-2835: the loader's limit and its refusal, as the real module has them.
-  STATION_MAX_SEC: 600,
-  StationTooLongError: class StationTooLongError extends Error {},
+vi.mock("@/lib/station/load", async (orig) => ({
+  // AQU-2835: every export the real loader has (its limits, its refusal), with
+  // the loading itself replaced below.
+  ...(await orig<typeof import("@/lib/station/load")>()),
   assertStationCanOpen: () => {},
   // Five seconds of a ramp, so every sample says where it came from.
   loadStationPcm: async ({ url }: { url: string }) => {
@@ -37,7 +37,8 @@ vi.mock("@/lib/station/load", () => ({
   putStationPcm: (_k: string, data: Float32Array, rate = 48000) => ({ data, rate, peak: 1, duration: data.length / rate }),
 }))
 vi.mock("@/lib/station/save", () => ({ saveStationVersion: mocks.save }))
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: (id: string) => (mocks.slow.has(id) ? new Promise(() => {}) : Promise.resolve(mocks.cached.get(id) ?? null)),
   audioCachePutBlob: async () => {},
 }))

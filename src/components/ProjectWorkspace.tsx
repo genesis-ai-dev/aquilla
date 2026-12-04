@@ -11696,6 +11696,7 @@ export function ProjectWorkspace() {
     url: line.url,
     lo: line.trimStartMs ?? 0,
     hi: line.trimEndMs ?? line.durationMs ?? (line.trimStartMs ?? 0) + (line.endMs - line.startMs),
+    ...(line.durationMs ? { clipDurationMs: line.durationMs } : {}),
   })
 
   /** Write a split, record it for Undo, and say so with Undo on the toast. */
@@ -12010,7 +12011,7 @@ export function ProjectWorkspace() {
     }
     runLineWordsReported({
       line,
-      audio: { projectId: run.projectId, fileId: run.fileId, url: kept.url, lo: kept.lo, hi: kept.hi },
+      audio: { projectId: run.projectId, fileId: run.fileId, url: kept.url, lo: kept.lo, hi: kept.hi, ...(stretch.clipDurationMs ? { clipDurationMs: stretch.clipDurationMs } : {}) },
       identity: { cellId: kept.cellId, audioId: kept.audioId, name: run.fileName },
       purpose: kept.purpose,
       carryOn: { stored: run, handle },
@@ -22946,6 +22947,7 @@ export function ProjectWorkspace() {
               url: splitDialog.line.url,
               lo: splitDialog.line.trimStartMs ?? 0,
               hi: splitDialog.line.trimEndMs ?? splitDialog.line.durationMs ?? (splitDialog.line.trimStartMs ?? 0) + (splitDialog.line.endMs - splitDialog.line.startMs),
+              ...(splitDialog.line.durationMs ? { clipDurationMs: splitDialog.line.durationMs } : {}),
             }}
             session={frontierSession ?? null}
             {...(splitDialog.info.languageTag ? { languageTag: splitDialog.info.languageTag } : {})}

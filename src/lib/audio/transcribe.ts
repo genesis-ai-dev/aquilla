@@ -96,6 +96,9 @@ export interface TranscriptionOptions {
   /** AQU-1681: with `sharedClipKey`, the caller may pass no bytes when the
    *  clip is already decoded; this reads them if it is not after all. */
   loadClipBytes?: () => Promise<Uint8Array>
+  /** AQU-2835: with `sharedClipKey`, the whole recording's length, ms, when
+   *  known (its attachment's `durationMs`), for the decode-memory check. */
+  clipDurationMs?: number | null
   /** AQU-1681: hosted only — wait out the per-user limit instead of failing
    *  (see `HostedTranscriptionOptions.onRateLimited`). */
   onRateLimited?: (retryAfterSeconds: number) => Promise<void>
@@ -270,7 +273,7 @@ export async function transcribeAudio(
         () => (bytes.byteLength > 0 || !opts.loadClipBytes ? bytes : opts.loadClipBytes()),
         // AQU-1886: a long recording is decoded a minute at a time, so the
         // one decode a batch does is itself bounded.
-        (whole) => decodeSharedClipPcm(whole, (clip) => audioBytesToWhisperPcm(clip)),
+        (whole) => decodeSharedClipPcm(whole, (clip) => audioBytesToWhisperPcm(clip), { clipDurationMs: opts.clipDurationMs }),
       )
     : audioBytesToWhisperPcm(bytes, opts.trim)
   if (usesHostedTranscription(opts.session, opts.projectId)) {
@@ -616,7 +619,7 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
       trim,
       ...(split ? { keep: split.keep } : {}),
       // Read only if the held clip went away in the meantime.
-      ...(sharedClipKey && trim ? { sharedClipKey, loadClipBytes: readBytes } : {}),
+      ...(sharedClipKey && trim ? { sharedClipKey, loadClipBytes: readBytes, clipDurationMs: attachment?.durationMs } : {}),
       ...(args.onRateLimited ? { onRateLimited: args.onRateLimited } : {}),
       onProgress: (p) => {
         setTranscribeStatus(audioId, {

@@ -17,7 +17,7 @@ import type { CellData } from "@/hooks/useCells"
 import { levelBeforeCut } from "@/lib/audio/cut-take"
 import { buildAudioId, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audio/upload"
 import { getTakeBytes } from "@/lib/audio/take-bytes"
-import { fitsDecodeBudget, sniffAudioShape } from "@/lib/audio/decode-budget"
+import { fitsDecodeBudget, sniffAudioShape, typicalBitsPerSecond } from "@/lib/audio/decode-budget"
 import { t } from "@/lib/i18n/standalone"
 import { attachUploadedTake, OFFLINE_MESSAGE } from "@/lib/audio/attach-file"
 import { keptTakePlace, type TakePlace } from "@/lib/audio/new-take-place"
@@ -232,7 +232,7 @@ async function joinAs(
       // memory (decode-budget.ts); before, Join decoded with no limit.
       const shape = sniffAudioShape(bytes)
       const seconds = piece.durationMs != null && piece.durationMs > 0 ? piece.durationMs / 1000 : (shape?.seconds ?? null)
-      if (!fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length })) {
+      if (!fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length, bitsPerSecond: typicalBitsPerSecond(bytes) })) {
         throw new Error(t("editor.join.tooLong"))
       }
       pcm = await decodeToMono48k(bytes)

@@ -34,6 +34,9 @@ export interface LineAudio {
   /** Its stretch, ms on the recording's clock. */
   lo: number
   hi: number
+  /** The whole recording's length, ms, when known (AQU-2835: the decode's
+   *  memory check needs it for an m4a, mp4 or webm). */
+  clipDurationMs?: number
 }
 
 function clipKey(url: string): { key: string; audioId: string; ext: string } | null {
@@ -69,7 +72,7 @@ export async function loadLinePcm(line: LineAudio, session: FrontierSession | nu
     }),
     (whole) => {
       loading.onStage?.("decode")
-      return decodeSharedClipPcm(whole, (bytes) => audioBytesToWhisperPcm(bytes))
+      return decodeSharedClipPcm(whole, (bytes) => audioBytesToWhisperPcm(bytes), { clipDurationMs: line.clipDurationMs })
     },
   )
 }
@@ -128,6 +131,7 @@ export async function transcribeLineWords(args: {
     ...(args.languageTag ? { languageTag: args.languageTag } : {}),
     trim: { trimStartMs: line.lo, trimEndMs: line.hi },
     sharedClipKey: clip.key,
+    clipDurationMs: line.clipDurationMs,
     loadClipBytes: () => readClipBytes({ projectId: line.projectId, fileId: line.fileId, audioId: clip.audioId, ext: clip.ext, session }),
     ...(args.onRateLimited ? { onRateLimited: args.onRateLimited } : {}),
   })

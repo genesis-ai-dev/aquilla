@@ -718,23 +718,9 @@ describe("POST /api/v2/orgs/portfolio", () => {
 
     await getOrgPortfolios(fakeEnv, [2, 1, 2], { userId: 99, isAdmin: false }, Date.parse("2026-09-02T09:00:00Z"))
 
-    // AQU-745: the aggregate carries the org binds for each IN clause plus the
-    // per-caller visibility binds appended by PORTFOLIO_VISIBILITY_PREDICATE:
-    // <isAdmin 0/1>, then userId ×3.
-    //
-    // Four org scopes, in order: the AQU-1083 policy CTE, the audio scope, the
-    // AQU-1097 plan-unit counts (preceded by the Anywhere-on-Earth cutoff date
-    // those counts compare target dates to), then the outer WHERE.
-    expect(aggregateOrgBinds).toEqual([[2, 1, 2, 1, "2026-09-01", 2, 1, 2, 1, 0, 99, 99, 99]])
-    // Driven FROM projects and left-joined to its settings, so a project with
-    // no settings row still inherits the org's structural-cell answer.
-    const settingsQuery = preparedQueries.find((query) => query.includes("AS validation_count,"))
-    expect(settingsQuery).toContain("ps.validation_count")
-    // AQU-1771: the threshold falls back to the org's default.
-    expect(settingsQuery).toContain("os.validation_count")
-    expect(settingsQuery).not.toContain("ps.target_lanes")
-    expect(settingsQuery).toContain("COALESCE(ps.count_structural, os.count_structural, 'true')")
-    expect(settingsQuery).not.toContain("ps.settings AS settings")
+    expect(aggregateOrgBinds).toEqual([[2, 1, 0, 99, 99, 99, "2026-09-01"]])
+    // No visible project means no follow-up lane, settings or integration read.
+    expect(preparedQueries).toHaveLength(1)
   })
 
   // The all-organizations dashboard timed out at the SPA's 15s abort on
@@ -749,13 +735,20 @@ describe("POST /api/v2/orgs/portfolio", () => {
     const prepare = vi.fn((query: string) => ({
       bind: () => {
         preparedQueries.push(query)
-        return { all: vi.fn().mockResolvedValue({ results: [] }) }
+        const results = query.includes("au AS MATERIALIZED") ? [{ id: "pa", org_id: 1 }] : []
+        return { all: vi.fn().mockResolvedValue({ results }) }
       },
     }))
     const fakeEnv = { AQUILLA_PG: { prepare } } as unknown as Env
 
     await getOrgPortfolios(fakeEnv, [1, 2], { userId: 99, isAdmin: true })
 
+    const settingsQuery = preparedQueries.find((query) => query.includes("AS validation_count,"))
+    expect(settingsQuery).toContain("ps.validation_count")
+    expect(settingsQuery).toContain("os.validation_count")
+    expect(settingsQuery).not.toContain("ps.target_lanes")
+    expect(settingsQuery).toContain("COALESCE(ps.count_structural, os.count_structural, 'true')")
+    expect(settingsQuery).not.toContain("ps.settings AS settings")
     const aggregate = preparedQueries.find((query) => query.includes("au AS MATERIALIZED"))!
     const structuralCells = aggregate.slice(
       aggregate.indexOf("structural_cells AS ("),

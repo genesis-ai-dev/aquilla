@@ -1,5 +1,5 @@
 import { noteUploadSpeed } from "@/lib/net/upload-speed"
-import { waitForOnline } from "@/lib/net/online"
+import { isNetworkFailureMessage, waitForOnline } from "@/lib/net/online"
 
 // RES-6: hard request timeouts for sync-worker HTTP calls. A hung connection
 // must not strand the caller until the browser's multi-minute socket timeout.
@@ -325,10 +325,5 @@ export function isNetworkFailure(err: unknown): boolean {
   if (err instanceof RequestTimeoutError) return true
   if (!(err instanceof Error)) return false
   if (err.name === "TimeoutError") return true
-  return (
-    err instanceof TypeError ||
-    /failed to fetch|networkerror|network request failed|\bload failed|network connection was lost|internet connection appears to be offline/i.test(
-      err.message,
-    )
-  )
+  return err instanceof TypeError || isNetworkFailureMessage(err.message)
 }

@@ -35,3 +35,13 @@ export async function waitForOnline(signal: AbortSignal | undefined, capMs: numb
     signal?.addEventListener("abort", finish)
   })
 }
+
+/** The words browsers use when the network, not the server, failed a request
+ *  (Chrome, Firefox, Safari), and our own timeouts. */
+const NETWORK_FAILURE =
+  /failed to fetch|networkerror|network request failed|\bload failed|network connection was lost|internet connection appears to be offline|the operation timed out|signal timed out|connection stalled|request timed out/i
+
+/** True for an error message that means the network failed. */
+export function isNetworkFailureMessage(message: string): boolean {
+  return NETWORK_FAILURE.test(message)
+}

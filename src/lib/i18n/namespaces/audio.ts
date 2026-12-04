@@ -469,6 +469,8 @@ export const audio = defineNamespace({
     // AQU-1681: hosted transcription allows 60 requests per 15 minutes; a
     // batch that reaches it waits and carries on by itself.
     "audio.bulkProgress.waitingForLimit": "Transcription limit reached, continuing at {time}",
+    // AQU-2836: the connection went; the batch goes on by itself when it is back.
+    "audio.bulkProgress.waitingForConnection": "Waiting for connection…",
     // AQU-2375: the end of a transcription run says how many rows landed and
     // how many did not, and a run a page reload stopped is carried on.
     "audio.transcribeRun.progressSections": plural({

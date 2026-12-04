@@ -564,8 +564,9 @@ orgs.get("/:orgId/members/:userId/access", async (c) => {
     return c.json({ error: "org role >= maintainer required" }, 403)
   }
   const access = await getMemberEffectiveAccess(c.env, orgId, targetUserId)
-  if (role >= ROLE.OWNER || Number(user.id) === targetUserId) return c.json(access)
+  if (role >= ROLE.OWNER || Number(user.id) === targetUserId || access.projects.length === 0) return c.json(access)
   const vs = new ViewerScope(c.env, user)
+  await vs.preloadOrgProjects(orgId, access.projects.map((project) => project.projectId))
   const projects = []
   for (const project of access.projects) {
     if (await vs.canSeeProject(project.projectId, orgId)) projects.push(project)

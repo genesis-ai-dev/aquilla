@@ -63,6 +63,7 @@ import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { downloadBlob as downloadExportBlob } from "@/lib/export/export-service"
+import { pickZipFile, type ZipSink } from "@/lib/export/zip-stream"
 import { collectInlineStyleWarnings, type ExportFidelityWarning } from "@/lib/export/fidelity"
 import { chapterFilenameSuffix, chapterLabelForCell, chapterNumbersByLabel, listChapterLabels } from "@/lib/export/chapter-scope"
 import {
@@ -862,6 +863,9 @@ export function ExportDialog({
   // The full-episode export is the one that writes hundreds of megabytes over
   // several minutes, so it asks first, and can be stopped once it is running.
   const [episodeConfirmOpen, setEpisodeConfirmOpen] = useState(false)
+  // AQU-2838 (slow machines): audio by line too big for this device to hold
+  // at once: its estimated size and how many parts it would come out in.
+  const [lineSplitOffer, setLineSplitOffer] = useState<{ bytes: number; parts: number } | null>(null)
   const [episodeRunning, setEpisodeRunning] = useState(false)
   const exportAbortRef = useRef<AbortController | null>(null)
 
@@ -1614,6 +1618,10 @@ export function ExportDialog({
        audioCues?: boolean
       /** The person has said yes to the full-episode export's confirm step. */
       confirmed?: boolean
+      /** AQU-2838: audio by line over this device's budget, as the person
+       *  chose: in parts, or as one file (to `lineSink` when they picked one). */
+      lineChoice?: "split" | "whole"
+      lineSink?: ZipSink
     },
   ) {
     if (!activeFileId) return
@@ -1980,7 +1988,32 @@ export function ExportDialog({
         // 16-bit / 48 kHz / mono.
         const lineWav = lineAudioFormat === "wav"
         setStatus({ kind: "busy", msg: lineWav ? t("importExport.status.decodingAudio") : "Collecting recordings…" })
-        const { exportAudioPerLine } = await import("@/lib/export/audio-per-line")
+        const perLine = await import("@/lib/export/audio-per-line")
+        const { exportAudioPerLine } = perLine
+        // AQU-2838 (slow machines): the zip is written file by file, but an
+        // iPad or phone still holds the finished zip in the tab. Past what
+        // this device can hold (about 300 MB there), it asks first: in parts,
+        // or as one file anyway.
+        const lineShape = {
+          cells: audioExportCells,
+          settings: ttsSettings,
+          resolveName: resolveCharacterName,
+          tracks: timelineTracks,
+          format: lineAudioFormat,
+        }
+        let lineParts: (string[] | null)[] = [null]
+        if (!opts?.lineChoice) {
+          const budget = perLine.perLineBudgetBytes()
+          const bytes = perLine.estimatePerLineZipBytes(lineShape)
+          const parts = bytes > budget ? perLine.splitPerLineExport(lineShape, budget).length : 1
+          if (parts > 1) {
+            setLineSplitOffer({ bytes, parts })
+            setStatus({ kind: "idle" })
+            return
+          }
+        } else if (opts.lineChoice === "split") {
+          lineParts = perLine.splitPerLineExport(lineShape, perLine.perLineBudgetBytes())
+        }
         const { fetchCellAudio } = await import("@/lib/audio/upload")
         // AQU-2327: the decoder goes along either way — a take at its own
         // volume or fades is decoded and written as WAV even when the rest
@@ -1988,34 +2021,56 @@ export function ExportDialog({
         // the WAV box nothing else is decoded.
         const decode = (await import("@/lib/audio/decode-mono")).decodeToMono48k
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
-        const result = await exportAudioPerLine({
-          cells: audioExportCells,
-          resolveName: resolveCharacterName,
-          // AQU-646 stage 4: per line is the deliverable that carries every
-          // track (Sam, 2026-08-26). Absent, or with only the derived rows, it
-          // writes the flat classic zip exactly as before.
-          tracks: timelineTracks,
-          settings: ttsSettings,
-          projectId,
-          langCode: targetLanguage || "und",
-          fileBase: defaultBaseName,
-          // AQU-2560: a Bible file's takes are named by verse, not by a cast it
-          // does not have. The exporter decides "is this scripture" from the
-          // cells; a dubbing file is never offered the choice, so a cue whose
-          // text happens to read like a reference cannot rename an episode.
-          scriptureNaming: isDubbingFile ? undefined : { projectName },
-          fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
-            fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
-          format: lineAudioFormat,
-          decode,
-          onProgress: (d, tot) =>
-            setStatus({
-              kind: "busy",
-              msg: lineWav
-                ? t("importExport.status.decodingCount", { done: d, total: tot })
-                : `Collecting ${d}/${tot}…`,
-            }),
-        })
+        const safeLine = buildExportStem(false)
+        const result = { files: 0, clips: 0, skipped: 0, untimed: 0, untrimmed: 0 }
+        for (const [i, part] of lineParts.entries()) {
+          const partLabel = (progress: string) =>
+            lineParts.length > 1 ? t("importExport.status.linePart", { part: i + 1, parts: lineParts.length, progress }) : progress
+          const partResult = await exportAudioPerLine({
+            onlyCells: part ? new Set(part) : undefined,
+            sink: lineParts.length === 1 ? opts?.lineSink : undefined,
+            cells: audioExportCells,
+            resolveName: resolveCharacterName,
+            // AQU-646 stage 4: per line is the deliverable that carries every
+            // track (Sam, 2026-08-26). Absent, or with only the derived rows, it
+            // writes the flat classic zip exactly as before.
+            tracks: timelineTracks,
+            settings: ttsSettings,
+            projectId,
+            langCode: targetLanguage || "und",
+            fileBase: defaultBaseName,
+            // AQU-2560: a Bible file's takes are named by verse, not by a cast it
+            // does not have. The exporter decides "is this scripture" from the
+            // cells; a dubbing file is never offered the choice, so a cue whose
+            // text happens to read like a reference cannot rename an episode.
+            scriptureNaming: isDubbingFile ? undefined : { projectName },
+            fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
+              fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
+            format: lineAudioFormat,
+            decode,
+            onProgress: (d, tot) =>
+              setStatus({
+                kind: "busy",
+                msg: partLabel(lineWav
+                  ? t("importExport.status.decodingCount", { done: d, total: tot })
+                  : `Collecting ${d}/${tot}…`),
+              }),
+          })
+          // Each part is downloaded as soon as it is made, so only one is held.
+          if (partResult.blob && partResult.files > 0) {
+            downloadBlob(
+              partResult.blob,
+              lineParts.length > 1
+                ? `${safeLine}_audio-by-line_part-${i + 1}-of-${lineParts.length}.zip`
+                : `${safeLine}_audio-by-line.zip`,
+            )
+          }
+          result.files += partResult.files
+          result.clips += partResult.clips
+          result.skipped += partResult.skipped
+          result.untimed += partResult.untimed
+          result.untrimmed += partResult.untrimmed
+        }
         if (result.files === 0) {
           setStatus({
             kind: "error",
@@ -2026,8 +2081,6 @@ export function ExportDialog({
           })
           return
         }
-        const safeLine = buildExportStem(false)
-        downloadBlob(result.blob, `${safeLine}_audio-by-line.zip`)
         const lineNotes: string[] = []
         if (result.skipped > 0) {
           lineNotes.push(`${result.skipped} recording${result.skipped === 1 ? "" : "s"} could not be read`)
@@ -3714,6 +3767,48 @@ export function ExportDialog({
           )}
         </DialogFooter>
       </DialogContent>
+      <AlertDialog open={lineSplitOffer != null} onOpenChange={(next) => { if (!next) setLineSplitOffer(null) }}>
+        <AlertDialogContent data-testid="export-line-split">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("importExport.dialog.lineSplitTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {lineSplitOffer &&
+                t("importExport.dialog.lineSplitBody", {
+                  count: lineSplitOffer.parts,
+                  // i18n-exempt "MB" is a unit symbol
+                  size: `${formatNumber(Math.max(1, Math.round(lineSplitOffer.bytes / 1_000_000)), locale)} MB`,
+                })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <Button
+              variant="outline"
+              data-testid="export-line-split-whole"
+              onClick={async () => {
+                setLineSplitOffer(null)
+                // Where the browser can, the one file is written straight to
+                // disk (asked here, inside the click); elsewhere it is built
+                // in the tab, as the person chose.
+                const sink = await pickZipFile(`${buildExportStem(false)}_audio-by-line.zip`)
+                if (sink === "cancelled") return
+                void handleExport("audio-by-line", { lineChoice: "whole", lineSink: sink ?? undefined })
+              }}
+            >
+              {t("importExport.dialog.lineSplitWhole")}
+            </Button>
+            <AlertDialogAction
+              data-testid="export-line-split-parts"
+              onClick={() => {
+                setLineSplitOffer(null)
+                void handleExport("audio-by-line", { lineChoice: "split" })
+              }}
+            >
+              {lineSplitOffer && t("importExport.dialog.lineSplitParts", { count: lineSplitOffer.parts })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={episodeConfirmOpen} onOpenChange={setEpisodeConfirmOpen}>
         <AlertDialogContent data-testid="export-episode-confirm">
           <AlertDialogHeader>

@@ -761,6 +761,19 @@ export const importExport = defineNamespace({
       "You can close this window and keep working while it is prepared. A notice in the corner " +
       "shows progress, lets you cancel, and tells you when the download starts.",
     "importExport.dialog.episodeConfirmStart": "Start export",
+    // AQU-2838 (slow machines): audio by line over what this device can hold
+    // at once (about 300 MB on an iPad or phone) offers to come out in parts.
+    "importExport.dialog.lineSplitTitle": "Download it in parts?",
+    "importExport.dialog.lineSplitBody": plural({
+      one: "These recordings come to about {size}, more than this device can safely hold at once. Aquilla can download them as {count} smaller zip file instead, one after another. Each line keeps its number.",
+      other: "These recordings come to about {size}, more than this device can safely hold at once. Aquilla can download them as {count} smaller zip files instead, one after another. Each line keeps its number.",
+    }),
+    "importExport.dialog.lineSplitParts": plural({
+      one: "Download {count} file",
+      other: "Download {count} files",
+    }),
+    "importExport.dialog.lineSplitWhole": "Export as one file",
+    "importExport.status.linePart": "Part {part} of {parts}: {progress}",
     "importExport.status.exportKeepsRunning": "You can close this window. The export keeps going.",
     "importExport.status.exportCancelled": "Export canceled. Nothing was downloaded.",
     // AQU-2680: the notes list at the end of the HTML page export and the PDF's print page.
@@ -2539,6 +2552,31 @@ export const importExport = defineNamespace({
       "importExport.upload.analyzingFile": {
         description: "Parse-phase progress label on the Upload files panel for a file needing AI-assisted format detection.",
         placeholders: { fileName: "Name of the file being analyzed — not translated." },
+      },
+      "importExport.dialog.lineSplitTitle": {
+        description: "Title of the question shown before an 'audio by line' export that is too big for this device (an iPad or phone holds about 300 MB at once).",
+      },
+      "importExport.dialog.lineSplitBody": {
+        description: "Body of that question. The export can come out as several zip files, downloaded one after another, each ending at a chapter where the file has chapters; line numbers stay the same in every file.",
+        placeholders: {
+          size: "Estimated size, such as '640 MB' — the number is already formatted.",
+          count: "How many zip files the split export makes; also governs the plural form.",
+        },
+      },
+      "importExport.dialog.lineSplitParts": {
+        description: "Button that downloads the export as several smaller zip files.",
+        placeholders: { count: "How many zip files; also governs the plural form." },
+      },
+      "importExport.dialog.lineSplitWhole": {
+        description: "Button that exports it as one zip file anyway. Where the browser can, it asks where to save and writes straight to that file.",
+      },
+      "importExport.status.linePart": {
+        description: "Progress while a split 'audio by line' export runs, one zip file after another.",
+        placeholders: {
+          part: "Which zip file is being made now, from 1.",
+          parts: "How many zip files in all.",
+          progress: "The progress of this part, already worded (for example 'Collecting 12/80…').",
+        },
       },
       "importExport.upload.readingPdfPage": {
         description: "Progress label on the import's Upload files panel while a PDF is read page by page in the browser; on a slow device a long PDF can take minutes.",

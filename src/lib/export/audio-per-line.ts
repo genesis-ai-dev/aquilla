@@ -36,7 +36,7 @@
 // decodes through the same path the chapter export uses.
 
 import { applyClipLevelPcm, hasClipLevel } from "@/lib/export/clip-level"
-import JSZip from "jszip"
+import { blobZipSink, ZipStreamWriter, type ZipSink } from "./zip-stream"
 
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
@@ -390,247 +390,392 @@ export interface ExportPerLineArgs {
   /** Decode bytes → mono PCM at 48 kHz (production: decodeToMono48k).
    *  Needed only for the "wav" format. */
   decode?: (bytes: Uint8Array) => Promise<Float32Array>
+  /**
+   * AQU-2838: export only these lines' takes (one part of a split export).
+   * Lines keep the numbers they have in the whole file, so L047 is still
+   * the forty-seventh line whichever part it lands in.
+   */
+  onlyCells?: ReadonlySet<string>
+  /** AQU-2838: where the zip is written (a file the person picked). Absent ⇒
+   *  a Blob built in parts, returned as `blob`. */
+  sink?: ZipSink
+}
+
+/**
+ * AQU-2838 (slow machines): how big an export may grow before the person is
+ * offered to split it. The zip is streamed (zip-stream.ts), but on an iPad or
+ * phone the finished Blob still lives in the tab's memory, and Safari ends a
+ * tab well before 1 GB. A computer keeps the old limit of the zip format.
+ */
+export const PER_LINE_TOUCH_BUDGET_BYTES = 300 * 1024 * 1024
+export const PER_LINE_DESKTOP_BUDGET_BYTES = 2 * 1024 * 1024 * 1024
+
+/** An iPad, iPhone or Android device (iPadOS says it is a Mac, but has touch). */
+export function isTouchDevice(): boolean {
+  if (typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 1) return true
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches
+}
+
+export function perLineBudgetBytes(touch = isTouchDevice()): number {
+  return touch ? PER_LINE_TOUCH_BUDGET_BYTES : PER_LINE_DESKTOP_BUDGET_BYTES
+}
+
+/** Bytes a second, as written: decoded takes are 16-bit 48 kHz mono WAV; a
+ *  stored WAV is counted the same (most are 48 kHz or less); anything else
+ *  (webm, mp3, m4a) at 128 kbit/s, more than any of them use. */
+const WAV_BYTES_PER_SEC = TARGET_RATE * 2
+const COMPRESSED_BYTES_PER_SEC = 16_000
+/** A take with no length on record, nor on its line. */
+const UNKNOWN_TAKE_SEC = 10
+
+/** Each line's estimated bytes in the zip, by cell id, in line order. */
+function estimateByCell(args: Pick<ExportPerLineArgs, "cells" | "settings" | "resolveName" | "tracks" | "format">): Map<string, number> {
+  const cellById = new Map(args.cells.map((c) => [c.id, c]))
+  const out = new Map<string, number>()
+  for (const clip of collectPerLineClips(args.cells, args.settings, args.resolveName, args.tracks)) {
+    const att = cellById.get(clip.cellId)?.attachments?.[clip.audioId]
+    const ext = parseFrontierAudioUrl(clip.url)?.ext ?? ""
+    const sec = att?.durationMs != null && att.durationMs > 0
+      ? att.durationMs / 1000
+      : clip.startSec != null && clip.endSec != null && clip.endSec > clip.startSec
+        ? clip.endSec - clip.startSec
+        : UNKNOWN_TAKE_SEC
+    const wav = args.format === "wav" || hasClipLevel(att) || ext === "wav"
+    const bytes = Math.ceil(sec * (wav ? WAV_BYTES_PER_SEC : COMPRESSED_BYTES_PER_SEC)) + 200
+    out.set(clip.cellId, (out.get(clip.cellId) ?? 0) + bytes)
+  }
+  return out
+}
+
+/** AQU-2838: about how big the zip will be, before anything is fetched. */
+export function estimatePerLineZipBytes(args: Pick<ExportPerLineArgs, "cells" | "settings" | "resolveName" | "tracks" | "format">): number {
+  let total = 0
+  for (const b of estimateByCell(args).values()) total += b
+  return total
+}
+
+/**
+ * AQU-2838: the lines in parts that each fit `budget`, in line order. A part
+ * ends at a chapter's end where the file has chapters (a scripture file), so
+ * a chapter is split only when it alone is over the budget; other files are
+ * cut wherever the budget runs out.
+ */
+export function splitPerLineExport(
+  args: Pick<ExportPerLineArgs, "cells" | "settings" | "resolveName" | "tracks" | "format">,
+  budget: number,
+): string[][] {
+  const sizes = estimateByCell(args)
+  const scripture = scriptureLines(args.cells)
+  const chapterOf = (id: string) => {
+    const at = scripture?.get(id)
+    return at ? `${at.book} ${at.chapter}` : null
+  }
+  // Lines with takes, grouped by chapter (each line its own group without).
+  const groups: { ids: string[]; bytes: number }[] = []
+  let lastChapter: string | null = null
+  for (const [id, bytes] of sizes) {
+    const chapter = chapterOf(id)
+    const last = groups[groups.length - 1]
+    if (last && chapter != null && chapter === lastChapter) {
+      last.ids.push(id)
+      last.bytes += bytes
+    } else groups.push({ ids: [id], bytes })
+    lastChapter = chapter
+  }
+  const parts: { ids: string[]; bytes: number }[] = []
+  for (const g of groups) {
+    const last = parts[parts.length - 1]
+    if (last && last.bytes + g.bytes <= budget) {
+      last.ids.push(...g.ids)
+      last.bytes += g.bytes
+    } else if (g.bytes <= budget || g.ids.length === 1) {
+      parts.push({ ids: [...g.ids], bytes: g.bytes })
+    } else {
+      // one chapter over the budget on its own: cut it by lines
+      for (const id of g.ids) {
+        const at = parts[parts.length - 1]
+        const b = sizes.get(id) ?? 0
+        if (at && at.bytes + b <= budget) {
+          at.ids.push(id)
+          at.bytes += b
+        } else parts.push({ ids: [id], bytes: b })
+      }
+    }
+  }
+  return parts.map((p) => p.ids)
 }
 
 /** How many clips ahead of the one being written are fetched (and decoded). */
 const PREFETCH = 6
 
-export async function exportAudioPerLine(
-  args: ExportPerLineArgs,
-): Promise<{ blob: Blob; files: number; clips: number; skipped: number; untimed: number; untrimmed: number }> {
+export interface PerLineResult<B extends Blob | null = Blob | null> {
+  /** The zip, or null when it was written straight to a file (`sink`). */
+  blob: B
+  files: number
+  clips: number
+  skipped: number
+  untimed: number
+  untrimmed: number
+}
+
+/** Without a `sink`, the zip comes back as a Blob. */
+export async function exportAudioPerLine(args: ExportPerLineArgs & { sink?: undefined }): Promise<PerLineResult<Blob>>
+export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<PerLineResult>
+export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<PerLineResult> {
   const toWav = args.format === "wav"
   const decode = args.decode
   if (toWav && !decode) throw new Error("audio by line: the WAV format needs a decoder")
-  const clips = collectPerLineClips(args.cells, args.settings, args.resolveName, args.tracks)
-  const zip = new JSZip()
-  const manifest: { name: string; clip: PerLineClip }[] = []
-  const cellById = new Map(args.cells.map((c) => [c.id, c]))
-  const scripture = args.scriptureNaming ? scriptureLines(args.cells) : null
-  const used = new Set<string>()
-  // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when a track actually
-  // contributed a take. A file with added tracks that nobody has recorded onto
-  // still produces the flat classic zip, because a folder holding one thing —
-  // or holding everything, with empty siblings — is a worse deliverable than
-  // the one this replaced.
-  const contributing = args.tracks?.filter((t) => clips.some((c) => c.trackId === t.id)) ?? []
-  const folders = contributing.length > 1 ? trackFolderNames(contributing) : new Map<string, string>()
-  let done = 0
-  let skipped = 0
-  let untimed = 0
-  // Takes that carry a trim this exporter could not apply — every non-WAV.
-  // Reported rather than swallowed: the file is longer than the line sounds.
-  let untrimmed = 0
-  // Fetching, and for "wav" decoding, run up to PREFETCH clips ahead of the
-  // one being written, so an 800-line export is not 800 round-trips laid end
-  // to end. Everything after the bytes arrive — naming, trimming, counting,
-  // the zip — still happens one clip at a time, in order.
-  //
-  // AQU-1575: a combined generation is attached under ONE id to every line it
-  // covers, so decodes are shared by stored id: one decode per take, dropped
-  // once the last line that uses it has been written. That holds about
-  // PREFETCH takes' audio at a time.
-  const keyOf = (clip: PerLineClip): string | null => {
-    const parsed = parseFrontierAudioUrl(clip.url)
-    return parsed ? `${parsed.audioId}.${parsed.ext}` : null
-  }
-  const sourceOf = async (clip: PerLineClip): Promise<{ bytes: Uint8Array; ext: string }> => {
-    const parsed = parseFrontierAudioUrl(clip.url)!
-    const cell = cellById.get(clip.cellId)!
-    // Lossless preference, same rule as the character export: a generated
-    // voice keeps its original WAV as an unattached sibling under the same
-    // id, and an export must never hand over the lossy copy.
-    // Off the CLIP, not the cell's default-track pointer: an added track's one
-    // slot holds recorded and generated takes alike, so the pointer describes
-    // a different track entirely and would call every added-track take
-    // "recorded" — handing over the lossy webm where a lossless WAV sibling
-    // exists.
-    if (clip.generated === true && parsed.ext === "webm") {
-      const wav = await args
-        .fetchBytes({ projectId: args.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: "wav" })
-        .catch(() => null)
-      if (wav && wav.length > 0) return { bytes: wav, ext: "wav" }
-    }
-    const stored = await args.fetchBytes({
-      projectId: args.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: parsed.ext,
-    })
-    if (stored.length === 0) throw new Error("empty audio")
-    return { bytes: stored, ext: parsed.ext }
-  }
-  const usesLeft = new Map<string, number>()
-  for (const clip of clips) {
-    const key = keyOf(clip)
-    if (key) usesLeft.set(key, (usesLeft.get(key) ?? 0) + 1)
-  }
-  const decoded = new Map<string, Promise<Float32Array>>()
-  type Loaded = { pcm: Float32Array } | { bytes: Uint8Array; ext: string }
-  const leveled = (clip: PerLineClip) => hasClipLevel(cellById.get(clip.cellId)?.attachments?.[clip.audioId])
-  const load = (clip: PerLineClip): Promise<Loaded> | null => {
-    const key = keyOf(clip)
-    if (!key) return null
-    // AQU-2327: a take at its own volume or fades is decoded and written as
-    // WAV too — an export contains what you hear.
-    if (!((toWav || leveled(clip)) && decode)) return sourceOf(clip)
-    let pcm = decoded.get(key)
-    if (!pcm) {
-      pcm = sourceOf(clip).then((src) => decode(src.bytes))
-      decoded.set(key, pcm)
-    }
-    return pcm.then((p) => ({ pcm: p }))
-  }
-  const loading: (Promise<Loaded> | null)[] = []
-  const startLoading = (upTo: number) => {
-    while (loading.length < Math.min(upTo, clips.length)) {
-      const p = load(clips[loading.length])
-      // Awaited in order below; this only stops a failure that is still
-      // queued from being reported as unhandled.
-      p?.catch(() => {})
-      loading.push(p)
-    }
+  const every = collectPerLineClips(args.cells, args.settings, args.resolveName, args.tracks)
+  const clips = args.onlyCells ? every.filter((c) => args.onlyCells!.has(c.cellId)) : every
+  // AQU-2838 (slow machines): each file is written into the zip as soon as it
+  // is ready and then let go, never all held at once (zip-stream.ts).
+  const zip = new ZipStreamWriter(args.sink ?? blobZipSink())
+  try {
+    return await writePerLine()
+  } catch (err) {
+    await zip.abort()
+    throw err
   }
 
-  for (const [i, clip] of clips.entries()) {
-    startLoading(i + 1 + PREFETCH)
-    const loaded = loading[i]
-    loading[i] = null
-    const parsed = parseFrontierAudioUrl(clip.url)
-    if (!parsed) {
-      skipped += 1
+  async function writePerLine() {
+    const manifest: { name: string; clip: PerLineClip }[] = []
+    const cellById = new Map(args.cells.map((c) => [c.id, c]))
+    const scripture = args.scriptureNaming ? scriptureLines(args.cells) : null
+    const used = new Set<string>()
+    // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when a track actually
+    // contributed a take. A file with added tracks that nobody has recorded onto
+    // still produces the flat classic zip, because a folder holding one thing —
+    // or holding everything, with empty siblings — is a worse deliverable than
+    // the one this replaced.
+    // AQU-2838: off every clip, not just this part's, so the parts of a split
+    // export share one folder layout.
+    const contributing = args.tracks?.filter((t) => every.some((c) => c.trackId === t.id)) ?? []
+    const folders = contributing.length > 1 ? trackFolderNames(contributing) : new Map<string, string>()
+    let done = 0
+    let skipped = 0
+    let untimed = 0
+    // Takes that carry a trim this exporter could not apply — every non-WAV.
+    // Reported rather than swallowed: the file is longer than the line sounds.
+    let untrimmed = 0
+    // Fetching, and for "wav" decoding, run up to PREFETCH clips ahead of the
+    // one being written, so an 800-line export is not 800 round-trips laid end
+    // to end. Everything after the bytes arrive — naming, trimming, counting,
+    // the zip — still happens one clip at a time, in order.
+    //
+    // AQU-1575: a combined generation is attached under ONE id to every line it
+    // covers, so decodes are shared by stored id: one decode per take, dropped
+    // once the last line that uses it has been written. That holds about
+    // PREFETCH takes' audio at a time.
+    const keyOf = (clip: PerLineClip): string | null => {
+      const parsed = parseFrontierAudioUrl(clip.url)
+      return parsed ? `${parsed.audioId}.${parsed.ext}` : null
+    }
+    const sourceOf = async (clip: PerLineClip): Promise<{ bytes: Uint8Array; ext: string }> => {
+      const parsed = parseFrontierAudioUrl(clip.url)!
+      const cell = cellById.get(clip.cellId)!
+      // Lossless preference, same rule as the character export: a generated
+      // voice keeps its original WAV as an unattached sibling under the same
+      // id, and an export must never hand over the lossy copy.
+      // Off the CLIP, not the cell's default-track pointer: an added track's one
+      // slot holds recorded and generated takes alike, so the pointer describes
+      // a different track entirely and would call every added-track take
+      // "recorded" — handing over the lossy webm where a lossless WAV sibling
+      // exists.
+      if (clip.generated === true && parsed.ext === "webm") {
+        const wav = await args
+          .fetchBytes({ projectId: args.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: "wav" })
+          .catch(() => null)
+        if (wav && wav.length > 0) return { bytes: wav, ext: "wav" }
+      }
+      const stored = await args.fetchBytes({
+        projectId: args.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: parsed.ext,
+      })
+      if (stored.length === 0) throw new Error("empty audio")
+      return { bytes: stored, ext: parsed.ext }
+    }
+    const usesLeft = new Map<string, number>()
+    for (const clip of clips) {
+      const key = keyOf(clip)
+      if (key) usesLeft.set(key, (usesLeft.get(key) ?? 0) + 1)
+    }
+    const decoded = new Map<string, Promise<Float32Array>>()
+    type Loaded = { pcm: Float32Array } | { bytes: Uint8Array; ext: string }
+    const leveled = (clip: PerLineClip) => hasClipLevel(cellById.get(clip.cellId)?.attachments?.[clip.audioId])
+    const load = (clip: PerLineClip): Promise<Loaded> | null => {
+      const key = keyOf(clip)
+      if (!key) return null
+      // AQU-2327: a take at its own volume or fades is decoded and written as
+      // WAV too — an export contains what you hear.
+      if (!((toWav || leveled(clip)) && decode)) return sourceOf(clip)
+      let pcm = decoded.get(key)
+      if (!pcm) {
+        pcm = sourceOf(clip).then((src) => decode(src.bytes))
+        decoded.set(key, pcm)
+      }
+      return pcm.then((p) => ({ pcm: p }))
+    }
+    const loading: (Promise<Loaded> | null)[] = []
+    const startLoading = (upTo: number) => {
+      while (loading.length < Math.min(upTo, clips.length)) {
+        const p = load(clips[loading.length])
+        // Awaited in order below; this only stops a failure that is still
+        // queued from being reported as unhandled.
+        p?.catch(() => {})
+        loading.push(p)
+      }
+    }
+
+    for (const [i, clip] of clips.entries()) {
+      startLoading(i + 1 + PREFETCH)
+      const loaded = loading[i]
+      loading[i] = null
+      const parsed = parseFrontierAudioUrl(clip.url)
+      if (!parsed) {
+        skipped += 1
+        done += 1
+        args.onProgress?.(done, clips.length)
+        continue
+      }
+      const cell = cellById.get(clip.cellId)!
+      let entry: { name: string; bytes: Uint8Array } | null = null
+      try {
+        const got = await loaded!
+        const attachment = cell.attachments?.[clip.audioId]
+        let bytes: Uint8Array
+        let ext: string
+        if ((toWav || hasClipLevel(attachment)) && decode) {
+          // AQU-1575: decoded, cut to its trim and written as 16-bit / 48 kHz /
+          // mono — the chapter export's path. The source is the one above, so a
+          // generated take still starts from its lossless sibling where there is
+          // one, and only falls back to decoding the compressed webm.
+          const pcm = "pcm" in got ? got.pcm : new Float32Array(0)
+          if (pcm.length === 0) throw new Error("empty audio")
+          const win = resolvePcmWindow(pcm.length, TARGET_RATE, {
+            trimStartMs: attachment?.trimStartMs,
+            trimEndMs: attachment?.trimEndMs,
+          })
+          const kept = applyClipLevelPcm(win.isFull ? pcm : pcm.subarray(win.start, win.end), TARGET_RATE, attachment)
+          bytes = new Uint8Array(await encodeWavPcm16(kept, TARGET_RATE).arrayBuffer())
+          ext = "wav"
+        } else {
+          if ("pcm" in got) throw new Error("unreachable: decoded without the wav format")
+          const source = got
+          bytes = source.bytes
+          ext = source.ext
+
+          // …AND WHAT IT PLAYS, NOT EVERYTHING THAT WAS RECORDED (2026-08-27).
+          //
+          // Sam's ruling: an export contains what you hear. A PCM WAV can be cut
+          // by byte range with no decoder, which keeps this format's no-decoding
+          // charter intact. Anything else — a webm mic take, an uploaded mp3 —
+          // comes back untouched and is counted, because those carry no embedded
+          // timestamp at all and travel on the manifest.
+          //
+          // FOR EVERY LINE, TIMED OR NOT (2026-09-29). This used to run only on a
+          // timed line, beside the timestamp: a take trimmed in the recorder on an
+          // untimed line went out with the silence or false start its trim hides,
+          // and uncounted, so nothing said so.
+          const before = bytes
+          bytes = trimWav(bytes, {
+            trimStartMs: attachment?.trimStartMs,
+            trimEndMs: attachment?.trimEndMs,
+          })
+          const wanted = attachment?.trimStartMs != null || attachment?.trimEndMs != null
+          if (wanted && bytes === before) untrimmed += 1
+        }
+
+        if (clip.startSec == null) untimed += 1
+        else {
+          // WHERE THE TAKE SITS, NOT WHERE ITS LINE STARTS.
+          //
+          // Stage 3 moved placement onto the take (`targetOffsetMs`, with the
+          // cell's own offset as the permanent fallback for takes made before
+          // there was anywhere else to put one), and this went on stamping
+          // `cell.startTime` — so a chip somebody dragged exported at the
+          // position it USED to have. `targetChipGeom` is the same resolver the
+          // lane draws with, so the DAW and the timeline now agree by
+          // construction rather than by coincidence.
+          //
+          // `placeSec` is the take's AUDIBLE start — anchor plus head trim —
+          // which is why the bytes above are the trimmed ones: untrimmed, the
+          // line landed in a DAW late by exactly that trim, with the material
+          // the trim hides audible in front of it. That is the ordinary case:
+          // `take-margins.ts` gives every recorded take a head trim at birth.
+          const geom = targetChipGeom(cell, attachment)
+          const placeSec = geom?.start ?? clip.startSec
+          // AQU-1575: a BWF TimeReference is a count of THIS FILE'S samples, so
+          // it is written at the file's own rate. Not every stored WAV is 48 kHz:
+          // Inworld takes are 24 kHz and converted takes 22.05 kHz, and stamping
+          // those at 48,000 a second put them into a DAW at about twice their
+          // real time.
+          const rate = readWavFormat(bytes)?.sampleRate ?? BWF_RATE
+          // AQU-2560: a scripture line is described by its reference, for the
+          // reason it is named by it.
+          const at = scripture?.get(clip.cellId)
+          bytes = withBwfTimestamp(bytes, {
+            // A hyphen, not an em dash: the bext fields are Latin-1 and the
+            // writer turns anything above 0xFF into "?", so the pretty dash came
+            // out as "NICODEMUS ? line 117" in the delivered files.
+            description: `${at ? scriptureLabel(at) : clip.character} - line ${clip.lineNumber}`,
+            originator: "Aquilla",
+            originatorRef: clip.cellId,
+            timeReferenceSamples: placeSec * rate,
+          })
+        }
+
+        const folder = clip.trackId ? folders.get(clip.trackId) : undefined
+        let name = perLineFileName(clip, ext, {
+          fileBase: args.fileBase,
+          langCode: args.langCode,
+          projectName: args.scriptureNaming?.projectName,
+          scripture: scripture?.get(clip.cellId),
+        })
+        // Prefixed BEFORE the collision check, so `used` keys on the full path:
+        // two tracks may legitimately hold the same line's take under the same
+        // file name, and those are different files rather than a collision.
+        if (folder) name = `${folder}/${name}`
+        // Two takes on one line, or two lines claiming one shared clip: keep both
+        // rather than letting the second overwrite the first silently.
+        // Case-blind, for the reason `trackFolderNames` gives: two paths that
+        // differ only by case are one path once the zip is unpacked.
+        if (used.has(name.toLowerCase())) {
+          const dot = name.lastIndexOf(".")
+          let n = 2
+          let candidate = `${name.slice(0, dot)}_${n}${name.slice(dot)}`
+          while (used.has(candidate.toLowerCase())) {
+            n += 1
+            candidate = `${name.slice(0, dot)}_${n}${name.slice(dot)}`
+          }
+          name = candidate
+        }
+        used.add(name.toLowerCase())
+        entry = { name, bytes }
+      } catch (err) {
+        console.warn(`[audio-per-line] skipping ${clip.audioId} (${clip.cellId}):`, err)
+        skipped += 1
+      }
+      // Outside the try: a take that can't be read is skipped and counted, but
+      // a zip that can't be written (the disk is full) stops the export.
+      if (entry) {
+        await zip.add(entry.name, entry.bytes)
+        manifest.push({ name: entry.name, clip })
+      }
+      const key = keyOf(clip)!
+      const left = (usesLeft.get(key) ?? 1) - 1
+      usesLeft.set(key, left)
+      if (left === 0) decoded.delete(key)
       done += 1
       args.onProgress?.(done, clips.length)
-      continue
     }
-    const cell = cellById.get(clip.cellId)!
-    try {
-      const got = await loaded!
-      const attachment = cell.attachments?.[clip.audioId]
-      let bytes: Uint8Array
-      let ext: string
-      if ((toWav || hasClipLevel(attachment)) && decode) {
-        // AQU-1575: decoded, cut to its trim and written as 16-bit / 48 kHz /
-        // mono — the chapter export's path. The source is the one above, so a
-        // generated take still starts from its lossless sibling where there is
-        // one, and only falls back to decoding the compressed webm.
-        const pcm = "pcm" in got ? got.pcm : new Float32Array(0)
-        if (pcm.length === 0) throw new Error("empty audio")
-        const win = resolvePcmWindow(pcm.length, TARGET_RATE, {
-          trimStartMs: attachment?.trimStartMs,
-          trimEndMs: attachment?.trimEndMs,
-        })
-        const kept = applyClipLevelPcm(win.isFull ? pcm : pcm.subarray(win.start, win.end), TARGET_RATE, attachment)
-        bytes = new Uint8Array(await encodeWavPcm16(kept, TARGET_RATE).arrayBuffer())
-        ext = "wav"
-      } else {
-        if ("pcm" in got) throw new Error("unreachable: decoded without the wav format")
-        const source = got
-        bytes = source.bytes
-        ext = source.ext
 
-        // …AND WHAT IT PLAYS, NOT EVERYTHING THAT WAS RECORDED (2026-08-27).
-        //
-        // Sam's ruling: an export contains what you hear. A PCM WAV can be cut
-        // by byte range with no decoder, which keeps this format's no-decoding
-        // charter intact. Anything else — a webm mic take, an uploaded mp3 —
-        // comes back untouched and is counted, because those carry no embedded
-        // timestamp at all and travel on the manifest.
-        //
-        // FOR EVERY LINE, TIMED OR NOT (2026-09-29). This used to run only on a
-        // timed line, beside the timestamp: a take trimmed in the recorder on an
-        // untimed line went out with the silence or false start its trim hides,
-        // and uncounted, so nothing said so.
-        const before = bytes
-        bytes = trimWav(bytes, {
-          trimStartMs: attachment?.trimStartMs,
-          trimEndMs: attachment?.trimEndMs,
-        })
-        const wanted = attachment?.trimStartMs != null || attachment?.trimEndMs != null
-        if (wanted && bytes === before) untrimmed += 1
-      }
-
-      if (clip.startSec == null) untimed += 1
-      else {
-        // WHERE THE TAKE SITS, NOT WHERE ITS LINE STARTS.
-        //
-        // Stage 3 moved placement onto the take (`targetOffsetMs`, with the
-        // cell's own offset as the permanent fallback for takes made before
-        // there was anywhere else to put one), and this went on stamping
-        // `cell.startTime` — so a chip somebody dragged exported at the
-        // position it USED to have. `targetChipGeom` is the same resolver the
-        // lane draws with, so the DAW and the timeline now agree by
-        // construction rather than by coincidence.
-        //
-        // `placeSec` is the take's AUDIBLE start — anchor plus head trim —
-        // which is why the bytes above are the trimmed ones: untrimmed, the
-        // line landed in a DAW late by exactly that trim, with the material
-        // the trim hides audible in front of it. That is the ordinary case:
-        // `take-margins.ts` gives every recorded take a head trim at birth.
-        const geom = targetChipGeom(cell, attachment)
-        const placeSec = geom?.start ?? clip.startSec
-        // AQU-1575: a BWF TimeReference is a count of THIS FILE'S samples, so
-        // it is written at the file's own rate. Not every stored WAV is 48 kHz:
-        // Inworld takes are 24 kHz and converted takes 22.05 kHz, and stamping
-        // those at 48,000 a second put them into a DAW at about twice their
-        // real time.
-        const rate = readWavFormat(bytes)?.sampleRate ?? BWF_RATE
-        // AQU-2560: a scripture line is described by its reference, for the
-        // reason it is named by it.
-        const at = scripture?.get(clip.cellId)
-        bytes = withBwfTimestamp(bytes, {
-          // A hyphen, not an em dash: the bext fields are Latin-1 and the
-          // writer turns anything above 0xFF into "?", so the pretty dash came
-          // out as "NICODEMUS ? line 117" in the delivered files.
-          description: `${at ? scriptureLabel(at) : clip.character} - line ${clip.lineNumber}`,
-          originator: "Aquilla",
-          originatorRef: clip.cellId,
-          timeReferenceSamples: placeSec * rate,
-        })
-      }
-
-      const folder = clip.trackId ? folders.get(clip.trackId) : undefined
-      let name = perLineFileName(clip, ext, {
-        fileBase: args.fileBase,
-        langCode: args.langCode,
-        projectName: args.scriptureNaming?.projectName,
-        scripture: scripture?.get(clip.cellId),
-      })
-      // Prefixed BEFORE the collision check, so `used` keys on the full path:
-      // two tracks may legitimately hold the same line's take under the same
-      // file name, and those are different files rather than a collision.
-      if (folder) name = `${folder}/${name}`
-      // Two takes on one line, or two lines claiming one shared clip: keep both
-      // rather than letting the second overwrite the first silently.
-      // Case-blind, for the reason `trackFolderNames` gives: two paths that
-      // differ only by case are one path once the zip is unpacked.
-      if (used.has(name.toLowerCase())) {
-        const dot = name.lastIndexOf(".")
-        let n = 2
-        let candidate = `${name.slice(0, dot)}_${n}${name.slice(dot)}`
-        while (used.has(candidate.toLowerCase())) {
-          n += 1
-          candidate = `${name.slice(0, dot)}_${n}${name.slice(dot)}`
-        }
-        name = candidate
-      }
-      used.add(name.toLowerCase())
-      zip.file(name, bytes)
-      manifest.push({ name, clip })
-    } catch (err) {
-      console.warn(`[audio-per-line] skipping ${clip.audioId} (${clip.cellId}):`, err)
-      skipped += 1
+    // The same `folders` the zip was built from — see `buildManifestCsv`.
+    if (manifest.length > 0) {
+      await zip.add("manifest.csv", new TextEncoder().encode(buildManifestCsv(manifest, folders.size > 0)))
     }
-    const key = keyOf(clip)!
-    const left = (usesLeft.get(key) ?? 1) - 1
-    usesLeft.set(key, left)
-    if (left === 0) decoded.delete(key)
-    done += 1
-    args.onProgress?.(done, clips.length)
+    // Nothing is compressed: DEFLATE buys almost nothing on audio and cost a
+    // long hang at the end of a big export (AQU-2838: the manifest is stored
+    // too, as a stream writes each file once).
+    const blob = await zip.finish()
+    return { blob, files: manifest.length, clips: clips.length, skipped, untimed, untrimmed }
   }
-
-  // The same `folders` the zip was built from — see `buildManifestCsv`.
-  if (manifest.length > 0) {
-    zip.file("manifest.csv", buildManifestCsv(manifest, folders.size > 0), { compression: "DEFLATE" })
-  }
-  // DEFLATE buys almost nothing on audio and costs a long hang at the end of a
-  // big export, so only the manifest is compressed.
-  const blob = await zip.generateAsync({ type: "blob", compression: "STORE" })
-  return { blob, files: manifest.length, clips: clips.length, skipped, untimed, untrimmed }
 }

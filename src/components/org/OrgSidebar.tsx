@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from "react-router-dom"
 import { KeyRound, MessageSquare, ScrollText, type LucideIcon } from "lucide-react"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
+import { ROLE } from "@/lib/frontier/roles"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { navReveal, settledNav } from "./org-sidebar-memory"
@@ -69,25 +70,29 @@ export const OrgSidebar = memo(function OrgSidebar() {
   // AQU-485: Members is a roster-visibility surface, not a generic admin
   // tool. Follow rosterViewMinRole so a below-floor maintainer does not see
   // the nav item, and a lowered floor can surface it for contributors.
+  // The authenticated org directory already proves an owner meets both
+  // floors. Other members need the policy before choosing a People link.
+  const isOwner = isMemberOrg && activeOrg?.role.level === ROLE.OWNER
+  const needsPolicy = isMemberOrg && !isOwner
   // AQU-907: Data egress follows egressMinRole (OWNER default; an owner may
   // open it to lower roles), so it gates independently of the admin block —
   // a below-admin role the org opened the surface to still gets the entry.
   const { canViewRoster, canEgress, hasFetched: settingsFetched } = useOrgSettings(
-    isMemberOrg ? activeOrgId : null,
+    needsPolicy ? activeOrgId : null,
     activeOrg?.role?.level,
   )
   const { session } = useFrontierSession()
   // Platform-operator (site-wide admin) — separate axis from the org role.
   const { isAdmin: platformAdminNow, loading: platformAdminLoading } = usePlatformAdmin()
-  const navPending = orgsLoading || platformAdminLoading || (isMemberOrg && !settingsFetched)
+  const navPending = orgsLoading || platformAdminLoading || (needsPolicy && !settingsFetched)
 
   // While the checks are out, paint what they said last time. With nothing
   // remembered (a cold start), hold the gated entries back and add them in one
   // step when every check is in: an entry that lands on its own pushes the ones
   // under it down a row.
   const memoryKey = `${session?.username ?? ""}:${isMemberOrg ? activeOrgId : "all"}`
-  const membersNow = isMemberOrg && canViewRoster
-  const egressNow = isMemberOrg && canEgress
+  const membersNow = isMemberOrg && (isOwner || canViewRoster)
+  const egressNow = isMemberOrg && (isOwner || canEgress)
   useEffect(() => {
     if (navPending) return
     settledNav.set(memoryKey, { members: membersNow, egress: egressNow, platformAdmin: platformAdminNow })

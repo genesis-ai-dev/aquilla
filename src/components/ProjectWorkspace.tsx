@@ -306,13 +306,13 @@ import { plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLi
 import { setTimelineSelection } from "@/lib/audio/timeline-selection"
 import type { MakeSpeechTextActions } from "@/components/voice/inspector/MakeSpeechPanel"
 import { fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
-import { getTakeBytes } from "@/lib/audio/take-bytes"
+import { getTakeBytes, getTakeRange } from "@/lib/audio/take-bytes"
 import { AUTO_EVEN_CHANGED_TAKES, clearEvenOut, createEvenOutQueue, evenedTakesIn, evenOutTakes, makeTakeMeasurer, takesToEvenOut, type ClearResult, type EvenOutHost, type EvenOutOptions, type EvenOutResult, type TakeRef } from "@/lib/audio/even-out"
 import { evenOutTrackStates, type EvenOutScope } from "@/lib/audio/even-out-scopes"
 import { EvenOutWindow, type EvenOutWindowHandle } from "@/components/timeline/EvenOutWindow"
 import { createAutoEvenQueue } from "@/lib/audio/auto-even-queue"
 import { onLocalTakeChange } from "@/lib/audio/local-take-changes"
-import { clearedToastText, ranToastText } from "@/lib/audio/even-out-toasts"
+import { clearedToastText, ranToastText, tooSlowToastText } from "@/lib/audio/even-out-toasts"
 import { flushEvenOutWrites } from "@/lib/audio/even-out-flush"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { takeStory } from "@/lib/audio/take-story"
@@ -4832,6 +4832,13 @@ export function ProjectWorkspace() {
         if (!ref || !fileId) throw new Error("audio fetch: this take has no stored audio")
         // AQU-2835: cache, then a stall-limited download, then the cache.
         return getTakeBytes({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, ...(signal ? { signal } : {}) })
+      },
+      // AQU-2835: one section of a long recording, without the rest.
+      fetchRange: async (att, where, start, end, signal) => {
+        const ref = parseFrontierAudioUrl(att.url)
+        const fileId = resolveTakeCellRef.current(where.cellId)?.fileId
+        if (!ref || !fileId) throw new Error("audio fetch: this take has no stored audio")
+        return getTakeRange({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, start, end, ...(signal ? { signal } : {}) })
       },
       decode: async (bytes) => (await import("@/lib/audio/decode-mono")).decodeToMono48k(bytes),
       decodeWindow: async (bytes, startSec, endSec) => (await import("@/lib/audio/mp3-window")).decodeMp3Window(bytes, startSec, endSec),
@@ -16487,10 +16494,16 @@ export function ProjectWorkspace() {
     })
   }, [reportHistory, t])
   const handleEvenOutRan = useCallback((r: EvenOutResult) => {
-    // Nothing changed (every take was already at the target): no toast.
-    if (!(r.changed ?? r.evened)) return
+    // Nothing changed (every take was already at the target): no toast,
+    // unless the connection was too slow to measure some (AQU-2835).
+    if (!(r.changed ?? r.evened)) {
+      if (r.tooSlow) evenOutToast(tooSlowToastText(r, t), null)
+      return
+    }
     evenOutToast(ranToastText(r, t), r.stepId)
   }, [evenOutToast, t])
+  const handleEvenOutRanRef = useRef(handleEvenOutRan)
+  handleEvenOutRanRef.current = handleEvenOutRan
   const handleEvenOutCleared = useCallback((r: ClearResult, scope: EvenOutScope) => {
     if (r.cleared === 0) return
     evenOutToast(clearedToastText(r, scope, t), r.stepId)
@@ -16519,7 +16532,11 @@ export function ProjectWorkspace() {
       enabled: AUTO_EVEN_CHANGED_TAKES,
       cells: () => evenOutCellsRef.current,
       allowed: () => autoEvenRole.current != null && canPerform("cell.audio.even", autoEvenRole.current),
-      run: (takes) => handleEvenOutRef.current(takes, { markAsRun: true }),
+      // AQU-2835: quiet, unless the connection was too slow to measure.
+      run: (takes) => handleEvenOutRef.current(takes, { markAsRun: true }).then((r) => {
+        if (r?.tooSlow) handleEvenOutRanRef.current({ ...r, changed: 0, evened: 0 })
+        return r
+      }),
     })
     const off = onLocalTakeChange((refs, kind) => q.note(refs, kind))
     return () => {

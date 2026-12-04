@@ -103,7 +103,12 @@ export function EvenOutDialog({ open, onOpenChange, scopes, start, targetLufs = 
       return
     }
     onRan(r, scope)
-    if (r.unmeasured > 0) setNote(t("editor.evenOut.skipped", { count: r.unmeasured }))
+    // AQU-2835: takes the connection was too slow for are named as such.
+    const slow = r.tooSlow ?? 0
+    const other = r.unmeasured - slow
+    if (r.unmeasured > 0) {
+      setNote([slow > 0 ? t("editor.evenOut.tooSlow", { count: slow }) : null, other > 0 ? t("editor.evenOut.skipped", { count: other }) : null].filter(Boolean).join(" "))
+    }
     else onOpenChange(false)
   }
 

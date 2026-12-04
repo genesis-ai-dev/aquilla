@@ -606,7 +606,7 @@ describe("measuring a take", () => {
         fetchBytes: (_a, _w, signal) => new Promise((_resolve, reject) => {
           signal?.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")) })
         }),
-        decode, emit: async () => {}, timeoutMs: 1000,
+        decode, emit: async () => {}, downloadTimeoutMs: 1000,
       })
       const p = measure("c1", "a", att)
       await vi.advanceTimersByTimeAsync(1001)
@@ -650,7 +650,7 @@ describe("measuring a take", () => {
   it("FALLBACK: a fetch slower than the limit gives up", async () => {
     vi.useFakeTimers()
     try {
-      const measure = makeTakeMeasurer({ fetchBytes: () => new Promise(() => {}), decode: async () => sine(-24, 1), emit: async () => {}, timeoutMs: 1000 })
+      const measure = makeTakeMeasurer({ fetchBytes: () => new Promise(() => {}), decode: async () => sine(-24, 1), emit: async () => {}, downloadTimeoutMs: 1000 })
       const p = measure("c1", "a", att)
       await vi.advanceTimersByTimeAsync(1001)
       expect(await p).toBeNull()
@@ -725,7 +725,7 @@ describe("a shared recording across interleaved takes", () => {
       let fetches = 0
       const measure = makeTakeMeasurer({
         fetchBytes: () => { fetches++; return new Promise(() => {}) },
-        decode: async () => tone(4), emit: async () => {}, timeoutMs: 1000,
+        decode: async () => tone(4), emit: async () => {}, downloadTimeoutMs: 1000,
       })
       const att = { url: "frontier-audio://slow.mp3", type: "audio", durationMs: 4000 } as CodexCellAttachment
       const first = measure("c1", "a", { ...att, trimEndMs: 2000 })
@@ -814,7 +814,7 @@ describe("the timeout reaches the meter", () => {
         fetchBytes: async () => new Uint8Array([1]),
         decode: async () => new Float32Array(48_000),
         emit: async () => {},
-        timeoutMs: 1000,
+        decodeTimeoutMs: 1000,
         meter: (_pcm, _rate, signal) => { meterSignal = signal; return new Promise(() => {}) },
       })
       const p = measure("c1", "a", { url: "frontier-audio://m.wav", type: "audio", durationMs: 1000 } as CodexCellAttachment)

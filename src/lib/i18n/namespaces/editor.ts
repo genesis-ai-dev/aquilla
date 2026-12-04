@@ -1393,6 +1393,11 @@ export const editor = defineNamespace({
       one: "{count} take couldn’t be measured on this device and was skipped. It plays at its own volume.",
       other: "{count} takes couldn’t be measured on this device and were skipped. They play at their own volume.",
     }),
+    // AQU-2835: takes whose download stalled or dropped (a slow hotspot).
+    "editor.evenOut.tooSlow": plural({
+      one: "{count} take couldn’t be measured: the connection is too slow. It plays at its own volume. Try again on a better connection.",
+      other: "{count} takes couldn’t be measured: the connection is too slow. They play at their own volume. Try again on a better connection.",
+    }),
     "editor.evenOut.notAllowed": "You can’t even out takes in this project.",
     "editor.evenOut.waiting": "Another Even out is still running. This one starts when it ends.",
     "editor.evenOut.failed": "Couldn’t even out the takes. Try again.",

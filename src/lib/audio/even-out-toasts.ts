@@ -14,7 +14,14 @@ export function ranToastText(r: EvenOutResult, t: TFunction): string {
   const count = r.changed ?? r.evened
   const held = r.heldChanged ?? r.held.length
   const done = t("editor.evenOut.doneToast", { count, lufs: lufsWord(r.targetLufs) })
-  return held > 0 ? `${done} ${t("editor.evenOut.heldToast", { count: held })}` : done
+  const withHeld = held > 0 ? `${done} ${t("editor.evenOut.heldToast", { count: held })}` : done
+  // AQU-2835: takes the connection was too slow to measure, said plainly.
+  return r.tooSlow ? `${withHeld} ${tooSlowToastText(r, t)}` : withHeld
+}
+
+/** AQU-2835: "3 takes couldn’t be measured: the connection is too slow. …" */
+export function tooSlowToastText(r: EvenOutResult, t: TFunction): string {
+  return t("editor.evenOut.tooSlow", { count: r.tooSlow ?? 0 })
 }
 
 /** "Jesus: 93 takes no longer evened. Their own volumes and the track’s are kept." */

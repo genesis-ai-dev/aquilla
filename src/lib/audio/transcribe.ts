@@ -11,8 +11,9 @@ import { alignChunks } from "./timings"
 import { whisperLanguageFromTag } from "./language"
 import { noteModelDownloading, noteModelDownloadSettled } from "./prefetch"
 import { setTranscribeStatus } from "./transcribe-status"
-import { fetchCellAudio, parseFrontierAudioUrl, audioIdSeededWith } from "./upload"
-import { audioCacheGet, audioCachePut } from "./bytes-cache"
+import { parseFrontierAudioUrl, audioIdSeededWith } from "./upload"
+import { audioCacheGet } from "./bytes-cache"
+import { getTakeBytes } from "./take-bytes"
 import { applyCorrections } from "./transcript-corrections"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { makeAudioSyncTokenFetcher } from "./sync-token-fetcher"
@@ -237,19 +238,15 @@ export async function readClipBytes(args: {
   ext: string
   session: FrontierSession | null
 }): Promise<Uint8Array> {
-  const local = await audioCacheGet(args.audioId, args.ext)
-  if (local) return local
-  const fetched = await fetchCellAudio({
+  // AQU-2835: through the one take reader (cache, then a stall-limited
+  // download, then the cache again).
+  return getTakeBytes({
     projectId: args.projectId,
     fileId: args.fileId,
     audioId: args.audioId,
     ext: args.ext,
     getSyncToken: makeAudioSyncTokenFetcher(() => args.session),
   })
-  // Write through so a later transcribe/play hits the cache (mirrors
-  // useCellAudio.ensureBytes). Non-fatal if OPFS is unavailable.
-  void audioCachePut(args.audioId, args.ext, fetched)
-  return fetched
 }
 
 /**

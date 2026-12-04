@@ -35,7 +35,7 @@ vi.mock("@/lib/audio/upload", async (orig) => {
       ({ audioId: args.audioId, ext: args.ext, url: real.buildFrontierAudioUrl(args.audioId, args.ext), sizeBytes: args.blob.size })),
   }
 })
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null) }))
+vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null), audioCachePut: vi.fn(async () => {}) }))
 vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: vi.fn(async (input: { audioId: string; url: string; slot: string; durationMs?: number }) => {
     events.push({ kind: "attach", audioId: input.audioId })

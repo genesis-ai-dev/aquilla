@@ -15,8 +15,8 @@
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellData } from "@/hooks/useCells"
 import { levelBeforeCut } from "@/lib/audio/cut-take"
-import { buildAudioId, fetchCellAudio, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audio/upload"
-import { audioCacheGet } from "@/lib/audio/bytes-cache"
+import { buildAudioId, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audio/upload"
+import { getTakeBytes } from "@/lib/audio/take-bytes"
 import { attachUploadedTake, OFFLINE_MESSAGE } from "@/lib/audio/attach-file"
 import { keptTakePlace, type TakePlace } from "@/lib/audio/new-take-place"
 import { targetChipGeom, targetOffsetMsFor } from "@/lib/timeline/lane-timing"
@@ -153,9 +153,8 @@ function recordJoined(args: JoinPiecesArgs, audioId: string): (ok: boolean) => v
 async function bytesOf(url: string, args: JoinPiecesArgs, getSyncToken: ReturnType<typeof audioSyncTokenFetcherForSession>): Promise<Uint8Array> {
   const parsed = parseFrontierAudioUrl(url)
   if (!parsed) throw new Error("this piece's audio can't be read")
-  const cached = await audioCacheGet(parsed.audioId, parsed.ext)
-  if (cached) return cached
-  return fetchCellAudio({ projectId: args.projectId, fileId: args.fileId, audioId: parsed.audioId, ext: parsed.ext, getSyncToken })
+  // AQU-2835: the one take reader (cache, network with a stall limit, cache).
+  return getTakeBytes({ projectId: args.projectId, fileId: args.fileId, audioId: parsed.audioId, ext: parsed.ext, getSyncToken })
 }
 
 /** Join the pieces into one new take. Returns the new take's id. */

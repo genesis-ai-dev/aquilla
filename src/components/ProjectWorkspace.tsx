@@ -306,6 +306,7 @@ import { plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLi
 import { setTimelineSelection } from "@/lib/audio/timeline-selection"
 import type { MakeSpeechTextActions } from "@/components/voice/inspector/MakeSpeechPanel"
 import { fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { getTakeBytes } from "@/lib/audio/take-bytes"
 import { AUTO_EVEN_CHANGED_TAKES, clearEvenOut, createEvenOutQueue, evenedTakesIn, evenOutTakes, makeTakeMeasurer, takesToEvenOut, type ClearResult, type EvenOutHost, type EvenOutOptions, type EvenOutResult, type TakeRef } from "@/lib/audio/even-out"
 import { evenOutTrackStates, type EvenOutScope } from "@/lib/audio/even-out-scopes"
 import { EvenOutWindow, type EvenOutWindowHandle } from "@/components/timeline/EvenOutWindow"
@@ -4829,7 +4830,8 @@ export function ProjectWorkspace() {
         const ref = parseFrontierAudioUrl(att.url)
         const fileId = resolveTakeCellRef.current(where.cellId)?.fileId
         if (!ref || !fileId) throw new Error("audio fetch: this take has no stored audio")
-        return fetchCellAudio({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, ...(signal ? { signal } : {}) })
+        // AQU-2835: cache, then a stall-limited download, then the cache.
+        return getTakeBytes({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, ...(signal ? { signal } : {}) })
       },
       decode: async (bytes) => (await import("@/lib/audio/decode-mono")).decodeToMono48k(bytes),
       decodeWindow: async (bytes, startSec, endSec) => (await import("@/lib/audio/mp3-window")).decodeMp3Window(bytes, startSec, endSec),

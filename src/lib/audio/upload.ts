@@ -9,6 +9,7 @@
 
 import { noteUploadSpeed } from "@/lib/net/upload-speed"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
+import { readCapped } from "./read-capped"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
 import { audioIdSeededWith, buildAudioId } from "../../../db/shared/audio-id"
@@ -123,7 +124,7 @@ export function audioObjectEndpoint(projectId: string, fileId: string, objectNam
   )
 }
 
-function audioEndpoint(projectId: string, fileId: string, audioId: string, ext: string): string {
+export function audioEndpoint(projectId: string, fileId: string, audioId: string, ext: string): string {
   return audioObjectEndpoint(projectId, fileId, `${audioId}.${ext}`)
 }
 
@@ -229,6 +230,10 @@ export interface FetchCellAudioArgs {
   getSyncToken: SyncTokenForFile
   /** AQU-2664: stops the download (Cancel, a timeout). */
   signal?: AbortSignal
+  /** AQU-2835: refuse a recording bigger than this. */
+  maxBytes?: number
+  /** AQU-2835: the request (take-bytes.ts hands in one with a stall limit). */
+  fetchFn?: (url: string, init: RequestInit) => Promise<Response>
 }
 
 export interface DeleteCellAudioArgs {
@@ -280,10 +285,12 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
   const token = await getSyncToken(projectId, fileId)
   if (!token) throw new Error("audio fetch: no sync token (not signed in or no project access)")
 
-  const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
+  const init: RequestInit = {
     headers: { Authorization: `Bearer ${token}` },
     ...(args.signal ? { signal: args.signal } : {}),
-  })
+  }
+  const url = audioEndpoint(projectId, fileId, audioId, ext)
+  const res = await (args.fetchFn ?? fetch)(url, init)
   if (!res.ok) {
     const text = await res.text().catch(() => "")
     // F10: surface 404 as a distinct sentinel so callers can render a
@@ -295,8 +302,7 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
     }
     throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
   }
-  const buf = await res.arrayBuffer()
-  return new Uint8Array(buf)
+  return readCapped(res, args.maxBytes)
 }
 
 export type CellAudioPresence = "present" | "missing" | "unknown"

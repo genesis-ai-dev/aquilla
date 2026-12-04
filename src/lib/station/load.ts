@@ -3,11 +3,11 @@
 // to mono at 48 kHz like every other decode in the app. The last few decodes
 // are kept, so going back to a recording, or inserting one, is instant.
 
-import { audioCacheGet, audioCachePut } from "@/lib/audio/bytes-cache"
+import { getTakeBytes } from "@/lib/audio/take-bytes"
 import { decodeToMono48k, TARGET_RATE } from "@/lib/audio/decode-mono"
 import type { SyncTokenFetcher } from "@/lib/audio/peaks-loader"
 import { audioMimeForExt } from "@/lib/audio/mime"
-import { fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { peakOf, type PcmSource } from "./render"
 
 export interface StationPcm extends PcmSource {
@@ -49,11 +49,8 @@ export function loadStationPcm(args: LoadPcmArgs): Promise<StationPcm> {
   const p = (async () => {
     const f = parseFrontierAudioUrl(args.url)
     if (!f) throw new Error("This recording can't be opened here.")
-    let bytes = await audioCacheGet(f.audioId, f.ext)
-    if (!bytes) {
-      bytes = await fetchCellAudio({ projectId: args.projectId, fileId: args.fileId, audioId: f.audioId, ext: f.ext, getSyncToken: args.getSyncToken })
-      void audioCachePut(f.audioId, f.ext, bytes)
-    }
+    // AQU-2835: the one take reader (cache, network with a stall limit, cache).
+    const bytes = await getTakeBytes({ projectId: args.projectId, fileId: args.fileId, audioId: f.audioId, ext: f.ext, getSyncToken: args.getSyncToken })
     const data = await decodeToMono48k(bytes)
     const original = new Blob([bytes as BlobPart], { type: audioMimeForExt(f.ext) })
     return { data, rate: TARGET_RATE, peak: peakOf(data), duration: data.length / TARGET_RATE, original }

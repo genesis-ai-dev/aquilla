@@ -40,7 +40,7 @@ import type { CellData } from "@/hooks/useCells"
 import { SILENT_LUFS, type LoudnessReading } from "./loudness"
 import { loudnessClient } from "./loudness-client"
 import { TARGET_RATE } from "./decode-mono"
-import { DECODE_BUDGET_BYTES, decodeBudgetBytes, fitsDecodeBudget, isTouchDevice, sniffAudioShape } from "./decode-budget"
+import { DECODE_BUDGET_BYTES, decodeBudgetBytes, fitsDecodeBudget, isTouchDevice, sniffAudioShape, typicalBitsPerSecond } from "./decode-budget"
 import { alignMp3Range, MP3_HEAD_BYTES, mp3SectionRange } from "./mp3-range"
 import type { TakeRange } from "./take-bytes"
 import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
@@ -658,7 +658,7 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
   const hold = async (att: CodexCellAttachment, bytes: Uint8Array): Promise<HeldRecording> => {
     const shape = sniffAudioShape(bytes)
     const seconds = att.durationMs != null ? att.durationMs / 1000 : (shape?.seconds ?? null)
-    const fits = fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length }, budget)
+    const fits = fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length, bitsPerSecond: typicalBitsPerSecond(bytes) }, budget)
     const pcm = fits ? await deps.decode(bytes) : null
     return { url: att.url, bytes, pcm }
   }

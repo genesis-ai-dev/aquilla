@@ -19,9 +19,11 @@ import { id3v2Length, parseMp3FrameHeader } from "./mp3-chunks"
 export const DECODE_BUDGET_BYTES = 384 * 1024 * 1024
 /** A phone's or an iPad's. */
 export const TOUCH_DECODE_BUDGET_BYTES = 96 * 1024 * 1024
-/** A recording of unknown length is taken as 32 kbps: generous on purpose
- *  (a long take of unknown length must never slip past the budget). */
-const UNKNOWN_BITS_PER_SEC = 32_000
+/** A recording of unknown length is taken at its kind's TYPICAL bitrate
+ *  (`typicalBitsPerSecond`), not the lowest one could be: the lowest refused
+ *  ordinary imports (an 8 MB m4a counted as 35 minutes). This is the rate
+ *  when nothing else is known. */
+export const TYPICAL_BITS_PER_SEC = 128_000
 
 interface NavigatorLike {
   userAgent?: string
@@ -54,12 +56,15 @@ export interface DecodeCost {
   channels?: number | null
   /** The stored bytes, held while decoding (and copied for the decoder). */
   compressedBytes?: number
+  /** With `seconds` unknown: the bitrate to estimate it at from
+   *  `compressedBytes` (`typicalBitsPerSecond`). Default 128 kbps. */
+  bitsPerSecond?: number
 }
 
 /** About the most memory one decode holds at once, bytes. */
 export function decodePeakBytes(c: DecodeCost): number {
   const compressed = c.compressedBytes ?? 0
-  const seconds = c.seconds ?? (compressed * 8) / UNKNOWN_BITS_PER_SEC
+  const seconds = c.seconds ?? estimatedSeconds(compressed, c.bitsPerSecond)
   const channels = c.channels && c.channels > 0 ? c.channels : 2
   // The decoded channels, plus the mono result; the bytes, plus their copy.
   return seconds * c.rate * 4 * (channels + 1) + compressed * 2
@@ -107,4 +112,24 @@ export function sniffAudioShape(bytes: Uint8Array): AudioShape | null {
   const mono = ((bytes[at + 3]! >> 6) & 0x03) === 3
   const frames = (bytes.length - at) / h.length
   return { channels: mono ? 1 : 2, seconds: (frames * h.samples) / h.sampleRate }
+}
+
+/** Seconds of audio in `bytes` at `bitsPerSecond` (default: typical). */
+export function estimatedSeconds(bytes: number, bitsPerSecond: number = TYPICAL_BITS_PER_SEC): number {
+  return (bytes * 8) / (bitsPerSecond > 0 ? bitsPerSecond : TYPICAL_BITS_PER_SEC)
+}
+
+/**
+ * The usual bitrate of the kind of recording these bytes are, to estimate a
+ * length no header gives: AAC in an m4a/mp4 at 128 kbps, Opus in webm or Ogg
+ * (the app's own takes) at 64 kbps, FLAC at 800 kbps, anything else at 128.
+ * A film's mp4 is mostly picture, so its estimate runs long; callers pass the
+ * film's known length instead wherever they have it.
+ */
+export function typicalBitsPerSecond(bytes: Uint8Array): number {
+  if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp") return 128_000
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 64_000
+  if (bytes.length >= 4 && ascii(bytes, 0, 4) === "OggS") return 64_000
+  if (bytes.length >= 4 && ascii(bytes, 0, 4) === "fLaC") return 800_000
+  return TYPICAL_BITS_PER_SEC
 }

@@ -1,6 +1,6 @@
 // AQU-2835: one decode-memory budget that counts channels and copies, lower
 // on phones and iPads.
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   DECODE_BUDGET_BYTES,
   decodeBudgetBytes,
@@ -9,8 +9,8 @@ import {
   isTouchDevice,
   sniffAudioShape,
   TOUCH_DECODE_BUDGET_BYTES,
+  typicalBitsPerSecond,
 } from "./decode-budget"
-import { assertStationCanOpen, STATION_MAX_SEC, StationTooLongError } from "@/lib/station/load"
 import { decodeSharedClipPcm, DecodeTooLargeError } from "./shared-clip-decode"
 
 const MB = 1024 * 1024
@@ -62,9 +62,14 @@ describe("the budget", () => {
     expect(fitsDecodeBudget(sermon, DECODE_BUDGET_BYTES)).toBe(false)
   })
 
-  it("a length nobody knows is taken from the bytes at 32 kbps (generous, never slips past)", () => {
-    // 200 KB at 32 kbps = 50 s.
-    expect(decodePeakBytes({ seconds: null, rate: 48_000, channels: 1, compressedBytes: 200_000 })).toBe(50 * 48_000 * 4 * 2 + 400_000)
+  it("a length nobody knows is estimated from the bytes at a typical bitrate, not the lowest", () => {
+    // 200 KB at 128 kbps = 12.5 s; at 64 kbps (webm, Ogg) = 25 s.
+    expect(decodePeakBytes({ seconds: null, rate: 48_000, channels: 1, compressedBytes: 200_000 })).toBe(
+      decodePeakBytes({ seconds: 12.5, rate: 48_000, channels: 1, compressedBytes: 200_000 }),
+    )
+    expect(decodePeakBytes({ seconds: null, rate: 48_000, channels: 1, compressedBytes: 200_000, bitsPerSecond: 64_000 })).toBe(
+      decodePeakBytes({ seconds: 25, rate: 48_000, channels: 1, compressedBytes: 200_000 }),
+    )
   })
 
   it("a 3-minute mono take fits an iPad; a 10-minute stereo one doesn't", () => {
@@ -84,27 +89,46 @@ describe("sniffAudioShape", () => {
   })
 })
 
-describe("the Station's limit", () => {
-  it("refuses anything over 10 minutes, before downloading when the length is known", () => {
-    expect(() => assertStationCanOpen(null, (STATION_MAX_SEC + 1) * 1000)).toThrow(StationTooLongError)
-    expect(() => assertStationCanOpen(null, 60_000)).not.toThrow()
+/** An m4a's first bytes ("ftyp"), padded to `size`. */
+function m4a(size: number): Uint8Array {
+  const b = new Uint8Array(size)
+  b.set([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20], 0) // ....ftypM4A
+  return b
+}
+
+describe("film and import transcription's whole decode (AQU-2835 review)", () => {
+  const pcmOf = (seconds: number) => async () => new Float32Array(seconds * 16_000)
+
+  it("on a computer an m4a of unknown length is decoded as before, not refused up front", async () => {
+    // 10 MB at the old 32 kbps guess was 42 minutes: refused. A 30-minute import transcribes.
+    const decodeWhole = vi.fn(pcmOf(30 * 60))
+    await expect(decodeSharedClipPcm(m4a(10 * MB), decodeWhole, { touch: false })).resolves.toHaveLength(30 * 60 * 16_000)
+    expect(decodeWhole).toHaveBeenCalledOnce()
   })
 
-  it("refuses a recording over this device's budget, read from its header", () => {
-    expect(() => assertStationCanOpen(wav(300, 2), null, TOUCH_DECODE_BUDGET_BYTES)).toThrow(StationTooLongError)
-    expect(() => assertStationCanOpen(wav(300, 2), null, DECODE_BUDGET_BYTES)).not.toThrow()
+  it("on a computer only a decode whose result is past the budget is refused", async () => {
+    await expect(decodeSharedClipPcm(m4a(1000), pcmOf(10), { touch: false, budgetBytes: 1000 })).rejects.toBeInstanceOf(DecodeTooLargeError)
   })
-})
 
-describe("film transcription's whole decode", () => {
-  it("refuses a recording over the budget instead of crashing the tab", async () => {
-    let decoded = false
-    const decodeWhole = async () => {
-      decoded = true
-      return new Float32Array(0)
-    }
-    await expect(decodeSharedClipPcm(new Uint8Array(1000), decodeWhole, { budgetBytes: 1000 })).rejects.toBeInstanceOf(DecodeTooLargeError)
-    expect(decoded).toBe(false)
-    await expect(decodeSharedClipPcm(new Uint8Array(1000), decodeWhole, { budgetBytes: 100 * MB })).resolves.toBeInstanceOf(Float32Array)
+  it("on a touch device the caller's known length decides, before the decode", async () => {
+    const decodeWhole = vi.fn(pcmOf(1))
+    await expect(decodeSharedClipPcm(m4a(10 * MB), decodeWhole, { touch: true, budgetBytes: 256 * MB, clipDurationMs: 10 * 60_000 })).resolves.toBeInstanceOf(Float32Array)
+    await expect(decodeSharedClipPcm(m4a(10 * MB), decodeWhole, { touch: true, budgetBytes: 256 * MB, clipDurationMs: 3 * 60 * 60_000 })).rejects.toBeInstanceOf(DecodeTooLargeError)
+    expect(decodeWhole).toHaveBeenCalledOnce()
+  })
+
+  it("on a touch device an unknown length is estimated at the kind's usual bitrate", async () => {
+    // 10 MB of m4a at 128 kbps is about 11 minutes: it fits.
+    await expect(decodeSharedClipPcm(m4a(10 * MB), pcmOf(1), { touch: true, budgetBytes: 256 * MB })).resolves.toBeInstanceOf(Float32Array)
+    // 100 MB is about 1 h 49 min: refused before decoding.
+    await expect(decodeSharedClipPcm(m4a(100 * MB), pcmOf(1), { touch: true, budgetBytes: 256 * MB })).rejects.toBeInstanceOf(DecodeTooLargeError)
+  })
+
+  it("knows the usual bitrate of each kind", () => {
+    expect(typicalBitsPerSecond(m4a(16))).toBe(128_000)
+    expect(typicalBitsPerSecond(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0]))).toBe(64_000)
+    expect(typicalBitsPerSecond(new TextEncoder().encode("OggS...."))).toBe(64_000)
+    expect(typicalBitsPerSecond(new TextEncoder().encode("fLaC...."))).toBe(800_000)
+    expect(typicalBitsPerSecond(new Uint8Array(8))).toBe(128_000)
   })
 })

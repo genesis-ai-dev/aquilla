@@ -10,6 +10,9 @@
 // speech clip is selected on the timeline it shows the clip inspector in the
 // roster's place; "New voice" opens the Add a voice panel; and Make speech is
 // one button above the roster. Each has a back arrow to the roster.
+//
+// AQU-2811: clicking off the clip on the timeline closes the inspector and
+// lands on Make speech (rail-view.ts), not a stale inspector.
 
 import { useMemo, useState } from "react"
 import { AudioLines } from "lucide-react"
@@ -18,6 +21,7 @@ import { Button } from "@/components/ui/button"
 import { AddVoicePanel, type MakeVoiceMode } from "./inspector/AddVoicePanel"
 import { ClipInspector } from "./inspector/ClipInspector"
 import { MakeSpeechPanel, type MakeSpeechLine, type MakeSpeechTextActions } from "./inspector/MakeSpeechPanel"
+import { viewAfterClipLeaves, type RailView } from "./rail-view"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { useElevenLabsKey } from "@/lib/audio/elevenlabs/key"
 import { voiceBlocker, voiceUsableContext } from "@/lib/audio/voice-usable"
@@ -92,7 +96,22 @@ export function VoiceSidebar({
       return targetLanguage
     }
   }, [targetLanguage, locale])
-  const [view, setView] = useState<"cast" | "add" | "speech">("cast")
+  const [view, setView] = useState<RailView>("cast")
+  // AQU-2811: when the inspected clip goes away, pick the view it leaves for.
+  // The back arrow names the clip it closed; any other exit is a click-off.
+  const clipKey = clip ? `${clip.cell.id}:${clip.audioId}` : null
+  const [shownClipKey, setShownClipKey] = useState(clipKey)
+  const [closedByBack, setClosedByBack] = useState<string | null>(null)
+  if (clipKey !== shownClipKey) {
+    setShownClipKey(clipKey)
+    if (clipKey === null && shownClipKey !== null) {
+      setView((cur) => viewAfterClipLeaves(cur, {
+        byBackArrow: closedByBack === shownClipKey,
+        makeSpeechOffered: Boolean(makeSpeech),
+      }))
+      setClosedByBack(null)
+    }
+  }
   const [createRequest, setCreateRequest] = useState<{ mode: MakeVoiceMode; seq: number } | null>(null)
   const canEdit = canManageVoices(project.syncRole?.level ?? null, leadsManageVoices ?? project.projectLeadsManageVoices === true)
   const laneVoices = tts.voices
@@ -198,7 +217,7 @@ export function VoiceSidebar({
         language={targetLanguage}
         canEdit={canEdit}
         busy={clip.busy}
-        onBack={clip.onClose}
+        onBack={() => { setClosedByBack(clipKey); clip.onClose() }}
         onSaveSettings={tts.saveTts}
         loadTake={clip.loadTake}
         onRegenerate={clip.onRegenerate}

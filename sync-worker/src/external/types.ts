@@ -183,9 +183,13 @@ export interface ChangesetSummary {
   previousProjectName?: string
   /** CreateProject: the definitive new project id. */
   newProjectId?: string
-  /** CreateProject: the target org id as a string, or 'personal' for org-less.
-   *  Org-membership commands: the target org's name + id, for the approval page. */
+  /** CreateProject and org-membership commands: the target org's NAME, or
+   *  'personal' for an org-less project. Never the id — people approving a
+   *  change should not have to read ids. */
   targetOrg?: string
+  /** The target org's id, kept apart from targetOrg so the approval page can
+   *  show it on closer inspection (hover) to tell same-named orgs apart. */
+  targetOrgId?: string
   /** AQU-1235: the username being added / changed / removed. */
   orgMemberUsername?: string
   /** AQU-1235: the org role the member is being moved TO, as a role name. */

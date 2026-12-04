@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
 import { useState } from "react"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { OrgProvider } from "@/context/OrgContext"
 import { OrgSidebar } from "./OrgSidebar"
@@ -58,6 +58,9 @@ vi.mock("@/lib/frontier/orgs", () => ({
   listMyOrgs: (...a: unknown[]) => listMyOrgs(...a),
 }))
 
+const getOrg = vi.fn()
+vi.mock("@/lib/frontier/get-org", () => ({ getOrg: (...a: unknown[]) => getOrg(...a) }))
+
 const fetchAccessibleProjects = vi.fn()
 // AQU-1357: partial mock — see src/lib/sync/cloud-projects-mock-guard.test.ts.
 vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
@@ -84,6 +87,8 @@ beforeEach(() => {
   resetOrgSidebarMemory()
   listMyOrgs.mockReset()
   fetchAccessibleProjects.mockReset()
+  getOrg.mockReset()
+  getOrg.mockResolvedValue(null)
   rosterSettings.canViewRoster = true
   rosterSettings.hasFetched = true
   rosterSettings.canEgress = true
@@ -390,6 +395,48 @@ describe("OrgSidebar platform-admin separator", () => {
 
     expect(await screen.findByRole("link", { name: "Admin" })).toBeInTheDocument()
     expect(screen.getByTestId("platform-admin-nav-separator")).toBeInTheDocument()
+  })
+})
+
+// A platform admin opens an org they do not belong to. The platform-admin
+// check can answer before the org does: the org's id is held back until the
+// project directory is in, and its role then comes from a lookup. An Admin
+// entry drawn in that gap sits alone under Overview and is pushed down a
+// screen when the rest arrive.
+describe("OrgSidebar — an org the caller does not belong to", () => {
+  it("holds Admin back while the project directory is still out", async () => {
+    platformAdmin.isAdmin = true
+    listMyOrgs.mockResolvedValue([])
+    fetchAccessibleProjects.mockReturnValue(new Promise(() => {}))
+
+    renderSidebar("/orgs/9")
+
+    await waitFor(() => expect(listMyOrgs).toHaveBeenCalled())
+    await screen.findByRole("link", { name: "Overview" })
+    expect(screen.getByTestId("org-sidebar-pending")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Admin" })).not.toBeInTheDocument()
+  })
+
+  it("holds Admin back until the org is looked up, then adds every gated entry together", async () => {
+    platformAdmin.isAdmin = true
+    listMyOrgs.mockResolvedValue([])
+    fetchAccessibleProjects.mockResolvedValue([])
+    let answer: (org: unknown) => void = () => {}
+    getOrg.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+
+    renderSidebar("/orgs/9")
+
+    await waitFor(() => expect(getOrg).toHaveBeenCalledWith("jwt", 9))
+    expect(screen.getByTestId("org-sidebar-pending")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Admin" })).not.toBeInTheDocument()
+
+    await act(async () => {
+      answer({ id: 9, name: "Catalog Org", role: { level: 700, name: "owner" }, viaPlatformAdmin: true })
+    })
+    expect(screen.getByRole("link", { name: "Admin" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Organization settings" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "People & access" })).toBeInTheDocument()
+    expect(screen.queryByTestId("org-sidebar-pending")).not.toBeInTheDocument()
   })
 })
 

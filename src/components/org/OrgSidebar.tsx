@@ -1,5 +1,5 @@
 import { memo, startTransition, useEffect, useState, type ComponentProps, type MouseEvent } from "react"
-import { NavLink, useNavigate } from "react-router-dom"
+import { NavLink, useLocation, useNavigate } from "react-router-dom"
 import { KeyRound, MessageSquare, ScrollText, type LucideIcon } from "lucide-react"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
@@ -12,6 +12,7 @@ import {
   orgPath,
   orgOverviewPath,
   orgProjectsPath,
+  parseOrgPath,
   ALL_ORGS_PARAM,
 } from "@/lib/navigation/org-paths"
 import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
@@ -58,7 +59,16 @@ function OrgNavLink(props: ComponentProps<typeof NavLink>) {
  */
 export const OrgSidebar = memo(function OrgSidebar() {
   const t = useT()
-  const { activeOrg, activeOrgId, activeGuestOrg, isAllOrgs, isLoading: orgsLoading } = useActiveOrg()
+  const {
+    activeOrg,
+    activeOrgId,
+    activeGuestOrg,
+    isAllOrgs,
+    isLoading: orgsLoading,
+    accessibleProjectsLoading,
+    lookedUpOrg,
+  } = useActiveOrg()
+  const { pathname } = useLocation()
   // AQU-790: in a guest org the caller has project-level access only — no org
   // membership. Member-scoped nav (Teams, Assigned, Members, Archived,
   // Settings) is hidden so nothing links into an org they can't operate on
@@ -84,7 +94,18 @@ export const OrgSidebar = memo(function OrgSidebar() {
   const { session } = useFrontierSession()
   // Platform-operator (site-wide admin) — separate axis from the org role.
   const { isAdmin: platformAdminNow, loading: platformAdminLoading } = usePlatformAdmin()
-  const navPending = orgsLoading || platformAdminLoading || (needsPolicy && !settingsFetched)
+  // An org the caller does not belong to (a guest org, or a platform admin's
+  // catalog row) is known later than a membership: the context keeps its id
+  // back until the project directory is in, and a catalog row then waits on a
+  // lookup for its role. Until then this sidebar cannot tell which entries the
+  // org will have, so a check that happens to be in already (platform admin)
+  // must not put its entry up alone, only to be pushed down by the rest.
+  const routeOrgKey = parseOrgPath(pathname)?.orgKey
+  const orgUnresolved =
+    (activeOrgId == null && routeOrgKey != null && routeOrgKey !== ALL_ORGS_PARAM && accessibleProjectsLoading) ||
+    (activeOrgId != null && isMemberOrg && activeOrg == null && lookedUpOrg(activeOrgId) === undefined)
+  const navPending =
+    orgsLoading || orgUnresolved || platformAdminLoading || (needsPolicy && !settingsFetched)
 
   // While the checks are out, paint what they said last time. With nothing
   // remembered (a cold start), hold the gated entries back and add them in one
@@ -100,7 +121,8 @@ export const OrgSidebar = memo(function OrgSidebar() {
   // Only the session's first sidebar types its entries in; see navReveal.
   const [reveal] = useState(() => !navReveal.done)
   useEffect(() => { navReveal.done = true }, [])
-  const remembered = navPending && !orgsLoading ? settledNav.get(memoryKey) : undefined
+  // The memory is filed under the resolved org, so there is none to read yet.
+  const remembered = navPending && !orgsLoading && !orgUnresolved ? settledNav.get(memoryKey) : undefined
   const gatedReady = !navPending || remembered != null
   const showMembersNav = gatedReady && isMemberOrg && (remembered ? remembered.members : membersNow)
   const showEgressNav = gatedReady && isMemberOrg && (remembered ? remembered.egress : egressNow)

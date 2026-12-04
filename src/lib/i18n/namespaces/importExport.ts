@@ -578,6 +578,9 @@ export const importExport = defineNamespace({
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
     "importExport.upload.uploadingFile": "Uploading {fileName}…",
+    // AQU-2837: Import and transcribe… refused for a film whose sound this
+    // device can't hold in memory to transcribe (behind the (i) beside it).
+    "importExport.recordingChoice.filmTooLong": "This film is too long to transcribe on import. Import it whole, then Split into lines.",
     // AQU-2837: a big recording's or film's upload, under its progress bar.
     "importExport.upload.mediaSent": "{sent} of {total}",
     "importExport.upload.mediaRate": "{rate}/s",

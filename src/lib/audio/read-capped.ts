@@ -11,33 +11,40 @@ export class TakeTooLargeError extends Error {
   }
 }
 
-/** The answer's body, refused once it passes `max` bytes. */
-export async function readCapped(res: Response, max: number | undefined): Promise<Uint8Array> {
+/** The answer's body, refused once it passes `max` bytes. AQU-2837:
+ *  `onProgress` hears the bytes received so far, of the declared size. */
+export async function readCapped(
+  res: Response,
+  max: number | undefined,
+  onProgress?: (received: number, total: number | null) => void,
+): Promise<Uint8Array> {
   const declared = Number(res.headers.get("Content-Length"))
   if (max != null && Number.isFinite(declared) && declared > max) {
     await res.body?.cancel().catch(() => {})
     throw new TakeTooLargeError(max)
   }
-  if (max == null || !res.body) {
+  const total = Number.isFinite(declared) && declared > 0 ? declared : null
+  if ((max == null && !onProgress) || !res.body) {
     const bytes = new Uint8Array(await res.arrayBuffer())
     if (max != null && bytes.byteLength > max) throw new TakeTooLargeError(max)
     return bytes
   }
   const reader = res.body.getReader()
   const parts: Uint8Array[] = []
-  let total = 0
+  let received = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    total += value.byteLength
-    if (total > max) {
+    received += value.byteLength
+    if (max != null && received > max) {
       await reader.cancel().catch(() => {})
       throw new TakeTooLargeError(max)
     }
     parts.push(value)
+    onProgress?.(received, total)
   }
   if (parts.length === 1) return parts[0]!
-  const out = new Uint8Array(total)
+  const out = new Uint8Array(received)
   let at = 0
   for (const p of parts) {
     out.set(p, at)

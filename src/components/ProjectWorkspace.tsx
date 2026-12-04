@@ -13,7 +13,8 @@ import { Suspense, cloneElement, isValidElement, lazy, memo, useState, useMemo, 
 import { createPortal } from "react-dom"
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom"
 import { useRememberLastWorkspace } from "@/hooks/useRememberLastWorkspace"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatMB } from "@/lib/format-bytes"
 import { useFormat } from "@/lib/i18n/format"
 import { repairIdmlFileAsCopy } from "@/lib/idml/repair-idml-copy"
 import { useProject } from "@/hooks/useProject"
@@ -153,6 +154,7 @@ import { fetchContextualDrafts } from "@/lib/contextual/transport"
 import { ContextualRunPillMount } from "./contextual/ContextualRunPill"
 import type { CellData } from "@/hooks/useCells"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
+import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
 import { consumeMediaImportSeed, type MediaImportSeed } from "@/lib/audio/auto-transcribe"
 import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
@@ -1083,7 +1085,7 @@ function trackPaintOf(
 // workspace resets them when it unmounts, as its own state would be.
 type SplitDialogState = { line: RecordingLine; mode: SplitMode; info: TranscribeChoiceInfo; keepsLine: boolean }
 type AttachChoiceState = {
-  file: { name: string; sizeBytes: number; durationMs?: number; isVideo: boolean }
+  file: { name: string; sizeBytes: number; durationMs?: number; isVideo: boolean; tooLongToTranscribe?: boolean }
   info: TranscribeChoiceInfo
   resolve: (mode: "whole" | "transcribe" | null) => void
 }
@@ -1097,6 +1099,7 @@ export function ProjectWorkspace() {
   const analytics = useAccountAnalytics()
   useEffect(() => () => { for (const slot of FILM_BUNDLE_SLOTS) slot.reset() }, [])
   const t = useT()
+  const { locale } = useI18n()
   // AQU-1503: the batch-validate skip clauses are joined the way a list is
   // written in the reader's language, not with a hardcoded "; ".
   const { list: formatLocaleList } = useFormat()
@@ -11865,6 +11868,21 @@ export function ProjectWorkspace() {
       say({ type: "error", title: t("editor.splitLines.importFailed", { name, reason: cannotSplitReason }) })
       return
     }
+    // AQU-2837: reading a long recording (a film's download, then its
+    // decode) comes before the first minute is sent. The toast and its Cancel
+    // show from the start, with the bytes as they come.
+    let lastShown = 0
+    const onLoading = (stage: "download" | "decode", received?: number, total?: number | null) => {
+      const at = Date.now()
+      if (stage === "download" && at - lastShown < 500) return
+      lastShown = at
+      title = t("audio.lineWords.reading", { name })
+      show(stage === "decode"
+        ? t("audio.lineWords.preparing")
+        : received != null
+          ? (total ? t("audio.lineWords.readingBytes", { received: formatMB(received, locale), total: formatMB(total, locale) }) : formatMB(received, locale))
+          : undefined)
+    }
     void (async () => {
       try {
         const { report, handle } = await runLineWords({
@@ -11874,6 +11892,7 @@ export function ProjectWorkspace() {
           purpose: o.purpose,
           identity: o.identity,
           signal: stop.signal,
+          onLoading,
           ...(o.carryOn ? { carryOn: o.carryOn } : {}),
           onProgress: (done, total) => {
             title = first && o.carryOn
@@ -11937,6 +11956,12 @@ export function ProjectWorkspace() {
         if (pageIsLeaving()) return
         // The recording couldn't be read to plan the run: nothing was sent.
         o.carryOn?.handle.park()
+        // AQU-2837: Cancel while it was being read. Nothing was sent; the
+        // line stays whole.
+        if (stop.signal.aborted) {
+          say({ type: "info", title: t("audio.lineWords.readStopped", { name }), timeout: 8000 })
+          return
+        }
         say({
           type: "error",
           title: t("editor.splitLines.importFailed", { name, reason: err instanceof Error ? err.message : String(err) }),
@@ -12000,7 +12025,11 @@ export function ProjectWorkspace() {
     const info = await prepareTranscribeChoice([durationMs])
     return new Promise((resolve) => {
       setAttachChoice({
-        file: { name: file.name, sizeBytes: file.size, durationMs, isVideo: file.type.startsWith("video/") },
+        file: {
+          name: file.name, sizeBytes: file.size, durationMs, isVideo: file.type.startsWith("video/"),
+          // AQU-2837: a film too long to transcribe on import on this device.
+          tooLongToTranscribe: file.type.startsWith("video/") && !fitsTranscribeOnImport({ sizeBytes: file.size, durationMs }),
+        },
         info,
         resolve,
       })

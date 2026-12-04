@@ -108,3 +108,23 @@ export function sniffAudioShape(bytes: Uint8Array): AudioShape | null {
   const frames = (bytes.length - at) / h.length
   return { channels: mono ? 1 : 2, seconds: (frames * h.samples) / h.sampleRate }
 }
+
+/** The rate transcription decodes at (Whisper's). */
+const TRANSCRIBE_RATE = 16_000
+
+/**
+ * AQU-2837: can Import and transcribe… read this film on this device? Its
+ * sound is decoded whole (only an MP3 is read a minute at a time), while the
+ * film's own bytes are held, and copied for the decoder. A 1.2 GB, one-hour
+ * film needs ~2.4 GB just for that: an iPad's tab is killed. Asked before
+ * anything is uploaded or downloaded, from the picked file's size and length
+ * (an unknown length counts as long).
+ */
+export function fitsTranscribeOnImport(file: { sizeBytes: number; durationMs?: number | null }, budget: number = decodeBudgetBytes()): boolean {
+  return fitsDecodeBudget({
+    seconds: file.durationMs != null && file.durationMs > 0 ? file.durationMs / 1000 : null,
+    rate: TRANSCRIBE_RATE,
+    channels: null,
+    compressedBytes: file.sizeBytes,
+  }, budget)
+}

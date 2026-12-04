@@ -81,6 +81,7 @@ import { SdbhPanel } from "@/components/import/SdbhPanel"
 import { assertSourceUploadByteLength } from "@/lib/sync/source-upload"
 import { PreviewPanel, type ImportUploadProgress, type PreviewConfirmOptions } from "@/components/import/PreviewPanel"
 import { MediaUploadProgress } from "@/components/import/MediaUploadProgress"
+import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
 import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { UsfmStructureFindings } from "@/components/import/UsfmStructureFindings"
 import { formatBytesProgress } from "@/lib/format-bytes"
@@ -2626,6 +2627,9 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           durationMs: durations[i],
           isVideo: detectFileType(file.name) === "video",
           captionsNotRead: embeddedCaptionsUnread(file),
+          // AQU-2837: refused before a byte goes up or comes back down.
+          tooLongToTranscribe: detectFileType(file.name) === "video"
+            && !fitsTranscribeOnImport({ sizeBytes: file.size, durationMs: durations[i] }),
         })),
         info,
       })

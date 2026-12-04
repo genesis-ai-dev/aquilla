@@ -237,6 +237,8 @@ export interface FetchCellAudioArgs {
   maxBytes?: number
   /** AQU-2835: the request (take-bytes.ts hands in one with a stall limit). */
   fetchFn?: (url: string, init: RequestInit) => Promise<Response>
+  /** AQU-2837: bytes received so far, of the declared size. */
+  onProgress?: (received: number, total: number | null) => void
 }
 
 export interface DeleteCellAudioArgs {
@@ -305,7 +307,7 @@ export async function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Arr
     }
     throw new Error(`audio fetch failed (${res.status}): ${text || res.statusText}`)
   }
-  return readCapped(res, args.maxBytes)
+  return readCapped(res, args.maxBytes, args.onProgress)
 }
 
 export type CellAudioPresence = "present" | "missing" | "unknown"

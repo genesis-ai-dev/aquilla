@@ -29,6 +29,7 @@ import { mediaFileTooLargeMessage } from "./audio/media-limit"
 import { buildAudioId, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "./audio/upload"
 import { analyseSpeechInFile } from "./audio/speech-analysis"
 import { tileSegments } from "./timeline/tile-segments"
+import { keepForTranscription } from "./audio/transcribe-on-import"
 import type { MultipartUploadProgress } from "./audio/multipart-upload"
 import { weakNetworkPartRequest } from "./audio/part-request"
 import { recordMediaImportSeed, buildMediaSeedCells } from "./audio/auto-transcribe"
@@ -2280,6 +2281,11 @@ export function createMediaFileCommit(
       ...(ctx.onMediaUpload ? { onProgress: ctx.onMediaUpload } : {}),
       request: weakNetworkPartRequest,
     })
+    // AQU-2837: Import and transcribe… reads the recording straight back to
+    // find its lines. It is on this device already: kept in the audio cache
+    // under its stored name, so it is never downloaded again (a film's
+    // gigabyte on a hotspot). Only what this device can decode is kept.
+    if (!ctx.mediaTextSource && ctx.mediaMode === "transcribe") await keepForTranscription(file, upload, durationMs)
     return { durationMs, specs, cells, upload }
   }
   let staged: ReturnType<typeof prepare> | null = null

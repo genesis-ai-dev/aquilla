@@ -237,6 +237,10 @@ export async function readClipBytes(args: {
   audioId: string
   ext: string
   session: FrontierSession | null
+  /** AQU-2837: Cancel. */
+  signal?: AbortSignal
+  /** AQU-2837: the download's bytes so far (nothing when it was on this device). */
+  onProgress?: (received: number, total: number | null) => void
 }): Promise<Uint8Array> {
   // AQU-2835: through the one take reader (cache, then a stall-limited
   // download, then the cache again).
@@ -246,6 +250,8 @@ export async function readClipBytes(args: {
     audioId: args.audioId,
     ext: args.ext,
     getSyncToken: makeAudioSyncTokenFetcher(() => args.session),
+    ...(args.signal ? { signal: args.signal } : {}),
+    ...(args.onProgress ? { onProgress: args.onProgress } : {}),
   })
 }
 

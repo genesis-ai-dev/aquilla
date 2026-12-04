@@ -41,6 +41,8 @@ export interface TakeBytesArgs {
   stallMs?: number
   /** Tests: the network. */
   fetchFn?: typeof fetch
+  /** AQU-2837: a whole download's bytes so far, of its size when known. */
+  onProgress?: (received: number, total: number | null) => void
 }
 
 export { TakeTooLargeError } from "./read-capped"
@@ -92,6 +94,7 @@ export async function getTakeBytes(args: TakeBytesArgs): Promise<Uint8Array> {
     fetchFn: (url, init) => fetchWithTimeout(url, init, limits(args)),
     ...(args.signal ? { signal: args.signal } : {}),
     ...(args.maxBytes != null ? { maxBytes: args.maxBytes } : {}),
+    ...(args.onProgress ? { onProgress: args.onProgress } : {}),
   })
   if (args.store !== false) void audioCachePut(args.audioId, args.ext, bytes)
   return bytes

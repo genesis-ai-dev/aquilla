@@ -17,6 +17,7 @@ import { recordMediaImportSeed, buildMediaSeedCells } from "@/lib/audio/auto-tra
 import { buildAudioId, deleteCellAudio, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "@/lib/audio/upload"
 import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { weakNetworkPartRequest } from "@/lib/audio/part-request"
+import { keepForTranscription } from "@/lib/audio/transcribe-on-import"
 import { mediaFileTooLargeMessage } from "@/lib/audio/media-limit"
 import { emitCellAudioAttach, emitSourceCellCreate, InsufficientRoleError } from "@/lib/sync/events-emit"
 import { getCqrsOutboxBridge } from "@/lib/sync/cqrs-bridge"
@@ -101,6 +102,9 @@ export async function attachMediaFileToTimeline(
     ...(opts.onUploadProgress ? { onProgress: opts.onUploadProgress } : {}),
     request: weakNetworkPartRequest,
   })
+  // AQU-2837: Import and transcribe… reads it straight back: kept on this
+  // device so it is never downloaded again.
+  if (opts.mode === "transcribe" && !opts.analysis?.pcm16k) await keepForTranscription(file, upload, durationMs)
   opts.onPhase?.("rows")
   // Keyed the way transcription names a shared clip: its stored object.
   if (opts.analysis?.pcm16k) primeSharedClipPcm(`${upload.audioId}.${upload.ext}`, opts.analysis.pcm16k)

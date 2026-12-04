@@ -46,15 +46,31 @@ export function canReadLineAudio(url: string | undefined | null): boolean {
   return Boolean(url && clipKey(url))
 }
 
+/** AQU-2837: how reading a recording is going, for a long one's toast. */
+export interface LinePcmLoading {
+  /** Cancel: the download stops. */
+  signal?: AbortSignal
+  /** "download": bytes so far (only when it is not on this device);
+   *  "decode": the bytes are here and being made ready. */
+  onStage?: (stage: "download" | "decode", received?: number, total?: number | null) => void
+}
+
 /** The line's stretch as 16 kHz mono PCM. */
-export async function loadLinePcm(line: LineAudio, session: FrontierSession | null): Promise<Float32Array> {
+export async function loadLinePcm(line: LineAudio, session: FrontierSession | null, loading: LinePcmLoading = {}): Promise<Float32Array> {
   const clip = clipKey(line.url)
   if (!clip) throw new Error("This recording can't be read here.")
   return sharedClipWindow(
     clip.key,
     { trimStartMs: line.lo, trimEndMs: line.hi },
-    () => readClipBytes({ projectId: line.projectId, fileId: line.fileId, audioId: clip.audioId, ext: clip.ext, session }),
-    (whole) => decodeSharedClipPcm(whole, (bytes) => audioBytesToWhisperPcm(bytes)),
+    () => readClipBytes({
+      projectId: line.projectId, fileId: line.fileId, audioId: clip.audioId, ext: clip.ext, session,
+      ...(loading.signal ? { signal: loading.signal } : {}),
+      ...(loading.onStage ? { onProgress: (received: number, total: number | null) => loading.onStage!("download", received, total) } : {}),
+    }),
+    (whole) => {
+      loading.onStage?.("decode")
+      return decodeSharedClipPcm(whole, (bytes) => audioBytesToWhisperPcm(bytes))
+    },
   )
 }
 

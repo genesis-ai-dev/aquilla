@@ -1,17 +1,19 @@
 // AQU-2835: one decode-memory budget that counts channels and copies, lower
 // on phones and iPads.
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   DECODE_BUDGET_BYTES,
   decodeBudgetBytes,
   decodePeakBytes,
   fitsDecodeBudget,
+  fitsTranscribeOnImport,
   isTouchDevice,
   sniffAudioShape,
   TOUCH_DECODE_BUDGET_BYTES,
 } from "./decode-budget"
 import { assertStationCanOpen, STATION_MAX_SEC, StationTooLongError } from "@/lib/station/load"
 import { decodeSharedClipPcm, DecodeTooLargeError } from "./shared-clip-decode"
+import { keepForTranscription } from "./transcribe-on-import"
 
 const MB = 1024 * 1024
 const IPAD = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15", maxTouchPoints: 5 }
@@ -106,5 +108,35 @@ describe("film transcription's whole decode", () => {
     await expect(decodeSharedClipPcm(new Uint8Array(1000), decodeWhole, { budgetBytes: 1000 })).rejects.toBeInstanceOf(DecodeTooLargeError)
     expect(decoded).toBe(false)
     await expect(decodeSharedClipPcm(new Uint8Array(1000), decodeWhole, { budgetBytes: 100 * MB })).resolves.toBeInstanceOf(Float32Array)
+  })
+})
+
+// AQU-2837: Import and transcribe… on a film, asked before any byte moves.
+describe("fitsTranscribeOnImport (AQU-2837)", () => {
+  it("refuses a one-hour, 1.2 GB film everywhere: its bytes alone are held twice", () => {
+    expect(fitsTranscribeOnImport({ sizeBytes: 1200 * MB, durationMs: 60 * 60_000 }, DECODE_BUDGET_BYTES)).toBe(false)
+  })
+  it("a short film fits a computer, and not an iPad", () => {
+    const film = { sizeBytes: 60 * MB, durationMs: 8 * 60_000 }
+    expect(fitsTranscribeOnImport(film, DECODE_BUDGET_BYTES)).toBe(true)
+    expect(fitsTranscribeOnImport(film, TOUCH_DECODE_BUDGET_BYTES)).toBe(false)
+  })
+  it("a film of unknown length is taken as long", () => {
+    expect(fitsTranscribeOnImport({ sizeBytes: 60 * MB }, DECODE_BUDGET_BYTES)).toBe(false)
+  })
+})
+
+describe("keepForTranscription (AQU-2837)", () => {
+  it("keeps the picked file under its stored name, so the run never downloads it", async () => {
+    const put = vi.fn(async () => {})
+    const file = new Blob([new Uint8Array(1024)])
+    expect(await keepForTranscription(file, { audioId: "f1-audio", ext: "mp4" }, 60_000, put)).toBe(true)
+    expect(put).toHaveBeenCalledWith("f1-audio", "mp4", file)
+  })
+  it("keeps nothing it couldn't decode here", async () => {
+    const put = vi.fn(async () => {})
+    const big = { size: 1200 * MB } as Blob
+    expect(await keepForTranscription(big, { audioId: "a", ext: "mp4" }, 60 * 60_000, put)).toBe(false)
+    expect(put).not.toHaveBeenCalled()
   })
 })

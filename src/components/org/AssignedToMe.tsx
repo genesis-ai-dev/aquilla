@@ -127,13 +127,15 @@ export function AssignedToMe() {
         // here to avoid.
         const all = await getMyAssignmentsForOrg(jwt, activeOrgId)
         if (cancelled) return
-        if (all.length === 0) {
+        // The badge and search both prefer the assignment's lane name or tag.
+        // Only an unnamed default lane consumes the portfolio fallback.
+        const missingLabels = new Set(all.filter((row) => !row.targetLang && !row.laneName?.trim()).map((row) => row.projectId))
+        if (missingLabels.size === 0) {
           setResult({ jwt, orgId: activeOrgId, rows: all, laneLabels: NO_LANE_LABELS, error: null })
           return
         }
-        const firstProject = all[0].projectId
-        const singleProject = all.every((assignment) => assignment.projectId === firstProject)
-        const portfolio = await getPortfolio(jwt, activeOrgId, singleProject ? firstProject : undefined).catch(() => [])
+        const [firstProject] = missingLabels
+        const portfolio = await getPortfolio(jwt, activeOrgId, missingLabels.size === 1 ? firstProject : undefined).catch(() => [])
         if (cancelled) return
         const laneLabels = new Map(
           portfolio.map((p) => [p.id, portfolioTargetLabel(p) ?? ""]),

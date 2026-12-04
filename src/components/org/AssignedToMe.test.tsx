@@ -252,6 +252,7 @@ describe("AssignedToMe", () => {
     fireEvent.click(screen.getByText("John scope"))
     expect(navigate).toHaveBeenLastCalledWith("/project/pa/editor/file/f1?lane=es")
 
+    expect(getPortfolio).toHaveBeenCalledWith("jwt", 1, "pb")
     // AQU-1474: the default lane is an explicit, empty `?lane=`, never a bare
     // URL. The editor reads an absent lane param as "keep the lane last used",
     // which would open this default-lane assignment in the wrong language.
@@ -299,6 +300,15 @@ describe("AssignedToMe", () => {
     fireEvent.click(screen.getByText("JON 2"))
     await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2))
     expect(navigate).toHaveBeenLastCalledWith("/project/pb/editor/file/f2?lane=")
+  })
+
+  it("renders a named default lane without fetching project progress", async () => {
+    mockGetMy.mockResolvedValue([
+      { assignmentId: "a1", projectId: "pa", projectName: "John", fileId: "f1", fileName: "JHN", scopeKind: "books", scopeLabel: "John", targetLang: "", laneName: "Bambara", deadline: null, note: null, cellsTotal: 10, cellsDone: 1, createdAt: 100 },
+    ])
+    renderInbox()
+    expect(await screen.findByText("Bambara")).toBeInTheDocument()
+    expect(getPortfolio).not.toHaveBeenCalled()
   })
 
   it("shows an empty state when there are no assignments", async () => {

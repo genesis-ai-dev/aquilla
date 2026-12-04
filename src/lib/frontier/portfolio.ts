@@ -271,7 +271,10 @@ export async function getOrgPortfolioSummary(
   return summary
 }
 
-export async function getPortfolio(jwt: string, orgId: number): Promise<PortfolioProject[]> {
+export async function getPortfolio(jwt: string, orgId: number, projectId?: string): Promise<PortfolioProject[]> {
+  if (projectId !== undefined) {
+    return (await getPortfolioPage(jwt, orgId, { projectId, limit: 1 })).projects
+  }
   return (await getOrgPortfolioSummary(jwt, orgId)).projects
 }
 
@@ -286,6 +289,7 @@ export async function getPortfolioPage(
   jwt: string,
   orgId: number,
   opts: {
+    projectId?: string
     q?: string
     limit?: number
     cursor?: string | null
@@ -296,6 +300,8 @@ export async function getPortfolioPage(
   const q = opts.q?.trim()
   if (q) params.set("q", q)
   params.set("limit", String(opts.limit ?? PORTFOLIO_PAGE_SIZE))
+  params.set("fields", "projects")
+  if (opts.projectId !== undefined) params.set("projectId", opts.projectId)
   if (opts.cursor) params.set("cursor", opts.cursor)
   const res = await fetchWithTimeout(
     `${FRONTIER_BASE}/api/v2/orgs/${orgId}/portfolio?${params}`,

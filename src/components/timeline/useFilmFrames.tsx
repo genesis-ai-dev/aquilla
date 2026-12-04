@@ -8,6 +8,7 @@ import { useHlsVideo } from "@/hooks/useHlsVideo"
 import { useMediaPictureUrl } from "@/hooks/useMediaPictureUrl"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { referencePrefetchAllowed } from "@/lib/net/prefetch-policy"
+import { useSaveData } from "@/lib/net/save-data"
 import {
   drawnFrameKind,
   drawUntilPictured,
@@ -197,7 +198,9 @@ export function useFilmFrames({
   // same rule the app's other speculative fetches follow.
   const youTube = youTubeVideoId(storedSrc) != null
   const [allowed] = useState(() => referencePrefetchAllowed())
-  const active = enabled && allowed && !youTube && Boolean(storedSrc)
+  // AQU-2836: and the app's Save data switch, live (Safari gives no hint).
+  const saveData = useSaveData().on
+  const active = enabled && allowed && !saveData && !youTube && Boolean(storedSrc)
   const src = useMediaPictureUrl({ src: storedSrc, projectId, fileId, session, retryKey: 0 }) ?? ""
   const stream = useHlsVideo(videoRef, active ? src : null, {
     maxHeight: GRABBER_MAX_HEIGHT,

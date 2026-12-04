@@ -758,6 +758,16 @@ export const importExport = defineNamespace({
       "You can close this window and keep working while it is prepared. A notice in the corner " +
       "shows progress, lets you cancel, and tells you when the download starts.",
     "importExport.dialog.episodeConfirmStart": "Start export",
+    // AQU-2811: full-episode layout and preview.
+    "importExport.dialog.episodeLayout": "When a line runs long",
+    "importExport.dialog.episodeLayoutNoOverlap": "Push the next line later",
+    "importExport.dialog.episodeLayoutNoOverlapHint": "Only one voice at a time. Each line still starts at its own time unless the line before it is still speaking.",
+    "importExport.dialog.episodeLayoutTimed": "Keep every line at its own time",
+    "importExport.dialog.episodeLayoutTimedHint": "Stays in sync with the original, but a long line plays over the start of the next one.",
+    "importExport.dialog.episodePreview": "Listen to the whole episode",
+    "importExport.dialog.episodePreviewAgain": "Rebuild the preview",
+    "importExport.dialog.episodePreviewPlayer": "Full-episode preview",
+    "importExport.status.episodePreviewReady": "The full episode is ready to listen to.",
     "importExport.status.exportKeepsRunning": "You can close this window. The export keeps going.",
     "importExport.status.exportCancelled": "Export canceled. Nothing was downloaded.",
     // AQU-2680: the notes list at the end of the HTML page export and the PDF's print page.
@@ -2949,6 +2959,15 @@ export const importExport = defineNamespace({
       "importExport.dialog.monoLoudnessMeter": { description: "Choice for 'Mono loudness': mono takes written about 3 dB louder, so a loudness meter that counts the one channel once reads the target.", maxLength: 48 },
       "importExport.dialog.monoLoudnessHeld": { description: "Shown in amber under 'Mono loudness' when the meter reading is picked: how many evened-out takes can't be raised the extra 3 dB (they would distort, or the raise would pass the 12 dB limit that keeps hiss down).", placeholders: { count: "How many takes." } },
       "importExport.dialog.monoLoudnessInfoLabel": { description: "Screen-reader name of the (i) beside 'Mono loudness'; it opens the explanation." },
+      "importExport.dialog.episodeLayout": { description: "Label of a full-episode export option: what happens when a line's recording is longer than the time its line has before the next one starts. Two choices follow.", maxLength: 40 },
+      "importExport.dialog.episodeLayoutNoOverlap": { description: "Choice for 'When a line runs long' (the default): start the next line just after the long recording ends, so two voices are never heard at once.", maxLength: 40 },
+      "importExport.dialog.episodeLayoutNoOverlapHint": { description: "Small explanation under 'Push the next line later'." },
+      "importExport.dialog.episodeLayoutTimed": { description: "Choice for 'When a line runs long': every line starts exactly at its original time, even if the line before it is still playing.", maxLength: 40 },
+      "importExport.dialog.episodeLayoutTimedHint": { description: "Small explanation under 'Keep every line at its own time': it keeps sync with the original video, but overlapping lines are heard together." },
+      "importExport.dialog.episodePreview": { description: "Button in the full-episode export: builds the whole episode audio and plays it in the dialog, without downloading it.", maxLength: 40 },
+      "importExport.dialog.episodePreviewAgain": { description: "The same button after a preview was built: builds it again (for example after changing a setting or a take).", maxLength: 40 },
+      "importExport.dialog.episodePreviewPlayer": { description: "Screen-reader name of the audio player that plays the full-episode preview." },
+      "importExport.status.episodePreviewReady": { description: "Status/toast shown when the full-episode preview has been built and can be played in the export dialog." },
       "importExport.dialog.monoLoudnessInfo": { description: "The explanation the (i) beside 'Mono loudness' opens: why a mono file measures 3 dB under how it sounds, and when to pick the meter reading." },
       "importExport.dialog.lineAudioWavHint": {
         description:

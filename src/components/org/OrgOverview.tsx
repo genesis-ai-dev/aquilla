@@ -4,8 +4,9 @@ import { type ColumnDef } from "@tanstack/react-table"
 import { FolderKanban } from "lucide-react"
 import { AppShell } from "@/components/AppShell"
 import { LoadingOverlay } from "@/components/ui/loading-overlay"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
+import { ThisComputerShortcut } from "@/components/this-computer/ThisComputerShortcut"
 import { OrgSidebar } from "./OrgSidebar"
+import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
@@ -82,23 +83,6 @@ function OverviewMetric({ label, value, percent = false, overdue = false }: {
 }
 
 const METRIC_GROUP = "grid min-w-0 rounded-lg border bg-card text-card-foreground"
-
-function OverviewLoadingTemplate() {
-  return (
-    <div data-testid="org-overview-loading-template" className="h-full">
-      <AppShell
-        sidebar={<OrgSidebar />}
-        header={<OrgBreadcrumb section="Overview" isProjectsLanding />}
-        statusBar={null}
-        main={
-          <Page size="wide">
-            <LoadingCursor className="text-xl" />
-          </Page>
-        }
-      />
-    </div>
-  )
-}
 
 /**
  * Single-org Overview: admin-style operator home — rollup tiles, a
@@ -266,9 +250,12 @@ export function OrgOverview() {
 
   if (isPageLoading) {
     return (
-      <LoadingOverlay label={t("org.overview.loadingLabel")} data-testid="org-overview-loading">
-        <OverviewLoadingTemplate />
-      </LoadingOverlay>
+      <>
+        <LoadingOverlay label={t("org.overview.loadingLabel")} data-testid="org-overview-loading">
+          <OrgShellLoadingTemplate />
+        </LoadingOverlay>
+        <ThisComputerShortcut />
+      </>
     )
   }
 

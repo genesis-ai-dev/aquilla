@@ -50,5 +50,9 @@ describe("opening in the Station", () => {
     expect(() => assertStationCanOpen(wav(30 * 60, 2), null, { touch: true, budget: 256 * MB })).toThrow(StationTooLongError)
     expect(() => assertStationCanOpen(wav(5 * 60, 1), null, { touch: true, budget: 256 * MB })).not.toThrow()
   })
-})
 
+  it("on a phone or an iPad, an ordinary 12-minute take opens (in the long mode)", () => {
+    expect(() => assertStationCanOpen(wav(12 * 60, 1), null, { touch: true })).not.toThrow()
+    expect(() => assertStationCanOpen(wav(4 * 60, 1), null, { touch: true })).not.toThrow()
+  })
+})

@@ -39,26 +39,26 @@ function wav(seconds: number, channels: number, rate = 48_000): Uint8Array {
 }
 
 describe("the budget", () => {
-  it("is 384 MB on a computer and 96 MB on a phone or an iPad (even one asking for desktop pages)", () => {
+  it("is 384 MB on a computer and 256 MB on a phone or an iPad (even one asking for desktop pages)", () => {
     expect(decodeBudgetBytes(MAC)).toBe(DECODE_BUDGET_BYTES)
     expect(decodeBudgetBytes(IPAD)).toBe(TOUCH_DECODE_BUDGET_BYTES)
-    expect(decodeBudgetBytes(IPHONE)).toBe(96 * MB)
+    expect(decodeBudgetBytes(IPHONE)).toBe(256 * MB)
     expect(isTouchDevice(MAC)).toBe(false)
     expect(isTouchDevice(IPAD)).toBe(true)
   })
 
-  it("counts every decoded channel plus the mono result (about 3x mono for stereo), and the bytes twice", () => {
+  it("counts every decoded channel as Float32, plus one copy of the bytes (nothing twice)", () => {
     const monoPcm = 60 * 48_000 * 4
-    expect(decodePeakBytes({ seconds: 60, rate: 48_000, channels: 2 })).toBe(3 * monoPcm)
-    expect(decodePeakBytes({ seconds: 60, rate: 48_000, channels: 1 })).toBe(2 * monoPcm)
-    expect(decodePeakBytes({ seconds: 60, rate: 48_000, channels: 1, compressedBytes: 1000 })).toBe(2 * monoPcm + 2000)
+    expect(decodePeakBytes({ seconds: 60, rate: 48_000, channels: 2 })).toBe(2 * monoPcm)
+    expect(decodePeakBytes({ seconds: 60, rate: 48_000, channels: 1 })).toBe(monoPcm)
+    expect(decodePeakBytes({ seconds: 60, rate: 48_000, channels: 1, compressedBytes: 1000 })).toBe(monoPcm + 1000)
     // Unknown channels count as stereo.
-    expect(decodePeakBytes({ seconds: 60, rate: 48_000 })).toBe(3 * monoPcm)
+    expect(decodePeakBytes({ seconds: 60, rate: 48_000 })).toBe(2 * monoPcm)
   })
 
   it("the review's case: a 30-minute stereo sermon no longer passes as 345 MB", () => {
     const sermon = { seconds: 30 * 60, rate: 48_000, channels: 2 }
-    expect(decodePeakBytes(sermon)).toBeGreaterThan(900 * MB)
+    expect(decodePeakBytes(sermon)).toBeGreaterThan(600 * MB)
     expect(fitsDecodeBudget(sermon, DECODE_BUDGET_BYTES)).toBe(false)
   })
 
@@ -72,9 +72,14 @@ describe("the budget", () => {
     )
   })
 
-  it("a 3-minute mono take fits an iPad; a 10-minute stereo one doesn't", () => {
-    expect(fitsDecodeBudget({ seconds: 180, rate: 48_000, channels: 1 }, TOUCH_DECODE_BUDGET_BYTES)).toBe(true)
-    expect(fitsDecodeBudget({ seconds: 600, rate: 48_000, channels: 2 }, TOUCH_DECODE_BUDGET_BYTES)).toBe(false)
+  it("an ordinary take over 3 minutes fits an iPad (it was refused past about 2:55)", () => {
+    // A 48 kHz mono WAV, as the recorder makes: 96 KB of source a second.
+    const take = (seconds: number, channels = 1) => ({ seconds, rate: 48_000, channels, compressedBytes: seconds * 48_000 * 2 * channels })
+    expect(fitsDecodeBudget(take(5 * 60), TOUCH_DECODE_BUDGET_BYTES)).toBe(true)
+    expect(fitsDecodeBudget(take(15 * 60), TOUCH_DECODE_BUDGET_BYTES)).toBe(true)
+    expect(fitsDecodeBudget(take(16 * 60), TOUCH_DECODE_BUDGET_BYTES)).toBe(false)
+    expect(fitsDecodeBudget(take(7 * 60, 2), TOUCH_DECODE_BUDGET_BYTES)).toBe(true)
+    expect(fitsDecodeBudget(take(8 * 60, 2), TOUCH_DECODE_BUDGET_BYTES)).toBe(false)
   })
 })
 

@@ -1,14 +1,15 @@
 // AQU-2835: one honest answer to "can this device decode that much audio at
 // once?", for Even out, the Station, Join and film transcription.
 //
-// Decoding is never just the result. While `decodeAudioData` runs, memory
-// holds the stored bytes, the copy handed to the decoder, the decoded
-// AudioBuffer (every channel), and the mono result made from it: for stereo,
-// about three times the mono PCM, plus the bytes twice. The old Even out check
-// counted the mono result alone (a 30-minute stereo sermon passed at ~345 MB
-// and peaked near 1 GB), and the Station and Join had no check at all.
+// What one decode holds: the decoded Float32 samples of every channel
+// (4 bytes x channels x rate x seconds) plus one copy of the source bytes.
+// The old Even out check counted the mono result alone (a 30-minute stereo
+// sermon passed at ~345 MB), and the Station and Join had no check at all.
+// An earlier version of this check also counted the mono result and the
+// bytes a second time, which put an ordinary 3-minute take over an iPad's
+// budget; each is counted once now.
 //
-// The budget: 384 MB on a computer, 96 MB on a phone or an iPad (Safari kills
+// The budget: 384 MB on a computer, 256 MB on a phone or an iPad (Safari kills
 // an iPad tab well before a Mac's would). Where a decode won't fit, each caller
 // has its own fallback: Even out decodes an MP3 a window at a time or skips
 // the take as before, and the Station and Join say plainly that it's too long.
@@ -17,8 +18,9 @@ import { id3v2Length, parseMp3FrameHeader } from "./mp3-chunks"
 
 /** A computer's budget for one decode. */
 export const DECODE_BUDGET_BYTES = 384 * 1024 * 1024
-/** A phone's or an iPad's. */
-export const TOUCH_DECODE_BUDGET_BYTES = 96 * 1024 * 1024
+/** A phone's or an iPad's. 256 MB is the pending pick for Sam's question
+ *  q236 on Work Review; q236 decides the value. */
+export const TOUCH_DECODE_BUDGET_BYTES = 256 * 1024 * 1024
 /** A recording of unknown length is taken at its kind's TYPICAL bitrate
  *  (`typicalBitsPerSecond`), not the lowest one could be: the lowest refused
  *  ordinary imports (an 8 MB m4a counted as 35 minutes). This is the rate
@@ -66,8 +68,8 @@ export function decodePeakBytes(c: DecodeCost): number {
   const compressed = c.compressedBytes ?? 0
   const seconds = c.seconds ?? estimatedSeconds(compressed, c.bitsPerSecond)
   const channels = c.channels && c.channels > 0 ? c.channels : 2
-  // The decoded channels, plus the mono result; the bytes, plus their copy.
-  return seconds * c.rate * 4 * (channels + 1) + compressed * 2
+  // The decoded channels as Float32, plus one copy of the source bytes.
+  return seconds * c.rate * 4 * channels + compressed
 }
 
 /** Does this decode fit the budget (this device's, unless given)? */

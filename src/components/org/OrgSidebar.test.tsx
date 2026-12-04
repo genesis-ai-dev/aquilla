@@ -23,13 +23,13 @@ vi.mock("@/hooks/usePlatformAdmin", () => ({
   usePlatformAdmin: () => ({ isAdmin: platformAdmin.isAdmin, loading: platformAdmin.loading }),
 }))
 
-const rosterSettings = vi.hoisted(() => ({ canViewRoster: true, canEgress: true }))
+const rosterSettings = vi.hoisted(() => ({ canViewRoster: true, canEgress: true, hasFetched: true }))
 vi.mock("@/hooks/useOrgSettings", () => ({
   useOrgSettings: () => ({
     canViewRoster: rosterSettings.canViewRoster,
     canEgress: rosterSettings.canEgress,
     egressMinRole: 700,
-    hasFetched: true,
+    hasFetched: rosterSettings.hasFetched,
     rosterViewMinRole: 600,
     canViewMemberProgress: true,
     memberProgressViewMinRole: 600,
@@ -83,6 +83,7 @@ beforeEach(() => {
   listMyOrgs.mockReset()
   fetchAccessibleProjects.mockReset()
   rosterSettings.canViewRoster = true
+  rosterSettings.hasFetched = true
   rosterSettings.canEgress = true
   platformAdmin.isAdmin = false
 })
@@ -316,16 +317,25 @@ describe("OrgSidebar platform-admin separator", () => {
 })
 
 describe("OrgSidebar Members nav — AQU-485 roster visibility", () => {
-  it("hides Members when the caller is below the roster floor, even if they are an org owner", async () => {
+  it("shows the owner's People link immediately while settings are unavailable", async () => {
     rosterSettings.canViewRoster = false
-    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
+    rosterSettings.hasFetched = false
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Acme", role: { level: 700, name: "owner" } }])
     fetchAccessibleProjects.mockResolvedValue([])
-
     renderSidebar("/orgs/1")
+    expect(await screen.findByRole("link", { name: "People & access" })).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Access audit" })).not.toBeInTheDocument()
+  })
 
-    await waitFor(() => expect(screen.getByRole("link", { name: "Organization settings" })).toBeInTheDocument())
-    expect(screen.queryByRole("link", { name: "Members" })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Archived projects" })).toBeInTheDocument()
+  it("waits for the roster policy before showing a maintainer either People link", async () => {
+    rosterSettings.canViewRoster = false
+    rosterSettings.hasFetched = false
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Acme", role: { level: 600, name: "maintainer" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+    renderSidebar("/orgs/1")
+    await screen.findByRole("link", { name: "Organization settings" })
+    expect(screen.queryByRole("link", { name: "People & access" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Access audit" })).not.toBeInTheDocument()
   })
 
   it("shows People & access, and no Members or Teams entry, when the roster floor allows it", async () => {
@@ -345,7 +355,7 @@ describe("OrgSidebar Members nav — AQU-485 roster visibility", () => {
 
   it("keeps an Access audit door into the People lens for an admin the roster floor hides People & access from", async () => {
     rosterSettings.canViewRoster = false
-    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 600, name: "maintainer" } }])
     fetchAccessibleProjects.mockResolvedValue([])
 
     renderSidebar("/orgs/1")

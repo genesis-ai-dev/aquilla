@@ -229,6 +229,9 @@ function ApprovalSummaryView({
     membershipChanges,
     memoryWrites,
     structure,
+    // Shown only as a hover hint on the org name (to tell same-named orgs
+    // apart), never as its own fact line.
+    targetOrgId,
     ...facts
   } = data.summary
   // AQU-1179: EmitEvents changesets carry their effect as a per-kind array,
@@ -308,7 +311,13 @@ function ApprovalSummaryView({
             ))}
             {factEntries.map(([key, value]) => (
               <li key={key}>
-                {humanizeKey(key)}: <span className="font-medium text-foreground">{String(value)}</span>
+                {humanizeKey(key)}:{" "}
+                <span
+                  className="font-medium text-foreground"
+                  title={key === "targetOrg" && typeof targetOrgId === "string" ? targetOrgId : undefined}
+                >
+                  {String(value)}
+                </span>
               </li>
             ))}
           </ul>

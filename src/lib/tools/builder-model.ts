@@ -173,6 +173,21 @@ export interface ProgressStep {
 }
 
 /**
+ * The step a phase is sitting on. `generating` is deliberately absent: it is
+ * the one phase whose step depends on whether this is a repair pass, so the
+ * fallback below decides it rather than a fixed entry here.
+ */
+const PHASE_STEP: Readonly<Partial<Record<BuildPhase["kind"], ProgressStepId | "done">>> = {
+  done: "done",
+  repairing: "fix",
+  linting: "check",
+  smoke: "try",
+  // A failed build stops where it was trying it, so the sandbox step is where
+  // the person sees it stopped.
+  failed: "try",
+}
+
+/**
  * The build's real phases as a step list: write the code, the safety check
  * (lint), try it in a sandbox (smoke render). "Fix" appears only once a check
  * failed and the model is repairing its own attempt.
@@ -181,13 +196,7 @@ export function progressSteps(phase: BuildPhase | null): ProgressStep[] {
   const kind = phase?.kind ?? "generating"
   const repairing = kind === "repairing" || (phase !== null && "attempt" in phase && phase.attempt > 0)
   const order: ProgressStepId[] = repairing ? ["write", "fix", "check", "try"] : ["write", "check", "try"]
-  const current: ProgressStepId | "done" =
-    kind === "done" ? "done"
-      : kind === "repairing" ? "fix"
-        : kind === "linting" ? "check"
-          : kind === "smoke" ? "try"
-            : kind === "failed" ? "try"
-              : repairing ? "fix" : "write"
+  const current: ProgressStepId | "done" = PHASE_STEP[kind] ?? (repairing ? "fix" : "write")
   const at = current === "done" ? order.length : order.indexOf(current)
   return order.map((id, i) => ({ id, state: i < at ? "done" : i === at ? "active" : "pending" }))
 }

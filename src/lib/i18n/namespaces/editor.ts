@@ -2689,7 +2689,7 @@ export const editor = defineNamespace({
     "editor.lane.setTargetLanguage": "Set target language",
     "editor.lane.changeTargetLanguage": "Change target language",
     "editor.lane.changeTargetLanguageItem": "Change target language…",
-    "editor.lane.addLaneItem": "Add language lane…",
+    "editor.lane.addLaneItem": "Manage language lanes…",
     "editor.lane.searchPlaceholder": "Search language lanes…",
     "editor.lane.searchAriaLabel": "Search language lanes",
     "editor.lane.searchEmpty": "No language lanes found.",
@@ -10416,11 +10416,11 @@ export const editor = defineNamespace({
       "editor.lane.addLaneItem": {
         description:
           "Menu item inside the lane switcher, for a maintainer, that opens " +
-          "Languages settings to add another target-language lane. Shown even " +
+          "Languages settings, where lanes are added, renamed and archived. Shown even " +
           "when the project has only one lane. Trailing ellipsis means it opens " +
           "a further screen — keep it. Not shown to a member who can only see " +
           "some lanes.",
-        maxLength: 16,
+        maxLength: 24,
       },
       "editor.lane.searchAriaLabel": {
         description:

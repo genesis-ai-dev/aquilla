@@ -245,7 +245,7 @@ export async function uploadKnowledgeDocument(
     }, UPLOAD_LIMITS)
   } catch (err) {
     // The fallback: the upload stalled or ran out of time. Say so plainly.
-    if (err instanceof RequestTimeoutError) throw new KnowledgeBaseReadError(t("knowledgeBase.uploadTooSlow"), { cause: err })
+    if (err instanceof RequestTimeoutError) throw new KnowledgeBaseReadError(t("importExport.errors.uploadTooSlow"), { cause: err })
     throw err
   }
   const body = (await response.json()) as { doc: KnowledgeDocument; textTruncated?: boolean }

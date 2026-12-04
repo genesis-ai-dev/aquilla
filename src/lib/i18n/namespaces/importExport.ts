@@ -1188,6 +1188,11 @@ export const importExport = defineNamespace({
     "importExport.errors.pdfUnreadable": "This file could not be read as a PDF.",
     "importExport.errors.pdfReaderFailed": "Aquilla could not start its PDF reader. Reload the page and import the PDF again.",
     "importExport.errors.pdfReaderSlow": "Aquilla's PDF reader took too long to load. Check your connection, then import the PDF again.",
+    // AQU-2836: an upload (Knowledge Base) stalled, nothing moving for 30 s, or
+    // ran past 10 minutes. Kept here, beside the other upload errors, so it can
+    // ship in English before its translations.
+    "importExport.errors.uploadTooSlow":
+      "The connection is too slow for this file right now. Try again on a better connection.",
     // AQU-2551: the server no longer reads PDFs; the app reads them. Seen only
     // when a page from before that change sends a PDF to the server.
     "importExport.errors.pdfServerRefused": "Reload the page, then add this PDF again.",

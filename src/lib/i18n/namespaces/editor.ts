@@ -1455,6 +1455,10 @@ export const editor = defineNamespace({
     "editor.timeline.filmTrack": "Film",
     "editor.timeline.filmStripAria": "The film, {name}",
     "editor.timeline.filmHeld": "held {sec} s",
+    // AQU-2837: on an iPhone or iPad the film plays at the device's volume,
+    // so the film's row shows Mute alone, with an (i) that says why.
+    "editor.timeline.filmVolumeMuteOnlyWhy": "Why there is no volume slider",
+    "editor.timeline.filmVolumeMuteOnly": "This device plays the film at its own volume, so only Mute works here. Use the device's volume buttons to make it louder or quieter.",
     "editor.timeline.filmCut": "cut {sec} s",
     "editor.timeline.filmFolderPictureSub": "picture",
     "editor.timeline.filmFolderCuesSub": "heard lines",

@@ -52,6 +52,7 @@ import {
 } from "../services/dev-access"
 import { evictUserSessions } from "../lib/session-cache"
 import { withPostResponseDb } from "../lib/post-response-db"
+import { rescueLinkStillAllowed } from "../services/org-account-rescue"
 import {
   LegacyUserMigrationError,
   migrateLegacyUserCandidate,
@@ -1568,17 +1569,26 @@ auth.post(
         c.set("user",recoveryUser)
         await securityAttempt(c)
       }
-      // The first link of an org-created account (routes/org-accounts.ts) is
-      // only ever mailed, so redeeming it proves the mailbox. No other link
-      // does: a rescue link may have been handed over by a person. Read apart
-      // from the claim below, and a failed read means "not a setup link", so
-      // a database that migration 0219 has not reached still resets passwords.
-      const setupLink = await c.env.AQUILLA_PG.prepare(
-        "SELECT 1 AS ok FROM password_reset_tokens WHERE user_id = ? AND token_hash = ? AND origin = 'account_setup'",
+      // Links minted for an org-created account (routes/org-accounts.ts) carry
+      // an origin. Read apart from the claim below, and a failed read means
+      // "an ordinary reset link", so a database that migration 0219 has not
+      // reached still resets passwords (it cannot hold either kind anyway).
+      const linkOrigin = (await c.env.AQUILLA_PG.prepare(
+        "SELECT origin FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?",
       )
         .bind(user.id, await sha256Hex(token))
-        .first<{ ok: number }>()
-        .catch(() => null)
+        .first<{ origin: string | null }>()
+        .catch(() => null))?.origin ?? null
+      // A rescue link was also shown to the person who asked for it. It stays
+      // usable only while the account is still that organization's alone:
+      // asked again here because the account may have gained access elsewhere
+      // since the link was minted.
+      if (linkOrigin === "rescue" && !(await rescueLinkStillAllowed(c.env, user.id))) {
+        await c.env.AQUILLA_PG.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
+        return c.json({ error: "This link can no longer be used. Request a new one from the sign-in page." }, 400)
+      }
+      // The first link is only ever mailed, so redeeming it proves the mailbox.
+      const setupLink = linkOrigin === "account_setup"
       const passwordHash = await hashPasswordWerkzeugScrypt(new_password)
       // AQU-2536: claim once and commit all recovery effects together. A
       // competing request waits on the same token rows, then claims nothing.

@@ -99,8 +99,8 @@ export const org = defineNamespace({
     "org.accounts.rescue.submitting": "Creating…",
     "org.accounts.rescue.errorGeneric": "Couldn't create a link for this account.",
     "org.accounts.rescue.doneTitle": "Link created",
-    "org.accounts.rescue.doneSent": "We emailed the link to {email}. It works once and expires in 7 days.",
-    "org.accounts.rescue.doneNotSent": "The email to {email} could not be sent. The link works once and expires in 7 days.",
+    "org.accounts.rescue.doneSent": "We emailed the link to {email}. It works once and expires in 24 hours.",
+    "org.accounts.rescue.doneNotSent": "The email to {email} could not be sent. The link works once and expires in 24 hours.",
     "org.accounts.rescue.theirAddress": "their address",
     "org.accounts.rescue.linkHint": "If {username} can't get to that mailbox, give them this link yourself. Anyone who has it can set the password.",
     "org.accounts.rescue.linkWithheld":

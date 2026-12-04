@@ -23,9 +23,9 @@
  * authority over an account somebody registered themselves and later joined
  * the org with, so those are never rescuable. The same reasoning withholds
  * the copyable link (the mailed one still goes out) once an org-created
- * account has standing outside this org: a membership in another
- * organization, a project elsewhere, or a Google sign-in. Otherwise this
- * org's owner could read another organization's work through it.
+ * account has standing outside this org (services/org-account-rescue.ts).
+ * Otherwise this org's owner could read another organization's work through
+ * it. The same question is asked again when a rescue link is redeemed.
  */
 import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
@@ -37,14 +37,19 @@ import { auditMembershipChange } from "../services/admin-audit"
 import { checkDevAccess } from "../services/dev-access"
 import { sendAccountLinkEmail } from "../services/email"
 import { hasLegacyIdentityCollision } from "../services/frontier-d1"
+import { hasStandingOutsideOrg } from "../services/org-account-rescue"
 import { getOrgMemberRole } from "../services/org-permissions"
 import { ROLE, type Env } from "../types"
 import { countRecentEvents, recordAuthEvent, userIdentifier } from "../utils/rate-limit"
 import { isAcceptableUsername, legacyD1Config } from "./auth"
 
-/** How long a setup or rescue link lasts. Longer than the 24 hours of a
- *  self-requested reset: this mail arrives unasked, often to someone offline. */
-export const ACCOUNT_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** How long each link lasts. The first link arrives unasked, often to someone
+ *  offline, and only ever by mail, so it gets a week. A rescue link is also
+ *  shown to the rescuer, so it gets the 24 hours of a self-requested reset. */
+export const ACCOUNT_LINK_TTL_MS = {
+  account_setup: 7 * 24 * 60 * 60 * 1000,
+  rescue: 24 * 60 * 60 * 1000,
+} as const
 const CREATE_MAX_PER_HOUR = 50
 const RESCUE_MAX_PER_ACCOUNT_PER_HOUR = 5
 const HOUR = { onlyFailures: false, windowMinutes: 60 } as const
@@ -127,7 +132,7 @@ async function identityRefusal(
 async function mintAccountLink(
   env: Env,
   user: { id: number; username: string; email: string },
-  origin: "account_setup" | "rescue",
+  origin: "account_setup" | "rescue" | null,
 ): Promise<string> {
   const token = crypto.randomUUID()
   // A new link supersedes every earlier one for the account.
@@ -136,7 +141,7 @@ async function mintAccountLink(
     `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, origin)
      VALUES (?, ?, ?, ?, ?)`,
   )
-    .bind(user.id, await sha256Hex(token), new Date(Date.now() + ACCOUNT_LINK_TTL_MS).toISOString(), user.email, origin)
+    .bind(user.id, await sha256Hex(token), new Date(Date.now() + ACCOUNT_LINK_TTL_MS[origin ?? "rescue"]).toISOString(), user.email, origin)
     .run()
   const base = env.BASE_URL || "https://aquilla.app"
   return `${base}/reset-password?token=${token}&username=${encodeURIComponent(user.username)}`
@@ -286,24 +291,6 @@ orgAccounts.get("/:orgId/accounts", authMiddleware, async (c) => {
   })
 })
 
-/** Standing this org did not give: see the header for why it matters. */
-async function hasStandingOutsideOrg(env: Env, userId: number, orgId: number): Promise<boolean> {
-  const row = await env.AQUILLA_PG.prepare(
-    `SELECT 1 FROM org_members m JOIN organizations o ON o.id = m.org_id
-      WHERE m.user_id = ? AND m.org_id != ?
-        AND NOT (o.owner_user_id = m.user_id AND (o.billing_scope = 'personal' OR o.billing_scope IS NULL))
-     UNION ALL
-     SELECT 1 FROM project_members pm JOIN projects p ON p.id = pm.project_id
-      WHERE pm.user_id = ? AND p.org_id IS DISTINCT FROM ?
-     UNION ALL
-     SELECT 1 FROM provider_identities WHERE user_id = ?
-     LIMIT 1`,
-  )
-    .bind(userId, orgId, userId, orgId, userId)
-    .first()
-  return !!row
-}
-
 orgAccounts.post("/:orgId/accounts/:userId/rescue", authMiddleware, async (c) => {
   const caller = c.get("user")
   const orgId = parseOrgId(c)
@@ -335,11 +322,15 @@ orgAccounts.post("/:orgId/accounts/:userId/rescue", authMiddleware, async (c) =>
   )
     .bind(account.id, `Set-password link created by ${caller.username} (${name})`)
     .run()
-  const link = await mintAccountLink(c.env, account, "rescue")
+  // Asked before the link is minted. A link the rescuer is shown is marked
+  // 'rescue' and is checked again when it is used. A link that is only mailed
+  // is an ordinary reset link: it reaches nobody but the mailbox, so it must
+  // keep working for the holder.
+  const outside = await hasStandingOutsideOrg(c.env, account.id, orgId)
+  const link = await mintAccountLink(c.env, account, outside ? null : "rescue")
   const emailSent = await sendAccountLinkEmail(c.env, "rescue", target.email, link, {
     orgName: name, actor: caller.username, username: target.username,
   })
-  const outside = await hasStandingOutsideOrg(c.env, account.id, orgId)
   c.header("Cache-Control", "no-store")
   return c.json({
     username: target.username,

@@ -35,9 +35,15 @@ organizations.
   created; nobody an account at or above their own role, and never a platform
   admin's.
 - The rescue link is mailed to the account's address and also returned to the
-  rescuer to hand over. It is returned only while the account has no standing
-  outside the organization (a membership in another organization, a project
-  elsewhere, a Google sign-in). After that it is mailed only.
+  rescuer to hand over. It lasts 24 hours, not the first link's 7 days. It is
+  returned only while the account has no standing outside the organization:
+  an organization it owns or belongs to, a project, language or share-link
+  grant, a team, or a Google sign-in, anywhere else
+  (`auth-worker/src/services/org-account-rescue.ts`). After that it is mailed
+  only, as an ordinary reset link.
+- A link the rescuer was shown is checked again when it is used. If the
+  account has gained standing elsewhere or left the organization since, the
+  link is refused and spent. A failed check counts as a refusal.
 - Redeeming the first link marks the address verified, because that link only
   ever travels by mail. Redeeming a rescue link does not.
 - Minting a link changes nothing: the current password works until the link is

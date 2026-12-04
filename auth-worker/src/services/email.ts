@@ -730,7 +730,7 @@ export function buildAccountLinkEmail(
           <p style="background-color: #f3f4f6; padding: 10px; word-break: break-all;">
             ${link}
           </p>
-          <p>This link works once and expires in 7 days.</p>
+          <p>This link works once and expires in ${setup ? "7 days" : "24 hours"}.</p>
           <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;">
           <p style="color: #6b7280; font-size: 0.875rem;">${footer}</p>
         </div>
@@ -739,7 +739,7 @@ export function buildAccountLinkEmail(
   `.trim()
   const text = setup
     ? `${details.actor} created an Aquilla account for you in ${details.orgName}. Your username is ${details.username}. Set your password: ${link}\n\nThis link works once and expires in 7 days.`
-    : `${details.actor} from ${details.orgName} created a link for you to set a new Aquilla password. Your username is ${details.username}. Set a new password: ${link}\n\nThis link works once and expires in 7 days. Your current password keeps working until you use it.`
+    : `${details.actor} from ${details.orgName} created a link for you to set a new Aquilla password. Your username is ${details.username}. Set a new password: ${link}\n\nThis link works once and expires in 24 hours. Your current password keeps working until you use it.`
   return { subject: oneLine(subject), html, text }
 }
 

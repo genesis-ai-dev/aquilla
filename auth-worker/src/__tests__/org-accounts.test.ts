@@ -251,6 +251,83 @@ describe("POST /api/v2/orgs/:orgId/accounts/:userId/rescue — the org rescues a
     expect(box.sent).toHaveLength(1)
   })
 
+  it("withholds the link for every kind of access the account holds elsewhere, not only an org membership", async () => {
+    // Each of these lets the account read another organization's work.
+    await env.AQUILLA_PG.prepare("INSERT INTO projects (id, name, org_id, created_by) VALUES ('elsewhere', 'Elsewhere project', 2, ?)").bind(ZED).run()
+    await env.AQUILLA_PG.prepare("INSERT INTO groups (id, org_id, name, created_by) VALUES (9, 2, 'Their team', ?)").bind(ZED).run()
+    await env.AQUILLA_PG.prepare("INSERT INTO lanes (id, project_id, role, name) VALUES ('fr', 'elsewhere', 'target', 'French')").run()
+    const { id } = await createNia()
+    const withheld = async () =>
+      ((await (await rescue("wendi", id)).json()) as { linkWithheld: string | null }).linkWithheld
+    const ways: [string, string, unknown[]][] = [
+      ["a project grant", "INSERT INTO project_members (project_id, user_id, role_level) VALUES ('elsewhere', ?, 400)", [id]],
+      ["a language grant", "INSERT INTO project_member_lane_roles (project_id, user_id, lane, role_level) VALUES ('elsewhere', ?, 'fr', 300)", [id]],
+      ["a team in another org", "INSERT INTO group_members (group_id, user_id) VALUES (9, ?)", [id]],
+      ["a Google sign-in", "INSERT INTO provider_identities (provider, subject, user_id) VALUES ('google', 'sub-1', ?)", [id]],
+    ]
+    const undo = ["project_members", "project_member_lane_roles", "group_members", "provider_identities"]
+    expect(await withheld()).toBeNull()
+    for (const [index, [label, sql, binds]] of ways.entries()) {
+      await env.AQUILLA_PG.prepare(sql).bind(...binds).run()
+      expect(await withheld(), label).toBe("outside_access")
+      await env.AQUILLA_PG.prepare(`DELETE FROM ${undo[index]} WHERE user_id = ?`).bind(id).run()
+      // Five links an hour per account: clear the count so each way is asked.
+      await env.AQUILLA_PG.prepare("DELETE FROM auth_rate_limit_events WHERE kind = 'org_account_rescue'").run()
+    }
+  })
+
+  it("refuses a rescue link at redemption once the account has joined another organization since it was minted", async () => {
+    const { id, sent } = await createNia()
+    const first = linkParts(sent[0].text)
+    await redeem(first.token, first.username, "nias-own-password-1")
+    const { link } = (await (await rescue("wendi", id)).json()) as { link: string }
+    // The rescuer is holding a working link. Then nia joins org 2.
+    await env.AQUILLA_PG.prepare("INSERT INTO org_members (org_id, user_id, role_level, granted_by) VALUES (2, ?, 400, ?)").bind(id, ZED).run()
+    const { token, username } = linkParts(link)
+    expect((await redeem(token, username, "rescuers-password-2")).status).toBe(400)
+    expect((await login("nia", "rescuers-password-2")).status).toBe(401)
+    expect((await login("nia", "nias-own-password-1")).status).toBe(200)
+    // Spent, not merely refused this once.
+    await env.AQUILLA_PG.prepare("DELETE FROM org_members WHERE org_id = 2 AND user_id = ?").bind(id).run()
+    expect((await redeem(token, username, "rescuers-password-2")).status).toBe(400)
+  })
+
+  it("keeps the mailed link working for the holder when the rescuer's copy is withheld", async () => {
+    // The mailbox is the only place this link goes, so it is the holder's own
+    // way back in and must not be refused for the access they hold elsewhere.
+    const { id } = await createNia()
+    await env.AQUILLA_PG.prepare("INSERT INTO org_members (org_id, user_id, role_level, granted_by) VALUES (2, ?, 400, ?)").bind(id, ZED).run()
+    const box = mailbox()
+    const body = (await (await rescue("wendi", id, box.env)).json()) as { link: string | null }
+    expect(body.link).toBeNull()
+    const { token, username } = linkParts(box.sent[0].text)
+    expect((await redeem(token, username, "nias-new-password-3")).status).toBe(200)
+    expect((await login("nia", "nias-new-password-3")).status).toBe(200)
+  })
+
+  it("refuses a rescue link at redemption once the account has left the organization that created it", async () => {
+    const { id } = await createNia()
+    const { link } = (await (await rescue("wendi", id)).json()) as { link: string }
+    await env.AQUILLA_PG.prepare("DELETE FROM org_members WHERE org_id = 1 AND user_id = ?").bind(id).run()
+    const { token, username } = linkParts(link)
+    expect((await redeem(token, username, "rescuers-password-2")).status).toBe(400)
+    expect((await login("nia", "rescuers-password-2")).status).toBe(401)
+  })
+
+  it("gives a rescue link a day and the mailed first link a week", async () => {
+    const { id } = await createNia()
+    const hoursLeft = async () => {
+      const row = await env.AQUILLA_PG.prepare(
+        "SELECT EXTRACT(EPOCH FROM (expires_at - now())) / 3600 AS h FROM password_reset_tokens WHERE user_id = ?",
+      ).bind(id).first<{ h: number }>()
+      return Math.round(Number(row?.h))
+    }
+    expect(await hoursLeft()).toBe(7 * 24)
+    await rescue("wendi", id)
+    // The rescuer can see this one, so it is not left lying around for a week.
+    expect(await hoursLeft()).toBe(24)
+  })
+
   it("does not mark the address verified when a rescue link is redeemed, since it may not have come by mail", async () => {
     const { id } = await createNia()
     const body = (await (await rescue("wendi", id)).json()) as { link: string }

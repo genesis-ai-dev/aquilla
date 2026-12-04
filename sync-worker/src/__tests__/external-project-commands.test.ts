@@ -1071,7 +1071,10 @@ describe('blocker 4: receipt-only summary is renderable (no blind approval)', ()
     expect(prep.summary.command).toBe('CreateProject')
     expect(prep.summary.projectName).toBe('Summed Project')
     expect(prep.summary.newProjectId).toBe('summ-proj')
-    expect(prep.summary.targetOrg).toBe(String(ORG_ID))
+    // The org by NAME — an approver should never have to read an org id. The
+    // id rides apart, for telling same-named orgs apart.
+    expect(prep.summary.targetOrg).toBe('Org')
+    expect(prep.summary.targetOrgId).toBe(String(ORG_ID))
     // The stored row (not just the response) carries them too.
     const cs = await tdb.rows<{ summary: any }>('changesets')
     const stored = typeof cs[0].summary === 'string' ? JSON.parse(cs[0].summary) : cs[0].summary

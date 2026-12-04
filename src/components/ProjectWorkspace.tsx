@@ -16626,9 +16626,13 @@ export function ProjectWorkspace() {
     coversEveryLanguage: sourceAudioCoversEveryLanguage,
   })
   // AQU-2682: the plain reason shown where the upload would be.
+  // AQU-2836 (#2210 review): offline, the server cannot answer, so the check
+  // would read "Checking…" forever; say why instead. It re-asks on `online`.
   const sourceMediaNote = sourceMediaNoteKind === "needsEveryLanguage"
     ? t("editor.empty.mediaNeedsEveryLanguage")
-    : sourceMediaNoteKind === "checking" ? t("editor.empty.mediaAccessChecking") : null
+    : sourceMediaNoteKind === "checking"
+      ? t(browserOnline ? "editor.empty.mediaAccessChecking" : "editor.empty.mediaAccessOffline")
+      : null
   /**
    * AQU-1681: make an empty linked video's rows from its own sound. The sound
    * is fetched (a streamed film's audio track, or a direct file), stored as
@@ -22942,7 +22946,9 @@ export function ProjectWorkspace() {
           // held to the same "every language" answer as the empty file's upload.
           mediaDisabledReason={sourceMediaNoteKind === "needsEveryLanguage"
             ? t("importExport.upload.mediaNeedsEveryLanguage")
-            : sourceMediaNoteKind === "checking" ? t("importExport.upload.mediaAccessChecking") : null}
+            : sourceMediaNoteKind === "checking"
+              ? t(browserOnline ? "importExport.upload.mediaAccessChecking" : "importExport.upload.mediaAccessOffline")
+              : null}
           translation={{
             // AQU-1365: "A translation" — fills a file's target lane from an
             // upload, through the same review the three-dot entry used to open.

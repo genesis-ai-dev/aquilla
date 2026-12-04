@@ -2712,6 +2712,8 @@ export const editor = defineNamespace({
     "editor.empty.mediaNeedsEveryLanguage":
       "Adding this file's recording needs access to every language in this project. A maintainer can add it.",
     "editor.empty.mediaAccessChecking": "Checking whether you can add this file's recording…",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "editor.empty.mediaAccessOffline": "You're offline. Connect to add this file's recording.",
 
     // — USFM note chips in the source text ————————————————————————
     "editor.note.footnote": "Footnote",

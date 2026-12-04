@@ -605,6 +605,8 @@ export const importExport = defineNamespace({
     "importExport.upload.mediaNeedsEveryLanguage":
       "Importing audio or video adds the recording every language shares, so it needs access to every language in this project. A maintainer can import it.",
     "importExport.upload.mediaAccessChecking": "Checking whether you can import audio or video. Try again in a moment.",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "importExport.upload.mediaAccessOffline": "You're offline. Connect to import audio or video.",
 
     // — Main ImportDialog shell (title bar + top-level error frames) —
     "importExport.dialog.titleDirection": "Set translation direction",

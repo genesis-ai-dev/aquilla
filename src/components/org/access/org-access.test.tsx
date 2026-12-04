@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ACCESS_AUDIT_REDIRECT } from "@/lib/access/people-lens"
 import { formatScopePath } from "@/lib/access/scope-path"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { UserError } from "@/lib/errors/user-error"
 import { accessNodeId } from "./access-anchors"
 import { orgAccessCsv, type OrgAccessPayload } from "./org-access-data"
 
@@ -122,6 +123,15 @@ const submitGrant = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.r
 vi.mock("./give-access-data", async (orig) => ({
   ...(await orig<typeof import("./give-access-data")>()),
   submitGrant: (...a: unknown[]) => submitGrant(...a),
+}))
+const listRescuableAccounts = vi.fn<(...args: unknown[]) => Promise<unknown[]>>(() => Promise.resolve([]))
+const createOrgAccount = vi.fn<(...args: unknown[]) => Promise<unknown>>()
+const rescueOrgAccount = vi.fn<(...args: unknown[]) => Promise<unknown>>()
+vi.mock("@/lib/frontier/org-accounts", async (orig) => ({
+  ...(await orig<typeof import("@/lib/frontier/org-accounts")>()),
+  listRescuableAccounts: (...a: unknown[]) => listRescuableAccounts(...a),
+  createOrgAccount: (...a: unknown[]) => createOrgAccount(...a),
+  rescueOrgAccount: (...a: unknown[]) => rescueOrgAccount(...a),
 }))
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ main }: { main: ReactNode }) => <>{main}</> }))
 vi.mock("@/components/org/OrgSidebar", () => ({ OrgSidebar: () => null }))
@@ -425,6 +435,96 @@ describe("OrgAccessPage", () => {
     const [blob, name] = downloadBlob.mock.calls[0] as [Blob, string]
     expect(name).toBe("Biblica-ETT-access.csv")
     expect(await blob.text()).toContain("Naladda")
+  })
+})
+
+describe("OrgAccessPage accounts the organization creates", () => {
+  const typeInto = (label: string, value: string) =>
+    fireEvent.change(within(screen.getByTestId("create-account-dialog")).getByLabelText(label), { target: { value } })
+
+  async function openCreate() {
+    renderPage()
+    await screen.findByTestId("access-folder-tree")
+    fireEvent.click(screen.getByTestId("create-account-open"))
+    return screen.findByTestId("create-account-dialog")
+  }
+
+  it("creates an account with a username, email and role only, and says the member was emailed a link", async () => {
+    createOrgAccount.mockReset().mockResolvedValue({ userId: 50, username: "nia", email: "nia@example.com", role: 400, emailSent: true })
+    const dialog = await openCreate()
+    // No password is asked for or shown: the member chooses their own.
+    expect(dialog.querySelector('input[type="password"]')).toBeNull()
+    typeInto("Username", " nia ")
+    typeInto("Email", "nia@example.com")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }))
+    await waitFor(() => expect(createOrgAccount).toHaveBeenCalledWith("jwt", 1, { username: "nia", email: "nia@example.com", role: 400 }))
+    expect(await within(dialog).findByText(/We emailed nia@example\.com a link to choose a password/)).toBeTruthy()
+    expect(within(dialog).queryByRole("button", { name: "Get a link" })).toBeNull()
+  })
+
+  it("keeps the form and explains when the username or email already has an account", async () => {
+    createOrgAccount.mockReset().mockRejectedValue(new UserError(409, JSON.stringify({ code: "account_exists" }), "org"))
+    const dialog = await openCreate()
+    typeInto("Username", "ruth")
+    typeInto("Email", "ruth@example.com")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }))
+    expect(await within(dialog).findByText(/already has an account/)).toBeTruthy()
+    expect(within(dialog).queryByText(/Account ruth created/)).toBeNull()
+  })
+
+  it("does not claim an email is on its way when it could not be sent, and offers a link instead", async () => {
+    createOrgAccount.mockReset().mockResolvedValue({ userId: 50, username: "nia", email: "nia@example.com", role: 400, emailSent: false })
+    rescueOrgAccount.mockReset().mockResolvedValue({ username: "nia", emailSent: false, link: "https://aquilla.app/reset-password?token=t&username=nia", linkWithheld: null })
+    const dialog = await openCreate()
+    typeInto("Username", "nia")
+    typeInto("Email", "nia@example.com")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }))
+    expect(await within(dialog).findByText(/could not be sent/)).toBeTruthy()
+    expect(within(dialog).queryByText(/We emailed/)).toBeNull()
+    fireEvent.click(within(dialog).getByRole("button", { name: "Get a link" }))
+    const rescue = await screen.findByTestId("rescue-account-dialog")
+    expect(within(rescue).getByText("Reset the password for nia?")).toBeTruthy()
+  })
+
+  it("offers Reset password only on the accounts the server says this viewer may rescue", async () => {
+    listRescuableAccounts.mockResolvedValueOnce([{ userId: "4", username: "bare", passwordSet: false }])
+    rescueOrgAccount.mockReset().mockResolvedValue({ username: "bare", emailSent: true, link: "https://aquilla.app/reset-password?token=t&username=bare", linkWithheld: null })
+    renderPage()
+    await screen.findByTestId("access-folder-tree")
+    fireEvent.click(screen.getByRole("tab", { name: "People" }))
+    await screen.findByTestId("people-lens")
+    const bare = await waitFor(() => {
+      const row = personRow("Bare")
+      within(row).getByTestId("rescue-account")
+      return row
+    })
+    expect(within(bare).getByTestId("password-not-set-badge")).toBeTruthy()
+    // Ruth registered herself: her account is not the organization's to rescue.
+    expect(within(personRow("Ruth")).queryByTestId("rescue-account")).toBeNull()
+    expect(screen.getAllByTestId("rescue-account")).toHaveLength(1)
+
+    fireEvent.click(within(bare).getByTestId("rescue-account"))
+    const dialog = await screen.findByTestId("rescue-account-dialog")
+    // Nothing is minted until the viewer confirms.
+    expect(rescueOrgAccount).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }))
+    await waitFor(() => expect(rescueOrgAccount).toHaveBeenCalledWith("jwt", 1, "4"))
+    expect((await within(dialog).findByTestId("rescue-link")).textContent).toBe("https://aquilla.app/reset-password?token=t&username=bare")
+  })
+
+  it("says why there is no link to copy when the server withheld it", async () => {
+    listRescuableAccounts.mockResolvedValueOnce([{ userId: "4", username: "bare", passwordSet: true }])
+    rescueOrgAccount.mockReset().mockResolvedValue({ username: "bare", emailSent: true, link: null, linkWithheld: "outside_access" })
+    renderPage()
+    await screen.findByTestId("access-folder-tree")
+    fireEvent.click(screen.getByRole("tab", { name: "People" }))
+    const button = await screen.findByTestId("rescue-account")
+    expect(within(personRow("Bare")).queryByTestId("password-not-set-badge")).toBeNull()
+    fireEvent.click(button)
+    const dialog = await screen.findByTestId("rescue-account-dialog")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }))
+    expect(await within(dialog).findByText(/access outside this organization/)).toBeTruthy()
+    expect(within(dialog).queryByTestId("rescue-link")).toBeNull()
   })
 })
 

@@ -1195,6 +1195,7 @@ export const org = defineNamespace({
     "org.overviewLaneTable.openAction": "Open",
     "org.overviewLaneTable.staffAction": "Staff…",
     "org.overviewLaneTable.addLanguageAction": "Add language lane",
+    "org.overviewLaneTable.manageLanguagesAction": "Manage language lanes",
     "org.overviewLaneTable.archivedGroup": "Archived ({count})",
     "org.overviewLaneTable.archivedBadge": "Archived",
 

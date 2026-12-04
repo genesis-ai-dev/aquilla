@@ -7,7 +7,24 @@ import { useCallback } from "react"
 import { toast } from "@/components/ui/toast"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { stepLabel } from "@/lib/history/step-label"
-import type { HistoryResult } from "@/lib/history/history"
+import type { HistoryResult, SkipReason } from "@/lib/history/history"
+import type { MessageKey } from "@/lib/i18n/messages/en"
+
+/**
+ * Why the guard stepped over a step, as a sentence. `approved` is not here: it
+ * is the one reason that also names who approved, so it keeps its own branch
+ * below. Every other reason is spelled out rather than leaning on a default,
+ * so a new `SkipReason` is a build error here instead of a step that quietly
+ * reports "it changed".
+ */
+const SKIPPED_KEY: Readonly<Record<Exclude<SkipReason, "approved">, MessageKey>> = {
+  changed: "editor.history.skippedChanged",
+  gone: "editor.history.skippedGone",
+  unavailable: "editor.history.skippedUnavailable",
+  notAllowed: "editor.history.skippedNotAllowed",
+  linesChanged: "editor.history.skippedLinesChanged",
+  otherDevice: "editor.history.skippedOtherDevice",
+}
 
 export function useHistoryReporter(
   /** A language tag's name, the way the language switcher shows it. */
@@ -44,26 +61,15 @@ export function useHistoryReporter(
       } else if (o.kind === "moved") {
         // Decision 11: another of this person's devices got there first.
         toast.add({ type: "info", title: t(which === "undo" ? "editor.history.movedUndo" : "editor.history.movedRedo", { step: name }) })
-      } else if (o.kind === "skipped" && o.reason === "approved") {
-        toast.add({ type: "warning", title: t("editor.history.skippedApproved", { step: name, name: o.by ?? "" }) })
       } else if (o.kind === "skipped") {
-        toast.add({
-          type: "warning",
-          title: t(
-            o.reason === "gone"
-              ? "editor.history.skippedGone"
-              : o.reason === "unavailable"
-                ? "editor.history.skippedUnavailable"
-                : o.reason === "notAllowed"
-                  ? "editor.history.skippedNotAllowed"
-                  : o.reason === "linesChanged"
-                    ? "editor.history.skippedLinesChanged"
-                    : o.reason === "otherDevice"
-                      ? "editor.history.skippedOtherDevice"
-                      : "editor.history.skippedChanged",
-            { step: name },
-          ),
-        })
+        // `approved` is the one reason that names a person, so it is read here
+        // rather than from the table — which leaves the table exhaustive over
+        // every other reason.
+        if (o.reason === "approved") {
+          toast.add({ type: "warning", title: t("editor.history.skippedApproved", { step: name, name: o.by ?? "" }) })
+        } else {
+          toast.add({ type: "warning", title: t(SKIPPED_KEY[o.reason], { step: name }) })
+        }
       } else {
         toast.add({ type: "error", title: t("editor.history.failed", { step: name }) })
       }

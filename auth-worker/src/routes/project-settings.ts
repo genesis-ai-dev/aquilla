@@ -76,7 +76,6 @@ import { ROLE_NAMES, resolveProjectRole } from "../services/project-permissions"
 import { roleRequiredBody, type RoleRequiredBody } from "../lib/role-denial"
 import {
   getTermbaseEditMinRoleForProject,
-  getOrgCountStructuralCellsForProject,
   getLanguageEditMinRoleForProject,
   getProjectOrgPolicy,
   type ProjectOrgPolicy,
@@ -131,8 +130,8 @@ import {
 import { loadOrgValidationDefaults } from "../../../db/shared/validation-threshold"
 import { ttsSettingsCapProblem } from "../../../db/shared/tts-settings-caps"
 import { castNameFromCellMetadata, copyCastsOntoSplitPieces, splitPieceBelongsTo, type SplitCastSource } from "../../../src/lib/audio/split-cast"
-import { mediaDefaultsFromOrgSettings, type MediaDefaults } from "../../../db/shared/media-setting-defaults"
-import { isSourceTextTier, type SourceTextTier } from "../../../db/shared/source-text-floor"
+import type { MediaDefaults } from "../../../db/shared/media-setting-defaults"
+import type { SourceTextTier } from "../../../db/shared/source-text-floor"
 import { readLegacyServerInstructions } from "../../../db/shared/load-translation-instructions"
 import { storedTranslationInstructions } from "../../../db/shared/translation-instructions"
 
@@ -249,8 +248,7 @@ async function withOrgDefaults(
   orgSourceTextFloor: SourceTextTier | null
   legacyProjectBriefText: string
 }> {
-  const [orgCountStructuralCells, orgThresholds, policy, orgMediaDefaults, orgSourceTextFloor, legacyProjectBriefText] = await Promise.all([
-    getOrgCountStructuralCellsForProject(env, projectId),
+  const [orgThresholds, policy, legacyProjectBriefText] = await Promise.all([
     // AQU-1771: the org's validation defaults, null when it set none. Read
     // here for the same reason as countStructuralCells: a project member who
     // is not in the org cannot read the org settings route.
@@ -259,9 +257,6 @@ async function withOrgDefaults(
     // need, for the same reason — plus the visibility floors this project
     // actually enforces, its own stricter values included.
     getProjectOrgPolicy(env, projectId, response.settings),
-    // AQU-1768: and its media defaults, for the same reason.
-    loadOrgMediaDefaults(env, projectId),
-    loadOrgSourceTextFloor(env, projectId),
     // AQU-2342: the agent's legacy free-text brief, a migrate-on-read source of
     // the project instructions the browser cannot read itself. Only while the
     // project has stored no instructions — after that no reader uses it.
@@ -269,7 +264,7 @@ async function withOrgDefaults(
       ? readLegacyServerInstructions(env.AQUILLA_PG, projectId)
       : Promise.resolve(""),
   ])
-  const { visibility } = policy
+  const { visibility, orgCountStructuralCells, orgMediaDefaults, orgSourceTextFloor } = policy
   return {
     ...response,
     orgCountStructuralCells,
@@ -296,55 +291,6 @@ async function withOrgDefaults(
     orgMediaDefaults,
     orgSourceTextFloor,
     legacyProjectBriefText,
-  }
-}
-
-/**
- * AQU-2647: the source-text floor the project's org set. Null when it set
- * none, the value is not a rung this build knows, or the project has no org.
- * A failed read reports none, so the floor stays the built-in Maintainer.
- */
-async function loadOrgSourceTextFloor(
-  env: AuthHonoEnv["Bindings"],
-  projectId: string,
-): Promise<SourceTextTier | null> {
-  try {
-    const row = await env.AQUILLA_PG.prepare(
-      `SELECT os.settings
-         FROM projects p
-         JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.id = ?`,
-    ).bind(projectId).first<{ settings: string | null }>()
-    const parsed: unknown = row?.settings ? JSON.parse(row.settings) : null
-    const tier = parsed && typeof parsed === "object"
-      ? (parsed as { sourceTextFloor?: unknown }).sourceTextFloor
-      : undefined
-    return isSourceTextTier(tier) ? tier : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * AQU-1768: the media defaults the project's org set (valid values only;
- * empty when it set none or the project has no org). Best-effort: a failed
- * read reports none, so the page shows each control's built-in default rather
- * than failing the settings response.
- */
-async function loadOrgMediaDefaults(
-  env: AuthHonoEnv["Bindings"],
-  projectId: string,
-): Promise<MediaDefaults> {
-  try {
-    const row = await env.AQUILLA_PG.prepare(
-      `SELECT os.settings
-         FROM projects p
-         JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.id = ?`,
-    ).bind(projectId).first<{ settings: string | null }>()
-    return mediaDefaultsFromOrgSettings(row?.settings ? JSON.parse(row.settings) : null)
-  } catch {
-    return {}
   }
 }
 

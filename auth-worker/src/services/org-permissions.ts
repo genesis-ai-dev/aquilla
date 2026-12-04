@@ -2143,7 +2143,9 @@ const portfolioCtes = (candidates: string, planFileScope: string) => `
           -- sibling (AQU-1278), so the text rule here read every dubbed
           -- episode as 0% recorded while its plan board showed the takes.
           AND ${inAudioCountedFileSetSql('a')}
-          AND a.project_id IN (SELECT id FROM candidates)
+          -- Build the authorized ID array once so the existing project/file
+          -- index can select takes before the structural and file joins.
+          AND a.project_id = ANY(ARRAY(SELECT id FROM candidates))
         GROUP BY a.project_id, a.file_id, a.cell_id
      ), au AS MATERIALIZED (
        -- Level two: count those cells per project, against the project's own

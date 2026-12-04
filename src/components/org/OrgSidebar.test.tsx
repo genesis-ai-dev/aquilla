@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { OrgProvider } from "@/context/OrgContext"
 import { OrgSidebar } from "./OrgSidebar"
+import { resetOrgSidebarMemory } from "./org-sidebar-memory"
 
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: { jwt: "jwt", username: "wendi", createdAt: "x" }, loading: false }),
@@ -80,6 +81,7 @@ function renderSidebar(path = "/") {
 
 beforeEach(() => {
   localStorage.clear()
+  resetOrgSidebarMemory()
   listMyOrgs.mockReset()
   fetchAccessibleProjects.mockReset()
   rosterSettings.canViewRoster = true
@@ -227,6 +229,81 @@ describe("OrgSidebar pending cursor", () => {
     renderSidebar("/orgs/1")
     await screen.findByRole("link", { name: "Overview" })
     await waitFor(() => expect(screen.queryByTestId("org-sidebar-pending")).not.toBeInTheDocument())
+  })
+})
+
+// An entry that lands on its own pushes every entry under it down a row. The
+// list may grow at its end, once; it must never reflow what is already drawn.
+describe("OrgSidebar gated entries arrive without moving the list", () => {
+  const owner = [{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }]
+
+  it("on a cold start, holds every gated entry until the last check lands, then adds them together", async () => {
+    listMyOrgs.mockResolvedValue(owner)
+    fetchAccessibleProjects.mockResolvedValue([])
+    platformAdmin.loading = true
+    try {
+      const view = renderSidebar("/orgs/1")
+      await screen.findByRole("link", { name: "Assigned to me" })
+      // The owner's role already allows these; drawing them now would leave a
+      // gap for People & access to open above them a moment later.
+      for (const name of ["People & access", "Archived projects", "Data egress", "Organization settings"]) {
+        expect(screen.queryByRole("link", { name })).not.toBeInTheDocument()
+      }
+
+      platformAdmin.loading = false
+      platformAdmin.isAdmin = true
+      view.rerender(
+        <MemoryRouter initialEntries={["/orgs/1"]}>
+          <OrgProvider><OrgSidebar /></OrgProvider>
+        </MemoryRouter>,
+      )
+      for (const name of ["People & access", "Archived projects", "Data egress", "Organization settings", "Admin"]) {
+        expect(await screen.findByRole("link", { name })).toBeInTheDocument()
+      }
+    } finally {
+      platformAdmin.loading = false
+    }
+  })
+
+  it("on a later mount, draws the entries as they last settled while the checks run again", async () => {
+    listMyOrgs.mockResolvedValue(owner)
+    fetchAccessibleProjects.mockResolvedValue([])
+    platformAdmin.isAdmin = true
+    const first = renderSidebar("/orgs/1")
+    await screen.findByRole("link", { name: "Admin" })
+    first.unmount()
+
+    // Every org page mounts its own sidebar, and each mount asks again.
+    platformAdmin.loading = true
+    platformAdmin.isAdmin = false
+    try {
+      renderSidebar("/orgs/1")
+      await screen.findByRole("link", { name: "Assigned to me" })
+      for (const name of ["People & access", "Organization settings", "Admin"]) {
+        expect(screen.getByRole("link", { name })).toBeInTheDocument()
+      }
+      expect(screen.queryByTestId("org-sidebar-pending")).not.toBeInTheDocument()
+    } finally {
+      platformAdmin.loading = false
+    }
+  })
+
+  it("does not carry one org's entries over to another", async () => {
+    listMyOrgs.mockResolvedValue([...owner, { id: 2, name: "Beta", role: { level: 400, name: "contributor" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+    const first = renderSidebar("/orgs/1")
+    await screen.findByRole("link", { name: "People & access" })
+    first.unmount()
+
+    platformAdmin.loading = true
+    try {
+      renderSidebar("/orgs/2")
+      await screen.findByRole("link", { name: "Assigned to me" })
+      expect(screen.queryByRole("link", { name: "People & access" })).not.toBeInTheDocument()
+      expect(screen.getByTestId("org-sidebar-pending")).toBeInTheDocument()
+    } finally {
+      platformAdmin.loading = false
+    }
   })
 })
 

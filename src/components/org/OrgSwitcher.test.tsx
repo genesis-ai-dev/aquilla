@@ -525,6 +525,15 @@ describe("OrgSwitcher", () => {
       expect(screen.queryByTestId("org-switcher-error")).not.toBeInTheDocument()
     })
 
+    // The nav sits directly under the switcher, so a switcher that appears
+    // late drops every nav entry by a row.
+    it("holds its place while the organization list is still loading", async () => {
+      listMyOrgs.mockReturnValue(new Promise(() => {}))
+      render(<MemoryRouter><OrgProvider><OrgSwitcher /></OrgProvider></MemoryRouter>)
+      await waitFor(() => expect(listMyOrgs).toHaveBeenCalled())
+      expect(screen.getByTestId("org-switcher-pending")).toBeInTheDocument()
+    })
+
     it("still hides itself for a successful load with no member or guest orgs", async () => {
       // Negative case: zero orgs is not a failure — the pre-AQU-882 hide
       // behavior must survive for a genuinely empty (successful) load.
@@ -534,7 +543,7 @@ describe("OrgSwitcher", () => {
       )
       await waitFor(() => expect(listMyOrgs).toHaveBeenCalled())
       expect(screen.queryByTestId("org-switcher-error")).not.toBeInTheDocument()
-      expect(container).toBeEmptyDOMElement()
+      await waitFor(() => expect(container).toBeEmptyDOMElement())
     })
   })
 
@@ -565,6 +574,44 @@ describe("OrgSwitcher", () => {
         expect.objectContaining({ q: "", limit: 40 }),
       )
       expect(screen.getByTestId("org-switcher-load-more")).toBeInTheDocument()
+    })
+
+    // An operator's menu grows a page at a time. It may only grow downward:
+    // the rows already on screen are what the pointer is over.
+    it("opens on the caller's own orgs and adds the tenancy below them when the page arrives", async () => {
+      platformAdmin.isAdmin = true
+      const own = [
+        { id: 1, name: "Acme", role: { level: 700, name: "owner" } },
+        { id: 2, name: "Zeta", role: { level: 700, name: "owner" } },
+      ]
+      listMyOrgs.mockResolvedValue(own)
+      let deliver: (page: unknown) => void = () => {}
+      listOrgsPage.mockReturnValue(new Promise((resolve) => { deliver = resolve }))
+
+      render(<MemoryRouter initialEntries={["/orgs/1"]}><OrgProvider><OrgSwitcher /></OrgProvider></MemoryRouter>)
+      await waitFor(() => expect(screen.getByText("Acme")).toBeInTheDocument())
+      await openOrgSwitcher(/acme/i)
+
+      const names = () => screen.getAllByRole("option").map((o) => o.textContent ?? "")
+      // The page is still in flight: the menu is not empty, it shows what it knows.
+      await waitFor(() => expect(listOrgsPage).toHaveBeenCalled())
+      expect(names().some((n) => n.includes("Acme"))).toBe(true)
+      expect(names().some((n) => n.includes("Zeta"))).toBe(true)
+      expect(screen.queryByText("No organizations found.")).not.toBeInTheDocument()
+      const before = names()
+
+      await act(async () => {
+        deliver({
+          orgs: [
+            ...own,
+            { id: 9, name: "Mango Org", role: { level: 700, name: "admin" }, viaPlatformAdmin: true },
+          ],
+          nextCursor: null,
+        })
+      })
+      await waitFor(() => expect(screen.getByText("Mango Org")).toBeInTheDocument())
+      // "Mango" sorts between Acme and Zeta, and must not land between them.
+      expect(names().slice(0, before.length)).toEqual(before)
     })
 
     it("searches the catalog as you type", async () => {

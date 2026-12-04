@@ -8,6 +8,7 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useOrgSwitcherCatalog } from "@/hooks/useOrgSwitcherCatalog"
 import { Spinner } from "@/components/ui/spinner"
+import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { isOrgScopedRoute } from "./org-route-scope"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { THIS_COMPUTER_PATH, isThisComputerRoute } from "@/components/this-computer/routes"
@@ -222,8 +223,17 @@ function OrgSwitcherList({
 }) {
   const { t } = useI18n()
   const filtered = ComboboxPrimitive.useFilteredItems<OrgSwitcherItem>()
-  const members = searching ? filtered : filtered.filter((item) => item.kind !== "guest")
+  // The tenancy (a platform operator's catalog) arrives late and a page at a
+  // time, so it goes last: nothing the caller already sees sits below it.
+  // A search draws one ranked list, so it is not split.
+  const isTenancy = (item: OrgSwitcherItem): item is Extract<OrgSwitcherItem, { kind: "member" }> =>
+    item.kind === "member" && Boolean(item.viaPlatformAdmin)
+  // Annotated: the guard's negation would otherwise narrow every member away.
+  const members: OrgSwitcherItem[] = searching
+    ? filtered
+    : filtered.filter((item) => item.kind !== "guest" && !isTenancy(item))
   const guests = searching ? [] : filtered.filter((item) => item.kind === "guest")
+  const tenancy = searching ? [] : filtered.filter(isTenancy)
 
   return (
     <>
@@ -295,6 +305,22 @@ function OrgSwitcherList({
                 key={item.key}
                 item={item}
                 selected={selectedGuestOrgId === item.id}
+              />
+            ))}
+          </ComboboxGroup>
+        </>
+      )}
+      {tenancy.length > 0 && (
+        <>
+          {(members.length > 0 || guests.length > 0 || directoryError) && (
+            <ComboboxSeparator className="mx-0 my-1" data-testid="tenancy-orgs-separator" />
+          )}
+          <ComboboxGroup aria-label={t("org.orgSidebar.admin")} data-testid="tenancy-orgs">
+            {tenancy.map((item) => (
+              <OrgSwitcherOption
+                key={item.key}
+                item={item}
+                selected={!guestSelected && !localSelected && activeOrgId === item.id}
               />
             ))}
           </ComboboxGroup>
@@ -420,6 +446,8 @@ export function OrgSwitcher() {
     activeGuestOrg,
     isAllOrgs,
     guestOrgs,
+    isLoading: orgsLoading,
+    accessibleProjectsLoading,
     setActiveOrg,
     setAllOrgs,
     refresh,
@@ -450,9 +478,19 @@ export function OrgSwitcher() {
   // AQU-759: keep both member and guest lists alphabetical regardless of the
   // order the backend returned them in (Joel: "Keep it alphabetical"). The
   // caller's personal workspace is pinned above the alphabetical members.
+  //
+  // A platform operator's menu also lists the whole tenancy, a page at a time.
+  // Those rows go after the caller's own organizations, and the memberships
+  // stay on screen until the first page arrives: the menu opens showing what
+  // it already knows, and every later page only adds rows below. Sorting the
+  // two together emptied the menu on open and reshuffled it as pages landed.
   const sortedOrgs = useMemo(() => {
-    const source = catalogEnabled ? catalog.orgs : orgs
-    return [...source].sort(personalFirstByName)
+    // An empty catalog is either not here yet or a search with no match; the
+    // memberships (filtered by the same query below) are right in both cases.
+    if (!catalogEnabled || catalog.orgs.length === 0) return [...orgs].sort(personalFirstByName)
+    const own = catalog.orgs.filter((org) => !org.viaPlatformAdmin).sort(personalFirstByName)
+    const tenancy = catalog.orgs.filter((org) => org.viaPlatformAdmin).sort(byName)
+    return [...own, ...tenancy]
   }, [catalogEnabled, catalog.orgs, orgs])
   const sortedGuestOrgs = useMemo(() => [...guestOrgs].sort(byName), [guestOrgs])
 
@@ -519,8 +557,15 @@ export function OrgSwitcher() {
     if (activeOrg && !seen.has(activeOrg.id) && !guestSelected) {
       next.push(memberItem(activeOrg, t("org.breadcrumb.organizationFallback")))
     }
-    for (const org of sortedGuestOrgs) next.push(guestItem(org, newSharedOrgIds.has(org.id)))
-    return next
+    // Keep the array in the order the menu draws it (own, guest, tenancy) so
+    // arrow keys walk the rows top to bottom.
+    const drawnLast = next.filter((item) => item.kind === "member" && item.viaPlatformAdmin)
+    const drawnFirst = next.filter((item) => !drawnLast.includes(item))
+    return [
+      ...drawnFirst,
+      ...sortedGuestOrgs.map((org) => guestItem(org, newSharedOrgIds.has(org.id))),
+      ...drawnLast,
+    ]
   }, [showAllOrgs, showLocal, sortedOrgs, sortedGuestOrgs, t, activeOrg, guestSelected, newSharedOrgIds])
 
   const visibleItems = useMemo<OrgSwitcherItem[]>(() => {
@@ -601,7 +646,20 @@ export function OrgSwitcher() {
 
   // AQU-473: a project-only invitee has zero member orgs but may still have
   // guest orgs to switch into — don't hide the whole switcher for them.
-  if (!activeOrg && !isAllOrgs && guestOrgs.length === 0) return null
+  // The desktop app always has one destination that needs no org list, so a
+  // signed-in user gets the switcher before (or without) the list arriving.
+  if (!(showLocal && jwt) && !activeOrg && !isAllOrgs && guestOrgs.length === 0) {
+    // Still deciding: hold the trigger's height so the nav below does not
+    // drop by a row when the switcher arrives.
+    if (orgsLoading || accessibleProjectsLoading) {
+      return (
+        <div className="flex h-8 items-center px-1.5" data-testid="org-switcher-pending" aria-hidden="true">
+          <LoadingCursor plain />
+        </div>
+      )
+    }
+    return null
+  }
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen)

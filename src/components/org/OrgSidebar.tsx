@@ -1,9 +1,11 @@
-import { memo, startTransition, type ComponentProps, type MouseEvent } from "react"
+import { memo, startTransition, useEffect, useState, type ComponentProps, type MouseEvent } from "react"
 import { NavLink, useNavigate } from "react-router-dom"
 import { KeyRound, MessageSquare, ScrollText, type LucideIcon } from "lucide-react"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
+import { useFrontierSession } from "@/hooks/useFrontierSession"
+import { navReveal, settledNav } from "./org-sidebar-memory"
 import {
   orgHomePath,
   orgPath,
@@ -67,20 +69,37 @@ export const OrgSidebar = memo(function OrgSidebar() {
   // AQU-485: Members is a roster-visibility surface, not a generic admin
   // tool. Follow rosterViewMinRole so a below-floor maintainer does not see
   // the nav item, and a lowered floor can surface it for contributors.
+  // AQU-907: Data egress follows egressMinRole (OWNER default; an owner may
+  // open it to lower roles), so it gates independently of the admin block —
+  // a below-admin role the org opened the surface to still gets the entry.
   const { canViewRoster, canEgress, hasFetched: settingsFetched } = useOrgSettings(
     isMemberOrg ? activeOrgId : null,
     activeOrg?.role?.level,
   )
-  const showMembersNav = isMemberOrg && canViewRoster
-  // AQU-907: Data egress follows egressMinRole (OWNER default; an owner may
-  // open it to lower roles), so it gates independently of the admin block —
-  // a below-admin role the org opened the surface to still gets the entry.
-  const showEgressNav = isMemberOrg && canEgress
+  const { session } = useFrontierSession()
   // Platform-operator (site-wide admin) — separate axis from the org role.
-  const { isAdmin: isPlatformAdmin, loading: platformAdminLoading } = usePlatformAdmin()
-  // The entries above appear as each permission check lands. While any is
-  // still pending, one cursor at the end of the list says more may follow.
+  const { isAdmin: platformAdminNow, loading: platformAdminLoading } = usePlatformAdmin()
   const navPending = orgsLoading || platformAdminLoading || (isMemberOrg && !settingsFetched)
+
+  // While the checks are out, paint what they said last time. With nothing
+  // remembered (a cold start), hold the gated entries back and add them in one
+  // step when every check is in: an entry that lands on its own pushes the ones
+  // under it down a row.
+  const memoryKey = `${session?.username ?? ""}:${isMemberOrg ? activeOrgId : "all"}`
+  const membersNow = isMemberOrg && canViewRoster
+  const egressNow = isMemberOrg && canEgress
+  useEffect(() => {
+    if (navPending) return
+    settledNav.set(memoryKey, { members: membersNow, egress: egressNow, platformAdmin: platformAdminNow })
+  }, [navPending, memoryKey, membersNow, egressNow, platformAdminNow])
+  // Only the session's first sidebar types its entries in; see navReveal.
+  const [reveal] = useState(() => !navReveal.done)
+  useEffect(() => { navReveal.done = true }, [])
+  const remembered = navPending && !orgsLoading ? settledNav.get(memoryKey) : undefined
+  const gatedReady = !navPending || remembered != null
+  const showMembersNav = gatedReady && isMemberOrg && (remembered ? remembered.members : membersNow)
+  const showEgressNav = gatedReady && isMemberOrg && (remembered ? remembered.egress : egressNow)
+  const isPlatformAdmin = gatedReady && (remembered ? remembered.platformAdmin : platformAdminNow)
 
   const portfolioHomeTo = isAllOrgs
     ? orgHomePath(ALL_ORGS_PARAM)
@@ -93,7 +112,7 @@ export const OrgSidebar = memo(function OrgSidebar() {
       <div data-tour="org-switcher">
         <OrgSwitcher />
       </div>
-      <nav className="mt-2 flex flex-1 flex-col gap-0.5" data-reveal="">
+      <nav className="mt-2 flex flex-1 flex-col gap-0.5" data-reveal={reveal ? "" : undefined}>
         {/* Guest org: Projects table only. Member: Overview + Projects. */}
         {isGuestOrg && activeOrgId != null ? (
           <OrgNavLink
@@ -161,7 +180,7 @@ export const OrgSidebar = memo(function OrgSidebar() {
             {t("comments.org.title")}
           </OrgNavLink>
         )}
-        {isMemberOrg && activeOrgId != null && (showMembersNav || isAdmin) && (
+        {gatedReady && isMemberOrg && activeOrgId != null && (showMembersNav || isAdmin) && (
           <div className="my-1 border-t" />
         )}
         {/* AQU-1352 §3.6: the one page for people, folders and access; the org's roster gate. */}
@@ -175,13 +194,13 @@ export const OrgSidebar = memo(function OrgSidebar() {
             AQU-2324: the audit is the People lens now, so this entry only shows
             when People & access above does not (a roster floor raised above
             this admin) — one door, never two to the same page. */}
-        {activeOrgId != null && !showMembersNav && (isAdmin || (isMemberOrg && isPlatformAdmin)) && (
+        {gatedReady && activeOrgId != null && !showMembersNav && (isAdmin || (isMemberOrg && isPlatformAdmin)) && (
           <OrgNavLink to={orgPath(activeOrgId, "/access?lens=people")} className={link}>
             <NavIcon icon={ScrollText} />
             {t("org.accessAudit.title")}
           </OrgNavLink>
         )}
-        {isAdmin && activeOrgId != null && (
+        {gatedReady && isAdmin && activeOrgId != null && (
           <OrgNavLink to={orgPath(activeOrgId, "/archived")} className={link}>
             <NavIcon icon={NAV_PAGE_ICONS.archived} />
             {t("editor.navTitle.archivedProjects")}
@@ -193,7 +212,7 @@ export const OrgSidebar = memo(function OrgSidebar() {
             {t("org.egress.title")}
           </OrgNavLink>
         )}
-        {isAdmin && activeOrgId != null && (
+        {gatedReady && isAdmin && activeOrgId != null && (
           <OrgNavLink
             to={orgPath(activeOrgId, "/settings")}
             className={link}
@@ -213,7 +232,7 @@ export const OrgSidebar = memo(function OrgSidebar() {
             {t("org.orgSidebar.admin")}
           </OrgNavLink>
         </>}
-        {navPending && (
+        {!gatedReady && (
           <div className="flex h-8 items-center px-2" data-testid="org-sidebar-pending" aria-hidden="true">
             <LoadingCursor plain />
           </div>

@@ -265,39 +265,56 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     if (controllerRef.current) clearActiveAudioIf(controllerRef.current)
   }, [preview])
 
+  // AQU-2838 (slow machines): with the app's mixer, the volume, fades and
+  // trim are the mixer's alone. Dragging them only moves the mixer's level;
+  // it never re-encodes the recording to WAV or makes a new object URL (a
+  // 5-minute take is ~29 MB, which froze an old iPad on each handle release).
+  // Without a mixer (no AudioContext) they are baked into the samples, as
+  // before, so there the samples still follow the clip.
+  const mixable = previewCanMix()
+  const flat = clip.fadeIn <= 0 && clip.fadeOut <= 0 && !clipDb(clip)
+  const mixLevel = useMemo(
+    () => (flat ? null : { gainDb: clipDb(clip), fadeInSec: clip.fadeIn, fadeOutSec: clip.fadeOut, startSec: clip.trimA, endSec: clip.trimB }),
+    [flat, clip],
+  )
+  // Declared before the samples effect, so a new source is routed with the
+  // level already in place.
+  useEffect(() => {
+    if (mixable) preview.setLevel(mixLevel)
+  }, [mixable, mixLevel, preview])
+  // Only the no-mixer fallback bakes the level in, so only it listens to it.
+  const bakeClip = mixable ? null : clip
+
   // The samples it plays: the recording as it stands. A plain recording plays
-  // its own decode; an edited one is rendered (debounced, so a drag of a
-  // volume line doesn't render on every move).
+  // its own decode; an edited one is rendered (debounced, so a run of edits
+  // doesn't render on every one). It depends on the recording, its edits and
+  // their placement, never on the level while a mixer plays it.
   useEffect(() => {
     if (!pcm) return
-    const flat = clip.fadeIn <= 0 && clip.fadeOut <= 0 && !clipDb(clip)
     // A plain recording plays from its own bytes (no re-encode: slice 12),
     // its volume and fades applied by the mixer.
     // Only a long one, and never a recorder's webm: a MediaRecorder webm has
     // no duration, and seeking one ends it (clip-preview.ts), so short takes
     // and webm play from a WAV render instead.
     const playOriginal = pcm.original && pcm.duration > STATION_LONG_SEC && !pcm.original.type.includes("webm")
-    if (ops.length === 0 && playOriginal && pcm.original && (flat || previewCanMix())) {
-      preview.setLevel(flat ? null : { gainDb: clipDb(clip), fadeInSec: clip.fadeIn, fadeOutSec: clip.fadeOut, startSec: clip.trimA, endSec: clip.trimB })
-      preview.setBlob(pcm.original, { mix: previewCanMix() })
+    const bakedFlat = !bakeClip || (bakeClip.fadeIn <= 0 && bakeClip.fadeOut <= 0 && !clipDb(bakeClip))
+    if (ops.length === 0 && playOriginal && pcm.original && bakedFlat) {
+      preview.setBlob(pcm.original, { mix: mixable })
       return
     }
-    if (ops.length === 0 && flat) {
-      preview.setLevel(null)
-      preview.setSamples(pcm.data, pcm.rate, { mix: previewCanMix() })
+    if (ops.length === 0 && bakedFlat) {
+      preview.setSamples(pcm.data, pcm.rate, { mix: mixable })
       return
     }
     const id = setTimeout(() => {
       const whole = ops.length === 0 ? pcm.data : renderSegments(placed, lookup, pcm.rate)
       // The mixer applies the volume and fades (and guards the peak); with no
       // AudioContext they are baked into the samples instead.
-      if (previewCanMix()) {
-        preview.setLevel(flat ? null : { gainDb: clipDb(clip), fadeInSec: clip.fadeIn, fadeOutSec: clip.fadeOut, startSec: clip.trimA, endSec: clip.trimB })
-        preview.setSamples(whole, pcm.rate, { mix: true })
-      } else preview.setSamples(mixWhole(whole, pcm.rate, clip), pcm.rate)
+      if (!bakeClip) preview.setSamples(whole, pcm.rate, { mix: true })
+      else preview.setSamples(mixWhole(whole, pcm.rate, bakeClip), pcm.rate)
     }, 150)
     return () => clearTimeout(id)
-  }, [pcm, ops, placed, lookup, preview, clip])
+  }, [pcm, ops, placed, lookup, preview, mixable, bakeClip])
 
   const pause = useCallback(() => {
     preview.pause()

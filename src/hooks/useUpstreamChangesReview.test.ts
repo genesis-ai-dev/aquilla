@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
-import { loadUpstreamStaleFiles } from "./useUpstreamChangesReview"
+import { renderHook, waitFor } from "@testing-library/react"
+import * as history from "@/lib/sync/link-cursor-batches-read"
+import * as stale from "@/lib/sync/stale-source-read"
+import { loadUpstreamStaleFiles, useUpstreamChangesReview } from "./useUpstreamChangesReview"
 import type { StaleSourceResponse } from "@/lib/sync/stale-source-read-types"
 
 function staleResponse(fileId: string, staleCellIds: string[]): StaleSourceResponse {
@@ -58,4 +61,22 @@ describe("loadUpstreamStaleFiles", () => {
       vi.fn(async (_projectId: string, fileId: string) => staleResponse(fileId, [])),
     )).rejects.toThrow("Missing token")
   })
+})
+
+it("finishes an authorized empty review without downloading mirror history", async () => {
+  const read = vi.spyOn(stale, "fetchStaleSourceResponse").mockResolvedValue(staleResponse("f1", []))
+  const batches = vi.spyOn(history, "fetchLinkCursorBatches")
+  try {
+    const { result } = renderHook(() => useUpstreamChangesReview({
+      projectId: "p1",
+      files: [{ id: "f1", name: "Book" }],
+      getToken: async () => "file-token",
+    }))
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(read).toHaveBeenCalledWith("p1", "f1", "file-token")
+    expect(batches).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({ groups: [], isError: false, totalFlagged: 0 })
+  } finally {
+    vi.restoreAllMocks()
+  }
 })

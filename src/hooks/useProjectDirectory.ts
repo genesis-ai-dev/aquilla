@@ -23,6 +23,8 @@ export function useProjectDirectory(opts: {
   enabled: boolean
   query: string
   orgIds: number[]
+  /** Wait for the current server read before showing rows on this surface. */
+  requireFreshPage?: boolean
   refreshKey?: number
 }): {
   projects: DirectoryProject[]
@@ -34,7 +36,7 @@ export function useProjectDirectory(opts: {
   hasMore: boolean
   loadMore: () => void
 } {
-  const { jwt, enabled, query, orgIds, refreshKey = 0 } = opts
+  const { jwt, enabled, query, orgIds, requireFreshPage = false, refreshKey = 0 } = opts
   const orgKey = useMemo(
     () => [...new Set(orgIds)].filter((id) => Number.isInteger(id) && id > 0).sort((a, b) => a - b).join(","),
     [orgIds],
@@ -48,7 +50,7 @@ export function useProjectDirectory(opts: {
   // The unfiltered first page this tab last saw for these orgs: coming back
   // from a project paints the list at once and replaces it when the read lands.
   const seedKey = enabled && jwt && orgKey && debouncedQuery.trim() === "" ? `${jwt}:${orgKey}` : null
-  const [seed] = useState(() => (seedKey ? readDirectoryPageSeed(jwt, orgKey) : null))
+  const [seed] = useState(() => (seedKey && !requireFreshPage ? readDirectoryPageSeed(jwt, orgKey) : null))
   const [projects, setProjects] = useState<DirectoryProject[]>(() => seed?.projects ?? [])
   const [settledKey, setSettledKey] = useState<string | null>(seed ? fetchKey : null)
   // Once per scope: a refresh of the same list must not repaint an older page.
@@ -79,7 +81,7 @@ export function useProjectDirectory(opts: {
     setLoadingMore(false)
     loadingMoreRef.current = false
     // An org switch keeps this hook mounted: paint the new scope's last page.
-    if (seedKey && seededKeyRef.current !== seedKey) {
+    if (!requireFreshPage && seedKey && seededKeyRef.current !== seedKey) {
       const switched = readDirectoryPageSeed(jwt, orgKey)
       if (switched) {
         setProjects(switched.projects)
@@ -113,7 +115,7 @@ export function useProjectDirectory(opts: {
     return () => {
       controller.abort()
     }
-  }, [enabled, jwt, scopedIds, debouncedQuery, refreshKey, fetchKey, seedKey, orgKey])
+  }, [enabled, jwt, scopedIds, debouncedQuery, refreshKey, fetchKey, seedKey, orgKey, requireFreshPage])
 
   const loadMore = useCallback(() => {
     if (!enabled || !jwt || scopedIds.length === 0) return

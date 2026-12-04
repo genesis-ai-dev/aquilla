@@ -81,6 +81,7 @@ import orgsRoutes from "./routes/orgs"
 import usersRoutes from "./routes/users"
 import meRoutes from "./routes/me"
 import accessRoutes from "./routes/access"
+import orgCommentsRoutes from "./routes/org-comments"
 import orgAccessRoutes from "./routes/org-access"
 import orgAccessLaneRoutes from "./routes/org-access-lanes"
 import orgAccessPersonRoutes from "./routes/org-access-person"
@@ -330,6 +331,7 @@ app.route("/api/v2/sync-token", syncTokenRoutes)
 app.route("/api/v2/users", usersRoutes)
 app.route("/api/v2/users", accessRoutes)
 app.route("/api/v2/me", meRoutes)
+app.route("/api/v2/orgs", orgCommentsRoutes)
 app.route("/api/v2/orgs", orgAccessRoutes)
 app.route("/api/v2/orgs", orgAccessLaneRoutes)
 app.route("/api/v2/orgs", orgAccessPersonRoutes)

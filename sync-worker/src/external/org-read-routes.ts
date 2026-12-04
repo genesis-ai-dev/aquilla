@@ -27,7 +27,8 @@ import { credentialAllowsOrganization } from '../../../db/shared/api-credentials
 import { errorResponse, externalError } from "./errors"
 import { listOrgMembers, ORG_MEMBERS_READ_FLOOR, resolveOrgMemberLevel } from "./org-members-read"
 import { listOrgsForCredential } from "./orgs-list"
-import { listProjectsForCredential } from "./projects-list"
+import { listProjectsForCredential, PROJECT_LIST_DEFAULT_LIMIT, PROJECT_LIST_MAX_LIMIT } from "./projects-list"
+import { encodeCursor, parsePageParams } from "./pagination"
 import { authenticateCredential, checkReadRateLimit, type ExternalReadsEnv } from "./read-auth"
 import type { ApiCredentialContext } from "../../../db/shared/api-credentials"
 
@@ -107,11 +108,18 @@ async function handleExternalOrgProjects(
   const denied = await assertOrgInCredentialScope(env.AQUILLA_PG, authed.credential, orgId)
   if (denied) return denied
 
-  const projects = await listProjectsForCredential(env.AQUILLA_PG, authed.credential, {
+  const { limit, offset } = parsePageParams(new URL(request.url), {
+    defaultLimit: PROJECT_LIST_DEFAULT_LIMIT,
+    maxLimit: PROJECT_LIST_MAX_LIMIT,
+  })
+  const { projects, total } = await listProjectsForCredential(env.AQUILLA_PG, authed.credential, {
     orgId,
+    limit,
+    offset,
     tool: "GET /api/v1/external/orgs/:orgId/projects",
   })
-  return Response.json({ data: projects, nextCursor: null })
+  const seen = offset + projects.length
+  return Response.json({ data: projects, total, nextCursor: seen < total ? encodeCursor(seen) : null })
 }
 
 // ---------------------------------------------------------------------------

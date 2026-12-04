@@ -456,6 +456,7 @@ export function OrgSwitcher() {
     accessibleProjects,
     accessibleProjectsError,
     refreshAccessibleProjects,
+    lookedUpOrg,
   } = useActiveOrg()
   const { session } = useFrontierSession()
   const jwt = session?.jwt ?? null
@@ -651,7 +652,11 @@ export function OrgSwitcher() {
   if (!(showLocal && jwt) && !activeOrg && !isAllOrgs && guestOrgs.length === 0) {
     // Still deciding: hold the trigger's height so the nav below does not
     // drop by a row when the switcher arrives.
-    if (orgsLoading || accessibleProjectsLoading) {
+    // An org the caller opens without belonging to it (a platform admin's
+    // catalog row) is named by a lookup that starts only after both lists are
+    // in. Until it answers there is still no org to show, but one is coming.
+    const lookupPending = activeOrgId != null && lookedUpOrg(activeOrgId) === undefined
+    if (orgsLoading || accessibleProjectsLoading || lookupPending) {
       return (
         <div className="flex h-8 items-center px-1.5" data-testid="org-switcher-pending" aria-hidden="true">
           <LoadingCursor plain />

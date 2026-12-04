@@ -36,6 +36,9 @@ vi.mock("@/lib/frontier/orgs", () => ({
   ORG_SWITCHER_PAGE_SIZE: 40,
 }))
 
+const getOrg = vi.fn()
+vi.mock("@/lib/frontier/get-org", () => ({ getOrg: (...a: unknown[]) => getOrg(...a) }))
+
 const fetchAccessibleProjects = vi.fn()
 // AQU-1357: partial mock — see src/lib/sync/cloud-projects-mock-guard.test.ts.
 vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
@@ -54,6 +57,8 @@ beforeEach(() => {
   createOrg.mockReset()
   fetchAccessibleProjects.mockReset()
   fetchAccessibleProjects.mockResolvedValue([])
+  getOrg.mockReset()
+  getOrg.mockResolvedValue(null)
   platformAdmin.isAdmin = false
   platformAdmin.loading = false
 })
@@ -532,6 +537,37 @@ describe("OrgSwitcher", () => {
       render(<MemoryRouter><OrgProvider><OrgSwitcher /></OrgProvider></MemoryRouter>)
       await waitFor(() => expect(listMyOrgs).toHaveBeenCalled())
       expect(screen.getByTestId("org-switcher-pending")).toBeInTheDocument()
+    })
+
+    // A platform admin opens an org they do not belong to. Its name comes
+    // from a lookup that starts only once both lists are in, so without the
+    // hold the slot closed between "lists loaded" and "lookup answered" and
+    // the nav jumped up a row and back down.
+    it("holds its place until an org the caller does not belong to is looked up", async () => {
+      platformAdmin.isAdmin = true
+      listMyOrgs.mockResolvedValue([])
+      let answer: (org: unknown) => void = () => {}
+      getOrg.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      render(<MemoryRouter initialEntries={["/orgs/9"]}><OrgProvider><OrgSwitcher /></OrgProvider></MemoryRouter>)
+
+      await waitFor(() => expect(getOrg).toHaveBeenCalledWith("jwt", 9))
+      expect(screen.getByTestId("org-switcher-pending")).toBeInTheDocument()
+
+      await act(async () => {
+        answer({ id: 9, name: "Catalog Org", role: { level: 700, name: "owner" }, viaPlatformAdmin: true })
+      })
+      expect(screen.getByRole("combobox", { name: "Organization switcher: Catalog Org" })).toBeInTheDocument()
+      expect(screen.queryByTestId("org-switcher-pending")).not.toBeInTheDocument()
+    })
+
+    it("closes the slot when the lookup says there is no such org", async () => {
+      listMyOrgs.mockResolvedValue([])
+      const { container } = render(
+        <MemoryRouter initialEntries={["/orgs/9"]}><OrgProvider><OrgSwitcher /></OrgProvider></MemoryRouter>,
+      )
+      await waitFor(() => expect(getOrg).toHaveBeenCalledWith("jwt", 9))
+      await waitFor(() => expect(screen.queryByTestId("org-switcher-pending")).not.toBeInTheDocument())
+      expect(container.querySelector("[role=combobox]")).toBeNull()
     })
 
     it("still hides itself for a successful load with no member or guest orgs", async () => {

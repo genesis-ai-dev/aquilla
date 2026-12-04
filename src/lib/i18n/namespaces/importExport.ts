@@ -574,6 +574,9 @@ export const importExport = defineNamespace({
     "importExport.upload.oneSpreadsheetAtATime": "Import one spreadsheet at a time so you can map its columns.",
     "importExport.upload.readingFile": "Reading {fileName}…",
     "importExport.upload.analyzingFile": "Analyzing {fileName}…",
+    // AQU-2838: a long PDF on a slow device shows it is still moving.
+    "importExport.upload.readingPdfPage": "Reading {fileName}: page {page} of {pages}…",
+    "importExport.pdfReadingPage": "Reading page {page} of {pages}…",
     "importExport.upload.parseFailed": "Parse failed",
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
@@ -1189,7 +1192,10 @@ export const importExport = defineNamespace({
     // AQU-2551: the server no longer reads PDFs; the app reads them. Seen only
     // when a page from before that change sends a PDF to the server.
     "importExport.errors.pdfServerRefused": "Reload the page, then add this PDF again.",
-    "importExport.errors.pdfTooComplex": "This PDF is too complex to read. Save it again from the program that made it, or import the original document.",
+    // AQU-2838: an old iPad or a slow laptop can run out of time on an
+    // ordinary long PDF, so the message does not only blame the file.
+    "importExport.errors.pdfTooComplex":
+      "This PDF took too long to read. It may be very complex, or this device may be too slow for it. Try it on a faster computer, or save it again from the program that made it.",
 
     // — Import preview notices: src/lib/import.ts — non-fatal, shown in the
     //   PreviewPanel's "Review before importing" list alongside the row count
@@ -2534,6 +2540,21 @@ export const importExport = defineNamespace({
         description: "Parse-phase progress label on the Upload files panel for a file needing AI-assisted format detection.",
         placeholders: { fileName: "Name of the file being analyzed — not translated." },
       },
+      "importExport.upload.readingPdfPage": {
+        description: "Progress label on the import's Upload files panel while a PDF is read page by page in the browser; on a slow device a long PDF can take minutes.",
+        placeholders: {
+          fileName: "Name of the PDF being read — not translated.",
+          page: "The page being read now, from 1.",
+          pages: "How many pages the PDF has.",
+        },
+      },
+      "importExport.pdfReadingPage": {
+        description: "Progress line in the rule import dialog and on the Knowledge Base's upload button while a PDF is read page by page in the browser, before its text is used or uploaded.",
+        placeholders: {
+          page: "The page being read now, from 1.",
+          pages: "How many pages the PDF has.",
+        },
+      },
       "importExport.upload.uploadingFile": {
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
@@ -3073,7 +3094,7 @@ export const importExport = defineNamespace({
         description: "Shown when the app's PDF reader was still downloading after two minutes (a slow or weak network), so the PDF was not read yet. The PDF is not at fault; importing it again keeps waiting on the same download.",
       },
       "importExport.errors.pdfTooComplex": {
-        description: "Shown when a PDF takes too long to read (a damaged or deliberately crafted file), so the app stopped reading it. Saving it again from the program that made it (Word, InDesign…) usually gives a normal PDF; the person can also import that program's own document instead.",
+        description: "Shown when a PDF takes too long to read, so the app stopped reading it. The cause is either the file (damaged, or deliberately crafted) or a slow device such as an old iPad. A faster computer, or saving it again from the program that made it (Word, InDesign…), usually works.",
       },
       "importExport.errors.pdfServerRefused": {
         description: "Shown in the rule import or the Knowledge Base when the server refused a PDF because the app had not read it first (a page left open across an update). Reloading the page fixes it.",

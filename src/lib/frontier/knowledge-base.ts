@@ -215,6 +215,7 @@ export async function uploadKnowledgeDocument(
   scope: KnowledgeScope,
   jwt: string,
   file: File,
+  options?: { onPdfProgress?: (page: number, pages: number) => void },
 ): Promise<KnowledgeUpload> {
   if (file.name.toLowerCase().endsWith(".docx") && file.size > MAX_DOCX_BYTES) {
     throw new KnowledgeBaseReadError(docxTooLargeMessage())
@@ -222,7 +223,7 @@ export async function uploadKnowledgeDocument(
   const response = await request(scope, jwt, "", {
     method: "POST",
     headers: { "x-doc-name": encodeURIComponent(file.name) },
-    body: file.name.toLowerCase().endsWith(".pdf") ? await pdfUploadBody(file) : file,
+    body: file.name.toLowerCase().endsWith(".pdf") ? await pdfUploadBody(file, options?.onPdfProgress) : file,
   })
   const body = (await response.json()) as { doc: KnowledgeDocument; textTruncated?: boolean }
   return { doc: body.doc, textTruncated: body.textTruncated === true }
@@ -231,11 +232,11 @@ export async function uploadKnowledgeDocument(
 /** AQU-2551 (review findings 1–3): the server no longer parses PDFs. A PDF is
  *  read here with the import's reader, and the upload carries the original,
  *  untouched, beside its text. */
-async function pdfUploadBody(file: File): Promise<FormData> {
+async function pdfUploadBody(file: File, onProgress?: (page: number, pages: number) => void): Promise<FormData> {
   const { readPdfText } = await import("@/lib/import/pdf-import")
   let text: string
   try {
-    text = await readPdfText(await file.arrayBuffer())
+    text = await readPdfText(await file.arrayBuffer(), { onProgress })
   } catch (err) {
     throw new KnowledgeBaseReadError(err instanceof Error ? err.message : String(err), { cause: err })
   }

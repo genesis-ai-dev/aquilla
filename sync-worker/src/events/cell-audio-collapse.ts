@@ -41,7 +41,7 @@ interface AudioRowRaw {
   loudness_from_ms?: number | string | null
   loudness_to_ms?: number | string | null
   even_target_lufs?: number | null
-  /** AQU-2668 (0218): the take's volume line, JSON text. Optional, absent = none. */
+  /** AQU-2668 (0219): the take's volume line, JSON text. Optional, absent = none. */
   gain_points_json?: string | null
   timings_json: string | null
   selected: number

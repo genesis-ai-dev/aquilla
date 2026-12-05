@@ -581,6 +581,7 @@ export const importExport = defineNamespace({
     // AQU-2837: Import and transcribe… refused for a film whose sound this
     // device can't hold in memory to transcribe (behind the (i) beside it).
     "importExport.recordingChoice.filmTooLong": "This film is too long to transcribe on import. Import it whole, then Split into lines.",
+    "importExport.recordingChoice.filmTooLongTouch": "This film is too long to transcribe on a phone or iPad: the device doesn't have the memory to hold the whole film at once, and Split into lines needs that same memory. Import it whole here, then open the project on a computer to transcribe it or split it into lines.",
     // AQU-2837: a big recording's or film's upload, under its progress bar.
     "importExport.upload.mediaSent": "{sent} of {total}",
     "importExport.upload.mediaRate": "{rate}/s",

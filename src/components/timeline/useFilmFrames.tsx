@@ -2,6 +2,7 @@
 // ever seeked, that draws each tile's moment into a small picture. See
 // lib/timeline/film-frames for why frames come from here and what they cost.
 
+import { isTouchDevice } from "@/lib/audio/decode-budget"
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useHlsVideo } from "@/hooks/useHlsVideo"
 import { useMediaPictureUrl } from "@/hooks/useMediaPictureUrl"
@@ -40,6 +41,8 @@ const PRIME_PATIENCE_MS = 2000
  *  original file (1080p, say), not a 240p rendition, so it costs far more;
  *  past this many, a tile shows the nearest frame there is. */
 export const NON_STREAM_MAX_FRAMES = 40
+/** q238: a computer has the memory and the decoder for twice as many. */
+export const NON_STREAM_MAX_FRAMES_COMPUTER = 80
 
 /** Is this address an HLS stream (its frames come from the 240p rendition)? */
 export function isStreamSrc(src: string): boolean {
@@ -238,7 +241,7 @@ export function useFilmFrames({
   // AQU-2837: a film that is not a stream gives each frame from its original.
   const isStream = stream.pipeline === "hls" || isStreamSrc(src) || isStreamSrc(storedSrc)
   useEffect(() => {
-    queue.setMaxFrames(isStream ? null : NON_STREAM_MAX_FRAMES)
+    queue.setMaxFrames(isStream ? null : isTouchDevice() ? NON_STREAM_MAX_FRAMES : NON_STREAM_MAX_FRAMES_COMPUTER)
   }, [queue, isStream])
 
   // The capture is attached once the hidden film can say how big it is.

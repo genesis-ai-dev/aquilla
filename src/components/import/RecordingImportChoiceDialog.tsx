@@ -17,6 +17,7 @@
 import { useId, useState } from "react"
 import { ArrowLeft, FileAudio, FileVideo, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { isTouchDevice } from "@/lib/audio/decode-budget"
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog"
@@ -94,7 +95,11 @@ export function RecordingImportChoiceDialog({
   const tooLong = files.some((f) => f.tooLongToTranscribe)
   const refusal = block
     ? transcribeBlockReason(t, block, t("importExport.recordingChoice.later"))
-    : tooLong ? t("importExport.recordingChoice.filmTooLong") : null
+    : tooLong
+      // q237: on a phone or iPad, Split into lines hits the same memory limit,
+      // so the advice sends the person to a computer.
+      ? t(isTouchDevice() ? "importExport.recordingChoice.filmTooLongTouch" : "importExport.recordingChoice.filmTooLong")
+      : null
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onCancel() }}>

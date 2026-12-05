@@ -17,11 +17,10 @@ export interface DeviceFsDeps {
   idbAvailable?: () => Promise<boolean>
 }
 
-/** The store a device cache writes to, and which kind it is; null = none.
- *  For OPFS, also its directory (a byte range of a file is read through it). */
+/** The store a device cache writes to, and which kind it is; null = none. */
 export async function openDeviceFs(
   deps: DeviceFsDeps = {},
-): Promise<{ fs: OpfsFs; kind: DeviceFsKind; dir?: FileSystemDirectoryHandle } | null> {
+): Promise<{ fs: OpfsFs; kind: DeviceFsKind } | null> {
   let handle: FileSystemDirectoryHandle | undefined
   try {
     handle = await (deps.getDirectory ? deps.getDirectory() : navigator.storage?.getDirectory?.())
@@ -33,7 +32,7 @@ export async function openDeviceFs(
     markOpfsUnavailable()
     return null
   }
-  if (await opfsCanWriteFromPage(handle)) return { fs: createOpfsFs(handle), kind: "opfs", dir: handle }
+  if (await opfsCanWriteFromPage(handle)) return { fs: createOpfsFs(handle), kind: "opfs" }
   // The fallback: the same files in IndexedDB.
   if (await (deps.idbAvailable ?? idbFsAvailable)()) return { fs: createIdbFs(), kind: "idb" }
   return null

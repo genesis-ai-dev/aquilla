@@ -10,6 +10,14 @@
 // builds, and the egress cache made the same choice). The caches
 // above it keep their own index, budget and eviction, so the rules are the
 // same whichever store holds the bytes.
+//
+// A file larger than CHUNK_BYTES is kept in CHUNK_BYTES pieces (its own
+// record then only says how big it is), so a byte range of it (`readRange`:
+// a few seconds of a half-hour chapter WAV) reads just the pieces it needs,
+// as OPFS reads part of a file. Before this, every window of a long take
+// copied the whole file (60-350 MB) out of IndexedDB, every 8 seconds, on the
+// iPads that can least afford it. A file written whole before this change is
+// rewritten in pieces the first time a range of it is read.
 
 import type { OpfsFs } from "./opfs-fs"
 
@@ -62,6 +70,80 @@ function normalize(path: string): string {
   return "/" + out.join("/")
 }
 
+/** The size of each piece of a large file. */
+const CHUNK_BYTES_DEFAULT = 1024 * 1024
+let CHUNK_BYTES = CHUNK_BYTES_DEFAULT
+
+/** @internal — tests: small pieces (the fake IndexedDB copies bytes slowly). */
+export function __setIdbChunkBytesForTests(n: number | null): void {
+  CHUNK_BYTES = n ?? CHUNK_BYTES_DEFAULT
+}
+
+/** A large file's own record: its pieces are under `chunkKey(path, i)`. */
+interface ChunkedFile {
+  chunked: true
+  size: number
+}
+
+function isChunked(value: unknown): value is ChunkedFile {
+  return typeof value === "object" && value != null && (value as { chunked?: unknown }).chunked === true
+}
+
+/** A piece's key: sorts straight after its file's own key, never listed. */
+function chunkKey(path: string, i: number): string {
+  return `${path}\u0000${String(i).padStart(7, "0")}`
+}
+
+function chunksOf(path: string): IDBKeyRange {
+  return IDBKeyRange.bound(`${path}\u0000`, `${path}\u0000\uffff`)
+}
+
+/** Put `bytes` at `path` in `store` (inside a readwrite transaction): whole
+ *  when small, in pieces when large; an older copy's pieces go first. */
+function putFile(store: IDBObjectStore, path: string, bytes: Uint8Array): void {
+  store.delete(chunksOf(path))
+  if (bytes.byteLength <= CHUNK_BYTES) {
+    store.put(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), path)
+    return
+  }
+  for (let i = 0, at = 0; at < bytes.byteLength; i++, at += CHUNK_BYTES) {
+    const end = Math.min(at + CHUNK_BYTES, bytes.byteLength)
+    store.put(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + end), chunkKey(path, i))
+  }
+  const own: ChunkedFile = { chunked: true, size: bytes.byteLength }
+  store.put(own, path)
+}
+
+/** Run several requests in one transaction; resolves when it commits. */
+async function runTx(mode: IDBTransactionMode, op: (store: IDBObjectStore) => void): Promise<void> {
+  const db = await openDb()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, mode)
+    op(tx.objectStore(STORE))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(posixError("EIO", String(tx.error?.message ?? "IndexedDB failed")))
+    tx.onabort = () => {
+      const name = tx.error?.name ?? ""
+      reject(posixError(name === "QuotaExceededError" ? "ENOSPC" : "EIO", String(tx.error?.message ?? "IndexedDB aborted")))
+    }
+  })
+}
+
+/** Join pieces `[first, ...]` (each CHUNK_BYTES but the last) and cut [start, end). */
+function joinPieces(pieces: Stored[], firstIndex: number, start: number, end: number): Uint8Array {
+  const out = new Uint8Array(Math.max(0, end - start))
+  for (let k = 0; k < pieces.length; k++) {
+    const piece = pieces[k]!
+    const bytes = piece instanceof ArrayBuffer ? new Uint8Array(piece) : piece instanceof Uint8Array ? piece : null
+    if (!bytes) throw posixError("EIO", "unexpected piece")
+    const pieceStart = (firstIndex + k) * CHUNK_BYTES
+    const from = Math.max(start, pieceStart)
+    const to = Math.min(end, pieceStart + bytes.byteLength)
+    if (to > from) out.set(bytes.subarray(from - pieceStart, to - pieceStart), from - start)
+  }
+  return out
+}
+
 async function run<T>(mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRequest): Promise<T> {
   const db = await openDb()
   return new Promise<T>((resolve, reject) => {
@@ -84,7 +166,8 @@ const keysUnder = async (dir: string): Promise<string[]> => {
   const prefix = dir === "/" ? "/" : `${dir}/`
   // Every key that starts with the prefix: [prefix, prefix + U+FFFF).
   const range = IDBKeyRange.bound(prefix, `${prefix}￿`)
-  return run<string[]>("readonly", (s) => s.getAllKeys(range) as IDBRequest)
+  const keys = await run<string[]>("readonly", (s) => s.getAllKeys(range) as IDBRequest)
+  return keys.filter((k) => !k.includes("\u0000")) // a large file's pieces are not files
 }
 
 function stats(type: "file" | "dir", size: number) {
@@ -128,18 +211,81 @@ export function createIdbFs(): OpfsFs {
   const fs: OpfsFs = {
     promises: {
       async readFile(path, opts) {
-        const value = await run<Stored | undefined>("readonly", (s) => s.get(normalize(path)))
+        const p = normalize(path)
+        let value: Stored | ChunkedFile | undefined
+        let pieces: Stored[] = []
+        await runTx("readonly", (s) => {
+          const own = s.get(p)
+          own.onsuccess = () => {
+            value = own.result as Stored | ChunkedFile | undefined
+            if (!isChunked(value)) return
+            const all = s.getAll(chunksOf(p))
+            all.onsuccess = () => { pieces = all.result as Stored[] }
+          }
+        })
         if (value == null) throw posixError("ENOENT", `no such file: ${path}`)
-        const bytes = await bytesOf(value)
+        let bytes: Uint8Array
+        if (isChunked(value)) {
+          // Pieces missing (a write cut short): no file, not a wrong one.
+          if (pieces.length !== Math.ceil(value.size / CHUNK_BYTES)) throw posixError("ENOENT", `incomplete file: ${path}`)
+          bytes = joinPieces(pieces, 0, 0, value.size)
+        } else {
+          bytes = await bytesOf(value)
+        }
         return opts?.encoding === "utf8" ? new TextDecoder().decode(bytes) : bytes
       },
       async writeFile(path, data) {
         const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data instanceof Uint8Array ? data : new Uint8Array(data)
-        const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-        await run("readwrite", (s) => s.put(copy, normalize(path)))
+        const p = normalize(path)
+        await runTx("readwrite", (s) => putFile(s, p, bytes))
+      },
+      async readRange(path, start, end) {
+        const p = normalize(path)
+        let value: Stored | ChunkedFile | undefined
+        let pieces: Stored[] = []
+        let first = 0
+        await runTx("readonly", (s) => {
+          const own = s.get(p)
+          own.onsuccess = () => {
+            value = own.result as Stored | ChunkedFile | undefined
+            if (!isChunked(value)) return
+            const to = Math.min(end, value.size)
+            if (start >= to) return
+            first = Math.floor(start / CHUNK_BYTES)
+            const last = Math.floor((to - 1) / CHUNK_BYTES)
+            const some = s.getAll(IDBKeyRange.bound(chunkKey(p, first), chunkKey(p, last)))
+            some.onsuccess = () => { pieces = some.result as Stored[] }
+          }
+        })
+        if (value == null) throw posixError("ENOENT", `no such file: ${path}`)
+        if (isChunked(value)) {
+          const to = Math.min(end, value.size)
+          if (start >= to) return new Uint8Array(0)
+          const want = Math.floor((to - 1) / CHUNK_BYTES) - Math.floor(start / CHUNK_BYTES) + 1
+          if (pieces.length !== want) throw posixError("ENOENT", `incomplete file: ${path}`)
+          return joinPieces(pieces, first, start, to)
+        }
+        // Kept whole: small, or written before files were kept in pieces.
+        const bytes = await bytesOf(value)
+        if (bytes.byteLength > CHUNK_BYTES) {
+          // Once: rewritten in pieces, so the next range reads only its own.
+          void runTx("readwrite", (s) => {
+            const again = s.get(p)
+            // Only if it is still that whole file (not deleted or replaced meanwhile).
+            again.onsuccess = () => {
+              const now = again.result as Stored | ChunkedFile | undefined
+              if (now != null && !isChunked(now) && !(now instanceof Blob) && now.byteLength === bytes.byteLength) putFile(s, p, bytes)
+            }
+          }).catch(() => { /* stays whole; still readable */ })
+        }
+        return bytes.slice(start, Math.min(end, bytes.byteLength))
       },
       async unlink(path) {
-        await run("readwrite", (s) => s.delete(normalize(path)))
+        const p = normalize(path)
+        await runTx("readwrite", (s) => {
+          s.delete(p)
+          s.delete(chunksOf(p))
+        })
       },
       async mkdir() {
         // Directories need no record of their own.
@@ -157,7 +303,8 @@ export function createIdbFs(): OpfsFs {
       },
       async stat(path) {
         const p = normalize(path)
-        const value = await run<Stored | undefined>("readonly", (s) => s.get(p))
+        const value = await run<Stored | ChunkedFile | undefined>("readonly", (s) => s.get(p))
+        if (isChunked(value)) return stats("file", value.size)
         if (value != null) return stats("file", value instanceof Blob ? value.size : value.byteLength)
         if (p === "/" || (await keysUnder(p)).length > 0) return stats("dir", 0)
         throw posixError("ENOENT", `no such file or directory: ${path}`)

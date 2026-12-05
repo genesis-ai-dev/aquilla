@@ -140,6 +140,9 @@ export interface OpfsFs {
       opts?: { encoding?: string },
     ): Promise<void>;
     unlink(path: string): Promise<void>;
+    /** Bytes [start, end) of a file, without reading the rest (empty past
+     *  its end). Optional: a store without it is read whole and cut. */
+    readRange?(path: string, start: number, end: number): Promise<Uint8Array>;
     mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
     rmdir(path: string): Promise<void>;
     readdir(path: string): Promise<string[]>;
@@ -185,6 +188,12 @@ export function createOpfsFs(root: DirHandle): OpfsFs {
               : new Uint8Array(data);
         await writable.write(bytes as BufferSource);
         await writable.close();
+      }),
+
+      readRange: (path, start, end) => tx(async () => {
+        const file = await (await getFileHandle(path)).getFile();
+        if (start >= file.size) return new Uint8Array(0);
+        return new Uint8Array(await file.slice(start, end).arrayBuffer());
       }),
 
       unlink: (path) => tx(async () => {

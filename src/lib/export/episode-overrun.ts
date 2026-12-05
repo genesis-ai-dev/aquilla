@@ -18,7 +18,7 @@ export const OVERRUN_GAP_SEC = 0.2
 /** How the full-episode export places lines. */
 export type EpisodeLayout = "no-overlap" | "timed"
 
-export const EPISODE_LAYOUTS: readonly EpisodeLayout[] = ["no-overlap", "timed"]
+export const EPISODE_LAYOUTS: readonly EpisodeLayout[] = ["timed", "no-overlap"]
 
 /**
  * Start times with no take starting under the one before it.

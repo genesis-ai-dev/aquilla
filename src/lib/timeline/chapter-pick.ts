@@ -15,6 +15,16 @@
 // with nothing to play" off a chapter nobody has recorded is played through
 // in silence, as Play plays it.)
 //
+// Question 59 (Sam): "nothing to play" follows "Skip lines with nothing to
+// play". On, a chapter nobody has recorded has nothing to play: the picker
+// stops there and Play all steps over it. Off, following the recordings, its
+// lines play in silence for their time, as a silent line inside a chapter
+// does, so the picker goes there and Play all goes on into it. Following the
+// source the queue never plays a silent line, so such a chapter has nothing
+// to play either way. The picker asks play-queue's `linesPlaybackStopsAt`,
+// the question the Play button asks; Play all's move asks
+// `nextChapterForPlayAll`, which goes by the same `playsSilentLines`.
+//
 // Paused on another chapter: that playback ends, as it always has. Picking
 // the chapter that is playing, or picking with nothing playing on this file,
 // changes nothing but the chapter named.
@@ -26,8 +36,11 @@
 
 import type { CellData } from "@/hooks/useCells"
 import {
+  getQueueTimingMode,
   linesHaveAnythingOfTheirOwnToPlay,
   linesPlaybackStopsAt,
+  playsSilentLines,
+  queuePlaybackAsk,
   startQueue,
   stopQueue,
   type PlayContext,
@@ -39,28 +52,42 @@ import { chapterOfCell, nextPlayableChapter, scopeCells, type TimelineChapter } 
 
 /**
  * AQU-2253 (review 2, Nov 9): where Play all goes when a run of one chapter
- * plays out (ProjectWorkspace's `onQueueRanOut`): the next chapter with
- * something of its OWN to play, a take or an original, or null, and Play all
- * ends there. A linked film behind a chapter does not count here: this move
- * is made only by a run that does not already hold the later chapters (a run
- * of the whole-book timeline plays them itself), one on its own clock from
- * 0:00, where the film behind a chapter nobody has recorded is only the
- * film's opening again. (A chapter picked by
- * hand counts the film, `planChapterPick`; play-queue's "anything to play"
- * questions say which caller asks which and why.)
+ * plays out (ProjectWorkspace's `onQueueRanOut`, through `carryPlayAllOn`):
+ * the next chapter with something of its OWN to play, a take or an original,
+ * or null, and Play all ends there. A linked film behind a chapter does not
+ * count here: this move is made only by a run that does not already hold the
+ * later chapters (a run of the whole-book timeline plays them itself), one on
+ * its own clock from 0:00, where the film behind a chapter nobody has
+ * recorded is only the film's opening again. (A chapter picked by hand counts
+ * the film, `planChapterPick`; play-queue's "anything to play" questions say
+ * which caller asks which and why.)
+ *
+ * Question 59 (Sam): with "Skip lines with nothing to play" off
+ * (`skipSilent` false), following the recordings, a chapter's lines with
+ * nothing to hear play in silence for their time, so Play all goes on into a
+ * chapter nobody has recorded too (the film still not counted). Absent, the
+ * setting is on.
  */
 export function nextChapterForPlayAll({
   chapters,
   lines,
   playedKey,
+  skipSilent = true,
 }: {
   chapters: readonly TimelineChapter[]
   /** The lines the book's timeline may draw, before any chapter. */
   lines: readonly CellData[]
   /** The chapter whose run just played out. */
   playedKey: string
+  /** "Skip lines with nothing to play". */
+  skipSilent?: boolean
 }): TimelineChapter | null {
-  return nextPlayableChapter(chapters, playedKey, (chapter) => linesHaveAnythingOfTheirOwnToPlay(scopeCells(lines, chapter)))
+  const playsSilent = playsSilentLines(skipSilent, getQueueTimingMode())
+  return nextPlayableChapter(chapters, playedKey, (chapter) => {
+    const cells = scopeCells(lines, chapter)
+    if (linesHaveAnythingOfTheirOwnToPlay(cells)) return true
+    return playsSilent && linesPlaybackStopsAt(cells, { ...queuePlaybackAsk(), film: null, skipSilent: false }).size > 0
+  })
 }
 
 export type ChapterPickPlan =
@@ -164,7 +191,13 @@ export interface OpenBook {
  * its next chapter, which played for a fifth of a second before the new
  * file's timing stopped it, and left an error on the strip.
  */
-export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: RanOut): TimelineChapter | null {
+export function carryPlayAllOn(
+  book: OpenBook | null,
+  ctx: PlayContext,
+  ran: RanOut,
+  /** Question 59: "Skip lines with nothing to play" (absent: on). */
+  skipSilent = true,
+): TimelineChapter | null {
   // Split into milestones plays the page on screen and stops. The arrows
   // turn the page; starting the next milestone here would play lines the
   // timeline is no longer drawing.
@@ -182,7 +215,7 @@ export function carryPlayAllOn(book: OpenBook | null, ctx: PlayContext, ran: Ran
   const linesOf = (chapter: TimelineChapter) => scopeCells(book.cells, chapter)
   // AQU-2253 (review 2, Nov 9): the next chapter with a take or an original
   // of its own; one only a linked film could play ends Play all here.
-  const next = nextChapterForPlayAll({ chapters: book.chapters, lines: book.cells, playedKey: played.key })
+  const next = nextChapterForPlayAll({ chapters: book.chapters, lines: book.cells, playedKey: played.key, skipSilent })
   if (!next) return null
   // After the queue's own bookkeeping for the run that ended.
   queueMicrotask(() => startQueue({ ...ctx, cells: linesOf(next) }, 0, false, ran.playing))

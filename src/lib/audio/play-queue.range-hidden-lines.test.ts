@@ -121,6 +121,10 @@ async function run(sec: number): Promise<void> {
   await new Promise((r) => setTimeout(r, 70))
   await settle()
 }
+/** Run on until the run ends (at most about ten seconds of real time). */
+async function untilIdle(): Promise<void> {
+  for (let i = 0; i < 120 && getQueueState().kind !== "idle"; i++) await run(0.25)
+}
 /** Wait for line `id`'s take to be handed to the mixer. */
 async function opened(id: string): Promise<void> {
   for (let i = 0; i < 60 && heardQueueSources(id).length === 0; i++) await settle()
@@ -476,13 +480,18 @@ describe("Play selected takes the chosen lines' fresh copies", () => {
     updateQueueCells(all.map((c) => (c.id === "v5" ? ({ ...c, selectedAudioId: undefined, attachments: {} } as unknown as CellData) : c)))
     await settle()
     await run(2.1)
-    await opened("v10")
-    await run(2.5)
+    // (Merged with question 151, Sam Nov 29: Play selected plays a chosen line
+    // with nothing to hear in silence, for as long as the timeline draws it,
+    // whatever "Skip lines with nothing to play" says.) Line 5, its take
+    // gone, is that silence; then line 10, to the run's end.
+    // (A held silence runs on the page's own timers, not the stand-in's
+    // audio clock: it is waited out in real time.)
+    await untilIdle()
     expect(heard("v5"), "the deleted take").toBe(false)
     expect(heard("v10")).toBe(true)
     for (const other of ["v1", "v3", "v4", "v6", "v7", "v8", "v9"]) expect(heard(other), other).toBe(false)
     expect(getQueueState().kind).toBe("idle")
-  })
+  }, 15_000)
 
   it("following the source, a chip dragged while its take waits to start moves that start (a take on a player)", async () => {
     // Line 5 (20 s to 25 s) has a take on a player, placed 1 s into the line.
@@ -522,12 +531,14 @@ describe("Play selected takes the chosen lines' fresh copies", () => {
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v5" })
     expect(await heardNew("v5")).toBe(true)
     expect(heard("v5")).toBe(false)
-    await run(2.5)
+    // Line 5's time past its new take is held in silence, on the page's own
+    // timers (not the stand-in's audio clock): waited out in real time.
+    await untilIdle()
     expect(getQueueState().kind).toBe("idle")
     expect(made.length, "only line 5's new take was made into a player").toBe(1)
     expect(heard("v3")).toBe(false)
     expect(ranOut[0].ctx.cells.map((c) => c.id)).toEqual(["v2", "v5"])
-  })
+  }, 15_000)
 })
 
 // The timeline's missing-clip mark on a line is checked against the file's

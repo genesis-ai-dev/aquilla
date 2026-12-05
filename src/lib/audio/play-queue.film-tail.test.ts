@@ -2184,6 +2184,27 @@ describe("an unrecorded line under the film is a line: Play selected, and the qu
     expect(film.sec).toBeCloseTo(5.5, 0)
   })
 
+  // Question 57 with the film bundle: a run of chosen lines over the file's
+  // list speaks the file's clock, so a seek onto a line not chosen starts
+  // ordinary Play there (the timeline hands its own lines as `ordinary`); a
+  // seek onto a chosen line stays in the run.
+  it("a seek onto a line not chosen plays from there as ordinary Play; onto a chosen line, stays in the run", async () => {
+    const cells = [line("b1", 2_000), line("b2", 3_000), line("b3", 1_500)]
+    linkFilm(20, cells)
+    startQueue(ctxFor(cells, only("b1", "b3")), 0, true)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    // Onto b3 (chosen, [5, 6.5)): still the run.
+    seekQueueToTime(5.5, { ordinary: ctxFor(cells) })
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    // Back onto b2 ([2, 5), not chosen): ordinary Play from there, then on into b3.
+    seekQueueToTime(3, { ordinary: ctxFor(cells) })
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(el("b2")!.paused).toBe(false)
+  })
+
   it("stops at the end of the last chosen line: no run on to the film's end, and the panel lets go", async () => {
     const cells = [line("b1", 2_000), line("b2"), line("b3", 1_000)]
     linkFilm(20, cells)
@@ -2286,14 +2307,17 @@ describe("an unrecorded line under the film is a line: Play selected, and the qu
   // keeps the picture still under it; crossing an unrecorded line there was
   // silence over a still picture. "Play selected" on a film file is always a
   // run of the lines Play plays (`only`), so such a run is the old one.
-  it("a run of lines on their own has no film behind it: an unrecorded line is skipped, as with no film", async () => {
+  // Question 151 (Sam, Nov 29): Play selected plays every chosen line, so the
+  // unrecorded one is played in silence, as on a file with no film.
+  it("a run of lines on their own has no film behind it: an unrecorded line is played in silence, as with no film", async () => {
     const cells = chosen()
     linkFilm(10, cells)
     startQueue(ctxFor(cells, { snapshot: true }), 0, true)
     await wait()
     el("b1")!.tick(2)
     await wait()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(el("b3")?.paused ?? true).toBe(true)
   })
 
   // The review (Nov 12): what Play selected counts, and Previous while stopped
@@ -2333,13 +2357,14 @@ describe("an unrecorded line under the film is a line: Play selected, and the qu
   })
 
   describe("on a file with no film nothing changes: an unrecorded line has nothing to play", () => {
-    it("Play selected skips it", async () => {
+    // Question 151 (Sam, Nov 29): Play selected plays it in silence all the same.
+    it("Play selected plays it in silence, whatever Skip says", async () => {
       const cells = chosen()
       startQueue(ctxFor(cells, { snapshot: true }), 0, true)
       await wait()
       el("b1")!.tick(2)
       await wait()
-      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
     })
 
     it("it is not a line playback stops at", () => {

@@ -250,6 +250,7 @@ import {
 import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback, type OpenBook } from "@/lib/timeline/chapter-pick"
+import { getSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
 import { setHoldLineNumbers } from "@/lib/audio/hold-notice"
 import { useHeldCellIdOnClock, useTransportStateForFile, type UseTransportForFileArgs } from "@/hooks/useTransportForFile"
@@ -17504,8 +17505,10 @@ export function ProjectWorkspace() {
       if (rowEndsPlayback({ rowKey: chapter.key, playingKey: queueChapterKeyRef.current, queueKind: getQueueState().kind })) stopQueue()
     }
   })
+  // Question 59: with "Skip lines with nothing to play" off, that includes a
+  // chapter nobody has recorded, played in silence (lib/timeline/chapter-pick).
   useEffect(() => onQueueRanOut((ctx, ran) => {
-    const next = carryPlayAllOn(chapterRunRef.current, ctx, ran)
+    const next = carryPlayAllOn(chapterRunRef.current, ctx, ran, getSkipSilentLinesPref())
     if (next) setChosenScopeKey(next.key)
   }), [])
 
@@ -19660,16 +19663,17 @@ export function ProjectWorkspace() {
     const activeForThisFile =
       (qs.kind === "playing" || qs.kind === "paused" || qs.kind === "loading") &&
       playbackCells.some((c) => c.id === qs.cellId)
+    // What Play hands the queue here. Question 57: during Play selected, a
+    // seek outside the chosen lines plays from there as this — ordinary Play.
+    const ordinary = frontierSession?.jwt
+      ? { cells: playbackCells, projectId: project.id, session: frontierSession }
+      : undefined
     if (activeForThisFile) {
-      seekQueueToTime(sec)
+      seekQueueToTime(sec, { ordinary })
       return
     }
-    if (!frontierSession?.jwt) return // cueing needs a session to mint audio tokens
-    startQueueAtTime(
-      { cells: playbackCells, projectId: project.id, session: frontierSession },
-      sec,
-      { play: false },
-    )
+    if (!ordinary) return // cueing needs a session to mint audio tokens
+    startQueueAtTime(ordinary, sec, { play: false })
   }, [project?.id, playbackCells, frontierSession, videoIsTransport, virtualIsTransport, recordingCellId, videoSeek])
 
   /** AQU-1117: "Play from this cue" — the same routing as an ordinary seek,
@@ -22576,7 +22580,7 @@ export function ProjectWorkspace() {
               // the panels, so no fold or full screen ever hides it.
               <VoicePlaybackBar
                 variant="strip"
-                // AQU-1758: on a book, the chapter on the timeline.
+                // AQU-1758: on a book, every chapter, as the timeline shows them.
                 cells={timelineBarCells}
                 projectId={project.id}
                 session={frontierSession ?? null}

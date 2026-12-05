@@ -21,7 +21,7 @@ vi.mock("@/hooks/useFrontierSession", () => ({
 // selectors). We only assert which index Play hands the queue (AQU-666).
 vi.mock("@/lib/audio/play-queue", async (importActual) => {
   const actual = await importActual<typeof import("@/lib/audio/play-queue")>()
-  return { ...actual, startQueue: vi.fn(), setQueueRate: vi.fn() }
+  return { ...actual, startQueue: vi.fn(), setQueueRate: vi.fn(), queueRunsChosenLines: vi.fn(() => false) }
 })
 
 // A film owns the clock. `useVideoController` is how the bar reaches it, and
@@ -70,7 +70,7 @@ vi.mock("@/lib/timeline/programme", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
-import { startQueue, setQueueRate, setProgrammeFilm, __setQueuePlaybackForTests } from "@/lib/audio/play-queue"
+import { startQueue, setQueueRate, setProgrammeFilm, queueRunsChosenLines, __setQueuePlaybackForTests } from "@/lib/audio/play-queue"
 import { layOutProgramme } from "@/lib/timeline/programme"
 import { TimingModeControl } from "@/components/timeline/TimingModeControl"
 import { pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
@@ -105,6 +105,41 @@ describe("VoicePlaybackBar", () => {
     expect(screen.getByText("No voiced lines yet")).toBeTruthy()
   })
 
+  // Question 151 review: Play selected plays a chosen line with nothing to
+  // hear in silence even with "Skip lines with nothing to play" on, so while
+  // such a run plays on these lines the bar's Pause and steps stay usable.
+  it("with nothing to play, a Play selected run playing on its lines can still be paused and stepped", () => {
+    vi.mocked(queueRunsChosenLines).mockReturnValue(true)
+    renderWithTooltips(
+      <VoicePlaybackBar cells={[cell(), cell({ id: "c2" })]} projectId="dev-project" session={null} settings={undefined} />,
+    )
+    act(() => __setQueuePlaybackForTests({ cellId: "c1", currentTime: 0.5, playing: true, duration: 3 }))
+    try {
+      expect((screen.getByLabelText("Pause") as HTMLButtonElement).disabled).toBe(false)
+      expect((screen.getByLabelText("Next line") as HTMLButtonElement).disabled).toBe(false)
+      expect(screen.queryByText("No voiced lines yet")).toBeNull()
+    } finally {
+      act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 }))
+      vi.mocked(queueRunsChosenLines).mockReturnValue(false)
+    }
+  })
+
+  // The browser pass of question 151: any other run on these lines (the
+  // timeline's restore cues the queue paused on a line) leaves Play greyed out
+  // on lines with nothing to play, as before.
+  it("with nothing to play, the queue cued on one of its lines (not a Play selected run) leaves Play greyed out", () => {
+    renderWithTooltips(
+      <VoicePlaybackBar cells={[cell(), cell({ id: "c2" })]} projectId="dev-project" session={null} settings={undefined} />,
+    )
+    act(() => __setQueuePlaybackForTests({ cellId: "c1", currentTime: 0.5, playing: true, duration: 3 }))
+    try {
+      expect((screen.getByLabelText("Next line") as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByLabelText("Previous line") as HTMLButtonElement).disabled).toBe(true)
+    } finally {
+      act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 }))
+    }
+  })
+
   it("enables play-all when a line has playable audio", () => {
     const voiced = cell({
       selectedGeneratedVoiceAudioId: "a1",
@@ -116,6 +151,25 @@ describe("VoicePlaybackBar", () => {
     const play = screen.getByLabelText("Play all") as HTMLButtonElement
     expect(play.disabled).toBe(false)
     expect(screen.getByText("Press play to listen")).toBeTruthy()
+  })
+
+  // Question 59: with "Skip lines with nothing to play" off, the queue plays
+  // a line nobody has recorded through in silence only when the file follows
+  // its recordings. There, Play is enabled on a file with no takes; following
+  // the source the queue would play nothing, so Play stays greyed out.
+  it.each([
+    ["following the recordings: enabled", true, false],
+    ["following the source: still greyed out", false, true],
+  ] as const)("with Skip off and no takes, %s", (_label, freeTiming, disabled) => {
+    setSkipSilentLinesPref(false)
+    try {
+      render(
+        <VoicePlaybackBar cells={[cell()]} projectId="p" session={null} settings={undefined} freeTiming={freeTiming} />,
+      )
+      expect((screen.getByLabelText("Play all") as HTMLButtonElement).disabled).toBe(disabled)
+    } finally {
+      setSkipSilentLinesPref(true)
+    }
   })
 
   // AQU-1643: a source clip arriving with the read hands the file from the
@@ -545,6 +599,48 @@ describe("VoicePlaybackBar — the strip's length (AQU-1758)", () => {
     expect(layOutProgramme(cells, tracks).programme.totalSec).toBeCloseTo(87.94, 2)
     render(<VoicePlaybackBar variant="strip" cells={cells} projectId="p" session={null} settings={undefined} freeTiming programmeTracks={tracks} />)
     expect(screen.getByTestId("transport-time")).toHaveTextContent("0:00 / 1:28")
+  })
+})
+
+describe("VoicePlaybackBar — keeps the selection bar off Play/Pause (question 123)", () => {
+  let rectSpy: ReturnType<typeof vi.spyOn> | null = null
+  const root = document.documentElement
+  const clearance = () => root.style.getPropertyValue("--playback-bar-clearance")
+
+  beforeEach(() => {
+    Object.defineProperty(root, "clientHeight", { configurable: true, value: 900 })
+  })
+  afterEach(() => {
+    rectSpy?.mockRestore()
+    rectSpy = null
+    // @ts-expect-error -- drop the test's own clientHeight, back to jsdom's.
+    delete root.clientHeight
+    root.style.removeProperty("--playback-bar-clearance")
+  })
+
+  /** Every element reports the bar's box: its top `top` px down a 900 px window. */
+  function barTopAt(top: number, height: number) {
+    rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      { top, bottom: top + height, height, width: 1000, left: 0, right: 1000, x: 0, y: top, toJSON: () => ({}) } as DOMRect,
+    )
+  }
+
+  it("the Media view's strip publishes its height from the window's bottom, and takes it back when it goes", () => {
+    barTopAt(868, 32)
+    const { unmount } = render(
+      <VoicePlaybackBar variant="strip" cells={[cell()]} projectId="p" session={null} settings={undefined} />,
+    )
+    expect(clearance()).toBe("32px")
+    unmount()
+    expect(clearance()).toBe("")
+  })
+
+  it("the Text view's bar publishes its real height, status rows and all", () => {
+    barTopAt(812, 88)
+    render(
+      <VoicePlaybackBar cells={[cell()]} projectId="p" session={null} settings={undefined} below={<span>Synced</span>} />,
+    )
+    expect(clearance()).toBe("88px")
   })
 })
 

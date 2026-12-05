@@ -944,9 +944,14 @@ export function layOutProgramme(
   /** AQU-2252: which added tracks are laid in, and which of them are layers
    *  (see BuildProgrammeOptions). */
   opts?: ProgrammeTrackOptions,
+  /** Question 151: the lines a line with no take learns its reading pace
+   *  from — the file's, when `cells` are only some of them (Play selected),
+   *  so a silent line lasts as long as the timeline draws it. Absent, `cells`. */
+  paceLines?: readonly CellData[],
 ): { programme: Programme; lines: CellData[]; untimed: boolean } {
   const { lines, untimed } = programmeLines(cells)
-  return { programme: buildProgramme(lines, { standInLenSec: standInEstimator(lines), ...opts }), lines, untimed }
+  const pace = paceLines ? programmeLines(paceLines).lines : lines
+  return { programme: buildProgramme(lines, { standInLenSec: standInEstimator(pace), ...opts }), lines, untimed }
 }
 
 /**
@@ -963,8 +968,10 @@ export function layOutProgramme(
 export function playedProgramme(
   cells: readonly CellData[],
   tracks?: ProgrammeTrackOptions,
+  /** Question 151: where a line with no take learns its pace (`layOutProgramme`). */
+  paceLines?: readonly CellData[],
 ): { programme: Programme; underLayers: ReadonlySet<string> } | null {
-  const { programme, untimed } = layOutProgramme(cells, tracks)
+  const { programme, untimed } = layOutProgramme(cells, tracks, paceLines)
   if (untimed && programme.slots.some((slot) => slot.targetLenSec > 0 && slot.targetWindow == null)) return null
   return { programme, underLayers: linesUnderLayers(programme) }
 }
@@ -1114,6 +1121,21 @@ export function slotHasNothingToPlay(
   filmCoverSec = 0,
 ): boolean {
   return whatSlotPlays(slot, underLayers, filmCoverSec) === "nothing"
+}
+
+/**
+ * Sam, Nov 30: where a selected-lines run's place (`QueueProgress.runLine`:
+ * a line and the seconds into its slot) falls on a programme laid out from
+ * more lines, the timeline's. The same seconds into that line's slot there,
+ * never past its end. Null when the timeline does not lay the line out.
+ */
+export function programmeSecOfLine(
+  slotsById: ReadonlyMap<string, ProgrammeSlot>,
+  line: { cellId: string; sec: number },
+): number | null {
+  const slot = slotsById.get(line.cellId)
+  if (!slot) return null
+  return slot.startSec + Math.min(Math.max(0, line.sec), slot.slotLenSec)
 }
 
 /** The slot a programme second falls in. Times past the end return null. */

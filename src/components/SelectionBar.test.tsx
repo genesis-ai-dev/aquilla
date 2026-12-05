@@ -6,7 +6,7 @@
  * CommentsDrawer AQU-427 role-gating test pattern.
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { renderWithTooltips, expectClickNote, expectDisabledNote } from "@/test-utils/tooltip"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -290,6 +290,17 @@ describe("SelectionBar — viewer suppression (AQU-365)", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
     renderBar(makeProject(null))
     expect(screen.getByRole("toolbar", { name: "Selection actions" })).toBeInTheDocument()
+    vi.restoreAllMocks()
+  })
+
+  it("floats above the playback bar by its measured height, so Play/Pause stays reachable (question 123)", () => {
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+    renderBar(makeProject(ROLE.CONTRIBUTOR))
+    const bar = screen.getByRole("toolbar", { name: "Selection actions" })
+    // Its bottom offset is today's 1rem plus the room the playback bar
+    // publishes (usePlaybackBarClearance); with no playback bar, just 1rem.
+    expect(bar.className).toContain("bottom-[calc(var(--playback-bar-clearance,0px)_+_1rem)]")
+    expect(bar.className).not.toMatch(/(^|\s)bottom-4(\s|$)/)
     vi.restoreAllMocks()
   })
 
@@ -1464,7 +1475,9 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     setQueueTimingMode("dubbing")
   })
 
-  it("on a file with a linked film, counts a line nobody has recorded, and follows the film's word", async () => {
+  // Question 151 (Sam, Nov 29): following the recordings, a line nobody has
+  // recorded is counted with no film too — Play selected plays it in silence.
+  it("on a file with a linked film, counts a line nobody has recorded, as it does with no film", async () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
     // Verse 2 was never recorded.
     const audio = audioMapFor(["cell-1", "cell-3"])
@@ -1473,7 +1486,7 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
       audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: lines,
     })
-    expect(playButton().textContent).toContain("2")
+    expect(playButton().textContent).toContain("3")
 
     act(() => setProgrammeFilm({ endSec: 60, cellIds: new Set(THREE.map((c) => c.id)) }, "file-1"))
     expect(playButton().textContent).toContain("3")
@@ -1484,8 +1497,9 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
   })
 
   // The review (Nov 12), SHOULD 1: the count is what the run plays. A line
-  // laid out past the film's end has nothing to play, and the run skips it.
-  it("\"Play selected 3\" plays 3, or says 2: a line past the film's end is not counted", () => {
+  // laid out past the film's end has nothing to play; question 151 (Sam,
+  // Nov 29): Play selected plays it in silence all the same, so it counts.
+  it("\"Play selected 3\" plays 3: a line past the film's end is counted, played in silence", () => {
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
     // cell-1 recorded 1 s [0, 1); cell-2 a stand-in [1, 2.5), the film's to
     // 2 s; cell-3 a stand-in [2.5, 4), past the film's end.
@@ -1493,8 +1507,7 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
       audioMode: true, session: SESSION, audioByCellId: audio, freeTiming: true, playbackLines: filmFile(audio, 2),
     })
-    expect(playButton().textContent).toContain("2")
-    expect(playButton().textContent).not.toContain("3")
+    expect(playButton().textContent).toContain("3")
   })
 
   it("on a file with a linked film, plays the chosen lines as a run of the file's lines, so the film follows it", async () => {
@@ -1611,11 +1624,11 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
   })
 
   // The check of the q44 fixes (Nov 12), SHOULD A: the count is the queue's
-  // own answer, which turns on the file's timing, its added tracks and "Skip
-  // lines with nothing to play". The bar reads the setting itself and is
-  // handed the file's timing and tracks, as the strip is, so a change to
-  // either moves the count at once.
-  describe("the count follows the timing and \"Skip lines with nothing to play\"", () => {
+  // own answer, which turns on the file's timing and its added tracks. The bar
+  // is handed the file's timing and tracks, as the strip is, so a change to
+  // either moves the count at once. Question 151 (Sam, Nov 29): never on "Skip
+  // lines with nothing to play" — Play selected plays every chosen line.
+  describe("the count follows the timing, not \"Skip lines with nothing to play\" (question 151)", () => {
     beforeEach(() => {
       localStorage.removeItem("aq.skip-silent-lines.v1")
       resetSkipSilentLinesPrefCacheForTests()
@@ -1643,16 +1656,68 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
       expect(playButton().textContent).toContain("2")
     })
 
-    it("Skip turned off with three lines chosen, one recorded: the count follows, 1 to 3", () => {
+    it("no film, following the recordings, Skip on: two unrecorded lines are still two lines to play", () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      renderWithTooltips(bar(true, new Map()))
+      expect(playButton()).not.toBeDisabled()
+      expect(playButton().textContent).toContain("2")
+    })
+
+    it("three lines chosen, one recorded: 3 to play, and turning Skip off or on again does not move it", () => {
       vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
       renderWithTooltips(bar(true, audioMapFor(["cell-1"])))
-      expect(playButton().textContent).toContain("1")
+      expect(playButton().textContent).toContain("3")
       act(() => setSkipSilentLinesPref(false))
+      expect(playButton().textContent).toContain("3")
+      act(() => setSkipSilentLinesPref(true))
       expect(playButton().textContent).toContain("3")
     })
 
+    it("Play selected hands the queue the file's lines to learn a silent line's pace from", async () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-2"]))
+      const audio = audioMapFor(["cell-1"])
+      renderWithTooltips(bar(true, audio))
+      await userEvent.setup().click(playButton())
+      const [ctx] = vi.mocked(startQueue).mock.calls[0]
+      expect(ctx.snapshot).toBe(true)
+      expect(ctx.cells.map((c) => c.id)).toEqual(["cell-2"])
+      expect(ctx.paceLines?.map((c) => c.id)).toEqual(["cell-1", "cell-2", "cell-3"])
+    })
+
+    // The review of question 151: a chosen row Play never plays (a chapter
+    // heading the timeline leaves out, a subtitle row of a heard-lines file),
+    // with nothing to hear, is not played in silence either.
+    it("a chosen row that is not one of the lines Play plays, with nothing to hear, is left out of the run and the count", async () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
+      renderWithTooltips(
+        <SelectionBar
+          project={makeProject(ROLE.CONTRIBUTOR)} cellStore={STORE} session={SESSION} username="alice" activeLane=""
+          myScopes={[]} completeBatch={vi.fn()} audioMode audioByCellId={new Map()}
+          playbackLines={[THREE[0], THREE[2]]} freeTiming programmeTracks={NO_TRACKS}
+        />,
+      )
+      expect(playButton().textContent).toContain("2")
+      await userEvent.setup().click(playButton())
+      const [ctx] = vi.mocked(startQueue).mock.calls[0]
+      expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-3"])
+    })
+
+    it("…but a chosen row with audio of its own is still handed on", async () => {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      const audio = audioMapFor(["cell-2"])
+      renderWithTooltips(
+        <SelectionBar
+          project={makeProject(ROLE.CONTRIBUTOR)} cellStore={STORE} session={SESSION} username="alice" activeLane=""
+          myScopes={[]} completeBatch={vi.fn()} audioMode audioByCellId={audio}
+          playbackLines={[THREE[0]]} freeTiming programmeTracks={NO_TRACKS}
+        />,
+      )
+      await userEvent.setup().click(playButton())
+      const [ctx] = vi.mocked(startQueue).mock.calls[0]
+      expect(ctx.cells.map((c) => c.id)).toEqual(["cell-1", "cell-2"])
+    })
+
     it("the file switched to follow its source with lines chosen: the count follows, 3 to 1", () => {
-      setSkipSilentLinesPref(false)
       vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2", "cell-3"]))
       const audio = audioMapFor(["cell-1"])
       const view = renderWithTooltips(bar(true, audio))
@@ -1786,9 +1851,40 @@ describe("SelectionBar — Play selected (AQU-2123)", () => {
     })
     const btn = playButton()
     expect(btn).not.toBeDisabled()
-    expect(btn.textContent).toContain("2")
+    // Question 151: cell-3, recorded on no track, is played in silence and counted too.
+    expect(btn.textContent).toContain("3")
     await userEvent.setup().click(btn)
     expect(startQueue).toHaveBeenCalledTimes(1)
+  })
+
+  // Question 59 with AQU-2579, and question 151 (Sam, Nov 29): following the
+  // recordings, Play selected plays a line nobody has recorded in silence for
+  // its time, whatever "Skip lines with nothing to play" says — so it is
+  // enabled over such lines. Following the source the queue plays none of
+  // them, so it stays greyed out there.
+  it.each([
+    ["Skip off, following the recordings: enabled, and plays them", false, "audioFirst", false],
+    ["Skip on, following the recordings: enabled, and plays them", true, "audioFirst", false],
+    ["Skip off, following the source: still greyed out", false, "dubbing", true],
+    ["Skip on, following the source: still greyed out", true, "dubbing", true],
+  ] as const)("no selected line recorded, %s", async (_label, skip, mode, disabled) => {
+    setSkipSilentLinesPref(skip)
+    setQueueTimingMode(mode)
+    try {
+      vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+      renderBar(makeProject(ROLE.CONTRIBUTOR), THREE, [], "", {
+        audioMode: true, session: SESSION, audioByCellId: new Map(), freeTiming: mode === "audioFirst",
+      })
+      const btn = playButton()
+      expect(btn.hasAttribute("disabled")).toBe(disabled)
+      if (!disabled) {
+        await userEvent.setup().click(btn)
+        expect(startQueue).toHaveBeenCalledTimes(1)
+      }
+    } finally {
+      setSkipSilentLinesPref(true)
+      setQueueTimingMode("dubbing")
+    }
   })
 
   it("stays out of the text lens — a selection there offers Translate, not playback", () => {
@@ -1839,5 +1935,128 @@ describe("SelectionBar — the health card names lines the same way (AQU-2278)",
     expect(card).toEqual(["row 1", "row 2"])
     expect(note).toContain("Validate 2 of 3 selected cells: rows 1 and 2")
     vi.restoreAllMocks()
+  })
+})
+
+/**
+ * Question 130 (Sam, Nov 27): the bar was ~920 px wide and never wrapped, so
+ * an upright iPad (820 px) cut off both ends and a phone (390 px) showed only
+ * its middle. Now it measures itself against the window and moves what does
+ * not fit, from the end, into a More menu; the count, Play selected and Clear
+ * never move. happy-dom lays nothing out, so each part's width is given here.
+ */
+describe("SelectionBar — narrow windows keep every action reachable (question 130)", () => {
+  const SESSION = { jwt: "t", username: "alice", createdAt: "" } as FrontierSession
+  const WIDTHS: Record<string, number> = { count: 80, divider: 2, more: 70, clear: 28 }
+  let viewport = 1440
+
+  function setViewport(width: number) {
+    viewport = width
+    window.dispatchEvent(new Event("resize"))
+  }
+
+  beforeEach(() => {
+    viewport = 1440
+    vi.mocked(emitCellAudioValidate).mockClear()
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => viewport)
+    const real = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const part = this instanceof HTMLElement ? this.dataset.barPart : undefined
+      if (!part) return real.call(this)
+      const width = part === "item" ? ((this as HTMLElement).dataset.barItem === "play-selected" ? 130 : 120) : WIDTHS[part] ?? 0
+      return { x: 0, y: 0, top: 0, left: 0, bottom: 32, right: width, width, height: 32, toJSON: () => ({}) } as DOMRect
+    })
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  const renderAudioBar = () =>
+    renderBar(makeProject(ROLE.CONTRIBUTOR), [
+      makeCell({ id: "cell-1", translated: "Bonjour" }),
+      makeCell({ id: "cell-2", translated: "Monde" }),
+    ], [], "", { audioMode: true, session: SESSION, audioByCellId: audioMap(), onVoiceTogether: vi.fn() })
+
+  const bar = () => screen.getByRole("toolbar", { name: "Selection actions" })
+  const onBar = (name: RegExp) => within(bar()).queryByRole("button", { name })
+  const ALL = [/^Copy source/, /^Copy target/, /^Play selected/, /^Voice together/, /^Generate voice/, /^Validate audio/, /^Remove my audio validations/]
+
+  it("changes nothing on a wide window: every action on the bar, no More", () => {
+    renderAudioBar()
+    for (const name of ALL) expect(onBar(name)).toBeInTheDocument()
+    expect(onBar(/^More$/)).toBeNull()
+  })
+
+  it("on a phone keeps the count, Play selected and Clear, and puts every other action in More, where each still works", async () => {
+    viewport = 390
+    renderAudioBar()
+    expect(bar()).toHaveTextContent("2 selected")
+    expect(onBar(/^Play selected/)).toBeInTheDocument()
+    expect(onBar(/^Clear selection$/)).toBeInTheDocument()
+    for (const name of ALL.filter((n) => n.source !== "^Play selected")) expect(onBar(name)).toBeNull()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "More" }))
+    const rows = screen.getAllByRole("menuitem").map((row) => row.getAttribute("aria-label") ?? row.textContent)
+    expect(rows).toEqual([
+      expect.stringMatching(/^Copy source/),
+      expect.stringMatching(/^Copy target/),
+      expect.stringMatching(/^Voice together/),
+      expect.stringMatching(/^Generate voice/),
+      expect.stringMatching(/^Validate audio/),
+      expect.stringMatching(/^Remove my audio validations/),
+    ])
+    // A greyed row keeps its reason behind its (i).
+    const off = screen.getByRole("menuitem", { name: /^Remove my audio validations/ })
+    expect(off).toHaveAttribute("aria-disabled", "true")
+    await user.click(screen.getByRole("button", { name: "About Remove my audio validations" }))
+    expect(document.getElementById(screen.getByRole("button", { name: "About Remove my audio validations" }).getAttribute("aria-controls")!))
+      .toHaveTextContent("You have not validated any take here")
+    // And a row runs its action.
+    await user.click(screen.getByRole("menuitem", { name: /^Validate audio/ }))
+    await vi.waitFor(() => expect(emitCellAudioValidate).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
+  })
+
+  it("on an upright iPad moves only what does not fit, from the end, and gives it back when the window widens", async () => {
+    viewport = 820
+    renderAudioBar()
+    for (const name of [/^Copy source/, /^Copy target/, /^Play selected/, /^Voice together/]) expect(onBar(name)).toBeInTheDocument()
+    for (const name of [/^Generate voice/, /^Validate audio/, /^Remove my audio validations/]) expect(onBar(name)).toBeNull()
+    expect(onBar(/^More$/)).toBeInTheDocument()
+
+    act(() => setViewport(1440))
+    await vi.waitFor(() => expect(onBar(/^More$/)).toBeNull())
+    for (const name of ALL) expect(onBar(name)).toBeInTheDocument()
+  })
+
+  it("on a phone too narrow even for the count, Play selected and Clear, draws More as its icon and drops the count's note", async () => {
+    viewport = 390
+    WIDTHS.count = 200
+    try {
+      renderBar(makeProject(ROLE.CONTRIBUTOR), [
+        makeCell({ id: "cell-1", original: "Hello" }),
+        makeCell({ id: "cell-2", original: "World" }),
+      ], [], "", { audioMode: true, session: SESSION, audioByCellId: audioMap() })
+      const more = screen.getByRole("button", { name: "More" })
+      expect(more).not.toHaveTextContent("More")
+      expect(bar()).toHaveTextContent("2 selected")
+      expect(bar()).not.toHaveTextContent("need translation")
+      expect(onBar(/^Play selected/)).toBeInTheDocument()
+      expect(bar().className).toContain("max-w-[calc(100vw-2rem)]")
+      await userEvent.setup().click(more)
+      expect(screen.getByRole("menuitem", { name: /^Copy source/ })).toBeInTheDocument()
+    } finally {
+      WIDTHS.count = 80
+    }
+  })
+
+  it("Esc in the More menu closes the menu, not the selection", async () => {
+    viewport = 390
+    const clear = vi.spyOn(selectionModule, "clearSelection")
+    renderAudioBar()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "More" }))
+    await user.keyboard("{Escape}")
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    expect(clear).not.toHaveBeenCalled()
   })
 })

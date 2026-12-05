@@ -18,7 +18,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  linesPlaybackStopsAt, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  linesPlaybackStopsAt, pauseQueue, queueRunsChosenLines, queueClockIsFileTime, resumeQueue, seekQueueToTime,
   setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells, useProgrammeFilm, PREVIOUS_RESTARTS_AFTER_SEC,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
@@ -33,6 +33,7 @@ import { filmOverRun, layOutProgramme, playedProgramme, type ProgrammeTrackOptio
 import { isVisibleCell } from "@/lib/cells/hidden"
 import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { fmtClock } from "@/components/timeline/format"
+import { usePlaybackBarClearance } from "@/hooks/usePlaybackBarClearance"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -107,6 +108,8 @@ export function VoicePlaybackBar({
   lane, variant = "bar", programmeTracks,
 }: Props) {
   const t = useT()
+  // Question 123: tells the selection bar how much room to leave below it.
+  const clearanceRef = usePlaybackBarClearance()
 
   // The cells handed down from useCells carry no audio attachments — those are
   // read per-file by useFileAudioAttachments and merged in (the editor table
@@ -202,12 +205,18 @@ export function VoicePlaybackBar({
   // a chapter recorded only on added tracks can be played.
   // The check of the q44 fixes (Nov 12): with "Skip lines with nothing to
   // play" read here and handed on, so a change to it moves Play at once.
+  // Question 151 review: a run of chosen lines the queue is running on this
+  // file's lines (Play selected) can always be paused and stepped, whatever
+  // these lines would offer: it plays a chosen line with nothing to hear in
+  // silence even with the setting on, so a run of only such lines must not
+  // leave Pause greyed out. Any other run (a line cued paused) asks as before.
   const skipSilent = useSkipSilentLinesPref()
+  const queueRunning = transport.source === "queue" && transport.active && queueRunsChosenLines()
   const canPlay = useMemo(
-    () => audioLoaded && (drivesVideo || linesPlaybackStopsAt(cells, {
+    () => audioLoaded && (drivesVideo || queueRunning || linesPlaybackStopsAt(cells, {
       freeTiming: filmCounts, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent,
     }).size > 0),
-    [audioLoaded, drivesVideo, filmCounts, film, cells, programmeTracks, skipSilent],
+    [audioLoaded, drivesVideo, queueRunning, filmCounts, film, cells, programmeTracks, skipSilent],
   )
   const activeIndex = transport.cellId ? cells.findIndex((c) => c.id === transport.cellId) : -1
   const activeCell = activeIndex >= 0 ? cells[activeIndex] : undefined
@@ -370,6 +379,7 @@ export function VoicePlaybackBar({
     // is narrow; the buttons stay. No scrubber: the timeline is the scrubber.
     return (
       <div
+        ref={clearanceRef}
         data-testid="media-play-strip"
         className="@container relative flex h-10 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
@@ -430,7 +440,7 @@ export function VoicePlaybackBar({
   }
 
   return (
-    <div className="border-t">
+    <div ref={clearanceRef} className="border-t">
       {/* Full-width progress line doubling as a scrubber. */}
       {/* Gated on the TRANSPORT being active, not on a line being under the
           playhead: a film sitting in a silence has a real position and a real

@@ -257,7 +257,12 @@ function VersionBadgeBody({ inline }: { inline: boolean }) {
   return (
     <div className={cn(
       "flex items-center gap-1",
-      inline ? "w-full flex-wrap justify-start" : "fixed bottom-3 start-3 z-30 max-w-[90vw]",
+      // Question 123: floating, it sits above the playback bar (the room the
+      // bar publishes, usePlaybackBarClearance), so on a phone it never
+      // covers Play/Pause; with no playback bar, 0.75rem up as before.
+      inline
+        ? "w-full flex-wrap justify-start"
+        : "fixed bottom-[calc(var(--playback-bar-clearance,0px)_+_0.75rem)] start-3 z-30 max-w-[90vw]",
     )}>
       <EnvironmentTag className="bg-card border-amber-500/50" />
       <Tooltip>

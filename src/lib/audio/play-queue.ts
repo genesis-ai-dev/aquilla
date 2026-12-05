@@ -78,6 +78,18 @@ function setState(next: QueueState): void {
 export function getQueueState(): QueueState { return state }
 
 /**
+ * Question 151 review: is the queue running a run of chosen lines (Play
+ * selected: a snapshot context, or one over its file's list, `only`)? Such a
+ * run plays a chosen line with nothing to hear in silence whatever "Skip
+ * lines with nothing to play" says, so the playback bar keeps its Pause and
+ * steps while it runs. Read on a state change (the state and the context
+ * change together).
+ */
+export function queueRunsChosenLines(): boolean {
+  return state.kind !== "idle" && Boolean(activeContext?.snapshot || activeContext?.only)
+}
+
+/**
  * True when an error is `fetchCellAudio`'s missing-bytes 404 sentinel — the R2
  * object for a `frontier-audio://` clip doesn't exist (deleted, or an upload
  * that never completed). Kept distinct from transient/auth failures so the
@@ -353,6 +365,25 @@ export interface QueueProgress {
    *  it: the panel reports the film's second while it follows the playhead,
    *  and once it is heard moving it is the clock again on the next line. */
   filmQuiet?: boolean
+  /**
+   * Sam, Nov 30: "play selected does not move the playhead along the
+   * timeline with what is playing." Following the recordings, a run of chosen
+   * lines (Play selected's snapshot run) lays only its own lines end to end,
+   * so `currentTime` is a second on the run's clock, not the timeline's, and
+   * `programmeClock` is false. This says where the run is in a way the
+   * timeline can place on its own layout: the line, and the seconds into that
+   * line's slot. Absent everywhere else.
+   */
+  runLine?: { cellId: string; sec: number }
+  /**
+   * Sam, Nov 30 (again): following the source, Play selected plays a chosen
+   * line with no part of a shared recording under it from its own take, so
+   * `currentTime` is that take's own second, restarting at 0 on each line,
+   * and the playhead stood still. This names the take and the second in it,
+   * so the timeline can place it where it draws that take. Absent everywhere
+   * else (a run on the shared recording's clock needs nothing more).
+   */
+  runTake?: { cellId: string; audioId: string; sec: number }
 }
 
 let progress: QueueProgress = { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false }
@@ -377,6 +408,8 @@ function setProgress(patch: Partial<QueueProgress>): void {
     // …or the clock in hand IS the film's, whatever the lines under it do.
     filmClock: programmeClock && (progLead?.film != null || progFilmIsClockAt(next.currentTime)),
     filmQuiet: programmeClock && progFilmQuiet,
+    runLine: progRunLineAt(next.currentTime),
+    runTake: runTakeAt(next.currentTime),
   }
   notifyProgress()
 }
@@ -389,6 +422,31 @@ function queueHolds(): boolean {
 /** A hold began or ended: its progress says so (`QueueProgress.held`). */
 function publishHeld(): void {
   if ((progress.held === true) !== queueHolds()) setProgress({})
+}
+
+/** Nov 30: `QueueProgress.runLine` — where a selected-lines run following the
+ *  recordings is, as a line and the seconds into its slot. A second at or past
+ *  the run's end is its last line's end. */
+function progRunLineAt(sec: number): { cellId: string; sec: number } | undefined {
+  if (timingMode !== "audioFirst" || activeContext?.snapshot !== true) return undefined
+  if (!programme || progIndex < 0 || programme.slots.length === 0) return undefined
+  const last = programme.slots[programme.slots.length - 1]
+  const slot = slotAtProgrammeSec(programme, sec) ?? (sec >= last.startSec ? last : null)
+  if (!slot) return undefined
+  return { cellId: slot.cellId, sec: Math.min(Math.max(0, sec - slot.startSec), slot.slotLenSec) }
+}
+
+/** Nov 30: `QueueProgress.runTake` — following the source, the take a
+ *  selected-lines run is playing on its own clock, and the second in it. */
+function runTakeAt(sec: number): { cellId: string; audioId: string; sec: number } | undefined {
+  if (timingMode === "audioFirst" || activeContext?.snapshot !== true) return undefined
+  const cell = activeContext.cells[currentIndex]
+  if (!cell || queueClockIsFileTime(cell)) return undefined
+  const take = masterAudioForCell(cell)
+  // Only once the element in hand is this line's take: while the next line
+  // opens, the clock still belongs to the one before.
+  if (!take || currentAttachmentUrl !== take.url) return undefined
+  return { cellId: cell.id, audioId: take.audioId, sec }
 }
 
 export function subscribeQueueProgress(listener: () => void): () => void {
@@ -1309,13 +1367,15 @@ function clearTakeEdge(): void {
  * Aim the take-edge timer at the next place a line's own take stops sounding:
  * the start of a split's gap, or the end of its trim. The tick it fires steps
  * over the gap or ends the line, the same as a timeupdate there would — only
- * on time.
+ * on time. A selected-lines run's part of the source recording gets the same
+ * timer (AQU-2579): its jump to the next chosen line lands at the part's end,
+ * so none of the line in between is heard.
  */
 function aimTakeEdge(): void {
   clearTakeEdge()
   const audio = currentAudio
   const w = currentTrim
-  if (!audio || audio.paused || !w?.take) return
+  if (!audio || audio.paused || !w || !(w.take || activeContext?.snapshot)) return
   const now = audio.currentTime
   let edge = w.end
   for (const g of w.gaps ?? []) if (g.start > now && g.start < edge) edge = g.start
@@ -1323,6 +1383,9 @@ function aimTakeEdge(): void {
   const rate = audio.playbackRate || 1
   takeEdgeTimer = setTimeout(() => {
     takeEdgeTimer = null
+    // Aimed for a line that is no longer current (a jump on the same
+    // recording moves the element without re-aiming): aim again, don't end it.
+    if (currentTrim !== w) return aimTakeEdge()
     queueTickAt?.(Math.max(currentAudio?.currentTime ?? edge, edge))
   }, ((edge - now) / rate) * 1000)
 }
@@ -1346,6 +1409,9 @@ export function setQueueRate(rate: number): void {
   } else progOwnTakeBackToMemory()
   progPrepareCuedTake() // (browser re-check, E2): paused, the take Play opens
   aimTakeEdge()
+  // Question 152 review: a part's end timer aimed at the old speed; the next
+  // boundary beat aims it again.
+  progClearSourceEdgeTimer()
   // AQU-2253 (Sam, Nov 9): over a linked film's tail the clock is a held one,
   // armed at the old speed; the film has just changed speed, so it follows.
   // AQU-2253 (review, Nov 9): so does every held clock: a line crossed in
@@ -1813,6 +1879,16 @@ function progStateCell(): { cellIndex: number; cellId: string } {
   return { cellIndex: idx, cellId: slot?.cellId ?? "" }
 }
 
+/** The added tracks the programme is laid out with (AQU-2252), and (Sam,
+ *  Nov 27) the milestone window's start on the film's clock, if any. */
+function progTracks(): ProgrammeTrackOptions {
+  return {
+    layerSlots: targetSlots.filter((slot) => !isDefaultTrackSlot(slot)),
+    layerTrackSlots,
+    ...(programmeOriginSec > 0 ? { originSec: programmeOriginSec } : {}),
+  }
+}
+
 /** Sam, Nov 27: a run off the programme has no milestone window on the bar. */
 function progForgetWindowStart(): void {
   if (progress.startSec !== undefined) setProgress({ startSec: undefined })
@@ -1849,11 +1925,10 @@ function progRebuild(): void {
   // nothing of it plays and the lines after it close up.
   // AQU-2251: the same answer the timeline's ⋯ asks before it offers "Skip
   // lines with nothing to play", so the row and the playback cannot disagree.
-  const played = playedProgramme(ctx.cells, {
-    layerSlots: targetSlots.filter((slot) => !isDefaultTrackSlot(slot)),
-    layerTrackSlots,
-    originSec: programmeOriginSec,
-  })
+  // Question 151: a run of chosen lines lays its unrecorded ones out at the
+  // file's reading pace (`paceLines`), as the timeline draws them. (Sam,
+  // Nov 27) progTracks carries the milestone window's origin.
+  const played = playedProgramme(ctx.cells, progTracks(), ctx.paceLines)
   if (!played) {
     programme = null
     progUnderLayers = new Set()
@@ -1912,10 +1987,37 @@ function progPlaysThroughSilence(slot: ProgrammeSlot): boolean {
     case "film":
       return true
     case "nothing":
-      return !getSkipSilentLinesPref()
+      return playsSilentLines(runSkipsSilentLines(), timingMode)
     default:
       return false
   }
+}
+
+/**
+ * Question 151 (Sam, Nov 29): "for play selected, disregard the user's 'skip
+ * lines' preference and always play through silences." A run of chosen lines
+ * (a snapshot context, or one over its file's list, `only`) plays every one
+ * of them, a line with nothing to hear in silence for its time; every other
+ * run (Play all, Play, the chapter picker) follows "Skip lines with nothing
+ * to play".
+ */
+function runSkipsSilentLines(): boolean {
+  const ctx = activeContext
+  if (ctx?.snapshot || ctx?.only) return false
+  return getSkipSilentLinesPref()
+}
+
+/**
+ * Question 59: does the queue play a line with nothing to hear through in
+ * silence? Only following the recordings, with "Skip lines with nothing to
+ * play" off — and for Play selected always, as if it were off (question 151,
+ * `runSkipsSilentLines`). Following the source it never does (the file's own
+ * clock, or the built-in one, decides that). The one answer for the queue
+ * here and for `linesPlaybackStopsAt` (the bar's Play button, Play selected,
+ * the chapter picker) and Play all's run into the next chapter.
+ */
+export function playsSilentLines(skipSilent: boolean, mode: AudioTimingMode): boolean {
+  return !skipSilent && mode === "audioFirst"
 }
 
 /**
@@ -2682,7 +2784,10 @@ function progLiveSec(): number {
   }
   const src = currentAudio
   if (src && !src.paused && slot.sourceWindow && src.currentTime < slot.sourceWindow.end) {
-    return slot.startSec + (src.currentTime - slot.sourceWindow.start)
+    // Question 152 review: never before the line's start — a part is ended a
+    // few ms early (SOURCE_EDGE_EARLY_SEC), and the next line carries on
+    // from there on the same recording.
+    return slot.startSec + Math.max(0, src.currentTime - slot.sourceWindow.start)
   }
   // A held clock (a take's pause, a silent verse, a line held under a layer)
   // reads exactly, not at its ticker's last beat.
@@ -3600,6 +3705,26 @@ function progLeadNowSec(lead: ProgLead): number {
  * ticks and corrected itself at each one: a stall, then a catch-up. Read
  * every frame, there is nothing to correct.
  */
+/**
+ * The merge of the live clock with Play selected (Nov 30, both): the queue's
+ * clock now (`queueLiveClockSec`), and — for a selected-lines run, whose
+ * clock is its own (its chosen lines end to end, or a take's own second) —
+ * where that is as a line (`runLine`) or a take (`runTake`), read the way
+ * `QueueProgress` says them, so the timeline places it on its own layout
+ * every frame as it places the published ticks. Null when it can't be read.
+ */
+export function queueLivePlace(): {
+  sec: number
+  runLine?: { cellId: string; sec: number }
+  runTake?: { cellId: string; audioId: string; sec: number }
+} | null {
+  const sec = queueLiveClockSec()
+  if (sec == null) return null
+  const runLine = progRunLineAt(sec)
+  const runTake = runTakeAt(sec)
+  return { sec, ...(runLine ? { runLine } : {}), ...(runTake ? { runTake } : {}) }
+}
+
 export function queueLiveClockSec(): number | null {
   if (state.kind !== "playing") return null
   if (progOwnsProgressClock()) {
@@ -4294,13 +4419,59 @@ function progCheckBoundary(): void {
     }
   }
   progPrepareAhead()
-  // The source's window end (live).
+  // The source's window end (live). Question 152: a beat lands up to 60 ms
+  // past it, and what plays on there is the next line's part of the
+  // recording — heard under Play selected, whose next line is elsewhere. So
+  // near the end a timer is aimed at it (`progSourceEdgeLeftSec`), as the
+  // source-following transport aims one at a part's end (`aimTakeEdge`).
   const el = currentAudio
-  if (el && slot.sourceWindow && !el.paused && el.currentTime >= slot.sourceWindow.end) {
+  if (el && slot.sourceWindow && !el.paused && progSourceEdgeLeftSec(slot, el) <= 0) {
+    progClearSourceEdgeTimer()
     // (Stage 3): with the clock, the clock ends the line; the original goes quiet.
     if (!progClock && progEffectiveClock(slot) === "source") progLineEnded(slot.startSec + slot.sourceLenSec)
     else progQuiet(el)
   }
+}
+
+/** Question 152: aimed at the end of the current line's part of the source
+ *  recording, between the 60 ms beats; `progSourceEdgeFor` is the line's
+ *  place in the programme it was aimed for. */
+let progSourceEdgeTimer: ReturnType<typeof setTimeout> | null = null
+let progSourceEdgeFor = -1
+/** A timer this close to a part's end ends it (LAYER_EARLY_SEC's twin): the
+ *  element's clock can read a hair short when the timer fires. */
+const SOURCE_EDGE_EARLY_SEC = 0.008
+
+function progClearSourceEdgeTimer(): void {
+  if (progSourceEdgeTimer == null) return
+  clearTimeout(progSourceEdgeTimer)
+  progSourceEdgeTimer = null
+}
+
+/**
+ * Question 152: what is left of `slot`'s part of the source recording playing
+ * on `el`, in seconds of real time — 0 once it is (all but) over. When it is
+ * near, inside the next beat, a timer is aimed at it that asks the boundary
+ * check again, so the part ends on time rather than up to a beat late. Every
+ * fire re-reads the live clock and programme, so a pause, seek, re-flow or
+ * new line in between leaves it nothing to do.
+ */
+function progSourceEdgeLeftSec(slot: ProgrammeSlot, el: HTMLAudioElement): number {
+  const win = slot.sourceWindow
+  if (!win) return Infinity
+  const leftSec = (win.end - el.currentTime) / (el.playbackRate || 1)
+  if (leftSec <= SOURCE_EDGE_EARLY_SEC) return 0
+  // A timer still waiting for a line no longer playing (a seek, a skip, a
+  // line its take ended first) gives way to this line's.
+  if (progSourceEdgeTimer != null && progSourceEdgeFor !== progIndex) progClearSourceEdgeTimer()
+  if (progSourceEdgeTimer == null && leftSec < (PROG_ENDSTOP_MS * 1.5) / 1000) {
+    progSourceEdgeFor = progIndex
+    progSourceEdgeTimer = setTimeout(() => {
+      progSourceEdgeTimer = null
+      progCheckBoundary()
+    }, Math.max(leftSec * 1000, 4))
+  }
+  return leftSec
 }
 
 function progStartEndStop(): void {
@@ -4310,6 +4481,7 @@ function progStartEndStop(): void {
 
 function progStopEndStop(): void {
   progClearRingOnTimer()
+  progClearSourceEdgeTimer()
   if (progEndStopTimer == null) return
   clearInterval(progEndStopTimer)
   progEndStopTimer = null
@@ -5584,10 +5756,11 @@ export function getQueueTimingMode(): AudioTimingMode {
 // ── AQU-1758: playback that ran off the end of its lines ────────────────────
 //
 // Not a stop and not a pause: the last line played out and there was nothing
-// after it. A book's timeline holds one chapter, and so does the run it
-// starts, so this is where the workspace carries Play all on into the next
-// chapter. Listeners are told after the queue has gone idle, so starting a new
-// run from one is safe.
+// after it. A book's timeline holds every chapter, and so does the run it
+// starts, so a run that ends here has played to the end of the book. A run
+// of one chapter is the only kind the workspace carries on into the next
+// chapter (lib/timeline/chapter-pick `carryPlayAllOn`). Listeners are told
+// after the queue has gone idle, so starting a new run from one is safe.
 /** How a run ran out: `playing` false when it was paused, and its lines that
  *  were left all went (AQU-2503) — Play all then carries on paused. */
 export interface RanOut { playing: boolean }
@@ -5614,12 +5787,14 @@ export interface PlayContext {
   /** Called when a cell starts playing — useful for scrolling into view. */
   onCellChange?: (cellIndex: number, cellId: string) => void
   /** FORTIFY: a deliberate subset of the file's lines — Play selected
-   *  (AQU-2123), a range or one line. The bar's keep-cells-fresh effect must
-   *  NOT swap the full file list in, or the run marches on through the file;
-   *  and the workspace does not carry it on into the next chapter. Its lines
-   *  are still kept fresh, each chosen line's copy taken from the strip, and a
-   *  line gone from its file (hidden or removed) still leaves it, as from any
-   *  run (AQU-2503). */
+   *  (AQU-2123), a range or one line. The run plays those lines and only
+   *  those: the bar's keep-cells-fresh effect must NOT swap the full file list
+   *  in, or the run marches on through the file; the workspace does not carry
+   *  it on into the next chapter; and following the source it seeks past what
+   *  lies between two chosen lines, at the exact end of each part (AQU-2579).
+   *  Its lines are still kept fresh, each chosen line's copy taken from the
+   *  strip, and a line gone from its file (hidden or removed) still leaves
+   *  it, as from any run (AQU-2503). */
   snapshot?: boolean
   /**
    * Sam, Nov 12 (question 44): a run of chosen lines over their file's list,
@@ -5633,6 +5808,14 @@ export interface PlayContext {
    * stop in the order it plays them, whatever start it is handed.
    */
   only?: ReadonlySet<string>
+  /**
+   * Question 151: the file's lines, for a run of only some of them (Play
+   * selected's snapshot run). Following the recordings, a line with nothing to
+   * hear lasts its stand-in length, from its words at a reading pace learned
+   * from the recorded lines: learned from these, the file's, so it lasts as
+   * long as the timeline draws it, whatever else is chosen. Absent, `cells`.
+   */
+  paceLines?: readonly CellData[]
 }
 
 let activeContext: PlayContext | null = null
@@ -5811,6 +5994,10 @@ export function planSeek(
  * open it; nothing left → stop. On legacy gap-y files the next window starts
  * ahead of the current position — no seek is planned, so the gap audio simply
  * plays through (the data-migration-free fix for pre-tiling imports).
+ *
+ * AQU-2579: a selected-lines run (`onlyItsLines`, a snapshot context) plays
+ * only its lines — what lies between two chosen lines is not one of them, so
+ * the next one further on than the rewind tolerance is sought to as well.
  */
 export function planAdvance(
   cells: CellData[],
@@ -5820,6 +6007,8 @@ export function planAdvance(
   /** The line that played: the one at `currentIdx`, unless it has just left
    *  the list (AQU-2503), when the lines after it start at `currentIdx + 1`. */
   played: CellData | undefined = cells[currentIdx],
+  /** AQU-2579: a selected-lines run (a snapshot context). */
+  onlyItsLines = false,
 ): AdvancePlan {
   let next = findNextPlayable(cells, currentIdx + 1)
   // AQU-981: one recording shared by several lines (a range uploaded as one
@@ -5838,7 +6027,8 @@ export function planAdvance(
     }
     if (!sameClip || !w) return { kind: "open", index: next }
     if (w.end > currentTimeSeconds) {
-      return w.start < currentTimeSeconds - REWIND_EPSILON_SEC
+      const ahead = w.start - currentTimeSeconds
+      return ahead < -REWIND_EPSILON_SEC || (onlyItsLines && ahead > REWIND_EPSILON_SEC)
         ? { kind: "seamless", index: next, seekTo: w.start }
         : { kind: "seamless", index: next }
     }
@@ -8662,7 +8852,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
     // reaching the window end as this cell's "ended" and advance. A line's own
     // take ends at its trim the same way.
     if (currentTrim && atSec >= currentTrim.end) {
-      applyAdvancePlan(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec), atSec)
+      applyAdvancePlan(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, atSec, undefined, activeContext?.snapshot), atSec)
       aimDueTimer()
       return
     }
@@ -8713,7 +8903,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
   audio.onended = () => {
     if (seq !== currentSeq) return
     const at = Number.isFinite(audio.duration) ? audio.duration : Number.POSITIVE_INFINITY
-    applyAdvancePlan(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at))
+    applyAdvancePlan(planAdvance(activeContext?.cells ?? [], currentIndex, currentAttachmentUrl, at, undefined, activeContext?.snapshot))
   }
   let triedBlobFallback = false
   audio.onerror = () => {
@@ -8927,7 +9117,7 @@ export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false
   // not count it).
   if (ctx.only) {
     const { only, ...rest } = ctx
-    ctx = { ...rest, cells: ctx.cells.filter((c) => only.has(c.id)), snapshot: true }
+    ctx = { ...rest, cells: ctx.cells.filter((c) => only.has(c.id)), snapshot: true, paceLines: rest.paceLines ?? ctx.cells }
     activeContext = ctx
     fromIndex = 0
   }
@@ -9011,11 +9201,37 @@ export function seekQueueInCell(cellId: string, seconds: number): boolean {
  * click-a-section all route through this. `play`: true = ensure playing,
  * false = cue paused, undefined = preserve the current playing/paused state.
  * No-op when the queue is idle — use startQueueAtTime from idle.
+ *
+ * Question 57: `ordinary` is what Play hands the queue on the surface the
+ * seek comes from (the timeline's lines), and `seconds` speaks its clock.
+ * During a selected-lines run, a seek to a moment outside the run's lines
+ * ends the run and starts ordinary Play there — `startQueueAtTime`, the same
+ * call Play makes — playing or paused as the run was. A seek inside one of
+ * its lines stays in the run.
  */
-export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}): void {
+export function seekQueueToTime(seconds: number, opts: { play?: boolean; ordinary?: PlayContext } = {}): void {
   const ctx = activeContext
   if (!ctx) return
   if (state.kind === "idle" || state.kind === "error") return
+  if (ctx.snapshot && opts.ordinary) {
+    const inRun = runSecondAt(opts.ordinary.cells, seconds)
+    if (inRun == null) {
+      startQueueAtTime(opts.ordinary, seconds, { play: opts.play ?? (state.kind === "playing" || state.kind === "loading") })
+      return
+    }
+    seconds = inRun
+  }
+  // The merge with the film bundle (question 44's `only`): a run of chosen
+  // lines over their file's list already speaks the file's clock, so a
+  // moment on a line that is not one of its chosen lines starts ordinary Play
+  // there, as above.
+  if (ctx.only && opts.ordinary && timingMode === "audioFirst" && programme && programme.slots.length > 0) {
+    const slot = slotAtProgrammeSec(programme, seconds)
+    if (slot && !ctx.only.has(slot.cellId)) {
+      startQueueAtTime(opts.ordinary, seconds, { play: opts.play ?? (state.kind === "playing" || state.kind === "loading") })
+      return
+    }
+  }
   if (timingMode === "audioFirst" && programme && programme.slots.length > 0) {
     // SUB-53: `seconds` is a PROGRAMME second here — the ruler, the playhead
     // and the transport all speak that clock in audio-first. (When the
@@ -9030,6 +9246,11 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
   const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
   const plan = planSeek(ctx.cells, dubbingLineIndex(), currentAttachmentUrl, Math.max(0, seconds))
   if (plan.kind === "none") return
+  // Question 57 review: a selected-lines run plays only its lines, so a
+  // moment before the chosen line found goes to that line's start — the line
+  // marked is the line heard.
+  const runLine = ctx.snapshot ? trimWindowForCell(ctx.cells[plan.index]) : null
+  if (runLine && plan.seconds < runLine.start) plan.seconds = runLine.start
   if (!currentAudio) {
     // Still loading — reopen at the target instead of racing the resolve.
     void playAt(plan.index, { atSeconds: plan.seconds, autoplay: wantPlay, explicit: true })
@@ -9058,6 +9279,37 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
   // A seek is a user-chosen target (AQU-660): if the destination clip's bytes
   // are missing, surface that there instead of skipping to a neighbour.
   void playAt(plan.index, { atSeconds: plan.seconds, autoplay: wantPlay, explicit: true })
+}
+
+/**
+ * Question 57: a second on the clock of the whole of `file` (what ordinary
+ * Play would play), as a second on the running selected-lines run's own
+ * clock — or null when the line ordinary Play would be on there is not one of
+ * the run's. Following the source both speak file seconds. Following the
+ * recordings the run lays only its own lines end to end, so a second inside
+ * one of them moves to the same place in that line's slot of the run, and a
+ * second past the file's last line is the run's only when that line is the
+ * run's last. Any other second no line owns is handed back as it is.
+ */
+function runSecondAt(file: CellData[], seconds: number): number | null {
+  if (timingMode === "audioFirst" && programme && programme.slots.length > 0) {
+    const whole = playedProgramme(file, progTracks())?.programme
+    const fileSlot = whole ? slotAtProgrammeSec(whole, seconds) : null
+    if (whole && !fileSlot && seconds >= whole.totalSec) {
+      // Past the file's last line: the run's own past-the-end only when that
+      // line is the run's last too; otherwise ordinary Play's.
+      const fileLast = whole.slots[whole.slots.length - 1]?.cellId
+      const runLast = programme.slots[programme.slots.length - 1]?.cellId
+      return fileLast != null && fileLast === runLast ? programme.totalSec + (seconds - whole.totalSec) : null
+    }
+    if (!fileSlot) return seconds
+    const runSlot = programme.byCellId.get(fileSlot.cellId)
+    if (!runSlot) return null
+    return runSlot.startSec + Math.min(Math.max(0, seconds - fileSlot.startSec), Math.max(0, runSlot.slotLenSec - 0.001))
+  }
+  const i = findCellAtTime(file, seconds)
+  if (i < 0) return seconds
+  return (activeContext?.cells ?? []).some((c) => c.id === file[i].id) ? seconds : null
 }
 
 function syncPlayState(wantPlay: boolean): void {
@@ -9814,7 +10066,7 @@ function dubbingMoveOn(before: readonly CellData[], cells: CellData[], from: num
   }
   const goneId = "cellId" in state ? state.cellId : undefined
   const gone = goneId ? before.find((c) => c.id === goneId) : undefined
-  const plan: AdvancePlan = from < 0 ? { kind: "stop" } : planAdvance(cells, from - 1, currentAttachmentUrl, now, gone)
+  const plan: AdvancePlan = from < 0 ? { kind: "stop" } : planAdvance(cells, from - 1, currentAttachmentUrl, now, gone, ctx?.snapshot)
   applyAdvancePlan(plan, now, state.kind === "playing", ranOut)
 }
 

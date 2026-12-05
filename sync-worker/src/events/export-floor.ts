@@ -1,11 +1,9 @@
 // Shared export-floor resolver for sync-worker routes (AQU-253).
 //
-// Both export-route.ts (single-file USFM) and export-bundle-route.ts (project
-// zip) need the same org-level floor lookup. Extracting it here ensures:
-//   1. The default (MAINTAINER=600) can't drift between the two routes.
-//   2. The resolver uses ROLE.MAINTAINER (typed constant) rather than a
-//      hardcoded literal — see export-bundle-route.ts which previously
-//      used `const MAINTAINER = 600` inline.
+// export-route.ts (single-file USFM) and originals-bundle-route.ts share this
+// org-level floor lookup, so the default (ROLE.MAINTAINER) can't drift between
+// routes. (A project-zip route, export-bundle-route.ts, also used it until it
+// was removed along with the overview's "Download deliverable" button.)
 //
 // NOTE: this floor gates DELIVERABLE / server-rendered formats (USFM, zip).
 // Client-side formats (txt/md/tsv/csv/xlf/tmx/vtt) run over already-fetched

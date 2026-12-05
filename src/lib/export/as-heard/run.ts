@@ -27,6 +27,7 @@ import {
   type UnreadTake,
 } from "./write"
 import { uniqueEntryNames, zipStore } from "./zip-store"
+import { pushListOverruns } from "@/lib/export/episode-overrun"
 
 export interface AsHeardJob extends AsHeardArgs {
   io: AsHeardIo
@@ -53,6 +54,9 @@ export type AsHeardShape =
        *  voice's recordings (By chapter): turned down whole only if it would
        *  pass full scale (`WriteContext.oneVoiceAsRecorded`). */
       oneVoiceAsRecorded?: boolean
+      /** AQU-2811: no two clips heard at once — a clip that starts while the
+       *  one before it still sounds is moved later (`pushListOverruns`). */
+      noOverlap?: boolean
     }
   | ({ shape: "stems" } & StemOptions)
   | ({ shape: "clips" } & ClipOptions)
@@ -264,7 +268,8 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   const inParts = shape.shape === "mix" && shape.parts ? new Set(shape.parts.flatMap((p) => [...p.lineIds])) : null
   const listsOf = (args: AsHeardArgs): { whole: AsHeardList; lists: AsHeardList[] } => {
     const scoped = inParts && args.cells.some((c) => !inParts.has(c.id)) && !args.lineIds ? { ...args, lineIds: inParts } : args
-    const whole = buildAsHeardList(scoped)
+    const built = buildAsHeardList(scoped)
+    const whole = shape.shape === "mix" && shape.noOverlap ? pushListOverruns(built) : built
     return { whole, lists: shape.shape === "mix" && shape.parts ? splitAsHeardList(whole, shape.parts.map((part) => part.lineIds)) : [whole] }
   }
   const stamped = shape.shape === "clips"

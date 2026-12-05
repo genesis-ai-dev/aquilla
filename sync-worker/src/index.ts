@@ -75,7 +75,6 @@ import { handleMigrateWebhookRequest } from "./events/migrate-webhook-route"
 import { handleSourceUploadRequest } from "./events/source-upload-route"
 import { handleRevisionsRequest } from "./events/revisions-route"
 import { handleExportSourceRequest } from "./events/export-route"
-import { handleExportBundleRequest } from "./events/export-bundle-route"
 import { handleOriginalDownloadRequest } from "./events/original-download-route"
 import { handleOriginalsBundleRequest } from "./events/originals-bundle-route"
 import { handleRebuildProjectionRequest } from "./events/rebuild"
@@ -652,8 +651,6 @@ const worker = {
     if (revisionsResponse) return revisionsResponse
     const exportSourceResponse = await handleExportSourceRequest(request, env)
     if (exportSourceResponse) return exportSourceResponse
-    const exportBundleResponse = await handleExportBundleRequest(request, env)
-    if (exportBundleResponse) return exportBundleResponse
     const originalDownloadResponse = await handleOriginalDownloadRequest(request, env)
     if (originalDownloadResponse) return originalDownloadResponse
     const originalsBundleResponse = await handleOriginalsBundleRequest(request, env)

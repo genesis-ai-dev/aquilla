@@ -81,6 +81,7 @@ import type { SkippedClip } from "@/lib/export/as-heard/render"
 import { trackVolumeOverrides, withTrackVolumes } from "@/lib/audio/track-volume"
 import { monoMeterHeldCount, withMonoLoudness } from "@/lib/export/mono-loudness"
 import { MonoLoudnessOption } from "@/components/MonoLoudnessOption"
+import { EpisodeExportOptions } from "@/components/EpisodeExportOptions"
 import { downloadSourceFile, downloadProjectZip, fetchSourceSidecar, fetchRemovedCells } from "@/lib/sync/source-export"
 import { exportPlainTextStructured } from "@/lib/export/exporters/plaintext"
 import { exportMarkdownStructured } from "@/lib/export/exporters/markdown"
@@ -841,6 +842,19 @@ export function ExportDialog({
   const [lineAudioFormat, setLineAudioFormat] = useState<ExportDialogMemory["lineAudioFormat"]>("original")
   // Sam, question 93: mono loudness as heard (default) or as a meter reads it.
   const [monoLoudness, setMonoLoudness] = useState<ExportDialogMemory["monoLoudness"]>("heard")
+  const [episodeLayout, setEpisodeLayout] = useState<ExportDialogMemory["episodeLayout"]>("timed")
+  // AQU-2811: the last full-episode preview, as an object URL. Dropped (and
+  // revoked) on close and when the layout changes, so what plays is never an
+  // older build than the settings on screen.
+  const [episodePreviewUrl, setEpisodePreviewUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!episodePreviewUrl) return
+    return () => URL.revokeObjectURL(episodePreviewUrl)
+  }, [episodePreviewUrl])
+  useEffect(() => {
+    if (!open) setEpisodePreviewUrl(null)
+  }, [open])
+
   /** Which audio deliverable the Audio card will produce. Mix tracks, a review
    *  folder, and a chapter stitch share a card and a button rather than
    *  competing as separate entries in the format list. */
@@ -891,6 +905,7 @@ export function ExportDialog({
       setIncludeChapterHeadings(remembered.includeChapterHeadings)
       setLineAudioFormat(remembered.lineAudioFormat)
       setMonoLoudness(remembered.monoLoudness)
+      setEpisodeLayout(remembered.episodeLayout)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
@@ -1140,6 +1155,7 @@ export function ExportDialog({
       includeChapterHeadings,
       lineAudioFormat,
       monoLoudness,
+      episodeLayout,
     })
   }, [
     open,
@@ -1155,6 +1171,7 @@ export function ExportDialog({
     includeChapterHeadings,
     lineAudioFormat,
     monoLoudness,
+    episodeLayout,
   ])
 
   /**
@@ -1769,10 +1786,13 @@ export function ExportDialog({
        audioCues?: boolean
       /** The person has said yes to the full-episode export's confirm step. */
       confirmed?: boolean
+      /** AQU-2811: build the full episode and play it in the dialog instead of
+       *  downloading it. Skips the confirm step — nothing is written to disk. */
+      preview?: boolean
     },
   ) {
     if (!activeFileId) return
-    if ((overrideFormat ?? format) === "audio-episode" && !opts?.confirmed && episodeEstimate.clips > 0) {
+    if ((overrideFormat ?? format) === "audio-episode" && !opts?.confirmed && !opts?.preview && episodeEstimate.clips > 0) {
       setEpisodeConfirmOpen(true)
       return
     }
@@ -2040,6 +2060,7 @@ export function ExportDialog({
           clockLengthSec: exportClockSec,
           ...audioApproval,
           singleTrack: episode,
+          episodeLayout,
           signal: abort?.signal,
           resolveName: resolveCharacterName,
           settings: ttsSettings,
@@ -2096,6 +2117,17 @@ export function ExportDialog({
             toast.update(exportToastRef.current, { type: "error", title: msg })
           } else {
             toast.add({ type: "error", title: msg })
+          }
+          exportToastRef.current = null
+          return
+        }
+        if (episode && opts?.preview) {
+          // AQU-2811: the same file, played here rather than downloaded.
+          setEpisodePreviewUrl(URL.createObjectURL(result.blob))
+          const readyMsg = t("importExport.status.episodePreviewReady")
+          setStatus({ kind: "ok", msg: readyMsg })
+          if (exportToastRef.current != null) {
+            toast.update(exportToastRef.current, { type: "success", title: readyMsg })
           }
           exportToastRef.current = null
           return
@@ -2755,12 +2787,26 @@ export function ExportDialog({
    * list everywhere else.
    */
   /** What the full-episode export will hand over, said before it is asked for. */
-  const renderEpisodeEstimate = () =>
-    episodeEstimateText && (
-      <p data-testid="export-episode-estimate" className="text-xs leading-relaxed text-muted-foreground">
-        {episodeEstimateText}
-      </p>
-    )
+  const renderEpisodeEstimate = () => (
+    <>
+      {episodeEstimateText && (
+        <p data-testid="export-episode-estimate" className="text-xs leading-relaxed text-muted-foreground">
+          {episodeEstimateText}
+        </p>
+      )}
+      <EpisodeExportOptions
+        layout={episodeLayout}
+        onLayoutChange={(next) => {
+          setEpisodeLayout(next)
+          setEpisodePreviewUrl(null)
+        }}
+        previewUrl={episodePreviewUrl}
+        previewing={episodeRunning}
+        canPreview={episodeEstimate.clips > 0}
+        onPreview={() => void handleExport("audio-episode", { preview: true })}
+      />
+    </>
+  )
 
   const renderCharacterPreview = () => {
           // WHICH DELIVERABLE THIS DESCRIBES. A dubbing file picks the shape on

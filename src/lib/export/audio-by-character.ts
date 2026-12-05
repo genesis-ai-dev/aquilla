@@ -17,6 +17,7 @@
 // This module says who a line belongs to, previews who is recorded, and names
 // the files. It places nothing.
 
+import type { EpisodeLayout } from "@/lib/export/episode-overrun"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { assignedCastVoiceId, resolveCastVoice } from "@/lib/audio/voices"
@@ -346,6 +347,10 @@ export interface ExportAudioArgs {
    * its place). The blob that comes back is that file, not a zip.
    */
   singleTrack?: boolean
+  /** AQU-2811, single track only: "no-overlap" moves a line later when the
+   *  take before it is still speaking (episode-overrun.ts) instead of summing
+   *  the two. Absent or "timed": every line at its own time. */
+  episodeLayout?: EpisodeLayout
   /** Stops the export between takes. The promise rejects with the signal's
    *  AbortError, and nothing is downloaded. */
   signal?: AbortSignal
@@ -471,7 +476,9 @@ export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<Exp
         io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
         format: args.format, onProgress: args.onProgress,
       },
-      { shape: "mix", name: `${prefix}full-episode` },
+      // AQU-2811: "no-overlap" moves a line later while the take before it
+      // is still speaking; "timed" (the default) keeps every line at its time.
+      { shape: "mix", name: `${prefix}full-episode`, noOverlap: args.episodeLayout === "no-overlap" },
     )
     const report = reportOf(mixed)
     const entry = mixed.entries[0]

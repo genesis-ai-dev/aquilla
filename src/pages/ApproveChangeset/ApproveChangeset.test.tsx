@@ -94,7 +94,8 @@ describe("ApproveChangeset", () => {
         command: "CreateProject",
         projectName: "Brand New",
         newProjectId: "brand-new",
-        targetOrg: "10",
+        targetOrg: "Acme",
+        targetOrgId: "10",
         warnings: [],
       },
     }
@@ -107,6 +108,9 @@ describe("ApproveChangeset", () => {
     expect(screen.getByText("CreateProject")).toBeInTheDocument()
     expect(screen.getByText("Brand New")).toBeInTheDocument()
     expect(screen.getByText("brand-new")).toBeInTheDocument()
+    // The org shows by name; its id is only a hover hint, never a fact line.
+    expect(screen.getByText("Acme")).toHaveAttribute("title", "10")
+    expect(screen.queryByText(/target org id/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/No changes summarized/i)).not.toBeInTheDocument()
   })
 
@@ -116,7 +120,8 @@ describe("ApproveChangeset", () => {
       summary: {
         command: "AddOrgMember",
         orgMemberUsername: "bob",
-        targetOrg: "Acme (id 10)",
+        targetOrg: "Acme",
+        targetOrgId: "10",
         orgMemberNewRole: "contributor",
         orgMemberCurrentRole: "not a member",
         warnings: [],
@@ -131,7 +136,7 @@ describe("ApproveChangeset", () => {
     // reading the raw plan — a blind approval is the failure mode here.
     expect(await screen.findByText("AddOrgMember")).toBeInTheDocument()
     expect(screen.getByText("bob")).toBeInTheDocument()
-    expect(screen.getByText("Acme (id 10)")).toBeInTheDocument()
+    expect(screen.getByText("Acme")).toBeInTheDocument()
     expect(screen.getByText("contributor")).toBeInTheDocument()
     expect(screen.getByText(/org member new role/i)).toBeInTheDocument()
     expect(screen.queryByText(/No changes summarized/i)).not.toBeInTheDocument()

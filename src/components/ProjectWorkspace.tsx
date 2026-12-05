@@ -15885,6 +15885,9 @@ export function ProjectWorkspace() {
     if (!STATION_PICKS.wayIn.followTimelineSelection || !stationShowingRef.current) return
     if (owner) openInStation({ fileId: owner.fileId, cellId, audioId })
   }, [setDockTab])
+  // AQU-2811: clicking off the clip on the timeline closes its inspector; the
+  // Voices rail falls back to Make speech (VoiceSidebar).
+  const handleTakeDeselected = useCallback(() => setInspectedTake(null), [])
   // AQU-928: transcribe EXACTLY the sections selected on the timeline. Same
   // per-cell path (and same post-run flush/revalidate) as transcribe-all, only
   // the cell list is the user's selection instead of the whole file — so the
@@ -20275,12 +20278,12 @@ export function ProjectWorkspace() {
       state: { backgroundLocation: location, projectSettingsModalDepth: 1 },
     })
   })
-  // AQU-1601: "Add lane…" opens Languages too, scrolled to its "Add a
-  // target lane" field (AQU-2031). EditorTable withholds the item from
-  // anyone below maintainer.
+  // AQU-1601: "Manage language lanes…" opens Languages too, without
+  // opening the add form: lanes are also renamed and archived there.
+  // EditorTable withholds the item from anyone below maintainer.
   const handleAddLane = useStableCallback(() => {
     if (!projectId) return
-    navigate(projectLanguageSettingsPath(projectId, "add-lane"), {
+    navigate(projectLanguageSettingsPath(projectId, "languages"), {
       state: { backgroundLocation: location, projectSettingsModalDepth: 1 },
     })
   })
@@ -21753,6 +21756,7 @@ export function ProjectWorkspace() {
                     takeMenuRefusals={timelineTakeMenuRefusals}
                     onEditInStation={STATION_PICKS.wayIn.takeMenuItem ? handleEditInStation : undefined}
                     onTakeChosen={handleTakeChosen}
+                    onTakeDeselected={handleTakeDeselected}
                     onHistoryResult={reportHistory}
                     onTogglePlay={handleTimelineTogglePlay}
                     onRequestLinkVideo={() => setLinkVideoOpen(true)}
@@ -22148,9 +22152,8 @@ export function ProjectWorkspace() {
             // no target-language field, so the person landed on what looked like
             // a search they never ran.
             onEditTargetLanguage={handleEditTargetLanguage}
-            // AQU-1601: "Add lane…" opens Languages too, scrolled to its "Add a
-            // target lane" field (AQU-2031). EditorTable withholds the item from
-            // anyone below maintainer.
+            // AQU-1601: "Manage language lanes…" opens Languages too.
+            // EditorTable withholds the item from anyone below maintainer.
             onAddLane={handleAddLane}
             // AQU-1271: the add-to-terminology popover offers this when the
             // project has no prefix/suffix inventory for its matcher yet.

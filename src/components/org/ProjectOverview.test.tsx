@@ -137,12 +137,12 @@ type PortfolioProject = import("@/lib/frontier/portfolio").PortfolioProject
 
 // deadlineStatus stub — we control it per test via module-level variable
 let _deadlineStatusResult: "overdue" | "soon" | "ok" | null = null
-const getPortfolio = vi.fn((_jwt: string, _orgId: number): Promise<PortfolioProject[]> => Promise.resolve([]))
+const getPortfolio = vi.fn((_jwt: string, _orgId: number, _projectId?: string): Promise<PortfolioProject[]> => Promise.resolve([]))
 vi.mock("@/lib/frontier/portfolio", async (importActual) => ({
   // Media redesign slice 1: the real language-by-language measures
   // (portfolioMeasure, laneStartedPct, …), which the stubs below never touch.
   ...(await importActual<typeof import("@/lib/frontier/portfolio")>()),
-  getPortfolio: (jwt: string, orgId: number) => getPortfolio(jwt, orgId),
+  getPortfolio: (...args: Parameters<typeof getPortfolio>) => getPortfolio(...args),
   // Real implementations — tests must not override these with wrong stubs
   // AQU-1566: audio is measured against the server's audio total (a dubbing
   // file's cue sheet), falling back to totalCells for an older server.
@@ -253,10 +253,6 @@ vi.mock("@/lib/sync/cloud-projects", async (importOriginal) => ({
     projects: await fetchAccessibleProjects(jwt),
   }),
   resolveCloudProjectResult: vi.fn(async () => ({ ok: true as const, project: { id: "p1", orgId: 1 } })),
-}))
-const downloadProjectBundle = vi.fn()
-vi.mock("@/lib/sync/export-bundle", () => ({
-  downloadProjectBundle: (...a: unknown[]) => downloadProjectBundle(...a),
 }))
 
 // AQU-500: stub the shared download helper so CSV-export tests can assert on
@@ -1222,28 +1218,6 @@ describe("ProjectOverview archive/restore", () => {
     expect(screen.queryByTestId("overview-archived-notice")).not.toBeInTheDocument()
   })
 
-  it("maintainer sees Download deliverable in overflow; clicking triggers the bundle download", async () => {
-    useProject.mockReturnValue({
-      project: projectRecord({ level: 600, files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: "x", cellCount: 0 }] }),
-      status: "ready",
-      refresh,
-    })
-    fetchSyncToken.mockResolvedValue({ token: "tok" })
-    fetchProjectFiles.mockResolvedValue([fileSummary(1)])
-    downloadProjectBundle.mockResolvedValue(undefined)
-    renderOverview()
-
-    // Open overflow
-    const moreBtn = await screen.findByRole("button", { name: "More actions" })
-    fireEvent.click(moreBtn)
-
-    const btn = await screen.findByRole("menuitem", { name: "Download deliverable" })
-    fireEvent.click(btn)
-    await waitFor(() =>
-      expect(downloadProjectBundle).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", fileId: "f1" })),
-    )
-  })
-
   it("non-maintainer does not see the overflow menu", async () => {
     useProject.mockReturnValue({
       project: projectRecord({ level: 400, files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: "x", cellCount: 0 }] }),
@@ -1577,7 +1551,7 @@ describe("ProjectOverview project-only invitee access (AQU-474)", () => {
     renderOverview()
 
     // Portfolio was queried using the project's own orgId (99), not activeOrgId (null).
-    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99))
+    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99, "p1"))
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -1599,7 +1573,7 @@ describe("ProjectOverview project-only invitee access (AQU-474)", () => {
     renderOverview()
 
     await screen.findByRole("button", { name: "Open project" })
-    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99))
+    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99, "p1"))
     expect(getPortfolio).not.toHaveBeenCalledWith("jwt", 1)
     // (The sidebar reads the ACTIVE org's settings for its own nav, so org 1
     // may appear among all calls; the overview's own read is org 99's.)

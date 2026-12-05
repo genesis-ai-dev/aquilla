@@ -386,6 +386,8 @@ export const ru: Catalog = {
   "error.monday.removeLink": "Не удалось удалить связь с доской Monday.com.",
   "error.monday.analyze": "Не удалось построить предложение по сопоставлению доски.",
   "error.monday.sync": "Не удалось отправить этот проект в Monday.com.",
+  "error.monday.addColumns": "Не удалось добавить столбцы на доску Monday.com.",
+  "error.monday.newBoard": "Не удалось создать новую доску в Monday.com.",
   "error.airtable.loadConnection": "Не удалось загрузить состояние подключения к Airtable.",
   "error.airtable.connect": "Не удалось подключить Airtable. Попробуйте ещё раз.",
   "error.airtable.tokenRejected": "Airtable не принял этот токен. Проверьте, что вы скопировали его целиком и что он не был удалён.",

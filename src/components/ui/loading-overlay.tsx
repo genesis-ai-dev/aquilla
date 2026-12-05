@@ -182,7 +182,9 @@ function NeutralLoadingTemplate() {
         <div className="flex h-[52px] shrink-0 items-center px-4">
           <LoadingCursor plain />
         </div>
-        <div className="m-2 flex min-h-0 flex-1 flex-col rounded-xl border bg-background">
+        {/* Same insets as AppShell's main card (no top margin), so the card
+            does not drop 8px when the real shell replaces this one. */}
+        <div className="mx-2 mb-2 flex min-h-0 flex-1 flex-col rounded-xl border bg-background">
           <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
             <LoadingCursor className="text-xl" />
           </div>

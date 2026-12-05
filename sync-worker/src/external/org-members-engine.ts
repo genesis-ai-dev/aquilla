@@ -212,7 +212,10 @@ export async function prepareOrgMember(
   const summary: ChangesetSummary = {
     command: cmd.kind,
     orgMemberUsername: gate.targetUsername,
-    targetOrg: gate.orgName ? `${gate.orgName} (id ${gate.orgId})` : String(gate.orgId),
+    // The org's name only; the id rides in targetOrgId for telling apart two
+    // orgs with the same name.
+    targetOrg: gate.orgName?.trim() || 'an unnamed organization',
+    targetOrgId: String(gate.orgId),
     ...(cmd.kind === 'RemoveOrgMember'
       ? {}
       : { orgMemberNewRole: orgRoleName(cmd.role) }),

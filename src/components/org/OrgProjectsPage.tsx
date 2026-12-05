@@ -32,6 +32,7 @@ import {
   resolveUpdatedFilter,
   type UpdatedFilter,
 } from "./project-updated-filter"
+import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettingsMayHaveMoved"
 import {
   useOrgPortfolio,
   type StatusFilter,
@@ -79,9 +80,9 @@ export function OrgProjectsPage() {
   const orgSettings = useOrgSettings(activeOrg ? activeOrgId : null, activeOrg?.role?.level)
   // AQU-1913: the org settings version, so an org default changed elsewhere
   // re-reads the numbers.
-  const portfolio = useOrgPortfolio(activeOrg ? activeOrgId : null, activeOrg?.name, {
-    orgSettingsVersion: orgSettings.version,
-  })
+  // The directory owns the rows. Only consume the shared catalog maps and filters here.
+  const portfolio = useOrgPortfolio(null)
+
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   // AQU-1040: designated-PM narrowing, composed with the status filter below.
@@ -110,6 +111,10 @@ export function OrgProjectsPage() {
     bumpPortfolio()
     setDirectoryTick((tick) => tick + 1)
   }, [bumpPortfolio])
+
+  useRereadWhenSettingsMayHaveMoved(handleLanesChanged, {
+    enabled: Boolean(jwt && activeOrg), orgId: activeOrgId, orgSettingsVersion: orgSettings.version,
+  })
 
   const directory = useProjectDirectory({
     jwt,

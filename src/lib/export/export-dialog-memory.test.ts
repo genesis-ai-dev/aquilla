@@ -153,3 +153,17 @@ describe("a stored value that cannot be trusted", () => {
     }
   })
 })
+
+describe("the full-episode layout before anyone picks one", () => {
+  // A dub goes back under the picture, so a line must land on its cue. The
+  // "no-overlap" layout moves lines later after long takes, and as the default
+  // it shipped a line cued at 1:03.05 at 1:04.22 (Wendi, 2026-12-04).
+  it("keeps every line at its own time", () => {
+    expect(readExportMemory("sam", "p1").episodeLayout).toBe("timed")
+  })
+
+  it("still remembers someone who chose to push long lines apart", () => {
+    writeExportMemory("sam", "p1", { ...DEFAULT_EXPORT_MEMORY, episodeLayout: "no-overlap" })
+    expect(readExportMemory("sam", "p1").episodeLayout).toBe("no-overlap")
+  })
+})

@@ -17,7 +17,7 @@
 
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import type { GainPoint } from "@/lib/audio/volume-line"
-import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
 
 // ── Kind union (must mirror sync-worker/src/events/types.ts) ──────────────
 
@@ -847,6 +847,8 @@ export interface OutboxEventPayloads {
     match?: TermMatchOptions
     /** AQU-1693: the Bible entity the concept names. */
     externalIds?: ConceptExternalIds
+    /** How to say the source term. */
+    pronunciation?: ConceptPronunciation
   }
   // Partial patch: only the keys present are written, so two people editing
   // different fields of one concept both survive. `renderings` is replaced
@@ -860,6 +862,8 @@ export interface OutboxEventPayloads {
     match?: TermMatchOptions
     /** AQU-1693: replaces the links wholesale; `{}` unlinks. */
     externalIds?: ConceptExternalIds
+    /** Replaces the pronunciation wholesale; `{}` clears it. */
+    pronunciation?: ConceptPronunciation
   }
   "term.delete": {
     conceptId: string // soft-delete: stamps deleted_at

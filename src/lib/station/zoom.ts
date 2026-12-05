@@ -126,6 +126,17 @@ export function snapStep(w: number, laneWidthPx: number): number | null {
   return null
 }
 
+/**
+ * q193 (Sam, Dec 5): whether the transport's readouts (the time under Play,
+ * Start and End) read to the millisecond with the sample number. The same
+ * point where a dragged point's time tag stops reading hundredths: once 10 ms
+ * is wider than 3 px, hundredths can't place what is on screen. Normal zoom
+ * keeps hundredths.
+ */
+export function readsMs(w: number, laneWidthPx: number): boolean {
+  return laneWidthPx > 0 && snapStep(w, laneWidthPx) !== 0.01
+}
+
 /** A time on the snap grid, or as it is when snapping is off. */
 export function snapTime(t: number, step: number | null): number {
   if (step == null) return t

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { envelopePathD } from "@/lib/audio/waveform-shape"
 import { viewPeaks } from "@/lib/station/render"
-import { sliderOf, snapStep, spanAtSlider, spanReading, ZOOM_KEY_STEP } from "@/lib/station/zoom"
+import { formatSampleNumber, formatStationTimeMs, readsMs, sliderOf, snapStep, spanAtSlider, spanReading, ZOOM_KEY_STEP } from "@/lib/station/zoom"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -217,19 +217,39 @@ export function StationTransport({
   const t = useT()
   const [typing, setTyping] = useState<"start" | "end" | null>(null)
   const [typed, setTyped] = useState("")
+  // q193: what the field was filled with, and whether it reads to the ms.
+  const [typedFrom, setTypedFrom] = useState<{ text: string; ms: boolean }>({ text: "", ms: false })
   const inputRef = useRef<HTMLInputElement | null>(null)
   useEffect(() => {
     if (typing) inputRef.current?.select()
   }, [typing])
 
+  // q193 (Sam, Dec 5): zoomed in past what hundredths can place, the time
+  // under Play and Start / End read to the millisecond with the sample number
+  // (the ruler's own formats), and Start / End take milliseconds typed.
+  const ms = readsMs(ed.view.w, ed.view.laneWidth)
+  const sampleRate = ed.view.rate
+  const timeText = (sec: number) => (ms ? formatStationTimeMs(sec) : formatStationTime(sec))
+  const timeWithSample = (sec: number, sampleAt: number) =>
+    ms ? t("editor.station.timeAtSample", { time: formatStationTimeMs(sec), n: formatSampleNumber(Math.floor(sampleAt * sampleRate)) }) : formatStationTime(sec)
+
   const startTyping = (which: "start" | "end") => {
     if (!editable) return
     ed.clearSel()
     setTyping(which)
-    setTyped(formatStationTime(which === "start" ? ed.trimA : ed.trimB))
+    const text = timeText(which === "start" ? ed.trimA : ed.trimB)
+    setTypedFrom({ text, ms })
+    setTyped(text)
   }
   const setTypedTime = () => {
-    const v = parseStationTime(typed)
+    const fine = typedFrom.ms
+    // Enter on the millisecond time as it was filled in leaves the edge where
+    // it is, between milliseconds, rather than rounding it.
+    if (fine && typed.trim() === typedFrom.text) {
+      setTyping(null)
+      return
+    }
+    const v = parseStationTime(typed, fine)
     if (v == null) {
       onMessage(t("editor.station.badTime"))
       return
@@ -242,9 +262,12 @@ export function StationTransport({
   const range = isRange(ed.sel)
   const playTip = ed.playing ? t("editor.station.pause") : range ? t("editor.station.playSelection") : t("editor.station.play")
   const at = ed.playT != null ? Math.max(0, Math.min(ed.trimB, ed.playT) - ed.trimA) : 0
+  // The sample is the take's own, as the ruler counts them.
+  const atSample = ed.trimA + at
   const field = (which: "start" | "end") => {
     const label = which === "start" ? t("editor.station.start") : t("editor.station.end")
-    const value = formatStationTime(which === "start" ? ed.trimA : ed.trimB)
+    const edge = which === "start" ? ed.trimA : ed.trimB
+    const value = timeWithSample(edge, edge)
     if (typing === which) {
       return (
         <span className="inline-flex h-[26px] items-center gap-1 rounded-[4.8px] border border-sky-500 bg-background px-1.5 text-[11.5px] text-muted-foreground ring-3 ring-sky-500/15">
@@ -274,7 +297,11 @@ export function StationTransport({
       <button
         type="button"
         data-testid={`station-field-${which}`}
-        title={which === "start" ? t("editor.station.typeStartTip") : t("editor.station.typeEndTip")}
+        title={
+          which === "start"
+            ? t(ms ? "editor.station.typeStartTipMs" : "editor.station.typeStartTip")
+            : t(ms ? "editor.station.typeEndTipMs" : "editor.station.typeEndTip")
+        }
         disabled={!editable}
         onClick={() => startTyping(which)}
         className="h-[26px] cursor-text rounded-[4.8px] border border-transparent px-1.5 text-[11.5px] text-muted-foreground hover:border-border disabled:cursor-default disabled:hover:border-transparent"
@@ -363,7 +390,7 @@ export function StationTransport({
         )}
         {/* Item 26 */}
         <span data-testid="station-time" className="text-[11px] text-muted-foreground tabular-nums">
-          {t("editor.station.timeOf", { at: formatStationTime(at), len: formatStationTime(ed.trimB - ed.trimA) })}
+          {t("editor.station.timeOf", { at: timeWithSample(at, atSample), len: timeText(ed.trimB - ed.trimA) })}
         </span>
         {/* Item 31, AQU-2670: the zoom (board 84 B). */}
         <StationZoom ed={ed} />
@@ -409,7 +436,7 @@ export function StationTransport({
         )}
         {typing ? (
           <div className="flex items-center justify-end gap-2 [grid-area:1/1]">
-            <span className="text-[11.5px] text-muted-foreground">{t("editor.station.typeHelp")}</span>
+            <span className="text-[11.5px] text-muted-foreground">{t(typedFrom.ms ? "editor.station.typeHelpMs" : "editor.station.typeHelp")}</span>
             <Button type="button" size="xs" onClick={setTypedTime}>
               {t("editor.station.set")}
             </Button>

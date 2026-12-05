@@ -6,6 +6,7 @@ import {
   rulerStepFor,
   rulerTicksFor,
   sliderOf,
+  readsMs,
   snapStep,
   spanAtSlider,
   spanLimits,
@@ -79,6 +80,13 @@ describe("the Station's zoom (AQU-2670)", () => {
     expect(snapStep(0.4, LANE)).toBe(0.001)
     expect(snapStep(0.02, LANE)).toBeNull()
     expect(snapStep(48 / R, LANE)).toBeNull()
+  })
+
+  it("reads the transport to the ms once 10 ms is wider than 3 px (q193), not at normal zoom", () => {
+    expect(readsMs(6.58, LANE)).toBe(false)
+    expect(readsMs(0.4, LANE)).toBe(true)
+    expect(readsMs(48 / R, LANE)).toBe(true)
+    expect(readsMs(0.4, 0)).toBe(false)
   })
 
   it("draws peaks, then the signed shape, then the samples themselves", () => {

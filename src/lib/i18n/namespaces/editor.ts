@@ -1698,6 +1698,10 @@ export const editor = defineNamespace({
     "editor.station.typeStartTip": "Click to type the start time, to 0.01 s",
     "editor.station.typeEndTip": "Click to type the end time, to 0.01 s",
     "editor.station.typeHelp": "Type a time to 0.01 s · Enter sets it · Esc cancels",
+    "editor.station.typeStartTipMs": "Click to type the start time, to 0.001 s",
+    "editor.station.typeEndTipMs": "Click to type the end time, to 0.001 s",
+    "editor.station.typeHelpMs": "Type a time to 0.001 s · Enter sets it · Esc cancels",
+    "editor.station.timeAtSample": "{time} · sample {n}",
     "editor.station.set": "Set",
     "editor.station.badTime": "Type a time like 0:01.25 or 1.25.",
     "editor.station.zoomIn": "Zoom in (=)",
@@ -3862,6 +3866,19 @@ export const editor = defineNamespace({
       },
       "editor.station.typeHelp": {
         description: "Help line shown while a start or end time is being typed.",
+      },
+      "editor.station.typeStartTipMs": {
+        description: "Tooltip of the Start time field when the Station is zoomed in to milliseconds.",
+      },
+      "editor.station.typeEndTipMs": {
+        description: "Tooltip of the End time field when the Station is zoomed in to milliseconds.",
+      },
+      "editor.station.typeHelpMs": {
+        description: "Help line shown while a start or end time is being typed, zoomed in to milliseconds.",
+      },
+      "editor.station.timeAtSample": {
+        description: "A time in the Station when zoomed in close: the time to the millisecond and which audio sample it is at.",
+        placeholders: { time: "A time to the millisecond, like 0:01.611.", n: "A sample number, like 77 310." },
       },
       "editor.station.set": {
         description: "Button that applies a typed start or end time.",

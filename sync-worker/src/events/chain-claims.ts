@@ -128,6 +128,29 @@ export function buildChainClaimStmt(
 }
 
 /**
+ * Multi-row equivalent of {@link buildChainClaimStmt} for bulk event batches.
+ * Each claim row still resolves independently on `(project_id, file_id, cell_id, parent_key)`.
+ */
+export function buildBulkChainClaimStmt(
+  db: AquillaDb,
+  claims: ReadonlyArray<{ slot: ChainSlot; eventId: string }>,
+): AquillaStatement {
+  if (claims.length === 0) throw new Error('buildBulkChainClaimStmt: empty claims')
+  const placeholders = Array(claims.length).fill('(?, ?, ?, ?, ?)').join(',\n')
+  const binds: unknown[] = []
+  for (const { slot, eventId } of claims) {
+    binds.push(slot.projectId, slot.fileId, slot.cellId, slot.parentKey, eventId)
+  }
+  return db
+    .prepare(
+      `INSERT INTO chain_claims (project_id, file_id, cell_id, parent_key, event_id)
+       VALUES ${placeholders}
+       ON CONFLICT (project_id, file_id, cell_id, parent_key) DO NOTHING`,
+    )
+    .bind(...binds)
+}
+
+/**
  * Read back the winning event_id per slot (post-commit). Returns a map keyed
  * by `slotKey()`. Used by the route to flag claim losers as stale in the
  * response.

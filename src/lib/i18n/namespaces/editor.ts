@@ -2817,7 +2817,7 @@ export const editor = defineNamespace({
       "will be lost on export.",
 
     // — AI drafting on the target side ————————————————————————————
-    "editor.ai.draftBadge": "AI draft · review required",
+    "editor.ai.draftBadge": "AI draft",
     "editor.ai.draftBadgeAria": "AI draft — human review required",
     "editor.ai.lookingUpExamples": "Looking up similar examples…",
     "editor.ai.generatingTranslation": "Translating…",
@@ -10958,11 +10958,11 @@ export const editor = defineNamespace({
       },
       "editor.ai.draftBadge": {
         description:
-          "Amber 9px badge on a translation the AI wrote that no human has checked " +
-          "yet. Two halves separated by a middle dot: what it is, then what is " +
-          "required. The 'review required' half is a policy statement and must " +
-          "survive.",
-        maxLength: 30,
+          "AQU-2863: one quiet muted word at the right of a line's header while the " +
+          "line's current translation is the one the AI wrote. It goes away once a " +
+          "person edits or validates the line. A short noun phrase ('a draft made by " +
+          "AI'), not a warning and not an instruction; keep it as short as the English.",
+        maxLength: 16,
       },
       "editor.ai.draftBadgeAria": {
         description:

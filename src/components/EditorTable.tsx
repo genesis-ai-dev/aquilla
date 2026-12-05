@@ -9942,11 +9942,25 @@ function EditorRow({
                 {t("editor.presence.heldBy", { name: bidiIsolate(lockHolderLabel) })}
               </span>
             )}
-            {/* AQU-1041: no AI-draft tag here. The cell header renders the same
-                for a machine draft as for a human-typed one. The underlying
-                `cell.aiDrafted` provenance stays — the org overview's AI-drafted
-                stat, the selection bar's bulk-validate eligibility, and the
-                editor's draft-hydration rules all still read it. */}
+            {/* AQU-2863: a quiet "AI draft" word while the line's current text
+                is the AI's. Not the amber badge AQU-1041 removed — plain muted
+                text like the lock-holder note above, no pill or background.
+                `cell.aiDrafted` is the same provenance the org overview's
+                AI-drafted stat and bulk-validate read: the server clears it on
+                a person's commit and on a validation (event-projection,
+                AQU-292). `localTargetDraft` is a person's commit still on its
+                way to the server, so the word goes the moment they save. */}
+            {cell.aiDrafted && !localTargetDraft && (
+              <span
+                data-ai-draft-label
+                className={cn(
+                  "inline-flex shrink-0 items-center text-[10px] leading-none text-muted-foreground",
+                  !(lowMemoryActive && lockHolderLabel) && "ms-auto",
+                )}
+              >
+                {t("editor.ai.draftBadge")}
+              </span>
+            )}
             </>
           )}
         >

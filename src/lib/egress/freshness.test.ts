@@ -127,6 +127,12 @@ describe("computeAudioFreshness", () => {
       "its place following the source": withAtt({ targetOffsetMs: 250 }),
       "its place following the recordings": withAtt({ recordingsOffsetMs: -300 }),
       "its volume": withAtt({ gainDb: 3 }),
+      // AQU-2668 (review, Dec 5): a line edit leaves gain_db where it was.
+      "its volume line": withAtt({ gainPoints: [{ atMs: 200, db: -40 }] }),
+      // AQU-2664: evening out, and the reading it works from.
+      "its evened-out target": withAtt({ evenTargetLufs: -16 }),
+      "its loudness reading": withAtt({ loudnessLufs: -24 }),
+      "its true peak": withAtt({ truePeakDb: -3 }),
       "its fade in": withAtt({ fadeInMs: 200 }),
       "its fade out": withAtt({ fadeOutMs: 200 }),
       "the take it was cut from": withAtt({ pieceOf: "a0" }),
@@ -134,6 +140,14 @@ describe("computeAudioFreshness", () => {
       "its name": withAtt({ label: "Take 3" }),
       "its approvals": withAtt({ validatorCount: 1 }),
       "being the original or a dub": withAtt({ role: "source" }),
+      "a bend on its volume line": (async () => {
+        const l = listing()
+        l.cells.c1.attachments.a1 = { ...l.cells.c1.attachments.a1, gainPoints: [{ atMs: 200, db: -40 }, { atMs: 400, db: 0 }] }
+        const straight = await computeAudioFreshness(new Map([["f1", l]]))
+        l.cells.c1.attachments.a1 = { ...l.cells.c1.attachments.a1, gainPoints: [{ atMs: 200, db: -40, curve: 0.5 }, { atMs: 400, db: 0 }] }
+        const bent = await computeAudioFreshness(new Map([["f1", l]]))
+        return bent === straight ? base : bent
+      })(),
       "the take chosen on an added track": computeAudioFreshness(
         new Map([["f1", listing({ selectedBySlot: { recording: "a1", "trk-voice2": "a1" } })]]),
       ),

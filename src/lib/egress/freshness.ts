@@ -39,6 +39,11 @@ export async function computeProjectFreshness(files: FileSummary[]): Promise<str
  * The old digest held only the id, the trims and the voice, so dragging a take,
  * raising its volume or choosing another take on an added track replayed the
  * old mix.
+ *
+ * AQU-2668 / AQU-2664 (review, Dec 5): how loud a take plays is every field
+ * the one gain rule reads (lib/audio/take-gain.ts): its volume LINE, bends
+ * and all (a −40 dB duck on one word barely moves the stored gain_db), and
+ * its evening out (the reading and the target it was evened to).
  */
 function takeDigest(a: AudioAttachmentOut): unknown {
   return {
@@ -51,6 +56,10 @@ function takeDigest(a: AudioAttachmentOut): unknown {
     targetOffsetMs: a.targetOffsetMs ?? null,
     recordingsOffsetMs: a.recordingsOffsetMs ?? null,
     gainDb: a.gainDb ?? null,
+    gainPoints: a.gainPoints?.length ? a.gainPoints : null,
+    loudnessLufs: a.loudnessLufs ?? null,
+    truePeakDb: a.truePeakDb ?? null,
+    evenTargetLufs: a.evenTargetLufs ?? null,
     fadeInMs: a.fadeInMs ?? null,
     fadeOutMs: a.fadeOutMs ?? null,
     pieceOf: a.pieceOf ?? null,

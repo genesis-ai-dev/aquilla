@@ -546,12 +546,14 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
         d.got = 0
         const n = Number(res.headers.get("Content-Length"))
         told = Number.isSafeInteger(n) && n > 0 ? n : null
+        // Refused on its declared length BEFORE room is made for it (as
+        // readCapped): an asker's limit never costs a buffer that size.
+        refuseOversize(told)
+        if (d.drop.signal.aborted) throw new DOMException("dropped", "AbortError")
         if (told != null && d.buf?.length !== told) {
           try { d.buf = new Uint8Array(told) } catch { d.buf = null; told = null }
         }
         if (told == null) { d.buf = null; parts = [] }
-        refuseOversize(told)
-        if (d.drop.signal.aborted) throw new DOMException("dropped", "AbortError")
       }
       await eachChunk(res, (chunk) => {
         if (parts) parts.push(chunk)

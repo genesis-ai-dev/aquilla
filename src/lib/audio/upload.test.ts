@@ -587,3 +587,27 @@ describe("every whole-take download has the stall limit and the retry, for every
     await j
   })
 })
+
+describe("a size limit is checked on the declared length before any room is made", () => {
+  it("refuses on Content-Length without allocating a buffer of that size", async () => {
+    const huge = 900 * 1024 * 1024
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) { init?.signal?.addEventListener("abort", () => { try { c.error(new DOMException("aborted", "AbortError")) } catch { /* closed */ } }) },
+      })
+      return new Response(body, { status: 200, headers: { "Content-Length": String(huge) } })
+    })
+    const made: number[] = []
+    const RealU8 = globalThis.Uint8Array
+    const spy = vi.spyOn(globalThis, "Uint8Array").mockImplementation(function (this: unknown, ...a: unknown[]) {
+      if (typeof a[0] === "number") made.push(a[0])
+      return Reflect.construct(RealU8, a, new.target ?? RealU8) as Uint8Array
+    } as unknown as () => Uint8Array)
+    try {
+      await expect(fetchCellAudio({ projectId: "p1", fileId: "f1", audioId: "big", ext: "wav", getSyncToken: async () => "tok", maxBytes: 1024 })).rejects.toThrow()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(made.some((n) => n >= huge)).toBe(false)
+  })
+})

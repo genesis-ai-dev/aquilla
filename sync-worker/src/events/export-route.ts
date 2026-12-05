@@ -427,7 +427,7 @@ export async function handleExportSourceRequest(
 
   // Translations, plus what the editor did to the file's structure: content
   // added under a verse, and verses removed outright. AQU-1068 moved all three
-  // into one shared builder because export-bundle-route.ts carried a
+  // into one shared builder because export-bundle-route.ts (since removed) carried a
   // character-for-character copy of the translations query with nothing
   // enforcing the duplication.
   const { overrides, edits } = await buildUsfmExportPlan(db, projectId, fileId, lane, { validatedOnly }, env.SNAPSHOTS)
@@ -491,5 +491,5 @@ export async function handleExportSourceRequest(
   )
 }
 
-// resolveExportFloor is now in ./export-floor.ts (shared with export-bundle-route.ts).
+// resolveExportFloor is in ./export-floor.ts (shared with originals-bundle-route.ts).
 // Imported above — see AQU-253 note in that module for behavior and caveats.

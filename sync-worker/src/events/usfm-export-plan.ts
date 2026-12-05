@@ -1,8 +1,8 @@
 // AQU-1068: everything a USFM export needs to know about one file, in one
 // place, because TWO routes need it and used to carry the same SQL twice.
 //
-// `export-route.ts` (one file) and `export-bundle-route.ts` (a project zip)
-// held character-for-character identical copies of the overrides query and its
+// `export-route.ts` (one file) and the since-removed `export-bundle-route.ts`
+// (a project zip) held character-for-character identical copies of the overrides query and its
 // Map assembly, with nothing enforcing the duplication. This module is that
 // shared piece, now that the answer has three parts rather than one:
 //

@@ -985,6 +985,12 @@ export function __resetPlayerCeilingForTests(): void {
   playerCeilingMemo = null
 }
 
+/** @internal — tests: the player the queue plays (or paused) the line on —
+ *  not one made ready ahead for the next line. */
+export function __currentPlayerForTests(): HTMLAudioElement | null {
+  return currentAudio
+}
+
 /** The (cell, slot) pairs currently sounding. A cell alone is not enough: two
  *  takes on one line, on different tracks, are the point of multi-track. */
 function soundingKeys(): ReadonlySet<string> {

@@ -2892,6 +2892,10 @@ describe("review 2, finding 7: entering a line under an original, its take in me
         // half a second of line 3's take start — further in, Previous starts
         // line 3's take again instead.
         await run(4.3)
+        // Line 3 is the line playing: Previous goes back from it to line 2,
+        // not just to line 2's own start again.
+        expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r3" })
+        expect(heardSince("r3", 0).length, "line 3's take has started").toBeGreaterThan(0)
         const t0 = ctx.currentTime
         skipBack()
         await settle()

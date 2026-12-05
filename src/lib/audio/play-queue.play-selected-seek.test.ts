@@ -10,6 +10,7 @@
 // until 25 s.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  __currentPlayerForTests,
   getQueueState,
   pauseQueue,
   resumeQueue,
@@ -113,15 +114,16 @@ const at = (): { kind: string; cellId: string | null; sec: number } => {
   return { kind: st.kind, cellId: "cellId" in st ? (st.cellId ?? null) : null, sec: master().currentTime }
 }
 
-/** Paused, the queue's own player is not told apart from the one made ready
- *  ahead (both paused): `sec` is `want` when a player of the recording is
- *  there, else every player's place. (Merged with AQU-2501.) */
-const pausedAt = (want: number): { kind: string; cellId: string | null; sec: number | number[] } => {
+/** The player the queue itself has the line on (not the one made ready
+ *  ahead for the next line). (Merged with AQU-2501.) */
+const active = (): FakeAudio | null => __currentPlayerForTests() as unknown as FakeAudio | null
+/** Paused: the line marked, and where the queue's OWN player of the
+ *  recording is paused (null when it is not that player, or not paused). */
+const pausedAt = (): { kind: string; cellId: string | null; sec: number | null } => {
   const st = getQueueState()
   const cellId = "cellId" in st ? (st.cellId ?? null) : null
-  const players = FakeAudio.instances.filter((a) => a.src === CLIP)
-  const there = players.some((a) => a.paused && Math.abs(a.currentTime - want) < 1e-9)
-  return { kind: st.kind, cellId, sec: there ? want : players.map((a) => a.currentTime) }
+  const a = active()
+  return { kind: st.kind, cellId, sec: a && a.src === CLIP && a.paused ? a.currentTime : null }
 }
 
 beforeEach(() => {
@@ -185,13 +187,14 @@ for (const mode of ["dubbing", "audioFirst"] as const) {
 
       seekQueueToTime(17, { ordinary: playAll(file) })
       await settle()
-      expect(pausedAt(17), "paused at the new moment, on line 4").toEqual({ kind: "paused", cellId: "s4", sec: 17 })
-      expect(master().paused).toBe(true)
+      expect(pausedAt(), "paused at the new moment, on line 4").toEqual({ kind: "paused", cellId: "s4", sec: 17 })
+      const pausedPlayer = active()
 
       await resumeQueue()
       await settle()
-      expect(at().kind).toBe("playing")
-      expect(at().cellId).toBe("s4")
+      expect(at(), "resumed on line 4, from 17 s").toEqual({ kind: "playing", cellId: "s4", sec: 17 })
+      expect(active(), "the player it paused is the one that resumed").toBe(pausedPlayer)
+      expect(master()).toBe(pausedPlayer)
 
       master().tick(20.01)
       await settle()
@@ -207,10 +210,11 @@ for (const mode of ["dubbing", "audioFirst"] as const) {
       await settle()
       seekQueueToTime(22, { ordinary: playAll(file) })
       await settle()
-      expect(pausedAt(22)).toEqual({ kind: "paused", cellId: "s5", sec: 22 })
+      expect(pausedAt()).toEqual({ kind: "paused", cellId: "s5", sec: 22 })
 
       await resumeQueue()
       await settle()
+      expect(at(), "resumed on line 5, from 22 s").toEqual({ kind: "playing", cellId: "s5", sec: 22 })
       master().tick(25.01)
       await settle()
       expect(at(), "still the selected run").toEqual({ kind: "playing", cellId: "s10", sec: 45 })

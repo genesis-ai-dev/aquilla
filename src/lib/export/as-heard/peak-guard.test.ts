@@ -3,7 +3,7 @@
 // 100 ms release), and what it must never do to anything quieter.
 
 import { describe, expect, it } from "vitest"
-import { PeakGuard, guardedLevel } from "./peak-guard"
+import { CEILING_KNEE, PeakGuard, ceiling, guardedLevel } from "./peak-guard"
 
 const RATE = 48_000
 
@@ -38,6 +38,37 @@ describe("PeakGuard", () => {
     expect(out[RATE / 2]).toBeCloseTo(guardedLevel(1.3), 4)
     // -1 dBFS plus a twentieth of the 3.28 dB over it.
     expect(20 * Math.log10(out[RATE / 2])).toBeCloseTo(-1 + (20 * Math.log10(1.3) + 1) / 20, 3)
+  })
+
+  // AQU-2668 (Sam, Nov 30): a volume line raises a take +24 dB. Past +19 dBFS
+  // the look-ahead alone no longer holds a peak under full scale; the last
+  // safety rounds it off, where a hard clip used to flatten it at 1.
+  it("never clips a +24 dBFS sine: every sample under full scale, its peaks rounded, not flattened", () => {
+    const hot = sine(Math.pow(10, 24 / 20), 0.5)
+    const { out } = guard(hot, 777)
+    let loudest = 0
+    let atOne = 0
+    for (const v of out) {
+      loudest = Math.max(loudest, Math.abs(v))
+      if (Math.abs(v) >= 1) atOne++
+    }
+    expect(loudest).toBeLessThan(1)
+    expect(atOne).toBe(0)
+    expect(loudest).toBeGreaterThan(0.95)
+  })
+
+  it("its last safety is a knee: unchanged up to CEILING_KNEE, smooth and rising past it, never over full scale", () => {
+    for (const v of [0, 0.5, -0.9, CEILING_KNEE, -CEILING_KNEE]) expect(ceiling(v)).toBe(v)
+    let prev = CEILING_KNEE
+    // What the guard can hand on: up to guardedLevel(+60 dBFS) ≈ 1.27.
+    for (let a = CEILING_KNEE + 0.001; a < 1.3; a += 0.002) {
+      const y = ceiling(a)
+      expect(y).toBeGreaterThan(prev)
+      expect(y).toBeLessThan(1)
+      expect(ceiling(-a)).toBe(-y)
+      prev = y
+    }
+    expect(ceiling(1e9)).toBeLessThanOrEqual(1)
   })
 
   it("a sudden +6 dBFS onset never passes full scale: the gain is down before the first loud sample", () => {

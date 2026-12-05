@@ -18,8 +18,12 @@
 //     6 ms to see peaks coming), and the gain comes down over those 6 ms, so
 //     by the time a loud sample is written its gain is already low enough.
 //   - It lets go with Play's 100 ms release.
-//   - A hard ceiling at full scale comes after it, as a last safety only: with
-//     the look-ahead it is reached only by material over +19 dBFS.
+//   - A ceiling comes after it, as a last safety only: with the look-ahead it
+//     is reached only by material over about +15 dBFS. AQU-2668: a volume line
+//     raises a take +24 dB, so such material is real now; the ceiling is a
+//     smooth knee (`ceiling`), unchanged up to CEILING_KNEE and never passing
+//     full scale, where it was a hard clip at full scale. Below the knee the
+//     bytes are as they were.
 //
 // Below the threshold it changes NOTHING: a file whose material never passes
 // -1 dBFS comes out sample for sample as it went in, which is what keeps
@@ -47,15 +51,38 @@ export const PEAK_GUARD = {
  *     does not, so below the threshold it keeps the recorded level (and the
  *     bytes) exactly, and Play is 0.57 dB louder there. Above it, a steady
  *     +3 dBFS sum comes out at -0.80 dBFS here and about -0.23 dBFS in Play.
- *   - Ceiling. Play's output still clips where its own make-up takes a steady
- *     level over full scale (input over about +7.6 dBFS), and on a sudden
- *     onset its 3 ms attack can let the first milliseconds through; here the
- *     look-ahead holds everything up to +19 dBFS under full scale.
+ *   - Ceiling. Play's limiter is followed by a knee from -1 dBFS (AQU-2668,
+ *     lib/audio/peak-guard.ts `guardPeak`, a WaveShaper), which bends what
+ *     its make-up and 3 ms attack let past it (a steady input over about
+ *     +7.6 dBFS, the first milliseconds of a sudden onset); here the
+ *     look-ahead holds everything up to about +15 dBFS under CEILING_KNEE,
+ *     and the knee above it (`ceiling`) anything louder. Neither clips.
  *   - Release. Chromium's release is program-dependent; this one is a fixed
  *     100 ms.
  *   - Detection. Chromium measures in blocks of 32 samples; this per sample.
  */
 export const PLAY_DIFFERENCE = "make-up +0.57 dB, ceiling, release shape, detection"
+
+/** Where the guard's last safety starts to bend (-0.18 dBFS): above what the
+ *  guard hands on from anything under about +15 dBFS, so every such file
+ *  keeps its bytes. */
+export const CEILING_KNEE = 0.98
+
+/**
+ * AQU-2668 (Sam, Nov 30): the guard's last safety. A volume line raises a
+ * take +24 dB, past what the look-ahead alone holds under full scale (about
+ * +19 dBFS), so this is a smooth knee rather than the hard clip it was:
+ * unchanged up to CEILING_KNEE, then bending toward full scale and never
+ * passing it — the shape of Play's ceiling (lib/audio/peak-guard.ts
+ * `guardPeak`), started higher so nothing the guard already held moves.
+ */
+export function ceiling(y: number): number {
+  const a = y < 0 ? -y : y
+  if (a <= CEILING_KNEE) return y
+  const r = 1 - CEILING_KNEE
+  const held = CEILING_KNEE + r * Math.tanh((a - CEILING_KNEE) / r)
+  return y < 0 ? -held : held
+}
 
 /** What the guard makes of a steady level (full scale = 1): Play's curve,
  *  before Web Audio's make-up gain. Unchanged at or below the threshold. */
@@ -73,7 +100,8 @@ export function guardedLevel(level: number): number {
  * samples as it was given, in the same places.
  *
  * AQU-2488 (Sam, Nov 10): only a Mix goes through it, always, as Play's mix
- * does. Its samples are numbers within +24 dBFS: a damaged one is silenced
+ * does. Its samples are numbers (past +24 dBFS only where a volume line
+ * raises them; `ceiling` holds them under full scale): a damaged one is silenced
  * in its own take, before anything is summed (./render, `withoutDamage`).
  */
 export class PeakGuard {
@@ -169,8 +197,8 @@ export class PeakGuard {
       return false
     }
     const y = this.hist[slot] * gain
-    // The last safety: full scale.
-    out[at] = y > 1 ? 1 : y < -1 ? -1 : y
+    // The last safety: under full scale (AQU-2668: a knee, never a clip).
+    out[at] = ceiling(y)
     return true
   }
 

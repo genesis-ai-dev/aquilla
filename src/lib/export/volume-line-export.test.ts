@@ -16,7 +16,7 @@ import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { exportAudioByChapter } from "./audio-chapter"
 import { exportAudioByCharacter } from "./audio-by-character"
 import { exportAudioPerLine } from "./audio-per-line"
-import { applyClipLevelPcm, hasClipLevel, lineRaiseOverFlat } from "./clip-level"
+import { applyClipLevelPcm, clipGainAt, hasClipLevel } from "./clip-level"
 import { DAMAGED_ABOVE, withoutDamage } from "./as-heard/render"
 import { OVERRUN_GAP_SEC } from "./episode-overrun"
 import { MAIN, bookLine, fakeAudio, takeId, timedLine, wavSamples, withTake } from "./as-heard/test-lines"
@@ -220,14 +220,14 @@ function hot(cell: CellData): CellData {
 const hotAudio = (id: string) => fakeAudio({ [takeId(id, undefined)]: { sec: 2, level: 0.5 } })
 
 describe("a line raised past full scale", () => {
-  it("a word raised +24 dB is sound, not damage: the threshold rises with the line past +6 dB", () => {
+  it("a word raised +24 dB is sound, not damage: the threshold rises with the gain applied", () => {
     const kept = new Float32Array(2 * RATE).fill(0.5 * Math.pow(10, 24 / 20))
     kept.fill(0.5, 0, RATE)
     // A broken sample under the 0 dB stretch, and one under +24 dB that no take could reach.
     kept[100] = 6
     kept[RATE + 100] = 200
     kept[RATE + 200] = Number.NaN
-    const clean = withoutDamage(kept, lineRaiseOverFlat({ gainPoints: HOT_LINE }, RATE, 0))
+    const clean = withoutDamage(kept, clipGainAt({ gainPoints: HOT_LINE }, RATE, kept.length, 0))
     expect(clean.block[RATE + 5]).toBeCloseTo(0.5 * Math.pow(10, 24 / 20), 5)
     expect(clean.damage).toEqual([[100, 101], [RATE + 100, RATE + 101], [RATE + 200, RATE + 201]])
     // Without the line's raise the whole raised second would have been silenced.
@@ -235,6 +235,29 @@ describe("a line raised past full scale", () => {
     expect(silenced(clean.damage)).toBe(3)
     expect(silenced(withoutDamage(kept).damage)).toBe(RATE + 1)
     expect(DAMAGED_ABOVE).toBe(4)
+  })
+
+  // AQU-2668 (review, Dec 5): ONE RULE: damage is judged against the take's
+  // whole gain (its line, the evening-out correction, its track), never the
+  // line alone. Each recording: a quiet first second, then a second at `hot`.
+  const judged = async (hotLevel: number, extra: Partial<CodexCellAttachment> & { trackGainDb?: number }) => {
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: [0.05, hotLevel] } })
+    const cell = lined(timedLine("c1", 1, 3), { targetOffsetMs: 0, trimStartMs: 0, trimEndMs: 2000, durationMs: 2000, fadeOutMs: 0, gainDb: undefined, loudnessLufs: undefined, evenTargetLufs: undefined, truePeakDb: undefined, trackGainDb: undefined, ...extra } as Partial<CodexCellAttachment>)
+    return exportAudioPerLine({ cells: [cell], settings: undefined, projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode })
+  }
+
+  it("a glitch under a line raised +24 dB is still damage when evening out takes 20 dB back off", async () => {
+    // +24 line − 20 correction = +4 dB in all: a recording read at 15 (past 4
+    // times full scale) reaches 24 here, under the line-only bound of 32.
+    const result = await judged(15, { gainPoints: [{ atMs: 0, db: 24 }], loudnessLufs: 4, truePeakDb: 6, evenTargetLufs: -16 })
+    expect(result.silencedSamples).toBe(RATE)
+  })
+
+  it("a hot take with its line at +18 on a +6 track is sound, not holes", async () => {
+    // +24 dB in all: a lossy decoder's overshoot to 1.2 reaches 19 here, past
+    // the line-only bound of 16, but its recording is well under 4.
+    const result = await judged(1.2, { gainPoints: [{ atMs: 0, db: 18 }], trackGainDb: 6 })
+    expect(result.silencedSamples).toBe(0)
   })
 
   it("By line: the one voice is turned down whole, keeping the line's shape, and never clips", async () => {

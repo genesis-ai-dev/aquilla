@@ -34,7 +34,7 @@
 
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
-import { applyClipLevelPcm, lineRaiseOverFlat } from "@/lib/export/clip-level"
+import { applyClipLevelPcm, clipGainAt } from "@/lib/export/clip-level"
 import type { AsHeardClip } from "./list"
 
 /** How the export reads audio. Injected: Web Audio is browser-only, and tests
@@ -78,27 +78,32 @@ export interface ReadyClip {
  * full scale reaches 2, and only a broken frame or a decoder's glitch reaches
  * 4. It is written as silence and counted there, so it neither sets how far a
  * file is turned down nor ducks the sound around it. Takes summed past 4 are
- * sound, piled up, and are never judged.
+ * sound, piled up, and are never judged. (AQU-2668: a take raised further,
+ * by a line or a track, is judged against that raise: `withoutDamage`.)
  */
 export const DAMAGED_ABOVE = 4
 
 /** `block` with each damaged sample silenced (a copy, when it has one), its
  *  loudest sample, and where the damage was.
  *
- *  AQU-2668: a take's volume LINE reaches +24 dB (Sam, Nov 30), past the +6
- *  dB this threshold assumes. `raisedBy(i)` is how far the line raises sample
- *  `i` past +6 dB (a multiplier, 1 where it doesn't; clip-level.ts
- *  `lineRaiseOverFlat`), and the threshold rises with it there, so a word the
- *  person raised is judged as if raised +6 dB: sound, never damage. Read only
- *  for a sample already past DAMAGED_ABOVE. */
-export function withoutDamage(block: Float32Array, raisedBy?: (i: number) => number): { block: Float32Array; peak: number; damage: [number, number][] } {
+ *  AQU-2668 (review, Dec 5): ONE RULE, AGAINST THE TAKE'S REAL GAIN. `gainAt(i)`
+ *  is the whole factor the export applied to sample `i` (clip-level.ts
+ *  `clipGainAt`: its line or flat volume, the evening-out correction, the
+ *  track's volume and its fades). Where that raises the take, the bound
+ *  rises with it: a sample is damage past DAMAGED_ABOVE × the gain, i.e. its
+ *  recording read past 4 times full scale, whatever the line, the correction
+ *  and the track added up to. Where it lowers it, the bound stays at
+ *  DAMAGED_ABOVE. (A raise judged by the line alone let a glitch through
+ *  under a negative correction, and zeroed a hot take on a raised track.)
+ *  Read only for a sample already past DAMAGED_ABOVE. */
+export function withoutDamage(block: Float32Array, gainAt?: (i: number) => number): { block: Float32Array; peak: number; damage: [number, number][] } {
   let out = block
   let peak = 0
   const damage: [number, number][] = []
   for (let i = 0; i < block.length; i++) {
     const v = block[i] < 0 ? -block[i] : block[i]
     // A NaN fails this.
-    if (v <= DAMAGED_ABOVE || (raisedBy && v <= DAMAGED_ABOVE * raisedBy(i))) {
+    if (v <= DAMAGED_ABOVE || (gainAt && v <= DAMAGED_ABOVE * gainAt(i))) {
       if (v > peak) peak = v
       continue
     }
@@ -426,9 +431,10 @@ export class ClipStore {
         const keptStartMs = (start / TARGET_RATE) * 1000
         const kept = applyClipLevelPcm(window, TARGET_RATE, clip, keptStartMs)
         // AQU-2488 (fifth review, Nov 10): its damage judged here, in this
-        // take alone, at its own volume. AQU-2668: a line's raise past +6 dB
-        // is the person's, not damage (`lineRaiseOverFlat`).
-        const clean = withoutDamage(kept, lineRaiseOverFlat(clip, TARGET_RATE, keptStartMs))
+        // take alone. AQU-2668 (review, Dec 5): against the gain it was given,
+        // all of it (`clipGainAt`), so a raise is never damage and a cut
+        // never hides it.
+        const clean = withoutDamage(kept, clipGainAt(clip, TARGET_RATE, kept.length, keptStartMs))
         const copied = (kept !== window ? kept.byteLength : 0) + (clean.block !== kept ? clean.block.byteLength : 0)
         this.retain(copied)
         this.hold(i, { blob: new Blob([clean.block as Float32Array<ArrayBuffer>]), samples: kept.length, peak: clean.peak, damage: clean.damage })

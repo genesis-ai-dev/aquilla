@@ -17,7 +17,7 @@
 // caller names where its kept part starts on the recording's clock.
 
 import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "@/lib/audio/take-gain"
-import { FLAT_MAX_DB, lineDbAt } from "@/lib/audio/volume-line"
+import { lineDbAt } from "@/lib/audio/volume-line"
 
 export interface ClipLevelFields extends TakeGainFields {
   fadeInMs?: number | null
@@ -46,12 +46,15 @@ function keptStart(att: ClipLevelFields, keptStartMs: number | undefined): numbe
 }
 
 /**
- * The kept part with its volume (AQU-2668: its line) and fades applied (a
- * copy); untouched when flat. `keptStartMs` is where the kept part starts on
- * the recording's clock (default: the take's trim start), which the line is on.
+ * The factor the export multiplies sample `i` of the kept part by: its gain
+ * (AQU-2668: its line's reading at that moment, plus the correction and the
+ * track's volume; the flat gain without a line) and its fades. 1 everywhere
+ * for a take at its recorded level. `n` is the kept part's length in samples
+ * (the fade out runs to its end); `keptStartMs` is where it starts on the
+ * recording's clock (default: the take's trim start), which the line is on.
  */
-export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLevelFields | null | undefined, keptStartMs?: number): Float32Array {
-  if (!hasClipLevel(att)) return kept
+export function clipGainAt(att: ClipLevelFields | null | undefined, rate: number, n: number, keptStartMs?: number): (i: number) => number {
+  if (!hasClipLevel(att)) return () => 1
   const line = lineOf(att)
   const flat = Math.pow(10, exportGainDb(att!) / 20)
   // The line's own reading (silence is −∞, so it renders as exact zeros),
@@ -61,31 +64,24 @@ export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLev
   const msPerSample = 1000 / rate
   const fin = Math.round(((att!.fadeInMs ?? 0) / 1000) * rate)
   const fout = Math.round(((att!.fadeOutMs ?? 0) / 1000) * rate)
-  const n = kept.length
-  const out = new Float32Array(n)
-  for (let i = 0; i < n; i++) {
+  return (i) => {
     let f = line ? Math.exp(((lineDbAt(line, startMs + i * msPerSample) + offsetDb) * Math.LN10) / 20) : flat
     if (fin > 0 && i < fin) f *= i / fin
     if (fout > 0 && i > n - fout) f *= Math.max(0, (n - i) / fout)
-    out[i] = kept[i] * f
+    return f
   }
-  return out
 }
 
 /**
- * AQU-2668 in the as-heard engine: how far the take's LINE raises sample `i`
- * of its kept part past the most a flat volume raises a take (FLAT_MAX_DB,
- * +6 dB), as a multiplier (1 where it raises no further). A damaged sample is
- * judged at its take's own volume (as-heard/render.ts `withoutDamage`), which
- * assumed a take is raised +6 dB at most; a line reaches +24 dB, so a word the
- * person raised is sound, never damage. 1 everywhere for a take with no line.
+ * The kept part with its volume (AQU-2668: its line) and fades applied (a
+ * copy); untouched when flat. `keptStartMs` is where the kept part starts on
+ * the recording's clock (default: the take's trim start), which the line is on.
  */
-export function lineRaiseOverFlat(att: ClipLevelFields | null | undefined, rate: number, keptStartMs?: number): (i: number) => number {
-  const line = lineOf(att)
-  if (!line) return () => 1
-  const startMs = keptStart(att!, keptStartMs)
-  return (i) => {
-    const over = lineDbAt(line, startMs + (i * 1000) / rate) - FLAT_MAX_DB
-    return over > 0 ? Math.pow(10, over / 20) : 1
-  }
+export function applyClipLevelPcm(kept: Float32Array, rate: number, att: ClipLevelFields | null | undefined, keptStartMs?: number): Float32Array {
+  if (!hasClipLevel(att)) return kept
+  const n = kept.length
+  const gainAt = clipGainAt(att, rate, n, keptStartMs)
+  const out = new Float32Array(n)
+  for (let i = 0; i < n; i++) out[i] = kept[i] * gainAt(i)
+  return out
 }

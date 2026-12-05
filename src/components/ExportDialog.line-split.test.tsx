@@ -1,7 +1,7 @@
 // AQU-2838 (slow machines) on AQU-2488's as-heard engine: Audio by line bigger
 // than this device can hold at once is offered in parts. "Download N files"
 // runs the export once a part, each part's lines only, and downloads each part
-// as soon as it is made, named "part i of n".
+// as soon as it is made, numbered by what was downloaded (review, Dec 5).
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
@@ -14,7 +14,11 @@ vi.mock("@/hooks/useProjectCells", () => ({ useProjectCells: vi.fn() }))
 vi.mock("@/lib/export/audio-per-line", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/export/audio-per-line")>()
   // A budget of two ten-second lines' worth, so three lines come in two parts.
-  return { ...actual, exportAudioPerLine: vi.fn(), perLineBudgetBytes: () => 2 * 960_200 }
+  return { ...actual, exportAudioPerLine: vi.fn(), exportAudioPerLineTo: vi.fn(), perLineBudgetBytes: () => 2 * 960_200 }
+})
+vi.mock("@/lib/export/zip-stream", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/export/zip-stream")>()
+  return { ...actual, pickZipFile: vi.fn(async () => null) }
 })
 vi.mock("@/lib/audio/decode-mono", () => ({
   decodeToMono48k: vi.fn(async () => new Float32Array([0])),
@@ -27,10 +31,23 @@ vi.mock("@/lib/audio/upload", async (importOriginal) => {
 })
 
 import { useProjectCells } from "@/hooks/useProjectCells"
-import { exportAudioPerLine } from "@/lib/export/audio-per-line"
+import { exportAudioPerLine, exportAudioPerLineTo } from "@/lib/export/audio-per-line"
 import { downloadBlob } from "@/lib/export/export-service"
+import { pickZipFile, type ZipSink } from "@/lib/export/zip-stream"
+import { toast } from "@/components/ui/toast"
 
 const mockByLine = vi.mocked(exportAudioPerLine)
+const mockByLineTo = vi.mocked(exportAudioPerLineTo)
+
+/** A run that goes on until it is stopped. */
+const untilStopped = (signal: AbortSignal | undefined) =>
+  new Promise<never>((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)))
+
+/** Press Cancel on the export's notice in the corner. */
+function pressCancel(addToast: ReturnType<typeof vi.spyOn>) {
+  const notice = addToast.mock.calls.at(-1)![0] as { actionProps: { onClick: () => void } }
+  notice.actionProps.onClick()
+}
 
 function line(id: string, at: number): CellData {
   return {
@@ -82,8 +99,46 @@ describe("Audio by line too big for this device (AQU-2838)", () => {
     expect(mockByLine.mock.calls[1]![0]).toMatchObject({ timing: "source", cells: expect.any(Array) })
     const names = vi.mocked(downloadBlob).mock.calls.map((c) => c[1])
     expect(names).toHaveLength(2)
-    expect(names[0]).toMatch(/_audio-by-line_part-1-of-2\.zip$/)
-    expect(names[1]).toMatch(/_audio-by-line_part-2-of-2\.zip$/)
+    expect(names[0]).toMatch(/_audio-by-line_part-1\.zip$/)
+    expect(names[1]).toMatch(/_audio-by-line_part-2\.zip$/)
+  })
+
+  it("can be stopped from its notice, and no later part is made", async () => {
+    mockByLine.mockImplementation(async (args) => untilStopped(args.signal))
+    const addToast = vi.spyOn(toast, "add")
+    const updateToast = vi.spyOn(toast, "update")
+    render(<ExportDialog {...PROPS} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await screen.findByTestId("export-line-split")
+    fireEvent.click(screen.getByTestId("export-line-split-parts"))
+    await waitFor(() => expect(mockByLine).toHaveBeenCalledTimes(1))
+    pressCancel(addToast)
+    await waitFor(() =>
+      expect(updateToast).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ title: "Export canceled. Nothing was downloaded." })),
+    )
+    expect(mockByLine).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(downloadBlob)).not.toHaveBeenCalled()
+    expect(screen.queryByText(/failed/i)).not.toBeInTheDocument()
+  })
+
+  it("stopped while writing to a picked file, throws that file away", async () => {
+    const abortFile = vi.fn(async () => {})
+    const sink: ZipSink = { write: async () => {}, close: async () => null, abort: abortFile }
+    vi.mocked(pickZipFile).mockResolvedValueOnce(sink)
+    mockByLineTo.mockImplementation(async (_sink, args) => untilStopped(args.signal))
+    const addToast = vi.spyOn(toast, "add")
+    render(<ExportDialog {...PROPS} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Audio by line"))
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await screen.findByTestId("export-line-split")
+    fireEvent.click(screen.getByTestId("export-line-split-whole"))
+    await waitFor(() => expect(mockByLineTo).toHaveBeenCalledTimes(1))
+    expect(mockByLineTo.mock.calls[0]![0]).toBe(sink)
+    pressCancel(addToast)
+    await waitFor(() => expect(abortFile).toHaveBeenCalled())
   })
 
   it("exports one file when the person asks for it whole", async () => {

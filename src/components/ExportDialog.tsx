@@ -2200,6 +2200,17 @@ export function ExportDialog({
         } else if (opts.lineChoice === "split") {
           lineParts = perLine.splitPerLineExport(lineShape, perLine.perLineBudgetBytes())
         }
+        // AQU-2838 (review, Dec 5): it can be stopped once it is running, as
+        // Full episode can: from its toast, which stays when the window is
+        // closed. A file the person picked is thrown away when it stops.
+        const abort = new AbortController()
+        exportAbortRef.current = abort
+        exportToastRef.current = toast.add({
+          type: "loading",
+          timeout: 0,
+          title: t("importExport.status.decodingAudio"),
+          actionProps: { children: t("common.cancel"), onClick: () => abort.abort() },
+        })
         const { fetchCellAudio } = await import("@/lib/audio/upload")
         // AQU-2327: the decoder goes along either way — a take at its own
         // volume or fades is decoded and written as WAV even when the rest
@@ -2209,18 +2220,11 @@ export function ExportDialog({
         const decode = (await import("@/lib/audio/decode-mono")).decodeToMono48k
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const safeLine = buildExportStem(false)
-        // AQU-2838: the one file the person picked, when it is one file.
-        const lineSink = lineParts.length === 1 ? opts?.lineSink : undefined
-        const exportLines = (args: Parameters<typeof perLine.exportAudioPerLine>[0]) =>
-          lineSink ? perLine.exportAudioPerLineTo(lineSink, args) : perLine.exportAudioPerLine(args)
-        const partResults: Awaited<ReturnType<typeof perLine.exportAudioPerLineTo>>[] = []
-        for (const [i, part] of lineParts.entries()) {
-          const partLabel = (progress: string) =>
-            lineParts.length > 1 ? t("importExport.status.linePart", { part: i + 1, parts: lineParts.length, progress }) : progress
-          const partResult = await exportLines({
-            // AQU-2838: one part's lines, each keeping its number and its
-            // place on the export's clock.
-            onlyCells: part ? new Set(part) : undefined,
+        // AQU-2838: each part is downloaded the moment it is made and let go
+        // (only its counts and notes are kept), numbered by what was
+        // downloaded; the takes are measured once for every part.
+        const result = await perLine.exportAudioPerLineInParts(
+          {
             cells: audioExportCells,
             timing: exportTiming,
             ...audioApproval,
@@ -2241,33 +2245,40 @@ export function ExportDialog({
               fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
             format: lineAudioFormat,
             decode,
+            signal: abort.signal,
+          },
+          lineParts,
+          {
+            // AQU-2838: the one file the person picked, when it is one file.
+            sink: opts?.lineSink,
+            run: (sink, args) => (sink ? perLine.exportAudioPerLineTo(sink, args) : perLine.exportAudioPerLine(args)),
+            deliver: (blob, n) =>
+              downloadBlob(blob, lineParts.length > 1 ? `${safeLine}_audio-by-line_part-${n}.zip` : `${safeLine}_audio-by-line.zip`),
             // Every take is decoded, the WAV box ticked or not (AQU-2488, fifth
             // review, Nov 10): it is measured either way.
-            onProgress: (d, tot) =>
-              setStatus({ kind: "busy", msg: partLabel(t("importExport.status.decodingCount", { done: d, total: tot })) }),
-          })
-          // Each part is downloaded as soon as it is made, so only one is held.
-          if (partResult.blob && partResult.files > 0) {
-            downloadBlob(
-              partResult.blob,
-              lineParts.length > 1
-                ? `${safeLine}_audio-by-line_part-${i + 1}-of-${lineParts.length}.zip`
-                : `${safeLine}_audio-by-line.zip`,
-            )
-          }
-          partResults.push(partResult)
-        }
-        const result = perLine.mergePerLineResults(partResults)
+            onProgress: (i, d, tot) => {
+              const progress = t("importExport.status.decodingCount", { done: d, total: tot })
+              setStatus({
+                kind: "busy",
+                msg: lineParts.length > 1 ? t("importExport.status.linePart", { part: i + 1, parts: lineParts.length, progress }) : progress,
+              })
+            },
+          },
+        )
+        exportAbortRef.current = null
         if (result.files === 0) {
-          setStatus({
-            kind: "error",
-            msg: emptyAudioMessage({ ...result, unreadHere: result.skippedClips.filter((s) => s.undecodable).length }),
-          })
+          const msg = emptyAudioMessage({ ...result, unreadHere: result.skippedClips.filter((s) => s.undecodable).length })
+          setStatus({ kind: "error", msg })
+          if (exportToastRef.current != null) toast.update(exportToastRef.current, { type: "error", title: msg, actionProps: undefined })
+          exportToastRef.current = null
           return
         }
         const lineNotes = unreadHereNotes(result)
         lineNotes.push(...unplacedNotes(result), ...levelNotes(result))
-        setStatus({ kind: "ok", msg: exportedWithNotes(t("importExport.status.exportedRecordings", { count: result.files }), lineNotes) })
+        const lineDone = exportedWithNotes(t("importExport.status.exportedRecordings", { count: result.files }), lineNotes)
+        setStatus({ kind: "ok", msg: lineDone })
+        if (exportToastRef.current != null) toast.update(exportToastRef.current, { type: "success", title: lineDone, actionProps: undefined })
+        exportToastRef.current = null
       } else if (fmt === "audio-chapter") {
         // AQU-1201: concatenate verse takes in order into one file per chapter.
         // The other two audio exports stay exactly as they are.
@@ -2628,6 +2639,9 @@ export function ExportDialog({
         setStatus({ kind: "ok", msg: t("importExport.status.downloadedFile", { fileName: `${baseName}${ext}` }) })
       }
     } catch (e) {
+      // AQU-2838 (review, Dec 5): an Audio by line that stopped, for any
+      // reason, leaves no half-written file where the person picked one.
+      await opts?.lineSink?.abort?.()
       if (recoverableIdmlOriginal) setIdmlRecovery(recoverableIdmlOriginal)
       // An InDesign export that stopped may have stopped on translations that
       // are not in the file's style runs yet. Counted here, over the same cells

@@ -20,6 +20,11 @@
 
 import { cellKey, laneCellKey } from './commands'
 import { wireLegacyTagSql } from '../../../db/shared/lane-sql'
+import {
+  loadProjectVirtualSourceFiles,
+  virtualSourcePinHash,
+  type ManifestR2Bucket,
+} from '../../../db/shared/virtual-source-store'
 import { selectByCellKeys } from '../lib/cell-key-lookup'
 
 export interface CellPrecondition {
@@ -55,6 +60,11 @@ export interface CellState {
    *  the flag — hiding is per cell, not per lane. Null when no source row
    *  exists (there is no cell to have a visibility). */
   sourceHidden: boolean | null
+  /** AQU-2459 Phase B: 122-bit normalized source content hash for virtual
+   *  source files (from `virtualSourcePinHash`), stamped onto compiled
+   *  `target.cell.commit` events so future upstream revisions only flag
+   *  genuinely changed cells as stale. Null for non-virtual or missing cells. */
+  sourceContentHash: string | null
 }
 
 interface CellRow {
@@ -70,11 +80,18 @@ interface CellRow {
 }
 
 /** Resolve current source + lane-qualified target head event ids for the given
- *  cells. The returned map is keyed by laneCellKey(fileId, cellId, laneId). */
+ *  cells. The returned map is keyed by laneCellKey(fileId, cellId, laneId).
+ *
+ *  AQU-2459 Phase B: pass `r2` (`env.SNAPSHOTS`) so files with
+ *  `files.source_virtual = TRUE` (which store zero `side = 'source'` rows in
+ *  Postgres `cells` except sparse manual overlays) resolve their live source
+ *  existence, head `event_id`, `hidden_at`, and `sourceContentHash` from the
+ *  isolate-cached R2 revision manifest merged with any sparse Postgres overlay. */
 export async function resolveCellStates(
   db: AquillaDb,
   projectId: string,
   cells: readonly { fileId: string; cellId: string; laneId?: string }[],
+  r2?: ManifestR2Bucket,
 ): Promise<Map<string, CellState>> {
   const states = new Map<string, CellState>()
   if (cells.length === 0) return states
@@ -117,6 +134,7 @@ export async function resolveCellStates(
         targetAiDrafted: null,
         targetValue: null,
         sourceHidden: null,
+        sourceContentHash: null,
       })
     }
   }
@@ -145,5 +163,47 @@ export async function resolveCellStates(
       }
     }
   }
+
+  // AQU-2459 Phase B: hydrate pure-virtual source files (`source_virtual = TRUE`)
+  // from their isolate-cached R2 revision manifest (+ any sparse Postgres source
+  // overlay). Non-virtual files short-circuit in one indexed `files` lookup with
+  // zero R2 reads.
+  if (r2) {
+    const fileIds = [...new Set(list.map((c) => c.fileId))]
+    const virtualFiles = await loadProjectVirtualSourceFiles(db, r2, projectId, { fileIds })
+    if (virtualFiles.length > 0) {
+      const virtualByFile = new Map(virtualFiles.map((vf) => [vf.head.fileId, vf]))
+      const tombstonedByFile = new Map<string, Set<string>>()
+      for (const vf of virtualFiles) {
+        if (vf.tombstonedRows.length > 0) {
+          tombstonedByFile.set(vf.head.fileId, new Set(vf.tombstonedRows.map((r) => r.cell_id)))
+        }
+      }
+      for (const c of list) {
+        const vf = virtualByFile.get(c.fileId)
+        if (!vf) continue
+        const vrow = vf.byCellId.get(c.cellId)
+        const isTombstoned = !vrow && (tombstonedByFile.get(c.fileId)?.has(c.cellId) ?? false)
+        for (const lane of c.lanes) {
+          const s = states.get(laneCellKey(c.fileId, c.cellId, lane))
+          if (!s) continue
+          if (vrow) {
+            s.sourceExists = true
+            s.sourceEventId = vrow.event_id
+            s.sourceHidden = vrow.hidden_at != null
+            s.sourceContentHash = virtualSourcePinHash(vrow)
+          } else if (isTombstoned) {
+            // A sparse overlay row with tombstoned_at IS NOT NULL was deleted;
+            // clear the source presence that the unfiltered SQL query above saw.
+            s.sourceExists = false
+            s.sourceEventId = null
+            s.sourceHidden = null
+            s.sourceContentHash = null
+          }
+        }
+      }
+    }
+  }
+
   return states
 }

@@ -24,8 +24,11 @@ import { sequenceBetween } from "./derive"
 import { joinWords, type TimedWord } from "@/lib/audio/lines-from-words"
 import { alignChunks, tokenizeWords } from "@/lib/audio/timings"
 import {
-  emitCellAudioAttach, emitCellAudioTrim, emitCellRetime, emitSourceCellCreate, emitSourceCellReorder,
+  afterCellAudioAttach, afterCellAudioTrim, cellAudioAttachEvent, cellAudioTrimEvent, cellRetimeEvent,
+  emitCellAudioAttach, emitCellAudioTrim, emitCellRetime, enqueueEvents, sourceCellCreateEvent, sourceCellReorderEvent,
+  type BuildEventInput, type CellAudioAttachInput,
 } from "@/lib/sync/events-emit"
+import type { OutboxEventKind } from "@/lib/sync/outbox-types"
 import type { CellData } from "@/hooks/useCells"
 import type { WordTiming } from "@/lib/codex-editor/types"
 import type { SplitLinesData } from "@/lib/history/recording-lines-steps"
@@ -489,11 +492,18 @@ export async function writeLineWords(args: {
   /** AQU-2733: `text` is a person's words. */
   byPerson?: boolean
 }): Promise<LineWordsMeta> {
+  const { input, words } = lineWordsAttach(args)
+  await emitCellAudioAttach(input)
+  return words
+}
+
+/** The words-only re-attach `writeLineWords` sends, and the words it carries. */
+function lineWordsAttach(args: Parameters<typeof writeLineWords>[0]): { input: CellAudioAttachInput; words: LineWordsMeta } {
   const { line } = args
   const words: LineWordsMeta = args.words
     ? metaOf(args.words)
     : { ...heardFor(args.text, args.stretch ?? null, args.stretch?.lo ?? 0, args.heard), ...(args.byPerson ? { byPerson: true } : {}) }
-  await emitCellAudioAttach({
+  const input: CellAudioAttachInput = {
     projectId: line.projectId,
     fileId: line.fileId,
     cellId: line.cellId,
@@ -506,8 +516,8 @@ export async function writeLineWords(args: {
     ...words,
     wordsOnly: true,
     author: args.author,
-  })
-  return words
+  }
+  return { input, words }
 }
 
 /**
@@ -545,17 +555,32 @@ export async function splitRecordingLine(args: {
     ...(line.durationMs !== undefined ? { durationMs: Math.round(line.durationMs) } : {}),
   }
 
+  // AQU-2837: every event is built first and queued in ONE batch
+  // (`enqueueEvents`), so the split lands whole or not at all. Written one at
+  // a time, a 52-minute recording's ~1,200 events took 6–18 s on an iPad, and
+  // a tab closed part way left a half-split file.
+  type SplitKind = Extract<OutboxEventKind, "cell.retime" | "cell.audio.trim" | "cell.audio.attach" | "source.cell.create" | "source.cell.reorder">
+  const events: BuildEventInput<SplitKind>[] = []
+  const attaches: CellAudioAttachInput[] = []
+  const attach = (input: CellAudioAttachInput) => {
+    events.push(cellAudioAttachEvent(input))
+    attaches.push(input)
+  }
   const [first, ...rest] = pieces
-  await emitCellRetime({ ...base, cellId: line.cellId, startMs: first.startMs, endMs: first.endMs })
-  await emitCellAudioTrim({ ...base, cellId: line.cellId, audioId: line.audioId, trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs })
+  events.push(cellRetimeEvent({ ...base, cellId: line.cellId, startMs: first.startMs, endMs: first.endMs }))
+  const firstTrim = { ...base, cellId: line.cellId, audioId: line.audioId, trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs }
+  events.push(cellAudioTrimEvent(firstTrim))
   let firstWords: LineWordsMeta | undefined
   if (first.text !== undefined) {
     // The words land on the line's own source text, as transcription writes them
     // ("" clears words the whole line had kept, when none fall in this piece).
-    firstWords = await writeLineWords({ line, text: first.text, author, heard, stretch: { trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs, lo }, ...mine })
+    const made = lineWordsAttach({ line, text: first.text, author, heard, stretch: { trimStartMs: first.trimStartMs, trimEndMs: first.trimEndMs, lo }, ...mine })
+    attach(made.input)
+    firstWords = made.words
   }
 
-  const created: SplitResult["created"] = []
+  const createdIds: string[] = []
+  const createIndex: number[] = []
   let prev = line.cellId
   const after = line.successor?.sequenceIndex
   for (const [i, piece] of rest.entries()) {
@@ -565,7 +590,9 @@ export async function splitRecordingLine(args: {
           ? line.sequenceIndex + ((after - line.sequenceIndex) * (i + 1)) / (rest.length + 1)
           : sequenceBetween(line.sequenceIndex + i, undefined))
       : undefined
-    const eventId = await emitSourceCellCreate({
+    createIndex.push(events.length)
+    createdIds.push(cellId)
+    events.push(sourceCellCreateEvent({
       ...base,
       cellId,
       anchorCellId: prev,
@@ -575,8 +602,8 @@ export async function splitRecordingLine(args: {
       endMs: piece.endMs,
       ...(sequenceIndex !== undefined ? { sequenceIndex } : {}),
       ...(piece.text ? { transcription: piece.text } : {}),
-    })
-    await emitCellAudioAttach({
+    }))
+    attach({
       ...base,
       ...attachShared,
       cellId,
@@ -585,17 +612,20 @@ export async function splitRecordingLine(args: {
       ...(piece.text ? { transcription: piece.text, ...heardFor(piece.text, piece, lo, heard), ...mine } : {}),
       surface: "timeline",
     })
-    created.push({ cellId, eventId })
     prev = cellId
   }
   if (line.successor) {
-    await emitSourceCellReorder({
+    events.push(sourceCellReorderEvent({
       ...base,
       cellId: line.successor.cellId,
       parentId: line.successor.eventId,
       anchorCellId: prev,
-    })
+    }))
   }
+  const queued = await enqueueEvents(events)
+  afterCellAudioTrim(firstTrim)
+  for (const input of attaches) afterCellAudioAttach(input)
+  const created: SplitResult["created"] = createdIds.map((cellId, i) => ({ cellId, eventId: queued[createIndex[i]!]!.eventId }))
   return { created, before, first, ...(firstWords ? { firstWords } : {}), successorCellId: line.successor?.cellId ?? null }
 }
 

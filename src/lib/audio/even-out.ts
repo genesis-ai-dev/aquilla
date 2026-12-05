@@ -24,6 +24,14 @@
 // device's memory budget, the action is cancelled) is simply SKIPPED: it gets
 // no target, plays at its own volume exactly as before, and the result says
 // how many were skipped and why. Nothing waits on a measurement but the action.
+//
+// AQU-2835 (weak networks, iPads): takes are read through the device cache
+// (take-bytes.ts); a download gives up only when nothing arrives for 20 s, and
+// decoding has its own limit; the next recording downloads while this one is
+// measured (one at a time on phones and iPads); a trim of a long recording
+// reads just its section (MP3, by Range) or keeps its old reading; the memory
+// budget counts channels and copies (decode-budget.ts); and takes the network
+// was too slow for are counted, so the toast can say so.
 
 import { completeStep, recordGroup, type StepInput } from "@/lib/history/history"
 import type { TakeEvenData } from "@/lib/history/take-steps"
@@ -32,6 +40,10 @@ import type { CellData } from "@/hooks/useCells"
 import { SILENT_LUFS, type LoudnessReading } from "./loudness"
 import { loudnessClient } from "./loudness-client"
 import { TARGET_RATE } from "./decode-mono"
+import { DECODE_BUDGET_BYTES, decodeBudgetBytes, fitsDecodeBudget, isTouchDevice, sniffAudioShape, typicalBitsPerSecond } from "./decode-budget"
+import { alignMp3Range, MP3_HEAD_BYTES, mp3SectionRange } from "./mp3-range"
+import type { TakeRange } from "./take-bytes"
+import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
 import { DEFAULT_EVEN_TARGET_LUFS, evenOutCorrection } from "./take-gain"
 
 export interface TakeRef {
@@ -58,6 +70,9 @@ export interface MeasureOptions {
   /** No later take of this run shares the recording: the decode can be
    *  metered in place (no copy) and let go. */
   last?: boolean
+  /** AQU-2835: the take measured after this one, so its recording can
+   *  download while this one is decoded and metered. `last` as above. */
+  next?: TakeRef & { att: CodexCellAttachment; last: boolean }
 }
 
 /** What the actions need from the workspace. */
@@ -78,6 +93,9 @@ export interface EvenOutHost {
   /** The run is over: let go of what measuring held (the decoded recording,
    *  the recordings that failed this run). */
   release?(): void
+  /** AQU-2835: did this recording's download fail for the network this run
+   *  (the "too slow" note)? */
+  networkFailed?(url: string): boolean
   /** Review M2: a FRESH measurer for each run (its own held decode, results
    *  and failures), let go when the run ends. When given, `measure` and
    *  `release` are not used. Two runs never share one: one run's decode,
@@ -113,6 +131,10 @@ export interface EvenOutResult {
   skipped: number
   /** …because they couldn't be measured (they play at their own volume). */
   unmeasured: number
+  /** AQU-2835: of `unmeasured`, the ones whose download the network failed
+   *  (stalled, dropped, ran out of time): the toast says the connection is
+   *  too slow. */
+  tooSlow?: number
   /** …because there is nothing in them above the silence gate. */
   silent: number
   /** …because they are gone (deleted, or not in this file any more). */
@@ -228,7 +250,7 @@ export async function evenOutTakes(host: EvenOutHost, takes: readonly TakeRef[],
 async function evenOutTakesNow(hostIn: EvenOutHost, takes: readonly TakeRef[], opts: EvenOutOptions): Promise<EvenOutResult> {
   // This run's own measurer, when the host makes them (review M2).
   const own = hostIn.newMeasurer?.()
-  const host: EvenOutHost = own ? { ...hostIn, measure: own, release: () => own.release() } : hostIn
+  const host: EvenOutHost = own ? { ...hostIn, measure: own, release: () => own.release(), networkFailed: (url) => own.networkFailed?.(url) ?? false } : hostIn
   const targetLufs = opts.targetLufs ?? DEFAULT_EVEN_TARGET_LUFS
   const result: EvenOutResult = { targetLufs, evened: 0, skipped: 0, unmeasured: 0, silent: 0, gone: 0, held: [], failed: 0 }
   if (host.allowed === false) return { ...result, notAllowed: true }
@@ -275,9 +297,15 @@ async function evenOutMeasured(
     const att = host.readTake(t.cellId, t.audioId)
     if (att) {
       const next = toMeasure[k + 1]
-      const last = !next || host.readTake(next.cellId, next.audioId)?.url !== att.url
+      const nextAtt = next ? host.readTake(next.cellId, next.audioId) : null
+      const last = !nextAtt || nextAtt.url !== att.url
+      // AQU-2835: the take after this one, whose recording can download
+      // while this one is decoded and metered.
+      const after = toMeasure[k + 2]
+      const nextLast = !after || host.readTake(after.cellId, after.audioId)?.url !== nextAtt?.url
+      const mopts: MeasureOptions = { last, ...(next && nextAtt ? { next: { ...next, att: nextAtt, last: nextLast } } : {}) }
       try {
-        const r = await host.measure(t.cellId, t.audioId, att, opts.signal, { last })
+        const r = await host.measure(t.cellId, t.audioId, att, opts.signal, mopts)
         if (r) readings.set(`${t.cellId}\u0000${t.audioId}`, r)
       } catch {
         // The fallback: an unmeasured take is skipped below.
@@ -298,6 +326,7 @@ async function evenOutMeasured(
     const loudness = reading?.loudnessLufs ?? att.loudnessLufs ?? null
     if (loudness == null) {
       result.unmeasured++
+      if (host.networkFailed?.(att.url)) result.tooSlow = (result.tooSlow ?? 0) + 1
       continue
     }
     if (loudness <= SILENT_LUFS) {
@@ -449,23 +478,33 @@ export function autoEvenCandidates(
   return out
 }
 
-/** About what this device can decode at once: the AQU-1857 budget. */
-export const MEASURE_PCM_BUDGET_BYTES = 384 * 1024 * 1024
-/** A take whose bytes and decode take longer than this is skipped. */
-export const MEASURE_TIMEOUT_MS = 60_000
-/** Mono float PCM at 48 kHz, bytes per second. */
-const PCM_BYTES_PER_SEC = TARGET_RATE * 4
+/** About what this device can decode at once (AQU-2835: decode-budget.ts,
+ *  lower on phones and iPads, counting channels and copies). */
+export const MEASURE_PCM_BUDGET_BYTES = DECODE_BUDGET_BYTES
 /**
- * A recording of unknown length is assumed to decode to at most this many
- * times its stored size: about what 32 kbps Opus expands to as 48 kHz float.
- * Generous on purpose, so a long take of unknown length never slips past the
- * budget.
+ * AQU-2835: decoding and metering one take may take this long. The download
+ * has its own limit: it gives up when nothing arrives for 20 s (take-bytes.ts),
+ * so a 17 MB WAV on a slow hotspot is not cut off while it is still coming.
  */
-const WORST_EXPANSION = 48
+export const MEASURE_DECODE_TIMEOUT_MS = 60_000
+/** A backstop on one download, for a fetch that has no stall limit of its own. */
+export const MEASURE_DOWNLOAD_TIMEOUT_MS = 15 * 60_000
+/**
+ * AQU-2835: a recording at least this big, not on this device, is never
+ * downloaded whole for just one of its sections (a trim of one line of an
+ * hour's sermon): an MP3's section is read with a Range request; anything else
+ * keeps its old reading (its ≈ stays). The fallback, when the server ignores
+ * the range: the whole recording, up to 150 MB.
+ */
+export const BIG_RECORDING_BYTES = 10 * 1024 * 1024
 
 export interface TakeMeasurerDeps {
-  /** The take's stored bytes (the bytes cache / sync worker). Honour `signal`. */
+  /** The take's whole recording (take-bytes.ts `getTakeBytes`: this device's
+   *  cache, else a stall-limited download). Honour `signal`. */
   fetchBytes(att: CodexCellAttachment, where: TakeRef, signal?: AbortSignal): Promise<Uint8Array>
+  /** AQU-2835: bytes [start, end) of the recording (take-bytes.ts
+   *  `getTakeRange`). Without it, sections are read from the whole recording. */
+  fetchRange?(att: CodexCellAttachment, where: TakeRef, start: number, end: number, signal?: AbortSignal): Promise<TakeRange>
   /** The whole recording as mono PCM at 48 kHz (decode-mono.ts `decodeToMono48k`). */
   decode(bytes: Uint8Array): Promise<Float32Array>
   /**
@@ -481,7 +520,13 @@ export interface TakeMeasurerDeps {
    *  page in yielding chunks (loudness-client.ts). It may take the samples. */
   meter?: (pcm: Float32Array, rate: number, signal?: AbortSignal) => Promise<LoudnessReading>
   pcmBudgetBytes?: number
-  timeoutMs?: number
+  /** Decoding and metering one take, ms. */
+  decodeTimeoutMs?: number
+  /** One download, ms (a backstop: the real limit is the download's stall). */
+  downloadTimeoutMs?: number
+  /** AQU-2835: download the next recording while this one decodes and is
+   *  metered. Default: on, but off on phones and iPads (one at a time). */
+  prefetch?: boolean
 }
 
 /** One recording, fetched (and, when it fits, decoded) once for all its takes. */
@@ -490,6 +535,21 @@ interface HeldRecording {
   bytes: Uint8Array
   /** The whole decode, when it fits the budget; null = decode in parts. */
   pcm: Float32Array | null
+}
+
+/** What a take's download brought: the whole recording, an MP3 section read
+ *  on its own, or nothing to measure (a big recording keeps its old reading). */
+type Fetched =
+  | { kind: "whole"; bytes: Uint8Array }
+  | { kind: "section"; bytes: Uint8Array; atSec: number }
+  | { kind: "keep" }
+
+/** Thrown for a download that ran past the backstop. */
+class DownloadTimeout extends Error {
+  constructor() {
+    super("download ran out of time")
+    this.name = "TimeoutError"
+  }
 }
 
 /**
@@ -501,12 +561,23 @@ interface HeldRecording {
  * AQU-1857 walk). Every failure — fetch, decode, timeout, Cancel, a part too
  * long for the budget, a long recording that can't be decoded in parts — is
  * a null, never a throw: the take is then skipped and plays at its own volume.
+ *
+ * AQU-2835: the next recording downloads while this one decodes and is
+ * metered (one decode in memory; phones and iPads fetch one at a time); a
+ * download that failed for the network is remembered (`networkFailed`), so
+ * the result can say the connection was too slow.
  */
-export type TakeMeasurer = EvenOutHost["measure"] & { release(): void }
+export type TakeMeasurer = EvenOutHost["measure"] & {
+  release(): void
+  /** Did this recording's download fail for the network this run? */
+  networkFailed?(url: string): boolean
+}
 
 export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
-  const budget = deps.pcmBudgetBytes ?? MEASURE_PCM_BUDGET_BYTES
-  const timeoutMs = deps.timeoutMs ?? MEASURE_TIMEOUT_MS
+  const budget = deps.pcmBudgetBytes ?? decodeBudgetBytes()
+  const decodeTimeoutMs = deps.decodeTimeoutMs ?? MEASURE_DECODE_TIMEOUT_MS
+  const downloadTimeoutMs = deps.downloadTimeoutMs ?? MEASURE_DOWNLOAD_TIMEOUT_MS
+  const prefetchOn = deps.prefetch ?? !isTouchDevice()
   const meter = deps.meter ?? ((pcm: Float32Array, rate: number, signal?: AbortSignal) => loudnessClient().measure([pcm], rate, signal))
   // One recording at a time (one decode in memory).
   let held: HeldRecording | null = null
@@ -514,58 +585,120 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
   // Recordings whose download failed or ran out of time this run: their
   // other takes are skipped at once instead of downloading again.
   const failed = new Set<string>()
+  // …of them, the ones the network failed (the "too slow" toast).
+  const slow = new Set<string>()
+  // The next recording, downloading while this one is measured.
+  let ahead: { key: string; url: string; done: Promise<Fetched>; ac: AbortController } | null = null
 
   const windowOf = (att: CodexCellAttachment): { startSec: number; endSec: number | null } => ({
     startSec: Math.max(0, (att.trimStartMs ?? 0) / 1000),
     endSec: att.trimEndMs != null ? att.trimEndMs / 1000 : null,
   })
+  const isSection = (att: CodexCellAttachment) => (att.trimStartMs ?? 0) > 0 || att.trimEndMs != null
+  const fetchKey = (att: CodexCellAttachment, alone: boolean) =>
+    alone && isSection(att) ? `${att.url}\u0000${att.trimStartMs ?? 0}\u0000${att.trimEndMs ?? ""}` : att.url
 
-  const recordingFor = async (att: CodexCellAttachment, where: TakeRef, signal: AbortSignal): Promise<HeldRecording | null> => {
-    if (held?.url === att.url) return held
-    held = null
-    let bytes: Uint8Array
-    try {
-      bytes = await deps.fetchBytes(att, where, signal)
-    } catch (e) {
-      failed.add(att.url)
-      throw e
+  /**
+   * A take's bytes. `alone`: no later take of this run shares the recording,
+   * so one section of a big recording is all that is needed.
+   */
+  const download = async (att: CodexCellAttachment, where: TakeRef, alone: boolean, signal: AbortSignal): Promise<Fetched> => {
+    if (alone && isSection(att) && deps.fetchRange) {
+      const head = await deps.fetchRange(att, where, 0, MP3_HEAD_BYTES, signal)
+      // On this device, or the server sent it all: the whole recording.
+      if (head.whole) return { kind: "whole", bytes: head.bytes }
+      if (head.total != null && head.total >= BIG_RECORDING_BYTES) {
+        const { startSec, endSec } = windowOf(att)
+        const durationSec = att.durationMs != null ? att.durationMs / 1000 : null
+        const plan = durationSec != null
+          ? mp3SectionRange(head.bytes, head.total, durationSec, startSec, endSec ?? durationSec)
+          : null
+        if (plan && deps.decodeWindow) {
+          const part = await deps.fetchRange(att, where, plan.start, plan.end, signal)
+          if (part.whole) return { kind: "whole", bytes: part.bytes }
+          const aligned = alignMp3Range(part.bytes, part.start, plan)
+          if (aligned) return { kind: "section", bytes: aligned.bytes, atSec: aligned.atSec }
+        }
+        // Not an MP3 that can be read in parts: a take that has a reading
+        // keeps it, rather than downloading the whole recording again.
+        if (att.loudnessLufs != null) return { kind: "keep" }
+      }
     }
-    if (signal.aborted) return null
-    const decodedBytes = att.durationMs != null ? (att.durationMs / 1000) * PCM_BYTES_PER_SEC : bytes.length * WORST_EXPANSION
-    const pcm = decodedBytes <= budget ? await deps.decode(bytes) : null
-    if (signal.aborted) return null
-    held = { url: att.url, bytes, pcm }
-    return held
+    return { kind: "whole", bytes: await deps.fetchBytes(att, where, signal) }
   }
 
-  const run = async (where: TakeRef, att: CodexCellAttachment, signal: AbortSignal, last: boolean): Promise<{ reading: LoudnessFields; durationMs: number | null } | null> => {
+  /** Start downloading the next take's recording, unless it is held already. */
+  const prefetch = (next: NonNullable<MeasureOptions["next"]>, signal: AbortSignal | undefined) => {
+    if (!prefetchOn || signal?.aborted) return
+    const { att } = next
+    const key = fetchKey(att, next.last)
+    if (failed.has(att.url) || held?.url === att.url || ahead?.key === key) return
+    if (results.has(`${att.url}\u0000${att.trimStartMs ?? 0}\u0000${att.trimEndMs ?? ""}`)) return
+    ahead?.ac.abort()
+    const ac = new AbortController()
+    signal?.addEventListener("abort", () => ac.abort(), { once: true })
+    const done = download(att, { cellId: next.cellId, audioId: next.audioId }, next.last, ac.signal)
+    done.catch(() => {})
+    ahead = { key, url: att.url, done, ac }
+  }
+
+  /** The take's download: the one already under way, or a new one. */
+  const fetchFor = (att: CodexCellAttachment, where: TakeRef, alone: boolean, signal: AbortSignal): Promise<Fetched> => {
+    const key = fetchKey(att, alone)
+    if (ahead?.key === key) {
+      const mine = ahead
+      ahead = null
+      signal.addEventListener("abort", () => mine.ac.abort(), { once: true })
+      return mine.done
+    }
+    return download(att, where, alone, signal)
+  }
+
+  /** The recording's whole decode when it fits this device; null = in parts. */
+  const hold = async (att: CodexCellAttachment, bytes: Uint8Array): Promise<HeldRecording> => {
+    const shape = sniffAudioShape(bytes)
+    const seconds = att.durationMs != null ? att.durationMs / 1000 : (shape?.seconds ?? null)
+    const fits = fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length, bitsPerSecond: typicalBitsPerSecond(bytes) }, budget)
+    const pcm = fits ? await deps.decode(bytes) : null
+    return { url: att.url, bytes, pcm }
+  }
+
+  /** Decode and meter the take's part, from what was downloaded. */
+  const measurePart = async (att: CodexCellAttachment, got: Fetched | null, signal: AbortSignal, last: boolean): Promise<{ reading: LoudnessFields; durationMs: number | null } | null> => {
     const { startSec, endSec } = windowOf(att)
-    // A part too long for this device's memory: don't fetch anything.
     const knownEnd = endSec ?? (att.durationMs != null ? att.durationMs / 1000 : null)
-    if (knownEnd != null && (knownEnd - startSec) * PCM_BYTES_PER_SEC > budget) return null
-    const rec = await recordingFor(att, where, signal)
-    if (!rec) return null
     let part: Float32Array | null
     let durationMs: number | null
-    if (rec.pcm) {
-      durationMs = Math.round((rec.pcm.length / TARGET_RATE) * 1000)
-      const a = Math.min(rec.pcm.length, Math.round(startSec * TARGET_RATE))
-      const b = endSec != null ? Math.min(rec.pcm.length, Math.round(endSec * TARGET_RATE)) : rec.pcm.length
-      if (last) {
-        // Nothing later needs the decode: meter it in place (the worker may
-        // take it) and let it go — no second copy in memory.
-        part = a === 0 && b === rec.pcm.length ? rec.pcm : rec.pcm.subarray(a, Math.max(a, b))
-        held = null
-      } else {
-        // A copy: the meter may take (transfer) it, and the decode stays for
-        // the recording's next section.
-        part = rec.pcm.slice(a, Math.max(a, b))
-      }
-    } else {
-      // Too long to decode whole: just this part, if the recording allows it.
+    if (got?.kind === "keep") return null
+    if (got?.kind === "section") {
       if (knownEnd == null || !deps.decodeWindow) return null
-      part = await deps.decodeWindow(rec.bytes, startSec, knownEnd)
+      part = await deps.decodeWindow(got.bytes, Math.max(0, startSec - got.atSec), knownEnd - got.atSec)
       durationMs = att.durationMs ?? null
+    } else {
+      if (got) held = await hold(att, got.bytes)
+      if (signal.aborted) return null
+      const rec = held
+      if (!rec || rec.url !== att.url) return null
+      if (rec.pcm) {
+        durationMs = Math.round((rec.pcm.length / TARGET_RATE) * 1000)
+        const a = Math.min(rec.pcm.length, Math.round(startSec * TARGET_RATE))
+        const b = endSec != null ? Math.min(rec.pcm.length, Math.round(endSec * TARGET_RATE)) : rec.pcm.length
+        if (last) {
+          // Nothing later needs the decode: meter it in place (the worker may
+          // take it) and let it go — no second copy in memory.
+          part = a === 0 && b === rec.pcm.length ? rec.pcm : rec.pcm.subarray(a, Math.max(a, b))
+          held = null
+        } else {
+          // A copy: the meter may take (transfer) it, and the decode stays for
+          // the recording's next section.
+          part = rec.pcm.slice(a, Math.max(a, b))
+        }
+      } else {
+        // Too long to decode whole: just this part, if the recording allows it.
+        if (knownEnd == null || !deps.decodeWindow) return null
+        part = await deps.decodeWindow(rec.bytes, startSec, knownEnd)
+        durationMs = att.durationMs ?? null
+      }
     }
     // No samples (a detached or empty decode) is not silence: store nothing
     // rather than a −70 LUFS reading (review M2).
@@ -579,6 +712,72 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
     }
   }
 
+  /** `p`, or a rejection once `ms` pass or `ac` aborts (it settles even if
+   *  the work ignores its signal). The timer aborts `ac`. */
+  const limited = <T>(p: Promise<T>, ms: number, ac: AbortController, onTimeout: () => void): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        onTimeout()
+        ac.abort()
+      }, ms)
+      const onAbort = () => reject(new DownloadTimeout())
+      ac.signal.addEventListener("abort", onAbort, { once: true })
+      p.then(resolve, reject).finally(() => {
+        clearTimeout(timer)
+        ac.signal.removeEventListener("abort", onAbort)
+      })
+    })
+
+  const run = async (where: TakeRef, att: CodexCellAttachment, signal: AbortSignal | undefined, mopts: MeasureOptions | undefined): Promise<{ reading: LoudnessFields; durationMs: number | null } | null> => {
+    const last = mopts?.last ?? false
+    const { startSec, endSec } = windowOf(att)
+    // A part too long for this device's memory: don't fetch anything.
+    const knownEnd = endSec ?? (att.durationMs != null ? att.durationMs / 1000 : null)
+    if (knownEnd != null && !fitsDecodeBudget({ seconds: knownEnd - startSec, rate: TARGET_RATE, channels: 1 }, budget)) return null
+    // Its own controller: Cancel and the limits both stop the work, and
+    // nothing is decoded or metered after either.
+    const ac = new AbortController()
+    const cancel = () => ac.abort()
+    if (signal?.aborted) return null
+    signal?.addEventListener("abort", cancel, { once: true })
+    try {
+      // 1. The download (unless this recording is held already).
+      let got: Fetched | null = null
+      if (held?.url !== att.url) {
+        held = null
+        let timedOut = false
+        try {
+          got = await limited(fetchFor(att, where, last, ac.signal), downloadTimeoutMs, ac, () => { timedOut = true })
+        } catch (e) {
+          // Not Cancel: this recording is skipped for the rest of the run.
+          // Nothing outlives the run: the next one may have a better network.
+          if (!signal?.aborted) {
+            failed.add(att.url)
+            if (timedOut || isNetworkFailure(e)) slow.add(att.url)
+          }
+          return null
+        }
+        if (ac.signal.aborted) return null
+      }
+      // 2. The next recording downloads meanwhile (one decode in memory).
+      if (mopts?.next && mopts.next.att.url !== att.url) prefetch(mopts.next, signal)
+      // 3. Decode and meter, under their own limit.
+      const decodeAc = new AbortController()
+      const stop = () => decodeAc.abort()
+      ac.signal.addEventListener("abort", stop, { once: true })
+      try {
+        return await limited(measurePart(att, got, decodeAc.signal, last), decodeTimeoutMs, decodeAc, () => {})
+      } catch {
+        held = null
+        return null
+      } finally {
+        ac.signal.removeEventListener("abort", stop)
+      }
+    } finally {
+      signal?.removeEventListener("abort", cancel)
+    }
+  }
+
   const measure = async (cellId: string, audioId: string, att: CodexCellAttachment, signal?: AbortSignal, mopts?: MeasureOptions): Promise<LoudnessFields | null> => {
     if (failed.has(att.url)) return null
     const key = `${att.url}\u0000${att.trimStartMs ?? 0}\u0000${att.trimEndMs ?? ""}`
@@ -586,34 +785,13 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
     let reading = hit?.reading ?? null
     let durationMs: number | null = att.durationMs ?? hit?.durationMs ?? null
     if (!reading) {
-      // Its own controller: Cancel and the timeout both stop the download,
-      // and nothing is decoded or metered after either.
-      const ac = new AbortController()
-      const cancel = () => ac.abort()
-      if (signal?.aborted) return null
-      signal?.addEventListener("abort", cancel, { once: true })
-      const timer = setTimeout(cancel, timeoutMs)
-      try {
-        // Settles on abort too, even if a download ignores its signal.
-        const aborted = new Promise<null>((resolve) => ac.signal.addEventListener("abort", () => resolve(null), { once: true }))
-        const m = await Promise.race([run({ cellId, audioId }, att, ac.signal, mopts?.last ?? false).catch(() => null), aborted])
-        if (!m) {
-          // Ran out of time (not Cancel): this recording is skipped for the
-          // rest of the run. Nothing outlives the run: the next one may have
-          // a better network.
-          if (ac.signal.aborted) {
-            if (!signal?.aborted && held?.url !== att.url) failed.add(att.url)
-            held = null
-          }
-          return null
-        }
-        reading = m.reading
-        if (!durationMs) durationMs = m.durationMs
-        results.set(key, { reading, durationMs: m.durationMs })
-      } finally {
-        clearTimeout(timer)
-        signal?.removeEventListener("abort", cancel)
-      }
+      const m = await run({ cellId, audioId }, att, signal, mopts).catch(() => null)
+      if (!m) return null
+      reading = m.reading
+      if (!durationMs) durationMs = m.durationMs
+      results.set(key, { reading, durationMs: m.durationMs })
+    } else if (mopts?.next && mopts.next.att.url !== att.url) {
+      prefetch(mopts.next, signal)
     }
     try {
       await deps.emit(cellId, audioId, reading, durationMs && durationMs > 0 ? durationMs : null)
@@ -626,8 +804,12 @@ export function makeTakeMeasurer(deps: TakeMeasurerDeps): TakeMeasurer {
   return Object.assign(measure, {
     release() {
       held = null
+      ahead?.ac.abort()
+      ahead = null
       failed.clear()
+      slow.clear()
       results.clear()
     },
+    networkFailed: (url: string) => slow.has(url),
   })
 }

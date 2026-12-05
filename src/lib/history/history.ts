@@ -248,7 +248,7 @@ function writeLocal(key: string): Promise<void> {
 // after an action (or an undo) must find the history as it was left, or the
 // step is missing, or an undone step is offered again (slow-network pass,
 // 2026-10-13). Changes made in the same task still share one write. The
-// server copy follows right after (see `schedulePush`).
+// server copy follows once the changes pause (see `schedulePushSoon`).
 function scheduleSave(scope: string): void {
   const s = stacks.get(scope)
   if (s) s.unpushed = true
@@ -258,10 +258,44 @@ function scheduleSave(scope: string): void {
     saveTimer = null
     for (const key of dirtyScopes) {
       void writeLocal(key)
-      schedulePush(key)
+      schedulePushSoon(key)
     }
     dirtyScopes.clear()
   }, 0)
+}
+
+/**
+ * AQU-2836 (review, #2037): how long the server copy waits after the last
+ * change. Every push sends the whole history (up to 1.5 MB), so 100 timeline
+ * nudges in a row sent it 100 times on a hotspot; now a burst sends it once.
+ * This device's own copy is still saved at once (above), so nothing is lost
+ * if the page goes meanwhile: the next load finds it unpushed and sends it.
+ */
+export const HISTORY_PUSH_QUIET_MS = 1_750
+const pushSoon = new Map<string, ReturnType<typeof setTimeout>>()
+
+function schedulePushSoon(key: string): void {
+  const was = pushSoon.get(key)
+  if (was) clearTimeout(was)
+  pushSoon.set(key, setTimeout(() => {
+    pushSoon.delete(key)
+    schedulePush(key)
+  }, HISTORY_PUSH_QUIET_MS))
+}
+
+/** Send every waiting push now (the page is being hidden or closed). */
+function pushWaitingNow(): void {
+  for (const [key, timer] of pushSoon) {
+    clearTimeout(timer)
+    schedulePush(key)
+  }
+  pushSoon.clear()
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") pushWaitingNow()
+  })
 }
 
 /** Read the saved history for a scope once, merge it with anything recorded
@@ -1291,6 +1325,8 @@ export function resetHistoryForTests(): void {
   loaded.clear()
   dirtyScopes.clear()
   pushes.clear()
+  for (const timer of pushSoon.values()) clearTimeout(timer)
+  pushSoon.clear()
   pulls.clear()
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
@@ -1323,7 +1359,12 @@ export async function flushHistorySaveForTests(): Promise<void> {
   saveTimer = null
   const pending = [...dirtyScopes]
   dirtyScopes.clear()
-  for (const key of pending) schedulePush(key)
+  for (const key of pending) {
+    const waiting = pushSoon.get(key)
+    if (waiting) clearTimeout(waiting)
+    pushSoon.delete(key)
+    schedulePush(key)
+  }
   await Promise.all(pending.map((key) => writeLocal(key)))
 }
 
@@ -1332,6 +1373,8 @@ export async function settleHistorySyncForTests(): Promise<void> {
   for (let i = 0; i < 50; i += 1) {
     await new Promise((r) => setTimeout(r, 0))
     if (saveTimer) continue
+    // Tests do not sit out the quiet time before a push (AQU-2836).
+    if (pushSoon.size > 0) pushWaitingNow()
     if ([...pushes.values()].some((p) => p.running) || pulls.size > 0) continue
     return
   }

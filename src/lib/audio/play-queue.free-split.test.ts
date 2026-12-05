@@ -9,7 +9,8 @@ import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
 withQueueAudioContext()
 
 const cached = vi.hoisted(() => ({ bytes: null as Uint8Array | null }))
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => cached.bytes,
   audioCachePut: async () => {},
 }))

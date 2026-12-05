@@ -23,7 +23,8 @@ vi.mock("./upload", async (importOriginal) => ({
   fetchCellAudio: (...a: unknown[]) => fetchCellAudio(...(a as [])),
   getCellAudioStreamUrl: vi.fn(async () => "https://example.test/clip.wav"),
 }))
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: (...a: unknown[]) => audioCacheGet(...(a as [])),
   audioCachePut: vi.fn(async () => {}),
 }))

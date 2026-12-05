@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { FilmTrackLane } from "./FilmTrackLane"
 import { TimelineOrigin } from "./timeline-origin"
 import { captureSeekSec, FilmFramesContext, type FilmFrameSource } from "./useFilmFrames"
@@ -230,7 +230,7 @@ describe("FilmTrackLane — in one column of the timeline", () => {
 
   it("inside the editor, the frames are the editor's: no grabber of its own, and it asks for its own tiles", () => {
     const wantFor = vi.fn()
-    const source: FilmFrameSource = { frameFor: () => null, wantFor }
+    const source: FilmFrameSource = { frameFor: () => null, wantFor, subscribe: () => () => {}, version: () => 0 }
     const { unmount } = render(
       <FilmFramesContext.Provider value={source}>{lane({ frameFor: undefined })}</FilmFramesContext.Provider>,
     )
@@ -241,6 +241,30 @@ describe("FilmTrackLane — in one column of the timeline", () => {
     expect(secs.every((sec: number) => sec >= 50 && sec <= 104)).toBe(true)
     unmount()
     expect(wantFor).toHaveBeenLastCalledWith(owner, [])
+  })
+
+  it("AQU-2837: a frame arriving redraws the lane by itself (the source's frameFor never changes)", () => {
+    const pictures = new Map<number, string>()
+    const listeners = new Set<() => void>()
+    let version = 0
+    const source: FilmFrameSource = {
+      frameFor: (sec) => pictures.get(sec) ?? null,
+      wantFor: () => {},
+      subscribe: (l) => {
+        listeners.add(l)
+        return () => listeners.delete(l)
+      },
+      version: () => version,
+    }
+    render(<FilmFramesContext.Provider value={source}>{lane({ frameFor: undefined })}</FilmFramesContext.Provider>)
+    expect(screen.queryAllByTestId("tl-film-frame")).toHaveLength(0)
+    const sec = Number(screen.getAllByTestId("tl-film-frame-empty")[0]!.dataset.frameSec)
+    act(() => {
+      pictures.set(sec, "data:image/jpeg;base64,AA")
+      version += 1
+      for (const l of listeners) l()
+    })
+    expect(screen.getAllByTestId("tl-film-frame")).toHaveLength(1)
   })
 })
 

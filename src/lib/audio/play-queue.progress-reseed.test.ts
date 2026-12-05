@@ -20,7 +20,8 @@ vi.mock("./upload", async () => {
     getCellAudioStreamUrl: () => null,
   }
 })
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => null,
   audioCachePut: async () => undefined,
 }))

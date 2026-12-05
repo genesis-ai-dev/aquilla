@@ -17,7 +17,8 @@ vi.mock("./upload", async (importOriginal) => ({
   // A take's bytes name it (the stand-in decodes them back to its line).
   fetchCellAudio: async (args: { audioId: string }) => new TextEncoder().encode(args.audioId),
 }))
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => null,
   audioCachePut: async () => undefined,
 }))

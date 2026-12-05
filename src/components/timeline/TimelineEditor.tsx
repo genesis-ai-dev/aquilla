@@ -200,7 +200,8 @@ import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import { seedAudibility, setDrawnRows, toggleAudibility, toggleSolo, trackAudible, trackHeard, trackSoloed, useQueueAudibility } from "@/lib/audio/audibility"
 import { setTrackGainDb } from "@/lib/audio/mixer"
 import { applyFilmSoundDb, FILM_SOUND_TRACK_ID } from "@/lib/audio/track-volume"
-import { EvenOutButton, MuteSoloPair, TrackFader, type EvenState } from "./TrackMixControls"
+import { EvenOutButton, FilmVolumeMuteOnlyNote, MuteSoloPair, TrackFader, type EvenState } from "./TrackMixControls"
+import { useFilmVolumeMuteOnly } from "@/lib/audio/film-volume"
 
 import { isInEditableContext, isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
@@ -1630,6 +1631,8 @@ export function TimelineEditor({
     enabled: Boolean(coreMediaUrl),
   })
   const sharedFilmFrames = useSharedFilmFrames(filmFrames)
+  // AQU-2837: iPhone and iPad, where the film's volume can't be set: Mute alone.
+  const filmVolumeMuteOnly = useFilmVolumeMuteOnly()
   const filmFolder = filmFolderPlan({ filmKind, tracks, hasAudioCues: audioCues != null })
   const listedTracks = filmFolder ? filmFolder.rest : tracks
   const filmFolderOpen = filmFolder != null && !collapsedFolders.has(FILM_FOLDER_ID)
@@ -2234,6 +2237,12 @@ export function TimelineEditor({
     // re-engagement was not, which is why the track looked half-fixed.
     if (queueRunning || videoPlaying) setFollowReleased(false)
   }, [queueRunning, videoPlaying])
+  // AQU-2837: no film frames are fetched while anything plays; the Film panel
+  // and the takes have the connection to themselves.
+  const pauseFilmFrames = filmFrames.setPaused
+  useEffect(() => {
+    pauseFilmFrames(queueRunning || videoPlaying)
+  }, [pauseFilmFrames, queueRunning, videoPlaying])
 
   // Where the open milestone's stretch of film starts, in seconds and pixels.
   // Read by the scroll and wheel handlers, which close over older renders.
@@ -4826,7 +4835,7 @@ export function TimelineEditor({
             sits (track-volume.ts): live on the mixer's source stage and the
             film's element while dragged, saved once on the Source audio
             row's id. Not in the collapsed strip, as no fader is. */}
-        {gutterCollapsed ? null : (
+        {gutterCollapsed ? null : filmVolumeMuteOnly ? <FilmVolumeMuteOnlyNote /> : (
           <TrackFader
             testKey="film"
             name={name}

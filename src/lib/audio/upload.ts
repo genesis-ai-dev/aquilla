@@ -9,12 +9,13 @@
 
 import { HOLD_PATIENCE_MS } from "./hold-rules"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
+import { TakeTooLargeError } from "./read-capped"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
 import { audioIdSeededWith, buildAudioId } from "../../../db/shared/audio-id"
 // Type-only: the implementation is reached by dynamic import below, so
 // there is no cycle between the two modules.
-import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
+import type { MultipartRequest, MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 
 const AUDIO_URL_SCHEME = "frontier-audio"
 
@@ -123,7 +124,7 @@ export function audioObjectEndpoint(projectId: string, fileId: string, objectNam
   )
 }
 
-function audioEndpoint(projectId: string, fileId: string, audioId: string, ext: string): string {
+export function audioEndpoint(projectId: string, fileId: string, audioId: string, ext: string): string {
   return audioObjectEndpoint(projectId, fileId, `${audioId}.${ext}`)
 }
 
@@ -147,6 +148,11 @@ export interface UploadCellAudioArgs {
   /** Multipart path only: per-part progress, for the upload UI on a large
    *  file. The single-PUT path reports nothing (it is one request). */
   onProgress?: (progress: MultipartUploadProgress) => void
+  /** Multipart path only (AQU-2837): the request with a stall limit and
+   *  byte progress (part-request.ts). */
+  request?: MultipartRequest
+  /** Multipart path only (AQU-2837): see `UploadCellAudioMultipartArgs.resumeTag`. */
+  resumeTag?: string
 }
 
 const AUDIO_UPLOAD_ATTEMPTS = 3
@@ -193,6 +199,9 @@ export async function uploadCellAudio(args: UploadCellAudioArgs): Promise<AudioU
     }
     if (res) {
       if (res.ok) {
+        // AQU-2836: no Save data measure here. A plain fetch has no upload
+        // progress, so its time includes the server's work; a `fetchFn` that
+        // goes through fetchWithTimeout (Station Save) is measured there.
         return {
           audioId,
           ext,
@@ -234,6 +243,12 @@ export interface FetchCellAudioArgs {
    *  is the answer, without asking again — for the warmer, the waveform and
    *  playback fetching ahead; a line opening, an export, a save ask afresh. */
   orLastFailure?: boolean
+  /** AQU-2835: refuse a recording bigger than this. */
+  maxBytes?: number
+  /** AQU-2835: the request (take-bytes.ts hands in one with a stall limit). */
+  fetchFn?: (url: string, init: RequestInit) => Promise<Response>
+  /** AQU-2837: bytes received so far, of the declared size. */
+  onProgress?: (received: number, total: number | null) => void
 }
 
 export interface DeleteCellAudioArgs {
@@ -312,6 +327,10 @@ interface WholeWaiter {
   resolve: (bytes: Uint8Array) => void
   reject: (e: unknown) => void
   onBytes?: () => void
+  /** AQU-2835: this asker refuses a recording bigger than this. */
+  maxBytes?: number
+  /** AQU-2837: bytes received so far, of the declared size. */
+  onProgress?: (received: number, total: number | null) => void
 }
 interface WholeDownload {
   waiters: Set<WholeWaiter>
@@ -405,6 +424,8 @@ export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
       resolve: (bytes) => { signal?.removeEventListener("abort", onAbort); resolve(bytes) },
       reject: (e) => { signal?.removeEventListener("abort", onAbort); reject(e) },
       onBytes: args.onBytes,
+      ...(args.maxBytes != null ? { maxBytes: args.maxBytes } : {}),
+      ...(args.onProgress ? { onProgress: args.onProgress } : {}),
     }
     d.waiters.add(waiter)
     signal?.addEventListener("abort", onAbort, { once: true })
@@ -451,8 +472,27 @@ async function eachChunk(res: Response, take: (chunk: Uint8Array) => void): Prom
  *  where its bytes stop, until every byte has come. */
 async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uint8Array> {
   const { projectId, fileId, audioId, ext, getSyncToken } = args
-  const tell = () => { for (const w of d.waiters) w.onBytes?.() }
   let told: number | null = null
+  // AQU-2835: an asker with a size limit is refused once the download is
+  // known to pass it (its declared length, or the bytes so far); the download
+  // is dropped only when no one is left waiting for it.
+  const refuseOversize = (declared: number | null) => {
+    for (const w of [...d.waiters]) {
+      if (w.maxBytes == null) continue
+      if (d.got > w.maxBytes || (declared != null && declared > w.maxBytes)) {
+        d.waiters.delete(w)
+        w.reject(new TakeTooLargeError(w.maxBytes))
+      }
+    }
+    if (d.waiters.size === 0) d.drop.abort()
+  }
+  const tell = () => {
+    refuseOversize(told)
+    for (const w of d.waiters) {
+      w.onBytes?.()
+      w.onProgress?.(d.got, told)
+    }
+  }
   let parts: Uint8Array[] | null = null
   for (;;) {
     if (d.aside > 0) {
@@ -477,7 +517,9 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
     d.request = request
     try {
       const from = d.buf ? d.got : 0
-      const res = await fetch(audioEndpoint(projectId, fileId, audioId, ext), {
+      // AQU-2835: the request of the asker that started the download
+      // (take-bytes.ts hands in one with a stall limit and a retry).
+      const res = await (args.fetchFn ?? fetch)(audioEndpoint(projectId, fileId, audioId, ext), {
         headers: { Authorization: `Bearer ${token}`, ...(from > 0 ? { Range: `bytes=${from}-` } : {}) },
         signal: request.signal,
       })
@@ -495,6 +537,8 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
           try { d.buf = new Uint8Array(told) } catch { d.buf = null; told = null }
         }
         if (told == null) { d.buf = null; parts = [] }
+        refuseOversize(told)
+        if (d.drop.signal.aborted) throw new DOMException("dropped", "AbortError")
       }
       await eachChunk(res, (chunk) => {
         if (parts) parts.push(chunk)

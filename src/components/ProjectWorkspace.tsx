@@ -13,7 +13,8 @@ import { Suspense, cloneElement, isValidElement, lazy, memo, useState, useMemo, 
 import { createPortal } from "react-dom"
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom"
 import { useRememberLastWorkspace } from "@/hooks/useRememberLastWorkspace"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatMB } from "@/lib/format-bytes"
 import { useFormat } from "@/lib/i18n/format"
 import { repairIdmlFileAsCopy } from "@/lib/idml/repair-idml-copy"
 import { useProject } from "@/hooks/useProject"
@@ -153,6 +154,7 @@ import { fetchContextualDrafts } from "@/lib/contextual/transport"
 import { ContextualRunPillMount } from "./contextual/ContextualRunPill"
 import type { CellData } from "@/hooks/useCells"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
+import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
 import { consumeMediaImportSeed, type MediaImportSeed } from "@/lib/audio/auto-transcribe"
 import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
@@ -307,12 +309,13 @@ import { plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLi
 import { setTimelineSelection } from "@/lib/audio/timeline-selection"
 import type { MakeSpeechTextActions } from "@/components/voice/inspector/MakeSpeechPanel"
 import { fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { getTakeBytes, getTakeRange } from "@/lib/audio/take-bytes"
 import { AUTO_EVEN_CHANGED_TAKES, clearEvenOut, createEvenOutQueue, evenedTakesIn, evenOutTakes, makeTakeMeasurer, takesToEvenOut, type ClearResult, type EvenOutHost, type EvenOutOptions, type EvenOutResult, type TakeRef } from "@/lib/audio/even-out"
 import { evenOutTrackStates, type EvenOutScope } from "@/lib/audio/even-out-scopes"
 import { EvenOutWindow, type EvenOutWindowHandle } from "@/components/timeline/EvenOutWindow"
 import { createAutoEvenQueue } from "@/lib/audio/auto-even-queue"
 import { onLocalTakeChange } from "@/lib/audio/local-take-changes"
-import { clearedToastText, ranToastText } from "@/lib/audio/even-out-toasts"
+import { clearedToastText, ranToastText, tooSlowToastText } from "@/lib/audio/even-out-toasts"
 import { flushEvenOutWrites } from "@/lib/audio/even-out-flush"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { takeStory } from "@/lib/audio/take-story"
@@ -1088,7 +1091,7 @@ function trackPaintOf(
 // workspace resets them when it unmounts, as its own state would be.
 type SplitDialogState = { line: RecordingLine; mode: SplitMode; info: TranscribeChoiceInfo; keepsLine: boolean }
 type AttachChoiceState = {
-  file: { name: string; sizeBytes: number; durationMs?: number; isVideo: boolean }
+  file: { name: string; sizeBytes: number; durationMs?: number; isVideo: boolean; tooLongToTranscribe?: boolean }
   info: TranscribeChoiceInfo
   resolve: (mode: "whole" | "transcribe" | null) => void
 }
@@ -1102,6 +1105,7 @@ export function ProjectWorkspace() {
   const analytics = useAccountAnalytics()
   useEffect(() => () => { for (const slot of FILM_BUNDLE_SLOTS) slot.reset() }, [])
   const t = useT()
+  const { locale } = useI18n()
   // AQU-1503: the batch-validate skip clauses are joined the way a list is
   // written in the reader's language, not with a hardcoded "; ".
   const { list: formatLocaleList } = useFormat()
@@ -4859,7 +4863,15 @@ export function ProjectWorkspace() {
         const ref = parseFrontierAudioUrl(att.url)
         const fileId = resolveTakeCellRef.current(where.cellId)?.fileId
         if (!ref || !fileId) throw new Error("audio fetch: this take has no stored audio")
-        return fetchCellAudio({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, ...(signal ? { signal } : {}) })
+        // AQU-2835: cache, then a stall-limited download, then the cache.
+        return getTakeBytes({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, ...(signal ? { signal } : {}) })
+      },
+      // AQU-2835: one section of a long recording, without the rest.
+      fetchRange: async (att, where, start, end, signal) => {
+        const ref = parseFrontierAudioUrl(att.url)
+        const fileId = resolveTakeCellRef.current(where.cellId)?.fileId
+        if (!ref || !fileId) throw new Error("audio fetch: this take has no stored audio")
+        return getTakeRange({ projectId, fileId, audioId: ref.audioId, ext: ref.ext, getSyncToken, start, end, ...(signal ? { signal } : {}) })
       },
       decode: async (bytes) => (await import("@/lib/audio/decode-mono")).decodeToMono48k(bytes),
       decodeWindow: async (bytes, startSec, endSec) => (await import("@/lib/audio/mp3-window")).decodeMp3Window(bytes, startSec, endSec),
@@ -11731,6 +11743,7 @@ export function ProjectWorkspace() {
     url: line.url,
     lo: line.trimStartMs ?? 0,
     hi: line.trimEndMs ?? line.durationMs ?? (line.trimStartMs ?? 0) + (line.endMs - line.startMs),
+    ...(line.durationMs ? { clipDurationMs: line.durationMs } : {}),
   })
 
   /** Write a split, record it for Undo, and say so with Undo on the toast. */
@@ -11903,6 +11916,21 @@ export function ProjectWorkspace() {
       say({ type: "error", title: t("editor.splitLines.importFailed", { name, reason: cannotSplitReason }) })
       return
     }
+    // AQU-2837: reading a long recording (a film's download, then its
+    // decode) comes before the first minute is sent. The toast and its Cancel
+    // show from the start, with the bytes as they come.
+    let lastShown = 0
+    const onLoading = (stage: "download" | "decode", received?: number, total?: number | null) => {
+      const at = Date.now()
+      if (stage === "download" && at - lastShown < 500) return
+      lastShown = at
+      title = t("audio.lineWords.reading", { name })
+      show(stage === "decode"
+        ? t("audio.lineWords.preparing")
+        : received != null
+          ? (total ? t("audio.lineWords.readingBytes", { received: formatMB(received, locale), total: formatMB(total, locale) }) : formatMB(received, locale))
+          : undefined)
+    }
     void (async () => {
       try {
         const { report, handle } = await runLineWords({
@@ -11912,6 +11940,7 @@ export function ProjectWorkspace() {
           purpose: o.purpose,
           identity: o.identity,
           signal: stop.signal,
+          onLoading,
           ...(o.carryOn ? { carryOn: o.carryOn } : {}),
           onProgress: (done, total) => {
             title = first && o.carryOn
@@ -11975,6 +12004,12 @@ export function ProjectWorkspace() {
         if (pageIsLeaving()) return
         // The recording couldn't be read to plan the run: nothing was sent.
         o.carryOn?.handle.park()
+        // AQU-2837: Cancel while it was being read. Nothing was sent; the
+        // line stays whole.
+        if (stop.signal.aborted) {
+          say({ type: "info", title: t("audio.lineWords.readStopped", { name }), timeout: 8000 })
+          return
+        }
         say({
           type: "error",
           title: t("editor.splitLines.importFailed", { name, reason: err instanceof Error ? err.message : String(err) }),
@@ -12023,7 +12058,7 @@ export function ProjectWorkspace() {
     }
     runLineWordsReported({
       line,
-      audio: { projectId: run.projectId, fileId: run.fileId, url: kept.url, lo: kept.lo, hi: kept.hi },
+      audio: { projectId: run.projectId, fileId: run.fileId, url: kept.url, lo: kept.lo, hi: kept.hi, ...(stretch.clipDurationMs ? { clipDurationMs: stretch.clipDurationMs } : {}) },
       identity: { cellId: kept.cellId, audioId: kept.audioId, name: run.fileName },
       purpose: kept.purpose,
       carryOn: { stored: run, handle },
@@ -12038,7 +12073,11 @@ export function ProjectWorkspace() {
     const info = await prepareTranscribeChoice([durationMs])
     return new Promise((resolve) => {
       setAttachChoice({
-        file: { name: file.name, sizeBytes: file.size, durationMs, isVideo: file.type.startsWith("video/") },
+        file: {
+          name: file.name, sizeBytes: file.size, durationMs, isVideo: file.type.startsWith("video/"),
+          // AQU-2837: a film too long to transcribe on import on this device.
+          tooLongToTranscribe: file.type.startsWith("video/") && !fitsTranscribeOnImport({ sizeBytes: file.size, durationMs }),
+        },
         info,
         resolve,
       })
@@ -16608,10 +16647,16 @@ export function ProjectWorkspace() {
     })
   }, [reportHistory, t])
   const handleEvenOutRan = useCallback((r: EvenOutResult) => {
-    // Nothing changed (every take was already at the target): no toast.
-    if (!(r.changed ?? r.evened)) return
+    // Nothing changed (every take was already at the target): no toast,
+    // unless the connection was too slow to measure some (AQU-2835).
+    if (!(r.changed ?? r.evened)) {
+      if (r.tooSlow) evenOutToast(tooSlowToastText(r, t), null)
+      return
+    }
     evenOutToast(ranToastText(r, t), r.stepId)
   }, [evenOutToast, t])
+  const handleEvenOutRanRef = useRef(handleEvenOutRan)
+  handleEvenOutRanRef.current = handleEvenOutRan
   const handleEvenOutCleared = useCallback((r: ClearResult, scope: EvenOutScope) => {
     if (r.cleared === 0) return
     evenOutToast(clearedToastText(r, scope, t), r.stepId)
@@ -16640,7 +16685,11 @@ export function ProjectWorkspace() {
       enabled: AUTO_EVEN_CHANGED_TAKES,
       cells: () => evenOutCellsRef.current,
       allowed: () => autoEvenRole.current != null && canPerform("cell.audio.even", autoEvenRole.current),
-      run: (takes) => handleEvenOutRef.current(takes, { markAsRun: true }),
+      // AQU-2835: quiet, unless the connection was too slow to measure.
+      run: (takes) => handleEvenOutRef.current(takes, { markAsRun: true }).then((r) => {
+        if (r?.tooSlow) handleEvenOutRanRef.current({ ...r, changed: 0, evened: 0 })
+        return r
+      }),
     })
     const off = onLocalTakeChange((refs, kind) => q.note(refs, kind))
     return () => {
@@ -16749,9 +16798,13 @@ export function ProjectWorkspace() {
     coversEveryLanguage: sourceAudioCoversEveryLanguage,
   })
   // AQU-2682: the plain reason shown where the upload would be.
+  // AQU-2836 (#2210 review): offline, the server cannot answer, so the check
+  // would read "Checking…" forever; say why instead. It re-asks on `online`.
   const sourceMediaNote = sourceMediaNoteKind === "needsEveryLanguage"
     ? t("editor.empty.mediaNeedsEveryLanguage")
-    : sourceMediaNoteKind === "checking" ? t("editor.empty.mediaAccessChecking") : null
+    : sourceMediaNoteKind === "checking"
+      ? t(browserOnline ? "editor.empty.mediaAccessChecking" : "editor.empty.mediaAccessOffline")
+      : null
   /**
    * AQU-1681: make an empty linked video's rows from its own sound. The sound
    * is fetched (a streamed film's audio track, or a direct file), stored as
@@ -23142,6 +23195,7 @@ export function ProjectWorkspace() {
               url: splitDialog.line.url,
               lo: splitDialog.line.trimStartMs ?? 0,
               hi: splitDialog.line.trimEndMs ?? splitDialog.line.durationMs ?? (splitDialog.line.trimStartMs ?? 0) + (splitDialog.line.endMs - splitDialog.line.startMs),
+              ...(splitDialog.line.durationMs ? { clipDurationMs: splitDialog.line.durationMs } : {}),
             }}
             session={frontierSession ?? null}
             {...(splitDialog.info.languageTag ? { languageTag: splitDialog.info.languageTag } : {})}
@@ -23190,7 +23244,9 @@ export function ProjectWorkspace() {
           // held to the same "every language" answer as the empty file's upload.
           mediaDisabledReason={sourceMediaNoteKind === "needsEveryLanguage"
             ? t("importExport.upload.mediaNeedsEveryLanguage")
-            : sourceMediaNoteKind === "checking" ? t("importExport.upload.mediaAccessChecking") : null}
+            : sourceMediaNoteKind === "checking"
+              ? t(browserOnline ? "importExport.upload.mediaAccessChecking" : "importExport.upload.mediaAccessOffline")
+              : null}
           translation={{
             // AQU-1365: "A translation" — fills a file's target lane from an
             // upload, through the same review the three-dot entry used to open.

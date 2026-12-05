@@ -11,7 +11,11 @@ import { StationSave } from "./StationEdits"
 import { StationHeader, StationPanel, approvalState, stationSaveReach, versionKinds, versionOf } from "./StationPanel"
 import type { StationHost, StationTake } from "./station-host"
 
-vi.mock("@/lib/station/load", () => ({
+vi.mock("@/lib/station/load", async (orig) => ({
+  // AQU-2835: every export the real loader has (its limits, its refusal), with
+  // the loading itself replaced below.
+  ...(await orig<typeof import("@/lib/station/load")>()),
+  assertStationCanOpen: () => {},
   loadStationPcm: () => new Promise(() => {}),
   pcmKey: (u: string) => u,
 }))

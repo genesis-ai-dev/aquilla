@@ -17,6 +17,7 @@
 import { useId, useState } from "react"
 import { ArrowLeft, FileAudio, FileVideo, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { isTouchDevice } from "@/lib/audio/decode-budget"
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog"
@@ -38,6 +39,10 @@ export interface RecordingChoiceFile {
    *  inside it (embedded-subtitle-sources.ts). It lands here as if it had
    *  none, so this step says it was not checked. */
   captionsNotRead?: boolean
+  /** AQU-2837: a film too long to transcribe on import on this device
+   *  (decode-budget.ts `fitsTranscribeOnImport`). Import and transcribe… is
+   *  refused, with the reason behind its (i). */
+  tooLongToTranscribe?: boolean
 }
 
 type T = ReturnType<typeof useT>
@@ -85,6 +90,16 @@ export function RecordingImportChoiceDialog({
   const name = files[0]?.name ?? ""
   const total = files.reduce((sum, f) => sum + (f.durationMs ?? 0), 0)
   const unchecked = files.filter((f) => f.captionsNotRead)
+  // AQU-2837: why Import and transcribe… can't be picked: this person's
+  // block first, else a film too long to transcribe on import here.
+  const tooLong = files.some((f) => f.tooLongToTranscribe)
+  const refusal = block
+    ? transcribeBlockReason(t, block, t("importExport.recordingChoice.later"))
+    : tooLong
+      // q237: on a phone or iPad, Split into lines hits the same memory limit,
+      // so the advice sends the person to a computer.
+      ? t(isTouchDevice() ? "importExport.recordingChoice.filmTooLongTouch" : "importExport.recordingChoice.filmTooLong")
+      : null
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onCancel() }}>
@@ -137,19 +152,19 @@ export function RecordingImportChoiceDialog({
                   {t("importExport.recordingChoice.import")}
                 </Button>
                 <span className="inline-flex items-center gap-0.5">
-                  <Button variant="outline" disabled={busy || block !== null} onClick={() => setStep("cost")}
+                  <Button variant="outline" disabled={busy || refusal !== null} onClick={() => setStep("cost")}
                     data-testid="recording-import-transcribe">
                     <Sparkles data-icon="inline-start" />
                     {t("importExport.recordingChoice.importTranscribe")}
                   </Button>
-                  {block && <InfoToggle open={whyOpen} onToggle={toggleWhy} controls={whyId}
+                  {refusal && <InfoToggle open={whyOpen} onToggle={toggleWhy} controls={whyId}
                     label={t("importExport.recordingChoice.whyNot")} testId="recording-import-why" />}
                 </span>
               </div>
-              {block && (
+              {refusal && (
                 <div className="flex justify-end">
                   <InfoReveal open={whyOpen} id={whyId} className="max-w-[420px] text-xs text-muted-foreground">
-                    {transcribeBlockReason(t, block, t("importExport.recordingChoice.later"))}
+                    {refusal}
                   </InfoReveal>
                 </div>
               )}

@@ -469,6 +469,8 @@ export const audio = defineNamespace({
     // AQU-1681: hosted transcription allows 60 requests per 15 minutes; a
     // batch that reaches it waits and carries on by itself.
     "audio.bulkProgress.waitingForLimit": "Transcription limit reached, continuing at {time}",
+    // AQU-2836: the connection went; the batch goes on by itself when it is back.
+    "audio.bulkProgress.waitingForConnection": "Waiting for connection…",
     // AQU-2375: the end of a transcription run says how many rows landed and
     // how many did not, and a run a page reload stopped is carried on.
     "audio.transcribeRun.progressSections": plural({
@@ -530,6 +532,12 @@ export const audio = defineNamespace({
     }),
     "audio.lineWords.staysWhole": "It stays one line, with the words it has, until every minute is transcribed.",
     "audio.lineWords.stopping": "Stopping \"{name}\" after this minute…",
+    // AQU-2837: before the first minute is sent, the recording (often a
+    // film) is read: downloaded when it is not on this device, then decoded.
+    "audio.lineWords.reading": "Reading \"{name}\"…",
+    "audio.lineWords.readingBytes": "{received} of {total}",
+    "audio.lineWords.preparing": "Getting the sound ready…",
+    "audio.lineWords.readStopped": "Stopped. \"{name}\" is still one line.",
     "audio.lineWords.stopped": plural({
       one: "Stopped transcribing \"{name}\" — {done} of {count} minute done.",
       other: "Stopped transcribing \"{name}\" — {done} of {count} minutes done.",
@@ -3023,6 +3031,18 @@ export const audio = defineNamespace({
         description:
           "Progress toast title right after someone pressed Cancel on a recording that is " +
           "being transcribed a minute at a time. The minute already sent finishes, then it stops.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.reading": {
+        description: "Progress toast title while a recording (often a film) is downloaded and prepared, before it is transcribed.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.readingBytes": {
+        description: "Under that toast title: how much of the recording has been downloaded.",
+        placeholders: { received: "Amount downloaded, already formatted with its unit (e.g. 12.0 MB).", total: "The recording's size, already formatted with its unit." },
+      },
+      "audio.lineWords.readStopped": {
+        description: "Toast after someone pressed Cancel while the recording was still being read: nothing was transcribed and it was not split.",
         placeholders: { name: "The recording's file name." },
       },
       "audio.lineWords.stopped": {

@@ -62,7 +62,9 @@ import {
   type PlaybackSource,
 } from "@/lib/audio/playback-source"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
-import { filmElementVolume, useFilmSoundDb } from "@/lib/audio/track-volume"
+import { FILM_SOUND_MIXER_KEY, filmElementVolume, useFilmSoundDb } from "@/lib/audio/track-volume"
+import { FLAT_LEVEL, isMixed, mixElement, mixerVolume, mixIfAwake, onMixerVolume } from "@/lib/audio/mixer"
+import { elementIgnoresVolume, filmClipGainDb, setFilmVolumeMuteOnly } from "@/lib/audio/film-volume"
 import { VIDEO_END_GUARD_SEC, VIDEO_PAUSED_SNAP_SEC, videoDriftBarSec, videoSyncAction } from "./video-sync"
 import { filmMomentAt, type FilmPiece } from "@/lib/timeline/film-pieces"
 import { nextScrubSeek } from "./video-seek-coalesce"
@@ -1049,11 +1051,40 @@ export function MediaVideoPane({
   const queueVolume = queue.progress.volume
   const ownVolume = useVideoVolume()
   const filmDb = useFilmSoundDb()
+  //
+  // AQU-2837: iPhone and iPad ignore an element's volume. There the film's
+  // sound goes through the mixer's source stage (which carries the row's
+  // level) with the bar's volume on its clip gain, where its sound can be
+  // read (hls.js plays from a blob: address). Where it can't, the row offers
+  // Mute alone and says why (film-volume.ts).
+  const filmIsTheSound = !youTube && !(importedFilm && !playsHeardLines)
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    video.volume = filmElementVolume(followsRecordings ? queueVolume : ownVolume, filmDb)
-  }, [followsRecordings, queueVolume, ownVolume, filmDb, mediaEpoch])
+    const base = followsRecordings ? queueVolume : ownVolume
+    if (isMixed(video) || (filmIsTheSound && elementIgnoresVolume(video))) {
+      const level = () => ({ ...FLAT_LEVEL, gainDb: filmClipGainDb(base, mixerVolume()) })
+      const route = () => mixElement(video, FILM_SOUND_MIXER_KEY, level(), { unlessAsleep: true })
+      setFilmVolumeMuteOnly(filmIsTheSound && !route())
+      // Asleep when first asked (Safari before a tap): in at its next pause or
+      // play, once the mixer runs. The main volume moving changes the gain.
+      const retry = () => {
+        if (isMixed(video)) return
+        if (mixIfAwake(video) || route()) setFilmVolumeMuteOnly(false)
+      }
+      video.addEventListener("pause", retry)
+      video.addEventListener("play", retry)
+      const offMain = onMixerVolume(() => { if (isMixed(video)) mixElement(video, FILM_SOUND_MIXER_KEY, level()) })
+      return () => {
+        video.removeEventListener("pause", retry)
+        video.removeEventListener("play", retry)
+        offMain()
+      }
+    }
+    setFilmVolumeMuteOnly(false)
+    video.volume = filmElementVolume(base, filmDb)
+  }, [followsRecordings, queueVolume, ownVolume, filmDb, mediaEpoch, filmIsTheSound])
+  useEffect(() => () => setFilmVolumeMuteOnly(false), [])
 
   // An explicit seek from the timeline. Applied whatever the queue thinks.
   const seekSec = useVideoSeek(seek)

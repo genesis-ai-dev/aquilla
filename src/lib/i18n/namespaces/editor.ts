@@ -1461,6 +1461,11 @@ export const editor = defineNamespace({
       one: "{count} take couldn’t be measured on this device and was skipped. It plays at its own volume.",
       other: "{count} takes couldn’t be measured on this device and were skipped. They play at their own volume.",
     }),
+    // AQU-2835: takes whose download stalled or dropped (a slow hotspot).
+    "editor.evenOut.tooSlow": plural({
+      one: "{count} take couldn’t be measured: the connection is too slow. It plays at its own volume. Try again on a better connection.",
+      other: "{count} takes couldn’t be measured: the connection is too slow. They play at their own volume. Try again on a better connection.",
+    }),
     "editor.evenOut.notAllowed": "You can’t even out takes in this project.",
     "editor.evenOut.waiting": "Another Even out is still running. This one starts when it ends.",
     "editor.evenOut.failed": "Couldn’t even out the takes. Try again.",
@@ -1518,6 +1523,10 @@ export const editor = defineNamespace({
     "editor.timeline.filmTrack": "Film",
     "editor.timeline.filmStripAria": "The film, {name}",
     "editor.timeline.filmHeld": "held {sec} s",
+    // AQU-2837: on an iPhone or iPad the film plays at the device's volume,
+    // so the film's row shows Mute alone, with an (i) that says why.
+    "editor.timeline.filmVolumeMuteOnlyWhy": "Why there is no volume slider",
+    "editor.timeline.filmVolumeMuteOnly": "This device plays the film at its own volume, so only Mute works here. Use the device's volume buttons to make it louder or quieter.",
     "editor.timeline.filmCut": "cut {sec} s",
     "editor.timeline.filmFolderPictureSub": "picture",
     "editor.timeline.filmFolderCuesSub": "heard lines",
@@ -1711,6 +1720,16 @@ export const editor = defineNamespace({
     "editor.station.empty": "Pick a recording on the timeline, or choose Edit in the Station from a take’s ⋯ menu.",
     "editor.station.loading": "Loading the recording…",
     "editor.station.loadFailed": "This recording couldn’t be loaded.",
+    // AQU-2835: the Station opens recordings up to 10 minutes long, and only
+    // what this device can hold in memory (a phone or an iPad holds less).
+    // AQU-2835: transcription refuses a recording (often a film's sound) too
+    // long to decode whole in this device's memory. MP3s are read in parts.
+    "editor.transcribe.tooLongForDevice": "This recording is too long to transcribe on this device.",
+    // AQU-2835: Join refuses pieces whose recording is too long to decode in
+    // this device's memory (a phone or an iPad holds less).
+    "editor.join.tooLong": "These recordings are too long to join on this device.",
+    "editor.station.tooLongToOpen": "This recording is too long to open in the Station on this device. Open it on a computer.",
+    "editor.station.tooLongToInsert": "That recording is too long to insert on this device. Insert it on a computer.",
     "editor.station.gone": "This recording is no longer here.",
     "editor.station.nameOnLine": "{take} · {line}",
     "editor.station.lineNumber": "line {n}",
@@ -1855,6 +1874,10 @@ export const editor = defineNamespace({
     "editor.station.saved": "Saved as version {n}, used on {line}. The original recording is kept.",
     "editor.station.savedEverywhere": "Saved as version {n}, used everywhere ({lines}). The original recording is kept.",
     "editor.station.saveFailed": "The new version couldn’t be saved: {message}",
+    // AQU-2836: Save failed or was cancelled; the edits (the draft) are untouched.
+    "editor.station.notSavedKept": "Not saved, your edits are kept.",
+    "editor.station.notSavedConnection": "Not saved, your edits are kept. The connection is too slow or gone: save again when it's back.",
+    "editor.station.notSavedReason": "Not saved, your edits are kept. {message}",
     "editor.station.notAudio": "“{name}” isn’t an audio file the browser can read.",
     "editor.station.insertLost": "Not saved: audio you inserted is no longer on this device, so it would be saved as silence. Select the silent stretch and delete it: that clears it and keeps your later edits.",
     "editor.station.insertFailed": "Not saved: audio you inserted couldn't be loaded, so it would be saved as silence. Try again, or select the silent stretch and delete it: that clears it and keeps your later edits.",
@@ -2778,6 +2801,8 @@ export const editor = defineNamespace({
     "editor.empty.mediaNeedsEveryLanguage":
       "Adding this file's recording needs access to every language in this project. A maintainer can add it.",
     "editor.empty.mediaAccessChecking": "Checking whether you can add this file's recording…",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "editor.empty.mediaAccessOffline": "You're offline. Connect to add this file's recording.",
 
     // — USFM note chips in the source text ————————————————————————
     "editor.note.footnote": "Footnote",
@@ -3359,6 +3384,17 @@ export const editor = defineNamespace({
       // entry — a placeholder and an accessibility name; the rest of that batch
       // inherits the namespace description above.
       // AQU-1391. Both carry a placeholder, so both need their own entry.
+      // AQU-2835: count-governed, with a placeholder, so it needs its own entry.
+      "editor.evenOut.tooSlow": {
+        description:
+          "A notice after Even out loudness, when some takes could not be " +
+          "downloaded because the connection stalled or dropped. Those takes keep " +
+          "their own volume. Plain and calm: the person did nothing wrong, and " +
+          "trying again on a better connection fixes it.",
+        placeholders: {
+          count: "How many takes could not be measured. 1 or more.",
+        },
+      },
       "editor.repetition.badge": {
         description:
           "A compact badge on a source row saying its source text is not unique " +
@@ -4194,6 +4230,12 @@ export const editor = defineNamespace({
         description: "Message when saving a new version fails; nothing was changed.",
         placeholders: {
           message: "The reason.",
+        },
+      },
+      "editor.station.notSavedReason": {
+        description: "Message when Save in the Station fails; the unsaved edits are still there to save again.",
+        placeholders: {
+          message: "The reason, as the app or server gave it.",
         },
       },
       "editor.station.notAudio": {

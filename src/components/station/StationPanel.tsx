@@ -27,13 +27,14 @@ import { decodeToMono48k } from "@/lib/audio/decode-mono"
 import { draftKey, readDraft } from "@/lib/station/drafts"
 import { mapWindow, type EditOp } from "@/lib/station/edit-list"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
-import { loadStationPcm, pcmKey, putStationPcm } from "@/lib/station/load"
+import { assertStationCanOpen, loadStationPcm, pcmKey, putStationPcm, StationTooLongError } from "@/lib/station/load"
 import { renderSegments } from "@/lib/station/render"
 import { formatStationTime } from "@/lib/station/time"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { isApplePlatform } from "@/lib/platform"
 import { versionOfId } from "@/lib/station/version"
 import { saveStationVersion, type VersionPlacement } from "@/lib/station/save"
+import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
 import {
   clearStationMessage,
   openInStation,
@@ -232,6 +233,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   const [hovering, setHovering] = useState(false)
   const [insertOpen, setInsertOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  // AQU-2836: Save's Cancel, while the recording uploads.
+  const saveAbort = useRef<AbortController | null>(null)
   const [saveMenu, setSaveMenu] = useState(false)
   const changedText = useChangedText()
   const unsaved = ed.ops.length > 0
@@ -288,7 +291,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     setInsertOpen(false)
     void loadStationPcm({ url: c.url, projectId: host.project.id, fileId: c.fileId, getSyncToken: host.getSyncToken })
       .then((pcm) => edRef.current.insertAudio(pcmKey(c.url), pcm, { kind: "take", url: c.url, fileId: c.fileId, label: c.label }))
-      .catch(() => setMessage(t("editor.station.loadFailed")))
+      .catch((e: unknown) => setMessage(t(e instanceof StationTooLongError ? "editor.station.tooLongToInsert" : "editor.station.loadFailed")))
   }
   const insertFile = (file: File) => {
     setInsertOpen(false)
@@ -297,8 +300,20 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     const cacheId = `station-insert-${Date.now().toString(36)}`
     void file
       .arrayBuffer()
-      .then((ab) => decodeToMono48k(new Uint8Array(ab)))
+      .then((ab) => {
+        // AQU-2835: the same limit as opening a recording (this device's
+        // memory, on a phone or an iPad).
+        const bytes = new Uint8Array(ab)
+        try {
+          assertStationCanOpen(bytes)
+        } catch {
+          setMessage(t("editor.station.tooLongToInsert"))
+          return null
+        }
+        return decodeToMono48k(bytes)
+      })
       .then((data) => {
+        if (!data) return
         void audioCachePutBlob(cacheId, ext, file)
         const pcm = putStationPcm(cacheId, data)
         edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: t("editor.station.fileLabel", { name }) })
@@ -376,6 +391,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     setSaving(true)
     setSaveMenu(false)
     ed.pause()
+    const abort = new AbortController()
+    saveAbort.current = abort
     try {
       const samples = renderSegments(ed.placed, ed.lookup, ed.pcm.rate)
       const L = samples.length / ed.pcm.rate
@@ -452,6 +469,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         // Item 30: what changed and where it went, for its History row.
         changes: { kinds: versionKinds(ed.ops), usedOn: shown.map((p) => p.cell.id) },
         mode: how.mode,
+        signal: abort.signal,
       })
       const n = versionOf(take) + 1
       ed.clearDraft()
@@ -467,8 +485,17 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       const openIdx = targets.findIndex((p) => p.cell.id === target.cellId)
       openInStation({ fileId: take.fileId, cellId: target.cellId, audioId: res.audioIds[Math.max(0, openIdx)] }, { message: text })
     } catch (e) {
-      setMessage(t("editor.station.saveFailed", { message: e instanceof Error ? e.message : String(e) }))
+      // AQU-2836: the draft is untouched on any failure; say so. A dropped or
+      // stalled connection, or Cancel, needs no technical reason after it.
+      setMessage(
+        abort.signal.aborted
+          ? t("editor.station.notSavedKept")
+          : isNetworkFailure(e)
+            ? t("editor.station.notSavedConnection")
+            : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) }),
+      )
     } finally {
+      if (saveAbort.current === abort) saveAbort.current = null
       setSaving(false)
     }
   }
@@ -611,6 +638,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
                   saving={saving}
                   locked={recording}
                   onSave={(how) => void save(how)}
+                  onCancelSave={() => saveAbort.current?.abort()}
                   menuOpen={saveMenu}
                   onMenuOpen={setSaveMenu}
                 />
@@ -624,7 +652,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         </p>
       ) : null}
       {ed.status === "error" ? (
-        <StationNote>{t("editor.station.loadFailed")}</StationNote>
+        <StationNote>{t(ed.loadError === "tooLong" ? "editor.station.tooLongToOpen" : "editor.station.loadFailed")}</StationNote>
       ) : (
         <>
           <StationLane

@@ -2888,7 +2888,10 @@ describe("review 2, finding 7: entering a line under an original, its take in me
         const cells = four()
         startQueue(ctxFor(cells), 0)
         await settle()
-        await run(4.8)
+        // (Merged with Previous as Spotify does it, Sam Nov 30): pressed within
+        // half a second of line 3's take start — further in, Previous starts
+        // line 3's take again instead.
+        await run(4.3)
         const t0 = ctx.currentTime
         skipBack()
         await settle()

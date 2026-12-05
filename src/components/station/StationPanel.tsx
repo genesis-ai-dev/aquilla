@@ -35,6 +35,7 @@ import { isApplePlatform } from "@/lib/platform"
 import { versionOfId } from "@/lib/station/version"
 import { saveStationVersion, type VersionPlacement } from "@/lib/station/save"
 import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
+import { markStationSaving } from "@/lib/station/saving"
 import {
   clearStationMessage,
   openInStation,
@@ -235,6 +236,12 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   const [saving, setSaving] = useState(false)
   // AQU-2836: Save's Cancel, while the recording uploads.
   const saveAbort = useRef<AbortController | null>(null)
+  // Sam (Nov 30): Save keeps the recording's edits from the moment it was
+  // pressed, uploads them (seconds on a slow connection), then starts the
+  // Station afresh on the saved version. An edit or a recording made while it
+  // uploaded was thrown away with no word. So the recording waits, as it does
+  // while Record now runs, until the save is done.
+  const changeable = editable && !saving
   const [saveMenu, setSaveMenu] = useState(false)
   const changedText = useChangedText()
   const unsaved = ed.ops.length > 0
@@ -333,7 +340,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   }, [recording, t])
   const insertRecording = () => {
     setInsertOpen(false)
-    if (ed.sel) rec.start(ed.sel.a)
+    if (ed.sel && !saving) rec.start(ed.sel.a)
   }
   const recPart =
     rec.phase.kind === "idle"
@@ -393,6 +400,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     ed.pause()
     const abort = new AbortController()
     saveAbort.current = abort
+    let unmark: (() => void) | null = null
     try {
       const samples = renderSegments(ed.placed, ed.lookup, ed.pcm.rate)
       const L = samples.length / ed.pcm.rate
@@ -457,6 +465,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           replacedStretch: pieceStretchOf(isOpen ? target.audioId : fromAudioId, p.att),
         }
       })
+      // The timeline marks the takes this save replaces until it is done.
+      unmark = markStationSaving(placements.map((p) => ({ cellId: p.cellId, audioId: p.fromAudioId })))
       const res = await saveStationVersion({
         projectId: host.project.id,
         samples,
@@ -487,18 +497,26 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     } catch (e) {
       // AQU-2836: the draft is untouched on any failure; say so. A dropped or
       // stalled connection, or Cancel, needs no technical reason after it.
-      setMessage(
-        abort.signal.aborted
-          ? t("editor.station.notSavedKept")
-          : isNetworkFailure(e)
-            ? t("editor.station.notSavedConnection")
-            : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) }),
-      )
+      // Sam (Nov 30): a save that failed (the upload, most often, on a weak
+      // connection) offers to try again; the edits are all still here. A
+      // Save the person cancelled offers no Retry: they chose to stop it.
+      const text = abort.signal.aborted
+        ? t("editor.station.notSavedKept")
+        : isNetworkFailure(e)
+          ? t("editor.station.notSavedConnection")
+          : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) })
+      setMessage(text)
+      if (!abort.signal.aborted) setMessageAction({ text, label: t("common.retry"), run: () => void saveRef.current(how) })
     } finally {
+      unmark?.()
       if (saveAbort.current === abort) saveAbort.current = null
       setSaving(false)
     }
   }
+
+  // Retry runs the Save of the render it is pressed in, with every edit made since.
+  const saveRef = useRef(save)
+  saveRef.current = save
 
   // A button pressed in the Station that goes away when pressed (Insert ›
   // Record now, Keep, Record again, Delete this, the message's Close), or is
@@ -568,10 +586,10 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     // is what transcription reads as the speech bounds) and nothing for
     // someone who may not change takes. The key still stops here.
     else if (letter === "k") {
-      if (editable) void ed.keepSelection()
+      if (changeable) void ed.keepSelection()
     }
-    else if ((k === "Backspace" || k === "Delete") && editable && !tooLong) ed.deleteSelection()
-    else if (letter === "i" && editable && !tooLong && ed.sel) setInsertOpen(true)
+    else if ((k === "Backspace" || k === "Delete") && changeable && !tooLong) ed.deleteSelection()
+    else if (letter === "i" && changeable && !tooLong && ed.sel) setInsertOpen(true)
     // AQU-2493 (review, Nov 9): the source recording shows no Approve button
     // (it is never approved), so A does nothing on it either.
     else if (letter === "a") {
@@ -657,7 +675,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         <>
           <StationLane
             ed={ed}
-            editable={editable && !rec.busy}
+            editable={changeable && !rec.busy}
             {...(recPart ? { recording: recPart } : {})}
             trackVars={host.trackVars(take.fileId, take.att.slot)}
             // AQU-2235 (merged in): the one rule every surface asks before it
@@ -667,7 +685,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
             onHover={setHovering}
             {...(editable && levelsShown() ? { hoverLayer: (h: boolean, lane: HTMLElement | null) => <StationLevels ed={ed} lane={lane} hover={h} /> } : {})}
             {...(editable && tooLong ? { editNote: t("editor.station.tooLong") } : {})}
-            {...(editable && !tooLong
+            {...(changeable && !tooLong
               ? {
                   onDelete: ed.deleteSelection,
                   onInsert: () => setInsertOpen((o) => !o),
@@ -686,14 +704,14 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           <StationScroll ed={ed} />
           <StationTransport
             ed={ed}
-            editable={editable && !recording}
+            editable={changeable && !recording}
             locked={recording}
             {...(rec.busy ? { status: <StationRecordBar rec={rec} /> } : {})}
             calm={calm}
             hint={editable ? t("editor.station.hint", { mod: modKey() }) : t("editor.station.hintListen")}
             // AQU-2664 (board 72, evidence 72D): the Even out line, right under
             // the transport in the hint's place.
-            {...(evenLineShown ? { lead: <StationEvenLine host={host} take={take} target={target} ownDb={ed.level.gainDb} editable={editable && !recording} /> } : {})}
+            {...(evenLineShown ? { lead: <StationEvenLine host={host} take={take} target={target} ownDb={ed.level.gainDb} editable={changeable && !recording} /> } : {})}
             onMessage={setMessage}
           />
           <StationHistory

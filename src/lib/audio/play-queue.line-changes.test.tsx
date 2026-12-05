@@ -473,7 +473,9 @@ function cellTable(action: Action, which: Which, t: Timing, when: When, view: Vi
     await act_(await arrange())
     if (!want.on) return expect(getQueueState().kind).toBe("idle")
     await press("next")
-    if (want.after) expect(getQueueState()).toMatchObject({ kind: "playing", cellId: want.after })
+    // (Merged with Sam's Nov 30 rule): Next leaves playback as it was —
+    // paused stays paused, on the new line.
+    if (want.after) expect(getQueueState()).toMatchObject({ kind: kindAfter, cellId: want.after })
     else expect(getQueueState().kind, "Next from the last line ends the run").toBe("idle")
   })
 
@@ -481,6 +483,15 @@ function cellTable(action: Action, which: Which, t: Timing, when: When, view: Vi
     await act_(await arrange())
     if (!want.on) return expect(getQueueState().kind).toBe("idle")
     await press("previous")
+    // (Merged with Previous as Spotify does it, Sam Nov 30): a second into
+    // the line (the source and clips columns), Previous starts the right line
+    // again, and pressed again goes to the line before it. (A run moved on
+    // from a line hidden or removed is at the start of the line after it.)
+    const movedOn = action !== "show" && row.changed.includes(row.playing)
+    if (t !== "recordings" && when !== "loading" && !movedOn) {
+      expect(getQueueState()).toMatchObject({ cellId: want.on })
+      await press("previous")
+    }
     // With no line before it, Previous stays where it is.
     expect(getQueueState()).toMatchObject({ cellId: want.before ?? want.on })
   })

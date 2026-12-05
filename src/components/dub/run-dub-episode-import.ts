@@ -138,7 +138,8 @@ export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDub
   })
   // The Dub step has said what went wrong in the shared toast; say how to
   // finish the episode by hand.
-  if (!dub) toast.add({ type: "warning", title: t("importExport.dubEpisode.dubNotMade", { name }) })
+  // The shared toast never stays spinning: it ends here as a warning.
+  if (!dub) toast.update(toastId, { type: "warning", title: t("importExport.dubEpisode.dubNotMade", { name }), timeout: 10_000 })
 
   if (episode.film) {
     if (dub) toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressFilm", { name }) })
@@ -155,6 +156,7 @@ export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDub
     toast.update(toastId, {
       type: "success",
       title: t("importExport.dubEpisode.done", { subtitles: name, dub: episode.dubName, count: dub.heardLines }),
+      timeout: 8000,
     })
   }
 }

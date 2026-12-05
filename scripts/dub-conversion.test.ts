@@ -160,10 +160,10 @@ describe("planProjectConversion", () => {
 })
 
 describe("the file.rename event", () => {
-  it("has the app's payload and a stable id", () => {
+  it("has the app's payload and an id unique to its server_seq", () => {
     const e = renameEvent("p207", { fileId: CUE, from: `${EP} · audio cues`, to: `${EP} · Dub` }, "maintenance", 10, 7)
     expect(e).toEqual({
-      id: renameEventId("p207", CUE, `${EP} · Dub`),
+      id: renameEventId("p207", CUE, `${EP} · Dub`, 7),
       schemaVersion: 1,
       projectId: "p207",
       fileId: CUE,
@@ -176,9 +176,10 @@ describe("the file.rename event", () => {
       serverTs: 10,
       serverSeq: 7,
     })
-    expect(renameEventId("p207", CUE, `${EP} · Dub`)).toBe(e.id)
+    expect(renameEventId("p207", CUE, `${EP} · Dub`, 7)).toBe(e.id)
     expect(e.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
-    expect(renameEventId("p207", CUE, `${EP} · Subtitles`)).not.toBe(e.id)
+    expect(renameEventId("p207", CUE, `${EP} · Subtitles`, 7)).not.toBe(e.id)
+    expect(renameEventId("p207", CUE, `${EP} · Dub`, 8)).not.toBe(e.id)
   })
 })
 
@@ -304,12 +305,12 @@ describe("against Postgres", () => {
       `SELECT id, kind, file_id, payload, server_seq, author FROM events ORDER BY server_seq`,
     )
     expect(events.rows).toEqual([
-      { id: renameEventId("p207", SUB, `${EP} · Subtitles`), kind: "file.rename", file_id: SUB, payload: JSON.stringify({ name: `${EP} · Subtitles` }), server_seq: 1, author: "maintenance" },
-      { id: renameEventId("p207", CUE, `${EP} · Dub`), kind: "file.rename", file_id: CUE, payload: JSON.stringify({ name: `${EP} · Dub` }), server_seq: 2, author: "maintenance" },
+      { id: renameEventId("p207", SUB, `${EP} · Subtitles`, 1), kind: "file.rename", file_id: SUB, payload: JSON.stringify({ name: `${EP} · Subtitles` }), server_seq: 1, author: "maintenance" },
+      { id: renameEventId("p207", CUE, `${EP} · Dub`, 2), kind: "file.rename", file_id: CUE, payload: JSON.stringify({ name: `${EP} · Dub` }), server_seq: 2, author: "maintenance" },
     ])
     const names = await pg.query<{ id: string; name: string; event_id: string }>(`SELECT id, name, event_id FROM files WHERE project_id = 'p207' ORDER BY id`)
     expect(names.rows.map((r) => r.name)).toEqual([`${EP} · Subtitles`, `${EP} · Dub`])
-    expect(names.rows[1].event_id).toBe(renameEventId("p207", CUE, `${EP} · Dub`))
+    expect(names.rows[1].event_id).toBe(renameEventId("p207", CUE, `${EP} · Dub`, 2))
     expect((await pg.query(`SELECT * FROM seq_allocations`)).rows).toHaveLength(0)
 
     // Replaying the same renames writes no second copy.
@@ -319,5 +320,13 @@ describe("against Postgres", () => {
     const again = planProjectConversion({ projectId: "p207", projectName: null }, await loadProjectFiles(db, "p207"))
     expect(again.renames).toEqual([])
     expect(again.episodes[0].status).toBe("already-converted")
+
+    // Renamed back by hand, then converted again: a NEW event, in History.
+    await pg.query(`UPDATE files SET name = $1 WHERE id = $2`, [EP, SUB])
+    const back = planProjectConversion({ projectId: "p207", projectName: null }, await loadProjectFiles(db, "p207"))
+    expect(await writeRenames(db, "p207", back.renames, "maintenance")).toBe(back.renames.length)
+    expect(back.renames.length).toBeGreaterThan(0)
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events`)).rows[0]).toEqual({ n: 2 + back.renames.length })
+    expect((await pg.query(`SELECT name FROM files WHERE id = $1`, [SUB])).rows[0]).toEqual({ name: `${EP} · Subtitles` })
   })
 })

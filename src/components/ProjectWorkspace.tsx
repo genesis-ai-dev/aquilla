@@ -2392,13 +2392,36 @@ export function ProjectWorkspace() {
    * text tools — so it follows the file. The other files' bars read
    * `languageDelivers` (`editorFileProgress`).
    */
+  // A Delivers switch this tab wrote, shown (and undoable) before the project
+  // read brings it back — the film's `filmWrittenRef` pattern. An entry
+  // drops once the read agrees.
+  const [deliversWritten, setDeliversWritten] = useState<ReadonlyMap<string, LaneDelivers | null>>(() => new Map())
+  const deliversFiles = useMemo(() => {
+    const files = hydratedProject?.files ?? []
+    if (deliversWritten.size === 0) return files
+    return files.map((f) => (deliversWritten.has(f.id) ? { ...f, delivers: deliversWritten.get(f.id) ?? null } : f))
+  }, [hydratedProject?.files, deliversWritten])
+  useEffect(() => {
+    if (deliversWritten.size === 0) return
+    const files = hydratedProject?.files ?? []
+    const stale = [...deliversWritten].filter(([id, v]) => {
+      const f = files.find((x) => x.id === id)
+      return !f || (isLaneDelivers(f.delivers) ? f.delivers : null) === v
+    })
+    if (stale.length === 0) return
+    setDeliversWritten((prev) => {
+      const next = new Map(prev)
+      for (const [id] of stale) next.delete(id)
+      return next
+    })
+  }, [hydratedProject?.files, deliversWritten])
   const activeFileForDelivers = useMemo(
-    () => (activeFileId ? hydratedProject?.files.find((f) => f.id === activeFileId) ?? null : null),
-    [activeFileId, hydratedProject?.files],
+    () => (activeFileId ? deliversFiles.find((f) => f.id === activeFileId) ?? null : null),
+    [activeFileId, deliversFiles],
   )
   const activeLaneDelivers = useMemo(
-    () => fileDelivers(activeFileForDelivers, hydratedProject?.files ?? [], languageDelivers),
-    [activeFileForDelivers, hydratedProject?.files, languageDelivers],
+    () => fileDelivers(activeFileForDelivers, deliversFiles, languageDelivers),
+    [activeFileForDelivers, deliversFiles, languageDelivers],
   )
   const laneCountsRecordings = laneCountsAudio(activeLaneDelivers)
   const languageCountsRecordings = laneCountsAudio(languageDelivers)
@@ -5502,6 +5525,7 @@ export function ProjectWorkspace() {
           onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "file.delivers.set" && r.fileId === fileId) },
         })
         if (refused) throw new Error("refused")
+        setDeliversWritten((prev) => new Map(prev).set(fileId, delivers))
         refresh()
         return true
       } catch {
@@ -5515,11 +5539,11 @@ export function ProjectWorkspace() {
   )
   const fileDeliversNowRef = useRef<(fileId: string) => LaneDelivers | null | undefined>(() => undefined)
   fileDeliversNowRef.current = (fileId) => {
-    const f = project?.files.find((x) => x.id === fileId)
+    const f = deliversFiles.find((x) => x.id === fileId)
     return f ? (isLaneDelivers(f.delivers) ? f.delivers : null) : undefined
   }
   const setDubDelivers = useCallback(async (fileId: string, next: LaneDelivers) => {
-    const file = project?.files.find((f) => f.id === fileId)
+    const file = deliversFiles.find((f) => f.id === fileId)
     if (!file) return
     const before = isLaneDelivers(file.delivers) ? file.delivers : null
     const after = next === "audio" ? null : next // Audio is a Dub's default: stored as none.
@@ -5532,7 +5556,7 @@ export function ProjectWorkspace() {
       fileId,
       fileName: file.name,
     })
-  }, [project?.files, writeFileDelivers])
+  }, [deliversFiles, writeFileDelivers])
   useEffect(() => registerStepKinds({
     [FILE_DELIVERS_STEP]: {
       undo: async (d: FileDeliversStepData) => {
@@ -7142,6 +7166,8 @@ export function ProjectWorkspace() {
       return
     }
     if (cellsLoading || cellsRefreshing || cellLoadProgress != null || cellSummaries.length === 0) return
+    // The first render after the switch still holds the previous file's lines.
+    if (!cellSummaries.every((c) => c.fileId === job.fileId)) return
     setDubEpisodeJob(null)
     void finishDubEpisodeImport(job, {
       projectId: project.id,
@@ -12389,6 +12415,18 @@ export function ProjectWorkspace() {
   const patchDubPulled = dubLinked.patchPulled
   const dubPulledRef = useRef(dubLinked.pulled)
   dubPulledRef.current = dubLinked.pulled
+  // The server's rule, kept locally: a line emptied by any edit (typing,
+  // a collaborator) loses its pull record, so retyping it never shows a
+  // "subtitle changed" the server no longer backs.
+  useEffect(() => {
+    if (!dubSubtitlesId || dubLinked.pulled.size === 0) return
+    const cleared: { cellId: string; text: null }[] = []
+    for (const cellId of dubLinked.pulled.keys()) {
+      const cell = cellStore.getCellView(cellId)
+      if (cell && (cell.translated ?? "").trim() === "") cleared.push({ cellId, text: null })
+    }
+    if (cleared.length > 0) patchDubPulled(cleared)
+  }, [dubSubtitlesId, dubLinked.pulled, cellStore, cellStoreVersion, patchDubPulled])
   const commitDubTexts = useCallback(
     async (entries: ReadonlyArray<{ cell: CellData; value: string; pulledText?: string | null }>): Promise<boolean> => {
       if (!project?.id || entries.length === 0) return false
@@ -12545,10 +12583,17 @@ export function ProjectWorkspace() {
   const confirmPullAgain = useCallback(async () => {
     const ask = pullAgainAsk
     if (!ask) return
+    // Replace only what the window showed as "Yours": an edit made since
+    // (here or by someone else) is never overwritten without asking.
+    if ((getActiveCell(ask.cellId)?.translated ?? "") !== ask.mine) {
+      setPullAgainAsk(null)
+      toast.add({ type: "info", title: t("editor.dub.pullAgainLineChanged"), timeout: 6000 })
+      return
+    }
     setPullAgainAsk((cur) => cur && { ...cur, busy: true })
     await runDubPull([{ cellId: ask.cellId, text: ask.theirs }], "again")
     setPullAgainAsk(null)
-  }, [pullAgainAsk, runDubPull])
+  }, [pullAgainAsk, runDubPull, getActiveCell, t])
   const dubPulled = dubLinked.pulled
   const pullLinkedTextActions = useMemo<PullLinkedTextActions | undefined>(() => {
     if (!activeDubSubtitles || !dubPullReady) return undefined
@@ -14146,7 +14191,7 @@ export function ProjectWorkspace() {
     // …then COMEANDSEE slice 2 (77.4 / 77.C): each episode's two rows on
     // their own — Subtitles its text, the Dub its own recordings (and text,
     // once switched) — from the files listing's own figures for each.
-    rows = pairFileProgress(rows, allFilesProgressSnapshot, hydratedProject?.files ?? [], activeFileId)
+    rows = pairFileProgress(rows, allFilesProgressSnapshot, deliversFiles, activeFileId)
     // The open file is live, counted by what IT delivers.
     if (activeFileId) {
       if (laneCountsRecordings && editorStatusBarProgress.total > 0) rows.set(activeFileId, editorStatusBarProgress)
@@ -14157,7 +14202,7 @@ export function ProjectWorkspace() {
     }
     return rows
   }, [languageCountsRecordings, laneCountsRecordings, fileProgress, lanePlan.units, languageDelivers, activeLaneDelivers,
-    activeFileId, editorStatusBarProgress, allFilesProgressSnapshot, hydratedProject?.files])
+    activeFileId, editorStatusBarProgress, allFilesProgressSnapshot, deliversFiles])
 
   // AQU-2110: and which of those lines are AUDIO VALIDATED, so the chapter
   // picker's rollup can show the audio pair — a chapter on an audio-only
@@ -15616,19 +15661,26 @@ export function ProjectWorkspace() {
   // has no pairings yet it pairs them by time first (today's re-pair, one Undo
   // step), then opens today's Pairings list. Never moves a time (Q96).
   const [lineUpOpen, setLineUpOpen] = useState(false)
-  const pendingLineUpRef = useRef<string | null>(null)
+  // Which Subtitles file to open the Pairings on, and from which Dub. Cleared
+  // as soon as someone opens any third file, so it never fires later.
+  const pendingLineUpRef = useRef<{ target: string; from: string | null } | null>(null)
   const lineUpCandidateList = useMemo(
     () => (lineUpOpen && activeFile && isAudioCueFile(activeFile) ? lineUpCandidates(activeFile, project?.files ?? []) : []),
     [lineUpOpen, activeFile, project?.files],
   )
   const startLineUp = useCallback((subtitlesId: string) => {
     setLineUpOpen(false)
-    pendingLineUpRef.current = subtitlesId
+    pendingLineUpRef.current = { target: subtitlesId, from: activeFileId ?? null }
     if (subtitlesId !== activeFileId) workspaceTabs.openFile(subtitlesId)
   }, [activeFileId, workspaceTabs])
   useEffect(() => {
     const pending = pendingLineUpRef.current
-    if (!pending || pending !== activeFileId || cellsLoading || !editorFirstPaint) return
+    if (!pending) return
+    if (activeFileId !== pending.target) {
+      if (activeFileId !== pending.from) pendingLineUpRef.current = null
+      return
+    }
+    if (cellsLoading || !editorFirstPaint || !cellSummaries.every((c) => c.fileId === pending.target)) return
     if (!audioCueSibling || !audioCues || !cueLinksLoaded) return
     pendingLineUpRef.current = null
     void (async () => {
@@ -15636,7 +15688,7 @@ export function ProjectWorkspace() {
       if (cueLinkRows.length === 0 && mayPair) await handleRepairAllCueLinks()
       setCueLinkDrawerOpen(true)
     })()
-  }, [activeFileId, cellsLoading, editorFirstPaint, audioCueSibling, audioCues, cueLinksLoaded, cueLinkRows.length,
+  }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, audioCueSibling, audioCues, cueLinksLoaded, cueLinkRows.length,
     handleRepairAllCueLinks, project?.syncRole?.level])
 
   /** The subtitle rows a take on this cell counts towards. Without audio cues
@@ -24030,7 +24082,7 @@ export function ProjectWorkspace() {
         dubDelivers={(() => {
           const f = detailsFileId ? project.files.find((x) => x.id === detailsFileId) : undefined
           if (!f || pairRole(f, project.files) !== "dub") return undefined
-          const value = dubDelivers(f)
+          const value = dubDelivers(deliversFiles.find((x) => x.id === f.id) ?? f)
           return canPerform("file.delivers.set", project.syncRole?.level ?? null)
             ? { value, onChange: (next: LaneDelivers) => { void setDubDelivers(f.id, next) } }
             : { value }

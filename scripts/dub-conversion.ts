@@ -421,9 +421,15 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { applied?:
 // ---------------------------------------------------------------------------
 // The write
 
-/** A stable id for "rename this file to this name", so a re-run replays as a no-op. */
-export function renameEventId(projectId: string, fileId: string, name: string): string {
-  const hex = createHash("sha256").update(`dub-conversion:${projectId}:${fileId}:${name}`).digest("hex")
+/**
+ * The rename event's id: derived from its server_seq, so every write is a NEW
+ * event. (A re-run after someone renamed a file back must log a second rename
+ * in History; an id from the name alone would collide, drop the event row,
+ * and still move the name.) Re-runs of an already-converted episode never get
+ * here: the plan skips them.
+ */
+export function renameEventId(projectId: string, fileId: string, name: string, serverSeq: number): string {
+  const hex = createHash("sha256").update(`dub-conversion:${projectId}:${fileId}:${name}:${serverSeq}`).digest("hex")
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
@@ -433,7 +439,7 @@ export const RENAME_CHUNK = 500
 /** The `file.rename` event for one rename, exactly as the app's rename sends it. */
 export function renameEvent(projectId: string, rename: FileRename, author: string, now: number, serverSeq: number) {
   return {
-    id: renameEventId(projectId, rename.fileId, rename.to),
+    id: renameEventId(projectId, rename.fileId, rename.to, serverSeq),
     schemaVersion: 1,
     projectId,
     fileId: rename.fileId,
@@ -460,8 +466,12 @@ export async function writeRenames(
   author: string,
 ): Promise<number> {
   let written = 0
-  for (let i = 0; i < renames.length; i += RENAME_CHUNK) {
-    const chunk = renames.slice(i, i + RENAME_CHUNK)
+  // Only a file still named what the plan saw is renamed: a stale plan (a
+  // replay, or a file renamed since the dry run) writes nothing for it.
+  const currentNames = new Map((await loadProjectFiles(db, projectId)).map((f) => [f.id, f.name]))
+  const live = renames.filter((r) => currentNames.get(r.fileId) === r.from)
+  for (let i = 0; i < live.length; i += RENAME_CHUNK) {
+    const chunk = live.slice(i, i + RENAME_CHUNK)
     const firstSeq = await allocateSeqRange(db, projectId, chunk.length)
     const now = Date.now()
     const events = chunk.map((r, j) => renameEvent(projectId, r, author, now, firstSeq + j))

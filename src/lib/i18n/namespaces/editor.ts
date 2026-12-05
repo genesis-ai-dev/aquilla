@@ -1294,6 +1294,7 @@ export const editor = defineNamespace({
     "editor.dub.pullAgainYours": "Yours",
     "editor.dub.pullAgainTheirs": "Subtitle now",
     "editor.dub.pullAgainKeep": "Keep mine",
+    "editor.dub.pullAgainLineChanged": "The line changed while this was open. Nothing was replaced.",
     "editor.history.stepValidate": "Validate line",
     "editor.history.stepUnvalidate": "Remove your validation",
     "editor.history.stepValidateMany": plural({
@@ -9198,6 +9199,7 @@ export const editor = defineNamespace({
         description: "First sentence of the Pull again window: the line holds text the user wrote, and pulling would replace it.",
         placeholders: { line: "The line's number in the editor, e.g. 701." },
       },
+      "editor.dub.pullAgainLineChanged": { description: "Toast after Replace in the Pull again window when the dub line's text changed while the window was open (an edit here or by someone else): nothing was written." },
       "editor.dub.pullAgainYours": { description: "Pull again window: label beside the line's current text (the user's own).", maxLength: 14 },
       "editor.dub.pullAgainTheirs": { description: "Pull again window: label beside the linked subtitle's current text.", maxLength: 14 },
       "editor.dub.pullAgainKeep": { description: "Pull again window: button that closes it and leaves the line as it is.", maxLength: 20 },

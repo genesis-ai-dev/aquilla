@@ -197,6 +197,11 @@ export type EventKind =
   // with is per-file too. Non-chain-mutating; maintainer floor (structural,
   // same clearance as project settings).
   | 'file.timing.set'
+  // COMEANDSEE slice 2 (Q84): what this file delivers when it has a choice of
+  // its own (a Dub: Audio until a lead switches it to Text and audio), stored
+  // in files.meta JSON. Non-chain-mutating; project lead floor, like the
+  // language's Delivers choice and the file's timing.
+  | 'file.delivers.set'
   // Sidebar folder / corpus group for a file, stored in files.meta JSON.
   // Non-chain-mutating; contributor-level — same class as file.rename (label
   // cleanup), not track structure. Null clears the file back to Ungrouped.
@@ -481,6 +486,16 @@ export interface EventPayloads {
      * contributor floor, and the tag only records where the text came from.
      */
     propagated_from_cell_id?: string
+    /**
+     * COMEANDSEE slice 2 (board 80 I) / pull provenance: set on the commits a
+     * Dub's "Pull linked text" (and its Redo, and "Pull again") emits — the
+     * Subtitles file pulled from and the exact text pulled. The projection
+     * keeps `text` in `cells.pulled_text` (migration 0221); a commit whose
+     * value is empty after trim clears it, and any other commit leaves it as
+     * it was. Not enforced by the perimeter: a pull is an ordinary target
+     * commit that already passed the contributor floor.
+     */
+    pulled_from?: { fileId: string; text: string }
     /**
      * AQU-186 / harmonization: when present, tags this commit as a harmonize
      * sweep event (cell.commit.harmonize variant per AD-2). The route layer
@@ -1363,6 +1378,11 @@ export interface EventPayloads {
   // ProjectWideSettings.audioTimingMode, else "dubbing").
   'file.timing.set': {
     timingMode: 'dubbing' | 'audioFirst' | null
+  }
+  // COMEANDSEE slice 2: set/clear the file's own Delivers, stored in
+  // files.meta JSON; null clears it (a Dub then delivers Audio again).
+  'file.delivers.set': {
+    delivers: 'text' | 'audio' | 'text_and_audio' | null
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

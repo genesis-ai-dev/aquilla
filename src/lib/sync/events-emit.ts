@@ -399,6 +399,11 @@ export interface CellCommitInput {
    * undo commits carry no such tag).
    */
   propagatedFromCellId?: string
+  /**
+   * COMEANDSEE slice 2 (board 80 I): a Dub pull's provenance — the Subtitles
+   * file and the exact text pulled (`pulled_from` on the wire; see outbox-types).
+   */
+  pulledFrom?: { fileId: string; text: string }
   /** Aquilla Tools: the tool that made this write (provenance, see outbox-types). */
   toolOrigin?: OutboxPayloadFor<"target.cell.commit">["tool_origin"]
   /** Aquilla Tools: this commit compensates a tool's write ("revert since T"). */
@@ -454,6 +459,7 @@ function targetCellCommitEventInput(
       ...(input.propagatedFromCellId !== undefined
         ? { propagated_from_cell_id: input.propagatedFromCellId }
         : {}),
+      ...(input.pulledFrom ? { pulled_from: { fileId: input.pulledFrom.fileId, text: input.pulledFrom.text } } : {}),
       ...(input.toolOrigin ? { tool_origin: input.toolOrigin } : {}),
       ...(input.revertOfTool ? { revert_of_tool: input.revertOfTool } : {}),
     },
@@ -1476,6 +1482,30 @@ export async function emitFileVideoSet(input: FileVideoSetInput): Promise<string
     parentId: null,
     author: input.author,
     payload: { coreMediaUrl: input.coreMediaUrl },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
+export interface FileDeliversSetInput {
+  projectId: string
+  fileId: string
+  /** What the file delivers; null clears its own choice (a Dub: Audio again). */
+  delivers: "text" | "audio" | "text_and_audio" | null
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.delivers.set` (COMEANDSEE slice 2, Q84): a Dub's own Delivers.
+ *  Project lead floor: the server rejects lower roles. */
+export async function emitFileDeliversSet(input: FileDeliversSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.delivers.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { delivers: input.delivers },
     clientTs: input.clientTs,
   })
   return eventId

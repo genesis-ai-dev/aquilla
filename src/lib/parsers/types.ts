@@ -1075,6 +1075,13 @@ export interface FileReference {
    */
   timingMode?: AudioTimingMode | null
   /**
+   * COMEANDSEE slice 2 (board 77 C, Q84): what this file delivers, when it
+   * has a choice of its own. Stored in files.meta JSON (set via the
+   * `file.delivers.set` event). Only a Dub reads it — see `fileDelivers` in
+   * src/lib/dub/file-delivers.ts; absent ⇒ a Dub delivers Audio.
+   */
+  delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
+  /**
    * What the audio-VTT import did about drift, for an audio-cue sibling:
    * `scale` 1.001 means the cues were stretched to match the reference, and the
    * fps labels are present only when both rates could actually be named. Read

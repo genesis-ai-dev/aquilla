@@ -258,6 +258,9 @@ export const REQUIRED_ROLE: Record<EventKind, number> = {
   // file ("Follows source" / "Follows recordings"); it was the shared-settings
   // maintainer floor it had when it lived in Project Settings.
   'file.timing.set': ROLE.PROJECT_LEAD,
+  // COMEANDSEE slice 2 (Q84): a lead switches a Dub to Text and audio — the
+  // same floor as the language's own Delivers choice and the file's timing.
+  'file.delivers.set': ROLE.PROJECT_LEAD,
   // Track structure IS file structure: renaming, reordering or regrouping a
   // track relayouts the timeline for every collaborator who opens the file —
   // the same rationale that put file.timing.set at this floor. Deliberately

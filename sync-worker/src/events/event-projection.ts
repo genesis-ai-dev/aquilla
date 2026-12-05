@@ -138,6 +138,32 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length
 }
 
+/**
+ * COMEANDSEE slice 2 (board 80 I): the `cells.pulled_text` a target commit
+ * writes (migration 0221). The rule, the same in all three target-commit
+ * paths:
+ *   - the payload carries `pulled_from` (a pull, its Redo, "Pull again") →
+ *     its `text`;
+ *   - the committed value is empty after trim (the pull's Undo, a cleared
+ *     line) → NULL;
+ *   - otherwise (a person's edit) → unchanged, so the app can tell "you edited
+ *     it" (line ≠ record) from "the subtitle changed" (record ≠ subtitle now).
+ * This returns the value to INSERT; the conflict UPDATE keeps the old record
+ * when it is NULL and the value has words, and clears it when the value has
+ * none. `word_count = 0` is exactly "empty after trim" (`countWords`), so SQL
+ * reads the JS rule from a column it already has.
+ */
+function pulledTextOf(payload: EventPayloads['target.cell.commit'], value: string): string | null {
+  const pulled = payload.pulled_from
+  if (!pulled || typeof pulled.text !== 'string') return null
+  return value.trim() === '' ? null : pulled.text
+}
+
+/** The ON CONFLICT half of {@link pulledTextOf}, for the two upserts. */
+const PULLED_TEXT_ON_CONFLICT_SQL = `pulled_text = CASE WHEN excluded.pulled_text IS NOT NULL THEN excluded.pulled_text
+                                 WHEN excluded.word_count = 0 THEN NULL
+                                 ELSE cells.pulled_text END`
+
 /** Set-based projection for bilingual genesis imports. These events are
  * created alongside their source parents by POST /import, so no pre-existing
  * target branch can exist. The event log still retains the parent/source pin;
@@ -176,18 +202,19 @@ export function buildBulkTargetCellCommitStmt(
       countWords(value),
       contentHash(value),
       payload.ai_suggestion ? 1 : 0,
+      pulledTextOf(payload, value),
       // Lane identity is lane_id. The projection target_lang column is not filled.
       ...laneIdResolveBinds('target', event.projectId, lane),
     )
   }
   const placeholders = Array(rows.length)
-    .fill(`(?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ${laneIdResolveSql('target')})`)
+    .fill(`(?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ${laneIdResolveSql('target')})`)
     .join(',\n')
   return db.prepare(
     `INSERT INTO cells (
       project_id, file_id, cell_id, side, value, value_html, type,
       canonical_ref, anchor_cell_id, event_id, source_event_id, source_content_hash,
-      last_editor, last_edit_at, validated, word_count, content_hash, ai_drafted, lane_id
+      last_editor, last_edit_at, validated, word_count, content_hash, ai_drafted, pulled_text, lane_id
     ) VALUES ${placeholders}
     ON CONFLICT(project_id, file_id, cell_id, lane_id) DO UPDATE SET
       value = excluded.value,
@@ -202,6 +229,7 @@ export function buildBulkTargetCellCommitStmt(
       validated = 0,
       endorsement_count = 0,
       ai_drafted = excluded.ai_drafted,
+      ${PULLED_TEXT_ON_CONFLICT_SQL},
       lane_id = COALESCE(excluded.lane_id, cells.lane_id)`,
   ).bind(...binds)
 }
@@ -222,7 +250,7 @@ export function buildBulkGatedTargetCellCommitStmt(
 ): AquillaStatement {
   if (items.length === 0) throw new Error('buildBulkGatedTargetCellCommitStmt: empty items')
   const placeholders = Array(items.length)
-    .fill('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .fill('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .join(',\n')
   const binds: unknown[] = []
   for (const { event, chainGate } of items) {
@@ -257,6 +285,7 @@ export function buildBulkGatedTargetCellCommitStmt(
       hash,
       aiDrafted,
       aiDraft,
+      pulledTextOf(tp, value),
     )
   }
   return db
@@ -264,7 +293,7 @@ export function buildBulkGatedTargetCellCommitStmt(
       `WITH input(
   project_id, file_id, cell_id, lane_tag, value, value_html,
   event_id, parent_id, parent_key, source_event_id, source_content_hash,
-  author, server_ts, word_count, content_hash, ai_drafted, ai_draft
+  author, server_ts, word_count, content_hash, ai_drafted, ai_draft, pulled_text
 ) AS (
   VALUES ${placeholders}
 ),
@@ -287,7 +316,8 @@ resolved AS (
     i.word_count::integer AS word_count,
     i.content_hash,
     i.ai_drafted::integer AS ai_drafted,
-    i.ai_draft::text::jsonb AS ai_draft
+    i.ai_draft::text::jsonb AS ai_draft,
+    i.pulled_text::text AS pulled_text
   FROM input i
   WHERE EXISTS (
     SELECT 1 FROM chain_claims cc
@@ -313,6 +343,10 @@ updated AS (
          endorsement_count   = 0,
          ai_drafted          = r.ai_drafted,
          ai_draft            = r.ai_draft,
+         -- 80 I: see pulledTextOf (set by a pull, cleared when emptied, else kept).
+         pulled_text         = CASE WHEN r.pulled_text IS NOT NULL THEN r.pulled_text
+                                    WHEN r.word_count = 0 THEN NULL
+                                    ELSE c.pulled_text END,
          lane_id             = COALESCE(r.lane_id, c.lane_id)
     FROM resolved r
    WHERE c.project_id = r.project_id
@@ -328,14 +362,14 @@ inserted AS (
     canonical_ref, anchor_cell_id, event_id, source_event_id,
     source_content_hash,
     last_editor, last_edit_at, validated, word_count, content_hash,
-    ai_drafted, ai_draft, lane_id
+    ai_drafted, ai_draft, pulled_text, lane_id
   )
   SELECT
     r.project_id, r.file_id, r.cell_id, 'target', r.value, r.value_html, NULL,
     NULL, NULL, r.event_id, r.source_event_id,
     r.source_content_hash,
     r.author, r.server_ts, 0, r.word_count, r.content_hash,
-    r.ai_drafted, r.ai_draft, r.lane_id
+    r.ai_drafted, r.ai_draft, r.pulled_text, r.lane_id
   FROM resolved r
   WHERE NOT EXISTS (SELECT 1 FROM updated u WHERE u.event_id = r.event_id)
   ON CONFLICT (project_id, file_id, cell_id, lane_id) DO NOTHING
@@ -1391,8 +1425,8 @@ export function buildEventProjectionStmts(
                 canonical_ref, anchor_cell_id, event_id, source_event_id,
                 source_content_hash,
                 last_editor, last_edit_at, validated, word_count, content_hash,
-                ai_drafted, ai_draft, lane_id
-              ) SELECT ?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ${laneIdResolveSql('target')}${gateWhere}
+                ai_drafted, ai_draft, pulled_text, lane_id
+              ) SELECT ?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ${laneIdResolveSql('target')}${gateWhere}
               ON CONFLICT(project_id, file_id, cell_id, lane_id) DO UPDATE SET
                 value               = excluded.value,
                 value_html          = excluded.value_html,
@@ -1407,6 +1441,7 @@ export function buildEventProjectionStmts(
                 endorsement_count   = 0,
                 ai_drafted          = excluded.ai_drafted,
                 ai_draft            = excluded.ai_draft,
+                ${PULLED_TEXT_ON_CONFLICT_SQL},
                 lane_id             = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
             )
             .bind(
@@ -1424,6 +1459,7 @@ export function buildEventProjectionStmts(
               hash,
               aiDrafted,
               aiDrafted ? JSON.stringify(tp.ai_draft ?? null) : null,
+              pulledTextOf(tp, value),
               ...laneIdResolveBinds('target', event.projectId, lane),
               ...gateBinds,
             ),
@@ -4169,6 +4205,17 @@ case 'cell.audio.attach': {
       return ['files']
     }
 
+    case 'file.delivers.set': {
+      // COMEANDSEE slice 2 — rebuild path; the dispatch path
+      // (handlers/file-delivers-set.ts) uses the same shared SQL builder.
+      const p = event.payload as EventPayloads['file.delivers.set']
+      if (!event.fileId) {
+        throw new Error(`file.delivers.set event ${event.id} is missing fileId`)
+      }
+      stmts.push(buildFileDeliversSetStmt(db, event.projectId, event.fileId, event.id, p.delivers))
+      return ['files']
+    }
+
     case 'file.corpus.set': {
       const p = event.payload as EventPayloads['file.corpus.set']
       if (!event.fileId) {
@@ -4771,6 +4818,39 @@ export function buildFileSortIndexSetStmt(
         WHERE id = ? AND project_id = ?`,
     )
     .bind(usable, eventId, fileId, projectId)
+}
+
+/**
+ * COMEANDSEE slice 2: one files.meta key, `delivers`, merged or removed — the
+ * same shape as buildFileTimingSetStmt. Shared by the live handler and the
+ * rebuild projection.
+ */
+export function buildFileDeliversSetStmt(
+  db: AquillaDb,
+  projectId: string,
+  fileId: string,
+  eventId: string,
+  delivers: 'text' | 'audio' | 'text_and_audio' | null,
+): AquillaStatement {
+  const NOW = "(extract(epoch from now()) * 1000)::bigint"
+  if (delivers == null) {
+    return db
+      .prepare(
+        `UPDATE files
+            SET meta = (COALESCE(NULLIF(meta, ''), '{}')::jsonb - 'delivers')::text,
+                event_id = ?, updated_at = ${NOW}
+          WHERE id = ? AND project_id = ?`,
+      )
+      .bind(eventId, fileId, projectId)
+  }
+  return db
+    .prepare(
+      `UPDATE files
+          SET meta = (COALESCE(NULLIF(meta, ''), '{}')::jsonb || jsonb_build_object('delivers', ?::text))::text,
+              event_id = ?, updated_at = ${NOW}
+        WHERE id = ? AND project_id = ?`,
+    )
+    .bind(delivers, eventId, fileId, projectId)
 }
 
 export function buildFileTimingSetStmt(

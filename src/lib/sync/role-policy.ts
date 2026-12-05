@@ -196,6 +196,9 @@ const REQUIRED_ROLE: Record<string, number> = {
   // timeline follows ("Follows source" / "Follows recordings"), per file, for
   // everyone on it. Was maintainer (the Project Settings clearance it came from).
   "file.timing.set": ROLE.PROJECT_LEAD,
+  // COMEANDSEE slice 2 (Q84): a lead switches what a Dub delivers — the floor
+  // of the language's own Delivers choice and the file's timing.
+  "file.delivers.set": ROLE.PROJECT_LEAD,
   // Track structure IS file structure: a rename or reorder relayouts the
   // timeline for everyone who opens the file, so it sits with file.timing.set
   // rather than with file.rename (contributor) and file.video.set (project lead).

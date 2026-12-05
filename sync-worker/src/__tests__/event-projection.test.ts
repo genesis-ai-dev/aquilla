@@ -1079,6 +1079,7 @@ describe('isChainMutatingKind', () => {
     'cell.lane.retime': false,
     'file.video.set': false,
     'file.timing.set': false,
+    'file.delivers.set': false,
     'file.corpus.set': false,
     'file.extension.set': false,
     // AQU-1569: a reorder writes one files.meta key; no cell chain is involved.

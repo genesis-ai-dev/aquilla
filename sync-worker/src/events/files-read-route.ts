@@ -102,6 +102,9 @@ interface FileSummary {
   /** The file's audio timing mode (file.timing.set), read from meta. Null ⇒
    *  the project-level default applies. */
   timingMode: 'dubbing' | 'audioFirst' | null
+  /** COMEANDSEE slice 2 (Q84): the file's own Delivers (file.delivers.set),
+   *  read from meta. Null ⇒ none of its own (a Dub then delivers Audio). */
+  delivers: 'text' | 'audio' | 'text_and_audio' | null
   /**
    * What the audio-VTT import did about drift, read from
    * `meta.aquillaImport.audioVtt.timebase`. Null on every file that is not an
@@ -194,6 +197,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     orderedBy?: string
     coreMediaUrl?: string
     timingMode?: string
+    delivers?: unknown
     trackOverrides?: unknown
     aquillaImport?: { audioVtt?: { timebase?: unknown } }
     corpusMarker?: unknown
@@ -220,6 +224,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     orderedBy: meta.orderedBy ?? null,
     coreMediaUrl: meta.coreMediaUrl ?? null,
     timingMode: meta.timingMode === 'dubbing' || meta.timingMode === 'audioFirst' ? meta.timingMode : null,
+    delivers: meta.delivers === 'text' || meta.delivers === 'audio' || meta.delivers === 'text_and_audio' ? meta.delivers : null,
     audioVttTimebase: normalizeTimebase(meta.aquillaImport?.audioVtt?.timebase),
     trackOverrides: normalizeTrackOverrides(meta.trackOverrides),
     corpusMarker: resolveCorpusMarker(meta) ?? null,
@@ -474,8 +479,16 @@ export async function handleFilesReadRequest(
   // hidden file is ordinary readable content once you know its id.
   // Smart Extensions apiRev 7: `?extensionData=1` also lists the extension
   // data files (hidden everywhere else), for the extension host that owns them.
-  const hiddenFilter = url.searchParams.get("extensionData") === "1"
-    ? `(${notHiddenFileSql("f")} OR f.role = 'extension-data')`
+  //
+  // COMEANDSEE slice 2: `?dubs=1` also lists the audio cue files — each
+  // episode's Dub file, which the workspace lists and draws its own progress
+  // bar for. Opt-in, so an agent reading this API still sees work only.
+  const shownRoles = [
+    ...(url.searchParams.get("extensionData") === "1" ? ["'extension-data'"] : []),
+    ...(url.searchParams.get("dubs") === "1" ? ["'audio-cues'"] : []),
+  ]
+  const hiddenFilter = shownRoles.length > 0
+    ? `(${notHiddenFileSql("f")} OR f.role IN (${shownRoles.join(", ")}))`
     : notHiddenFileSql("f")
   const where: string[] = [`f.project_id = ?`, `f.${tombstoneFilter}`, hiddenFilter]
   // Unrestricted: [threshold project, pinned lane, page project]. Restricted:

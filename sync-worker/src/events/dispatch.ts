@@ -19,6 +19,7 @@ import { handleFileCreate } from './handlers/file-create'
 import { handleFileRename } from './handlers/file-rename'
 import { handleFileVideoSet } from './handlers/file-video-set'
 import { handleFileTimingSet } from './handlers/file-timing-set'
+import { handleFileDeliversSet } from './handlers/file-delivers-set'
 import { handleFileCorpusSet } from './handlers/file-corpus-set'
 import { handleFileReorder } from './handlers/file-reorder'
 import { handleFileExtensionSet } from './handlers/file-extension-set'
@@ -185,6 +186,17 @@ export function dispatchEvent(
         result: handleFileTimingSet(
           db,
           authed as AuthorizedEvent<'file.timing.set'>,
+          serverTs,
+          opts.serverSeq,
+        ),
+      }
+
+    case 'file.delivers.set':
+      return {
+        ok: true,
+        result: handleFileDeliversSet(
+          db,
+          authed as AuthorizedEvent<'file.delivers.set'>,
           serverTs,
           opts.serverSeq,
         ),

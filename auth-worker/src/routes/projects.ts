@@ -177,6 +177,9 @@ interface FileProjection {
   /** The file's audio timing mode (file.timing.set), read from files.meta.
    *  Omitted when unset → client falls back to the project-level default. */
   timingMode?: "dubbing" | "audioFirst"
+  /** COMEANDSEE slice 2 (Q84): the file's own Delivers (file.delivers.set),
+   *  read from files.meta. Omitted when it has none. */
+  delivers?: "text" | "audio" | "text_and_audio"
   /**
    * What the audio-VTT import did about drift, read from
    * `meta.aquillaImport.audioVtt.timebase`. Only ever present on an audio-cue
@@ -259,6 +262,7 @@ export async function loadFilesByProject(
     let sortIndex: number | undefined
     let coreMediaUrl: string | undefined
     let timingMode: "dubbing" | "audioFirst" | undefined
+    let delivers: "text" | "audio" | "text_and_audio" | undefined
     let audioVttTimebase: FileProjection["audioVttTimebase"]
     let trackOverrides: FileProjection["trackOverrides"]
     let displayLabel: string | undefined
@@ -268,6 +272,7 @@ export async function loadFilesByProject(
           orderedBy?: string
           coreMediaUrl?: unknown
           timingMode?: unknown
+          delivers?: unknown
           trackOverrides?: unknown
           source_text_direction?: string
           target_text_direction?: string
@@ -301,6 +306,7 @@ export async function loadFilesByProject(
         if (typeof m.sortIndex === "number" && Number.isFinite(m.sortIndex)) sortIndex = m.sortIndex
         if (typeof m.coreMediaUrl === "string" && m.coreMediaUrl.trim()) coreMediaUrl = m.coreMediaUrl
         if (m.timingMode === "dubbing" || m.timingMode === "audioFirst") timingMode = m.timingMode
+        if (m.delivers === "text" || m.delivers === "audio" || m.delivers === "text_and_audio") delivers = m.delivers
         // `scale` is the only required field: a drift measured from the words
         // is exact even when neither frame rate could be named, so the labels
         // are optional by design and a record without a finite scale is noise.
@@ -354,6 +360,7 @@ export async function loadFilesByProject(
       ...(targetTextDirection ? { targetTextDirection } : {}),
       ...(coreMediaUrl ? { coreMediaUrl } : {}),
       ...(timingMode ? { timingMode } : {}),
+      ...(delivers ? { delivers } : {}),
       ...(audioVttTimebase ? { audioVttTimebase } : {}),
       ...(trackOverrides ? { trackOverrides } : {}),
       ...(displayLabel ? { displayLabel } : {}),

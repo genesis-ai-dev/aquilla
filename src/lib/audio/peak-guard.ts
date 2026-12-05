@@ -2,8 +2,10 @@
 // take raised far past full scale (the volume line reaches +24 dB; Sam, Nov 30)
 // never clips in the app. The exports hold their own sums under full scale on
 // the as-heard engine (export/as-heard/peak-guard.ts: Play's limiter offline,
-// ending in a knee of this shape; a file of one voice is turned down whole,
-// export/as-heard/encode.ts), so a file never clips either. Pure, no imports.
+// ending in a knee of this shape; in a file of one voice a take with a volume
+// line goes through that guard on its own, Sam, Dec 5, question 245, and
+// anything else too loud turns the file down whole, export/as-heard/encode.ts),
+// so a file never clips either. Pure, no imports.
 
 /** Where the knee starts: −1 dBFS. */
 const T = 0.891

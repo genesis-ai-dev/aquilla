@@ -232,6 +232,13 @@ export function turnedDownNote(db: number, loudestSec: number): string {
   return `turned down ${db.toFixed(1)} dB to fit; loudest at ${timecode(loudestSec)}`
 }
 
+/** Sam, Dec 5 (question 245): the note on the row of a take with a volume
+ *  line whose loud moments were squashed as Play squashes them. Nothing to
+ *  add back: the rest of it is at its own level. (Its file is turned down as
+ *  well only if other sound in it would still pass full scale, and then
+ *  every row of it says so too: `turnedDownNote`.) */
+export const SQUASHED_NOTE = "its loudest moments were softened as Play softens them"
+
 /** Two notes on one row, in the order given. */
 export function joinNotes(...notes: readonly string[]): string {
   return notes.filter((n) => n !== "").join("; ")
@@ -536,7 +543,7 @@ function rowsFor(
       endSec: at.endSec,
       take: clip.original ? "" : (clip.label ?? clip.audioId),
       approved: clip.approved,
-      note: clip.withheld ? NOT_EXPORTED.notApproved : failed ? unread : "",
+      note: clip.withheld ? NOT_EXPORTED.notApproved : failed ? unread : store.squashed(i) ? SQUASHED_NOTE : "",
       lineId: clip.cellId,
     }
   })
@@ -580,7 +587,13 @@ function summary(list: AsHeardList, store: ClipStore): Pick<AsHeardWritten, "ski
 /** One file, as you hear it. No file when nothing in it could be written. */
 export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: string }): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
-  const store = new ClipStore(list.clips, ctx.io)
+  // AQU-2488 (second review, Nov 9; Sam, Nov 10): a file of one voice, asked
+  // for as its recordings (By chapter), is its recordings, turned down whole
+  // only if it would pass full scale; anything else goes through Play's guard.
+  const oneVoice = ctx.oneVoiceAsRecorded === true && voicesIn(list, ctx) <= 1
+  // Sam, Dec 5 (question 245): in a file of one voice, a take with a volume
+  // line is squashed as Play squashes it (./render, `ClipStore`).
+  const store = new ClipStore(list.clips, ctx.io, { guardLines: oneVoice })
   const total = samplesOf(list.totalSec)
   const tick = progressOf(ctx, list.clips.length)
   // AQU-2488 (review, Nov 9): safe to unpack, and unique among the export's
@@ -593,9 +606,7 @@ export async function writeMix(list: AsHeardList, ctx: WriteContext & { name: st
     // AQU-2488 (review, Nov 9): through Play's peak guard, as Play's own mix
     // is, so a loud passage is limited, not clipped.
     // AQU-2488 (second review, Nov 9; Sam, Nov 10): …except a file of one
-    // voice, asked for as its recordings (By chapter): that is its
-    // recordings, turned down whole only if it would pass full scale.
-    const oneVoice = ctx.oneVoiceAsRecorded === true && voicesIn(list, ctx) <= 1
+    // voice (`oneVoice`, above).
     const clips = toMixClips(list)
     try {
       data = await encodeAudioFile(
@@ -691,7 +702,9 @@ function voicesIn(list: AsHeardList, ctx: WriteContext): number {
 
 export async function writeStems(list: AsHeardList, ctx: WriteContext & StemOptions): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
-  const store = new ClipStore(list.clips, ctx.io)
+  // Sam, Dec 5 (question 245): a take with a volume line is squashed as Play
+  // squashes it (./render, `ClipStore`); the rest of the stem is untouched.
+  const store = new ClipStore(list.clips, ctx.io, { guardLines: true })
   const total = samplesOf(list.totalSec)
   const tick = progressOf(ctx, list.clips.length)
   // The name is claimed before the stem is known to hold anything, so a stem
@@ -866,7 +879,9 @@ export async function writeClips(
   ctx: WriteContext & ClipOptions & { unreadToCopy?: readonly UnreadTake[] },
 ): Promise<AsHeardWritten> {
   const format = exportFormatOf(ctx.format)
-  const store = new ClipStore(list.clips, ctx.io, { keepStoredBytes: ctx.as === "original" })
+  // Sam, Dec 5 (question 245): a take with a volume line is squashed as Play
+  // squashes it (./render, `ClipStore`).
+  const store = new ClipStore(list.clips, ctx.io, { keepStoredBytes: ctx.as === "original", guardLines: true })
   const tick = progressOf(ctx, list.clips.length)
   const claim = uniqueEntryNames()
   const entries: AsHeardEntry[] = []

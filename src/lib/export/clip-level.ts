@@ -9,7 +9,8 @@
 // here: it holds the SUM under full scale where the clips meet, once, as the
 // mixer's limiter does on playback (AQU-2488: as-heard/peak-guard.ts), and a
 // file of one voice that would pass full scale is turned down whole
-// (as-heard/encode.ts).
+// (as-heard/encode.ts), except that a take with a volume line in such a file
+// goes through the guard on its own (Sam, Dec 5, question 245: as-heard/render.ts).
 //
 // AQU-2668: the volume is a LINE (lib/audio/volume-line.ts) when the take has
 // points: every sample is scaled by the line's gain at its own moment of the

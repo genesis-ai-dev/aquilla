@@ -33,8 +33,9 @@
 // THE LIMITS (Sam, Nov 19; Nov 30: "plus 24 is a reasonable ask … this is
 // volume automation"): a point goes from +24 dB down to −∞, SILENCE. Louder
 // than full scale is held at the end of every path (the mixer's limiter and
-// ceiling; an export's mix through the as-heard peak guard, a file of one
-// voice turned down whole), never by the line.
+// ceiling; an export's mix through the as-heard peak guard; in a file of one
+// voice, a take with a line through the same guard on its own, Sam, Dec 5,
+// question 245, and anything else there turned down whole), never by the line.
 // - Silence is stored as `db: null`, the one form everywhere (JSON has no
 //   −Infinity): the payload, the column, the history steps and in memory.
 //   `lineDbAt` reads it as −Infinity (a gain of exactly 0).

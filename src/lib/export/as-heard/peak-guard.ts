@@ -246,3 +246,25 @@ export class PeakGuard {
     return out.subarray(0, n)
   }
 }
+
+/** Where the guard starts to act (−1 dBFS): a piece whose every sample is at
+ *  or under it comes out of the guard exactly as it went in. */
+export const GUARD_THRESHOLD = 10 ** (PEAK_GUARD.thresholdDb / 20)
+
+/**
+ * Sam, Dec 5 (question 245): A WHOLE TAKE THROUGH PLAY'S GUARD, on its own:
+ * the same guard a Mix goes through (a fresh one, primed with silence, so it
+ * starts as Play's does when the take comes in alone), the same number of
+ * samples back in the same places. Used for a take with a volume line in a
+ * file of one voice (./render, `ClipStore`): its loud moments are squashed as
+ * Play squashes them, and the rest of the file keeps its level.
+ */
+export function guardWhole(block: Float32Array, sampleRate = 48_000): Float32Array {
+  const guard = new PeakGuard(sampleRate)
+  const head = guard.process(block)
+  const tail = guard.flush()
+  const out = new Float32Array(block.length)
+  out.set(head, 0)
+  out.set(tail, head.length)
+  return out
+}

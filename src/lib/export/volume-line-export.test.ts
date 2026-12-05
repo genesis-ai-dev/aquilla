@@ -24,6 +24,8 @@ import { takeGainAt } from "@/lib/audio/take-gain"
 import { lineDbAt, sampledLine, splitLineAt, type GainPoint } from "@/lib/audio/volume-line"
 import { linePos } from "@/lib/audio/line-scale"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
+import { CEILING_KNEE, ceiling, guardedLevel } from "./as-heard/peak-guard"
+import { SQUASHED_NOTE, turnedDownNote } from "./as-heard/write"
 
 const RATE = TARGET_RATE
 /** Every sample of the fake recording. Quiet, so a +20 dB point stays under
@@ -260,20 +262,6 @@ describe("a line raised past full scale", () => {
     expect(result.silencedSamples).toBe(0)
   })
 
-  it("By line: the one voice is turned down whole, keeping the line's shape, and never clips", async () => {
-    const audio = hotAudio("c1")
-    const result = await exportAudioPerLine({ cells: [hot(timedLine("c1", 1, 3))], settings: undefined, projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode })
-    const wav = await wavSamples(await onlyWav(result.blob))
-    expect(result.silencedSamples).toBe(0)
-    expect(result.turnedDown?.length).toBe(1)
-    const low = wav.at(0.5)
-    const high = wav.at(1.5)
-    expect(high).toBeLessThan(1)
-    expect(high).toBeGreaterThan(0.9)
-    // 24 dB between the two stretches, as the person drew it.
-    expect(20 * Math.log10(high / low)).toBeCloseTo(24, 0)
-  })
-
   it("Full episode: the mix goes through Play's guard and ceiling, so it never reaches full scale", async () => {
     const audio = hotAudio("c1")
     const result = await exportAudioByCharacter({ cells: [hot(timedLine("c1", 1, 3))], settings: undefined, resolveName: () => "MARY", projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], singleTrack: true, fetchBytes: audio.fetchBytes, decode: audio.decode })
@@ -298,5 +286,131 @@ describe("a straight segment, everywhere", () => {
     expect(lineDbAt(sampledLine(points), 500)).toBeCloseTo(mid, 6)
     const out = applyClipLevelPcm(new Float32Array(RATE).fill(LEVEL), RATE, { gainPoints: points }, 0)
     expect(out[Math.round(0.5 * RATE)]).toBeCloseTo(LEVEL * Math.pow(10, mid / 20), 6)
+  })
+})
+
+// ── Question 245 (Sam, Dec 5): a take raised with its line is squashed as Play
+// squashes it, never by turning its whole file down ─────────────────────────
+
+/** Every manifest.csv row of a zip, by column name (no field here holds a
+ *  comma or a quote). */
+async function manifest(blob: Blob): Promise<Record<string, string>[]> {
+  const zip = await JSZip.loadAsync(blob)
+  const name = Object.keys(zip.files).find((n) => n.endsWith("manifest.csv"))!
+  const [head, ...body] = (await zip.files[name].async("string")).trim().split("\n")
+  const cols = head.split(",")
+  return body.map((line) => Object.fromEntries(line.split(",").map((v, i) => [cols[i], v])))
+}
+
+/** A take with no line, its own flat volume raised +6 dB: a recording at 0.8
+ *  reaches 1.6, past full scale, by its flat volume alone. */
+function flatHot(cell: CellData, gainDb = 6): CellData {
+  const id = takeId(cell.id, undefined)
+  const withIt = withTake(cell, { ms: 2000 })
+  return { ...withIt, attachments: { ...withIt.attachments, [id]: { ...withIt.attachments![id], gainDb } as CodexCellAttachment } }
+}
+
+/** The loudest sample of a file, every sample read. */
+function loudestOf(wav: { at: (sec: number) => number; samples: number }): number {
+  let m = 0
+  for (let i = 0; i < wav.samples; i++) m = Math.max(m, Math.abs(wav.at(i / RATE)))
+  return m
+}
+
+describe("question 245: a take raised with its volume line, in a file of one voice", () => {
+  const RAISED = 0.5 * Math.pow(10, 24 / 20)
+
+  it("By line: only its loud moment is squashed; the file is not turned down", async () => {
+    const audio = hotAudio("c1")
+    const result = await exportAudioPerLine({ cells: [hot(timedLine("c1", 1, 3))], settings: undefined, projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(await onlyWav(result.blob))
+    expect(result.silencedSamples).toBe(0)
+    expect(result.turnedDown ?? []).toEqual([])
+    // The 0 dB stretch is at its own level, exactly as recorded (16-bit).
+    expect(Math.abs(wav.at(0.5) - 0.5)).toBeLessThan(STEP)
+    // The +24 dB stretch is held under full scale, at Play's curve.
+    const high = wav.at(1.5)
+    expect(high).toBeLessThan(1)
+    expect(high).toBeGreaterThan(0.97)
+    expect(loudestOf(wav)).toBeLessThan(1)
+    const rows = await manifest(result.blob)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].note).toBe(SQUASHED_NOTE)
+    expect(rows[0].note).not.toContain("turned down")
+  })
+
+  it("export matches playback on the loud moment: the same as Full episode (Play's guard), sample for sample", async () => {
+    const a1 = hotAudio("c1")
+    const byLine = await exportAudioPerLine({ cells: [hot(timedLine("c1", 1, 3))], settings: undefined, projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], format: "wav", fetchBytes: a1.fetchBytes, decode: a1.decode })
+    const a2 = hotAudio("c1")
+    const episode = await exportAudioByCharacter({ cells: [hot(timedLine("c1", 1, 3))], settings: undefined, resolveName: () => "MARY", projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], singleTrack: true, fetchBytes: a2.fetchBytes, decode: a2.decode })
+    const line = await wavSamples(await onlyWav(byLine.blob))
+    const mix = await wavSamples(episode.blob)
+    // The take starts at 0:00 of its By line file and at 1 s in the episode.
+    for (let i = 0; i < line.samples; i++) expect(line.at(i / RATE)).toBe(mix.at(1 + i / RATE))
+    // …and its steady loud stretch is Play's limiter curve (ratio 20 over
+    // −1 dBFS), then the export's last-safety knee: Play's own level within
+    // its documented make-up difference (as-heard/peak-guard PLAY_DIFFERENCE).
+    const expected = ceiling(guardedLevel(RAISED))
+    expect(expected).toBeGreaterThan(CEILING_KNEE)
+    expect(Math.abs(line.at(1.5) - expected)).toBeLessThan(STEP)
+  })
+
+  it("By character: the stem keeps every other take untouched and is not turned down", async () => {
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.5 }, [takeId("c2", undefined)]: { sec: 2, level: 0.3 } })
+    const cells = [hot(timedLine("c1", 1, 3)), withTake(timedLine("c2", 5, 7), { ms: 2000 })]
+    const result = await exportAudioByCharacter({ cells, settings: undefined, resolveName: () => "MARY", projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(await onlyWav(result.blob))
+    expect(Math.abs(wav.at(1.5) - 0.5)).toBeLessThan(STEP)
+    expect(wav.at(2.5)).toBeGreaterThan(0.97)
+    expect(Math.abs(wav.at(6) - 0.3)).toBeLessThan(STEP)
+    expect(loudestOf(wav)).toBeLessThan(1)
+    const rows = await manifest(result.blob)
+    const note = (cellId: string) => rows.find((r) => r.cell_id === cellId)?.note
+    expect(note("c1")).toBe(SQUASHED_NOTE)
+    expect(note("c2")).toBe("")
+  })
+
+  it("By chapter (one voice): squashed, not turned down", async () => {
+    const audio = hotAudio("v1")
+    const cell = hot(bookLine("v1", { type: "verse", group: "MAT 1:1" } as Partial<CellData>))
+    const result = await exportAudioByChapter({ cells: [cell], projectId: "p1", timing: "recordings", tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(result.blob.type === "application/zip" ? await onlyWav(result.blob) : result.blob)
+    const loudest = loudestOf(wav)
+    expect(loudest).toBeLessThan(1)
+    expect(loudest).toBeGreaterThan(0.97)
+    // Its 0 dB second is still at the recorded level.
+    let first = 0
+    while (first < wav.samples && wav.at(first / RATE) === 0) first++
+    expect(Math.abs(wav.at(first / RATE + 0.5) - 0.5)).toBeLessThan(STEP)
+  })
+})
+
+describe("question 245, scope (a): anything else too loud keeps the Nov 10 rule", () => {
+  it("By line: a take raised past full scale by its flat volume (no line) is turned down whole, and its row says by how much", async () => {
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.8 } })
+    const result = await exportAudioPerLine({ cells: [flatHot(timedLine("c1", 1, 3))], settings: undefined, projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(await onlyWav(result.blob))
+    // 0.8 at +6 dB is 1.596: turned down 4.1 dB, so it lands just under full scale.
+    expect(result.turnedDown).toEqual([4.1])
+    expect(wav.at(1)).toBeCloseTo(0.8 * Math.pow(10, (6 - 4.1) / 20), 3)
+    const rows = await manifest(result.blob)
+    expect(rows[0].note).toBe(turnedDownNote(4.1, 1))
+    expect(rows[0].note).not.toBe(SQUASHED_NOTE)
+  })
+
+  it("By character: a stem with a too-loud plain take is turned down whole, its squashed line take with it, and each row says what happened", async () => {
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.5 }, [takeId("c2", undefined)]: { sec: 2, level: 0.8 } })
+    const cells = [hot(timedLine("c1", 1, 3)), flatHot(timedLine("c2", 5, 7))]
+    const result = await exportAudioByCharacter({ cells, settings: undefined, resolveName: () => "MARY", projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(await onlyWav(result.blob))
+    // Turned down by the plain take's 4.1 dB, the line take's loud moment no part of it.
+    const rows = await manifest(result.blob)
+    const note = (cellId: string) => rows.find((r) => r.cell_id === cellId)?.note ?? ""
+    expect(note("c2")).toBe(turnedDownNote(4.1, 5))
+    expect(note("c1")).toContain(SQUASHED_NOTE)
+    expect(note("c1")).toContain("turned down 4.1 dB")
+    expect(wav.at(6)).toBeCloseTo(0.8 * Math.pow(10, (6 - 4.1) / 20), 3)
+    expect(Math.abs(wav.at(1.5) - 0.5 * Math.pow(10, -4.1 / 20))).toBeLessThan(STEP)
   })
 })

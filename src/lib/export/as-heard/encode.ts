@@ -165,7 +165,10 @@ export interface EncodeArgs {
    *   "fit":   the recordings, untouched, unless the file would pass full
    *            scale; then the whole file is turned down by `turnDownDb` of
    *            its loudest sample (`onTurnedDown`). A file of one voice: a
-   *            stem, a one-voice chapter file, a Clip.
+   *            stem, a one-voice chapter file, a Clip. (Sam, Dec 5, question
+   *            245: a take with a volume line in it has been through Play's
+   *            guard on its own already, ./render `ClipStore`, so it never
+   *            passes full scale and never turns the file down by itself.)
    */
   level: "guard" | "fit"
   /** Told how far a "fit" file was turned down, in dB, when it was, and

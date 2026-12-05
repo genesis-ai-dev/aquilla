@@ -35,6 +35,8 @@
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import { applyClipLevelPcm, clipGainAt } from "@/lib/export/clip-level"
+import { lineOf } from "@/lib/audio/take-gain"
+import { GUARD_THRESHOLD, guardWhole } from "./peak-guard"
 import type { AsHeardClip } from "./list"
 
 /** How the export reads audio. Injected: Web Audio is browser-only, and tests
@@ -211,11 +213,19 @@ export class ClipStore {
    *  each recording's stored bytes are kept, once it is decoded (or found not
    *  to be decodable), until its last clip is written. */
   private readonly keepStoredBytes: boolean
+  /** Sam, Dec 5 (question 245): a take with a volume line goes through
+   *  Play's guard on its own (`guardWhole`) as it is cut. Set for a file of
+   *  one voice (By line, By character, a one-voice By chapter file); never
+   *  for a Mix, whose whole sum goes through the guard already. */
+  private readonly guardLines: boolean
+  /** The clips whose loud moments the guard squashed (`squashed`). */
+  private readonly squashedClips = new Set<number>()
 
-  constructor(clips: readonly AsHeardClip[], io: AsHeardIo, opts: { keepStoredBytes?: boolean } = {}) {
+  constructor(clips: readonly AsHeardClip[], io: AsHeardIo, opts: { keepStoredBytes?: boolean; guardLines?: boolean } = {}) {
     this.clips = clips
     this.io = io
     this.keepStoredBytes = opts.keepStoredBytes === true
+    this.guardLines = opts.guardLines === true
     clips.forEach((clip, i) => {
       // A withheld clip is never read: it is silence, or no file.
       if (clip.withheld) {
@@ -317,6 +327,12 @@ export class ClipStore {
    *  (or when it could not be read). */
   soundSamples(index: number): number | null {
     return this.cutSamples.get(index) ?? null
+  }
+
+  /** Sam, Dec 5 (question 245): the guard squashed this clip's loud moments
+   *  (a take with a volume line, in a file of one voice). */
+  squashed(index: number): boolean {
+    return this.squashedClips.has(index)
   }
 
   /** AQU-2488 (sixth review, Nov 11): the clip's recording was fetched, and
@@ -435,9 +451,33 @@ export class ClipStore {
         // all of it (`clipGainAt`), so a raise is never damage and a cut
         // never hides it.
         const clean = withoutDamage(kept, clipGainAt(clip, TARGET_RATE, kept.length, keptStartMs))
-        const copied = (kept !== window ? kept.byteLength : 0) + (clean.block !== kept ? clean.block.byteLength : 0)
+        // Sam, Dec 5 (question 245): A TAKE WITH A VOLUME LINE, IN A FILE OF
+        // ONE VOICE, IS SQUASHED AS PLAY SQUASHES IT: through Play's guard
+        // (./peak-guard), on its own, after its whole gain, so only its loud
+        // moments come down and the file sounds like what was heard. Nothing
+        // under the guard's threshold moves, and nothing it hands on passes
+        // full scale, so such a take never turns its file down (./encode,
+        // `turnDownDb`). Every other take keeps the Nov 10 rule.
+        let block = clean.block
+        let peak = clean.peak
+        if (this.guardLines && lineOf(clip) != null && clean.peak > GUARD_THRESHOLD) {
+          block = guardWhole(clean.block, TARGET_RATE)
+          peak = 0
+          for (let k = 0; k < block.length; k++) {
+            const v = block[k] < 0 ? -block[k] : block[k]
+            if (v > peak) peak = v
+          }
+          // Said on its row only where the guard lowered a sample.
+          for (let k = 0; k < block.length; k++) {
+            if (block[k] !== clean.block[k]) {
+              this.squashedClips.add(i)
+              break
+            }
+          }
+        }
+        const copied = (kept !== window ? kept.byteLength : 0) + (clean.block !== kept ? clean.block.byteLength : 0) + (block !== clean.block ? block.byteLength : 0)
         this.retain(copied)
-        this.hold(i, { blob: new Blob([clean.block as Float32Array<ArrayBuffer>]), samples: kept.length, peak: clean.peak, damage: clean.damage })
+        this.hold(i, { blob: new Blob([block as Float32Array<ArrayBuffer>]), samples: kept.length, peak, damage: clean.damage })
         this.cutSamples.set(i, kept.length)
         this.release(copied)
       }

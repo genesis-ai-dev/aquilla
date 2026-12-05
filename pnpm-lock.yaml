@@ -23,7 +23,7 @@ importers:
     dependencies:
       '@aiden0z/pptx-renderer':
         specifier: 1.4.0
-        version: 1.4.0
+        version: 1.4.0(pdfjs-dist@6.5.438)
       '@aquilla/idml-roundtrip':
         specifier: workspace:2.0.3
         version: link:packages/idml-roundtrip
@@ -42,6 +42,12 @@ importers:
       '@fontsource-variable/geist':
         specifier: ^5.3.0
         version: 5.3.0
+      '@frontierrnd/translation-consistency':
+        specifier: ^2.1.0
+        version: 2.1.0
+      '@frontierrnd/translation-naturalness':
+        specifier: ^1.0.0
+        version: 1.0.0
       '@huggingface/transformers':
         specifier: ^4.3.2
         version: 4.3.2(@types/node@26.6.6)
@@ -1023,6 +1029,12 @@ packages:
 
   '@fontsource-variable/geist@5.3.0':
     resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
+
+  '@frontierrnd/translation-consistency@2.1.0':
+    resolution: {integrity: sha512-4Tp7B1l2rAiL4hMMy+/3rNJ4A7Y9kU4pXbJ5aBLO29UTx8oC09f02LJqc+MxcGdknQdj9UhEe+/foJnhsr3hUg==}
+
+  '@frontierrnd/translation-naturalness@1.0.0':
+    resolution: {integrity: sha512-H/VRTlKAmrSlpLI16gnp3WQBD9wqATC/7GUAPDow3pmm4QC/M4mADZluU984FjZy+FYFPrvmEvFM/J3YPBIc5w==}
 
   '@huggingface/jinja@0.5.11':
     resolution: {integrity: sha512-YzEzwM5oQf4r0vs7ifWQ+yuVR1YkAHrjERQ+a8WRsStHHp4NRBg+NesjiFc+X2AFUpRvvrIeHDS1xFy9jY/IjQ==}
@@ -6982,11 +6994,13 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@aiden0z/pptx-renderer@1.4.0':
+  '@aiden0z/pptx-renderer@1.4.0(pdfjs-dist@6.5.438)':
     dependencies:
       echarts: 6.1.0
       jszip: 3.10.2
       mtx-decompressor: 1.9.0
+    optionalDependencies:
+      pdfjs-dist: 6.5.438
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -7605,6 +7619,10 @@ snapshots:
   '@floating-ui/utils@0.2.12': {}
 
   '@fontsource-variable/geist@5.3.0': {}
+
+  '@frontierrnd/translation-consistency@2.1.0': {}
+
+  '@frontierrnd/translation-naturalness@1.0.0': {}
 
   '@huggingface/jinja@0.5.11': {}
 

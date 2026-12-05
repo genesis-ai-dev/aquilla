@@ -383,6 +383,8 @@ export const ms: Catalog = {
   "error.monday.removeLink": "Tidak dapat mengeluarkan pautan papan Monday.com.",
   "error.monday.analyze": "Tidak dapat membina cadangan pemetaan papan.",
   "error.monday.sync": "Tidak dapat menghantar projek ini ke Monday.com.",
+  "error.monday.addColumns": "Tidak dapat menambahkan lajur pada papan Monday.com.",
+  "error.monday.newBoard": "Tidak dapat mencipta papan baharu dalam Monday.com.",
   "error.airtable.loadConnection": "Tidak dapat memuatkan status sambungan Airtable.",
   "error.airtable.connect": "Tidak dapat menyambungkan Airtable. Cuba lagi.",
   "error.airtable.tokenRejected": "Airtable tidak menerima token ini. Pastikan anda menyalinnya sepenuhnya dan token itu belum dipadamkan.",

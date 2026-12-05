@@ -385,6 +385,8 @@ export const zh_Hans: Catalog = {
   "error.monday.removeLink": "无法移除 Monday.com 看板链接。",
   "error.monday.analyze": "无法创建看板对应建议。",
   "error.monday.sync": "无法将此项目推送至 Monday.com。",
+  "error.monday.addColumns": "无法将列添加到 Monday.com 看板。",
+  "error.monday.newBoard": "无法在 Monday.com 中创建新看板。",
   "error.airtable.loadConnection": "无法加载 Airtable 连接状态。",
   "error.airtable.connect": "无法连接 Airtable。请重试。",
   "error.airtable.tokenRejected": "Airtable 未接受此令牌。请确认你已完整复制令牌，且令牌未被删除。",

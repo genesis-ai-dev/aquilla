@@ -5418,7 +5418,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -10821,7 +10823,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -16208,7 +16212,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -21624,7 +21630,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -28314,7 +28322,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -35006,7 +35016,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -41766,7 +41778,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -48576,7 +48590,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -55297,7 +55313,9 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -55670,7 +55688,7 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
+    "error.monday.addColumns": "4d9fd147855c90af",
     "error.termbase.publish": "6393aa38510cff7f",
     "error.termbase.unpublish": "7934cb3878a68d0f",
     "error.termbase.listPublished": "a2af0000f89a6d35",
@@ -63431,7 +63449,7 @@
     "bibleVoices.pack.invalid": "7b50971e10dc5ae8",
     "bibleVoices.orphaned.heading": "cc6c78df405debc6",
     "bibleVoices.orphaned.remove": "c3812fc4acb861d5",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.newBoard": "6d5713207989ded9",
     "projectSettings.monday.newBoardOption": "cb49d57b28483511",
     "projectSettings.monday.newBoardHelp": "4434e147d04b9a11",
     "projectSettings.monday.newBoardNameLabel": "6fec762b201631e0",
@@ -64342,7 +64360,7 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
+    "error.monday.addColumns": "4d9fd147855c90af",
     "error.termbase.publish": "6393aa38510cff7f",
     "error.termbase.unpublish": "7934cb3878a68d0f",
     "error.termbase.listPublished": "a2af0000f89a6d35",
@@ -72106,7 +72124,7 @@
     "bibleVoices.pack.invalid": "7b50971e10dc5ae8",
     "bibleVoices.orphaned.heading": "cc6c78df405debc6",
     "bibleVoices.orphaned.remove": "c3812fc4acb861d5",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.newBoard": "6d5713207989ded9",
     "projectSettings.monday.newBoardOption": "cb49d57b28483511",
     "projectSettings.monday.newBoardHelp": "4434e147d04b9a11",
     "projectSettings.monday.newBoardNameLabel": "6fec762b201631e0",
@@ -73021,8 +73039,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.airtable.loadConnection": "ea638053b07bf0a1",
     "error.airtable.connect": "69c73eddb65a80a7",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
@@ -82086,8 +82104,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.termbase.publish": "6393aa38510cff7f",
     "error.termbase.unpublish": "7934cb3878a68d0f",
     "error.termbase.listPublished": "a2af0000f89a6d35",
@@ -90821,8 +90839,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.airtable.loadConnection": "ea638053b07bf0a1",
     "error.airtable.connect": "69c73eddb65a80a7",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
@@ -99907,8 +99925,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.airtable.loadConnection": "ea638053b07bf0a1",
     "error.airtable.connect": "69c73eddb65a80a7",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
@@ -108990,8 +109008,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.airtable.loadConnection": "ea638053b07bf0a1",
     "error.airtable.connect": "69c73eddb65a80a7",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
@@ -118107,8 +118125,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.airtable.loadConnection": "ea638053b07bf0a1",
     "error.airtable.connect": "69c73eddb65a80a7",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",
@@ -127211,8 +127229,8 @@
     "error.monday.removeLink": "96f99d1174a77e3b",
     "error.monday.analyze": "0bd603ebdf809a6d",
     "error.monday.sync": "3c656c96453565d9",
-    "error.monday.addColumns": "ca3e65140fdade28",
-    "error.monday.newBoard": "369544b09fce10fd",
+    "error.monday.addColumns": "4d9fd147855c90af",
+    "error.monday.newBoard": "6d5713207989ded9",
     "error.airtable.loadConnection": "ea638053b07bf0a1",
     "error.airtable.connect": "69c73eddb65a80a7",
     "error.airtable.tokenRejected": "c1d3f78e23b9c7c5",

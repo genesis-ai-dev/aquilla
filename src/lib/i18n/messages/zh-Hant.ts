@@ -385,6 +385,8 @@ export const zh_Hant: Catalog = {
   "error.monday.removeLink": "無法移除 Monday.com 看板連結。",
   "error.monday.analyze": "無法建立看板對應建議。",
   "error.monday.sync": "無法將此專案推送至 Monday.com。",
+  "error.monday.addColumns": "無法將欄位新增至 Monday.com 看板。",
+  "error.monday.newBoard": "無法在 Monday.com 中建立新看板。",
   "error.airtable.loadConnection": "無法載入 Airtable 連線狀態。",
   "error.airtable.connect": "無法連線至 Airtable。請重試。",
   "error.airtable.tokenRejected": "Airtable 未接受此權杖。請確認你已完整複製權杖，且權杖未被刪除。",

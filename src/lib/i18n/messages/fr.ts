@@ -377,6 +377,8 @@ export const fr: Catalog = {
   "error.monday.removeLink": "Impossible de supprimer le lien vers le tableau Monday.com.",
   "error.monday.analyze": "Impossible de générer une suggestion de correspondance de tableau.",
   "error.monday.sync": "Impossible de pousser ce projet vers Monday.com.",
+  "error.monday.addColumns": "Impossible d'ajouter les colonnes au tableau Monday.com.",
+  "error.monday.newBoard": "Impossible de créer le nouveau tableau dans Monday.com.",
   "error.airtable.loadConnection": "Impossible de charger l'état de la connexion à Airtable.",
   "error.airtable.connect": "Impossible de connecter Airtable. Réessayez.",
   "error.airtable.tokenRejected": "Airtable n'a pas accepté ce jeton. Vérifiez que vous l'avez copié en entier et qu'il n'a pas été supprimé.",

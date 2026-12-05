@@ -1836,6 +1836,7 @@ export const editor = defineNamespace({
     "editor.station.lineLouderTip": "Every point 3 dB louder",
     "editor.station.yourVolumeLine": "your volume line",
     "editor.station.sampleAt": "Sample {n}",
+    "editor.station.pointsAfterSave": "Save or discard your cuts and inserts to change the volume points",
     "editor.station.quieter": "Quieter",
     "editor.station.quieterTip": "Drag the line down, or click: 3 dB quieter",
     "editor.station.louder": "Louder",
@@ -4283,6 +4284,7 @@ export const editor = defineNamespace({
       "editor.station.lineLouder": { description: "Screen-reader name of the plus button that raises the whole volume line." },
       "editor.station.lineLouderTip": { description: "Tooltip of the plus button that raises every point of the volume line by 3 dB." },
       "editor.station.yourVolumeLine": { description: "In the Station's evening-out line, when the take's volume is a shaped line: the take's own volume works on top of evening out. Lowercase, after a dot." },
+      "editor.station.pointsAfterSave": { description: "Small note on the Station's waveform while cuts or inserts are unsaved: the volume line's points are locked until the cuts and inserts are saved or discarded." },
       "editor.station.sampleAt": { description: "Tooltip of a dragged volume point's time at the deepest zoom: which audio sample it is at.", placeholders: { n: "A sample number, like 246 003." } },
       "editor.station.quieter": {
         description: "Screen-reader name of the volume's minus button.",

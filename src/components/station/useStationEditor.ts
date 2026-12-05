@@ -36,8 +36,6 @@ import { glideZoom, zoomFromWheel } from "@/lib/timeline/zoom-gesture"
 import type { StationHost, StationTake } from "./station-host"
 
 export const BASE_SRC = "base"
-/** The draft line's own clock, carried through edits made after it was shaped. */
-const DRAFT_LINE_SRC = "draft-line"
 /** The recording being made with Record now, while it runs (slice 14). */
 export const LIVE_SRC = "live"
 /** Slice 12: past this, a recording plays from its own bytes. */
@@ -207,25 +205,13 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
   // on release as one Undo step. Undefined = nothing being shaped.
   const [livePoints, setLivePoints] = useState<GainPoint[] | null | undefined>(undefined)
   const storedPoints = useMemo(() => (gainPoints?.length ? gainPoints : null), [gainPoints])
-  // Sam, Nov 30 (the DAW way): the line is always editable. With no edits
-  // waiting it is shaped on the recording's own clock and saved on the take
-  // at once. With deletes or inserts unsaved it is shaped on the EDITED clock
-  // (the one seen and heard): the shaped line is kept in the draft, one Undo
-  // step each, carried through any later edit, and Save stores it as the new
-  // version's line (drafts.ts `line`). Only Record now, while it runs, holds it.
-  const unsavedLine = useMemo((): GainPoint[] | null | undefined => {
-    const dl = draft.line
-    if (!dl || ops.length === 0) return undefined
-    if (dl.afterOps >= ops.length || !dl.points?.length) return dl.points
-    const lenThen = lengthOf(placeSegments(segmentsOf(BASE_SRC, pcm?.duration ?? 0, ops.slice(0, dl.afterOps))))
-    const later = placeSegments(segmentsOf(DRAFT_LINE_SRC, lenThen, ops.slice(dl.afterOps)))
-    return lineThroughEdits(dl.points, 0, later, DRAFT_LINE_SRC).points
-  }, [draft.line, ops, pcm?.duration])
-  const editing = ops.length > 0
-  const basePoints: readonly GainPoint[] | null = editing ? (unsavedLine !== undefined ? unsavedLine : throughEdits) : storedPoints
-  const lineEditable = !live
-  const points: readonly GainPoint[] | null = livePoints !== undefined ? livePoints : basePoints
-  const line = livePoints !== undefined ? (livePoints?.length ? livePoints : null) : editing && unsavedLine !== undefined ? unsavedLine : throughEdits
+  // The points are shaped on the recording's own clock, which is the
+  // Station's while no deletes or inserts wait unsaved (and nothing is being
+  // recorded here). With unsaved edits the line shows, carried through them,
+  // and waits to be shaped until they are saved.
+  const lineEditable = ops.length === 0 && !live
+  const points: readonly GainPoint[] | null = livePoints !== undefined ? livePoints : storedPoints
+  const line = livePoints !== undefined ? (livePoints?.length ? livePoints : null) : throughEdits
   const clip: ClipMix = useMemo(
     () => ({ trimA, trimB, fadeIn: level.fadeIn, fadeOut: level.fadeOut, gainDb: level.gainDb, correctionDb, ...(line?.length ? { line } : {}) }),
     [trimA, trimB, level.fadeIn, level.fadeOut, level.gainDb, correctionDb, line],
@@ -237,12 +223,7 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     async (next: readonly GainPoint[] | null, flatDb?: number) => {
       setLivePoints(undefined)
       const norm = normalizeLine(next)
-      if (sameLine(norm, basePoints)) return
-      if (editing) {
-        // Edits wait unsaved: the line waits with them, on their clock.
-        setDraft(pushDraft(draft, { line: { points: norm, afterOps: ops.length } }))
-        return
-      }
+      if (sameLine(norm, storedPoints)) return
       const flat = norm ? (take.att.gainDb ?? null) : Math.max(FLAT_MIN_DB, Math.min(FLAT_MAX_DB, Math.round((flatDb ?? take.att.gainDb ?? 0) * 2) / 2))
       await host.setLevel(target.cellId, target.audioId, {
         gainDb: flat === 0 ? null : flat,
@@ -251,13 +232,13 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
         gainPoints: norm,
       })
     },
-    [basePoints, draft, editing, host, ops.length, setDraft, take.att.fadeInMs, take.att.fadeOutMs, take.att.gainDb, target.audioId, target.cellId],
+    [host, storedPoints, take.att.fadeInMs, take.att.fadeOutMs, take.att.gainDb, target.audioId, target.cellId],
   )
   /** Board 75 Q/R: − and + on a shaped line move every point by `deltaDb`
    *  (each held at +6; silence stays silent). */
   const shiftPoints = useCallback(
-    (deltaDb: number) => (basePoints?.length ? commitLine(shiftLine(basePoints, deltaDb)) : Promise.resolve()),
-    [commitLine, basePoints],
+    (deltaDb: number) => (storedPoints ? commitLine(shiftLine(storedPoints, deltaDb)) : Promise.resolve()),
+    [commitLine, storedPoints],
   )
   // The one selected point (board 75 E). Picking a point clears the audio
   // selection and selecting audio clears the point, so ⌫ only ever means one
@@ -277,10 +258,10 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
    *  take flat at that point's level. */
   const deletePoint = useCallback(
     async (i: number) => {
-      if (!basePoints || i < 0 || i >= basePoints.length) return
+      if (!storedPoints || i < 0 || i >= storedPoints.length) return
       setSelPoint(null)
-      const gone = basePoints[i]
-      const rest = basePoints.filter((_, k) => k !== i)
+      const gone = storedPoints[i]
+      const rest = storedPoints.filter((_, k) => k !== i)
       if (rest.length) {
         await commitLine(rest)
         return
@@ -291,11 +272,10 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
       // which plays flat at exactly that level (review, Nov 30: never louder
       // than the person left it).
       const db = gone.db
-      // While edits wait unsaved there is no flat volume to set: one point.
-      if (editing || db == null || db < FLAT_MIN_DB || db > FLAT_MAX_DB) await commitLine([{ atMs: 0, db }])
+      if (db == null || db < FLAT_MIN_DB || db > FLAT_MAX_DB) await commitLine([{ atMs: 0, db }])
       else await commitLine(null, db)
     },
-    [basePoints, commitLine, editing],
+    [commitLine, storedPoints],
   )
 
   /** Save the level as one Undo step (`take.gain`). */
@@ -716,7 +696,6 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     toggleLoop,
     curveTool,
     toggleCurveTool,
-    unsavedLine,
     discardUnsaved,
     restoreDraft,
     keepSelection,

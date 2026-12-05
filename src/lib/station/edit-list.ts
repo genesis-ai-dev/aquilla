@@ -221,13 +221,9 @@ export function lineThroughEdits(
     for (let k = i + 1; k < placed.length; k++) if (placed[k].src === baseSrc) return lineDbAt(points, placed[k].a * 1000)
     return flatDb
   }
-  const r = stitchLines(placed.map((g, i) =>
+  return stitchLines(placed.map((g, i) =>
     g.src === baseSrc
       ? { points, flatDb, fromMs: g.a * 1000, toMs: g.b * 1000, atMs: g.t0 * 1000 }
       : { points: null, flatDb: levelNear(i), fromMs: 0, toMs: (g.b - g.a) * 1000, atMs: g.t0 * 1000 },
   ))
-  // A line that comes out at one level stays a line (of one point): its level
-  // may be one the flat volume can't hold (+24, −30), and the take's flat
-  // volume is the line's average for older copies, not this level.
-  return r.points ? r : { points: [{ atMs: 0, db: r.flatDb }], flatDb: r.flatDb }
 }

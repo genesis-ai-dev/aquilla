@@ -114,13 +114,15 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   const step = kept > 2 ? 0.3 : 0.05
   const points = ed.points
   const lined = points != null && points.length > 0
-  // Shaping the line needs the right to change takes; only Record now, while
-  // it runs, holds it (Sam, Nov 30: with deletes or inserts unsaved it is
-  // shaped on the edited clock, useStationEditor).
+  // Shaping the line needs the right to change takes, and no unsaved deletes
+  // or inserts (the points are on the recording's own clock).
   const editable = canEdit && ed.lineEditable
-  // The line as drawn: its points, on the clock the Station shows (with
-  // edits unsaved, the edited one; useStationEditor).
-  const drawn = points
+  // The line as drawn: the points themselves while they may be shaped; with
+  // deletes or inserts unsaved, the line carried through them onto the
+  // edited clock (Sam, Nov 30: an insert pushes the automation along with
+  // the audio after it, and holds the level across the new part) — exactly
+  // what plays (`ed.clip.line`) and what Save stores.
+  const drawn = ed.lineEditable || !lined ? points : (ed.clip.line ?? null)
   // Review (Nov 30): a take with no points keeps today's flat-line drag even
   // while deletes or inserts wait unsaved; only adding a point waits.
   const canDragLine = editable || (canEdit && !(ed.points?.length))
@@ -591,6 +593,13 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
           >
             +
           </button>
+        </span>
+      ) : null}
+      {/* Points wait while deletes or inserts are unsaved (they are on the
+          recording's own clock): one short line says so, where they were. */}
+      {lined && canEdit && !ed.lineEditable && active ? (
+        <span data-testid="station-points-wait" className="pointer-events-none absolute right-[5px] bottom-1 z-[5] text-[11px] text-muted-foreground/70">
+          {t("editor.station.pointsAfterSave")}
         </span>
       ) : null}
       {lined && editable && (active || readoutFocus) ? (

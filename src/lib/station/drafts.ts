@@ -5,18 +5,12 @@
 // id of their own; a take inserted is named by its stored object.
 
 import { shiftTime, type EditOp } from "./edit-list"
-import type { GainPoint } from "@/lib/audio/volume-line"
 
 /** Where an inserted operation's audio comes from, to load it again. */
 export type DraftSource =
   | { kind: "take"; url: string; fileId: string; label: string }
   | { kind: "file"; cacheId: string; ext: string; label: string }
   | { kind: "recording"; cacheId: string; ext: string; label: string }
-
-export interface DraftLine {
-  points: GainPoint[] | null
-  afterOps: number
-}
 
 export interface StationDraft {
   ops: EditOp[]
@@ -33,17 +27,8 @@ export interface StationDraft {
    * edits, as it was.
    */
   startShiftSec?: number
-  /**
-   * Sam, Nov 30 (the DAW way: the volume line is always editable): the take's
-   * volume line as shaped while these edits wait unsaved, on the EDITED
-   * recording's clock — the one the person sees and hears — as it was after
-   * the first `afterOps` edits (a later delete or insert carries it through
-   * the rest). Save stores it as the new version's line. Absent: the take's
-   * stored line, carried through the edits. `points` null: no points.
-   */
-  line?: DraftLine
   /** Each earlier state, for Undo before saving (40b keeps 50). */
-  undo: Array<{ ops: EditOp[]; trim: StationDraft["trim"]; startShiftSec?: number; line?: DraftLine }>
+  undo: Array<{ ops: EditOp[]; trim: StationDraft["trim"]; startShiftSec?: number }>
   /** "This clip only" or "Everywhere" (placed more than once). */
   scope: "clip" | "all"
 }
@@ -85,8 +70,8 @@ export function writeDraft(key: string, d: StationDraft | null): void {
 }
 
 /** One step forward: the state before it is kept for Undo. */
-export function pushDraft(d: StationDraft, next: Partial<Pick<StationDraft, "ops" | "trim" | "sources" | "startShiftSec" | "line">>): StationDraft {
-  const undo = [...d.undo, { ops: d.ops, trim: d.trim, startShiftSec: d.startShiftSec, ...(d.line ? { line: d.line } : {}) }].slice(-DRAFT_UNDO_LIMIT)
+export function pushDraft(d: StationDraft, next: Partial<Pick<StationDraft, "ops" | "trim" | "sources" | "startShiftSec">>): StationDraft {
+  const undo = [...d.undo, { ops: d.ops, trim: d.trim, startShiftSec: d.startShiftSec }].slice(-DRAFT_UNDO_LIMIT)
   return { ...d, ...next, undo }
 }
 
@@ -105,8 +90,5 @@ export function startShiftAfter(d: StationDraft, op: EditOp, startNow: number): 
 export function undoDraft(d: StationDraft): StationDraft | null {
   const prev = d.undo[d.undo.length - 1]
   if (!prev) return null
-  const out: StationDraft = { ...d, ops: prev.ops, trim: prev.trim, startShiftSec: prev.startShiftSec, undo: d.undo.slice(0, -1) }
-  if (prev.line) out.line = prev.line
-  else delete out.line
-  return out
+  return { ...d, ops: prev.ops, trim: prev.trim, startShiftSec: prev.startShiftSec, undo: d.undo.slice(0, -1) }
 }

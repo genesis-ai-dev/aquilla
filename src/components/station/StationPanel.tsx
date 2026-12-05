@@ -409,16 +409,9 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         // new recording's clock (its average stored as the flat volume).
         // Review M1: a flat-volume change made here moves the line first.
         const recLine = withFlatEdit(p.att, flatLevel).gainPoints ?? p.att.gainPoints
-        // Sam, Nov 30: a line shaped while the edits waited is already on the
-        // new recording's clock; it is stored as it is.
-        const shaped = isOpen ? ed.unsavedLine : undefined
-        const kept = { trimStartMs, trimEndMs, durationMs: Math.round(L * 1000) }
-        const level =
-          shaped !== undefined
-            ? settledLevel({ ...flatLevel, gainPoints: shaped }, kept)
-            : recLine?.length
-              ? settledLevel({ ...flatLevel, gainPoints: lineThroughEdits(recLine, p.att.gainDb ?? 0, ed.placed, BASE_SRC).points }, kept)
-              : flatLevel
+        const level = recLine?.length
+          ? settledLevel({ ...flatLevel, gainPoints: lineThroughEdits(recLine, p.att.gainDb ?? 0, ed.placed, BASE_SRC).points }, { trimStartMs, trimEndMs, durationMs: Math.round(L * 1000) })
+          : flatLevel
         return {
           fileId: p.fileId,
           cellId: p.cell.id,

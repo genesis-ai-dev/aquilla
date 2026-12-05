@@ -938,6 +938,7 @@ export async function handleEventsWriteRequest(
   // later rejects is a harmless read.
   const candidateIds = new Set<string>()
   const chainCells = new Map<string, CellKey>()
+  const virtualSeedCells = new Map<string, CellKey>()
   const sourceCommitCells = new Map<string, CellKey>()
   const validateCells = new Map<string, CellKey>()
   // Replay checks and validation pins both need existence in the same event log.
@@ -973,6 +974,16 @@ export async function handleEventsWriteRequest(
     // so the head prefetch below also covers it.
     if (isChainMutatingKind(e.kind)) {
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
+    }
+    // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
+    // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
+    // row when the file is virtual.
+    if (
+      (typeof e.kind === 'string' && e.kind.startsWith('source.cell.') && e.kind !== 'source.cell.create') ||
+      e.kind === 'cell.audio.attach'
+    ) {
+      virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
     // rejects (see prefetchLiveMirrorLocks). source.cell.mirror is exempt —
@@ -1026,15 +1037,19 @@ export async function handleEventsWriteRequest(
     }
   }
   for (const id of candidateIds) eventIdsToRead.add(id)
+  const headLookupCells =
+    virtualSeedCells.size === 0
+      ? [...chainCells.values()]
+      : [...new Map([...chainCells, ...virtualSeedCells]).values()]
   const [
     existingIds, chainWinners, cellHeads, virtualCellHeads, liveMirrorLocks, commentAuthors, validateTargets,
     takeRecorders,
   ] = await Promise.all([
       readExistingEventIds(db, eventIdsToRead),
       prefetchChainWinners(db, [...chainCells.values()]),
-      prefetchCellHeads(db, [...chainCells.values()]),
+      prefetchCellHeads(db, headLookupCells),
       env.SNAPSHOTS
-        ? loadVirtualSourceCellHeads(db, env.SNAPSHOTS, [...chainCells.values()])
+        ? loadVirtualSourceCellHeads(db, env.SNAPSHOTS, headLookupCells)
         : Promise.resolve(new Map()),
       prefetchLiveMirrorLocks(db, [...sourceCommitCells.values()]),
       prefetchCommentAuthors(db, foreignComments),
